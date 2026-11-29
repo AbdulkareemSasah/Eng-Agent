@@ -847,12 +847,19 @@ class RevitToolPort(AdapterToolPort):
         model_key = _model_key(args, None)
         binding = await self._host.binding(self._config.servers[self._server].host_key, model_key, descriptor)
         bound = self._bound_path(model_key)
-        prior = await self._prior(tool, resolved, args)
-        parameter = getattr(validated.model, "parameter_name", None)
-        if isinstance(parameter, str):
-            with contextlib.suppress(ContractError):
-                self._require_value_choice(tool, prior, resolved, parameter)
-        sent = self._host_args(tool, validated, resolved, prior, args)
+        if tool == _DUPLICATE:
+            # Read-back looks for the created name. The pre-send name collision check belongs to writes.
+            duplicate = cast(_DuplicateCaller, validated.model)
+            sent = _host_tools.build_duplicate_family_type_args(
+                source_type_id=resolved.tids[0], new_type_name=duplicate.new_type_name
+            )
+        else:
+            prior = await self._prior(tool, resolved, args)
+            parameter = getattr(validated.model, "parameter_name", None)
+            if isinstance(parameter, str):
+                with contextlib.suppress(ContractError):
+                    self._require_value_choice(tool, prior, resolved, parameter)
+            sent = self._host_args(tool, validated, resolved, prior, args)
         host_model = self._host_model(tool, sent, resolved, validated)
         reconciler = RevitReconciler(
             tolerance_ratio=self._tolerance_value(), bound_path=bound, unique_ids=dict(resolved.unique_ids)
