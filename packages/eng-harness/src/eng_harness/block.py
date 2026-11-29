@@ -75,6 +75,7 @@ class WorkflowDef[I: BaseModel, O: BaseModel](BlockDef[I, O]):
 
     `basis_fields` are the basis fields it uses (`required_basis` derives from them); `copy_on_open` takes the working
     copy at the first open of a model, in every mode (engine spec 4.2, 4.7).
+    An empty `allowed_modes` leaves all permission modes available (spec 0013 AC31).
     """
 
     description: str = ""
@@ -84,6 +85,7 @@ class WorkflowDef[I: BaseModel, O: BaseModel](BlockDef[I, O]):
     options_model: type[BaseModel] | None = None
     basis_fields: tuple[FieldSpec, ...] = ()
     copy_on_open: bool = False
+    allowed_modes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -165,6 +167,7 @@ def workflow[I: BaseModel, O: BaseModel](
     options_model: type[BaseModel] | None = None,
     basis_fields: tuple[FieldSpec, ...] = (),
     copy_on_open: bool = False,
+    allowed_modes: tuple[str, ...] = (),
 ) -> Callable[[_Fn[I, O]], WorkflowDef[I, O]]:
     """Build a `WorkflowDef` (a block with a 1 to 500 character description). Errors: `RegistryError`.
 
@@ -200,6 +203,7 @@ def workflow[I: BaseModel, O: BaseModel](
             options_model,
             basis_fields,
             copy_on_open,
+            allowed_modes,
         )
 
     return decorate
@@ -237,7 +241,7 @@ def discover() -> Registry:
     """Return the shipped registry from `eng_harness.workflows.SHIPPED` (spec 0007 4.2; plan 0007 T9b)."""
     import eng_harness.workflows as workflows  # inside the function: avoids an import cycle with block
 
-    return Registry(list(workflows.SHIPPED))
+    return Registry((*workflows.SHIPPED, workflows.model_edit_cycle.finish))
 
 
 def load_lock(path: Path) -> list[dict[str, object]]:
