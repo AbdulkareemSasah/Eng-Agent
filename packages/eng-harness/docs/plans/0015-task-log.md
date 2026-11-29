@@ -124,6 +124,7 @@ tasks:
       - "packages/eng-harness/tests/helpers/tasklog_git.py"
       - "packages/eng-harness/tests/unit/tasklog/test_tasklog_scope.py"
       - "packages/eng-harness/tests/unit/tasklog/test_tasklog_hook.py"
+      - ".gate/ratchet.json"  # amendment B-646: eng-harness noqa 16 -> 17 for the read-only git runner in _scope.py (S603); the hook embeds _scope.py, so it cannot import _worktree._git, and it reads blobs as bytes
     max_changed_lines: 300
     max_sessions: 2
     tests_first:
