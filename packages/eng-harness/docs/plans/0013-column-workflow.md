@@ -426,6 +426,7 @@ tasks:
     # Amendment (B-649, documents only): T10b makes the calcs report what AC18 needs. T11's _cycle.py passes the read set's
     # materials beside sections to harness.column_demands (spec 4.6 steps 7, 8); the source of model.sections/1 and
     # model.materials/1 in the ETABS run is open (spec Q22).
+    # Amendment (B-649 with B-648; OQ-Q107, OQ-Q108): the ETABS run of T11 also waits for plan 0002 T25 (sections and materials, spec 0013 Q22).
     depends_on: [T3, T4, T6, T9, T10, T10b]
   - id: T12
     title: Workflow column_design part 2 - proposals, rounding and match, decisions, apply, design record (steps 11 to 14)
