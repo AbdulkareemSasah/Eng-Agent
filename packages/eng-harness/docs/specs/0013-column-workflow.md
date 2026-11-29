@@ -341,6 +341,9 @@ path.
   `AXES_UNDECLARED`, whatever its shape, layout answer or forces); a layout answer for its section is ignored. Its
   review status comes from its host verdict alone (§4.4.3 R2; CW-G5), and a column without a host verdict is
   `NEEDS_ENGINEER` by R2.
+  A material the reader leaves out of `model.materials/1` (a missing field, spec 0002 §4.6.4) is absent here, so a
+  column that uses it is refused by this rule; the refusal names the material, and the engineer corrects the model
+  or the reader gap first (amendment B-649).
 - E8 host verdict gap (amendment B-649, OQ-Q108, Q19, Q21). Every concrete column, whatever its shape, layout or
   forces, gets one `not_checked` entry `{frame_id, code: "host_design_verdict", gap: "CW-G1"}`: the host reply holds no
   concrete column design (CW-G1), so the review cannot hold a host verdict for it. Closing CW-G1 is a new calc version.
@@ -402,9 +405,12 @@ and ratios on both sides), `complete`.
   and puts its `gap` `CW-G1` in the row's `gaps`. No verdict, member or ratio is produced for it.
 - R5 code-pack gap ids (amendment B-649). The row's `gaps` is the sorted, duplicate-free union of the `gap` of its
   `items.not_checked` entries and of the gap ids of its code-pack verdicts. Source: the `verdicts.set/1` that holds the
-  verdict. For each kept verdict of status `NEEDS_ENGINEER` with `trace_ref` `#/traces/<i>`, the gap ids are the leading
-  token `G-<n>` of each message of `traces[i].messages` of the form `<gap id> (<clause>): <reason>`, the note that the
-  code-pack runner writes for a declared gap (CF AC6). Verdicts of other statuses and host verdicts give none. The ids
+  verdict. For each kept verdict of status `NEEDS_ENGINEER` with `trace_ref` `#/traces/<i>`, the gap ids are every
+  whole-word token `G-<n>` (`n` a positive integer) in each message of `traces[i].messages`. The code-pack runner writes
+  two forms (structural-codes core `_runner.py`): a raised gap `<gap id> (<clause>): <reason>`, whose id leads, and a
+  failed precondition `<precondition id> (<clause>): <description>`, whose description names its gap inside the text
+  (for example aci318-14 `UNIAXIAL ... biaxial bending is gap G-1`); both are read the same way, and the golden
+  `column-review-code-gap-ids` holds both forms. Verdicts of other statuses and host verdicts give none. The ids
   are labels in the existing `ColumnReviewRow.gaps`; no kind changes. A gap id is the check's own (each clause spec
   numbers its gaps from `G-1`), so the row keeps the bare id and the check is read from `members`; a gap id never
   enters `not_checked` (its verdict is already a `NEEDS_ENGINEER` member).
