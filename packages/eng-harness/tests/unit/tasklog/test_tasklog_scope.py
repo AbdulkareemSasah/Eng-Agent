@@ -155,6 +155,7 @@ def test_log_only_definition(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     git(repo, "commit", "-m", "Branch1 commit")
 
     git(repo, "checkout", "build/v1")
+    triage_file.parent.mkdir(parents=True, exist_ok=True)
     triage_file.write_text('{"seq":10}\n', encoding="utf-8")
     git(repo, "add", _VALID_TRIAGE)
     git(repo, "commit", "-m", "Main branch commit")

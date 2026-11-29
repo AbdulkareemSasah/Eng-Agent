@@ -21,6 +21,7 @@ from eng_harness.cli._config import TasklogSection, load_config, resolve_config_
 from eng_harness.cli._exit import ExitCode
 from eng_harness.errors import RunLocked
 from eng_harness.tasklog._guard import GuardRefusalError, guard_record
+from eng_harness.tasklog._hook import HookInstallError, install_hook, is_hook_in_place, shipped_hook_sha256
 from eng_harness.tasklog._ids import new_task_id
 from eng_harness.tasklog._pushconf import PushFileError, default_push_file, read_push_file
 from eng_harness.tasklog._records import (
@@ -423,11 +424,16 @@ def _cmd_status(
     except PushFileError:
         push_allowed = False
 
+    hook_in_place = is_hook_in_place(workspace)
+    hook_sha256 = shipped_hook_sha256()
+
     payload: dict[str, Any] = {
         "open_task": curr_task,
         "policy": cfg.policy,
         "push_allowed": push_allowed,
         "integration_branch": cfg.integration_branch,
+        "hook_in_place": hook_in_place,
+        "hook_sha256": hook_sha256,
     }
 
     if args.json:
@@ -435,7 +441,8 @@ def _cmd_status(
     else:
         open_desc = curr_task or "none"
         sys.stdout.write(
-            f"tasklog: open={open_desc} policy={cfg.policy} push={push_allowed} branch={cfg.integration_branch}\n"
+            f"tasklog: open={open_desc} policy={cfg.policy} push={push_allowed}"
+            f" branch={cfg.integration_branch} hook_in_place={hook_in_place} hook_sha256={hook_sha256}\n"
         )
     return ExitCode.OK
 
@@ -781,6 +788,26 @@ def _cmd_render(
     return ExitCode.OK
 
 
+def _cmd_install_hook(
+    args: argparse.Namespace,
+    workspace: Path,
+) -> int:
+    """Handle install-hook command (spec 0015 section 4.5.1, 4.7, AC35)."""
+    try:
+        hook_path = install_hook(workspace)
+    except HookInstallError as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+
+    hook_sha256 = shipped_hook_sha256()
+    if args.json:
+        payload = {"hook_path": str(hook_path), "hook_sha256": hook_sha256}
+        sys.stdout.write(json.dumps(payload) + "\n")
+    else:
+        sys.stdout.write(f"installed pre-push hook at {hook_path} sha256={hook_sha256}\n")
+    return ExitCode.OK
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -819,6 +846,8 @@ def main(
         return _cmd_close(args, effective_ws, cfg, effective_clock)
     if sub == "render":
         return _cmd_render(args, effective_ws, cfg, effective_clock)
+    if sub == "install-hook":
+        return _cmd_install_hook(args, effective_ws)
 
     sys.stderr.write(f"subcommand {sub} not yet implemented\n")
     return ExitCode.USAGE
