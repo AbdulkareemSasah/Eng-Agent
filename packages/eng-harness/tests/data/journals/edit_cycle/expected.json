@@ -1,0 +1,23 @@
+{
+  "accepted_revision": {
+    "file_sha256": "03ea9bbaac899d4a684ea715ce371e8d11ad37cb2b4b10b1076e2662de1fec51",
+    "fingerprint": "03ea9bbaac899d4a684ea715ce371e8d11ad37cb2b4b10b1076e2662de1fec51",
+    "model_id": "mdl_01HF7YAT151DX1AG6TR8A6J5TK",
+    "revision": 8
+  },
+  "cycles": 2,
+  "promoted": {
+    "model_id": "mdl_01HF7YAT151DX1AG6TR8A6J5TK",
+    "model_key": "original.EDB",
+    "revision": 8
+  },
+  "signed": true,
+  "summaries": [
+    {
+      "$ref": "res_01HF7YATZT411D7MGK6DFFHV6S"
+    },
+    {
+      "$ref": "res_01HF7YAV11PC8V21REX1FQ0HRH"
+    }
+  ]
+}
