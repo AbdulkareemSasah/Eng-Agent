@@ -11,8 +11,8 @@
   },
   {
     "name": "engineer_turn_only",
-    "version": 2,
-    "code_sha256": "7476566659508d8eb157c3c67b30fcc45b2ebe56974b832afb204a0fb761a56d"
+    "version": 1,
+    "code_sha256": "cca2fafb2c488419753deadbd74d3eb1082b38c059c3f6b60a68725e152f20f2"
   },
   {
     "name": "finish",
@@ -31,8 +31,8 @@
   },
   {
     "name": "promote_revision",
-    "version": 2,
-    "code_sha256": "7476566659508d8eb157c3c67b30fcc45b2ebe56974b832afb204a0fb761a56d"
+    "version": 1,
+    "code_sha256": "cca2fafb2c488419753deadbd74d3eb1082b38c059c3f6b60a68725e152f20f2"
   },
   {
     "name": "read_state",
@@ -46,7 +46,7 @@
   },
   {
     "name": "sign_off_run",
-    "version": 2,
-    "code_sha256": "7476566659508d8eb157c3c67b30fcc45b2ebe56974b832afb204a0fb761a56d"
+    "version": 1,
+    "code_sha256": "cca2fafb2c488419753deadbd74d3eb1082b38c059c3f6b60a68725e152f20f2"
   }
 ]
