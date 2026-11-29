@@ -456,7 +456,11 @@ labels and a reference to the schedule when step 13 produces one.
 
 ### 4.6 The block `design_isolated_footing`
 
-Input: `subjects`, `reactions`, `service_cases`, `factored_cases` (references), `check_ids` (base id to id). Output:
+Input: `subjects`, `reactions`, `service_cases`, `factored_cases` (references), `check_ids` (base id to id), and
+`engineer_plan`, `engineer_depth`, `engineer_spacing` (references to the engineer's quantities that the workflow asks
+for early, owner answer OQ-Q97 of 2026-11-20; amendment B-635). The block passes them unchanged to every
+`harness.footing_resize` call (§4.4.4 requires the triple on each call); after `ask_engineer`, the answered values
+are the triple of that footing's `engineer_set` call. No value is derived or invented. Output:
 `design` (`harness.footing_design/1`) and `status` (`harness.footing_status/1`) for the subjects with both rows,
 or null when there are none (Q25), `closures` (each with the footing's last result, below), `decisions`,
 `verdict_sets`, `rounds`.
@@ -677,6 +681,7 @@ code-pack route (additive to engine §4.8).
 | Q30 | `FootingInput.model` is a `harness.file_input/1` reference, which does not locate the file; the CLI stages a `ModelFile` (spec 0006 §4.2.2). Where is a SAFE `.FDB` refused (FG-2)? | Lead | Decided by the lead (amendment B-639, owner's standing instruction; owner queue): `model` is a `ModelFile`, as in the edit cycle and the CLI; the run header records the file identity. An `.FDB` is refused at step 1, before any server call, with gap FG-2 (`test_safe_source_gap`). |
 | Q31 | AC21 says every ETABS server call is a read, but the working-copy setup calls `csi_launch` and `csi_open_model`, which the adapter classifies as writes | Lead | Decided by the lead (amendment B-639; owner queue): AC21 excludes the session setup calls of the working copy (launch and open); every model tool call is a read, and the original file hash is unchanged. |
 | Q32 | AC1 names `footing_safe_cross_check`, whose block and lock entry belong to T11 | Lead | Decided by the lead (amendment B-639; owner queue): T9 asserts the registration of `isolated_footing_design` and `design_isolated_footing` (and adds the block's lock entry); T11 asserts `footing_safe_cross_check`. T9 needs plan 0007 T9b's shipped registry merged (plan §3). |
+| Q29 | AC19 closes an eccentric (partial-contact) footing `NEEDS_ENGINEER` "with the gap" but names no closure `reason` | Lead | Decided by the lead (amendment B-635, owner's standing instruction; owner queue): the closure has status `NEEDS_ENGINEER` and reason `G-1`, the gap id; the bearing verdict keeps the BP precondition `FULL_CONTACT` as its evidence. |
 | FG-1 | Plan shapes other than square | — | `NotImplementedGap` |
 | FG-2 | SAFE as the source of column loads: SAFE models carry no column frames (SAFE §4.4); loads would come from `harness.joint_loads/1` with a sign change | Owner | After SAFE L5 and L8, a calc from joint loads with the punching dimensions as column sizes |
 | FG-3 | Footings cannot be resized in SAFE (SAFE SG-4); the cross-check uses the prepared geometry | Owner | Sasaah typed `csi_resize_area_rect` (SAFE Q5) |
