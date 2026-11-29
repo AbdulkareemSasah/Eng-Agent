@@ -342,6 +342,8 @@ tasks:
       - "packages/eng-harness/tests/unit/edit_cycle/test_exports.py"
       - "packages/eng-harness/tests/unit/calcs/test_change_set_check_v2.py"
       - "packages/eng-harness/tests/unit/edit_cycle/test_definition.py"  # amendment B-636: the version pin follows the bump the block lock requires
+      - "packages/eng-harness/tests/golden/edit_cycle/test_change_set_check.py"  # amendment B-636: the registration pin follows harness.change_set_check version 2 (AC31)
+      - "packages/eng-harness/tests/unit/test_errors.py"  # amendment B-636: the refusal-code list gains MODE_NOT_ALLOWED (AC31, AC23)
     max_changed_lines: 300
     max_sessions: 2
     tests_first:
@@ -600,6 +602,8 @@ unchanged (only its imports may change), except the version pin of `test_definit
 code hash is its module source, so editing `_cycle.py` and `__init__.py` changes the hash of `model_edit_cycle` and of
 the child blocks in those modules, and the block lock (`VERSION_BUMP_REQUIRED`) requires their versions to go up by one.
 T10 bumps exactly the versions the lock names and regenerates `blocks.lock.json`.
+The two other pins that AC31 changes by definition follow as well: the registration test of `harness.change_set_check`
+(version 2) and the refusal-code list of `tests/unit/test_errors.py` (`MODE_NOT_ALLOWED`).
 
 **T11 Review cycle** (WS steps 1 to 10 and 15). The definitions and basis fields of `column_design`, the scope and
 layout requests, the cycle with selection, analysis and design through the edit cycle's `run_and_summarize`, the frame
