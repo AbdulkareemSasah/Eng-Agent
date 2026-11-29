@@ -405,6 +405,11 @@ class Engine:
             return self._escalate(run_id, writer, "block_rule_violation", stop)
         except errors.StepError as stop:  # a failure that left the root block
             return self._escalate(run_id, writer, "unhandled_error", stop)
+        except ContractError, OSError, errors.RunLocked, errors.JournalIntegrityError:  # 4.4.2, 4.6 #10
+            raise
+        except Exception as error:  # block code's own error, for example KeyError: escalated like a StepError (AC74)
+            unhandled = errors.Escalation(f"{type(error).__name__}: {error}")
+            return self._escalate(run_id, writer, "unhandled_error", unhandled)
         value = out.model_dump(mode="json")
         stored = self._store.put("harness.run_output/1", {"value": value}, self._producer())
         done = {"output_ref": stored.result_id, "output_sha256": payload_sha256(value), "draft": ctx.draft}
