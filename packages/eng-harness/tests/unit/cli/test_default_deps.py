@@ -112,7 +112,7 @@ def test_port_builder_bound_and_run_id_drawn(tmp_path: Path, monkeypatch: pytest
         during.update(folder=run_folder(), stderr=rig.err.getvalue())
         return FakePorts(rig.log)
 
-    argv = ["run", WORKFLOW, "--no-wait", "--no-report", "--progress", "off"]
+    argv = ["run", WORKFLOW, "--no-wait", "--no-report", "--progress", "plain"]
     assert rig.main(*argv, port_builder=stub_builder) == ExitCode.OK, rig.err.getvalue()
     [run_id] = rig.run_ids()
     assert run_id.startswith("run_")
@@ -121,3 +121,31 @@ def test_port_builder_bound_and_run_id_drawn(tmp_path: Path, monkeypatch: pytest
     assert f"run id: {run_id}\n" in during["stderr"]
     assert rig.engines[-1].run_request is not None
     assert rig.engines[-1].run_request.run_id == run_id
+
+
+def test_run_id_line_follows_the_progress_mode(tmp_path: Path) -> None:
+    # AC66, amendment B-664: plain prints `run id: <id>`, json prints one run_id object, off prints nothing.
+    import json
+    from typing import Any
+
+    from helpers.cli_deps import WORKFLOW, FakePorts, Rig
+
+    from eng_harness.cli import ExitCode
+
+    def stub_builder(*args: Any, **kwargs: Any) -> Any:
+        return FakePorts([])
+
+    for mode in ("plain", "json", "off"):
+        rig = Rig(tmp_path / mode)
+        argv = ["run", WORKFLOW, "--no-wait", "--no-report", "--progress", mode]
+        assert rig.main(*argv, port_builder=stub_builder) == ExitCode.OK, rig.err.getvalue()
+        [run_id] = rig.run_ids()
+        first = rig.err.getvalue().splitlines()[0] if rig.err.getvalue() else ""
+        if mode == "plain":
+            assert first == f"run id: {run_id}"
+        elif mode == "json":
+            line = json.loads(first)
+            assert (line["event"], line["run_id"]) == ("run_id", run_id)
+            assert line["at"].startswith("2026-01-01T00:00:00.")
+        else:
+            assert "run id" not in rig.err.getvalue()

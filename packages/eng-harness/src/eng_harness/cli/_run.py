@@ -147,7 +147,7 @@ def _command(args: Namespace, deps: CliDeps, *, resume: bool) -> int:
             else:  # step 1 (AC66): the run id is drawn, filled and shown before any port is built
                 run_id = f"run_{deps.ids.new_ulid()}"
                 cell.fill(run_id)
-                deps.stderr.write(f"run id: {run_id}\n")
+                _announce_run_id(args, deps, run_id)
                 plan = _run_plan(args, deps, registry, config, run_id)
             answers = _answers(args, config, plan, resume=resume)
             try:
@@ -395,12 +395,28 @@ def _answers(args: Namespace, config: HarnessConfig, plan: _Plan, *, resume: boo
     return lambda rid: cast("Mapping[str, JsonValue] | None", payload.get(rid))
 
 
+def _progress_mode(args: Namespace, deps: CliDeps) -> Mode | None:
+    """The resolved progress mode (spec 4.3): `None` for `off`; `auto` is `terminal` on a terminal, else `plain`."""
+    if args.progress == "off":
+        return None
+    return _MODES.get(args.progress) or ("terminal" if deps.stderr.isatty() else "plain")
+
+
+def _announce_run_id(args: Namespace, deps: CliDeps, run_id: str) -> None:
+    """The run id line on standard error before any port is built (spec 4.2.2 step 1, AC66, amendment B-664)."""
+    mode = _progress_mode(args, deps)
+    if mode == "json":  # one object, its `at` formatted as the json progress lines format theirs
+        deps.stderr.write(json.dumps({"at": deps.clock.now(), "event": "run_id", "run_id": run_id}) + "\n")
+    elif mode is not None:  # terminal and plain
+        deps.stderr.write(f"run id: {run_id}\n")
+
+
 def _progress(
     args: Namespace, deps: CliDeps, config: HarnessConfig, workspace: Workspace, workflow: str
 ) -> TerminalProgress | None:
-    if args.progress == "off":
+    mode = _progress_mode(args, deps)
+    if mode is None:
         return None
-    mode = _MODES.get(args.progress) or ("terminal" if deps.stderr.isatty() else "plain")
     renderer = ProgressRenderer(mode, ExpectedTimes.build(workspace.root, workflow, config.progress))
     return TerminalProgress(renderer, deps.stderr, mode=mode, queue_lines=config.progress.queue_lines)
 

@@ -183,7 +183,10 @@ def test_progress_modes_and_streams(tmp_path: Path) -> None:
         return rig.err.getvalue()
 
     events = [json.loads(line) for line in stderr_of("--progress", "json").splitlines()]
-    assert [e["event"] for e in events][:1] == ["run_started"]
+    # AC66, amendment B-664: in json mode the run id line is the first object, before the progress lines.
+    assert set(events[0]) == {"at", "event", "run_id"}
+    assert (events[0]["event"], events[0]["run_id"].startswith("run_")) == ("run_id", True)
+    assert [e["event"] for e in events][1:2] == ["run_started"]
     plain = stderr_of("--progress", "plain")
     assert plain.startswith("run_started") or "run" in plain.splitlines()[0]
     assert stderr_of("--progress", "off") == ""
