@@ -197,3 +197,16 @@ def test_local_workspace_error_skips_workspace_config(tmp_path: Path, monkeypatc
     assert seen[2][0].page.max_body_bytes == 4096
     assert seen[2][1] == from_env
     assert seen[2][2] == env_both
+
+
+def test_calc_section(tmp_path: Path) -> None:
+    # Spec Q25 (owner, 2026-11-29): `[calc] max_items` is required, with no default; a configuration without it is
+    # refused with a ConfigError naming the key. Any small integer is a software limit in this fixture.
+    loaded = load_config(_write(tmp_path / "ok.toml", "[calc]\nmax_items = 1000\n"))
+    assert loaded.calc is not None
+    assert loaded.calc.max_items == 1000
+    assert load_config(None).calc is None
+    for text in ("[calc]\n", "[calc]\nmax_items = 0\n"):
+        with pytest.raises(ConfigError) as caught:
+            load_config(_write(tmp_path / "bad.toml", text))
+        assert caught.value.key == "calc.max_items"
