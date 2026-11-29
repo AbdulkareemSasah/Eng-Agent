@@ -2,7 +2,7 @@
   "source": "eng-harness spec 0013 section 4.4.2 (rules E2, E3, E6); synthetic data, no project value",
   "method_ref": "\u00a74.4.2 E6",
   "synthetic": true,
-  "derivation": "Five selected columns covering E2 and E6 not_checked reasons (E2 missing-combination check runs before E6 shape/layout exits per spec 0013 \u00a74.4.2 order): C1 (circular C_CIRC) has no force rows for ULS1/ULS2 -> FORCES_MISSING and SHAPE_NOT_CHECKED (gap null), no items; C2 (other W1) has no force rows -> FORCES_MISSING and SHAPE_NOT_CHECKED (gap null), no items; C3 (rectangular TUBE 300x300 without layout) has no force rows -> FORCES_MISSING and LAYOUT_MISSING (gap null), no items; C4 (rectangular C40 400x400 with 2x2 layout, A_bar=500 -> Ag=160000.0, count=2*2+2*2-4=4, Ast=2000.0) has ULS1 row but lacks ULS2 -> FORCES_MISSING (gap null), emits max_axial_strength and axial_flexure_uniaxial for ULS1 and longitudinal_reinforcement_limits for C4; C5 (rectangular C40x60 400x600 with 3x4 layout, A_bar=500 -> Ag=240000.0, count=2*3+2*4-4=10, Ast=5000.0) has ULS1 and ULS2 rows -> AXES_UNDECLARED (gap CW-G9), emits max_axial_strength for ULS1 and ULS2 and longitudinal_reinforcement_limits for C5, no axial_flexure_uniaxial.",
+  "derivation": "Five selected columns covering E2, E6, E7 and E8 (version 2). C1 (circular C_CIRC, C30) has no force rows for ULS1/ULS2 -> FORCES_MISSING and SHAPE_NOT_CHECKED (gap null) and, as a concrete column, the entry host_design_verdict (gap CW-G1); no items. C2 (other W1, S355 steel) and C3 (rectangular TUBE 300x300, S355 steel, no layout) are host_only with MATERIAL_NOT_CONCRETE (material_type steel): no items and no not_checked entries (FORCES_MISSING and LAYOUT_MISSING no longer apply to them; amendment B-649). C4 (rectangular C40 400x400 with 2x2 layout, A_bar=500 -> Ag=160000.0, count=2*2+2*2-4=4, Ast=2000.0) has a ULS1 row but lacks ULS2 -> FORCES_MISSING and host_design_verdict; emits max_axial_strength and axial_flexure_uniaxial for ULS1 and longitudinal_reinforcement_limits for C4. C5 (rectangular C40x60 400x600 with 3x4 layout, A_bar=500 -> Ag=240000.0, count=2*3+2*4-4=10, Ast=5000.0) has ULS1 and ULS2 rows -> AXES_UNDECLARED (gap CW-G9) and host_design_verdict; emits max_axial_strength for ULS1 and ULS2 and longitudinal_reinforcement_limits for C5, no axial_flexure_uniaxial.",
   "input": {
     "selection": {
       "calc": {
@@ -240,6 +240,26 @@
           "citation": null
         }
       }
+    },
+    "materials": {
+      "materials": [
+        {
+          "name": "C30",
+          "type": "concrete",
+          "E_MPa": 1.0,
+          "nu_ratio": 0.0,
+          "gamma_kN_m3": 0.0,
+          "fc_MPa": 30.0
+        },
+        {
+          "name": "S355",
+          "type": "steel",
+          "E_MPa": 1.0,
+          "nu_ratio": 0.0,
+          "gamma_kN_m3": 0.0,
+          "fy_MPa": 355.0
+        }
+      ]
     }
   },
   "refs": {
@@ -248,7 +268,8 @@
     "sections": "res_01KCD000000000000000000003",
     "layouts": "res_01KCD000000000000000000004",
     "combinations": "res_01KCD000000000000000000005",
-    "basis": "res_01KCD000000000000000000006"
+    "basis": "res_01KCD000000000000000000006",
+    "materials": "res_01KCD000000000000000000007"
   },
   "expected": {
     "items": {
@@ -418,24 +439,9 @@
         "gap": null
       },
       {
-        "frame_id": "C2",
-        "code": "FORCES_MISSING",
-        "gap": null
-      },
-      {
-        "frame_id": "C2",
-        "code": "SHAPE_NOT_CHECKED",
-        "gap": null
-      },
-      {
-        "frame_id": "C3",
-        "code": "FORCES_MISSING",
-        "gap": null
-      },
-      {
-        "frame_id": "C3",
-        "code": "LAYOUT_MISSING",
-        "gap": null
+        "frame_id": "C1",
+        "code": "host_design_verdict",
+        "gap": "CW-G1"
       },
       {
         "frame_id": "C4",
@@ -443,9 +449,31 @@
         "gap": null
       },
       {
+        "frame_id": "C4",
+        "code": "host_design_verdict",
+        "gap": "CW-G1"
+      },
+      {
         "frame_id": "C5",
         "code": "AXES_UNDECLARED",
         "gap": "CW-G9"
+      },
+      {
+        "frame_id": "C5",
+        "code": "host_design_verdict",
+        "gap": "CW-G1"
+      }
+    ],
+    "host_only": [
+      {
+        "frame_id": "C2",
+        "code": "MATERIAL_NOT_CONCRETE",
+        "material_type": "steel"
+      },
+      {
+        "frame_id": "C3",
+        "code": "MATERIAL_NOT_CONCRETE",
+        "material_type": "steel"
       }
     ]
   },

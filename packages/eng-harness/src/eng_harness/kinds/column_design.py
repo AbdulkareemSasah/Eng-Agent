@@ -100,8 +100,16 @@ class _Item(_P):
 
 class _Miss(_P):
     frame_id: Label
-    code: Literal["FORCES_MISSING", "AXES_UNDECLARED", "SHAPE_NOT_CHECKED", "LAYOUT_MISSING"]
+    code: Literal["FORCES_MISSING", "AXES_UNDECLARED", "SHAPE_NOT_CHECKED", "LAYOUT_MISSING", "host_design_verdict"]
     gap: Label | None = None
+
+
+class _HostOnly(_P):
+    """A column whose material is not concrete: checked by the host only (spec 0013 4.4.2 E7, amendment B-649)."""
+
+    frame_id: Label
+    code: Literal["MATERIAL_NOT_CONCRETE"]
+    material_type: Label
 
 
 class ColumnGoverning(_P):
@@ -308,6 +316,7 @@ class ColumnCheckItems(CalcPayload):
 
     items: dict[str, list[_Item]]
     not_checked: list[_Miss]
+    host_only: list[_HostOnly] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _check_ids_and_subjects(self) -> Self:

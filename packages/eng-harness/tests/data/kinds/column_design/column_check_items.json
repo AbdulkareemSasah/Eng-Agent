@@ -101,9 +101,21 @@
   },
   "not_checked": [
     {
+      "frame_id": "C1",
+      "code": "host_design_verdict",
+      "gap": "CW-G1"
+    },
+    {
       "frame_id": "C2",
       "code": "LAYOUT_MISSING",
       "gap": null
+    }
+  ],
+  "host_only": [
+    {
+      "frame_id": "C3",
+      "code": "MATERIAL_NOT_CONCRETE",
+      "material_type": "steel"
     }
   ]
 }

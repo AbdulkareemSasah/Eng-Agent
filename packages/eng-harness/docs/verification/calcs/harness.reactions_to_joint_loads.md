@@ -2,7 +2,7 @@
 
 - Calc id: `harness.reactions_to_joint_loads`
 - Version: 1
-- Content hash: `756980b9c8e98425fb07c84bf80bd9182d57cae39cb257ce568028c3863cd205` (from `calcs.lock.json`; any later change to the calc or to a module it imports changes it and the owner re-verifies)
+- Content hash: `7e933fbf37da13df38440aaa85596a47860d3642ef9020180090ef746b8b4b2b` (from `calcs.lock.json`; any later change to the calc or to a module it imports changes it and the owner re-verifies)
 - Status: draft (not approved; ADR-0028 section 4: no entry in `approvals.yaml`)
 - Method source: eng-harness spec 0010 section 4.9 items M1 to M4 (and step 2), acceptance criterion AC24; basis field `compare.length_mm` read as spec 0003 section 4.4 states (confirmed, unit mm, value >= 0); sign negation as BP section 4.1 (action and reaction); soft engineering outcomes as payload statuses per spec 0003 section 4.2
 - Constants: two `Cited`: zero length 0 mm (lower bound of `compare.length_mm`, spec 0003 4.4) and calc version 1. The length tolerance is the basis field, never a literal. No engineering number.
