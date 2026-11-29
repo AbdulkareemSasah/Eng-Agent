@@ -582,7 +582,7 @@ embedded), `complete`.
 **Edge cases.** An effect whose before value already equals the expected value is `match` (the write was a no-op). A
 section-thickness change changes every area that uses the section (S-12 §2). The workflow expresses this as one `set`
 effect on `model.sections/1`, never as per-area effects. The S-12 read-back gaps (frame distributed loads, pattern
-definitions, area-section thickness, restraints) give `not_read` until spec 0002 supplies typed table reads (S12-G8).
+definitions, area-section thickness, restraints) give `not_read` until spec 0002 supplies typed table reads (S12-G8; frame sections only, spec 0002 plan task T25; the area-section thickness stays open).
 Seismic parameters have no neutral kind and no tool (S12-G5), so there is no effect for them. A change set holding one
 is refused by spec 0007 (gap CG-1). A `remove` effect whose object is still present is `mismatch`. An effect under a
 key that occurs more than once on the after side is compared with every object under it and is `match` only when all
