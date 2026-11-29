@@ -343,6 +343,12 @@ defines its method; values are synthetic and say so.
   a tool save, then the resume meets no `host_state_mismatch` (§4.10; spec 0002 §4.5.3). Tests:
   `tests/workflow/adapters/test_csi_tool_saves.py::test_save_result_carries_post_save_revision`,
   `::test_save_then_write_under_one_approval`, `::test_resume_after_tool_save_has_no_mismatch`.
+- AC44. **[added: B-663]** Given step 7's result without `saved_file` (the worker died after the host applied the
+  save, the engineer answered `engine.in_flight` `applied`, and the save tool has no read-back: spec 0001 §4.5.3, spec
+  0002 §4.5.9), when the block reads the snapshot, then it raises nothing: it escalates (`ctx.escalate`, `run_escalated`
+  reason `block_escalation`, status `NEEDS_ENGINEER`) with a detail naming the missing snapshot, in both the empty-set
+  path and the apply path; no snapshot name or hash is guessed. Test:
+  `tests/unit/edit_cycle/test_snapshot_missing.py::test_missing_saved_file_escalates`.
 - AC32. Given the kinds of §4.2, then the report renders them through registered renderers with a source on every value
   cell, and adds the timings of §4.9. Test: `tests/unit/report/test_edit_cycle_renderers.py::test_renderers_and_sources`.
 

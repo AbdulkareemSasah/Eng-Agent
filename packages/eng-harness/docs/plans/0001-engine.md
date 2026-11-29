@@ -734,6 +734,20 @@ tasks:
       - "packages/eng-harness/tests/replay/test_host_state.py::test_pre_save_completed_without_model_saved"
     covers: [AC73]
     depends_on: [T24]
+  - id: T26
+    title: A block exception other than StepError escalates with unhandled_error on run and resume
+    # Amendment (B-663, documents only; lead decision): new (spec 4.4.2, AC74). The B-206 crash matrix showed a block
+    # KeyError escaping Engine.resume (no run_escalated, the run left open). Work item B-665.
+    files:
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/engine/_runner.py"
+      - "packages/eng-harness/tests/workflow/test_unhandled_block_error.py"
+    max_changed_lines: 80
+    max_sessions: 1
+    tests_first:
+      - "packages/eng-harness/tests/workflow/test_unhandled_block_error.py::test_block_exception_escalates"
+    covers: [AC74]
+    depends_on: [T25]
 ---
 
 # Implementation plan: eng-harness engine
