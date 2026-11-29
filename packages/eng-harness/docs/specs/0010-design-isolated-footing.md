@@ -456,7 +456,11 @@ labels and a reference to the schedule when step 13 produces one.
 
 ### 4.6 The block `design_isolated_footing`
 
-Input: `subjects`, `reactions`, `service_cases`, `factored_cases` (references), `check_ids` (base id to id). Output:
+Input: `subjects`, `reactions`, `service_cases`, `factored_cases` (references), `check_ids` (base id to id), and
+`engineer_plan`, `engineer_depth`, `engineer_spacing` (references to the engineer's quantities that the workflow asks
+for early, owner answer OQ-Q97 of 2026-11-20; amendment B-635). The block passes them unchanged to every
+`harness.footing_resize` call (§4.4.4 requires the triple on each call); after `ask_engineer`, the answered values
+are the triple of that footing's `engineer_set` call. No value is derived or invented. Output:
 `design` (`harness.footing_design/1`) and `status` (`harness.footing_status/1`) for the subjects with both rows,
 or null when there are none (Q25), `closures` (each with the footing's last result, below), `decisions`,
 `verdict_sets`, `rounds`.
@@ -674,6 +678,7 @@ code-pack route (additive to engine §4.8).
 | Q26 | The registry and CalcPort declare and store one fixed `output_kind` per calc (calcs §4.2, §4.5, §4.12) | Lead, then owner | Decided (owner answer of 2026-11-26; amendment B-613): use `harness.footing_rows_dims`, `harness.footing_rows_design` and `harness.footing_rows_status` with a shared implementation and fixed output kinds (§4.4.7). The existing framework serves all three |
 | Q27 | The copied kinds have no issue or payload `complete` field | Lead, then owner | Decided (owner answer of 2026-11-26; amendment B-613): a requested id found in neither input is a programming error. Refuse it with `ContractError` `INVALID_ARGUMENT` and store no result. The footing kinds stay as merged |
 | Q28 | Step 13 needs a filtered `harness.footing_subjects/1` reference for runs with both qualifying subjects and early closures. The merged schedule requires a stored reference under `require_refs` | Lead | Decided by the lead (amendment B-613), following the owner answer to Q26 of 2026-11-26: add `harness.footing_rows_subjects` to the shared implementation with fixed input and output kind `harness.footing_subjects/1`. Step 13 uses it to build the filtered subjects reference, and T7b registers and verifies it |
+| Q29 | AC19 closes an eccentric (partial-contact) footing `NEEDS_ENGINEER` "with the gap" but names no closure `reason` | Lead | Decided by the lead (amendment B-635, owner's standing instruction; owner queue): the closure has status `NEEDS_ENGINEER` and reason `G-1`, the gap id; the bearing verdict keeps the BP precondition `FULL_CONTACT` as its evidence. |
 | FG-1 | Plan shapes other than square | — | `NotImplementedGap` |
 | FG-2 | SAFE as the source of column loads: SAFE models carry no column frames (SAFE §4.4); loads would come from `harness.joint_loads/1` with a sign change | Owner | After SAFE L5 and L8, a calc from joint loads with the punching dimensions as column sizes |
 | FG-3 | Footings cannot be resized in SAFE (SAFE SG-4); the cross-check uses the prepared geometry | Owner | Sasaah typed `csi_resize_area_rect` (SAFE Q5) |
