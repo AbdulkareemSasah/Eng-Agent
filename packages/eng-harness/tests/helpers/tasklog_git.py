@@ -1,8 +1,11 @@
 """Temporary Git repositories and worktrees for task-log tests."""
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
+
+import pytest
 
 INTEGRATION_BRANCH = "build/v1"
 LOG_BRANCH = "eng-tasklog"
@@ -41,6 +44,37 @@ def make_repository(root: Path, branch: str = INTEGRATION_BRANCH) -> Path:
     git(root, "add", "--all")
     git(root, "commit", "-m", "Seed worktree fixture")
     return root
+
+
+def isolate_git_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Drop inherited GIT_* variables and fix the commit dates so fixture commits are reproducible."""
+    for name in os.environ.copy():
+        if name.startswith("GIT_"):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
+
+
+def commit_bytes(repo: Path, relative_path: str, data: bytes, message: str) -> str:
+    """Write `data` to `relative_path` in `repo`, commit exactly that file and return the new commit SHA."""
+    path = repo / relative_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    git(repo, "add", relative_path)
+    git(repo, "commit", "-m", message)
+    return git(repo, "rev-parse", "HEAD").strip()
+
+
+def blob_oid(repo: Path, commit: str, relative_path: str) -> str:
+    """Return the blob object name of `relative_path` in `commit`."""
+    return git(repo, "rev-parse", f"{commit}:{relative_path}").strip()
+
+
+def remove_loose_object(repo: Path, oid: str) -> None:
+    """Delete the loose object `oid` of a non-bare repository so Git can no longer read its content."""
+    (repo / ".git" / "objects" / oid[:2] / oid[2:]).unlink()
 
 
 def add_log_worktree(repo: Path, path: Path, *, sparse: bool = True) -> Path:
