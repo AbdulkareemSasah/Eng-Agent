@@ -726,6 +726,24 @@ tasks:
       - "packages/eng-harness/tests/unit/edit_cycle/test_snapshot_missing.py::test_missing_saved_file_escalates"
     covers: [AC44]
     depends_on: [T9b]
+  - id: T19
+    title: Prompt counts and timings include the run_and_summarize block that follows each cycle
+    # Amendment (B-666, documents only; lead decision): new (spec AC26, AC29). The B-205 writer found that
+    # report/_edit_cycle.py _cycles() assigns only edit_cycle_once blocks to a cycle, while D-3 and the engineer turn run
+    # in the sibling run_and_summarize (or engineer_turn_only) block that follows it, so count_prompts misses them (AC26)
+    # and the turn waits and wall time are short. A cycle now extends to that sibling block. The held B-205 test
+    # test_unclassified_messages_use_the_prompt is added. Work item B-666.
+    files:
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/report/_edit_cycle.py"
+      - "packages/eng-harness/tests/workflow/edit_cycle/test_prompts.py"
+      - "packages/eng-harness/tests/unit/edit_cycle/test_timings.py"
+    max_changed_lines: 80
+    max_sessions: 1
+    tests_first:
+      - "packages/eng-harness/tests/workflow/edit_cycle/test_prompts.py::test_unclassified_messages_use_the_prompt"
+    covers: [AC26, AC29]
+    depends_on: [T11]
 ---
 
 # Implementation plan: eng-harness model edit cycle (spec 0007)
