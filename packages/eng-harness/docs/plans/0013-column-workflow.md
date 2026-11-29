@@ -341,6 +341,7 @@ tasks:
       - "packages/eng-harness/tests/unit/test_engine_column_amendments.py"
       - "packages/eng-harness/tests/unit/edit_cycle/test_exports.py"
       - "packages/eng-harness/tests/unit/calcs/test_change_set_check_v2.py"
+      - "packages/eng-harness/tests/unit/edit_cycle/test_definition.py"  # amendment B-636: the version pin follows the bump the block lock requires
     max_changed_lines: 300
     max_sessions: 2
     tests_first:
@@ -595,7 +596,10 @@ plan 0005 T4 lock. Its writer's trial passed the gate with exactly that file set
 `run_started`; the edit cycle exports `read_state`, `apply_change_set`, `run_and_summarize` and `finish`, and
 `apply_change_set` takes a change-set reference; `harness.change_set_check` version 2 accepts a
 `harness.generated_change_set/1` reference beside the answer field. The edit-cycle suite of plan 0007 passes
-unchanged (only its imports may change).
+unchanged (only its imports may change), except the version pin of `test_definition.py` (amendment B-636): a block's
+code hash is its module source, so editing `_cycle.py` and `__init__.py` changes the hash of `model_edit_cycle` and of
+the child blocks in those modules, and the block lock (`VERSION_BUMP_REQUIRED`) requires their versions to go up by one.
+T10 bumps exactly the versions the lock names and regenerates `blocks.lock.json`.
 
 **T11 Review cycle** (WS steps 1 to 10 and 15). The definitions and basis fields of `column_design`, the scope and
 layout requests, the cycle with selection, analysis and design through the edit cycle's `run_and_summarize`, the frame

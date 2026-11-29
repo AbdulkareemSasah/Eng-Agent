@@ -212,7 +212,8 @@ values are synthetic and say so.
   `RunRefused` `MODE_NOT_ALLOWED` before `run_started`; given the edit-cycle module, then `read_state`,
   `apply_change_set`, `run_and_summarize` and `finish` are exported and `apply_change_set` accepts a change-set
   reference; given a `harness.generated_change_set/1` reference, then `harness.change_set_check` version 2 checks it
-  like an answer (rules K1 to K7) and records the source; the edit-cycle suite passes unchanged. Tests:
+  like an answer (rules K1 to K7) and records the source; the edit-cycle suite passes unchanged except the version pins
+  that the block lock requires after the edit-cycle modules change (amendment B-636). Tests:
   `tests/unit/test_engine_column_amendments.py::test_allowed_modes_refused`,
   `tests/unit/edit_cycle/test_exports.py::test_child_blocks_exported`,
   `tests/unit/calcs/test_change_set_check_v2.py::test_accepts_generated_set`.
