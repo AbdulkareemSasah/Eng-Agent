@@ -710,6 +710,22 @@ tasks:
       - "packages/eng-harness/tests/golden/edit_cycle/test_expected_effects.py::test_sections_absent"
     covers: [AC39]
     depends_on: [T14, T4b, T16]  # T16 (B-545) and T17 share change_set_check.py, calcs.lock.json, harness.change_set_check.md and test_change_set_check.py (B-543)
+  - id: T18
+    title: The block escalates when step 7 has no saved_file
+    # Amendment (B-663, documents only; lead decision): new (spec AC44). After an engineer-applied csi_save_model the
+    # step result is empty (spec 0001 4.5.3; spec 0002 4.5.9: no read-back), and _cycle.py read saved_file with a
+    # KeyError (B-206 diagnosis). The block escalates instead (the _finish.py pattern); no snapshot is guessed or
+    # re-taken (a second save risks ApprovalVoid and a second write). Work item B-663.
+    files:
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/workflows/model_edit_cycle/_cycle.py"
+      - "packages/eng-harness/tests/unit/edit_cycle/test_snapshot_missing.py"
+    max_changed_lines: 60
+    max_sessions: 1
+    tests_first:
+      - "packages/eng-harness/tests/unit/edit_cycle/test_snapshot_missing.py::test_missing_saved_file_escalates"
+    covers: [AC44]
+    depends_on: [T9b]
 ---
 
 # Implementation plan: eng-harness model edit cycle (spec 0007)
