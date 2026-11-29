@@ -669,6 +669,7 @@ pause file named then (PAUSE-2026-11-25b.md) was never pushed; the questions are
 reworded by B-597, #527) and in [docs/build/resume/PAUSE-2026-11-26.md](docs/build/resume/PAUSE-2026-11-26.md).
 
 New on 2026-11-26: OQ-Q105 and OQ-Q106 below; the Revit `_errors.py` gap OQ-G15 (6.3).
+New on 2026-11-29: OQ-Q107 and OQ-Q108 below (B-400 and B-290 blocked); OQ-G16 (6.3); lead decisions to confirm: spec 0011 Q12 (B-629), spec 0010 Q29 to Q32 (B-635, B-639), spec 0013 Q18 to Q20 (B-638), plan 0013 T10 version pins (B-636), plan 0009 T10b files (B-642). OQ-G15 closed by B-632 and B-633; OQ-Q106 follow-up done by B-631.
 
 ### 6.1 Approvals
 
@@ -701,6 +702,7 @@ New on 2026-11-26: OQ-Q105 and OQ-Q106 below; the Revit `_errors.py` gap OQ-G15 
 
 | Id | Gap | Recommendation |
 |---|---|---|
+| OQ-G16 | `harness.expected_effects` accepts only engineer-answer change sets; a generated change set (spec 0013 AC31, B-289) reaches validation but not the effects calc | A plan task before plan 0013 T12/T13 |
 | OQ-G15 | `adapters/revit/_errors.py` maps the `duplicate_family_type` reply `invalid_request` "already exists" to INVALID_ARGUMENT, against spec 0011 section 4.7 (found by the B-239 review; outside T10 files; the AC21 test tolerates it) | A documents amendment giving the mapping a plan task, then a small code work item |
 | OQ-G1 | CSI `Ton` unit systems: metric tonne-force or short ton-force? Until confirmed, `eng-contract` refuses them (contract G-1) | Confirm from the CSI API documentation or a local check |
 | OQ-G2 | CSI mass and time units are not mapped in `eng-contract` 0.1 (G-2) | Map when an adapter needs masses |
@@ -721,6 +723,8 @@ New on 2026-11-26: OQ-Q105 and OQ-Q106 below; the Revit `_errors.py` gap OQ-G15 
 
 | Id | Question | Lead's recommendation and what the build did |
 |---|---|---|
+| OQ-Q108 | Plan 0013 T11 (B-290, column workflow): the merged column calcs cannot give the review what spec Q19 and AC18 need. `column_demands` flags steel rectangular sections LAYOUT_MISSING (no material split); `kinds/column_design._Miss.code` has no `host_design_verdict`, so CW-G1 cannot be added; code-pack gap ids (G-1 to G-3) have no path into `column_review.gaps` | Decide the calc-side rule (material split in demands, CW-G1 and gap ids in the review), then a plan task for those calc changes before T11 |
+| OQ-Q107 | Plan 0010 T9 (B-400, footing workflow): step 5 needs `model.sections/1` and column frames with kind and joints, which the merged ETABS model-state reader does not produce (spec 0002 gaps S12-G8, H-G5); also undecided: the home of `code_pack_check` (AC5 with the block-import rules), the early engineer-triple ask (B-635), steps 15 and 16 and early closures on `FootingOutput` | Close the reader gaps (adapter task) or route sections and joints another way; answer the three design points |
 | OQ-Q106 | **ANSWERED by the owner on 2026-11-25 (live session): yes.** Spec 0011 section 4.10: after a lost `revit_open_model` reply with `activate=false`, the active document is unchanged by a background open, so "the path is another document" proves nothing. | B-239 decides `unknown` (not `not_applied`) for `activate=false`. Follow-up: a documents amendment so the section 4.10 table says so. |
 | OQ-Q105 | Spec 0014 AC14 says a reply with no calculated connection gives PRECONDITION_FAILED (`analysis_current`); B-307 returns ERROR verdicts when the uncalculated connections carry host `errors`. Which reading? | Recommendation: keep the ERROR verdicts (they keep the host text, AC12, and never give a passing set) and amend AC14 to say so. B-307 merged (#528) with this behaviour. |
 | OQ-Q104 | **ANSWERED by the owner on 2026-11-20: option (a), a second input harness.revit_structure/1** as the source of element_id and type_id; a documents amendment of spec 0011 section 4.11 and plan 0011 T12 (with the ambiguous and conflict row schemas) comes first, then B-241. **BLOCKING B-241 (plan 0011 T12, calc harness.frame_element_map) and G.T7/G.T8 after it.** Spec 0011 section 4.11 requires element_id and type_id on each map pair, but the only listed inputs are model.frame_placements/1 (plus optional links and basis), whose Frame has neither field; those ids exist only on harness.revit_structure/1. The ambiguous and conflict row schemas are also underspecified | Options (writer note .lead/reports/b241-writer.md): (a) add a harness.revit_structure/1 input; (b) retype elements to harness.revit_structure/1; (c) drop element_id/type_id from pairs. Lead leaning: (a). No code written yet |
