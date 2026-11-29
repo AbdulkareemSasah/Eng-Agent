@@ -142,7 +142,13 @@ def _command(args: Namespace, deps: CliDeps, *, resume: bool) -> int:
     try:
         with install_interrupt_handler(cell, deps.clock, deps.stdout, deps.stderr):
             providers = deps.providers_loader(config.providers)
-            plan = _resume_plan(args, workspace, registry, store) if resume else _run_plan(args, deps, registry, config)
+            if resume:
+                plan = _resume_plan(args, workspace, registry, store)
+            else:  # step 1 (AC66): the run id is drawn, filled and shown before any port is built
+                run_id = f"run_{deps.ids.new_ulid()}"
+                cell.fill(run_id)
+                _announce_run_id(args, deps, run_id)
+                plan = _run_plan(args, deps, registry, config, run_id)
             answers = _answers(args, config, plan, resume=resume)
             try:
                 built = port_builder(
@@ -203,7 +209,7 @@ class _PortParts:
     decision: DecisionPort
 
 
-def _run_plan(args: Namespace, deps: CliDeps, registry: Registry, config: HarnessConfig) -> _Plan:
+def _run_plan(args: Namespace, deps: CliDeps, registry: Registry, config: HarnessConfig, run_id: str) -> _Plan:
     """Steps 1 and 2 of `run`: the workflow, the input and the options; nothing is created."""
     workflow = next((b for b in registry.blocks if isinstance(b, WorkflowDef) and b.name == args.workflow), None)
     if workflow is None:
@@ -217,7 +223,14 @@ def _run_plan(args: Namespace, deps: CliDeps, registry: Registry, config: Harnes
 
     def start(engine: EngineLike, basis_ref: str) -> Awaitable[RunOutcome]:
         return engine.start(
-            RunRequest(workflow=workflow.name, input=data, basis_ref=basis_ref, mode=mode, run_class=run_class)
+            RunRequest(
+                workflow=workflow.name,
+                input=data,
+                basis_ref=basis_ref,
+                mode=mode,
+                run_class=run_class,
+                run_id=run_id,
+            )
         )
 
     return _Plan(workflow.name, run_class, start, workflow, None, files, visible)
@@ -382,12 +395,28 @@ def _answers(args: Namespace, config: HarnessConfig, plan: _Plan, *, resume: boo
     return lambda rid: cast("Mapping[str, JsonValue] | None", payload.get(rid))
 
 
+def _progress_mode(args: Namespace, deps: CliDeps) -> Mode | None:
+    """The resolved progress mode (spec 4.3): `None` for `off`; `auto` is `terminal` on a terminal, else `plain`."""
+    if args.progress == "off":
+        return None
+    return _MODES.get(args.progress) or ("terminal" if deps.stderr.isatty() else "plain")
+
+
+def _announce_run_id(args: Namespace, deps: CliDeps, run_id: str) -> None:
+    """The run id line on standard error before any port is built (spec 4.2.2 step 1, AC66, amendment B-664)."""
+    mode = _progress_mode(args, deps)
+    if mode == "json":  # one object, its `at` formatted as the json progress lines format theirs
+        deps.stderr.write(json.dumps({"at": deps.clock.now(), "event": "run_id", "run_id": run_id}) + "\n")
+    elif mode is not None:  # terminal and plain
+        deps.stderr.write(f"run id: {run_id}\n")
+
+
 def _progress(
     args: Namespace, deps: CliDeps, config: HarnessConfig, workspace: Workspace, workflow: str
 ) -> TerminalProgress | None:
-    if args.progress == "off":
+    mode = _progress_mode(args, deps)
+    if mode is None:
         return None
-    mode = _MODES.get(args.progress) or ("terminal" if deps.stderr.isatty() else "plain")
     renderer = ProgressRenderer(mode, ExpectedTimes.build(workspace.root, workflow, config.progress))
     return TerminalProgress(renderer, deps.stderr, mode=mode, queue_lines=config.progress.queue_lines)
 
