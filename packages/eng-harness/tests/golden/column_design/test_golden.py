@@ -53,6 +53,7 @@ CALCS = {
             "selection": "harness.column_selection/1",
             "forces": "forces.member_end/1",
             "sections": "model.sections/1",
+            "materials": "model.materials/1",
             "layouts": "basis.engineer_input/1",
             "combinations": "basis.engineer_input/1",
             "basis": "basis.design_basis/1",

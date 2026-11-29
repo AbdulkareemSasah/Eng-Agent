@@ -242,6 +242,7 @@ def _meta() -> InputMeta:
         "layouts": "basis.engineer_input/1",
         "combinations": "basis.engineer_input/1",
         "basis": "basis.design_basis/1",
+        "materials": "model.materials/1",
     }
     return InputMeta(
         refs={
@@ -1000,3 +1001,65 @@ def test_layout_basis_paths_with_underscore_and_dot_do_not_collide(tmp_path: Pat
     assert list(a_bar_step["uses"]) == [bar_name]
     assert d_prime_step["value"] == 50.0
     assert list(d_prime_step["uses"]) == [cover_name]
+
+
+def _materials_payload() -> dict[str, Any]:
+    """Synthetic `model.materials/1`: C30 concrete, S355 steel, OTH1 other. The calc reads only the type; the other
+    values are placeholders that satisfy the kind (no project value, no engineering number)."""
+    return {
+        "materials": [
+            {"name": "C30", "type": "concrete", "E_MPa": 1.0, "nu_ratio": 0.0, "gamma_kN_m3": 0.0, "fc_MPa": 30.0},
+            {"name": "S355", "type": "steel", "E_MPa": 1.0, "nu_ratio": 0.0, "gamma_kN_m3": 0.0, "fy_MPa": 355.0},
+            {"name": "OTH1", "type": "other", "E_MPa": 1.0, "nu_ratio": 0.0, "gamma_kN_m3": 0.0},
+        ]
+    }
+
+
+def test_non_concrete_material_is_host_only() -> None:
+    """AC6 (E7, amendment B-649): a column whose material is not concrete is host_only (MATERIAL_NOT_CONCRETE) with no
+    item and no not_checked entry, so its non-square section gets no AXES_UNDECLARED either."""
+    data = _base_inputs() | _materials_payload()
+    data["selection"]["columns"][1]["material"] = "S355"  # C2 is 400x600 without symmetry: a concrete column would be AXES_UNDECLARED
+    out = _run_direct(data)
+    assert out["host_only"] == [{"frame_id": "C2", "code": "MATERIAL_NOT_CONCRETE", "material_type": "steel"}]
+    for check_id in (MAX_AXIAL_ID, AXIAL_FLEXURE_ID, REINF_LIMITS_ID):
+        assert "C2" not in [item["subject"]["id"] for item in out["items"][check_id]], check_id
+    assert out["not_checked"] == [{"frame_id": "C1", "code": "host_design_verdict", "gap": "CW-G1"}]
+
+
+def test_concrete_columns_report_host_design_verdict_gap() -> None:
+    """AC6 (E8, Q21): every concrete column gets one not_checked host_design_verdict entry (gap CW-G1), whatever its
+    shape, layout or forces; a steel column never does."""
+    # Hand derivation: C1 (C40, symmetric, 2 load rows) gives only the host entry; C2 (C40x60, 3x4 bars) gives
+    # AXES_UNDECLARED and the host entry; the list is sorted by frame id and code.
+    out = _run_direct(_base_inputs() | _materials_payload())
+    assert out["host_only"] == []
+    assert out["not_checked"] == [
+        {"frame_id": "C1", "code": "host_design_verdict", "gap": "CW-G1"},
+        {"frame_id": "C2", "code": "AXES_UNDECLARED", "gap": "CW-G9"},
+        {"frame_id": "C2", "code": "host_design_verdict", "gap": "CW-G1"},
+    ]
+
+    # No force rows and no layout for C2: FORCES_MISSING and LAYOUT_MISSING, plus the host entry; C1 has FORCES_MISSING too.
+    bare = _base_inputs() | _materials_payload()
+    bare["forces"]["rows"] = []
+    bare["layouts"]["sections"] = [bare["layouts"]["sections"][0]]
+    assert _run_direct(bare)["not_checked"] == [
+        {"frame_id": "C1", "code": "FORCES_MISSING", "gap": None},
+        {"frame_id": "C1", "code": "host_design_verdict", "gap": "CW-G1"},
+        {"frame_id": "C2", "code": "FORCES_MISSING", "gap": None},
+        {"frame_id": "C2", "code": "LAYOUT_MISSING", "gap": None},
+        {"frame_id": "C2", "code": "host_design_verdict", "gap": "CW-G1"},
+    ]
+
+
+def test_unknown_material_refused() -> None:
+    """AC7 (E7, amendment B-649): a column material name that is not in materials is INVALID_ARGUMENT, field materials."""
+    data = _base_inputs() | _materials_payload()
+    data["selection"]["columns"][0]["material"] = "C99"
+    with pytest.raises(ContractError) as caught:
+        _run_direct(data)
+    detail = caught.value.detail
+    assert (detail.code, detail.field) == (ErrorCode.INVALID_ARGUMENT, "materials")
+    assert detail.received == "C99"
+
