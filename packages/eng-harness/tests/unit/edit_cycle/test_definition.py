@@ -43,7 +43,7 @@ def test_workflow_definition() -> None:
     from eng_harness.workflows.model_edit_cycle import BASIS_FIELDS, EditCycleInput, model_edit_cycle
 
     assert isinstance(model_edit_cycle, WorkflowDef)
-    assert (model_edit_cycle.name, model_edit_cycle.version) == ("model_edit_cycle", 2)
+    assert (model_edit_cycle.name, model_edit_cycle.version) == ("model_edit_cycle", 3)
     assert tuple((f.path, f.kind, f.unit) for f in BASIS_FIELDS) == SPEC_FIELDS
     assert model_edit_cycle.basis_fields == BASIS_FIELDS
     assert model_edit_cycle.required_basis == tuple(path for path, _, _ in SPEC_FIELDS)

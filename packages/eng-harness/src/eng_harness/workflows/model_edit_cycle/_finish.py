@@ -2,7 +2,7 @@
 
 Purpose: `promote_revision` (PROMOTION then `ctx.promote` with the model key), `sign_off_run` (SIGN_OFF with the
 output refs), and `engineer_turn_only` (the engineer turn when steps 5 to 14 were skipped: locked model or
-`stop_cycle` / rejected set). Exception items of the sign-off are plan 0007 T9c.
+`stop_cycle` / rejected set). The sign-off adds one `exc_<n>` item per exception verdict (plan 0007 T9c).
 Units: none; values move by reference.
 Errors: `CONFLICT` from promotion when the original changed since the copy; the step errors of the ctx calls reach
 the engine unchanged.
@@ -31,6 +31,14 @@ __all__ = [
     "promote_revision",
     "sign_off_run",
 ]
+
+
+_OK = frozenset({VerdictStatus.PASS, VerdictStatus.NOT_APPLICABLE})
+
+
+async def _data(ctx: Any, ref: Ref, pointer: str) -> Any:
+    """The decoded value of a stored result at `pointer` (`ReadResult.data`, engine spec 4.3.2)."""
+    return (await ctx.read(ref, pointer)).data
 
 
 class _M(BaseModel):
@@ -72,6 +80,7 @@ class SignOffInput(_M):
     """The output references shown on the sign-off preview (spec 0007 4.5 step 17)."""
 
     outputs: tuple[tuple[str, Ref], ...]
+    verdicts: tuple[Ref, ...] = ()
 
 
 class SignOffOutput(_M):
@@ -86,7 +95,7 @@ class FinishInput(_M):
     model: str
 
 
-@block(name="engineer_turn_only", version=1)
+@block(name="engineer_turn_only", version=2)
 async def engineer_turn_only(ctx: Any, inp: TurnOnlyInput) -> TurnOnlyOutput:
     """The engineer turn when steps 5 to 14 were skipped (locked model or stop_cycle / rejected set)."""
     turn = await ctx.decide(
@@ -109,7 +118,7 @@ async def engineer_turn_only(ctx: Any, inp: TurnOnlyInput) -> TurnOnlyOutput:
     return TurnOnlyOutput(turn=turn.choice)
 
 
-@block(name="promote_revision", version=1)
+@block(name="promote_revision", version=2)
 async def promote_revision(ctx: Any, inp: PromoteInput) -> PromoteOutput:
     """Step 16: always-ask PROMOTION, then promote the working copy over the original by file copy."""
     shown = Preview(
@@ -137,12 +146,21 @@ async def promote_revision(ctx: Any, inp: PromoteInput) -> PromoteOutput:
     )
 
 
-@block(name="sign_off_run", version=1)
+@block(name="sign_off_run", version=2)
 async def sign_off_run(ctx: Any, inp: SignOffInput) -> SignOffOutput:
-    """Step 17: always-ask SIGN_OFF with the run outputs; exception items are plan 0007 T9c."""
+    """Step 17: always-ask SIGN_OFF with the run outputs, then one item `exc_<n>` per exception (B-670)."""
     built: list[PreviewItem] = []
     for label, ref in inp.outputs:
         built.append(PreviewItem(id=f"out_{len((*built, None))}", label=label, refs=(ref,)))
+    found: list[str] = []
+    for result in inp.verdicts:  # call order, which is the journal's; each result's verdicts in stored order
+        for verdict in await _data(ctx, result, "/verdicts"):
+            if VerdictStatus(verdict["status"]) in _OK:
+                continue
+            found.append(str(verdict["status"]))
+            subject = verdict["subject"]
+            text = f"{subject['kind']} {subject['id']} {verdict['check_id']} {verdict['status']}"
+            built.append(PreviewItem(id=f"exc_{len(found)}", label=text, refs=()))
     items = tuple(built)
     shown = Preview(items=items, diff_ref=None, models=())
     approval = await ctx.approve("Sign off the run", shown, kind=ApprovalKind.SIGN_OFF)
