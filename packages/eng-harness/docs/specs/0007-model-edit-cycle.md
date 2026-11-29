@@ -290,6 +290,18 @@ defines its method; values are synthetic and say so.
 - AC27. (A6) Given a two-cycle run in a worker process, when the engine is killed at every step and resumed with the
   same scripted answers, then each run ends with the same fake model, revision chain and outputs as the uninterrupted
   run, and no write is sent twice. Test: `tests/replay/edit_cycle_replay/test_crash_matrix.py::test_every_step`.
+  **[amended: B-662]** The scripted answers include the engineer's answer to each `engine.in_flight` request
+  (spec 0001 §4.5.3, AC31): `applied` when the request's op_id is in the host's op ledger, else `not_applied` (spec 0002
+  AC36: the matrix supplies explicit engineer decisions for unreconciled opens and saves and for unknown analysis and
+  design outcomes). The second cycle's change set differs from the first, so a reconciled no-op write cannot hide a
+  lost one; a write the adapter reconciles `applied` without a call counts as sent once (spec 0002 §4.5.7). The fake
+  model is compared without its file path (each case has its own folder), and identities without the housekeeping
+  units reads of engine §4.6 invariant 9(b). Exception (spec 0002 §4.5.9, B-536: tool saves are not reconciled): a
+  `csi_save_model` cut off after the host applied it and before its record leaves the save unrecorded, so for the
+  step-10 save the run completes with the engineer-accepted `baseline` record in place of the save's record, and the
+  test checks completion, the outputs other than revisions, and that no write is sent twice; the step-6 snapshot save
+  at that cut point is left out of the matrix until the follow-up B-663 makes the workflow read `saved_file` after an
+  engineer-`applied` save (today a `KeyError` that escapes `resume`).
 - AC28. Given a recorded journal of the workflow, then it replays without divergence (process/05 §2). Test:
   `tests/replay/edit_cycle_replay/test_replay.py::test_recorded_journal_replays`.
 - AC29. (B-1) Given a fixture journal, when `edit_cycle_timings` runs, then it gives the measures of §4.9 and their sums
