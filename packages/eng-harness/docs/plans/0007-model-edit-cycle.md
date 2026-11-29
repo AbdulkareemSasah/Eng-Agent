@@ -632,16 +632,21 @@ tasks:
     # and _finish.py move to version 2 (block.py hashes the module source) with blocks.lock.json rewritten: one changed
     # version line per block (2 counted lines) and two changed lock lines per entry (4 counted lines), about 36 to 42
     # more for six or seven blocks; budget 85 (an estimate).
+    # Amendment (B-670, documents only; lead decision): the verdict refs travel through the workflow body (spec 4.5 step 17,
+    # B-670), so workflows/model_edit_cycle/__init__.py is added (its finish block and the workflow take their next
+    # versions); every block of _cycle.py and _finish.py takes its next version (eight blocks, more than the estimate);
+    # budget 85 -> 160.
     files:
       - "packages/eng-harness/CHANGELOG.md"
       - "packages/eng-harness/src/eng_harness/workflows/model_edit_cycle/_cycle.py"
+      - "packages/eng-harness/src/eng_harness/workflows/model_edit_cycle/__init__.py"  # amendment B-670
       - "packages/eng-harness/src/eng_harness/workflows/model_edit_cycle/_finish.py"
       - "packages/eng-harness/src/eng_harness/blocks.lock.json"  # the version 2 entries of the changed blocks (spec 0001 4.2)
       - "packages/eng-harness/tests/workflow/edit_cycle/conftest.py"
       - "packages/eng-harness/tests/workflow/edit_cycle/test_apply.py"
       - "packages/eng-harness/tests/workflow/edit_cycle/test_promotion.py"
       - "packages/eng-harness/tests/unit/edit_cycle/test_definition.py"  # only where T8 or T9b pin a child block's version
-    max_changed_lines: 85
+    max_changed_lines: 160
     max_sessions: 1
     tests_first:
       - "packages/eng-harness/tests/workflow/edit_cycle/test_apply.py::test_check_failure_routes"
