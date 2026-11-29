@@ -7,13 +7,13 @@ define them.
 
 import asyncio
 from collections.abc import Callable, Coroutine, Mapping
-from typing import Any
+from typing import Any, cast
 
 import httpx2
 import pytest
 from fakes.credential_stores import FakeCredentialStore
 from fakes.decision_providers import FakeDecisionProvider, FakeLLMProvider
-from fakes.jev_formats import FlatFormat
+from fakes.jev_formats import CallFactory, FlatFormat
 from fakes.recorded_providers import (
     REQUEST,
     RecordedDecisionProvider,
@@ -268,7 +268,7 @@ def test_adapters_conform() -> None:
         store = FakeCredentialStore()
         client = ProviderClient(config, store, transport=httpx2.MockTransport(replay))
         try:
-            jev = JevProvider(config, client, FlatFormat(HttpCall, [choice]))
+            jev = JevProvider(config, client, FlatFormat(cast(CallFactory[HttpCall], HttpCall), [choice]))
             assert jev.info.version == "fixture;map-1"
             await verify(jev.choose, jev.info, choice)
             await cancel(jev.choose, started)

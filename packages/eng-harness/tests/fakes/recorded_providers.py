@@ -33,7 +33,9 @@ REQUEST = ProviderRequest(
 )
 RECORDING = Path(__file__).resolve().parents[1] / "data" / "recordings" / "providers" / "synthetic.json"
 INFO = ProviderInfo(provider="recorded", model="fixture-model", version="fixture", is_local=True, supports_batch=False)
-type Handler = Callable[[httpx2.Request], httpx2.Response | Coroutine[None, None, httpx2.Response]]
+type Handler = (
+    Callable[[httpx2.Request], httpx2.Response] | Callable[[httpx2.Request], Coroutine[None, None, httpx2.Response]]
+)
 
 
 def recording() -> dict[str, Any]:
