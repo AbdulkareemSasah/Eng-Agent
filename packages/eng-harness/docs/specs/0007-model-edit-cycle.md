@@ -619,7 +619,11 @@ spec 0003 §4.9 S5 (`FAIL`, `ERROR`, `NEEDS_ENGINEER`, `PASS`, `NOT_APPLICABLE`)
 result's verdicts in stored order, numbered `exc_1`, `exc_2`, ...: the rule of the sign-off page (spec 0006 §4.4.6),
 since no other result of this workflow is a verdict kind. Each item has no refs, so `signed_off.outputs` is unchanged
 (spec 0006 Q24). Decision: the block numbers them from the results it produced, in call order, which is the journal's
-order, because a block cannot read the journal.
+order, because a block cannot read the journal. **[amended: B-670]** The verdict results reach the sign-off through the workflow body:
+`run_and_summarize` returns the refs of the `harness.host_design_verdicts/1` results it produced (only a cycle whose D-3
+continued has them), the workflow collects them across cycles in call order and passes them to `sign_off_run`, which
+numbers the exceptions; each item's label is the sign-off page's text for a verdict, `<subject.kind> <subject.id>
+<check_id> <status>` (spec 0006 §4.4.6).
 
 `R[k]` is the recorded state of revision `k`: the step 9 read of cycle `k`, or its step 3 read when the cycle wrote
 nothing; `R[0]` is the step 3 read of cycle 1 (the baseline, compared with itself only for completeness). `S[k]` is
