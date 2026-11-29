@@ -142,7 +142,13 @@ def _command(args: Namespace, deps: CliDeps, *, resume: bool) -> int:
     try:
         with install_interrupt_handler(cell, deps.clock, deps.stdout, deps.stderr):
             providers = deps.providers_loader(config.providers)
-            plan = _resume_plan(args, workspace, registry, store) if resume else _run_plan(args, deps, registry, config)
+            if resume:
+                plan = _resume_plan(args, workspace, registry, store)
+            else:  # step 1 (AC66): the run id is drawn, filled and shown before any port is built
+                run_id = f"run_{deps.ids.new_ulid()}"
+                cell.fill(run_id)
+                deps.stderr.write(f"run id: {run_id}\n")
+                plan = _run_plan(args, deps, registry, config, run_id)
             answers = _answers(args, config, plan, resume=resume)
             try:
                 built = port_builder(
@@ -203,7 +209,7 @@ class _PortParts:
     decision: DecisionPort
 
 
-def _run_plan(args: Namespace, deps: CliDeps, registry: Registry, config: HarnessConfig) -> _Plan:
+def _run_plan(args: Namespace, deps: CliDeps, registry: Registry, config: HarnessConfig, run_id: str) -> _Plan:
     """Steps 1 and 2 of `run`: the workflow, the input and the options; nothing is created."""
     workflow = next((b for b in registry.blocks if isinstance(b, WorkflowDef) and b.name == args.workflow), None)
     if workflow is None:
@@ -217,7 +223,14 @@ def _run_plan(args: Namespace, deps: CliDeps, registry: Registry, config: Harnes
 
     def start(engine: EngineLike, basis_ref: str) -> Awaitable[RunOutcome]:
         return engine.start(
-            RunRequest(workflow=workflow.name, input=data, basis_ref=basis_ref, mode=mode, run_class=run_class)
+            RunRequest(
+                workflow=workflow.name,
+                input=data,
+                basis_ref=basis_ref,
+                mode=mode,
+                run_class=run_class,
+                run_id=run_id,
+            )
         )
 
     return _Plan(workflow.name, run_class, start, workflow, None, files, visible)

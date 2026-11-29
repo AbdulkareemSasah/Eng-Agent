@@ -17,6 +17,7 @@ from eng_contract.store import ResultStore, Workspace, default_location_probe, r
 
 from eng_harness._calc._approvals import APPROVALS_PATH, load_approvals
 from eng_harness._calc._port import CalcRefusal, CalcSettings, HarnessCalcPort
+from eng_harness.adapters import build_ports
 from eng_harness.basis import FieldSpec
 from eng_harness.block import Registry, WorkflowDef
 from eng_harness.block import discover as discover_workflows
@@ -44,7 +45,7 @@ from eng_harness.providers import (
     assemble_decision_runtime,
     load_providers_config,
 )
-from eng_harness.servers import ConfigError
+from eng_harness.servers import ConfigError, servers_config
 
 Handler = Callable[[Namespace, "CliDeps"], int]
 
@@ -180,6 +181,23 @@ def build_calc_port(
     )
 
 
+def build_run_ports(
+    config: HarnessConfig, workspace: Workspace, store: ResultStore, run_folder: Callable[[], Path], clock: Clock,
+    ids: IdSource, *, files: Mapping[str, Path], visible: bool,
+) -> RunPorts:  # fmt: skip
+    """The tool and host ports of a run: spec 0002 `build_ports` (spec 0006 AC66, amendment B-661).
+
+    The server, command-line tool and host-program sections of `harness.toml` go through spec 0002 `servers_config`
+    (a ConfigError names the dotted key), and `run_folder()` is the run folder, which the run command fills before it
+    calls this. No inspector, launcher, lock directory, check or allowlist is passed, so `build_ports` applies its own
+    defaults (amendment B-661).
+    """
+    servers = servers_config(
+        {"servers": config.servers, "cli_tools": config.cli_tools, "host_programs": config.host_programs}
+    )
+    return build_ports(servers, workspace, store, run_folder(), clock, ids, files=files, visible=visible)
+
+
 def workflow_basis_fields(workflow: WorkflowDef[Any, Any]) -> Sequence[FieldSpec]:
     """The workflow's basis fields, the `FieldSpec` sequence step 3 of spec 0006 4.2.2 uses."""
     return workflow.basis_fields
@@ -201,8 +219,8 @@ class CliDeps:
         ids: The id source of runs and results.
         engine_factory: Builds the engine from the full port set; defaults to the merged `Engine`.
         workflow_registry: The registered workflows; defaults to `eng_harness.block.discover()`.
-        port_builder: Builds the tool and host ports (spec 0002 `build_ports`, plan 0006 T18b); `None` until T18b
-            binds it, and `run` and `resume` are then not available in this build.
+        port_builder: Builds the tool and host ports; defaults to `build_run_ports` (spec 0002 `build_ports`, spec 0006
+            AC66, plan 0006 T18b). `None` makes `run` and `resume` unavailable.
         calc_port_factory: Builds the calc port of a run; defaults to `build_calc_port` (plan 0006 T18c, spec Q25).
         terminal_writer: Writes the launch address to the controlling terminal only; defaults to `write_to_terminal`.
         providers_loader: Validates `[providers.*]`; defaults to `load_providers_config`.
@@ -232,7 +250,7 @@ class CliDeps:
     ids: IdSource = field(default_factory=lambda: SystemIdSource(SystemClock()))
     engine_factory: EngineFactory = default_engine_factory
     workflow_registry: Registry | None = field(default_factory=discover_workflows)
-    port_builder: PortBuilder | None = None
+    port_builder: PortBuilder | None = build_run_ports
     calc_port_factory: CalcPortFactory | None = build_calc_port
     terminal_writer: Callable[[str], bool] = write_to_terminal
     providers_loader: ProvidersLoader = load_providers_config
@@ -287,5 +305,5 @@ def main(argv: Sequence[str] | None = None, *, deps: CliDeps | None = None) -> i
 __all__ = [
     "BasisFieldsOf", "CalcPortFactory", "CliDeps", "ConfigError", "DecisionAssembler", "DecisionPortFactory",
     "DoctorRunner", "ExitCode", "HarnessConfig", "HostedPorts", "PortBuilder", "ProvidersLoader", "RunCalcPort",
-    "RunPorts", "build_calc_port", "main",
+    "RunPorts", "build_calc_port", "build_run_ports", "main",
 ]  # fmt: skip
