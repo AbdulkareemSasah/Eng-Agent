@@ -1,0 +1,300 @@
+{
+  "source": "eng-harness spec 0013 section 4.4.3 (R2, host_only); synthetic data, no project value",
+  "method_ref": "\u00a74.4.3 R2",
+  "synthetic": true,
+  "derivation": "C1 and C2 are steel (S355) columns listed in items.host_only (MATERIAL_NOT_CONCRETE); C3 is a concrete column (C30) with a max_axial_strength PASS at ratio 300/1000 = 0.3. C1 has a host PASS at ratio 0.4: its status is that of its host members, PASS, with no not_checked entry and no gaps. C2 has no host verdict, so it has no member and is NEEDS_ENGINEER (R2). C3 is PASS with governing by reference (0.3). Top 2 of 2 by ratio: C1 (0.4), then C3 (0.3).",
+  "input": {
+    "selection": {
+      "calc": {
+        "id": "harness.column_select",
+        "version": 1,
+        "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "status": "draft"
+      },
+      "draft": true,
+      "trace": {
+        "calc_id": "harness.column_select",
+        "calc_version": "1",
+        "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "inputs": [],
+        "constants": [],
+        "steps": [],
+        "outputs": []
+      },
+      "status": "PASS",
+      "columns": [
+        {
+          "frame_id": "C1",
+          "section": "SR40",
+          "shape": "rectangular",
+          "material": "S355",
+          "story": "L1",
+          "length_mm": 3000.0
+        },
+        {
+          "frame_id": "C2",
+          "section": "SC50",
+          "shape": "circular",
+          "material": "S355",
+          "story": "L1",
+          "length_mm": 3000.0
+        },
+        {
+          "frame_id": "C3",
+          "section": "C40",
+          "shape": "rectangular",
+          "material": "C30",
+          "story": "L1",
+          "length_mm": 3000.0
+        }
+      ],
+      "excluded": [],
+      "issues": []
+    },
+    "host": {
+      "calc": {
+        "id": "harness.host_design_verdicts",
+        "version": 1,
+        "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "status": "draft"
+      },
+      "draft": true,
+      "trace": {
+        "calc_id": "harness.host_design_verdicts",
+        "calc_version": "1",
+        "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "inputs": [],
+        "constants": [],
+        "steps": [],
+        "outputs": []
+      },
+      "verdicts": [
+        {
+          "source": "host",
+          "check_id": "host.steel_design_ratio",
+          "code": "host_steel_design",
+          "clause": null,
+          "subject": {
+            "kind": "frame",
+            "id": "C1",
+            "station_mm": null,
+            "case": "ULS1"
+          },
+          "demand": null,
+          "capacity": null,
+          "ratio": 0.4,
+          "ratio_limit": 1.0,
+          "status": "PASS",
+          "governing": false,
+          "trace_ref": null,
+          "assumptions": []
+        }
+      ],
+      "traces": [],
+      "counts": {
+        "PASS": 1,
+        "FAIL": 0,
+        "NOT_APPLICABLE": 0,
+        "NEEDS_ENGINEER": 0,
+        "ERROR": 0
+      }
+    },
+    "max_axial_strength": {
+      "verdicts": [
+        {
+          "source": "code_pack",
+          "check_id": "aci318_14.22_4_2_1.max_axial_strength",
+          "code": "ACI 318-14",
+          "clause": "22.4.2.1",
+          "subject": {
+            "kind": "frame",
+            "id": "C3",
+            "station_mm": 0.0,
+            "case": "ULS1"
+          },
+          "demand": {
+            "value": 300.0,
+            "unit": "kN"
+          },
+          "capacity": {
+            "value": 1000.0,
+            "unit": "kN"
+          },
+          "ratio": 0.3,
+          "ratio_limit": 1.0,
+          "status": "PASS",
+          "governing": false,
+          "trace_ref": "#/traces/0",
+          "assumptions": []
+        }
+      ],
+      "traces": [
+        {
+          "calc_id": "aci318_14.22_4_2_1.max_axial_strength",
+          "calc_version": "0.1.0",
+          "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "inputs": [],
+          "constants": [],
+          "steps": [],
+          "outputs": [],
+          "messages": []
+        }
+      ],
+      "counts": {
+        "PASS": 1,
+        "FAIL": 0,
+        "NOT_APPLICABLE": 0,
+        "NEEDS_ENGINEER": 0,
+        "ERROR": 0
+      },
+      "draft": true
+    },
+    "items": {
+      "calc": {
+        "id": "harness.column_demands",
+        "version": 1,
+        "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "status": "draft"
+      },
+      "draft": true,
+      "trace": {
+        "calc_id": "harness.column_demands",
+        "calc_version": "1",
+        "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "inputs": [],
+        "constants": [],
+        "steps": [],
+        "outputs": []
+      },
+      "items": {
+        "aci318_14.22_4_2_1.max_axial_strength": [],
+        "aci318_14.22_4_1_1.axial_flexure_uniaxial": [],
+        "aci318_14.10_6_1_1.longitudinal_reinforcement_limits": []
+      },
+      "not_checked": [],
+      "host_only": [
+        {
+          "frame_id": "C1",
+          "code": "MATERIAL_NOT_CONCRETE",
+          "material_type": "steel"
+        },
+        {
+          "frame_id": "C2",
+          "code": "MATERIAL_NOT_CONCRETE",
+          "material_type": "steel"
+        }
+      ]
+    },
+    "basis": {
+      "template": null,
+      "fields": {
+        "report.top_n": {
+          "value": 5,
+          "unit": null,
+          "source": "engineer:trial@2026-11-01T00:00:00.000Z",
+          "confirmed": true,
+          "citation": null
+        }
+      }
+    }
+  },
+  "refs": {
+    "selection": "res_01KCR000000000000000000021",
+    "host": "res_01KCR000000000000000000022",
+    "max_axial_strength": "res_01KCR000000000000000000023",
+    "items": "res_01KCR000000000000000000026",
+    "basis": "res_01KCR000000000000000000027"
+  },
+  "expected": {
+    "columns": [
+      {
+        "frame_id": "C1",
+        "status": "PASS",
+        "host_status": "PASS",
+        "code_status": "NOT_APPLICABLE",
+        "governing": {
+          "ref": "res_01KCR000000000000000000022#/verdicts/0",
+          "ratio": 0.4
+        },
+        "not_checked": [],
+        "gaps": []
+      },
+      {
+        "frame_id": "C2",
+        "status": "NEEDS_ENGINEER",
+        "host_status": "NOT_APPLICABLE",
+        "code_status": "NOT_APPLICABLE",
+        "governing": null,
+        "not_checked": [],
+        "gaps": []
+      },
+      {
+        "frame_id": "C3",
+        "status": "PASS",
+        "host_status": "NOT_APPLICABLE",
+        "code_status": "PASS",
+        "governing": {
+          "ref": "res_01KCR000000000000000000023#/verdicts/0",
+          "ratio": 0.3
+        },
+        "not_checked": [],
+        "gaps": []
+      }
+    ],
+    "failing": [],
+    "attention": [
+      "C2"
+    ],
+    "top": {
+      "n": 2,
+      "of_total": 2,
+      "rows": [
+        {
+          "subject_kind": "frame",
+          "subject_id": "C1",
+          "check_id": "host.steel_design_ratio",
+          "case": "ULS1",
+          "station_mm": null,
+          "ratio": 0.4,
+          "ratio_limit": 1.0,
+          "status": "PASS"
+        },
+        {
+          "subject_kind": "frame",
+          "subject_id": "C3",
+          "check_id": "aci318_14.22_4_2_1.max_axial_strength",
+          "case": "ULS1",
+          "station_mm": 0.0,
+          "ratio": 0.3,
+          "ratio_limit": 1.0,
+          "status": "PASS"
+        }
+      ],
+      "label": "top 2 of 2 by ratio"
+    },
+    "members": [
+      {
+        "frame_id": "C1",
+        "source": "host",
+        "check_id": "host.steel_design_ratio",
+        "status": "PASS",
+        "ratio": 0.4
+      },
+      {
+        "frame_id": "C3",
+        "source": "code_pack",
+        "check_id": "aci318_14.22_4_2_1.max_axial_strength",
+        "status": "PASS",
+        "ratio": 0.3
+      }
+    ],
+    "changes": {
+      "newly_failing": [],
+      "newly_passing": [],
+      "other_changes": [],
+      "appeared": [],
+      "disappeared": []
+    },
+    "complete": true
+  }
+}

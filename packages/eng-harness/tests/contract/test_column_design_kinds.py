@@ -222,3 +222,36 @@ def test_check_item_inputs_are_ref_objects_or_literals(field_name: str, bad_valu
     invalid["items"][_AXIAL_FLEXURE_ID][0]["inputs"][field_name] = bad_value
     with pytest.raises(ValidationError):
         ColumnCheckItems.model_validate(invalid)
+
+
+def test_miss_codes_and_host_only_shape() -> None:
+    """Amendment B-649 (spec 0013 4.2, E8, E7): not_checked takes host_design_verdict (gap CW-G1); host_only is a list
+    of MATERIAL_NOT_CONCRETE rows with material_type, defaulting to []; no other code or key is accepted."""
+    valid = _load("column_check_items.json")
+    parsed = ColumnCheckItems.model_validate(valid)
+    assert [(m.frame_id, m.code, m.gap) for m in parsed.not_checked] == [
+        ("C1", "host_design_verdict", "CW-G1"),
+        ("C2", "LAYOUT_MISSING", None),
+    ]
+    assert [(h.frame_id, h.code, h.material_type) for h in parsed.host_only] == [
+        ("C3", "MATERIAL_NOT_CONCRETE", "steel"),
+    ]
+
+    no_host_only = copy.deepcopy(valid)
+    del no_host_only["host_only"]
+    assert ColumnCheckItems.model_validate(no_host_only).host_only == []
+
+    unknown_code = copy.deepcopy(valid)
+    unknown_code["not_checked"][0]["code"] = "host_design"
+    with pytest.raises(ValidationError):
+        ColumnCheckItems.model_validate(unknown_code)
+
+    wrong_host_code = copy.deepcopy(valid)
+    wrong_host_code["host_only"][0]["code"] = "LAYOUT_MISSING"
+    with pytest.raises(ValidationError):
+        ColumnCheckItems.model_validate(wrong_host_code)
+
+    extra_host_key = copy.deepcopy(valid)
+    extra_host_key["host_only"][0]["gap"] = "CW-G1"
+    with pytest.raises(ValidationError):
+        ColumnCheckItems.model_validate(extra_host_key)

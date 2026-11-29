@@ -337,7 +337,22 @@ tasks:
       - "packages/eng-harness/src/eng_harness/workflows/model_edit_cycle/_cycle.py"
       - "packages/eng-harness/src/eng_harness/calcs/edit_cycle/change_set_check.py"
       - "packages/eng-harness/src/eng_harness/calcs/calcs.lock.json"
+      - "packages/eng-harness/docs/verification/calcs/harness.change_set_check.md"  # amendment B-658: version 2 and its golden diff report (spec 0003 4.2)
       - "packages/eng-harness/src/eng_harness/blocks.lock.json"
+      # Amendment (B-652, documents only): errors.py and block.py are in every calc's hash closure, so T10 moves every calc hash;
+      # the twelve verification records that quote a content-hash literal follow the regenerated lock (as B-618, B-649).
+      - "packages/eng-harness/docs/verification/calcs/harness.footing_layout.md"
+      - "packages/eng-harness/docs/verification/calcs/harness.footing_plan_size.md"
+      - "packages/eng-harness/docs/verification/calcs/harness.footing_resize.md"
+      - "packages/eng-harness/docs/verification/calcs/harness.footing_rows_design.md"
+      - "packages/eng-harness/docs/verification/calcs/harness.footing_rows_dims.md"
+      - "packages/eng-harness/docs/verification/calcs/harness.footing_rows_status.md"
+      - "packages/eng-harness/docs/verification/calcs/harness.footing_rows_subjects.md"
+      - "packages/eng-harness/docs/verification/calcs/harness.footing_schedule.md"
+      - "packages/eng-harness/docs/verification/calcs/harness.footing_status.md"
+      - "packages/eng-harness/docs/verification/calcs/harness.footing_subjects.md"
+      - "packages/eng-harness/docs/verification/calcs/harness.reactions_to_joint_loads.md"
+      - "packages/eng-harness/docs/verification/calcs/harness.safe_equilibrium.md"
       - "packages/eng-harness/tests/unit/test_engine_column_amendments.py"
       - "packages/eng-harness/tests/unit/edit_cycle/test_exports.py"
       - "packages/eng-harness/tests/unit/calcs/test_change_set_check_v2.py"

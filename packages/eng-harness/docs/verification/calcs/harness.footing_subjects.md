@@ -2,7 +2,7 @@
 
 - Calc id: `harness.footing_subjects`
 - Version: 1
-- Content hash: `273136e554ad7d750c5027e9d172004847eb0e03ee20141ff914efd015255457` (from `calcs.lock.json`; any later change to the calc or to a module it imports changes it and the owner re-verifies)
+- Content hash: `6b7ddcca6b0a9d4ca06898db5a480c9d3016b7aaf5ac6ef21e0275998381fd33` (from `calcs.lock.json`; any later change to the calc or to a module it imports changes it and the owner re-verifies)
 - Status: draft (not approved; ADR-0028 section 4: no entry in `approvals.yaml`)
 - Method source: eng-harness spec 0010 section 4.4.1 (rules S1 to S6), acceptance criterion AC6; basis field `compare.angle_deg` read as spec 0003 section 4.4 states (confirmed, unit deg, value >= 0)
 - Constants: five `Cited` angles (0, 90, 180, 270, 360 deg), source "Geometry"; no engineering number. The angle tolerance is the basis field `compare.angle_deg`, never a literal.

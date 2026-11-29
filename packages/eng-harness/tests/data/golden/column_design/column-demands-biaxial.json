@@ -2,7 +2,7 @@
   "source": "eng-harness spec 0013 section 4.4.2 (rule E3); synthetic data, no project value",
   "method_ref": "\u00a74.4.2 E3",
   "synthetic": true,
-  "derivation": "Symmetric column C1 (b = 500 mm, h = 500 mm, n_bars_b = 3, n_bars_h = 3, A_bar = 400.0 mm2, d_prime = 55.0 mm, length_mm = 3000.0 mm). Ag_mm2 = 250000.0, bar count = 2*3 + 2*3 - 4 = 8, Ast_mm2 = 3200.0. Force row has both moments non-zero (M2_kNm = -35.0, M3_kNm = 80.0, P_kN = -1500.0). Both items are built with Pu_kN = 1500.0, Mu_kNm = |80.0| = 80.0, Mu_other_kNm = |-35.0| = 35.0 (the check itself answers NEEDS_ENGINEER AF G-1).",
+  "derivation": "Symmetric column C1 (b = 500 mm, h = 500 mm, n_bars_b = 3, n_bars_h = 3, A_bar = 400.0 mm2, d_prime = 55.0 mm, length_mm = 3000.0 mm). Ag_mm2 = 250000.0, bar count = 2*3 + 2*3 - 4 = 8, Ast_mm2 = 3200.0. Force row has both moments non-zero (M2_kNm = -35.0, M3_kNm = 80.0, P_kN = -1500.0). Both items are built with Pu_kN = 1500.0, Mu_kNm = |80.0| = 80.0, Mu_other_kNm = |-35.0| = 35.0 (the check itself answers NEEDS_ENGINEER AF G-1). Amendment B-649 (version 2, E7 and E8): `materials` added (C30 concrete; S355 steel with type steel only where a column uses it); every concrete column gains the not_checked entry host_design_verdict (gap CW-G1); a steel column is host_only (MATERIAL_NOT_CONCRETE) and loses its former not_checked entries. Items and E3-E5 steps are unchanged.",
   "input": {
     "selection": {
       "calc": {
@@ -125,6 +125,18 @@
           "citation": null
         }
       }
+    },
+    "materials": {
+      "materials": [
+        {
+          "name": "C30",
+          "type": "concrete",
+          "E_MPa": 1.0,
+          "nu_ratio": 0.0,
+          "gamma_kN_m3": 0.0,
+          "fc_MPa": 30.0
+        }
+      ]
     }
   },
   "refs": {
@@ -133,7 +145,8 @@
     "sections": "res_01KCD000000000000000000003",
     "layouts": "res_01KCD000000000000000000004",
     "combinations": "res_01KCD000000000000000000005",
-    "basis": "res_01KCD000000000000000000006"
+    "basis": "res_01KCD000000000000000000006",
+    "materials": "res_01KCD000000000000000000007"
   },
   "expected": {
     "items": {
@@ -220,7 +233,14 @@
         }
       ]
     },
-    "not_checked": []
+    "not_checked": [
+      {
+        "frame_id": "C1",
+        "code": "host_design_verdict",
+        "gap": "CW-G1"
+      }
+    ],
+    "host_only": []
   },
   "expected_trace": {
     "e3_e5_steps": {

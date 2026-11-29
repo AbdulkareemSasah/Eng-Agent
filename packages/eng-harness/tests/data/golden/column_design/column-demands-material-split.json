@@ -1,0 +1,484 @@
+{
+  "source": "eng-harness spec 0013 section 4.4.2 (E7, E8, E3 to E5); synthetic data, no project value",
+  "method_ref": "\u00a74.4.2 E7",
+  "synthetic": true,
+  "derivation": "Version 2 material split. C1 (rectangular SR40 400x400, material S355 of type steel, no layout answer, no force rows) and C2 (circular SC50 D 500, S355 steel, no force rows) are host_only with MATERIAL_NOT_CONCRETE and material_type steel: no items, no FORCES_MISSING, SHAPE_NOT_CHECKED, LAYOUT_MISSING or host_design_verdict entry. C3 (rectangular OT3 300x300, material OTH1 of type other, a spiral layout answer that is ignored, ULS1 row P=-300, M3=10) is host_only with material_type other: no item and no spiral refusal. C4 (rectangular C40 400x400, C30, tied 2x2 layout, A_bar=500 mm2, d_prime=50 mm; Ast=500*(2*2+2*2-4)=2000.0, Ag=160000.0; ULS1 row P=-400, M3=20) gets Pu=400.0, Mu=|M3|=20.0, Mu_other=|M2|=0.0 and lu=3000.0 in its three items, and the not_checked entry host_design_verdict (gap CW-G1, E8). Expected E3-E5 steps are those of column-demands-not-checked for C4.",
+  "input": {
+    "selection": {
+      "calc": {
+        "id": "harness.column_select",
+        "version": 1,
+        "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "status": "draft"
+      },
+      "draft": true,
+      "trace": {
+        "calc_id": "harness.column_select",
+        "calc_version": "1",
+        "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "inputs": [],
+        "constants": [],
+        "steps": [],
+        "outputs": []
+      },
+      "status": "PASS",
+      "columns": [
+        {
+          "frame_id": "C1",
+          "section": "SR40",
+          "shape": "rectangular",
+          "material": "S355",
+          "story": "L1",
+          "length_mm": 3000.0
+        },
+        {
+          "frame_id": "C2",
+          "section": "SC50",
+          "shape": "circular",
+          "material": "S355",
+          "story": "L1",
+          "length_mm": 3000.0
+        },
+        {
+          "frame_id": "C3",
+          "section": "OT3",
+          "shape": "rectangular",
+          "material": "OTH1",
+          "story": "L1",
+          "length_mm": 3000.0
+        },
+        {
+          "frame_id": "C4",
+          "section": "C40",
+          "shape": "rectangular",
+          "material": "C30",
+          "story": "L1",
+          "length_mm": 3000.0
+        }
+      ],
+      "excluded": [],
+      "issues": []
+    },
+    "forces": {
+      "sign_convention": "host_local/1",
+      "rows": [
+        {
+          "member": "C4",
+          "case": {
+            "case": "ULS1",
+            "case_type": "load_combination",
+            "step": null
+          },
+          "end": "i",
+          "station_mm": 0.0,
+          "P_kN": -400.0,
+          "V2_kN": 0.0,
+          "V3_kN": 0.0,
+          "T_kNm": 0.0,
+          "M2_kNm": 0.0,
+          "M3_kNm": 20.0
+        },
+        {
+          "member": "C3",
+          "case": {
+            "case": "ULS1",
+            "case_type": "load_combination",
+            "step": null
+          },
+          "end": "i",
+          "station_mm": 0.0,
+          "P_kN": -300.0,
+          "V2_kN": 0.0,
+          "V3_kN": 0.0,
+          "T_kNm": 0.0,
+          "M2_kNm": 0.0,
+          "M3_kNm": 10.0
+        }
+      ]
+    },
+    "sections": {
+      "frame_sections": [
+        {
+          "name": "SR40",
+          "material": "S355",
+          "shape": {
+            "type": "rectangular",
+            "b_mm": 400.0,
+            "h_mm": 400.0
+          }
+        },
+        {
+          "name": "SC50",
+          "material": "S355",
+          "shape": {
+            "type": "circular",
+            "D_mm": 500.0
+          }
+        },
+        {
+          "name": "OT3",
+          "material": "OTH1",
+          "shape": {
+            "type": "rectangular",
+            "b_mm": 300.0,
+            "h_mm": 300.0
+          }
+        },
+        {
+          "name": "C40",
+          "material": "C30",
+          "shape": {
+            "type": "rectangular",
+            "b_mm": 400.0,
+            "h_mm": 400.0
+          }
+        }
+      ],
+      "area_sections": []
+    },
+    "layouts": {
+      "sections": [
+        {
+          "section": "OT3",
+          "transverse_kind": "spiral",
+          "n_bars_b": 2,
+          "n_bars_h": 2,
+          "A_bar": {
+            "source": "input",
+            "value": 500.0,
+            "unit": "mm2"
+          },
+          "d_prime": {
+            "source": "input",
+            "value": 50.0,
+            "unit": "mm"
+          }
+        },
+        {
+          "section": "C40",
+          "transverse_kind": "tied",
+          "n_bars_b": 2,
+          "n_bars_h": 2,
+          "A_bar": {
+            "source": "input",
+            "value": 500.0,
+            "unit": "mm2"
+          },
+          "d_prime": {
+            "source": "input",
+            "value": 50.0,
+            "unit": "mm"
+          }
+        }
+      ]
+    },
+    "combinations": [
+      "ULS1"
+    ],
+    "basis": {
+      "template": null,
+      "fields": {
+        "materials.concrete_fc_MPa": {
+          "value": 30.0,
+          "unit": "MPa",
+          "source": "engineer:trial@2026-11-01T00:00:00.000Z",
+          "confirmed": true,
+          "citation": null
+        },
+        "materials.rebar_fy_MPa": {
+          "value": 420.0,
+          "unit": "MPa",
+          "source": "engineer:trial@2026-11-01T00:00:00.000Z",
+          "confirmed": true,
+          "citation": null
+        },
+        "columns.effective_length_factor_ratio": {
+          "value": 1.0,
+          "unit": "1",
+          "source": "engineer:trial@2026-11-01T00:00:00.000Z",
+          "confirmed": true,
+          "citation": null
+        },
+        "limits.ratio_limit_ratio": {
+          "value": 1.0,
+          "unit": "1",
+          "source": "engineer:trial@2026-11-01T00:00:00.000Z",
+          "confirmed": true,
+          "citation": null
+        }
+      }
+    },
+    "materials": {
+      "materials": [
+        {
+          "name": "C30",
+          "type": "concrete",
+          "E_MPa": 1.0,
+          "nu_ratio": 0.0,
+          "gamma_kN_m3": 0.0,
+          "fc_MPa": 30.0
+        },
+        {
+          "name": "S355",
+          "type": "steel",
+          "E_MPa": 1.0,
+          "nu_ratio": 0.0,
+          "gamma_kN_m3": 0.0,
+          "fy_MPa": 355.0
+        },
+        {
+          "name": "OTH1",
+          "type": "other",
+          "E_MPa": 1.0,
+          "nu_ratio": 0.0,
+          "gamma_kN_m3": 0.0
+        }
+      ]
+    }
+  },
+  "refs": {
+    "selection": "res_01KCD000000000000000000001",
+    "forces": "res_01KCD000000000000000000002",
+    "sections": "res_01KCD000000000000000000003",
+    "layouts": "res_01KCD000000000000000000004",
+    "combinations": "res_01KCD000000000000000000005",
+    "basis": "res_01KCD000000000000000000006",
+    "materials": "res_01KCD000000000000000000007"
+  },
+  "expected": {
+    "items": {
+      "aci318_14.22_4_2_1.max_axial_strength": [
+        {
+          "subject": {
+            "kind": "frame",
+            "id": "C4",
+            "station_mm": 0.0,
+            "case": "ULS1"
+          },
+          "inputs": {
+            "Pu_kN": 400.0,
+            "b_mm": 400.0,
+            "h_mm": 400.0,
+            "Ast_mm2": 2000.0,
+            "fc_MPa": {
+              "$ref": "res_01KCD000000000000000000006#/fields/materials.concrete_fc_MPa/value"
+            },
+            "fy_MPa": {
+              "$ref": "res_01KCD000000000000000000006#/fields/materials.rebar_fy_MPa/value"
+            },
+            "transverse_kind": "tied",
+            "k_factor": {
+              "$ref": "res_01KCD000000000000000000006#/fields/columns.effective_length_factor_ratio/value"
+            },
+            "lu_mm": 3000.0,
+            "ratio_limit": {
+              "$ref": "res_01KCD000000000000000000006#/fields/limits.ratio_limit_ratio/value"
+            }
+          }
+        }
+      ],
+      "aci318_14.22_4_1_1.axial_flexure_uniaxial": [
+        {
+          "subject": {
+            "kind": "frame",
+            "id": "C4",
+            "station_mm": 0.0,
+            "case": "ULS1"
+          },
+          "inputs": {
+            "Pu_kN": 400.0,
+            "Mu_kNm": 20.0,
+            "Mu_other_kNm": 0.0,
+            "b_mm": 400.0,
+            "h_mm": 400.0,
+            "d_prime_mm": 50.0,
+            "n_bars_b": 2,
+            "n_bars_h": 2,
+            "A_bar_mm2": 500.0,
+            "fc_MPa": {
+              "$ref": "res_01KCD000000000000000000006#/fields/materials.concrete_fc_MPa/value"
+            },
+            "fy_MPa": {
+              "$ref": "res_01KCD000000000000000000006#/fields/materials.rebar_fy_MPa/value"
+            },
+            "transverse_kind": "tied",
+            "k_factor": {
+              "$ref": "res_01KCD000000000000000000006#/fields/columns.effective_length_factor_ratio/value"
+            },
+            "lu_mm": 3000.0,
+            "ratio_limit": {
+              "$ref": "res_01KCD000000000000000000006#/fields/limits.ratio_limit_ratio/value"
+            }
+          }
+        }
+      ],
+      "aci318_14.10_6_1_1.longitudinal_reinforcement_limits": [
+        {
+          "subject": {
+            "kind": "frame",
+            "id": "C4",
+            "station_mm": null,
+            "case": null
+          },
+          "inputs": {
+            "Ag_mm2": 160000.0,
+            "Ast_mm2": 2000.0,
+            "ratio_limit": {
+              "$ref": "res_01KCD000000000000000000006#/fields/limits.ratio_limit_ratio/value"
+            }
+          }
+        }
+      ]
+    },
+    "not_checked": [
+      {
+        "frame_id": "C4",
+        "code": "host_design_verdict",
+        "gap": "CW-G1"
+      }
+    ],
+    "host_only": [
+      {
+        "frame_id": "C1",
+        "code": "MATERIAL_NOT_CONCRETE",
+        "material_type": "steel"
+      },
+      {
+        "frame_id": "C2",
+        "code": "MATERIAL_NOT_CONCRETE",
+        "material_type": "steel"
+      },
+      {
+        "frame_id": "C3",
+        "code": "MATERIAL_NOT_CONCRETE",
+        "material_type": "other"
+      }
+    ]
+  },
+  "expected_trace": {
+    "e3_e5_steps": {
+      "col_3_b_mm": {
+        "value": 400.0,
+        "unit": "mm",
+        "source": "spec 0013 4.4.2 E5",
+        "uses": [
+          "sections"
+        ],
+        "formula": "section.shape.b_mm"
+      },
+      "col_3_h_mm": {
+        "value": 400.0,
+        "unit": "mm",
+        "source": "spec 0013 4.4.2 E5",
+        "uses": [
+          "sections"
+        ],
+        "formula": "section.shape.h_mm"
+      },
+      "col_3_Ag_mm2": {
+        "value": 160000.0,
+        "unit": "mm2",
+        "source": "spec 0013 4.4.2 E5",
+        "uses": [
+          "col_3_b_mm",
+          "col_3_h_mm"
+        ],
+        "formula": "b_mm * h_mm"
+      },
+      "col_3_n_bars_b": {
+        "value": 2,
+        "unit": "1",
+        "source": "spec 0013 4.4.2 E5",
+        "uses": [
+          "layouts"
+        ],
+        "formula": "layout.n_bars_b"
+      },
+      "col_3_n_bars_h": {
+        "value": 2,
+        "unit": "1",
+        "source": "spec 0013 4.4.2 E5",
+        "uses": [
+          "layouts"
+        ],
+        "formula": "layout.n_bars_h"
+      },
+      "col_3_A_bar_mm2": {
+        "value": 500.0,
+        "unit": "mm2",
+        "source": "spec 0013 4.4.2 E5",
+        "uses": [
+          "layouts"
+        ],
+        "formula": "layout A_bar converted to mm2"
+      },
+      "col_3_d_prime_mm": {
+        "value": 50.0,
+        "unit": "mm",
+        "source": "spec 0013 4.4.2 E5",
+        "uses": [
+          "layouts"
+        ],
+        "formula": "layout d_prime converted to mm"
+      },
+      "col_3_Ast_mm2": {
+        "value": 2000.0,
+        "unit": "mm2",
+        "source": "spec 0013 4.4.2 E5",
+        "uses": [
+          "col_3_A_bar_mm2",
+          "col_3_n_bars_b",
+          "col_3_n_bars_h",
+          "c_half",
+          "c_corner"
+        ],
+        "formula": "A_bar_mm2 * (c_half * n_bars_b + c_half * n_bars_h - c_corner)"
+      },
+      "col_3_lu_mm": {
+        "value": 3000.0,
+        "unit": "mm",
+        "source": "spec 0013 4.4.2 E4",
+        "uses": [
+          "selection"
+        ],
+        "formula": "selection.length_mm"
+      },
+      "col_3_transverse_kind": {
+        "value": "tied",
+        "unit": null,
+        "source": "spec 0013 4.4.2 E5",
+        "uses": [
+          "layouts"
+        ],
+        "formula": "tied (spirals NOT_IMPLEMENTED, spec 0013 \u00a76)"
+      },
+      "col_3_row_0_Pu_kN": {
+        "value": 400.0,
+        "unit": "kN",
+        "source": "spec 0013 4.4.2 E3",
+        "uses": [
+          "forces"
+        ],
+        "formula": "-P_kN (host_local/1: host axial tension positive; check axial compression positive)"
+      },
+      "col_3_row_0_Mu_kNm": {
+        "value": 20.0,
+        "unit": "kN.m",
+        "source": "spec 0013 4.4.2 E3",
+        "uses": [
+          "forces"
+        ],
+        "formula": "|M3_kNm|"
+      },
+      "col_3_row_0_Mu_other_kNm": {
+        "value": 0.0,
+        "unit": "kN.m",
+        "source": "spec 0013 4.4.2 E3",
+        "uses": [
+          "forces"
+        ],
+        "formula": "|M2_kNm|"
+      }
+    }
+  }
+}
