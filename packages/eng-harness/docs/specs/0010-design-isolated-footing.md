@@ -225,6 +225,15 @@ values are synthetic and say so. Synthetic basis templates follow spec 0004 §4.
 - AC32. Given a run killed at every step and resumed with the same answers, then the schedule equals the uninterrupted
   run's; a recorded journal replays without divergence; two runs with `PYTHONHASHSEED` 0 and 1 give byte-identical
   schedules. Tests: `tests/replay/test_footing_replay.py::test_crash_matrix`, `::test_replay`, `::test_hash_seed`.
+- AC36. **[added: B-648]** Given `design.code_pack` `aci318_14` or `sbc304_2018`, then the workflow's `check_ids` are the
+  route ids of Q33 and block code imports no pack; given the early screen, then one request holds the case lists and `L`,
+  `h`, `s`, and the block's `engineer_plan`, `engineer_depth`, `engineer_spacing` are references to those fields (Q34);
+  given the review answered `accept`, then a `SIGN_OFF` approval follows with the exception items of Q35 and `signed`
+  follows its answer, and answered `reject`, then `accepted` and `signed` are false and no sign-off is asked; and
+  `FootingOutput.closures` equals the block's closures. Tests:
+  `tests/unit/calcs/test_code_pack_route.py::test_pack_prefixed_id`,
+  `tests/workflow/footing/test_workflow.py::test_early_dimensions_with_cases`, `::test_review_accept_signs`,
+  `::test_review_reject_skips_sign_off`, `::test_closures_in_output`.
 - AC33. Given the valid and invalid fixtures of each kind of §4.2, then the valid ones validate and each invalid one
   fails naming its field. Test: `tests/contract/test_footing_kinds.py::test_fixtures`.
 
@@ -253,7 +262,8 @@ values are synthetic and say so. Synthetic basis templates follow spec 0004 §4.
   `safe_model` (optional `.FDB` reference). No engineering value is part of the input.
 - Output `FootingOutput`: `schedule` (reference to `harness.footing_schedule/1` or null when step 13 is skipped),
   `verdict_sets` (references), `rounds` (count), `safe` (reference to `harness.safe_equilibrium/1` or null),
-  `accepted: bool`, `signed: bool`.
+  `accepted: bool`, `signed: bool`, `closures` (the block's `FootingClosure` rows unchanged: footing id, status, reason and
+  the references of its last records; Q35).
 - Kinds **[added]**, registered with `KindRegistry.extend`: `harness.footing_subjects/1` (`subjects`: `{id, joint,
   column, x_mm, y_mm, cx_mm, cy_mm}`; `excluded`: `{joint, column|null, reason}`), `harness.footing_dims/1`
   (`footings`: `{id, Lx_mm, Ly_mm, h_mm, s_mm, source: calc|engineer, plan_at_max, depth_at_max, spacing_at_min,
@@ -292,9 +302,13 @@ consulted by `HarnessCalcPort` for an id that does not start with `harness.` (ha
    envelope (calcs §4.12 item 3); every other exception is `INTERNAL` with an incident id.
 3. Item limit `CalcSettings.max_items` applies to the item count, in both argument forms.
 
-`code_pack_check(base_id)` in the workflow resolves the id: the base id for `aci318_14`, `sbc304_2018.check_id_for(base_id)`
-for `sbc304_2018` (SBC Q1). It is an engine-side helper passed to the block as data (a mapping from base id to id), so
-block code imports no pack.
+Id resolution (Q33; supersedes the helper `code_pack_check` of earlier drafts): the route, not the workflow, resolves the
+pack. The workflow reads `ctx.basis.choice("design.code_pack", ...)` and builds `check_ids` (base id to route id) as
+the string `<design.code_pack value>:<base id>`; no pack is imported by block code and no id is spelled in it beyond the
+base ids. `CodePackRoute` (`_calc/_code_packs.py`, which already imports the packs) resolves a route id of that form:
+the base id for `aci318_14`, `check_id_for(base id)` for `sbc304_2018` (SBC Q1), then applies the allowlist to the
+resolved id (§4.3 steps 1 and 2 unchanged; `CalcInfo.id` and the verdicts carry the resolved id). A base id with no prefix
+stays valid (spec 0013 §4.5). Any other prefix, or a base id the pack does not map, is `NOT_FOUND` before evaluation.
 
 ### 4.4 Calcs
 
@@ -305,7 +319,7 @@ milli", as BP §5, and π with source "mathematical constant, area of a circle",
 #### 4.4.1 `harness.footing_subjects` v1
 
 Input: `placements` (`model.frame_placements/1`), `sections` (`model.sections/1`), `reactions`
-(`forces.joint_reactions/1`), `basis` (`compare.angle_deg`). Method: S1 a column is a frame of kind `column`; its lower
+(`forces.joint_reactions/1`), `basis` (`compare.angle_deg`). Method: S1 a column is a frame of kind `column` (the ETABS reader gives `kind`, joints and rotation, spec 0002 §4.6.4, amendment B-648); its lower
 joint is the end with the smaller `z_mm`. S2 a support joint is a joint with at least one reaction row. S3 a subject is a
 support joint with exactly one column whose lower joint it is; zero columns gives `NO_COLUMN_AT_JOINT`, more gives
 `TWO_COLUMNS_AT_JOINT`. S4 the section must be `rectangular` (`SECTION_NOT_RECTANGULAR` otherwise, ACI plan §6.3). S5
@@ -549,17 +563,17 @@ amendment B-484). All are required unless marked; units are those of `BasisField
 
 WS §4 as ctx calls: 1, 2 engine (build check, `copy_on_open`). 3 `ctx.tool("csi_analysis_status")`; not finished →
 `ctx.escalate("not_analysed", ...)`. 4 `ctx.basis.choice` of the two seismic fields; a refused value →
-`ctx.escalate("seismic_out_of_scope", ...)`. 5 the model-state reader (placements, sections) and
+`ctx.escalate("seismic_out_of_scope", ...)`. 5 the model-state reader (placements with kind, end joints and rotation, sections; ETABS, spec 0002 §4.6.4, plan 0002 T25) and
 `csi_results_joint_reactions` (spec 0002 §4.6.1 step 13), then `harness.footing_subjects`. 6 `ctx.ask(FootingCases)`
-(`service_cases`, `factored_cases`: lists of case names) inside `ctx.attempts(ctx.basis.count("attempts.cases"))`, each
+(`service_cases`, `factored_cases`: lists of case names, and the early triple `L`, `h`, `s`, Q34) inside `ctx.attempts(ctx.basis.count("attempts.cases"))`, each
 name checked against the case names of the reaction rows (string equality, no engineering value). 7 to 12
 `ctx.block(design_isolated_footing, ...)`. 13 For subjects that have both rows, build the filtered subjects reference
 with `harness.footing_rows_subjects`, passing the step 5 subjects reference as both `base` and `extra` and the
 qualifying ids as `ids`. Pass the filtered subjects, assembled design and status references, and those subjects'
 closure, verdict-set and decision entries to `harness.footing_schedule` (§4.6, Q25, Q28). Skip both calls if none
 qualify. 14 `ctx.block(footing_safe_cross_check, ...)` when on.
-15 `ctx.decide("footing_review", ...)`. 16 report and sign-off (spec 0006), including the status and reason of early
-closures. A `.FDB` as `--input` is FG-2.
+15 `ctx.decide("footing_review", ...)` always asked (Q35). 16 report and sign-off (spec 0006), including the status and reason of early
+closures (Q35). A `.FDB` as `--input` is FG-2.
 
 ### 4.9 SAFE cross-check `footing_safe_cross_check`
 
@@ -682,6 +696,9 @@ code-pack route (additive to engine §4.8).
 | Q30 | `FootingInput.model` is a `harness.file_input/1` reference, which does not locate the file; the CLI stages a `ModelFile` (spec 0006 §4.2.2). Where is a SAFE `.FDB` refused (FG-2)? | Lead | Decided by the lead (amendment B-639, owner's standing instruction; owner queue): `model` is a `ModelFile`, as in the edit cycle and the CLI; the run header records the file identity. An `.FDB` is refused at step 1, before any server call, with gap FG-2 (`test_safe_source_gap`). |
 | Q31 | AC21 says every ETABS server call is a read, but the working-copy setup calls `csi_launch` and `csi_open_model`, which the adapter classifies as writes | Lead | Decided by the lead (amendment B-639; owner queue): AC21 excludes the session setup calls of the working copy (launch and open); every model tool call is a read, and the original file hash is unchanged. |
 | Q32 | AC1 names `footing_safe_cross_check`, whose block and lock entry belong to T11 | Lead | Decided by the lead (amendment B-639; owner queue): T9 asserts the registration of `isolated_footing_design` and `design_isolated_footing` (and adds the block's lock entry); T11 asserts `footing_safe_cross_check`. T9 needs plan 0007 T9b's shipped registry merged (plan §3). |
+| Q33 | **[added: B-648]** Where `code_pack_check` lives (§4.3): block and workflow modules may not import a pack (engine §4.1.2, AC2), and calc modules may not either (spec 0003 §4.3, AC3), so neither a block helper nor a harness calc can call `check_id_for` (OQ-Q107) | Lead | Decided by the lead under the owner's instruction of 2026-11-29 (OQ-Q107): the route resolves it (§4.3 "Id resolution"), the one engine-side module that imports the packs; the workflow passes `<design.code_pack value>:<base id>`. Smallest: no new calc, kind or import rule; plan T9 adds the form to the route (it already adds the SBC ids there) |
+| Q34 | **[added: B-648]** The early engineer-triple ask (§4.6, B-635, OQ-Q97): the spec names no step, request or count for it | Lead | Decided by the lead under the owner's instruction of 2026-11-29 (OQ-Q107): step 6's one screen `FootingCases` also asks `L`, `h`, `s` (the `FootingDimensions` quantities of the block); no extra screen, so F4 holds; the case-question attempts re-ask the whole screen and validate only the case names; the block receives references to the three fields of the accepted answer and passes them unchanged (§4.6); no value is derived. Relies on §4.4.4, §4.6, AC22, AC31 |
+| Q35 | **[added: B-648]** Steps 15 and 16 and the early closures on `FootingOutput` are not defined beyond one line each (§4.8; WS §4 steps 15, 16) | Lead | Decided by the lead under the owner's instruction of 2026-11-29 (OQ-Q107): (1) `FootingOutput.closures` is the block's `closures` unchanged, so the report lists early closures with status and reason (AC29). (2) Step 15 is always asked (`require_engineer`); its state counts footings by status (final rows of subjects with both rows, and the closure statuses) as labels and holds the schedule reference when step 13 made one; `accept` goes to step 16, `reject` sets `accepted` and `signed` false and asks no sign-off (nothing is written to the model, so nothing is restored). (3) Step 16 after `accept` is the sign-off approval of spec 0007 §4.5 step 17: outputs as preview items, then one item `exc_<n>` per verdict that is neither `PASS` nor `NOT_APPLICABLE`, numbered over the block's `verdict_sets` in their order, every round included, the order the page uses (spec 0006 §4.4.6, B-544). Open for the owner: `reject` ends the run with no re-run |
 | FG-1 | Plan shapes other than square | — | `NotImplementedGap` |
 | FG-2 | SAFE as the source of column loads: SAFE models carry no column frames (SAFE §4.4); loads would come from `harness.joint_loads/1` with a sign change | Owner | After SAFE L5 and L8, a calc from joint loads with the punching dimensions as column sizes |
 | FG-3 | Footings cannot be resized in SAFE (SAFE SG-4); the cross-check uses the prepared geometry | Owner | Sasaah typed `csi_resize_area_rect` (SAFE Q5) |

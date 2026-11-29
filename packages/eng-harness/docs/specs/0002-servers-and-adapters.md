@@ -349,6 +349,15 @@ with the real `ToolPort` and `HostPort` of this spec against synthetic fakes.
   path still resolves an unknown open. Tests: `tests/workflow/adapters/test_csi_revisions.py`,
   `tests/workflow/test_csi_cycle.py`, `tests/replay/test_csi_resume.py`, and the focused engine and journal
   regressions of plan T19a.
+- AC53. **[added: B-648]** Given the ETABS fake serving `csi_frame_details` replies recorded by the owner's local check,
+  when the model-state reader reads, then `model.frame_placements/1` frames have `kind`, `i_joint`, `j_joint` and
+  `rotation_deg` from the reply (`other` for any other orientation value), `model.sections/1` holds the sections of
+  the frames with their shapes and an empty `area_sections`, `model.materials/1` holds the materials with every field
+  read (H-G12), a changed design orientation or section changes the fingerprint, a frame missing from the reply is
+  `UNEXPECTED_REPLY`, and on a SAP2000 or SAFE model no `csi_frame_details` call is sent and `kind` stays `other`.
+  Tests: `tests/workflow/adapters/test_csi_state.py::test_frame_details_kinds_joints_sections`,
+  `::test_details_in_fingerprint`, `::test_other_products_unchanged`,
+  `tests/unit/adapters/test_csi_replies.py::test_frame_details_mapping` (plan task T25).
 
 ## 4. Design
 
@@ -926,7 +935,7 @@ product module and allowlist entries, not a new adapter.
 |---|---|---|
 | 1 Server builds | `csi_status` (main), `tools/list` | §4.3.4 |
 | 2 Open a working copy | `csi_launch` (main; `product`, `version` from the basis or the configured product, `visible: false` unless the workflow needs an engineer turn in that instance: the run input's `visible_host` through `build_ports`, amendment B-543), `csi_open_model` (`confirm`), `csi_save_model` with a new `path` | `open_original` (the step 2 tool step), then `HostPort.working_copy`; never on an instance the run did not launch (S-12 §1 step 2) |
-| 3 Read the model state | `csi_model_info`, `csi_list_stories`, `csi_list_grids`, `csi_list_points`, `csi_list_frames`, `csi_list_areas`, `csi_list_frame_sections`, `csi_list_area_sections`, `csi_list_materials`, `csi_list_load_patterns`, `csi_list_load_combos`, `csi_db_table_read` (tables of §4.6.4) | §4.6.4 |
+| 3 Read the model state | `csi_model_info`, `csi_list_stories`, `csi_list_grids`, `csi_list_points`, `csi_list_frames`, `csi_list_areas`, `csi_list_frame_sections`, `csi_list_area_sections`, `csi_list_materials`, `csi_list_load_patterns`, `csi_list_load_combos`, `csi_db_table_read` (tables of §4.6.4), `csi_frame_details` (ETABS; §4.6.4 "Sections, column kind and joints", amendment B-648) | §4.6.4 |
 | 7, 10 Save | `csi_save_model` | `HostPort.save` |
 | 8 Apply the edits | §4.6.2 | one call per object (no batch tool, OQ-G7) |
 | 9 Read back and check | read-back helpers | §4.5.8 |
@@ -977,14 +986,16 @@ parameter: its values are in the present units, read and labelled as in §4.5.4:
 |---|---|
 | `model.stories/1` | `csi_list_stories` (`name`, `elevation`, `height`, `is_master`, `similar_to`; Sasaah `CsiModel.cs` story list) |
 | `model.grid_system/1` | `csi_list_grids` Cartesian systems (`origin`, `rotation_deg`, `x_lines` and `y_lines` with `id`, `ordinate`, `visible`); other grid types are skipped and listed as `info` issues |
-| `model.frame_placements/1` | `csi_list_frames` (`point1`, `point2`, `section`, `label`, `story`); `kind` is `other` (the reply has no design orientation; gap H-G5) |
+| `model.frame_placements/1` | `csi_list_frames` (`point1`, `point2`, `section`, `label`, `story`); on ETABS `kind`, `i_joint`, `j_joint` and `rotation_deg` come from `csi_frame_details` (below, amendment B-648); on SAFE and SAP2000 `kind` stays `other` and the joints null (H-G5, spec 0012 SP-5) |
+| `model.sections/1` **[added: B-648]** | ETABS only: `frame_sections` from `csi_frame_details` (below); `area_sections` empty (S12-G8, area part open) |
+| `model.materials/1` **[added: B-648]** | ETABS only: `csi_list_materials` (name, type) joined with table rows (below; gap H-G12) |
 | `model.area_placements/1` | `csi_list_areas` plus area-section types from `csi_list_area_sections` |
 | `model.load_set/1` | patterns (`csi_list_load_patterns` plus the pattern table), combinations (`csi_list_load_combos` plus the combination table), frame and area uniform loads from their tables |
 | `model.joint_restraints/1` | table `Joint Assignments - Restraints` |
 | status (`harness.csi_model_status/1`) | `csi_model_info`: `units`, `locked` (absent when the host getter failed: then `None`, and any write is refused until it reads), `object_counts`, `program_version`, file base name only |
 
 A list or table read with `truncated: true` raises `LIMIT_EXCEEDED` (the v1 reader cannot see the whole model,
-S-12 §2). **Fingerprint**: `sha256(canonical_json({...}))` over the six payloads in the host units tokens used for the
+S-12 §2). **Fingerprint**: `sha256(canonical_json({...}))` over the payloads (six, and on ETABS the two of amendment B-648) in the host units tokens used for the
 reads (before conversion, so no conversion rounding enters it), with every list sorted by its name or id, plus
 `object_counts`; the file save time is not included (it changes on save without a model change). It also covers the
 rows of table `Wall Property Definitions - Specified` (§4.6.2), since `csi_list_area_sections` returns name and type
@@ -993,6 +1004,55 @@ the same state is read twice (property test) and S-04 measures it on real models
 `model_id` and `revision` from the identity store and `ModelStateStore`, `fingerprint`, `file_sha256` of the last
 save. A fingerprint that changed with no adapter write since the last read increments the revision and adds
 `MODEL_CHANGED_OUTSIDE` (04 §3.4).
+
+**Sections, column kind and joints on ETABS (amendment B-648; owner answer of 2026-11-29, OQ-Q107: extend the reader, Q17).**
+The footing workflow (spec 0010 §4.8 step 5) and the column workflow (spec 0013) need frame section shapes, the kind of
+each frame, its end joints and the material types of one model revision, which the reader of the table above did not
+produce (gaps S12-G8, H-G5).
+
+- **Tools.** `csi_list_frame_sections` and `csi_list_materials` return names and a type only (S-12 inventory), so no
+  allowlisted list tool returns section dimensions. The one Sasaah tool that does is `csi_frame_details` (per frame:
+  end points with coordinates, section name, shape and dimensions, material, local axes, local angle, design
+  orientation; S-12 inventory), which is in the S-12 inventory, not excluded, and **not on the merged allowlist**. This
+  amendment adds it for ETABS as a reviewed data change (`kind` `read`, `timeout_class` `call`, `effect` `read`,
+  `units` `token`, `confirm` `never`, products `["ETABS"]`: it is `unsupported_by_version` on SAP2000, spec 0012 SP-5,
+  and SAFE has no frames); the ETABS fingerprint is re-pinned from the inventory (AC17 test). No other tool is added.
+- **Call.** After `csi_list_frames`, one `csi_frame_details` call per batch of at most `LIST_LIMIT` frame object names
+  (the `name` of each list row, not its label), `units` token `kN_mm_C`. The reply is joined to the list row by `name`;
+  the placement `id` stays the label as merged. A frame missing from the reply, or a reply that cannot be mapped, is
+  `HOST_ERROR` `UNEXPECTED_REPLY`.
+- **Frames.** `i_joint` and `j_joint` are the end point names of the reply; `rotation_deg` is its local angle in degrees;
+  `kind` is `column`, `beam` or `brace` when the design orientation is the host's column, beam or brace value, else
+  `other`. The host's spellings are recorded by the local check below and held in the product profile, never guessed.
+  Column classification by geometry stays a harness calc where a workflow chose it (spec 0013 §4.4.1, C3): that choice
+  is unchanged, and the footing calcs read `kind` (spec 0010 §4.4.1 S1).
+- **Sections.** `model.sections/1` `frame_sections` holds each section assigned to at least one frame: `name`,
+  `material` and `shape` from the reply (`rectangular` with `b_mm`, `h_mm`, `circular` with `D_mm`, else `other` with the
+  host's shape name), in mm; two frames naming one section with different properties are `UNEXPECTED_REPLY`. A section
+  no frame uses appears in `harness.csi_name_lists/1` only. `area_sections` is empty: no allowlisted tool returns an
+  area section's thickness or material (the lists give names and types), and the table keys for it are unconfirmed, so
+  that part of S12-G8 stays open (gap row S12-G8). Consumers treat an unread section as spec 0007 §4.10 says
+  (`not_read`); an `area_kind` selection then gives `EMPTY_SELECTION` without the "not read" detail of spec 0007 §4.4.1
+  (owner to confirm, Q17).
+- **Materials.** `model.materials/1` needs `E_MPa`, `nu_ratio`, `gamma_kN_m3` and `fc_MPa` or `fy_MPa` (contract), but
+  `csi_list_materials` gives only name and type and `csi_frame_details` only name, type, `fy`, `fu` and `E` of the
+  materials of frames. The only other allowlisted path is `csi_db_table_read` of material property tables whose keys and
+  columns no merged document confirms (S-04 lists "Material Properties - General" and "Material Properties - Concrete
+  Data" as candidates, unrecorded). **Gap H-G12 for the owner**: confirm the keys and columns locally; the reader then
+  maps name and type from `csi_list_materials` and the other fields from those rows. A material with a missing field is
+  left out and listed as an `info` issue, as skipped grid systems are (above). Until H-G12 is closed the plan task does
+  not build this part.
+- **Fingerprint.** The `csi_frame_details` rows join the `model.frame_placements/1` source, and the material rows the
+  `model.materials/1` source, so a hand edit of a section, material or design orientation changes it. The fingerprint
+  of every ETABS model read changes with this amendment; no live journal exists yet (the reader has run against the
+  fake only).
+- **Needs the owner's local ETABS check** (no host program runs in CI; §12 item 14, `docs/local-testing.md`): the
+  `csi_frame_details` reply fields and values (end point names, shape names and dimension fields, local angle sign and
+  unit, design orientation spellings, units under the `kN_mm_C` token) as a recording (§4.8.1); the material table keys
+  and columns (H-G12); and that the end point names equal the `joint` names of `csi_results_joint_reactions` rows. If
+  the reply carries no end point names, the joint part stops as a gap for the owner: no coordinate matching with a
+  tolerance is added. The plan task starts only after the recording exists; its fake replies are taken from it.
+  Acceptance steps that need it: AC53 against real ETABS (local) and spec 0010 L1, L2.
 
 #### 4.6.5 Fit for phases 2 to 4
 
@@ -1201,11 +1261,15 @@ minor release with a changelog entry, after the `eng-contract` minor that adds t
 | Q14 | **[added: B-503]** §4.7 and §6 name `BUILD_CHANGED` a harness code raised as `ToolFailed` (A1), but `HarnessCode` has no such member; the command-line adapter written for plan T16 (pull request 345) raises `HOST_ERROR` with `host_code` `BUILD_CHANGED`, and also a `host_code` `LAUNCH_FAILED` that this spec does not name | Owner | Writer's recommendation: amend §4.7, §6 and A1 to the contract code `HOST_ERROR` with the host codes `BUILD_CHANGED` and `LAUNCH_FAILED`, as A3 did for `OFFLINE_STUB` and `UNEXPECTED_REPLY`, rather than add a `HarnessCode` member |
 | Q15 | **[added: B-503]** §4.7 puts a command-line tool's attempt folder at `run_dir/tools/<step path>/<attempt>/`; the plan T16 adapter (pull request 345) uses `run_dir/tools/<op_id>`, where the engine's `op_id` already hashes the run, the step path and the attempt | Owner | Writer's recommendation: amend §4.7 to `run_dir/tools/<op_id>/`: one folder per attempt, and no step-path characters in a folder name |
 | Q16 | **[added: B-569]** B-202 F2: the CSI tool port stored a tool save's result with the binding read before the call and never recorded the save, so the next `model_state` resolved the new file hash as an outside save (revision + 1, `MODEL_CHANGED_OUTSIDE`): the first write after the edit cycle's step 7 save met `ApprovalVoid`, a resume after any tool save met `host_state_mismatch`, and `csi_open_revision` had the same lag because `reopened` ran after the result was stored | Owner | Decided (lead, B-569; engine spec 0001 §11 Q46): the tool port records the save on the host port before it stores the result, and `provenance.host` carries the revision after the step (§4.5.3, §4.5.9 "Tool saves"); the engine is unchanged; built by plan 0007 T13b (spec 0007 §4.10, AC43) |
+| Q17 | **[added: B-648]** OQ-Q107: the ETABS model-state reader does not give frame kind, end joints, rotation, section shapes or material types, which spec 0010 step 5 and spec 0013 need (S12-G8, H-G5) | Owner | Decided (owner answer of 2026-11-29, live session, OQ-Q107): extend the reader (§4.6.4 "Sections, column kind and joints on ETABS"), and the lead takes documented decisions on the procedural design points. Built by plan task T25 after the owner's recording of the `csi_frame_details` reply; spec 0010 and plan 0013 T10b, T11 and plan 0010 T9 wait for it. Open for the owner: the empty `area_sections` and the lost "not read" detail of an `area_kind` selection (§4.6.4) |
 | H-G1 | `csi_define_area_section`, `csi_define_frame_section`, `csi_define_material` need CSi API `spec` keys not in the schema; slab thickness change is therefore not implemented | Owner | Confirm the keys locally and pin a method and key list (OQ-G11), or a Sasaah typed slab tool (the engine's `DefineSlabSection` exists unexposed); test `test_gaps_not_implemented` expects `NOT_IMPLEMENTED` |
 | H-G2 | Load directions other than `gravity` and frame point loads (S12-G9) | Owner | Local test of the direction codes, then a Sasaah fix |
 | H-G3 | Load pattern types `superimposed_dead`, `roof_live` and combination type `range` have no documented Sasaah value | Owner | Confirm the host names locally; until then refused |
 | H-G4 | The 06 §7 `check_model` list beyond tolerance-free checks | Owner | Later minor; duplicates need a basis tolerance |
-| H-G5 | `model.frame_placements/1` `kind` cannot be read from `csi_list_frames` | Owner | Read design orientation through `csi_frame_details` after a local check of its reply |
+| H-G5 | `model.frame_placements/1` `kind` cannot be read from `csi_list_frames` | Owner | Closed for ETABS by plan task T25 (amendment B-648, Q17): design orientation, end joints and local angle through `csi_frame_details`, after the owner's recording of its reply (H-G11); open for SAP2000 (spec 0012 SP-5) and SAFE (no frames) |
+| S12-G8 | Typed section and table reads (S-12 §3): frame and area section properties and material properties are not read; the other S-12 read-back tables are read by §4.6.4 | Owner | Partly closed by plan task T25 (amendment B-648, Q17): frame sections through `csi_frame_details`; materials after H-G12; **open**: area-section thickness and material (no allowlisted tool, table keys unconfirmed), so `area_sections` stays empty |
+| H-G11 | **[added: B-648]** The `csi_frame_details` reply fields, values and units are not recorded (S-12 gives the description only) | Owner | The local check of §12 item 14 records them; plan task T25 starts after it; no end point names in the reply is a stop for the owner, no tolerance matching |
+| H-G12 | **[added: B-648]** No allowlisted tool is known to return `E`, `nu`, unit weight and `fc` of a material (`model.materials/1`) | Owner | Confirm the material table keys and columns locally (S-04 candidates), or ask Sasaah for a typed tool; until then `model.materials/1` is not built |
 | H-G6 | Registry keys of installed CSI programs | Owner | Not needed while `csi_status` lists installed products |
 | H-G7 | No proof that a host call abandoned at a server `timeout` has ended (the abandoned worker keeps its host call, S-12 §5) | Owner | Measure with S-02 which signal is reliable; ask Sasaah to report abandoned workers in `csi_status`; until then long tools reconcile `unknown` and a re-run waits for the engineer (test `test_long_tools_unknown_without_proof_of_end`) |
 | H-G8 | **[added: B-475]** `build_ports` does not yet route `[cli_tools.*]` entries to the command-line tool adapter (the first live run, the edit cycle on ETABS, names no command-line tool) | Lead | Refuse such a configuration with `NOT_IMPLEMENTED` until plan task T19b closes the gap (AC43); the owner's `harness.toml` holds no `[cli_tools.*]` section until then; the refusal exits 2 (Q9) |
@@ -1236,4 +1300,4 @@ blind spots of the read set (S-04); (9) `close_started` closing a hidden launche
 adapter, including the configuration rewrite and the build-artifact hash; (12) `eng-harness doctor` on the owner's
 machine, including the integrity level and installed products, and that its tool-list rows come from roles started
 through `platform_launcher` (`servers/_platform.py`) in a Job Object (**[added: B-541]**); (13) record mode on a copy, and the owner's review of
-the recordings before commit.
+the recordings before commit; (14) **[added: B-648]** `csi_frame_details` on a copy of a real analysed model: the reply fields and values named in §4.6.4 ("Needs the owner's local ETABS check"), recorded, and the material table keys and columns (H-G12).
