@@ -14,6 +14,7 @@ from typing import Annotated, Final, Literal, Self
 
 from eng_contract.cited import Cited
 from eng_contract.errors import ContractError, ErrorCode
+from eng_contract.kinds.basis import BasisPath
 from eng_contract.units import UnitError, kind_for_field
 from pydantic import (
     BaseModel,
@@ -22,6 +23,7 @@ from pydantic import (
     ModelWrapValidatorHandler,
     StrictBool,
     StringConstraints,
+    TypeAdapter,
     ValidationError,
     model_validator,
 )
@@ -43,7 +45,8 @@ Reason = Literal[
 
 SCHEMA: Final = "eng-template/1"
 SECTIONS = ("materials", "sections", "loads", "combinations", "limits", "analysis", "modeling", "drawing")
-_SEGMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")  # contract FieldPath name rule (spec Q1)
+_GROUP_KEY = re.compile(r"[a-z0-9_]+")  # a group key: a non-first segment of a contract basis path (contract 4.10.2)
+_BASIS_PATH = TypeAdapter(BasisPath)  # the contract basis path rule itself (contract 4.10.2, spec Q1, AC3)
 _NAME = r"^[a-z][a-z0-9_-]{0,63}$"
 _SEMVER = (  # Semantic Versioning 2.0.0, section 2 of semver.org
     r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
@@ -164,7 +167,7 @@ class AskItem(BaseModel):
     """A value the engineer is asked for at each run; carries no value (rules as `FieldSpec`, spec 4.5)."""
 
     model_config = _MODEL
-    path: Annotated[str, StringConstraints(strict=True, pattern=rf"^{_SEGMENT.pattern}(\.{_SEGMENT.pattern})*$")]
+    path: Annotated[BasisPath, StringConstraints(strict=True)]
     label: Annotated[str, StringConstraints(strict=True, min_length=1, max_length=120)]
     kind: Literal["quantity", "count", "choice", "text"]
     unit: str | None = None
@@ -280,33 +283,45 @@ def _ask(item: object, path: str) -> AskItem:
     return ask
 
 
+def _is_basis_path(text: str) -> bool:
+    """True when `text` follows the contract basis path rule (contract 4.10.2): lowercase segments, at least two, and
+    a unit suffix only on the last segment."""
+    try:
+        _BASIS_PATH.validate_python(text)
+    except ValidationError:
+        return False
+    return True
+
+
 def _tree(node: object, path: str) -> Section:
-    """Walk a group; a mapping with `citation` or `value` is an entry (spec 4.2 [added], widened to report AC2)."""
+    """Walk a group; a mapping with `citation` or `value` is an entry (spec 4.2 [added], widened to report AC2).
+
+    A leaf's full dotted path must follow the contract basis path rule; a group key must be a lowercase segment.
+    """
     if not isinstance(node, Mapping):
         raise TemplateInvalid("value_invalid", path)
     out: Section = {}
     for key, child in node.items():
         here = _join(path, key)
-        if not (isinstance(key, str) and _SEGMENT.fullmatch(key)):
+        leaf = isinstance(child, Mapping) and ("citation" in child or "value" in child)
+        if not (isinstance(key, str) and (_is_basis_path(here) if leaf else _GROUP_KEY.fullmatch(key))):
             raise TemplateInvalid("unknown_key", here)
         if not isinstance(child, Mapping):
             raise TemplateInvalid("value_invalid", here)
-        out[key] = (
-            _build(Entry, child, here, "value_invalid")
-            if "citation" in child or "value" in child
-            else _tree(child, here)
-        )
+        out[key] = _build(Entry, child, here, "value_invalid") if leaf else _tree(child, here)
     return out
 
 
 def _walk(node: Section, path: str) -> None:
-    """Check each leaf's key shape, its unit against the key suffix, and a number under a quantity key."""
+    """Check each leaf's path and its unit against the key suffix, and a number under a quantity key."""
     for key, child in node.items():
         here = _join(path, key)
-        if not _SEGMENT.fullmatch(key):
-            raise TemplateInvalid("unknown_key", here)
         if not isinstance(child, Entry):
+            if not _GROUP_KEY.fullmatch(key):
+                raise TemplateInvalid("unknown_key", here)
             _walk(child, here)
+        elif not _is_basis_path(here):
+            raise TemplateInvalid("unknown_key", here)
         elif child.unit != _canonical_unit(key):
             raise TemplateInvalid("unit_mismatch", here)
         elif kind_for_field(key) is not None and (
