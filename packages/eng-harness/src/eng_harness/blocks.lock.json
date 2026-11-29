@@ -12,12 +12,12 @@
   {
     "name": "engineer_turn_only",
     "version": 1,
-    "code_sha256": "c8fa16022a8fcd328ddcd181216074d69a0fb935b672833056fba32fa55d0a5c"
+    "code_sha256": "cca2fafb2c488419753deadbd74d3eb1082b38c059c3f6b60a68725e152f20f2"
   },
   {
     "name": "model_edit_cycle",
     "version": 1,
-    "code_sha256": "31fe6d8cde55bfab878bebdf5fd255f778bc3d4a36e2d4e66716d59f93cfa577"
+    "code_sha256": "285386f5992f5aaf9d6967adef4165339fca66f401da3fe144539d135bde2f98"
   },
   {
     "name": "obtain_change_set",
@@ -27,7 +27,7 @@
   {
     "name": "promote_revision",
     "version": 1,
-    "code_sha256": "c8fa16022a8fcd328ddcd181216074d69a0fb935b672833056fba32fa55d0a5c"
+    "code_sha256": "cca2fafb2c488419753deadbd74d3eb1082b38c059c3f6b60a68725e152f20f2"
   },
   {
     "name": "read_state",
@@ -42,6 +42,6 @@
   {
     "name": "sign_off_run",
     "version": 1,
-    "code_sha256": "c8fa16022a8fcd328ddcd181216074d69a0fb935b672833056fba32fa55d0a5c"
+    "code_sha256": "cca2fafb2c488419753deadbd74d3eb1082b38c059c3f6b60a68725e152f20f2"
   }
 ]
