@@ -1,7 +1,7 @@
 """The `CliDeps` defaults bound to the merged real implementations (spec 0006 AC62; plan 0006 T18a).
 
-The port builder default is not checked here: plan 0006 T18b binds it. The calc-port factory default is plan 0006
-T18c (amendment B-655, spec Q25).
+The port builder default and the run id drawn at step 1 are plan 0006 T18b (amendment B-661, spec AC66). The calc-port
+factory default is plan 0006 T18c (amendment B-655, spec Q25).
 """
 
 from pathlib import Path
@@ -60,3 +60,64 @@ def test_calc_port_default_is_real(tmp_path: Path) -> None:
     with pytest.raises(ConfigError) as caught:
         build_calc_port(HarnessConfig(), workspace, store, RunClass.PRODUCTION, clock, ids)
     assert caught.value.key == "calc.max_items"
+
+
+def test_port_builder_bound_and_run_id_drawn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Imported here so that, before T18b, this test fails on the missing default rather than on collection.
+    from typing import Any
+
+    from eng_contract.ids import FixedClock, SeededIdSource
+    from eng_contract.store import LocationClass, ResultStore, Workspace
+    from helpers.cli_deps import WORKFLOW, FakePorts, Rig
+
+    import eng_harness.cli as cli_module
+    from eng_harness._kinds import HARNESS_KINDS
+    from eng_harness.cli import CliDeps, ExitCode, build_run_ports
+    from eng_harness.cli._config import HarnessConfig
+    from eng_harness.servers import ServersConfig
+
+    # AC66 (amendment B-661): the default is a module-level function over spec 0002 build_ports and servers_config.
+    assert CliDeps().port_builder is build_run_ports
+    seen: dict[str, Any] = {}
+
+    def fake_build_ports(
+        config: Any, workspace: Any, store: Any, run_dir: Path, clock: Any, ids: Any, **kwargs: Any
+    ) -> Any:
+        seen.update(config=config, run_dir=run_dir, **kwargs)
+        return ports
+
+    ports: Any = object()
+    monkeypatch.setattr(cli_module, "build_ports", fake_build_ports)
+    clock = FixedClock(1_767_225_600_000, 1)
+    ids = SeededIdSource(b"harness", clock)
+    workspace = Workspace(root=tmp_path / "ws", classification=LocationClass.LOCAL)
+    store = ResultStore(workspace, HARNESS_KINDS, ids, clock)
+    run_dir = tmp_path / "ws" / "runs" / "run_x"
+    model = tmp_path / "plan.edb"
+    built = build_run_ports(
+        HarnessConfig(), workspace, store, lambda: run_dir, clock, ids, files={"plan.edb": model}, visible=True
+    )
+    assert built is ports
+    assert isinstance(seen["config"], ServersConfig)
+    assert (seen["run_dir"], seen["files"], seen["visible"]) == (run_dir, {"plan.edb": model}, True)
+
+    # `run` draws the run id at step 1: the cell holds it when the port builder is called, the line is on stderr
+    # before that call, and the engine receives the same id in RunRequest.run_id.
+    rig = Rig(tmp_path / "rig")
+    during: dict[str, Any] = {}
+
+    def stub_builder(
+        config: Any, workspace: Any, store: Any, run_folder: Any, clock: Any, ids: Any, **kwargs: Any
+    ) -> Any:
+        during.update(folder=run_folder(), stderr=rig.err.getvalue())
+        return FakePorts(rig.log)
+
+    argv = ["run", WORKFLOW, "--no-wait", "--no-report", "--progress", "off"]
+    assert rig.main(*argv, port_builder=stub_builder) == ExitCode.OK, rig.err.getvalue()
+    [run_id] = rig.run_ids()
+    assert run_id.startswith("run_")
+    assert len(run_id) == len("run_") + 26
+    assert during["folder"] == rig.runs / run_id
+    assert f"run id: {run_id}\n" in during["stderr"]
+    assert rig.engines[-1].run_request is not None
+    assert rig.engines[-1].run_request.run_id == run_id
