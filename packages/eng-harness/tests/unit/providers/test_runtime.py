@@ -91,7 +91,9 @@ def test_configured_providers_are_built_and_reported(tmp_path: Path) -> None:
     runtime = _assemble(tmp_path, _config(DECISION, LLM))
     assert isinstance(runtime.model, FakeDecisionProvider)
     assert isinstance(runtime.llm, FakeLLMProvider)
-    assert [entry["status"] for entry in dict(runtime.summary)["providers"]] == ["ok", "ok"]
+    providers = dict(runtime.summary)["providers"]
+    assert isinstance(providers, list)
+    assert [p.get("status") if isinstance(p, dict) else None for p in providers] == ["ok", "ok"]
     assert runtime.warnings == ()
 
 
