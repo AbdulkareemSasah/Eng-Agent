@@ -236,6 +236,14 @@ key or a host program; what does is in §8 and in `docs/local-testing.md`.
   `::test_configured_provider_not_built_is_reported`, `::test_no_release_kept_without_verification`,
   `::test_phase1_summary_has_no_secrets`,
   `tests/workflow/providers/test_phase1_runtime.py::test_run_header_records_phase1_summary`.
+  **[closed: B-647]** Plan T10b (B-491) wires the provider factory and `verify_releases` and closes PR-G1. From then
+  on (1), (5) and (6) still hold, with the tests `tests/unit/providers/test_runtime.py::test_no_provider_table_gives_empty_runtime`,
+  `::test_summary_has_no_secrets` and `tests/workflow/providers/test_phase1_runtime.py::test_run_header_records_phase2_summary`;
+  (2), (3) and (4) are replaced by AC29 and AC31 to AC35: a configured provider is built (summary `status` `ok`, or
+  `failed` with its build warning; `::test_configured_providers_are_built_and_reported`, `::test_failed_build_is_reported`),
+  and a `shadow_released` entry is kept or dropped by `verify_releases` with its reason (`::test_owner_release_is_kept_when_current`,
+  `::test_unverified_release_is_dropped`). The phase-1 tests of (2) to (4) are replaced as a spec change (PR-G1), not
+  changed to pass.
 
 ### 3.7 Shadow mode with recorded providers
 
@@ -299,10 +307,12 @@ key or a host program; what does is in §8 and in `docs/local-testing.md`.
 
 ### 3.9 Package-level
 
-- AC45. Given the source tree, then `pydantic_ai` is imported only by `providers/_llm.py` and `providers/_llm_types.py`
-  (the engine never imports it, ADR-0013); `keyring` only by `providers/_credentials.py`; `httpx2` only by
-  `providers/_http.py` and `providers/_jev_format.py`; `eng_harness.providers` imports no `engine`, `journal` or `ports`
-  module; the modules exist (the test is not vacuous). Test: `tests/rules/test_provider_imports.py::test_isolation`.
+- AC45. Given the source tree, then `pydantic_ai` is imported only by `providers/_llm.py` (the engine never imports it,
+  ADR-0013; amendment B-645, Q15); `keyring` only by `providers/_credentials.py`; `httpx2` only by modules under
+  `providers/`, and `httpx2.AsyncClient` is constructed only in `providers/_http.py` (§4.5; the other provider modules
+  use `httpx2` for transport types, request hooks and exception classes); `eng_harness.providers` imports no `engine`,
+  `journal` or `ports` module; the modules exist (the test is not vacuous). Test:
+  `tests/rules/test_provider_imports.py::test_isolation`.
 - AC46. Given `pyproject.toml` and `uv.lock`, then `pydantic-ai-slim` (extra `openai`), `keyring` and `httpx2` are runtime
   dependencies with exact versions in the lock, and each has its package ADR. Test:
   `tests/contract/test_provider_dependencies.py::test_declared_and_locked`.
@@ -338,7 +348,8 @@ table), per provider build failure or skip, per dropped release (AC49, phase 1) 
 `eng_contract.store.Workspace`, unused until PR-G1 closes. Until the provider factory and release verification are wired
 (gap
 PR-G1), the same function is the phase-1 assembly of AC49: it builds no provider, keeps no release and reads no point
-policy (amendment B-475).
+policy (amendment B-475). Plan T10b (B-491) closes PR-G1 (amendment B-647): the function builds the providers, verifies
+the releases against `point_policies` and opens the evaluation store in `workspace` only when a release is configured.
 
 ### 4.2 Configuration (`harness.toml`, sections owned here)
 
@@ -693,4 +704,5 @@ New modules of `eng-harness` (phase 2). `decisions.interfaces` gains `ProviderEr
 | Q12 | The pull request mixes ADR files with a spec and a plan, which the gate's `spec and plan` reason (all files match `spec_globs` or `plan_globs`) may reject (GC010) | Lead | Merge the ADRs with the first implementation task (T1, which needs them) or allow `docs/adr/*.md` in the reason |
 | Q13 | The prompt carries the point name, not the human-readable title, because `ProviderRequest` has no title field | Owner | Accept for v1; if the first evaluations show the model needs the title, amend spec 0005 §4.7 with `title: Label` (the cascade has it from `DecisionPoint`) and bump `PROMPT_VERSION` |
 | Q14 | Are the releases the phase-1 assembly drops (AC49) journaled with their point and reason, or only printed as warnings? | Owner | Decided (owner answer of 2026-11-14, B-495): journaled, as AC29 records a dropped release: one summary entry per drop (`point`, `reason` `PR-G1`) in `run_started.decision_runtime` (engine AC69, merged with engine plan T14b), plus the build warning; no new journal event or contract change; built by plan T10a |
-| PR-G1 | **[added: B-475]** Gap: `assemble_decision_runtime` without the provider factory (plan T7) and release verification (`verify_releases`, plan T9), so the first live run (phase 1, rules and the engineer) does not wait for the provider adapters | Lead | The phase-1 assembly of AC49 (plan task T10a); plan task T10b wires the factory and `verify_releases` and closes the gap, replacing the AC49 tests of a provider not built and a release dropped (a spec change, not a test changed to pass) |
+| Q15 | **[added: B-645]** AC45 named `providers/_jev_format.py` as an `httpx2` importer and `providers/_llm_types.py` as a `pydantic_ai` importer, but the merged modules differ: `_jev_format.py` imports no `httpx2`, while `_jev.py` (B-224) and `_llm.py` (B-225) import it for the injectable transport type, the request hook and the exception classes; plan T10b (amendment B-642) moves the `pydantic_ai` types of `_llm_types.py` and `_prompts.py` behind `_llm.py` | Lead | Decided by the lead (owner's standing instruction; owner queue): AC45 keeps the intent of §4.5 (one module builds the client): `httpx2` stays inside `providers/` and only `_http.py` constructs `httpx2.AsyncClient`; `pydantic_ai` is imported only by `_llm.py`. Built by plan T10b (B-491) in `test_isolation` |
+| PR-G1 | **[added: B-475]** Gap: `assemble_decision_runtime` without the provider factory (plan T7) and release verification (`verify_releases`, plan T9), so the first live run (phase 1, rules and the engineer) does not wait for the provider adapters | Lead | The phase-1 assembly of AC49 (plan task T10a); plan task T10b wires the factory and `verify_releases` and closes the gap, replacing the AC49 tests of a provider not built and a release dropped (a spec change, not a test changed to pass). **Closed by T10b (B-491); AC49 records the replacement (amendment B-647)** |

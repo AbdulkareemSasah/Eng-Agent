@@ -43,7 +43,7 @@ how the accepted ETABS sections reach Revit by reference, with read-back, under 
 | Edit cycle (EC §4.5) | Read, difference report, approval, revision save, writes, read-back, analysis, design, engineer turn, promotion, sign-off | Reused as child blocks `read_state`, `apply_change_set`, `run_and_summarize` and `_finish` (Q3) |
 | `harness.section_round` (0003 §4.10) | Smallest basis multiple not below a required size | Used for every proposed dimension; no rounding here |
 | `harness.design_summary` (0003 §4.9) | Summary of one verdict set (`verdicts.set/1` or `harness.host_design_verdicts/1`, 0003 §4.9); traces are local to a payload, so sets cannot be merged | Its member method S5 is cited by `harness.column_review` (§4.4.3), which reads several sets by reference without copying verdicts |
-| `harness.host_design_verdicts` (EC §4.4.3) | Steel ratio per frame; concrete `NEEDS_ENGINEER` | Used unchanged; concrete columns have no host verdict (CW-G1) |
+| `harness.host_design_verdicts` (EC §4.4.3) | Steel ratio per frame; concrete `NEEDS_ENGINEER` | Used unchanged; concrete columns have no host verdict (CW-G1), which `harness.column_demands` reports for every concrete column (§4.4.2 E8, Q21) |
 | `harness.frame_element_map` (RV §4.11) | Exact geometric pairing, links as hints | Used unchanged |
 | Code checks `aci318_14.22_4_2_1.max_axial_strength`, `aci318_14.22_4_1_1.axial_flexure_uniaxial`, `aci318_14.10_6_1_1.longitudinal_reinforcement_limits` (CK §1) | Draft, pure, `evaluate_batch` (CF §4) | Called through the CalcPort code-pack route (§4.5, C2) |
 | Sasaah `classify-columns.ps1`, `column-angles` check (baseline) | Unsourced thresholds; a check that compared a constant with itself | Not used; selection is by the engineer plus geometry, orientation stays unverified (CW-G7) |
@@ -87,24 +87,37 @@ values are synthetic and say so.
   non-zero (`Mu = |M3|`, `Mu_other = |M2|`), a square section, a layout missing, a circular and an `other`
   section, the bar area copied from the layout answer as a literal `A_bar_mm2` (`column-demands-layout-bar-area`; never
   a basis reference), a square section with `n_bars_b ≠ n_bars_h`, the one-per-column
-  `longitudinal_reinforcement_limits` item with `Ag_mm2` and `case: null`), when `harness.column_demands` runs, then the
-  items per check, their converted values and units, `not_checked` and the trace equal the expected ones. Test:
-  `tests/golden/column_design/test_golden.py::test_case[column-demands-*]`.
+  `longitudinal_reinforcement_limits` item with `Ag_mm2` and `case: null`; and, from version 2 (amendment B-649,
+  OQ-Q108, `column-demands-material-split`), a steel rectangular section without a layout answer, a steel circular
+  section and a section of material type `other`, each only in `host_only` with no item and no `not_checked` entry, and
+  every concrete column, whatever its shape, layout or forces, with the `host_design_verdict` entry of gap `CW-G1`), when
+  `harness.column_demands` runs, then the items per check, their converted values and units, `host_only`, `not_checked`
+  and the trace equal the expected ones. Tests: `tests/golden/column_design/test_golden.py::test_case[column-demands-*]`,
+  `tests/unit/calcs/test_column_demands.py::test_non_concrete_material_is_host_only`,
+  `::test_concrete_columns_report_host_design_verdict_gap`.
 - AC7. Given forces whose `sign_convention` is not `host_local/1` (enforced by the `forces.member_end/1` kind at input
   validation), or a basis without a confirmed field of §4.7 A it reads, when `harness.column_demands` runs, then
   `ContractError` `INVALID_ARGUMENT` (for the basis check, `field` is that basis path, `basis.fields.<path>`) and
   nothing is stored (amendment B-578); given a rectangular section that is
   not symmetric (`b_mm ≠ h_mm`, or `b_mm == h_mm` with `n_bars_b ≠ n_bars_h`) and no axis declaration from the adapter
   (CW-G9), then no `axial_flexure_uniaxial` item is built for it
-  (`not_checked` `AXES_UNDECLARED`) while its other two checks are. Tests:
-  `tests/unit/calcs/test_column_demands.py::test_refusals`, `::test_axes_undeclared`.
+  (`not_checked` `AXES_UNDECLARED`) while its other two checks are; given a selected column whose `material` name is
+  not in `materials` (`model.materials/1`), then `ContractError` `INVALID_ARGUMENT` with `field` `materials` and nothing
+  stored (amendment B-649). Tests:
+  `tests/unit/calcs/test_column_demands.py::test_refusals`, `::test_axes_undeclared`, `::test_unknown_material_refused`.
 - AC8. Given the golden cases of §4.4.3 (steel host-only, concrete code-only, a `PASS` and a `FAIL` at two ends, a
   `not_checked` column, a previous review with a newly failing, a newly passing and an appeared member), when
   `harness.column_review` runs, then the `members` snapshot (keyed by frame id, source and check id), column and member
   statuses, governing references and changes (with the same key) equal the expected ones, and no ratio in the output
-  differs from the verdict it references (amendment B-577). Tests:
+  differs from the verdict it references (amendment B-577); and, from version 2 (amendment B-649, OQ-Q108), a concrete
+  column whose code checks pass and whose `items.not_checked` holds the `host_design_verdict` entry of gap `CW-G1`
+  (status `NEEDS_ENGINEER`, `gaps` `["CW-G1"]`), a column with `NEEDS_ENGINEER` code verdicts whose trace messages name
+  `G-1`, `G-2` and `G-3` (the ids reach `gaps`, §4.4.3 R5), and a steel column listed in `items.host_only` with a host
+  `PASS` (status `PASS`, `not_checked` and `gaps` empty). Tests:
   `tests/golden/column_design/test_golden.py::test_case[column-review-*]`,
-  `tests/property/test_column_review.py::test_ratios_are_referenced_not_computed`.
+  `tests/property/test_column_review.py::test_ratios_are_referenced_not_computed`,
+  `tests/unit/calcs/test_column_review.py::test_code_pack_gap_ids_reach_row`,
+  `::test_host_design_verdict_gap_needs_engineer`, `::test_host_only_column_status_from_host`.
 - AC9. Given the golden cases of §4.4.4 (one matching section; none; two; same size other material; a dimension
   exactly at `compare.length_mm`; circular), when `harness.column_section_match` runs, then `status` and `section` equal
   the expected ones; given a literal size instead of a `harness.section_size/1` reference, or a `size_b`, `size_h` or
@@ -160,8 +173,12 @@ values are synthetic and say so.
   the engineer then adds the section by hand and chooses "edited by hand", then the next cycle's difference report shows
   it and the same proposal now matches. Test: `tests/workflow/column_design/test_cycle.py::test_missing_section_then_hand_edit`.
 - AC18. Given columns with both moments non-zero, a slender column, a tension row, a circular, a steel and a concrete
-  column, then the review shows `NEEDS_ENGINEER` with the code pack's gap ids (CK §6.2), `not_checked` reasons, and gap
-  CW-G1 for the concrete host verdict; no verdict is produced by the workflow. Test:
+  column, then the review shows `NEEDS_ENGINEER` for every concrete column, with the code pack's gap ids (CK §6.2) in
+  `gaps` (`Biaxial` `G-1`, `Slender` `G-2`, `Tension` `G-1` and `G-3`, from the trace messages of the code-check
+  verdicts, §4.4.3 R5), `not_checked` reasons (`host_design_verdict` for each concrete column, with `SHAPE_NOT_CHECKED`
+  for the circular one), and gap `CW-G1` for the concrete host verdict in each concrete row; the steel column is `PASS`
+  on its host verdict with `not_checked` and `gaps` empty (it is in `host_only`, not `LAYOUT_MISSING`); no verdict is
+  produced by the workflow (amendment B-649, OQ-Q108). Test:
   `tests/workflow/column_design/test_checks.py::test_gaps_reach_review`.
 - AC19. Given several unresolved members in one cycle, then they reach the engineer in one batched screen
   (`decide_many`); given an engineer `change_section` for a member without a match, then the change set refuses it
@@ -274,15 +291,22 @@ Input: `scope` (answer reference), `frames` (`model.frame_placements/1`), `secti
 section is in `sections` (when given); unknown names are error issues (`UNKNOWN_FRAME`, `UNKNOWN_STORY`,
 `UNKNOWN_SECTION`). L2 a frame is a column when the squared plan distance between its ends is at most
 `compare.length_mm`² (exact `Fraction`, as 0003 §4.11 P2); otherwise `excluded` with `NOT_VERTICAL`. The contract `kind`
-is not used: the CSI reader gives `other` (H-G5, C3). L3 per column: `frame_id`, `section`, `shape` (`rectangular`,
+is not used (H-G5, C3: the ETABS reader gives the host design orientation after plan 0002 T25, but this calc keeps the geometric rule by decision C3). L3 per column: `frame_id`, `section`, `shape` (`rectangular`,
 `circular`, `other` from `model.sections/1`), `material`, `story`, `length_mm` (distance between the ends, display
 float). Output `harness.column_selection/1`; `status` `FAIL` on an error issue or an empty selection.
 
-#### 4.4.2 `harness.column_demands` v1
+#### 4.4.2 `harness.column_demands` v2
 
-Input: `selection`, `forces` (`forces.member_end/1`), `sections`, `layouts` (answer reference), `combinations` (from the
-scope answer), `basis` (`materials.concrete_fc_MPa`, `materials.rebar_fy_MPa`,
-`columns.effective_length_factor_ratio`). Method:
+Version 2 (amendment B-649, owner answer OQ-Q108 of 2026-11-29, Q21) adds the input `materials`, the rules E7 and E8,
+the output field `host_only` and the `not_checked` code `host_design_verdict`, and restricts E2 to E6 to concrete
+columns; the items of a concrete column and every conversion are unchanged from version 1 (golden diff report in the
+verification record, process/10 §5).
+
+Input: `selection`, `forces` (`forces.member_end/1`), `sections`, `materials` (`model.materials/1`, the read of the same
+model revision as `sections`), `layouts` (answer reference), `combinations` (from the scope answer), `basis`
+(`materials.concrete_fc_MPa`, `materials.rebar_fy_MPa`, `columns.effective_length_factor_ratio`). Method: E7 is decided
+first, for every selected column; E1 to E6 and E8 are then applied as written to the columns E7 leaves in the concrete
+path.
 
 - E1 `sign_convention` must be `host_local/1`, enforced by the `forces.member_end/1` kind at input validation
   (`ContractError` `INVALID_ARGUMENT`, nothing stored; contract G-3; amendment B-578). A missing or unconfirmed §4.7 A
@@ -305,14 +329,32 @@ scope answer), `basis` (`materials.concrete_fc_MPa`, `materials.rebar_fy_MPa`,
   layout fields from the answer; `Ast_mm2` is the bar count of the layout times `A_bar` (the count of AF CS S1,
   `2·n_bars_b + 2·n_bars_h − 4`, a geometry identity); `fc_MPa`, `fy_MPa` from the basis.
 - E6 `circular` and `other` shapes and sections without a layout are `not_checked` (`SHAPE_NOT_CHECKED`,
-  `LAYOUT_MISSING`). The contract has no material type, so a rectangular section the engineer gives no layout for
-  (for example a steel tube) is `LAYOUT_MISSING`; steel members have host verdicts only (CW-G5).
+  `LAYOUT_MISSING`), for concrete columns only (E7). `LAYOUT_MISSING` therefore means a concrete rectangular section
+  the engineer gave no layout for; it is never the answer for a steel section (amendment B-649).
+- E7 material split (amendment B-649, OQ-Q108). The material type of a column is the `type` of the entry of
+  `materials` whose `name` equals the column's `material` (`harness.column_selection/1`, copied by §4.4.1 L3 from the
+  section of `model.sections/1`); no input is added to the basis and no value is invented. A `material` name that is
+  not in `materials` is `ContractError` `INVALID_ARGUMENT` (`field = materials`, `received` the name), nothing stored.
+  Type `concrete` stays in the concrete path (E1 to E6, E8). Any other type (`steel`, `rebar`, `other`) is not checked
+  by this workflow: the column gets one `host_only` entry `{frame_id, code: "MATERIAL_NOT_CONCRETE", material_type}`,
+  no item for any check, and no `not_checked` entry (so no `FORCES_MISSING`, `SHAPE_NOT_CHECKED`, `LAYOUT_MISSING` or
+  `AXES_UNDECLARED`, whatever its shape, layout answer or forces); a layout answer for its section is ignored. Its
+  review status comes from its host verdict alone (§4.4.3 R2; CW-G5), and a column without a host verdict is
+  `NEEDS_ENGINEER` by R2.
+  A material the reader leaves out of `model.materials/1` (a missing field, spec 0002 §4.6.4) is absent here, so a
+  column that uses it is refused by this rule; the refusal names the material, and the engineer corrects the model
+  or the reader gap first (amendment B-649).
+- E8 host verdict gap (amendment B-649, OQ-Q108, Q19, Q21). Every concrete column, whatever its shape, layout or
+  forces, gets one `not_checked` entry `{frame_id, code: "host_design_verdict", gap: "CW-G1"}`: the host reply holds no
+  concrete column design (CW-G1), so the review cannot hold a host verdict for it. Closing CW-G1 is a new calc version.
 
 Output `harness.column_check_items/1`: per check id of §4.5 a list of `{subject: {kind: frame, id, station_mm, case},
 inputs}` (input names and units of the clause specs' §3): for the two strength checks one item per E2 row; for
 `aci318_14.10_6_1_1.longitudinal_reinforcement_limits` one item per selected column with inputs `Ag_mm2` and `Ast_mm2`,
-no station and `case: null` (its clause spec §3: the limits do not depend on loads); `not_checked` (`frame_id`, `code`, `gap`), trace with E3 to
-E5 as steps. The item list for each check is passed as one `batch` reference to `/items/<check id>` of this result,
+no station and `case: null` (its clause spec §3: the limits do not depend on loads); `not_checked` (`frame_id`, `code`, `gap`;
+`code` is one of `FORCES_MISSING`, `AXES_UNDECLARED`, `SHAPE_NOT_CHECKED`, `LAYOUT_MISSING`, `host_design_verdict`;
+amendment B-649), `host_only` (`frame_id`, `code` `MATERIAL_NOT_CONCRETE`, `material_type`; empty list when none; the
+kind field has the default `[]`), sorted by frame id like `not_checked`; trace with E3 to E5, E7 and E8 as steps. The item list for each check is passed as one `batch` reference to `/items/<check id>` of this result,
 and inside each item (amendment B-578):
 
 - values the calc converts or copies (`Pu_kN`, `Mu_kNm`, `Mu_other_kNm`, `Ag_mm2`, `Ast_mm2`, `b_mm`, `h_mm`, `lu_mm`,
@@ -329,7 +371,10 @@ and inside each item (amendment B-578):
 - a bare reference string (`RefString`) is never an input value; a calc cannot reference its own result, and under
   `require_refs` only `engineering_quantity` fields must be references (architecture [04](../../../../design/docs/architecture/04-tool-contract.md) §3.5).
 
-#### 4.4.3 `harness.column_review` v1
+#### 4.4.3 `harness.column_review` v2
+
+Version 2 (amendment B-649, OQ-Q108, Q21) adds R5 and the reading of `items.host_only`; R1 to R4 and the output shape
+are unchanged (golden diff report in the verification record, process/10 §5).
 
 Input: `selection`, `host` (`harness.host_design_verdicts/1`, the output of `harness.host_design_verdicts`), the three
 code-check `verdicts.set/1` results bound to separate named top-level optional reference fields, one per check of §4.5 —
@@ -337,7 +382,7 @@ code-check `verdicts.set/1` results bound to separate named top-level optional r
 (`aci318_14.22_4_1_1.axial_flexure_uniaxial`), and `longitudinal_reinforcement_limits`
 (`aci318_14.10_6_1_1.longitudinal_reinforcement_limits`) — because the contract parameter pipeline resolves one
 reference per top-level field and the `CalcPort` derives result IDs and parents from those fields (amendment B-577;
-optional when §4.6 step 8 had no items for that check), `items` (for `not_checked`), optional `previous`
+optional when §4.6 step 8 had no items for that check), `items` (for `not_checked` and `host_only`), optional `previous`
 (`harness.column_review/1`), `basis` (`report.top_n`). Method: R1 only verdicts whose subject is a selected column
 (`frame`, id) are read. R2 members and member status per 0003 §4.9 S5, keyed by `(frame_id, source, check_id)` (where
 `source` is `host` or `code_pack`); a column's `status` is the worst of its members, and `NEEDS_ENGINEER` when it has
@@ -351,6 +396,24 @@ and ratios on both sides; amendment B-577). Output `harness.column_review/1`: `c
 `members` (complete snapshot of every member keyed by `frame_id`, `source`, `check_id` with `status` and `ratio`),
 `changes` (column-specific change rows carrying the same `(frame_id, source, check_id)` key with S5 status transitions
 and ratios on both sides), `complete`.
+
+- R2 and `host_only` (amendment B-649). A column in `items.host_only` has no `not_checked` entry and no code-check
+  member, so its `status` is that of its host members (`PASS` with a host `PASS`); with no host verdict it has no member
+  and is `NEEDS_ENGINEER`. `host_only` adds nothing to `not_checked` or `gaps`.
+- R2 and CW-G1 (amendment B-649). The `host_design_verdict` entry that E8 puts in `items.not_checked` for each concrete
+  column is an ordinary `not_checked` entry: it makes the column `NEEDS_ENGINEER`, appears in the row's `not_checked`
+  and puts its `gap` `CW-G1` in the row's `gaps`. No verdict, member or ratio is produced for it.
+- R5 code-pack gap ids (amendment B-649). The row's `gaps` is the sorted, duplicate-free union of the `gap` of its
+  `items.not_checked` entries and of the gap ids of its code-pack verdicts. Source: the `verdicts.set/1` that holds the
+  verdict. For each kept verdict of status `NEEDS_ENGINEER` with `trace_ref` `#/traces/<i>`, the gap ids are every
+  whole-word token `G-<n>` (`n` a positive integer) in each message of `traces[i].messages`. The code-pack runner writes
+  two forms (structural-codes core `_runner.py`): a raised gap `<gap id> (<clause>): <reason>`, whose id leads, and a
+  failed precondition `<precondition id> (<clause>): <description>`, whose description names its gap inside the text
+  (for example aci318-14 `UNIAXIAL ... biaxial bending is gap G-1`); both are read the same way, and the golden
+  `column-review-code-gap-ids` holds both forms. Verdicts of other statuses and host verdicts give none. The ids
+  are labels in the existing `ColumnReviewRow.gaps`; no kind changes. A gap id is the check's own (each clause spec
+  numbers its gaps from `G-1`), so the row keeps the bare id and the check is read from `members`; a gap id never
+  enters `not_checked` (its verdict is already a `NEEDS_ENGINEER` member).
 
 #### 4.4.4 `harness.column_section_match` v1
 
@@ -485,7 +548,7 @@ engine checks.
 | 3 | `ctx.block(read_state, ...)` (EC steps 3, 4) |
 | 4 | `ctx.calc("harness.column_select", ...)`; `FAIL` re-asks the scope |
 | 5, 6 | `ctx.block(run_and_summarize, ...)` (EC steps 11 to 14, including D-3; the engine saves first, invariant 7); then `ctx.tool("csi_results_frame_forces", {"model": m, ...})` for the selected columns and combinations (argument model of spec 0002) |
-| 7, 8 | `ctx.calc("harness.host_design_verdicts", ...)` (EC); `ctx.calc("harness.column_demands", ...)`; per check id of §4.5 with items, `ctx.calc(<check id>, {"batch": <ref>})` |
+| 7, 8 | `ctx.calc("harness.host_design_verdicts", ...)` (EC); `ctx.calc("harness.column_demands", ...)` with the read set's `sections` and `materials` (amendment B-649); per check id of §4.5 with items, `ctx.calc(<check id>, {"batch": <ref>})` |
 | 9 | `ctx.calc("harness.column_review", {"selection": ..., "host": ..., "max_axial_strength": ..., "axial_flexure_uniaxial": ..., "longitudinal_reinforcement_limits": ..., "items": ..., "previous": <cycle k−1>, "basis": ...})` (each code-check argument passed when step 8 produced a result for that check, §4.4.3; amendment B-577) |
 | 10 | `ctx.decide("column_design.engineer_turn", ...)` (engineer, always) |
 | 11 | `ctx.ask(ColumnProposalRequest)` |
@@ -579,6 +642,7 @@ length is a reference to this run's ETABS `model.sections/1` field (U1), so a co
 | Spiral, special seismic | `NOT_IMPLEMENTED` with gap | field |
 | Selection empty or unknown names | `harness.column_selection/1` `FAIL`, scope asked again | issues |
 | Forces not `host_local/1` (`forces.member_end/1`), basis field missing or unconfirmed (amendment B-578) | `ContractError` `INVALID_ARGUMENT` | field (`basis.fields.<path>` for basis) |
+| A selected column's `material` name is not in `materials` (amendment B-649) | `ContractError` `INVALID_ARGUMENT` | `materials` |
 | Production run with draft checks or calcs | `CalcRefused` (0003 §4.12) | calc id |
 | Check id outside the §4.5 allowlist, or unknown to the registry | `NOT_FOUND` (0003 §6; B-405) | `check_id` |
 | Mode not allowed (Revit run) | `RunRefused` `MODE_NOT_ALLOWED` **[added]** | mode |
@@ -627,7 +691,12 @@ No host program and no network. Coverage floors 85% line and 75% branch; mutatio
 ## 10. Version impact
 
 Minor within `eng-harness` 0.1.0. New kinds, calcs, points and rules start at version 1 with lock entries; the
-EC and engine amendments of §11 (Q3, Q4) are additive.
+EC and engine amendments of §11 (Q3, Q4) are additive. Amendment B-649 (OQ-Q108, Q21): `harness.column_demands` and
+`harness.column_review` go to version 2 (their output changes for inputs they already took: spec 0003 §4.2), each with
+a golden diff report and a lock entry (version and hash); every other calc whose hash closure holds
+`kinds/column_design.py` changes its lock hash only; `harness.column_check_items/1` gains the `host_only` field (default
+`[]`) and two `not_checked` codes, `harness.column_review/1` is unchanged, and the kind ids stay `/1` as in B-577 and
+B-578.
 
 ## 11. Open questions, conflicts and gaps
 
@@ -651,13 +720,15 @@ EC and engine amendments of §11 (Q3, Q4) are additive.
 | Q16 | Which Revit input supplies U5's rotation reference, and in which order are the two references emitted? | Lead, then owner | Decided (owner answer of 2026-11-26; amendment B-610): Pass the Revit `model.frame_placements/1` read used by R4 into R5. In `orientation.rotations`, give the ETABS rotation reference by `frame_id` first and the Revit rotation reference by `unique_id` second. Permute the Revit `frames` in U10. |
 | Q17 | How do B1 and B2 identify types when families share a type name (U4, RV AC16)? | Lead, then owner | Decided (owner answer of 2026-11-26; amendment B-610): Use the existing type id for reuse and (family, name) for new types in the read-back expectations. |
 | Q18 | The edit cycle's `run_and_summarize` runs its own engineer turn (edit-cycle step 15), but §4.6 holds the column turn after the review | Lead | Decided by the lead (amendment B-638, owner's standing instruction; owner queue): `run_and_summarize` takes `engineer_turn: bool` (default true, so the edit cycle is unchanged); the column workflow passes false and holds its own turn after the review (plan T10). |
-| Q19 | Where do gap CW-G1 and the code-pack gap ids reach the review, and does CW-G1 change the status of a concrete column whose code checks pass? | Lead | Decided by the lead (amendment B-638; owner queue), on the safe side: the workflow passes, for every concrete column, a `not_checked` item `host_design_verdict` with gap CW-G1 (no host verdict exists for concrete columns), so the column reaches the engineer as `NEEDS_ENGINEER` under R2 until CW-G1 closes; code-pack gap ids reach the review through their own `not_checked` items. The AC15 all-pass fixture uses steel columns. |
+| Q19 | Where do gap CW-G1 and the code-pack gap ids reach the review, and does CW-G1 change the status of a concrete column whose code checks pass? | Lead | Decided by the lead (amendment B-638; owner queue), on the safe side: the workflow passes, for every concrete column, a `not_checked` item `host_design_verdict` with gap CW-G1 (no host verdict exists for concrete columns), so the column reaches the engineer as `NEEDS_ENGINEER` under R2 until CW-G1 closes; code-pack gap ids reach the review through their own `not_checked` items. The AC15 all-pass fixture uses steel columns. The mechanism is amended by Q21: `harness.column_demands` emits the CW-G1 entry, not the workflow, and the code-pack gap ids reach `gaps` from the verdicts' trace messages (§4.4.3 R5), not through `not_checked` items. |
 | Q20 | `ColumnDesignInput.model` is a `harness.file_input/1` reference, which does not locate the file; the reused edit-cycle entry uses `ModelFile`. What does T11's completed run return before T12 adds the record? | Lead | Decided by the lead (amendment B-638; owner queue): `model` is a `ModelFile` as in the edit cycle (spec 0007) and the CLI (spec 0006 §4.2.2); the run header records the file identity. T11's completed run returns the review result with `record: null`; T12 adds the `harness.column_design_record/1` reference. |
+| Q21 | **[added: B-649]** Plan T11 cannot give the review what Q19 and AC18 require, because the merged column calcs flag a steel rectangular section `LAYOUT_MISSING` (`harness.column_demands` had no material split), have no `not_checked` code for the CW-G1 host verdict, and have no path for code-pack gap ids into `column_review.gaps`. Change the calcs before T11, or change Q19 and AC18? | Lead, owner | Decided (owner, 2026-11-29, OQ-Q108, live session): change the calcs. (1) `harness.column_demands` v2 splits by material type from `materials` (`model.materials/1`): a non-concrete column is `host_only` with code `MATERIAL_NOT_CONCRETE`, never `LAYOUT_MISSING` (§4.4.2 E7). (2) It adds the `not_checked` code `host_design_verdict` with gap `CW-G1` for every concrete column (E8), so CW-G1 reaches the review as `NEEDS_ENGINEER`, as Q19 decided. (3) `harness.column_review` v2 puts the code-pack gap ids of `NEEDS_ENGINEER` verdicts, read from the trace messages of the `verdicts.set/1`, into `gaps` (§4.4.3 R5). No engineering number is added. Plan task T10b, before T11. |
+| Q22 | **[added: B-649]** The merged `csi_read_model_state` stores neither `model.sections/1` (spec 0007 §4.4.1: S12-G8, not readable) nor `model.materials/1` (the stored set is stories, frames, areas, loads and restraints, `adapters/csi/_read_state_tool.py`), yet `harness.column_select`, `harness.column_demands` and `harness.revit_column_update` take them by reference. Which task stores them for the ETABS run, and from which host read (spec 0002 field map, B-213)? | Lead, then owner | Answered by amendment B-648 (owner answer of 2026-11-29, OQ-Q107: extend the ETABS reader): plan 0002 T25 stores `model.sections/1` (frame sections) and `model.materials/1` from `csi_frame_details` and the material reads of spec 0002 §4.6.4; T25 is blocked until the owner's local recording of those replies (spec 0002 H-G11, H-G12). Plan T10b's calc changes do not wait for it (they are tested on synthetic inputs); T11's ETABS run does. Q21 invents no source. |
 | C1 | Clause specs name `materials.concrete_fc` and `materials.rebar_fy`; spec 0004 AC21 requires a quantity field's unit to match its path suffix, and spec 0004 §4.2 shows paths such as `materials.concrete.<grade>.fc_MPa` (blocked by its Q1) | Owner | Done by amendment B-484 (owner decision OQ-Q44): Table A names `materials.concrete_fc_MPa` and `materials.rebar_fy_MPa` |
 | C2 | CF §1 and engine §4.8 say code packs run through the CalcPort, but no merged harness spec defines that route | Owner | Settled by amendment B-405 (draft; the owner approves): engine §4.8 and calcs §4.12 item 4 name the one route; §4.5 here and spec 0010 §4.3 describe it; an id outside the allowlist is `NOT_FOUND` (spec 0010 C3, C4) |
 | C3 | CK Q1 says B-083 passes "frames of kind `column`", but the CSI reader gives `kind: other` (spec 0002 H-G5) | Owner | Columns are the `harness.column_select` result (§4.4.1); amend CK Q1's text |
 | C4 | 19 §1 names one workflow; this spec has two runs (Q1) | Owner | As Q1 |
-| CW-G1 | `csi_design_results` returns concrete design for beams only (S-12 §1 step 13; EC-G2): no host verdict for concrete columns | Owner | Code-pack checks only; Sasaah typed column result tool |
+| CW-G1 | `csi_design_results` returns concrete design for beams only (S-12 §1 step 13; EC-G2): no host verdict for concrete columns | Owner | Code-pack checks only, reported by `harness.column_demands` E8 (Q21); Sasaah typed column result tool |
 | CW-G2 | No allowlisted read of concrete section reinforcement | Owner | Q5 |
 | CW-G3 | A rounded size with no existing model section cannot be defined (H-G1) | Owner | Refused; the engineer defines it in ETABS and continues with "edited by hand" |
 | CW-G4 | Biaxial bending, slenderness effects, tension, non-unique root (CK §6.2) | Owner | `NEEDS_ENGINEER`; CK Q3 first |
