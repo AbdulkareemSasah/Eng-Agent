@@ -519,12 +519,13 @@ tasks:
     # Amendment (B-511, documents only): pre-flight audit. Both tests pin merged T9b and pass at the base, so this is a
     # test-only pull request (title type test, test files only, no failing-first run; gate spec 4.7), as engine plan
     # T19 (B-509); CHANGELOG.md leaves files.
+    # Amendment (B-662, documents only; lead decision): AC27 amended after the B-206 diagnosis (in-flight answers from the host ledger, a distinct second change set, file path and housekeeping units reads left out of the comparison, the unreconciled tool-save exception, the snapshot-save case left to B-663); files unchanged; budget 60 -> 200.
     files:
       - "packages/eng-harness/tests/replay/edit_cycle_replay/__init__.py"
       - "packages/eng-harness/tests/replay/edit_cycle_replay/test_replay.py"
       - "packages/eng-harness/tests/replay/edit_cycle_replay/test_crash_matrix.py"
       - "packages/eng-harness/tests/data/journals/edit_cycle/**"
-    max_changed_lines: 60
+    max_changed_lines: 200
     max_sessions: 3
     tests_first:
       - "packages/eng-harness/tests/replay/edit_cycle_replay/test_crash_matrix.py::test_every_step"
