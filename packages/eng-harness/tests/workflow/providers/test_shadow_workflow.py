@@ -447,6 +447,7 @@ def test_run_header_records_runtime_summary(
     resumes = [e.payload for e in rig.events(paused.run_id) if isinstance(e.payload, ev.RunResumed)]
     assert len(resumes) == 1
     assert resumes[0].decision_runtime == dict(runtime2.summary)
+    assert resumes[0].decision_runtime != header.decision_runtime  # AC48: the model_version change gives a new summary
 
     journal = b"".join(
         path.read_bytes() for path in (rig.workspace.root / "runs" / paused.run_id).rglob("*") if path.is_file()
