@@ -765,8 +765,8 @@ tasks:
     # joints on ETABS", AC53, Q17; closes H-G5 for ETABS and S12-G8 for frame sections, not the area sections). BLOCKED
     # until the owner's local check records the csi_frame_details reply (gap H-G11, spec 12 item 14) and, for the
     # materials part, confirms the material table keys and columns (H-G12): the writer reports NEEDS_CONTEXT and
-    # builds no fake reply from a guess. Waiting on this task: plan 0010 T9 (footing workflow step 5), plan 0013 T10b
-    # and T11 (model.sections/1 and model.materials/1 for the column workflow). Estimate (an estimate only, no
+    # builds no fake reply from a guess. Waiting on this task: plan 0010 T9 (footing workflow step 5), the ETABS run of
+    # plan 0013 T11 (model.sections/1 and model.materials/1 for the column workflow). Estimate (an estimate only, no
     # measured analog): _allowlist.toml and its pinned ETABS fingerprint 2, FrameDetailsArgs in _tools.py 10,
     # reply mappers for frames, sections and materials in _replies.py 70, the details read, the join and the fingerprint
     # sources in _state.py 50, two payloads in _read_state_tool.py 6, host spellings in products/_etabs.py 15, 1 of
@@ -1207,7 +1207,7 @@ ETABS allowlist, reads it after `csi_list_frames` in batches of at most `LIST_LI
 `area_sections`) and `model.materials/1` (H-G12), adds the rows to the fingerprint sources, and stores the two kinds in
 `csi_read_model_state`. SAFE and SAP2000 readers are unchanged (a test). It is built from the owner's recording of the
 reply, never from a guess; without it the task is `NEEDS_CONTEXT`. The needs-local-test items are spec §12 item 14.
-Plan 0010 T9 and plan 0013 T10b and T11 depend on it.
+Plan 0010 T9 and the ETABS run of plan 0013 T11 depend on it (plan 0013's calc task, tested on synthetic inputs, does not).
 
 **T24 Mutation scope** (amendment B-601, decision D-46; spec §9). Adds the seven modules of spec §9 to `r1_modules`,
 among them `adapters/csi/_reconcile.py`, which also holds the SAFE reconcile rules (spec 0008 §9) and the add-frame rule
