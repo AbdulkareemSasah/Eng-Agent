@@ -274,7 +274,7 @@ Input: `scope` (answer reference), `frames` (`model.frame_placements/1`), `secti
 section is in `sections` (when given); unknown names are error issues (`UNKNOWN_FRAME`, `UNKNOWN_STORY`,
 `UNKNOWN_SECTION`). L2 a frame is a column when the squared plan distance between its ends is at most
 `compare.length_mm`² (exact `Fraction`, as 0003 §4.11 P2); otherwise `excluded` with `NOT_VERTICAL`. The contract `kind`
-is not used: the CSI reader gives `other` (H-G5, C3). L3 per column: `frame_id`, `section`, `shape` (`rectangular`,
+is not used (H-G5, C3: the ETABS reader gives the host design orientation after plan 0002 T25, but this calc keeps the geometric rule by decision C3). L3 per column: `frame_id`, `section`, `shape` (`rectangular`,
 `circular`, `other` from `model.sections/1`), `material`, `story`, `length_mm` (distance between the ends, display
 float). Output `harness.column_selection/1`; `status` `FAIL` on an error issue or an empty selection.
 

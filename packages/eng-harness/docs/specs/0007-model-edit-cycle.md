@@ -457,7 +457,8 @@ Input: `change_set` (reference to the answer field), `state` (the read set of st
 sorted by code point, `values` as `{pointer, ref, unit}` where `ref` is the reference to the basis field or to the
 answer field, never a number), `issues` (`item_id`, `severity` `error`/`warning`, `code`, `detail`), `complete`.
 The read set's `sections` (`model.sections/1`) is optional (amendment B-543): the merged `csi_read_model_state` stores
-none while S12-G8 is open (§4.10), as `harness.model_diff` already allows. Without it, a `select` that names
+none while S12-G8 is open (§4.10); after plan 0002 T25 it stores the frame sections and an empty `area_sections`
+(spec 0002 §4.6.4, the area part stays open), as `harness.model_diff` already allows. Without it, a `select` that names
 `area_kind` matches no area and is `EMPTY_SELECTION` with a detail saying that the area kinds were not read; every
 other rule is unchanged. Decision (B-543): no new issue code and no guessed kind, because an area whose kind is unknown
 must not enter or leave a selection silently; the engineer names the areas or drops `area_kind`.
