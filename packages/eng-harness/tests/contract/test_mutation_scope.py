@@ -1,4 +1,7 @@
-"""Mutation scope guards: spec sections named in the plans must be listed in [tool.eng-gate] r1_modules (plan 0014 T10; amendment B-601, decision D-46; spec 0014 section 9)."""
+"""Mutation scope guards: the modules spec sections name must be in [tool.eng-gate] r1_modules.
+
+Plan 0014 T10; amendment B-601, decision D-46; spec 0014 section 9.
+"""
 
 import tomllib
 from pathlib import Path, PurePosixPath
@@ -6,7 +9,8 @@ from pathlib import Path, PurePosixPath
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 PYPROJECT = PACKAGE_ROOT / "pyproject.toml"
 
-# Spec 0014 section 9: "mutation testing on adapters/idea/_errors.py, _stub.py, _verdicts.py, _loads.py and _reconcile.py (R1)".
+# Spec 0014 section 9: "mutation testing on adapters/idea/_errors.py, _stub.py, _verdicts.py, _loads.py and
+# _reconcile.py (R1)".
 SPEC_0014_SECTION_9 = (
     "src/eng_harness/adapters/idea/_errors.py",
     "src/eng_harness/adapters/idea/_stub.py",
