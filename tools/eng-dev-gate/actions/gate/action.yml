@@ -11,9 +11,10 @@ runs:
       shell: bash
       env:
         GATE_ROOT: ${{ inputs.gate-root }}
+      # TEMPORARY (owner decision 2026-11-29, B-660): every step but `mutation`; revert to plain `check --all`.
       run: |
         if [ -n "$GATE_ROOT" ]; then
-          uv run --project "$GATE_ROOT" --package eng-dev-gate eng-gate --root . --gate-root "$GATE_ROOT" check --all
+          uv run --project "$GATE_ROOT" --package eng-dev-gate eng-gate --root . --gate-root "$GATE_ROOT" check --all --only lock,config,format,lint,types,forbidden,imports,ratchet,secrets,tests,docs-fresh,licenses,workflows
         else
-          uv run eng-gate check --all
+          uv run eng-gate check --all --only lock,config,format,lint,types,forbidden,imports,ratchet,secrets,tests,docs-fresh,licenses,workflows
         fi
