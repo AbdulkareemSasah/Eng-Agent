@@ -2,7 +2,7 @@
 
 - Calc id: `harness.footing_rows_dims`
 - Version: 1
-- Content hash: `3dafef05b3c2cbbe711ead6a72f7aec3525916281bd79c5ec79827bcc8fa2824` (from `calcs.lock.json`)
+- Content hash: `9c2cb40078cca68da02717befb96e47c0e21d16ad7ebf7ad4c3e3dd331871656` (from `calcs.lock.json`)
 - Status: draft
 - Method source: eng-harness spec 0010 §4.4.7 K1 to K3 and AC35
 - Constants: cited calc version only. The method reads zero basis fields.

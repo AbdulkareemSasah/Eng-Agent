@@ -2,7 +2,7 @@
 
 - Calc id: `harness.safe_equilibrium`
 - Version: 1
-- Content hash: `98425f3aed8d727b293ce1873ba862179052f09aadd98509d15bfa67c6165814` (from `calcs.lock.json`; any later change to the calc or to a module it imports changes it and the owner re-verifies)
+- Content hash: `4514ceaae8e56abb8a7fe2a45706df541b9f5fdffd3d81bad23ef9e41e0594be` (from `calcs.lock.json`; any later change to the calc or to a module it imports changes it and the owner re-verifies)
 - Status: draft (not approved; ADR-0028 section 4: no entry in `approvals.yaml`)
 - Method source: eng-harness spec 0010 section 4.9 step 6, acceptance criterion AC25; basis field `checks.equilibrium_relative_tolerance_ratio` read as spec 0003 section 4.4 states (confirmed, unit `1`, value >= 0); magnitudes because the base-reaction sign is unconfirmed (SAFE Q6)
 - Constants: two `Cited`: zero 0 (lower bound of the relative tolerance) and calc version 1. The tolerance is the basis field, never a literal. No engineering number.
