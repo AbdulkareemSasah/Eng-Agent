@@ -26,7 +26,7 @@ from typing import Any, Literal
 
 from eng_contract.envelope import Envelope, SuccessEnvelope, make_failure
 from eng_contract.errors import ContractError, ErrorCode, Precondition
-from eng_contract.params import ParamModel
+from eng_contract.params import ParamModel, ParamSpec
 from pydantic import BaseModel, Field, JsonValue
 
 from eng_harness.adapters._allowlist import Allowlist
@@ -48,7 +48,7 @@ from eng_harness.errors import ToolFailed
 from eng_harness.ports import ToolInfo
 from eng_harness.servers import CallEffect
 
-__all__ = ["EDIT_BUILDERS", "READERS", "TOKENS", "CsiToolPort", "edit_builders", "tool_allowlist"]
+__all__ = ["EDIT_BUILDERS", "READERS", "TOKENS", "CsiToolPort", "edit_builders", "engineering_params", "tool_allowlist"]
 
 _BASE_TOKENS = {  # spec 4.6.2 and 4.6.3
     "csi_define_wall_section": "kN_mm_C",
@@ -191,6 +191,21 @@ def tool_allowlist() -> Allowlist:
     full = csi_allowlist()
     kept = EDIT_BUILDERS | READERS.keys() | SESSION_TOOLS
     return full.model_copy(update={"tools": (*(t for t in full.tools if t.name in kept), *LOCAL_TOOLS)})
+
+
+def engineering_params() -> dict[str, frozenset[str]]:
+    """Per tool of `tool_allowlist()`, the argument fields marked `engineering_quantity`: the names
+    `AdapterToolPort.describe` gives as `ToolInfo.engineering_params` (spec 0007 AC35, section 4.9)."""
+    models = edit_models() | ANALYSIS_MODELS
+    return {
+        tool.name: frozenset(
+            name
+            for name, info in models[tool.args_model].model_fields.items()
+            if isinstance(info.json_schema_extra, ParamSpec) and info.json_schema_extra.engineering_quantity
+        )
+        for tool in tool_allowlist().tools
+        if tool.args_model in models
+    }
 
 
 class _TokenBinder:

@@ -694,7 +694,8 @@ tasks:
     covers: [AC7, AC8, AC42, AC46, AC47, AC61, AC63, AC64]
     depends_on: [T15, T16, T16b, T9c]  # T9c: both edit test_signoff.py (amendment B-544)
   - id: T18a
-    title: "Bind the CliDeps defaults to the merged real implementations, except the port builder"
+    title: "Bind the CliDeps defaults to the merged real implementations, except the port builder and the calc-port factory"
+    # Amendment (B-655, documents only; lead decision, spec Q25): the calc-port factory default needs `CalcSettings.max_items` (spec 0003 4.6), which no section of harness.toml supplies (spec 4.2.4 has no [calc] section; HarnessConfig forbids extra keys) and which may not be invented (golden rule 3). T18a binds the other five defaults (workflow registry, decision assembler, decision-port factory, point_policies, basis_fields_of); the calc-port factory and its basis_fields map move to T18c, after the owner's answer (spec Q25: a required key, no default).
     # Amendment (B-412 second review, documents only): new; the one task that replaces the None defaults of the section 3 rule.
     # Amendment (B-412 fourth review, documents only): the registry is plan 0010 T9's workflows/__init__.py (T18 waits for it); engine factory and freeze are bound by T14 and T15.
     # Amendment (B-412 fifth review, documents only): depends on T16b, so run and resume become available in production only with the full port wiring.
@@ -722,18 +723,39 @@ tasks:
     # Amendment (B-536, documents only): the default passes the files argument of T14c on to build_ports (spec 4.2.2 step 2); files and budget unchanged.
     # Amendment (B-543, documents only): the default also passes the visible argument of T14c on to build_ports (spec 4.2.2 step 2, spec 0002 4.1 item 6); files and budget unchanged.
     # Amendment (B-541, documents only): run prints the line "run id: <run_id>" on standard error once the id is drawn at step 1, and the default converts the server sections with spec 0002 servers_config (AC66); budget 40 -> 45.
+    # Amendment (B-661, documents only; lead decision): the run id is drawn, put in the run-id cell, printed and passed as RunRequest.run_id in cli/_run.py (steps 1 and 2 of 4.2.2 run there; _run.py:136, 148, 220), so cli/_run.py is added; the port builder default passes build_ports no inspector, launcher, lock_dir, checks or allowlists, so spec 0002 build_ports applies its own defaults (platform inspector and launcher, default lock folder); budget 45 -> 60.
+    # Amendment (B-664, documents only; lead decision): AC66 refined (the run id line follows the progress mode: plain text in tty and plain, a JSON object in json, nothing in off); the two workflow tests whose stderr and fixed-clock expectations predate AC66 (B-541) are added; budget 60 -> 110.
     files:
       - "packages/eng-harness/CHANGELOG.md"
       - "packages/eng-harness/src/eng_harness/cli/__init__.py"
+      - "packages/eng-harness/src/eng_harness/cli/_run.py"  # amendment B-661: the run id drawn at step 1
       - "packages/eng-harness/src/eng_harness/cli/_wiring.py"
+      - "packages/eng-harness/tests/workflow/test_cli_run.py"  # amendment B-664: stderr expectations with the run id line
+      - "packages/eng-harness/tests/workflow/test_cli_basis.py"  # amendment B-664: one more ULID draw moves the fixed-clock stamp
       - "packages/eng-harness/tests/unit/cli/test_default_deps.py"
     # About 10 lines in cli/__init__.py, 20 in cli/_wiring.py and 3 of CHANGELOG.md (an estimate, not a measurement).
     # Amendment B-541: the run id line about 3 and the servers_config call 1 (an estimate): 33 + 4 = 37; budget 45.
-    max_changed_lines: 45
+    max_changed_lines: 110
     max_sessions: 1
     tests_first:
       - "packages/eng-harness/tests/unit/cli/test_default_deps.py::test_port_builder_bound_and_run_id_drawn"
     covers: [AC66]
+    depends_on: [T18a]
+  - id: T18c
+    title: "The [calc] max_items setting and the calc-port factory default"
+    # Amendment (B-655, documents only): new; split from T18a. Owner answer to spec Q25 (2026-11-29): `[calc] max_items` is a required key with no default; a configuration without it is refused with a ConfigError naming the key (exit 2).
+    files:
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/cli/_config.py"  # the [calc] section with max_items (spec Q25)
+      - "packages/eng-harness/src/eng_harness/cli/__init__.py"  # the calc_port_factory default and its basis_fields map (spec 4.2.2 step 4)
+      - "packages/eng-harness/tests/unit/cli/test_default_deps.py"
+      - "packages/eng-harness/tests/unit/cli/test_config.py"
+    max_changed_lines: 60
+    max_sessions: 1
+    tests_first:
+      - "packages/eng-harness/tests/unit/cli/test_default_deps.py::test_calc_port_default_is_real"
+      - "packages/eng-harness/tests/unit/cli/test_config.py::test_calc_section"
+    covers: [AC62]
     depends_on: [T18a]
 ---
 

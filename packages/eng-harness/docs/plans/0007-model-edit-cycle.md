@@ -394,6 +394,7 @@ tasks:
     # Amendment (B-543, documents only): the v1 exit for a model locked after analysis (spec 4.5, AC15: about 10 lines) and the re-read before step 6 with its return to step 3 (spec 4.5.1, AC13 second clause: about 15) in _cycle.py; test_engineer_changes.py::test_edit_during_change_set_wait added; promote takes the key (plan 0001 T23). 230 to 255 (an estimate).
     # Amendment (B-587, documents only): owner decision OQ-Q101 of 2026-11-20 (engine spec 4.6 invariant 7, 4.7, AC43; spec 4.5 steps 11 and 12, 4.7, AC23): in approve_each_write the invariant-7 p~pre.save keeps its place after any working-copy swap, the lease, literals, sibling admission and invariant-9 first-use binding and units read; only the p~pre.approve preview moves after that save, before the write, so test_approvals_per_mode[approve_each_write] passes. The three engine files and the engine test file below join, each limited to that order by its comment: an external amendment of plan 0001 files, recorded in that plan's section 3. tests_first unchanged: test_approvals_per_mode is listed already, and the engine test is not in this task's first test commit (TF008). About 20 engine lines: 255 to 275 (an estimate).
     files:
+      - ".gate/ratchet.json"  # amendment B-653: eng-harness skip count 5 -> 6 for the lock-test skip under MUTANT_UNDER_TEST that B-527 added to tests/contract/test_block_lock.py (as B-542 for the rule lock)
       - "packages/eng-harness/pyproject.toml"  # public_modules entry for eng_harness.workflows, eng_harness.workflows.model_edit_cycle (amendment B-356)
       - "packages/eng-harness/CHANGELOG.md"
       - "packages/eng-harness/src/eng_harness/block.py"
@@ -518,12 +519,13 @@ tasks:
     # Amendment (B-511, documents only): pre-flight audit. Both tests pin merged T9b and pass at the base, so this is a
     # test-only pull request (title type test, test files only, no failing-first run; gate spec 4.7), as engine plan
     # T19 (B-509); CHANGELOG.md leaves files.
+    # Amendment (B-662, documents only; lead decision): AC27 amended after the B-206 diagnosis (in-flight answers from the host ledger, a distinct second change set, file path and housekeeping units reads left out of the comparison, the unreconciled tool-save exception, the snapshot-save case left to B-663); files unchanged; budget 60 -> 200.
     files:
       - "packages/eng-harness/tests/replay/edit_cycle_replay/__init__.py"
       - "packages/eng-harness/tests/replay/edit_cycle_replay/test_replay.py"
       - "packages/eng-harness/tests/replay/edit_cycle_replay/test_crash_matrix.py"
       - "packages/eng-harness/tests/data/journals/edit_cycle/**"
-    max_changed_lines: 60
+    max_changed_lines: 200
     max_sessions: 3
     tests_first:
       - "packages/eng-harness/tests/replay/edit_cycle_replay/test_crash_matrix.py::test_every_step"
@@ -708,6 +710,44 @@ tasks:
       - "packages/eng-harness/tests/golden/edit_cycle/test_expected_effects.py::test_sections_absent"
     covers: [AC39]
     depends_on: [T14, T4b, T16]  # T16 (B-545) and T17 share change_set_check.py, calcs.lock.json, harness.change_set_check.md and test_change_set_check.py (B-543)
+  - id: T18
+    title: The block escalates when step 7 has no saved_file
+    # Amendment (B-663, documents only; lead decision): new (spec AC44). After an engineer-applied csi_save_model the
+    # step result is empty (spec 0001 4.5.3; spec 0002 4.5.9: no read-back), and _cycle.py read saved_file with a
+    # KeyError (B-206 diagnosis). The block escalates instead (the _finish.py pattern); no snapshot is guessed or
+    # re-taken (a second save risks ApprovalVoid and a second write). Work item B-663.
+    # Amendment (B-668, documents only): _cycle.py is in the code hash of its five blocks (apply_change_set, edit_cycle_once,
+    # obtain_change_set, read_state, run_and_summarize), so each takes the next version and blocks.lock.json is regenerated
+    # with the repo's writer (python -m eng_harness.block --write-lock); budget 60 -> 80.
+    files:
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/blocks.lock.json"  # amendment B-668
+      - "packages/eng-harness/src/eng_harness/workflows/model_edit_cycle/_cycle.py"
+      - "packages/eng-harness/tests/unit/edit_cycle/test_snapshot_missing.py"
+    max_changed_lines: 80
+    max_sessions: 1
+    tests_first:
+      - "packages/eng-harness/tests/unit/edit_cycle/test_snapshot_missing.py::test_missing_saved_file_escalates"
+    covers: [AC44]
+    depends_on: [T9b]
+  - id: T19
+    title: Prompt counts and timings include the run_and_summarize block that follows each cycle
+    # Amendment (B-666, documents only; lead decision): new (spec AC26, AC29). The B-205 writer found that
+    # report/_edit_cycle.py _cycles() assigns only edit_cycle_once blocks to a cycle, while D-3 and the engineer turn run
+    # in the sibling run_and_summarize (or engineer_turn_only) block that follows it, so count_prompts misses them (AC26)
+    # and the turn waits and wall time are short. A cycle now extends to that sibling block. The held B-205 test
+    # test_unclassified_messages_use_the_prompt is added. Work item B-666.
+    files:
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/report/_edit_cycle.py"
+      - "packages/eng-harness/tests/workflow/edit_cycle/test_prompts.py"
+      - "packages/eng-harness/tests/unit/edit_cycle/test_timings.py"
+    max_changed_lines: 80
+    max_sessions: 1
+    tests_first:
+      - "packages/eng-harness/tests/workflow/edit_cycle/test_prompts.py::test_unclassified_messages_use_the_prompt"
+    covers: [AC26, AC29]
+    depends_on: [T11]
 ---
 
 # Implementation plan: eng-harness model edit cycle (spec 0007)

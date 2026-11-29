@@ -70,12 +70,13 @@ def test_golden_bodies_are_valid_payloads() -> None:
 
 def test_registered_with_its_kind_and_inputs() -> None:
     definition = REGISTRY[CALC_ID]
-    assert (definition.version, definition.output_kind, definition.verification) == (1, f"{CALC_ID}/1", "draft")
+    assert (definition.version, definition.output_kind, definition.verification) == (2, f"{CALC_ID}/1", "draft")
     assert definition.input_type is CheckInput
     properties = CheckInput.model_json_schema()["properties"]
-    assert {name: prop["x-eng"]["ref_kinds"] for name, prop in properties.items()} == {
-        name: [kind] for name, kind in CHECK_KINDS.items()
-    }
+    expected = {name: [kind] for name, kind in CHECK_KINDS.items()}
+    # Spec 0013 AC31 (amendment B-636): version 2 also takes a generated change set beside the engineer answer.
+    expected["change_set"] = [CHECK_KINDS["change_set"], "harness.generated_change_set/1"]
+    assert {name: prop["x-eng"]["ref_kinds"] for name, prop in properties.items()} == expected
     assert not any(prop["x-eng"]["stale_ok"] for prop in properties.values())
 
 

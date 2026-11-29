@@ -147,3 +147,13 @@ for client, project, and person identifiers before committing the recordings. Th
 Plan 0009 T10b (providers; spec 0009 AC31 to AC35, AC45, AC48). Needs the owner's keyring and a local model endpoint; only the fakes have run these:
 26. `uv run python -m eng_harness.providers check` with the owner's keys in the keyring: one line per configured provider (`ok` with its latency, or the error code), no key or endpoint printed, and a non-zero exit when one fails.
 27. A shadow run whose released point has an evaluation record that no longer matches the provider's model version: the release is dropped (`provider_changed`), the point stays in shadow, and the run header lists the drop under `dropped_releases`.
+
+Plan 0007 T11 (spec 0007 section 12 and AC35; acceptance A1 to A7 on benchmark B-1). Needs the owner's ETABS; nothing here runs in CI:
+L1. A full cycle on a copy of a real model: the reply fields of `csi_design_results` (steel and concrete), the columns of `Analysis Messages` (EC-G3), the rows `csi_results_story_drifts` returns for named combinations and no case, and whether `check_model` reports `READBACK_UNAVAILABLE` after a first write.
+L2. `csi_save_model` as a new revision and `csi_open_revision` on a server-launched instance.
+L3. The engineer editing by hand in the visible launched instance, saving, and pressing "I edited by hand".
+L4. Acceptance A1 to A7 on benchmark B-1 (all of A4), with `cycle-timings.json` filled into the owner's sheet. A3 and A7 on each run folder: `uv run --package eng-harness python -m eng_harness.report audit-sources <workspace>/runs/<run_id>` (exit 0: no literal at an engineering parameter; 1: findings, one line each with step path, tool and argument) and `... count-prompts <run folder>` (one line per cycle with its count and the counted requests; exit 0 always, the A7 bound depends on the path, spec 0007 4.9; report the D-3 prompts separately until EC-G3 is resolved, spec Q10). Both read the folder only and accept a run still under way ("run in progress as of seq N"); `--json` prints one object.
+L5. An ETABS kill and a process kill at analysis, apply and promotion (A6).
+L6. Promotion when the original is open in the engineer's ETABS (file lock).
+L7. Whether `csi_model_info` reports `locked` true after an analysis, whether the step 7 save as a new revision clears it, and that a cycle on a locked model takes the v1 exit of spec 0007 4.5 (the engineer unlocks in ETABS by hand before `more_edits` or `hand_edit`).
+L8. `csi_launch` with `visible: true` shows the instance; the step 2 open of the original and the working copy happen in it, and the engineer can edit and save there.

@@ -194,7 +194,8 @@ def test_basis_confirmation_flow(tmp_path: Path) -> None:
     assert len(records) == 1
     record = records[0]
     assert record["by"] == "Ada"
-    assert record["at"] == "2026-01-01T00:00:00.001Z"
+    # AC66, amendment B-664: step 1 draws one ULID before the basis is confirmed, so the fixed clock ticks once more.
+    assert record["at"] == "2026-01-01T00:00:00.002Z"
     assert set(record["confirmed_sections"]) == {"materials", "limits", "modeling"}
     assert len(record["draft_sha256"]) == 64
     assert set(record) == {"setup_id", "draft_sha256", "confirmed_sections", "by", "at", "rejected"}
@@ -216,7 +217,8 @@ def test_basis_confirmation_flow(tmp_path: Path) -> None:
     fc = fields["materials.concrete_fc_MPa"]
     assert isinstance(fc, dict)
     assert fc["confirmed"] is True
-    assert fc["source"] == "engineer:Ada@2026-01-01T00:00:00.001Z"
+    # AC66, amendment B-664: the same one-tick move as the record's `at` above.
+    assert fc["source"] == "engineer:Ada@2026-01-01T00:00:00.002Z"
 
 
 def test_reject_leaves_no_run(tmp_path: Path) -> None:

@@ -7,19 +7,20 @@ Units: the unit of a quantity is the canonical unit of its path suffix (contract
 Errors: `BasisInvalid` (contract code INVALID_ARGUMENT) with reason `field_invalid` or `declaration_mismatch`.
 """
 
-import re
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from typing import Annotated, Literal, Self
 
 from eng_contract.cited import Cited
 from eng_contract.errors import ContractError, ErrorCode
+from eng_contract.kinds.basis import BasisPath
 from eng_contract.units import kind_for_field
 from pydantic import (
     BaseModel,
     ConfigDict,
     ModelWrapValidatorHandler,
     StringConstraints,
+    TypeAdapter,
     ValidationError,
     model_validator,
 )
@@ -34,8 +35,7 @@ BasisReason = Literal[
     "hash_mismatch",
 ]
 
-_SEGMENT = r"[A-Za-z_][A-Za-z0-9_]*"
-_PATH = re.compile(rf"{_SEGMENT}(\.{_SEGMENT})+")  # contract field-path name rule (spec Q1), at least two segments
+_BASIS_PATH = TypeAdapter(BasisPath)  # the contract basis path rule itself (contract 4.10.2, spec Q1, AC21)
 
 
 class BasisInvalid(ContractError):  # noqa: N818  # B-159: the name is fixed by spec 0004 section 6
@@ -78,8 +78,10 @@ class FieldSpec(BaseModel):
     @model_validator(mode="after")
     def _rules(self) -> Self:
         path = self.path
-        if not _PATH.fullmatch(path):
-            raise _bad(path)
+        try:
+            _BASIS_PATH.validate_python(path)
+        except ValidationError as error:
+            raise _bad(path) from error
         if self.kind == "quantity":
             kind = kind_for_field(path.rpartition(".")[2])
             if kind is None or self.unit != kind.canonical_unit:

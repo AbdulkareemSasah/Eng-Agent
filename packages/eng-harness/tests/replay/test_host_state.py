@@ -21,6 +21,7 @@ from eng_contract.errors import ErrorCode
 from fakes.ports import failure
 from pydantic import BaseModel, JsonValue
 from workflows.chain import ORIGINAL, ChainOutput, chain
+from workflows.ctx_flows import flow
 from workflows.hoststate import (
     INSTANCE,
     OP,
@@ -46,7 +47,7 @@ from eng_harness.engine._inflight import ResumeIndex
 from eng_harness.engine._steps import op_id
 from eng_harness.journal import EventType, JournalWriter
 from eng_harness.journal import _events as ev
-from eng_harness.ports import Reconciliation, UnitsState
+from eng_harness.ports import Reconciliation, ToolInfo, UnitsState
 
 T = EventType
 M1: dict[str, JsonValue] = {"n": 1, "model": "m1"}
@@ -472,7 +473,7 @@ def test_the_cut_of_a_restore_leaves_the_new_attempt_to_later_resumes(tmp_path: 
     index.finish()  # every recorded path was visited: nothing hidden, nothing left over
 
 
-class DiedError(Exception):
+class DiedError(BaseException):  # a real death is no Exception, so AC74 does not escalate it (amendment B-669)
     """The process died before a journal write (a test double): that write did not happen."""
 
 
@@ -689,3 +690,85 @@ def test_after_the_handoff_the_copy_is_still_checked(tmp_path: Path, case: str, 
     assert rig.inputs.presented[-1].title == f"A model changed while the run was stopped ({asked_about})"
     assert (("model_state", "m1", "csi-1") in host.calls) is (case == "legacy")
     assert host.ledger == []
+
+
+def _pre_save_run(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Rig, ScriptedHost, Any]:
+    """A rig and a run that analyses m1, writes it, then analyses it again: the engine saves m1 before each analysis
+    (invariant 7, `0~pre.save.m1` and `2~pre.save.m1`), so the run wrote m1 and its journal holds an older save."""
+    rig, host = scripted_rig(root)
+    host._tools["analyze"] = ToolInfo(
+        name="analyze", effect="read", action="analysis", host_key="csi", model_param="model"
+    )
+    serve = host.call
+
+    async def call(tool: str, args: Mapping[str, JsonValue], *, op_id: str, model: str | None) -> Any:
+        # the fake keeps no result: store each one, as a host adapter does
+        envelope = await serve(tool, args, op_id=op_id, model=model)
+        return envelope.model_copy(update={"result_id": _result(rig, host, hosted=False)})
+
+    monkeypatch.setattr(host, "call", call)
+
+    async def body(ctx: Any) -> list[str]:
+        await ctx.tool("analyze", {"model": "m1"})
+        await ctx.tool("write_b", {"n": 1, "model": "m1"})
+        await ctx.tool("analyze", {"model": "m1"})
+        await ctx.tool("read_a", {"n": 1})
+        return []
+
+    return rig, host, flow(body)
+
+
+def _revisions(rig: Rig, run_id: str) -> list[int]:
+    """The revisions of the `model_saved` events of the run, in order."""
+    return [e.payload.revision for e in rig.events(run_id) if isinstance(e.payload, ev.ModelSaved)]
+
+
+def test_pre_save_completed_without_model_saved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A crash between the step_completed and the model_saved of an engine pre-analysis save (AC73, 4.5.1 step 8b).
+
+    The resume asks nothing, appends the missing `model_saved` (role `pre_analysis`) before the next step runs, and the
+    revision chain is the one of an uninterrupted run.
+    """
+    ref_rig, _, ref_flow = _pre_save_run(tmp_path / "reference", monkeypatch)
+    reference = asyncio.run(ref_rig.engine(ref_flow).start(request()))
+    assert reference.status is RunStatus.COMPLETED
+    expected = _revisions(ref_rig, reference.run_id)
+
+    rig, _, workflow = _pre_save_run(tmp_path / "crash", monkeypatch)
+    real = JournalWriter.append
+
+    def append(
+        self: JournalWriter,
+        type_: EventType,
+        payload: BaseModel | Mapping[str, object],
+        *,
+        path: str | None = None,
+        attempt: int | None = None,
+    ) -> int:
+        if type_ is T.MODEL_SAVED and path == "2~pre.save.m1":
+            raise DiedError  # the step_completed of the second save is journaled; its model_saved is not
+        return real(self, type_, payload, path=path, attempt=attempt)
+
+    monkeypatch.setattr(JournalWriter, "append", append)
+    with pytest.raises(DiedError):
+        asyncio.run(rig.engine(workflow).start(request()))
+    monkeypatch.undo()
+    run_id = next((rig.workspace.root / "runs").iterdir()).name
+    assert [e.path for e in rig.events(run_id) if e.type is T.MODEL_SAVED] == ["0~pre.save.m1"]
+
+    outcome = resume(rig, workflow, run_id)
+    assert outcome.status is RunStatus.COMPLETED
+    assert rig.inputs.presented == []  # no host-state request
+    events = rig.events(run_id)
+    completed_at = next(e.seq for e in events if e.type is T.STEP_COMPLETED and e.path == "2~pre.save.m1")
+    repaired = [e for e in events if e.type is T.MODEL_SAVED and e.path == "2~pre.save.m1"]
+    assert len(repaired) == 1
+    assert isinstance(repaired[0].payload, ev.ModelSaved)
+    assert repaired[0].payload.role == "pre_analysis"
+    next_step = min(
+        e.seq
+        for e in events
+        if e.seq > completed_at and e.type is T.STEP_STARTED and not (e.path or "").startswith("@")
+    )
+    assert repaired[0].seq < next_step  # appended before any other step runs
+    assert _revisions(rig, run_id) == expected

@@ -193,7 +193,7 @@ class Engine:
                 `run_id` that is not `run_` + ULID or whose run folder exists (checked first, before any port call).
             RunRefused: `RUN_CLASS_MISMATCH` when the calc port's class is not the request's, `BASIS_INCOMPLETE` when
                 the design basis lacks a required field, `SERVER_CHECK_FAILED` when a server check fails (spec 4.6 #5,
-                #8). None of them creates a run folder.
+                #8), or `MODE_NOT_ALLOWED` when the workflow excludes the requested mode. None creates a run folder.
             RunLocked: another engine holds the new run's lock.
             ContractError: `HOST_LOCKED` when another driver holds a host the run needs (spec 4.6 #10).
         """
@@ -203,6 +203,11 @@ class Engine:
         workflow = self._find(request.workflow)
         if workflow is None:
             raise ContractError(ErrorCode.INVALID_ARGUMENT, f"workflow {request.workflow!r} is not registered")
+        if workflow.allowed_modes and request.mode.value not in workflow.allowed_modes:
+            raise errors.RunRefused(
+                errors.HarnessCode.MODE_NOT_ALLOWED,
+                f"workflow {workflow.name} does not allow mode {request.mode.value}",
+            )
         inp = _parse(workflow.input_model, request.input, "the run input")
         self._check_class(request.run_class.value)
         _hostsafety.check_basis(self._ports.basis, request.basis_ref, workflow.required_basis)
@@ -400,6 +405,11 @@ class Engine:
             return self._escalate(run_id, writer, "block_rule_violation", stop)
         except errors.StepError as stop:  # a failure that left the root block
             return self._escalate(run_id, writer, "unhandled_error", stop)
+        except ContractError, OSError, errors.RunLocked, errors.JournalIntegrityError:  # 4.4.2, 4.6 #10
+            raise
+        except Exception as error:  # block code's own error, for example KeyError: escalated like a StepError (AC74)
+            unhandled = errors.Escalation(f"{type(error).__name__}: {error}")
+            return self._escalate(run_id, writer, "unhandled_error", unhandled)
         value = out.model_dump(mode="json")
         stored = self._store.put("harness.run_output/1", {"value": value}, self._producer())
         done = {"output_ref": stored.result_id, "output_sha256": payload_sha256(value), "draft": ctx.draft}

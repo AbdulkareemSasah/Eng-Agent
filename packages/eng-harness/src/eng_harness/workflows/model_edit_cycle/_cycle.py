@@ -1,4 +1,4 @@
-"""Child blocks of the edit cycle, steps 3 to 15 (spec 0007 section 4.5; plan 0007 T8 and T9a).
+"""Child blocks of the edit cycle, steps 3 to 15 (spec 0007 section 4.5; plan 0007 T8, T9a and T9b).
 
 Purpose: `read_state` (steps 3 and 4), `obtain_change_set` (step 5), `apply_change_set` (steps 6 to 10),
 `edit_cycle_once` (the return to step 3 after a voided approval or a restore, spec 0007 4.5.1) and
@@ -12,7 +12,7 @@ Errors: `AttemptsExhausted` (an engine escalation) when `attempts.change_set` or
 
 from collections.abc import Mapping
 from enum import StrEnum
-from typing import Any
+from typing import Any, cast
 
 from eng_contract.refs import Ref
 from eng_contract.verdicts import VerdictStatus
@@ -149,12 +149,12 @@ class ChangeSetInput(_M):
 
 
 class ApplyInput(_M):
-    """What steps 6 to 10 need: the key, the read, the report and the checked change set (none: an empty one)."""
+    """The model state, diff and either a checked set or a reference to check before approval."""
 
     model: str
     state: StateRefs
     diff: Ref
-    change_set: ChangeSetOutput | None
+    change_set: ChangeSetOutput | Ref | None
 
 
 class ApplyOutput(_M):
@@ -165,6 +165,7 @@ class ApplyOutput(_M):
     effects: Ref | None
     readback: Ref | None
     snapshot: str | None
+    snapshot_sha256: str | None = None
 
 
 class CycleInput(_M):
@@ -184,6 +185,8 @@ class CycleOutput(_M):
     change_set: ChangeSetOutput | None
     effects: Ref | None
     readback: Ref | None
+    snapshot_sha256: str | None = None
+    fingerprint: str | None = None
 
 
 class DesignRun(StrEnum):
@@ -202,14 +205,15 @@ class SummarizeInput(_M):
     diff: Ref
     readback: Ref | None
     previous_designs: tuple[tuple[str, Ref], ...] = ()
+    engineer_turn: bool = True
 
 
 class SummarizeOutput(_M):
-    """The analysis summary, one design summary per kind (steel before concrete) and the engineer turn choice."""
+    """Analysis and design summaries (steel before concrete), plus the engineer's choice if step 15 ran."""
 
     analysis: Ref
     designs: tuple[tuple[str, Ref], ...]
-    turn: TurnAction
+    turn: TurnAction | None
 
 
 def _ref(value: object) -> Ref:
@@ -230,7 +234,7 @@ def _sides(prefix: str, refs: StateRefs) -> dict[str, Ref]:
     return {f"{prefix}_{name}": getattr(refs, name) for name in _SECTIONS}
 
 
-@block(name="read_state", version=1)
+@block(name="read_state", version=3)
 async def read_state(ctx: Any, inp: ReadInput) -> ReadOutput:
     """Steps 3 and 4: read the model, then the differences from `R[k-1]` (from itself in cycle 1)."""
     state = _state(await ctx.tool("csi_read_model_state", {"model": inp.model}))
@@ -242,7 +246,7 @@ async def read_state(ctx: Any, inp: ReadInput) -> ReadOutput:
     return ReadOutput(state=state, diff=diff.ref)
 
 
-@block(name="obtain_change_set", version=1)
+@block(name="obtain_change_set", version=3)
 async def obtain_change_set(ctx: Any, inp: ChangeSetInput) -> ChangeSetOutput:
     """Step 5: ask for the change set and check it; a check that fails asks again, up to `attempts.change_set`."""
     title = "Change set"
@@ -254,22 +258,29 @@ async def obtain_change_set(ctx: Any, inp: ChangeSetInput) -> ChangeSetOutput:
             draft = asked.answer.change_set
         else:
             answered, draft, kept = kept.answered, kept.draft, None
-        check = await ctx.calc(
-            "harness.change_set_check",
-            {
-                "change_set": answered,
-                "frames": inp.state.frames,
-                "areas": inp.state.areas,
-                "restraints": inp.state.restraints,
-                "names": inp.state.names,
-                "diff": inp.diff,
-                "basis": ctx.basis.record_ref(),
-            },
-        )
-        if await _data(ctx, check.ref, "/status") == "PASS":
+        check = await _check_set(ctx, answered, inp.state, inp.diff)
+        if await _data(ctx, check, "/status") == "PASS":
             break
-        title = f"Change set: the check {check.ref.ref} refused the previous one"
-    return ChangeSetOutput(answered=answered, draft=draft, check=check.ref)
+        title = f"Change set: the check {check.ref} refused the previous one"
+    return ChangeSetOutput(answered=answered, draft=draft, check=check)
+
+
+async def _check_set(ctx: Any, change_set: Ref, state: StateRefs, diff: Ref) -> Ref:
+    """Run the same validation for a change set from either entry point."""
+    result = await ctx.calc(
+        "harness.change_set_check",
+        {
+            "change_set": change_set,
+            "frames": state.frames,
+            "areas": state.areas,
+            "restraints": state.restraints,
+            "names": state.names,
+            "diff": diff,
+            "basis": ctx.basis.record_ref(),
+        },
+    )
+    check: Ref = result.ref
+    return check
 
 
 def _item_args(model: str, item: Any, resolved: Mapping[str, Any], target: str) -> dict[str, Any]:
@@ -316,7 +327,7 @@ async def _decide(
     return _ROUTES[decision.choice]
 
 
-async def _approve(ctx: Any, inp: ApplyInput, resolved: list[Any]) -> tuple[Any, list[str]]:
+async def _approve(ctx: Any, inp: ApplyInput, resolved: list[Any], source: str | None) -> tuple[Any, list[str]]:
     """Step 6: the approval of the revision item and one item per change-set item; the accepted item ids."""
     items = [
         PreviewItem(
@@ -328,7 +339,8 @@ async def _approve(ctx: Any, inp: ApplyInput, resolved: list[Any]) -> tuple[Any,
     ]
     revision = PreviewItem(id=_REVISION, label="Save a revision of the model before the first change", refs=())
     shown = Preview(items=(revision, *items), diff_ref=inp.diff, models=(inp.model,))
-    approval = await ctx.approve("Change set", shown, kind=ApprovalKind.CHANGE_SET)
+    title = "Change set" if source is None else f"Change set ({source})"
+    approval = await ctx.approve(title, shown, kind=ApprovalKind.CHANGE_SET)
     return approval, [row["item_id"] for row in resolved if approval.accepts(row["item_id"])]
 
 
@@ -350,6 +362,15 @@ async def _save(ctx: Any, model: str, approval: Any) -> Any:
     return await ctx.tool("csi_save_model", args, under=approval, item=_REVISION)
 
 
+async def _snapshot(ctx: Any, saved: Any) -> dict[str, Any]:
+    """Step 7's snapshot (`saved_file`, spec 0007 4.5.1). A result without it escalates (AC44): no snapshot is guessed
+    or re-taken, since a second save risks `ApprovalVoid` and a second write."""
+    file = saved.summary.get("saved_file")
+    if not isinstance(file, dict):
+        await ctx.escalate("the snapshot of step 7 is missing: csi_save_model returned no saved_file", ())
+    return cast("dict[str, Any]", file)  # reached only with a dict: escalate stops the block
+
+
 async def _after(ctx: Any, model: str, done: ApplyOutput) -> ApplyOutput:
     """Act on the D-2 choice: `continue` saves (step 10), `restore_previous` reopens this cycle's snapshot (spec
     0007 4.5.1), `stop_cycle` leaves the model as it is."""
@@ -363,19 +384,45 @@ async def _after(ctx: Any, model: str, done: ApplyOutput) -> ApplyOutput:
 async def _record(ctx: Any, inp: ApplyInput) -> ApplyOutput:
     """An empty change set (after `hand_edit`): the engineer's changes are saved as a revision, nothing is written."""
     saved = await _save(ctx, inp.model, None)
-    snapshot = str(saved.summary["saved_file"]["name"])
-    done = ApplyOutput(route=Route.DONE, state=None, effects=None, readback=None, snapshot=snapshot)
+    file = await _snapshot(ctx, saved)
+    snapshot = str(file["name"])
+    done = ApplyOutput(
+        route=Route.DONE, state=None, effects=None, readback=None, snapshot=snapshot,
+        snapshot_sha256=str(file["sha256"]),
+    )  # fmt: skip
     return await _after(ctx, inp.model, done)
 
 
-@block(name="apply_change_set", version=1)
+@block(name="apply_change_set", version=3)
 async def apply_change_set(ctx: Any, inp: ApplyInput) -> ApplyOutput:
     """Steps 6 to 10 of one cycle; an empty change set only records the engineer's changes as a revision."""
     change = inp.change_set
     if change is None:
         return await _record(ctx, inp)
+    source = None
+    if isinstance(change, Ref):
+        check = await _check_set(ctx, change, inp.state, inp.diff)
+        if await _data(ctx, check, "/status") != "PASS":
+            return ApplyOutput(route=Route.STOPPED, state=None, effects=None, readback=None, snapshot=None)
+        stored = await ctx.read(change)
+        data = stored.data
+        if stored.kind == "harness.generated_change_set/1":
+            source = data["source"]
+        if not data["items"]:
+            return await _record(ctx, inp)
+        draft = ChangeSetDraft.model_validate({"items": data["items"]})
+        change = ChangeSetOutput(answered=change, draft=draft, check=check)
     resolved = await _data(ctx, change.check, "/resolved")
-    approval, accepted = await _approve(ctx, inp, resolved)
+    # Re-read before step 6 (spec 0007 4.5.1, AC13 second clause): a hand edit while the change set was open
+    # must start the next approval-void iteration, not appear as unexpected at step 9.
+    fresh = _state(await ctx.tool("csi_read_model_state", {"model": inp.model}))
+    reread = await ctx.calc(
+        "harness.model_diff",
+        {**_sides("before", inp.state), **_sides("after", fresh), "basis": ctx.basis.record_ref()},
+    )
+    if await _data(ctx, reread.ref, "/changes"):
+        return ApplyOutput(route=Route.VOID, state=None, effects=None, readback=None, snapshot=None)
+    approval, accepted = await _approve(ctx, inp, resolved, source)
     if not approval.accepts(_REVISION):
         return ApplyOutput(route=Route.REJECTED, state=None, effects=None, readback=None, snapshot=None)
     expected = await ctx.calc(
@@ -394,8 +441,12 @@ async def apply_change_set(ctx: Any, inp: ApplyInput) -> ApplyOutput:
         saved = await _save(ctx, inp.model, approval)
     except ApprovalVoid:  # before the first write: back to step 3 (spec 0007 4.5.1)
         return ApplyOutput(route=Route.VOID, state=None, effects=effects, readback=None, snapshot=None)
-    snapshot = str(saved.summary["saved_file"]["name"])
-    done = ApplyOutput(route=Route.DONE, state=None, effects=effects, readback=None, snapshot=snapshot)
+    file = await _snapshot(ctx, saved)
+    snapshot = str(file["name"])
+    done = ApplyOutput(
+        route=Route.DONE, state=None, effects=effects, readback=None, snapshot=snapshot,
+        snapshot_sha256=str(file["sha256"]),
+    )  # fmt: skip
     try:
         await _write(ctx, inp, change, resolved, approval)
     except ApprovalVoid:  # after a write: the engineer decides (spec 0007 4.5.1)
@@ -416,7 +467,7 @@ async def apply_change_set(ctx: Any, inp: ApplyInput) -> ApplyOutput:
     )
 
 
-@block(name="edit_cycle_once", version=1)
+@block(name="edit_cycle_once", version=3)
 async def edit_cycle_once(ctx: Any, inp: CycleInput) -> CycleOutput:
     """Steps 3 to 10 of one cycle, again from step 3 after a voided approval or a restore (D-5, spec 0007 4.5.1)."""
     kept: ChangeSetOutput | None = None
@@ -424,6 +475,12 @@ async def edit_cycle_once(ctx: Any, inp: CycleInput) -> CycleOutput:
     async for _ in ctx.attempts(ctx.basis.count("attempts.approval_void")):
         read = await ctx.block(read_state, ReadInput(model=inp.model, previous=before))
         before = read.state if before is None else before
+        # v1 exit for a locked model (spec 0007 4.5, AC15, amendment B-543): skip steps 5 to 14.
+        if await _data(ctx, read.state.status, "/locked"):
+            return CycleOutput(
+                route=Route.STOPPED, state=read.state, diff=read.diff, change_set=None, effects=None, readback=None,
+                snapshot_sha256=None, fingerprint=None,
+            )  # fmt: skip
         if inp.ask:
             kept = await ctx.block(obtain_change_set, ChangeSetInput(state=read.state, diff=read.diff, kept=kept))
         applied = await ctx.block(
@@ -434,7 +491,7 @@ async def edit_cycle_once(ctx: Any, inp: CycleInput) -> CycleOutput:
     state = read.state if applied.state is None else applied.state
     return CycleOutput(
         route=applied.route, state=state, diff=read.diff, change_set=kept, effects=applied.effects,
-        readback=applied.readback,
+        readback=applied.readback, snapshot_sha256=applied.snapshot_sha256, fingerprint=None,
     )  # fmt: skip
 
 
@@ -460,9 +517,9 @@ def _worse(left: VerdictStatus, right: VerdictStatus) -> VerdictStatus:
     return left if _WORST.index(left) <= _WORST.index(right) else right
 
 
-@block(name="run_and_summarize", version=1)
+@block(name="run_and_summarize", version=3)
 async def run_and_summarize(ctx: Any, inp: SummarizeInput) -> SummarizeOutput:
-    """Steps 11 to 15: analysis, design, results, D-3, design summaries and the engineer turn (spec 0007 4.5, 4.6)."""
+    """Run steps 11 to 14 and optionally step 15 (spec 0007 4.5, 4.6 and spec 0013 Q18)."""
     await ctx.tool("csi_run_analysis", {"model": inp.model})  # step 11
     kinds = _kinds(ctx.basis.choice("design.run", DesignRun))
     for kind in kinds:  # step 12
@@ -511,6 +568,8 @@ async def run_and_summarize(ctx: Any, inp: SummarizeInput) -> SummarizeOutput:
                 args["previous"] = prior[kind]
             summary = await ctx.calc("harness.design_summary", args)
             designs.append((kind, summary.ref))
+    if not inp.engineer_turn:
+        return SummarizeOutput(analysis=analysis.ref, designs=tuple(designs), turn=None)
     readback_status = VerdictStatus.PASS
     if inp.readback is not None:
         readback_status = VerdictStatus(await _data(ctx, inp.readback, "/status"))

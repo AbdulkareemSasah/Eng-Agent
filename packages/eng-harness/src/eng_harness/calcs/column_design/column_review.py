@@ -1,9 +1,10 @@
-"""Calc `harness.column_review` v1: member statuses, governing references and cycle changes (spec 0013 4.4.3, R1 to R4).
+"""Calc `harness.column_review` v2: member statuses, governing references and cycle changes (spec 0013 4.4.3, R1 to R5).
 
 Purpose: combine host design verdicts (`harness.host_design_verdicts/1`) and the three optional code-check verdict
-sets (`verdicts.set/1`) for the selected columns, apply `items.not_checked`, pick each column's governing verdict by
-reference without recomputing any ratio, build the complete `(frame_id, source, check_id)` member snapshot, and
-compare against `previous.members` per spec 0003 section 4.9 S5.
+sets (`verdicts.set/1`) for the selected columns, apply `items.not_checked` and `items.host_only`, pick each column's
+governing verdict by reference without recomputing any ratio, add the code-pack gap ids of `NEEDS_ENGINEER` verdicts to
+`gaps` (R5, amendment B-649), build the complete `(frame_id, source, check_id)` member snapshot, and compare against
+`previous.members` per spec 0003 section 4.9 S5.
 Units: dimensionless ratios copied from the referenced verdicts; `station_mm` in mm.
 Errors: `ContractError` `INVALID_ARGUMENT` (with `field`) for a non-reference input, duplicate selected `frame_id`,
 mismatched verdict source or check id, or `report.top_n` missing, unconfirmed, with a unit or not an integer >= 1.
@@ -36,6 +37,10 @@ from eng_harness.kinds.edit_cycle import HostDesignVerdicts, Label
 __all__ = ["BASIS_FIELDS", "CODE_CHECKS", "ReviewBody", "ReviewInput", "column_review"]
 
 TOP_N = "report.top_n"
+_GAP_PREFIX = "G-"
+"""R5: a whole-word gap id `G-<n>`, `n` a positive integer without leading zero (structural-codes `_runner.py`)."""
+_TRACE_PREFIX = "#/traces/"
+"""A local trace reference `#/traces/<i>` (verdicts.set/1, spec 0003 S2)."""
 BASIS_FIELDS = (TOP_N,)
 """The basis paths this calc reads (`CalcInfo.basis_fields`); the workflow declares them required."""
 CODE_CHECKS = (
@@ -134,6 +139,46 @@ def _row(verdict: Verdict) -> VerdictRow:
     return VerdictRow(subject_kind=s.kind, subject_id=s.id, case=s.case, station_mm=s.station_mm, **fields)
 
 
+def _gap_ids(message: str) -> set[str]:
+    """R5: the whole-word tokens `G-<n>` of a trace message; a token is a run of ASCII letters, digits, `_` and `-`."""
+    words = "".join(ch if ch.isascii() and (ch.isalnum() or ch in "_-") else " " for ch in message).split()
+    return {w for w in words if w.startswith(_GAP_PREFIX) and _is_positive_integer(w.removeprefix(_GAP_PREFIX))}
+
+
+def _is_positive_integer(digits: str) -> bool:
+    return digits.isascii() and digits.isdigit() and digits[0] != "0"
+
+
+def _trace_index(trace_ref: object) -> int | None:
+    """The index `i` of a local trace reference `#/traces/<i>`, or None for any other reference."""
+    if not isinstance(trace_ref, str) or not trace_ref.startswith(_TRACE_PREFIX):
+        return None
+    digits = trace_ref.removeprefix(_TRACE_PREFIX)
+    if not digits.isascii() or not digits.isdigit() or (digits[0] == "0" and digits != "0"):
+        return None
+    return int(digits)
+
+
+def _code_gap_ids(inp: ReviewInput, selected_ids: set[str]) -> dict[str, set[str]]:
+    """R5: per selected column, the gap ids in the trace messages of its NEEDS_ENGINEER code-pack verdicts."""
+    found: dict[str, set[str]] = {}
+    for field_name, _ in CODE_CHECKS:
+        vset: VerdictSet | None = getattr(inp, field_name)
+        if vset is None:
+            continue
+        for verdict in vset.verdicts:
+            fid = verdict.subject.id
+            if verdict.subject.kind is not SubjectKind.FRAME or fid not in selected_ids:
+                continue
+            ids = found.setdefault(fid, set())
+            index = _trace_index(verdict.trace_ref)
+            if verdict.status is not NEEDS or verdict.source is not VerdictSource.CODE_PACK or index is None:
+                continue
+            for message in vset.traces[index].messages:
+                ids |= _gap_ids(message)
+    return found
+
+
 def _member_key(member: ColumnMember) -> _MemberKey:
     return member.frame_id, member.source.value, member.check_id
 
@@ -225,14 +270,14 @@ def _worst(statuses: list[VerdictStatus]) -> VerdictStatus:
 
 @calc(
     id="harness.column_review",
-    version=1,
+    version=2,
     output_kind="harness.column_review/1",
-    title="Column review: host and code verdicts, governing references and changes",
-    method_source="eng-harness spec 0013 §4.4.3 (R1 to R4); eng-harness spec 0003 §4.9 (S2, S5)",
+    title="Column review: host and code verdicts, host-only columns, gap ids, governing references and changes",
+    method_source="eng-harness spec 0013 §4.4.3 (R1 to R5); eng-harness spec 0003 §4.9 (S2, S5)",
     verification="draft",
 )
 def column_review(inp: ReviewInput, meta: InputMeta, trace: TraceBuilder) -> ReviewBody:
-    """Summarize host and code verdicts for selected columns (R1 to R4).
+    """Summarize host and code verdicts for selected columns (R1 to R5).
 
     Raises:
         ContractError: see the module docstring.
@@ -262,6 +307,8 @@ def column_review(inp: ReviewInput, meta: InputMeta, trace: TraceBuilder) -> Rev
     verdict_rows = [_row(verdict) for verdict, _, _ in ordered]
     top_rows = verdict_rows[:top_n]
     members = _build_members(ordered)
+    code_gaps = _code_gap_ids(inp, selected_ids)
+    host_only_ids = {entry.frame_id for entry in inp.items.host_only}
     columns: list[ColumnReviewRow] = []
     for col in selected_cols:
         fid = col.frame_id
@@ -270,8 +317,10 @@ def column_review(inp: ReviewInput, meta: InputMeta, trace: TraceBuilder) -> Rev
         code_status = _worst([m.status for m in col_members if m.source is VerdictSource.CODE_PACK])
         col_misses = [miss for miss in inp.items.not_checked if miss.frame_id == fid]
         not_checked: list[str] = sorted({str(miss.code) for miss in col_misses})
-        gaps = sorted({miss.gap for miss in col_misses if miss.gap is not None})
-        status = NEEDS if (not_checked or not col_members) else _worst([m.status for m in col_members])
+        gaps = sorted({miss.gap for miss in col_misses if miss.gap is not None} | code_gaps.get(fid, set()))
+        # R2 (amendment B-649): a host_only column has the status of its host members only.
+        scope = [m for m in col_members if m.source is VerdictSource.HOST] if fid in host_only_ids else col_members
+        status = NEEDS if (not_checked or not scope) else _worst([m.status for m in scope])
         gov_entry = next(
             ((v, rid, idx) for v, rid, idx in ordered if v.subject.id == fid and v.ratio is not None),
             None,

@@ -2,7 +2,7 @@
 
 - Calc id: `harness.footing_status`
 - Version: 1
-- Content hash: `d10b33ad332b2d0757a531fc5ba638104428654ab4f526f604933875f5c9a469` (from `calcs.lock.json`; any later change to the calc or to a module it imports changes it and the owner re-verifies)
+- Content hash: `50a1e39ae6144d2b7327f3eaf3a708d4985ac19005be57561f5063a30a0c8362` (from `calcs.lock.json`; any later change to the calc or to a module it imports changes it and the owner re-verifies)
 - Status: draft (not approved; ADR-0028 section 4: no entry in `approvals.yaml`)
 - Method source: eng-harness spec 0010 section 4.4.5 (family status order, governing ratio, closure, decision state), acceptance criterion AC10; reads no basis field
 - Constants: none but the calc version (`Cited`, 1); the family order is a tuple of statuses (a rule, not an engineering number). No engineering number.

@@ -2,7 +2,7 @@
   "source": "eng-harness spec 0013 section 4.4.2 (rule E3); synthetic data, no project value",
   "method_ref": "\u00a74.4.2 E3",
   "synthetic": true,
-  "derivation": "Square section C50 (b = 500 mm, h = 500 mm, length_mm = 3000.0 mm) with unequal bar counts (n_bars_b = 4, n_bars_h = 3, A_bar = 500.0 mm2, d_prime = 60.0 mm). Ag_mm2 = 500 * 500 = 250000.0. Bar count = 2*4 + 2*3 - 4 = 10, so Ast_mm2 = 500.0 * 10 = 5000.0. Because n_bars_b != n_bars_h, the section is not symmetric by layout: axial_flexure_uniaxial receives no item and not_checked records AXES_UNDECLARED with gap CW-G9, while max_axial_strength (Pu = -(-1000) = 1000.0) and longitudinal_reinforcement_limits are emitted.",
+  "derivation": "Square section C50 (b = 500 mm, h = 500 mm, length_mm = 3000.0 mm) with unequal bar counts (n_bars_b = 4, n_bars_h = 3, A_bar = 500.0 mm2, d_prime = 60.0 mm). Ag_mm2 = 500 * 500 = 250000.0. Bar count = 2*4 + 2*3 - 4 = 10, so Ast_mm2 = 500.0 * 10 = 5000.0. Because n_bars_b != n_bars_h, the section is not symmetric by layout: axial_flexure_uniaxial receives no item and not_checked records AXES_UNDECLARED with gap CW-G9, while max_axial_strength (Pu = -(-1000) = 1000.0) and longitudinal_reinforcement_limits are emitted. Amendment B-649 (version 2, E7 and E8): `materials` added (C30 concrete; S355 steel with type steel only where a column uses it); every concrete column gains the not_checked entry host_design_verdict (gap CW-G1); a steel column is host_only (MATERIAL_NOT_CONCRETE) and loses its former not_checked entries. Items and E3-E5 steps are unchanged.",
   "input": {
     "selection": {
       "calc": {
@@ -125,6 +125,18 @@
           "citation": null
         }
       }
+    },
+    "materials": {
+      "materials": [
+        {
+          "name": "C30",
+          "type": "concrete",
+          "E_MPa": 1.0,
+          "nu_ratio": 0.0,
+          "gamma_kN_m3": 0.0,
+          "fc_MPa": 30.0
+        }
+      ]
     }
   },
   "refs": {
@@ -133,7 +145,8 @@
     "sections": "res_01KCD000000000000000000003",
     "layouts": "res_01KCD000000000000000000004",
     "combinations": "res_01KCD000000000000000000005",
-    "basis": "res_01KCD000000000000000000006"
+    "basis": "res_01KCD000000000000000000006",
+    "materials": "res_01KCD000000000000000000007"
   },
   "expected": {
     "items": {
@@ -191,8 +204,14 @@
         "frame_id": "C1",
         "code": "AXES_UNDECLARED",
         "gap": "CW-G9"
+      },
+      {
+        "frame_id": "C1",
+        "code": "host_design_verdict",
+        "gap": "CW-G1"
       }
-    ]
+    ],
+    "host_only": []
   },
   "expected_trace": {
     "e3_e5_steps": {
