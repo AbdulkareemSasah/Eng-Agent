@@ -337,11 +337,19 @@ def test_decide_many_one_batched_screen(
     assert gauge.most <= engine_settings.max_concurrent_decisions
 
     assert len(rig.inputs.presented) == 1
-    shown = rig.inputs.presented[-1]
-    pending_row = stores[0].get_pending(shown.request_id)
-    assert pending_row is not None
-    assert len(pending_row.screen.items) == 3
-    for item in pending_row.screen.items:
+    # The cascade stores one pending row per call request_id; all rows share one batch id and one screen (AC33).
+    request_ids = [provider_request.request_id for provider_request in model.requests]
+    assert len(set(request_ids)) == 3
+    rows = [stores[0].get_pending(request_id) for request_id in request_ids]
+    assert all(row is not None for row in rows)
+    pending_rows = [row for row in rows if row is not None]
+    assert len({row.batch_id for row in pending_rows}) == 1
+    assert pending_rows[0].batch_id is not None
+    assert all(row.screen == pending_rows[0].screen for row in pending_rows)
+    screen_items = pending_rows[0].screen.items
+    assert len(screen_items) == 3
+    assert sorted(item.request_id for item in screen_items) == sorted(request_ids)
+    for item in screen_items:
         assert len(item.suggestions) == 2
 
 

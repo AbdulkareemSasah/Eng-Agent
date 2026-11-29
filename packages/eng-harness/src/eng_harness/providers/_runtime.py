@@ -1,21 +1,25 @@
-"""Phase-1 assembly of the decision runtime (spec 0009 4.1, AC49; gap PR-G1).
+"""Assembly of the decision runtime (spec 0009 sections 4.1, AC29, AC42, AC48, AC49; plan 0009 T10b; closes gap PR-G1).
 
-Until the provider factory and release verification are wired, no provider is built, no release is kept and no point
-policy is read: the cascade gets rules and the engineer only. What was configured and what was dropped is reported in
-the warnings and in the summary the run header records.
+The configured providers are built through the factory with the operating-system credential store, and a release of
+`shadow_released` is kept only when `verify_releases` accepts it. Each provider that was not built and each dropped
+release is reported in the warnings and in the summary the run header records.
 """
 
 from collections.abc import Mapping
+from typing import Literal
 
+from eng_contract.ids import SystemClock, SystemIdSource
 from eng_contract.store import Workspace
 from pydantic import BaseModel, ConfigDict, JsonValue
 
+from eng_harness.decisions import _points
 from eng_harness.decisions._policy import DecisionSettings, ShadowRelease
-from eng_harness.decisions.interfaces import DecisionProvider, LLMProvider
+from eng_harness.decisions.evaluation import EvalStore, ReleaseFinding, verify_releases
+from eng_harness.decisions.interfaces import DecisionProvider, LLMProvider, ProviderInfo
 from eng_harness.decisions.types import DecisionPolicy
 from eng_harness.providers._config import ProvidersConfig
-
-_GAP = "PR-G1"
+from eng_harness.providers._credentials import KeyringCredentialStore
+from eng_harness.providers._factory import ProviderBuild, build_providers
 
 
 class DecisionRuntime(BaseModel):
@@ -30,30 +34,57 @@ class DecisionRuntime(BaseModel):
     summary: Mapping[str, JsonValue] = {}
 
 
+def _verified_releases(
+    build: ProviderBuild,
+    settings: DecisionSettings,
+    workspace: Workspace,
+    policies: Mapping[str, DecisionPolicy],
+) -> tuple[dict[str, ShadowRelease], list[ReleaseFinding]]:
+    """Keep the releases that `verify_releases` accepts; the evaluation store is opened only when there is a release."""
+    if not settings.shadow_released:
+        return {}, []
+    infos: dict[Literal["model", "llm"], ProviderInfo] = {}
+    if build.decision is not None:
+        infos["model"] = build.decision.info
+    if build.llm is not None:
+        infos["llm"] = build.llm.info
+    versions = {point.name: point.version for point in _points.discover().points}
+    clock = SystemClock()
+    store = EvalStore(workspace.root, clock, SystemIdSource(clock))
+    try:
+        verified = verify_releases(settings, store, infos, policies, point_versions=versions)
+    finally:
+        store.close()
+    return dict(verified.releases), list(verified.findings)
+
+
 def assemble_decision_runtime(
     providers_config: ProvidersConfig,
     decision_settings: DecisionSettings,
-    workspace: Workspace,  # unused until PR-G1 closes
-    point_policies: Mapping[str, DecisionPolicy],  # read by nothing in phase 1
+    workspace: Workspace,
+    point_policies: Mapping[str, DecisionPolicy],
 ) -> DecisionRuntime:
-    """Assemble the phase-1 runtime: no provider, no release; each provider and each drop is reported."""
-    warnings = [f"{w.code}: {w.table}" for w in providers_config.warnings]
-    providers: list[JsonValue] = []
-    for table, tier, config in (
-        ("providers.decision", 2, providers_config.decision),
-        ("providers.llm", 3, providers_config.llm),
-    ):
-        if config is not None:
-            providers.append(
-                {"name": config.name, "model": config.model, "version": config.model_version,
-                 "is_local": config.local, "tier": tier, "status": "not_implemented"}
-            )  # fmt: skip
-            warnings.append(f"provider {config.name} ({table}) is not built: {_GAP}")
-    dropped = sorted(decision_settings.shadow_released)
-    warnings += [f"release of point {point} is dropped, the point stays in shadow: {_GAP}" for point in dropped]
+    """Build the configured providers and keep the verified releases; every drop and every failed build is reported."""
+    build = build_providers(providers_config, decision_settings, KeyringCredentialStore())
+    releases, findings = _verified_releases(build, decision_settings, workspace, point_policies)
+    providers: list[JsonValue] = [
+        build.summary[tier]
+        for tier, config in (("decision", providers_config.decision), ("llm", providers_config.llm))
+        if config is not None
+    ]
     summary: dict[str, JsonValue] = {
         "providers": providers,
-        "released": {},
-        "dropped_releases": [{"point": point, "reason": _GAP} for point in dropped],
+        "released": {point: release.model_dump(mode="json") for point, release in releases.items()},
+        "dropped_releases": [{"point": finding.point, "reason": finding.reason} for finding in findings],
     }
-    return DecisionRuntime(warnings=tuple(warnings), summary=summary)
+    dropped = tuple(
+        f"release of point {finding.point} is dropped, the point stays in shadow: {finding.reason}"
+        for finding in findings
+    )
+    return DecisionRuntime(
+        model=build.decision,
+        llm=build.llm,
+        releases=releases,
+        warnings=(*build.warnings, *dropped),
+        summary=summary,
+    )
