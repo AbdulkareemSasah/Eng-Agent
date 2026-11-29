@@ -1,6 +1,8 @@
 """Unit tests for the shipped task-log pre-push hook (plan 0015 T8h; spec 0015 AC35; ADR-0034 D5, D6)."""
 
+import ast
 import os
+import sys
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
@@ -99,9 +101,17 @@ def test_hook_self_contained() -> None:
     hook_text = hook_mod.build_hook_text()
 
     assert hook_text.startswith("#!/usr/bin/env python3")
-    assert "eng_harness" not in hook_text
-    assert "pydantic" not in hook_text
-    assert "pytest" not in hook_text
+    # Every import of the shipped text is standard library (a docstring may still name eng_harness or pydantic).
+    imported: set[str] = set()
+    for node in ast.walk(ast.parse(hook_text)):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0, "the hook uses no relative import"
+            assert node.module is not None
+            imported.add(node.module.split(".")[0])
+    assert imported, "the hook imports its standard-library modules"
+    assert imported <= set(sys.stdlib_module_names) | {"__future__"}, sorted(imported - set(sys.stdlib_module_names))
 
 
 def test_hook_branch_from_push_file_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
