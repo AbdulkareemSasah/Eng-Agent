@@ -253,3 +253,38 @@ def test_machine_time_counts_only_completed_work_steps(run_dir: Path, store: Res
     s.writer.close()
     (cycle,) = edit_cycle_timings(JournalReader(run_dir)).cycles
     assert (cycle.wall_ms, cycle.machine_ms, cycle.host_ms) == (50_000, 3_000, 1_000)
+
+
+def test_the_sibling_block_belongs_to_its_cycle(run_dir: Path, store: ResultStore, ids: IdSource) -> None:
+    """AC29 (B-666): the run_and_summarize block that follows a cycle's edit_cycle_once block is in the cycle: its
+    D-3 is the cycle's one prompt, its engineer turn is a turn wait, and the cycle's wall time runs to its end."""
+    from eng_harness.report._edit_cycle import edit_cycle_timings
+
+    s = _script(run_dir, store, ids)
+    s.begin("1/0/0", 10)
+    s.step("1/0/0/0", "tool", "csi_read_model_state", 10, 2_000)
+    s.end("1/0/0", 10, 20)
+    child = {"name": "run_and_summarize", "version": "1", "code_sha256": SHA}
+    body = {
+        "kind": "block",
+        "name": "run_and_summarize",
+        "args": {},
+        "args_sha256": SHA,
+        "effect": "read",
+        "child": child,
+    }
+    s.at(20, _KINDS.STEP_STARTED, body, "1/0/1")
+    s.step("1/0/1/0", "tool", "csi_run_analysis", 21, 5_000)
+    s.decision("d3", "edit_cycle_analysis_messages", "proceed", 26, 4)
+    s.step("1/0/1/1", "decide", "edit_cycle_analysis_messages", 26, 4_000)
+    s.decision("turn", TURN, "accept", 30, 6)
+    s.step("1/0/1/2", "decide", TURN, 30, 6_000)
+    s.end("1/0/1", 20, 37)
+    s.writer.close()
+    timings = edit_cycle_timings(JournalReader(run_dir))
+    (cycle,) = timings.cycles
+    measures = (cycle.wall_ms, cycle.machine_ms, cycle.host_ms, cycle.wait_ms, cycle.prompts)
+    assert measures == (27_000, 7_000, 7_000, 10_000, 1)
+    assert [(t.cycle, t.wait_ms) for t in timings.turns] == [(1, 6_000)]
+    found = [(st.path, st.kind, st.name, st.duration_ms) for st in timings.steps]
+    assert ("1/0/1", "block", "run_and_summarize", 17_000) in found

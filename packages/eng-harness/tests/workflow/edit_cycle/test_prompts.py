@@ -78,5 +78,6 @@ def test_unclassified_messages_use_the_prompt(stand: Stand) -> None:
         return cycle_responder()(stand_i, shown)
 
     (cycle,) = _counts(stand, respond)
-    assert shown_d3 and not any(is_turn(r) for r in shown_d3)
-    assert [(r.kind, r.title) for r in cycle.requests] == [("engine.decision", "edit_cycle_analysis_messages")]
+    assert shown_d3
+    assert not any(is_turn(r) for r in shown_d3)
+    assert [(r.kind, r.title) for r in cycle.requests] == [("engine.decision", "Analysis messages of the host")]
