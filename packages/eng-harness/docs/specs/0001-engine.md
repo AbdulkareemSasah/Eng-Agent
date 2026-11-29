@@ -453,7 +453,7 @@ workspace (process/05 §1 "Workflow" layer, engine side; the server-process side
 - AC74. **[added: B-663]** Given a block that raises an exception other than `StepError` (for example `KeyError`),
   when `run` or `resume` drives it, then the run is journaled `run_escalated` with reason `unhandled_error` and a
   detail naming the exception type, the call returns `NEEDS_ENGINEER`, and nothing escapes the engine; a
-  `ContractError` from a port still propagates (§4.4.2). Test:
+  `ContractError` or an `OSError` from a port still propagates (§4.4.2; amendment B-667). Test:
   `tests/workflow/test_unhandled_block_error.py::test_block_exception_escalates`.
 
 ### 3.7 Approvals (11 §3)
@@ -899,7 +899,8 @@ classification, without asking the adapter for a new description of the recorded
 `run_completed` and `run_failed`; after them the run only accepts `signed_off`. A block that raises an uncaught
 `StepError` escalates with `unhandled_error`. **[amended: B-663]** So does any other `Exception` that leaves the root
 block (a block code error such as `KeyError`), on `run` and on `resume`, with a detail naming its type; a
-`ContractError` from a port and the run-level errors of §6 (`RunLocked`, journal integrity) still propagate (AC74).
+`ContractError` from a port, an `OSError` from a port (a lost host connection, §4.6 #10; amendment B-667) and the
+run-level errors of §6 (`RunLocked`, journal integrity) still propagate (AC74).
 
 #### 4.4.3 Durability (S-10, ADR-0030)
 
