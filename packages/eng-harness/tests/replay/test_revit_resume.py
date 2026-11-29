@@ -207,7 +207,8 @@ def test_crash_matrix(tmp_path: Path, fault: str, applied: bool, cut: str, outco
         assert reconciled == []
         assert log == [_SET]
         return
-    assert status is RunStatus.COMPLETED, requests
+    tail = [type(e.payload).__name__ + ":" + str(e.payload)[:300] for e in events[-8:]]
+    assert status is RunStatus.COMPLETED, (requests, reconciled, tail)
     assert [e.payload.name for e in starts if isinstance(e.payload, ev.StepStarted)] == (
         [_SET, _SET, _DUPLICATE] if outcome == "not_applied" else [_SET, _DUPLICATE]
     )
