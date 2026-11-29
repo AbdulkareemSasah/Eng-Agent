@@ -738,9 +738,13 @@ tasks:
     title: A block exception other than StepError escalates with unhandled_error on run and resume
     # Amendment (B-663, documents only; lead decision): new (spec 4.4.2, AC74). The B-206 crash matrix showed a block
     # KeyError escaping Engine.resume (no run_escalated, the run left open). Work item B-665.
+    # Amendment (B-669, documents only): test_host_state.py forges a process death with DiedError(Exception) raised by the
+    # journal writer; AC74 now escalates an Exception, so the forged death becomes a BaseException, as a real death is not
+    # an Exception (EngineStop is a BaseException too); no expectation of that test changes.
     files:
       - "packages/eng-harness/CHANGELOG.md"
       - "packages/eng-harness/src/eng_harness/engine/_runner.py"
+      - "packages/eng-harness/tests/replay/test_host_state.py"  # amendment B-669: DiedError becomes a BaseException
       - "packages/eng-harness/tests/workflow/test_unhandled_block_error.py"
     max_changed_lines: 80
     max_sessions: 1
