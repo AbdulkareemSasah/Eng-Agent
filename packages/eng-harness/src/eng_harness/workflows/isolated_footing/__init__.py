@@ -1,5 +1,10 @@
-"""The isolated footing design workflow (spec 0010); this part holds its decision points (plan 0010 T7)."""
+"""The isolated footing design block and its decision points (spec 0010)."""
 
+from eng_harness.workflows.isolated_footing._block import (
+    DesignIsolatedFootingInput,
+    DesignIsolatedFootingOutput,
+    design_isolated_footing,
+)
 from eng_harness.workflows.isolated_footing._points import (
     FIX_STRATEGY_POLICY,
     REVIEW_POLICY,
@@ -12,8 +17,11 @@ from eng_harness.workflows.isolated_footing._points import (
 __all__ = [
     "FIX_STRATEGY_POLICY",
     "REVIEW_POLICY",
+    "DesignIsolatedFootingInput",
+    "DesignIsolatedFootingOutput",
     "FootingAction",
     "FootingFailureState",
     "FootingReviewAction",
     "FootingReviewState",
+    "design_isolated_footing",
 ]
