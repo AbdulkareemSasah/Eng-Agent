@@ -114,6 +114,22 @@ def test_extra_keys_forbidden() -> None:
     ask = _data()
     ask["ask_each_run"][0]["default"] = 3
     assert _refused(ask).reason == "unknown_key"
+    # contract 4.10.2 path rule (spec Q1, AC3): lowercase keys; a unit suffix only ends the last segment
+    upper_group = {**_data(), "materials": {"Alpha": {"fc_MPa": _entry(1)}}}
+    error = _refused(upper_group)
+    assert (error.reason, error.path) == ("unknown_key", "materials.Alpha")
+    upper_leaf = _refused(_with_entry("Stress_MPa", _entry(1)))
+    assert (upper_leaf.reason, upper_leaf.path) == ("unknown_key", "materials.alpha.Stress_MPa")
+    suffix_in_middle = {**_data(), "materials": {"alpha": {"fc_MPa": {"beta": _entry(1, None)}}}}
+    error = _refused(suffix_in_middle)
+    assert (error.reason, error.path) == ("unknown_key", "materials.alpha.fc_MPa")
+    for path in ("Limits.ratio_limit_ratio", "ratio_limit_ratio", "limits.ratio_Limit_ratio"):
+        bad_ask = _data()
+        bad_ask["ask_each_run"][0]["path"] = path
+        error = _refused(bad_ask)
+        assert (error.reason, error.path) == ("value_invalid", "ask_each_run[0]")
+    valid = {**_data(), "materials": {"alpha": {"beta": {"fc_MPa": _entry(1)}}}}
+    assert Template.from_data(valid, file_name=FILE_NAME).materials["alpha"]
 
 
 def test_string_value_is_never_evaluated() -> None:
