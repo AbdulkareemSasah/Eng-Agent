@@ -86,6 +86,8 @@ r1_modules = [
   "src/eng_harness/adapters/idea/_loads.py",
   "src/eng_harness/adapters/idea/_checks.py",
   "src/eng_harness/adapters/revit/_reconcile.py",
+  "src/eng_harness/adapters/revit/_errors.py", "src/eng_harness/adapters/revit/_edits.py",
+  "src/eng_harness/adapters/revit/_units.py",
   "src/eng_harness/adapters/idea/_calculate.py",
   "src/eng_harness/adapters/idea/_reconcile.py",
 ]
