@@ -695,7 +695,7 @@ tasks:
     depends_on: [T15, T16, T16b, T9c]  # T9c: both edit test_signoff.py (amendment B-544)
   - id: T18a
     title: "Bind the CliDeps defaults to the merged real implementations, except the port builder and the calc-port factory"
-    # Amendment (B-655, documents only; lead decision, spec Q25): the calc-port factory default needs `CalcSettings.max_items` (spec 0003 4.6), which no section of harness.toml supplies (spec 4.2.4 has no [calc] section; HarnessConfig forbids extra keys) and which may not be invented (golden rule 3). T18a binds the other five defaults (workflow registry, decision assembler, decision-port factory, point_policies, basis_fields_of); the calc-port factory and its basis_fields map move to T18c, which waits for the owner's value (spec Q25).
+    # Amendment (B-655, documents only; lead decision, spec Q25): the calc-port factory default needs `CalcSettings.max_items` (spec 0003 4.6), which no section of harness.toml supplies (spec 4.2.4 has no [calc] section; HarnessConfig forbids extra keys) and which may not be invented (golden rule 3). T18a binds the other five defaults (workflow registry, decision assembler, decision-port factory, point_policies, basis_fields_of); the calc-port factory and its basis_fields map move to T18c, after the owner's answer (spec Q25: a required key, no default).
     # Amendment (B-412 second review, documents only): new; the one task that replaces the None defaults of the section 3 rule.
     # Amendment (B-412 fourth review, documents only): the registry is plan 0010 T9's workflows/__init__.py (T18 waits for it); engine factory and freeze are bound by T14 and T15.
     # Amendment (B-412 fifth review, documents only): depends on T16b, so run and resume become available in production only with the full port wiring.
@@ -738,7 +738,7 @@ tasks:
     depends_on: [T18a]
   - id: T18c
     title: "The [calc] max_items setting and the calc-port factory default"
-    # Amendment (B-655, documents only): new; split from T18a. BLOCKED until the owner answers spec Q25 (the value, or the rule that gives it).
+    # Amendment (B-655, documents only): new; split from T18a. Owner answer to spec Q25 (2026-11-29): `[calc] max_items` is a required key with no default; a configuration without it is refused as config_invalid naming the key.
     files:
       - "packages/eng-harness/CHANGELOG.md"
       - "packages/eng-harness/src/eng_harness/cli/_config.py"  # the [calc] section with max_items (spec Q25)
