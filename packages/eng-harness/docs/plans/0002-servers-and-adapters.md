@@ -759,6 +759,45 @@ tasks:
       - "packages/eng-harness/tests/contract/test_mutation_scope.py::test_spec_0002_section_9_modules_in_r1"
     covers: []  # section 9 mutation scope is not an AC; this plan's covers style lists ACs only
     depends_on: [T6b, T7, T8, T9, T14, T19a]  # T6b _buildcheck; T7 _hostlock and _guard; T8 _args; T9 _errors and csi/_errors; T14 and T19a _reconcile; T15 is not a dependency: it is blocked on ADR-0031, and its own diff to csi/_errors.py is mutated once this task lists the module; external: plan 0008 T6 (SAFE rules) and plan 0012 T4 and T5 (add-frame rule) in csi/_reconcile.py
+  - id: T25
+    title: ETABS model-state reader supplies frame kind, joints, sections and materials (csi_frame_details)
+    # Amendment (B-648, documents only; owner answer of 2026-11-29, OQ-Q107): new (spec 4.6.4 "Sections, column kind and
+    # joints on ETABS", AC53, Q17; closes H-G5 for ETABS and S12-G8 for frame sections, not the area sections). BLOCKED
+    # until the owner's local check records the csi_frame_details reply (gap H-G11, spec 12 item 14) and, for the
+    # materials part, confirms the material table keys and columns (H-G12): the writer reports NEEDS_CONTEXT and
+    # builds no fake reply from a guess. Waiting on this task: plan 0010 T9 (footing workflow step 5), the ETABS run of
+    # plan 0013 T11 (model.sections/1 and model.materials/1 for the column workflow). Estimate (an estimate only, no
+    # measured analog): _allowlist.toml and its pinned ETABS fingerprint 2, FrameDetailsArgs in _tools.py 10,
+    # reply mappers for frames, sections and materials in _replies.py 70, the details read, the join and the fingerprint
+    # sources in _state.py 50, two payloads in _read_state_tool.py 6, host spellings in products/_etabs.py 15, 1 of
+    # CHANGELOG.md: about 155; budget 200. After T11b, T13, T21 and T23 (merged; they last edited these files) and
+    # plan 0007 T5 (_read_state_tool.py); not ordered with T15 on _tools.py and _allowlist.toml (whichever lands
+    # second adapts).
+    files:
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/adapters/csi/_allowlist.toml"  # csi_frame_details for ETABS; the pinned ETABS fingerprint is re-derived from the inventory
+      - "packages/eng-harness/src/eng_harness/adapters/csi/_tools.py"  # FrameDetailsArgs
+      - "packages/eng-harness/src/eng_harness/adapters/csi/_replies.py"
+      - "packages/eng-harness/src/eng_harness/adapters/csi/_state.py"
+      - "packages/eng-harness/src/eng_harness/adapters/csi/_read_state_tool.py"  # stores model.sections/1 and model.materials/1 beside the other kinds
+      - "packages/eng-harness/src/eng_harness/adapters/csi/products/_etabs.py"  # the host's design-orientation spellings and material table keys, from the recording
+      - "packages/eng-harness/tests/workflow/adapters/test_csi_state.py"
+      - "packages/eng-harness/tests/unit/adapters/test_csi_replies.py"
+      - "packages/eng-harness/tests/workflow/adapters/test_csi_read_state_tool.py"  # the read set gains the two kinds
+      - "packages/eng-harness/tests/unit/adapters/test_allowlist.py"
+      - "packages/eng-harness/tests/contract/test_csi_allowlist.py"  # pinned fingerprint and inventory comparison
+      - "packages/eng-harness/tests/fakes/sasaah_csi/**"  # csi_frame_details and material table replies from the recording, test code
+      - "packages/eng-harness/tests/data/recordings/csi_frame_details/**"  # the owner's reviewed recording (spec 4.8.1)
+      - "packages/eng-harness/docs/local-testing.md"  # spec 12 item 14
+    max_changed_lines: 200
+    max_sessions: 2
+    tests_first:
+      - "packages/eng-harness/tests/workflow/adapters/test_csi_state.py::test_frame_details_kinds_joints_sections"
+      - "packages/eng-harness/tests/workflow/adapters/test_csi_state.py::test_details_in_fingerprint"
+      - "packages/eng-harness/tests/workflow/adapters/test_csi_state.py::test_other_products_unchanged"
+      - "packages/eng-harness/tests/unit/adapters/test_csi_replies.py::test_frame_details_mapping"
+    covers: [AC53]
+    depends_on: [T11b, T13, T21, T23]  # external: plan 0007 T5; owner's local recording (H-G11, H-G12)
 ---
 
 # Implementation plan: eng-harness servers and adapters
@@ -804,8 +843,8 @@ result-reader tokens, argument models and readers; plan 0012 T5 and T6 after the
 SAP2000 add-frame builders and tokens, the section check and the reply-name retarget, T6 may only merge the SAP2000
 analysis, result-reader and design BUILDERS, TOKENS and READERS, serialize T5 then T6 or either order with the
 integrator merging),
-`_allowlist.toml` (T12, T13, T15), `_state.py` and `test_csi_state.py` (T11b, T12), `products/_etabs.py` (T11, T12,
-T12b, T13), `products/__init__.py` (T11, T12b; plan 0012 T3 for the gap and step-gap registry fields only, B-586; plan 0012 T4 for ProductProfile.declared_absences only, B-590; plan 0012 T5 for ProductProfile.add_frame_naming only, B-594), `_replies.py` (T11, T13, T21) and
+`_allowlist.toml` (T12, T13, T15, T25), `_state.py` and `test_csi_state.py` (T11b, T12, T25), `products/_etabs.py` (T11, T12,
+T12b, T13, T25), `products/__init__.py` (T11, T12b; plan 0012 T3 for the gap and step-gap registry fields only, B-586; plan 0012 T4 for ProductProfile.declared_absences only, B-590; plan 0012 T5 for ProductProfile.add_frame_naming only, B-594), `_replies.py` (T11, T13, T21) and
 `test_csi_replies.py` (T11, T13), `test_toolport.py` (T8b, T12), `servers/__init__.py` (T1, T5, T22; T17 is not ordered with T22, so whichever lands second adapts, B-541), `servers/_config.py` and `test_config.py` (T1, T6, T20, T22; B-541),
 `_allowlist.py` (T6, T6b, T20) and `test_allowlist.py` (T6, T20) (B-465). `_kinds.py` is shared by T21 and every
 later task of another plan that adds kinds to `HARNESS_KINDS` (plan 0008 T4, T5, T7 and T9, plan 0011 T6, plan 0013 T2; B-503, B-589): none
@@ -1161,6 +1200,14 @@ binder (as `tests/workflow/adapters/test_csi_reopened.py` builds one; the produc
 is T19a's, B-530, which comes after T23), then `locate`, `read_units` and `working_copy` (one
 launch, the copy in the same instance); `test_open_refusals_are_envelopes` checks the three refusals of AC51 return
 failure envelopes; `test_visible_launch` checks the fake's recorded `visible` flag, the run state's and the default.
+
+**T25 Frame details in the ETABS reader** (amendment B-648; spec §4.6.4, AC53, Q17). Adds `csi_frame_details` to the
+ETABS allowlist, reads it after `csi_list_frames` in batches of at most `LIST_LIMIT` names, fills `kind`, `i_joint`,
+`j_joint` and `rotation_deg` of the frames, builds `model.sections/1` (frame sections of the frames in use, empty
+`area_sections`) and `model.materials/1` (H-G12), adds the rows to the fingerprint sources, and stores the two kinds in
+`csi_read_model_state`. SAFE and SAP2000 readers are unchanged (a test). It is built from the owner's recording of the
+reply, never from a guess; without it the task is `NEEDS_CONTEXT`. The needs-local-test items are spec §12 item 14.
+Plan 0010 T9 and the ETABS run of plan 0013 T11 depend on it (plan 0013's calc task, tested on synthetic inputs, does not).
 
 **T24 Mutation scope** (amendment B-601, decision D-46; spec §9). Adds the seven modules of spec §9 to `r1_modules`,
 among them `adapters/csi/_reconcile.py`, which also holds the SAFE reconcile rules (spec 0008 §9) and the add-frame rule

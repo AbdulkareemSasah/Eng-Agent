@@ -4,12 +4,11 @@ from hashlib import sha256
 from typing import Annotated, Any
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, create_model
-from pydantic_ai.output import ToolOutput
 
 from eng_harness.decisions._rules import Rationale
 from eng_harness.decisions.interfaces import ProviderRequest
 
-__all__ = ["build_output_type", "build_tool_output"]
+__all__ = ["build_output_type"]
 
 
 def _choice_type(values: tuple[str, ...]) -> Any:
@@ -35,9 +34,3 @@ def build_output_type(request: ProviderRequest) -> type[BaseModel]:
         choice=(_choice_type(values), ...),
         rationale=(Rationale, ...),
     )
-
-
-def build_tool_output(request: ProviderRequest) -> ToolOutput[BaseModel]:
-    """The strict tool output PydanticAI uses for this request (spec section 4.7; AC23)."""
-
-    return ToolOutput(build_output_type(request), max_retries=0, strict=True)

@@ -143,3 +143,7 @@ and, on native only, `--apply-loads <owner-prepared-loads.json>` for a load writ
 The recorder stages its own copy and writes the name mapping in its private run directory. Review each exchange
 for client, project, and person identifiers before committing the recordings. Then run
 `uv run pytest tests/contract/test_idea_recordings.py -m recorded`.
+
+Plan 0009 T10b (providers; spec 0009 AC31 to AC35, AC45, AC48). Needs the owner's keyring and a local model endpoint; only the fakes have run these:
+26. `uv run python -m eng_harness.providers check` with the owner's keys in the keyring: one line per configured provider (`ok` with its latency, or the error code), no key or endpoint printed, and a non-zero exit when one fails.
+27. A shadow run whose released point has an evaluation record that no longer matches the provider's model version: the release is dropped (`provider_changed`), the point stays in shadow, and the run header lists the drop under `dropped_releases`.
