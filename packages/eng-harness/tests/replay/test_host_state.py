@@ -473,7 +473,7 @@ def test_the_cut_of_a_restore_leaves_the_new_attempt_to_later_resumes(tmp_path: 
     index.finish()  # every recorded path was visited: nothing hidden, nothing left over
 
 
-class DiedError(Exception):
+class DiedError(BaseException):  # a real death is no Exception, so AC74 does not escalate it (amendment B-669)
     """The process died before a journal write (a test double): that write did not happen."""
 
 
