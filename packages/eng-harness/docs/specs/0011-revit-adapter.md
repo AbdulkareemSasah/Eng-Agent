@@ -541,7 +541,7 @@ The mapping is a **result**, not an edit: `harness.frame_element_map/1`, produce
 write that uses it (engine approvals).
 
 **Inputs.** `frames`: the ETABS columns the workflow selected (`model.frame_placements/1` with a list of ids; the calc
-does not classify frames, since `kind` is `other` from the CSI reader, 0002 H-G5, and the classification script embeds
+does not classify frames, since `kind` is `other` from the CSI reader on SAP2000 and SAFE and, until plan 0002 T25, on ETABS (0002 H-G5), and the classification script embeds
 engineering thresholds, OQ-G14); `elements`: `model.frame_placements/1` from the Revit adapter; `structure`:
 `harness.revit_structure/1` (OQ-Q104 option (a)); optional
 `links`: a map `unique_id` to the string of the role `etabs_link`; `basis`.

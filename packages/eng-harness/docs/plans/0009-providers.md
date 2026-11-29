@@ -244,6 +244,7 @@ tasks:
       - "packages/eng-harness/src/eng_harness/providers/_prompts.py"  # amendment B-642: its pydantic_ai message types move behind _llm.py
       - "packages/eng-harness/src/eng_harness/providers/_llm_types.py"  # amendment B-642: its pydantic_ai output type moves behind _llm.py
       - "packages/eng-harness/tests/workflow/providers/test_phase1_runtime.py"  # amendment B-642: T10a's phase-1 assertions are replaced (spec AC49)
+      - "packages/eng-harness/tests/workflow/test_cli_run.py"  # amendment B-650: the spec 0006 AC62/AC63 run-header assertions carry the phase-1 summary (status not_implemented, drop reason PR-G1), replaced with T10b's summary (spec AC49, PR-G1)
     max_changed_lines: 200
     max_sessions: 3
     tests_first:

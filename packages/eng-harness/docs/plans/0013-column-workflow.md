@@ -352,6 +352,51 @@ tasks:
       - "packages/eng-harness/tests/unit/calcs/test_change_set_check_v2.py::test_accepts_generated_set"
     covers: [AC31, AC23]   # AC23 in part: the engine refusal; T13 holds the workflow test
     depends_on: [T1]
+  - id: T10b
+    title: Column calcs v2 - material split in column_demands, host_design_verdict gap and code-pack gap ids in column_review
+    # Amendment (B-649, documents only; owner answer OQ-Q108 of 2026-11-29, spec Q21): T11's review cannot give spec Q19
+    # and AC18 what they require from the merged calcs (steel rectangular sections are LAYOUT_MISSING; _Miss.code has no
+    # host_design_verdict; code-pack gap ids have no path into column_review.gaps). The owner chose to change the calcs.
+    # Spec 0003 4.2 and process/10 5: a changed output for an input the calc already took is a new version with a golden
+    # diff report, so harness.column_demands and harness.column_review go to version 2 (lock entry: version and hash).
+    # kinds/column_design.py is in the hash closure of every calc that imports it or eng_harness._kinds, so those lock
+    # entries move too (hash only; as B-577, B-578 and B-618), and the two verification records that quote a content-hash
+    # literal follow the lock (harness.reactions_to_joint_loads, harness.safe_equilibrium; B-618). If the regenerated lock
+    # moves a hash quoted in another record, the writer reports BLOCKED naming it (no file outside this list is edited).
+    # blocks.lock.json, rules.lock.json and decisions.lock.json are not in the list: no block, rule or point module imports
+    # a changed module. No engineering number is added; E7 and E8 read model data (spec 4.4.2).
+    # Same lock and shared golden module as T3, T4 and T10: merges after T10 or before it, one at a time (section 1).
+    files:
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/docs/verification/calcs/harness.column_demands.md"  # version 2, golden diff report, E7 and E8 as C items
+      - "packages/eng-harness/docs/verification/calcs/harness.column_review.md"  # version 2, golden diff report, R5
+      - "packages/eng-harness/docs/verification/calcs/harness.reactions_to_joint_loads.md"  # content-hash literal follows the lock (B-618)
+      - "packages/eng-harness/docs/verification/calcs/harness.safe_equilibrium.md"  # as above (B-618)
+      - "packages/eng-harness/src/eng_harness/kinds/column_design.py"  # _Miss.code gains host_design_verdict; ColumnCheckItems gains host_only (default []), kind ids stay /1
+      - "packages/eng-harness/src/eng_harness/calcs/column_design/column_demands.py"  # version 2: materials input, E7, E8, host_only
+      - "packages/eng-harness/src/eng_harness/calcs/column_design/column_review.py"  # version 2: R5 gap ids, host_only
+      - "packages/eng-harness/src/eng_harness/calcs/calcs.lock.json"
+      - "packages/eng-harness/tests/contract/test_column_design_kinds.py"
+      - "packages/eng-harness/tests/data/kinds/column_design/column_check_items*.json"  # valid fixture with host_only and a host_design_verdict entry; invalid fixture with an unknown code
+      - "packages/eng-harness/tests/golden/column_design/test_golden.py"  # feeds materials to the column-demands cases
+      - "packages/eng-harness/tests/data/golden/column_design/column-demands-*.json"  # every case gains materials; every concrete column gains its host_design_verdict entry; new column-demands-material-split
+      - "packages/eng-harness/tests/data/golden/column_design/column-review-*.json"  # new column-review-host-gap, column-review-code-gap-ids, column-review-host-only
+      - "packages/eng-harness/tests/unit/calcs/test_column_demands.py"
+      - "packages/eng-harness/tests/unit/calcs/test_column_review.py"
+    max_changed_lines: 260
+    max_sessions: 2
+    tests_first:
+      # Golden case nodes cannot be test-first evidence (gate TF008, TF010; B-452, B-596); the refreshed and new golden JSON
+      # goes in the first test commit and runs in the tests step.
+      - "packages/eng-harness/tests/contract/test_column_design_kinds.py::test_miss_codes_and_host_only_shape"
+      - "packages/eng-harness/tests/unit/calcs/test_column_demands.py::test_non_concrete_material_is_host_only"
+      - "packages/eng-harness/tests/unit/calcs/test_column_demands.py::test_concrete_columns_report_host_design_verdict_gap"
+      - "packages/eng-harness/tests/unit/calcs/test_column_demands.py::test_unknown_material_refused"
+      - "packages/eng-harness/tests/unit/calcs/test_column_review.py::test_code_pack_gap_ids_reach_row"
+      - "packages/eng-harness/tests/unit/calcs/test_column_review.py::test_host_design_verdict_gap_needs_engineer"
+      - "packages/eng-harness/tests/unit/calcs/test_column_review.py::test_host_only_column_status_from_host"
+    covers: [AC6, AC7, AC8]   # AC18 is T11's workflow test, which needs this task
+    depends_on: [T3, T3b, T4]
   - id: T11
     title: Workflow column_design part 1 - definition, basis fields, scope, review cycle (steps 1 to 10 and 15)
     # Amendment (B-417, documents only): registers column_design by adding its blocks to the shipped-workflow tuple of workflows/__init__.py, which block.discover() reads (plan 0007 T9b, spec 0007 4.2); T12's blocks reach it through the same column_design export.
@@ -378,7 +423,11 @@ tasks:
       - "packages/eng-harness/tests/workflow/column_design/test_cycle.py::test_review_only_cycle"
       - "packages/eng-harness/tests/workflow/column_design/test_checks.py::test_gaps_reach_review"
     covers: [AC1, AC2, AC15, AC18]   # AC1 for column_design; T13 adds column_revit_update
-    depends_on: [T3, T4, T6, T9, T10]
+    # Amendment (B-649, documents only): T10b makes the calcs report what AC18 needs. T11's _cycle.py passes the read set's
+    # materials beside sections to harness.column_demands (spec 4.6 steps 7, 8); the source of model.sections/1 and
+    # model.materials/1 in the ETABS run is open (spec Q22).
+    # Amendment (B-649 with B-648; OQ-Q107, OQ-Q108): the ETABS run of T11 also waits for plan 0002 T25 (sections and materials, spec 0013 Q22).
+    depends_on: [T3, T4, T6, T9, T10, T10b]
   - id: T12
     title: Workflow column_design part 2 - proposals, rounding and match, decisions, apply, design record (steps 11 to 14)
     files:
@@ -472,7 +521,9 @@ Risky parts first. The R1 calcs come before any workflow code, each with hand-de
 (T2), the demands with their sign and axis rules (T3, the riskiest: a wrong sign or axis is a wrong verdict), the
 review (T4), the proposal path (T5), and the Revit plan and read-back (T7, T8). T6 adds companion tests for the merged
 code-pack route (amendment B-578). The engine and edit-cycle amendments (T10) land before the blocks and run the
-existing engine and edit-cycle suites for regression coverage. Then the blocks: the review cycle
+existing engine and edit-cycle suites for regression coverage. T10b (amendment B-649, OQ-Q108) moves `harness.column_demands`
+and `harness.column_review` to version 2, so that the review carries the material split, the CW-G1 entry and the code-pack
+gap ids that T11's test needs. Then the blocks: the review cycle
 (T11), the proposal and apply path (T12), and the Revit run (T13). The report and audits (T14) and the crash matrix
 (T15) close the plan.
 
@@ -604,9 +655,23 @@ the child blocks in those modules, and the block lock (`VERSION_BUMP_REQUIRED`) 
 T10 bumps exactly the versions the lock names and regenerates `blocks.lock.json`.
 `run_and_summarize` also takes `engineer_turn: bool` (default true); the column workflow passes false (amendment B-638,
 spec Q18). T11 binds the model as a `ModelFile` and returns the review with `record: null`; CW-G1 reaches the review as a
-`not_checked` item on every concrete column (spec Q19, Q20).
+`not_checked` item on every concrete column (spec Q19, Q20; produced by `harness.column_demands` version 2, T10b, spec Q21).
 The two other pins that AC31 changes by definition follow as well: the registration test of `harness.change_set_check`
 (version 2) and the refusal-code list of `tests/unit/test_errors.py` (`MODE_NOT_ALLOWED`).
+
+**T10b Column calcs version 2** (spec §4.4.2 E7, E8; §4.4.3 R5; Q21; amendment B-649, owner answer OQ-Q108). 1.
+`harness.column_demands` takes `materials` (`model.materials/1`, by reference) and splits by material type: a column whose
+material is not `concrete` is `host_only` (`MATERIAL_NOT_CONCRETE`) with no item and no `not_checked` entry, so a steel
+rectangular section is never `LAYOUT_MISSING`; an unknown material name is `INVALID_ARGUMENT` (`materials`); every
+concrete column gets the `not_checked` entry `host_design_verdict` with gap `CW-G1`. 2. `kinds/column_design.py`: `_Miss.code`
+gains `host_design_verdict`; `ColumnCheckItems` gains `host_only` (default `[]`); the kind ids stay `/1`. 3.
+`harness.column_review` reads `host_only` (no effect on `not_checked` or `gaps`) and puts the code-pack gap ids of
+`NEEDS_ENGINEER` verdicts, read from the trace messages of the `verdicts.set/1`, into the row's `gaps` (R5). 4. Both calcs are
+version 2; the lock gets their new version and hash and the hash only for every other calc whose closure holds
+`kinds/column_design.py`; the verification records of both calcs carry the golden diff report (each refreshed
+`column-demands-*` case: the added `host_design_verdict` entry and the `materials` input) and name E7, E8 and R5 as C items for
+the owner. Fixtures and goldens are hand-derived and synthetic. The column checks, the basis fields and every conversion of
+version 1 are unchanged.
 
 **T11 Review cycle** (WS steps 1 to 10 and 15). The definitions and basis fields of `column_design`, the scope and
 layout requests, the cycle with selection, analysis and design through the edit cycle's `run_and_summarize`, the frame
@@ -642,7 +707,8 @@ unsaved-document notice, draft marks), `audit_verdict_sources`, and the column s
 - Before T9: plan 0005 T4 and T9 (rules, `decide_many`).
 - Before T10: engine plan 0001 (`block.py`, `_runner.py`) and plan 0007 T8, T9b and T2 (the blocks and the check it
   amends).
-- Before T11: plan 0007 T9b (the cycle blocks) and T4b (`harness.host_design_verdicts`; amendment B-511); plan 0002 T4 (the CSI fake);
+- Before T10b: T3, T3b and T4 (the calcs it versions).
+- Before T11: T10b (the review carries the material split, CW-G1 and the gap ids; spec Q21); plan 0007 T9b (the cycle blocks) and T4b (`harness.host_design_verdicts`; amendment B-511); plan 0002 T4 (the CSI fake);
   plan 0004 T5 (`FieldSpec`).
 - Before T13: plan 0011 T7 to T11 and T15 (reader, edits, attended writes, reconciliation, session, wiring) and T2 (the
   Revit fake).
@@ -669,11 +735,11 @@ unsaved-document notice, draft marks), `audit_verdict_sources`, and the column s
 - Needs local test (spec §12, listed in `docs/local-testing.md` by T14): every step that drives ETABS or Revit, the
   sign and axis conventions, the owner's column families, and the benchmark. No task claims a live result.
 - Owner queue after the plan: the spec's Q1 to Q11, C1 to C4, CW-G1 to CW-G12, and the calc ids, rule ids and content
-  hashes of T2 to T5, T7 to T9.
+  hashes of T2 to T5, T7 to T9, and of `harness.column_demands` and `harness.column_review` version 2 (T10b).
 
 ## 5. Rollback
 
 Each task is one squash-merged pull request into `build/v1`; reverting it removes it and its dependants. T10 changes
 shared code: its revert restores the edit cycle's own change-set path and removes `allowed_modes`, and the engine and
 edit-cycle suites are its regression tests. Calcs and rules are registered `draft`; a defective one is withdrawn
-through `approvals.yaml` in a later change, never edited under its id. Nothing here writes to ETABS or Revit in CI.
+through `approvals.yaml` in a later change, never edited under its id. T10b's revert returns both calcs to version 1 and the lock to its previous entries; it needs T11 reverted first. Nothing here writes to ETABS or Revit in CI.

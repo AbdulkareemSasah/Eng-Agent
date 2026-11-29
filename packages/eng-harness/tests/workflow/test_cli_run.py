@@ -378,16 +378,20 @@ def test_run_header_records_decision_runtime(tmp_path: Path, monkeypatch: pytest
         header = reader.header()
     finally:
         reader.close()
-    assert header.decision_runtime == {
-        "providers": [
-            {
-                "name": "openrouter", "model": "m", "version": "v1", "is_local": False, "tier": 2,
-                "status": "not_implemented",
-            }
-        ],
-        "released": {},
-        "dropped_releases": [{"point": "pick_action", "reason": "PR-G1"}],
-    }  # fmt: skip
+    providers = header.decision_runtime["providers"]
+    assert isinstance(providers, list)
+    assert [p.get("name") if isinstance(p, dict) else None for p in providers] == ["openrouter"]
+    assert [p.get("model") if isinstance(p, dict) else None for p in providers] == ["m"]
+    assert [p.get("version") if isinstance(p, dict) else None for p in providers] == ["v1"]
+    assert [p.get("is_local") if isinstance(p, dict) else None for p in providers] == [False]
+    assert [p.get("tier") if isinstance(p, dict) else None for p in providers] == ["decision"]
+    # The decision tier's backend is not implemented in the JEV format selector, so it is reported as failed (AC49).
+    assert [p.get("status") if isinstance(p, dict) else None for p in providers] == ["failed"]
+    assert header.decision_runtime["released"] == {}
+    dropped = header.decision_runtime["dropped_releases"]
+    assert isinstance(dropped, list)
+    assert [d.get("point") if isinstance(d, dict) else None for d in dropped] == ["pick_action"]
+    assert [d.get("reason") if isinstance(d, dict) else None for d in dropped] == ["point_version_changed"]  # spec AC29
 
     write_cfg(rig, "v2")
     rig.script = approves(wait=True)
@@ -395,16 +399,22 @@ def test_run_header_records_decision_runtime(tmp_path: Path, monkeypatch: pytest
     assert rig.main("resume", run_id, "--no-report", "--progress", "off") == ExitCode.OK
     resumes = [e.payload for e in _events(rig, run_id) if isinstance(e.payload, ev.RunResumed)]
     assert len(resumes) == 1
-    assert resumes[0].decision_runtime == {
-        "providers": [
-            {
-                "name": "openrouter", "model": "m", "version": "v2", "is_local": False, "tier": 2,
-                "status": "not_implemented",
-            }
-        ],
-        "released": {},
-        "dropped_releases": [{"point": "pick_action", "reason": "PR-G1"}],
-    }  # fmt: skip
+    resumed = resumes[0].decision_runtime
+    assert resumed is not None  # the summary changed (v2), so the resume records it
+    providers = resumed["providers"]
+    assert isinstance(providers, list)
+    assert [p.get("name") if isinstance(p, dict) else None for p in providers] == ["openrouter"]
+    assert [p.get("model") if isinstance(p, dict) else None for p in providers] == ["m"]
+    assert [p.get("version") if isinstance(p, dict) else None for p in providers] == ["v2"]
+    assert [p.get("is_local") if isinstance(p, dict) else None for p in providers] == [False]
+    assert [p.get("tier") if isinstance(p, dict) else None for p in providers] == ["decision"]
+    # The decision tier's backend is not implemented in the JEV format selector, so it is reported as failed (AC49).
+    assert [p.get("status") if isinstance(p, dict) else None for p in providers] == ["failed"]
+    assert resumed["released"] == {}
+    dropped = resumed["dropped_releases"]
+    assert isinstance(dropped, list)
+    assert [d.get("point") if isinstance(d, dict) else None for d in dropped] == ["pick_action"]
+    assert [d.get("reason") if isinstance(d, dict) else None for d in dropped] == ["point_version_changed"]  # spec AC29
 
     assert (rig.runs / run_id / "journal.sqlite").is_file()
     all_bytes = b"".join(p.read_bytes() for p in (rig.runs / run_id).rglob("*") if p.is_file())
@@ -601,16 +611,20 @@ def test_run_header_records_decision_runtime_real_engine(tmp_path: Path, monkeyp
         header = reader.header()
     finally:
         reader.close()
-    assert header.decision_runtime == {
-        "providers": [
-            {
-                "name": "openrouter", "model": "m", "version": "v1", "is_local": False, "tier": 2,
-                "status": "not_implemented",
-            }
-        ],
-        "released": {},
-        "dropped_releases": [{"point": "pick_action", "reason": "PR-G1"}],
-    }  # fmt: skip
+    providers = header.decision_runtime["providers"]
+    assert isinstance(providers, list)
+    assert [p.get("name") if isinstance(p, dict) else None for p in providers] == ["openrouter"]
+    assert [p.get("model") if isinstance(p, dict) else None for p in providers] == ["m"]
+    assert [p.get("version") if isinstance(p, dict) else None for p in providers] == ["v1"]
+    assert [p.get("is_local") if isinstance(p, dict) else None for p in providers] == [False]
+    assert [p.get("tier") if isinstance(p, dict) else None for p in providers] == ["decision"]
+    # The decision tier's backend is not implemented in the JEV format selector, so it is reported as failed (AC49).
+    assert [p.get("status") if isinstance(p, dict) else None for p in providers] == ["failed"]
+    assert header.decision_runtime["released"] == {}
+    dropped = header.decision_runtime["dropped_releases"]
+    assert isinstance(dropped, list)
+    assert [d.get("point") if isinstance(d, dict) else None for d in dropped] == ["pick_action"]
+    assert [d.get("reason") if isinstance(d, dict) else None for d in dropped] == ["point_version_changed"]  # spec AC29
 
     write_cfg(rig, "v2")
     rig.open_with = approving_opener(rig, current=lambda: rig.shown[-1] if rig.shown else None)
@@ -628,16 +642,22 @@ def test_run_header_records_decision_runtime_real_engine(tmp_path: Path, monkeyp
     )
     resumes = [e.payload for e in _events(rig, run_id) if isinstance(e.payload, ev.RunResumed)]
     assert len(resumes) == 1
-    assert resumes[0].decision_runtime == {
-        "providers": [
-            {
-                "name": "openrouter", "model": "m", "version": "v2", "is_local": False, "tier": 2,
-                "status": "not_implemented",
-            }
-        ],
-        "released": {},
-        "dropped_releases": [{"point": "pick_action", "reason": "PR-G1"}],
-    }  # fmt: skip
+    resumed = resumes[0].decision_runtime
+    assert resumed is not None  # the summary changed (v2), so the resume records it
+    providers = resumed["providers"]
+    assert isinstance(providers, list)
+    assert [p.get("name") if isinstance(p, dict) else None for p in providers] == ["openrouter"]
+    assert [p.get("model") if isinstance(p, dict) else None for p in providers] == ["m"]
+    assert [p.get("version") if isinstance(p, dict) else None for p in providers] == ["v2"]
+    assert [p.get("is_local") if isinstance(p, dict) else None for p in providers] == [False]
+    assert [p.get("tier") if isinstance(p, dict) else None for p in providers] == ["decision"]
+    # The decision tier's backend is not implemented in the JEV format selector, so it is reported as failed (AC49).
+    assert [p.get("status") if isinstance(p, dict) else None for p in providers] == ["failed"]
+    assert resumed["released"] == {}
+    dropped = resumed["dropped_releases"]
+    assert isinstance(dropped, list)
+    assert [d.get("point") if isinstance(d, dict) else None for d in dropped] == ["pick_action"]
+    assert [d.get("reason") if isinstance(d, dict) else None for d in dropped] == ["point_version_changed"]  # spec AC29
 
     assert (rig.runs / run_id / "journal.sqlite").is_file()
     all_bytes = b"".join(p.read_bytes() for p in (rig.runs / run_id).rglob("*") if p.is_file())

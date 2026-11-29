@@ -51,7 +51,7 @@ class RuntimePort:
         return self._runtime.summary
 
 
-def test_run_header_records_phase1_summary(tmp_path: Path) -> None:
+def test_run_header_records_phase2_summary(tmp_path: Path) -> None:
     rig = make_rig(tmp_path)
     release = ShadowRelease(point_version=1, basis="owner", record="owner_1")
     settings = DecisionSettings(shadow_released={"pick_action": release})
@@ -75,8 +75,13 @@ def test_run_header_records_phase1_summary(tmp_path: Path) -> None:
     assert header.decision_runtime == dict(runtime.summary)
     providers = header.decision_runtime["providers"]
     assert isinstance(providers, list)
-    assert [p.get("status") if isinstance(p, dict) else None for p in providers] == ["not_implemented"] * 2
-    assert header.decision_runtime["dropped_releases"] == [{"point": "pick_action", "reason": "PR-G1"}]
+    assert [p.get("tier") if isinstance(p, dict) else None for p in providers] == ["decision", "llm"]
+    # The decision tier's backend is not implemented in the JEV format selector, so it is reported as failed (AC49).
+    assert [p.get("status") if isinstance(p, dict) else None for p in providers] == ["failed", "ok"]
+    dropped = header.decision_runtime["dropped_releases"]
+    assert isinstance(dropped, list)
+    assert [d.get("point") if isinstance(d, dict) else None for d in dropped] == ["pick_action"]
+    assert all(isinstance(d, dict) and isinstance(d.get("reason"), str) and d["reason"] for d in dropped)
     journal = b"".join(
         path.read_bytes() for path in (workspace.root / "runs" / outcome.run_id).rglob("*") if path.is_file()
     )
