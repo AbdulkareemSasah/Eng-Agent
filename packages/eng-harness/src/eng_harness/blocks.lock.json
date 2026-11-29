@@ -1,1 +1,47 @@
-[]
+[
+  {
+    "name": "apply_change_set",
+    "version": 1,
+    "code_sha256": "07c9c21f02854897f16772db7404b681b1b567801185aa0c06294d691cc00f3a"
+  },
+  {
+    "name": "edit_cycle_once",
+    "version": 1,
+    "code_sha256": "07c9c21f02854897f16772db7404b681b1b567801185aa0c06294d691cc00f3a"
+  },
+  {
+    "name": "engineer_turn_only",
+    "version": 1,
+    "code_sha256": "cca2fafb2c488419753deadbd74d3eb1082b38c059c3f6b60a68725e152f20f2"
+  },
+  {
+    "name": "model_edit_cycle",
+    "version": 1,
+    "code_sha256": "285386f5992f5aaf9d6967adef4165339fca66f401da3fe144539d135bde2f98"
+  },
+  {
+    "name": "obtain_change_set",
+    "version": 1,
+    "code_sha256": "07c9c21f02854897f16772db7404b681b1b567801185aa0c06294d691cc00f3a"
+  },
+  {
+    "name": "promote_revision",
+    "version": 1,
+    "code_sha256": "cca2fafb2c488419753deadbd74d3eb1082b38c059c3f6b60a68725e152f20f2"
+  },
+  {
+    "name": "read_state",
+    "version": 1,
+    "code_sha256": "07c9c21f02854897f16772db7404b681b1b567801185aa0c06294d691cc00f3a"
+  },
+  {
+    "name": "run_and_summarize",
+    "version": 1,
+    "code_sha256": "07c9c21f02854897f16772db7404b681b1b567801185aa0c06294d691cc00f3a"
+  },
+  {
+    "name": "sign_off_run",
+    "version": 1,
+    "code_sha256": "cca2fafb2c488419753deadbd74d3eb1082b38c059c3f6b60a68725e152f20f2"
+  }
+]
