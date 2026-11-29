@@ -1,4 +1,4 @@
-"""Completeness checks TLC001 to TLC009, warnings TLW001 to TLW003 and the close refusal (spec 0015 AC24, AC39, §4.10)."""
+"""Completeness checks TLC001 to TLC009, warnings TLW001 to TLW003, and the close refusal (spec 0015 AC24, AC39)."""
 
 import datetime
 import hashlib
@@ -92,11 +92,12 @@ def _payload(task_id: str, kind: str, at: str = _AT, **fields: Any) -> dict[str,
     }
 
 
-def _opened(task_id: str) -> dict[str, Any]:
-    """A task_opened payload (spec 0015 §4.3)."""
+def _opened(task_id: str, at: str = _AT) -> dict[str, Any]:
+    """A task_opened payload opened at `at` (spec 0015 §4.3)."""
     return _payload(
         task_id,
         "task_opened",
+        at=at,
         title_en="Build the model from the drawings.",
         agent={"tool": "test-tool"},
         session={"place": "local"},
@@ -200,7 +201,7 @@ def test_check_tlc001(tmp_path: Path) -> None:
 
 
 def test_check_tlc002(tmp_path: Path) -> None:
-    """TLC002 fails when the second record is not the owner's request, and passes after task_opened and the request (AC24)."""
+    """TLC002 fails when the second record is not the owner's request, and passes with the request (AC24)."""
     check = _check_module()
     _, worktree, locks = _setup(tmp_path)
     good = _records_file(worktree, _TASK)
@@ -217,11 +218,31 @@ def test_check_tlc003(tmp_path: Path) -> None:
     check = _check_module()
     _, worktree, locks = _setup(tmp_path)
     good = _records_file(worktree, _TASK)
-    _write(good, locks, [_opened(_TASK), _request(_TASK), _searched(_TASK), _not_found(_TASK, ["#3"]), _closed(_TASK, "BLOCKED", [_NEED])])
+    _write(
+        good,
+        locks,
+        [
+            _opened(_TASK),
+            _request(_TASK),
+            _searched(_TASK),
+            _not_found(_TASK, ["#3"]),
+            _closed(_TASK, "BLOCKED", [_NEED]),
+        ],
+    )
     assert "TLC003" not in _codes(check.check_task_file(worktree, good, now=_NOW))
 
     bad = _records_file(worktree, _TASK_B)
-    _write(bad, locks, [_opened(_TASK_B), _request(_TASK_B), _searched(_TASK_B), _not_found(_TASK_B, ["#1"]), _closed(_TASK_B, "BLOCKED", [_NEED])])
+    _write(
+        bad,
+        locks,
+        [
+            _opened(_TASK_B),
+            _request(_TASK_B),
+            _searched(_TASK_B),
+            _not_found(_TASK_B, ["#1"]),
+            _closed(_TASK_B, "BLOCKED", [_NEED]),
+        ],
+    )
     assert "TLC003" in _codes(check.check_task_file(worktree, bad, now=_NOW))
 
 
@@ -252,13 +273,13 @@ def test_check_tlc004(tmp_path: Path) -> None:
 
 
 def test_check_tlc005(tmp_path: Path) -> None:
-    """TLC005 names an open task of the session that is neither closed nor handed off; a task before the session is ignored (AC24)."""
+    """TLC005 names an open session task that is neither closed nor handed off; earlier tasks are ignored (AC24)."""
     check = _check_module()
     _, worktree, locks = _setup(tmp_path)
     _write(_records_file(worktree, _TASK), locks, [_opened(_TASK), _request(_TASK), _closed(_TASK)])
     _write(_records_file(worktree, _TASK_C), locks, [_opened(_TASK_C), _request(_TASK_C), _handoff(_TASK_C)])
     _write(_records_file(worktree, _TASK_B), locks, [_opened(_TASK_B), _request(_TASK_B)])
-    _write(_records_file(worktree, _TASK_D, "10"), locks, [_opened(_TASK_D), _request(_TASK_D)])
+    _write(_records_file(worktree, _TASK_D, "10"), locks, [_opened(_TASK_D, "2026-10-15T09:00:00Z"), _request(_TASK_D)])
 
     findings = check.check_session(worktree, "2026-11-01")
     assert {(finding.code, finding.task_id) for finding in findings} == {("TLC005", _TASK_B)}
@@ -272,7 +293,9 @@ def test_check_tlc007(tmp_path: Path) -> None:
     check = _check_module()
     _, worktree, locks = _setup(tmp_path)
     records = _records_file(worktree, _TASK)
-    stored = _write(records, locks, [_opened(_TASK), _request(_TASK), _narration(_TASK, "Read the request."), _closed(_TASK)])
+    stored = _write(
+        records, locks, [_opened(_TASK), _request(_TASK), _narration(_TASK, "Read the request."), _closed(_TASK)]
+    )
     story = records.parent / "STORY.md"
     rendered = render_story(stored).encode("utf-8")
 
@@ -295,7 +318,11 @@ def test_check_tlc009(tmp_path: Path) -> None:
     assert "TLC009" not in _codes(check.check_task_file(worktree, good, now=_NOW))
 
     bad = _records_file(worktree, _TASK_B)
-    _write(bad, locks, [_opened(_TASK_B), _request(_TASK_B), _narration(_TASK_B, f"Key {aws_key} was seen."), _closed(_TASK_B)])
+    _write(
+        bad,
+        locks,
+        [_opened(_TASK_B), _request(_TASK_B), _narration(_TASK_B, f"Key {aws_key} was seen."), _closed(_TASK_B)],
+    )
     assert "TLC009" in _codes(check.check_task_file(worktree, bad, now=_NOW))
 
 
@@ -313,7 +340,7 @@ def test_check_tlw001(tmp_path: Path) -> None:
 
 
 def test_check_tlw002(tmp_path: Path) -> None:
-    """TLW002 warns on a run of question marks standing in for non-Latin owner words, and passes the words themselves (AC24, §4.5.2)."""
+    """TLW002 warns on question marks standing in for non-Latin owner words, and passes the words (AC24, §4.5.2)."""
     check = _check_module()
     _, worktree, locks = _setup(tmp_path)
     good = _records_file(worktree, _TASK)

@@ -10,6 +10,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -24,6 +25,7 @@ from eng_harness._runlock import RunLock
 from eng_harness.cli._config import TasklogSection, load_config, resolve_config_path
 from eng_harness.cli._exit import ExitCode
 from eng_harness.errors import RunLocked
+from eng_harness.tasklog import _check
 from eng_harness.tasklog._catalog import catalog_status
 from eng_harness.tasklog._guard import GuardRefusalError, guard_record
 from eng_harness.tasklog._hook import HookInstallError, install_hook, is_hook_in_place, shipped_hook_sha256
@@ -106,6 +108,12 @@ _FIRST_LINE = 1
 _ORDINAL_STEP = 1
 """Step between consecutive seq numbers and need ordinals (spec 0015 4.2)."""
 _LF = b"\n"
+_AT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+"""Format of the `at` field of a record (spec 0015 4.3)."""
+_SINCE_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}Z)?")
+"""A `check --session` date, or a full UTC time, compared with `at` as text (spec 0015 4.5.1)."""
+_JOURNAL_CHECK = "TLC001"
+"""The check whose failure exits with JOURNAL_INTEGRITY (spec 0015 6)."""
 """Line terminator of the log files: LF only (spec 0015 4.2)."""
 
 
@@ -754,8 +762,15 @@ def _cmd_close(
         sys.stderr.write(f"not found: task {task_id}\n")
         return ExitCode.NOT_FOUND
 
+    try:
+        existing = _read_task_records(task_file)
+    except ValidationError:
+        sys.stderr.write(f"refused: TLC001 task {task_id}: a line is not a valid task record\n")
+        return ExitCode.JOURNAL_INTEGRITY
+
     at_str = _now_utc_str(clock)
     tool_name = cfg.agent or _DEFAULT_AGENT_TOOL
+    open_needs = list(dict.fromkeys(record.need_id for record in existing if isinstance(record, NotFound)))
 
     t_closed = TaskClosed(
         schema="harness.tasklog_record/1",
@@ -769,7 +784,7 @@ def _cmd_close(
         kind="task_closed",
         status=args.status,
         summary_en=args.summary,
-        open_needs=[],
+        open_needs=open_needs,
         next_en=args.next_en,
     )
 
@@ -777,6 +792,12 @@ def _cmd_close(
         guarded_closed = guard_record(t_closed)
     except GuardRefusalError as err:
         sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+
+    refusals = _check.close_refusals([*existing, guarded_closed])
+    if refusals:
+        for finding in refusals:
+            sys.stderr.write(f"refused: {finding.code} task {task_id}: {finding.detail}\n")
         return ExitCode.REFUSED
 
     locks_dir = _locks_dir_path(workspace)
@@ -1152,6 +1173,65 @@ def _cmd_add(args: argparse.Namespace, workspace: Path, cfg: TasklogSection, clo
     return ExitCode.OK
 
 
+def _now_utc(clock: Clock) -> datetime.datetime:
+    """The current UTC time as an aware datetime, for the open-task age (spec 0015 4.10, TLW003)."""
+    return datetime.datetime.strptime(_now_utc_str(clock), _AT_FORMAT).replace(tzinfo=datetime.UTC)
+
+
+def _report_check(args: argparse.Namespace, findings: Sequence[_check.Finding]) -> int:
+    """Print the findings and exit: JOURNAL_INTEGRITY on TLC001, REFUSED on another TLC code, else OK (spec 0015 6)."""
+    errors = [finding for finding in findings if finding.is_error]
+    warnings = [finding for finding in findings if not finding.is_error]
+    if args.json:
+        payload = {
+            "findings": [{"code": f.code, "task_id": f.task_id, "detail": f.detail} for f in findings],
+            "errors": len(errors),
+            "warnings": len(warnings),
+        }
+        sys.stdout.write(json.dumps(payload) + "\n")
+    else:
+        for finding in findings:
+            sys.stdout.write(f"{finding.code} {finding.task_id}: {finding.detail}\n")
+        sys.stdout.write(f"{len(errors)} error(s), {len(warnings)} warning(s)\n")
+    if any(finding.code == _JOURNAL_CHECK for finding in errors):
+        return ExitCode.JOURNAL_INTEGRITY
+    if errors:
+        return ExitCode.REFUSED
+    return ExitCode.OK
+
+
+def _cmd_check(
+    args: argparse.Namespace,
+    workspace: Path,
+    cfg: TasklogSection,
+    clock: Clock,
+) -> int:
+    """Handle check command: read-only completeness checks (spec 0015 4.10, AC24, AC39)."""
+    if args.staged or args.unpushed:
+        sys.stderr.write("usage: check --staged and --unpushed are not yet implemented\n")
+        return ExitCode.USAGE
+    worktree = _worktree_of(cfg, workspace)
+    now = _now_utc(clock)
+    if args.session is not None:
+        if _SINCE_PATTERN.fullmatch(args.session) is None:
+            sys.stderr.write("usage: --session takes YYYY-MM-DD or a UTC time\n")
+            return ExitCode.USAGE
+        return _report_check(args, _check.check_session(worktree, args.session))
+    if args.all:
+        findings = [f for path in _check.task_files(worktree) for f in _check.check_task_file(worktree, path, now=now)]
+        return _report_check(args, findings)
+    try:
+        task_id = _resolve_task_id(args.task, workspace)
+    except ValueError as err:
+        sys.stderr.write(f"usage: {err}\n")
+        return ExitCode.USAGE
+    task_file = _find_task_file(worktree, task_id)
+    if task_file is None:
+        sys.stderr.write(f"not found: task {task_id}\n")
+        return ExitCode.NOT_FOUND
+    return _report_check(args, _check.check_task_file(worktree, task_file, now=now))
+
+
 def _cmd_render(
     args: argparse.Namespace,
     workspace: Path,
@@ -1233,6 +1313,8 @@ def main(
         return _cmd_add(args, effective_ws, cfg, effective_clock)
     if sub == "close":
         return _cmd_close(args, effective_ws, cfg, effective_clock)
+    if sub == "check":
+        return _cmd_check(args, effective_ws, cfg, effective_clock)
     if sub == "render":
         return _cmd_render(args, effective_ws, cfg, effective_clock)
     if sub == "install-hook":
