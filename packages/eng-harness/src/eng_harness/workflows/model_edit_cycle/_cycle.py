@@ -205,14 +205,15 @@ class SummarizeInput(_M):
     diff: Ref
     readback: Ref | None
     previous_designs: tuple[tuple[str, Ref], ...] = ()
+    engineer_turn: bool = True
 
 
 class SummarizeOutput(_M):
-    """The analysis summary, one design summary per kind (steel before concrete) and the engineer turn choice."""
+    """Analysis and design summaries (steel before concrete), plus the engineer's choice if step 15 ran."""
 
     analysis: Ref
     designs: tuple[tuple[str, Ref], ...]
-    turn: TurnAction
+    turn: TurnAction | None
 
 
 def _ref(value: object) -> Ref:
@@ -509,7 +510,7 @@ def _worse(left: VerdictStatus, right: VerdictStatus) -> VerdictStatus:
 
 @block(name="run_and_summarize", version=2)
 async def run_and_summarize(ctx: Any, inp: SummarizeInput) -> SummarizeOutput:
-    """Steps 11 to 15: analysis, design, results, D-3, design summaries and the engineer turn (spec 0007 4.5, 4.6)."""
+    """Run steps 11 to 14 and optionally step 15 (spec 0007 4.5, 4.6 and spec 0013 Q18)."""
     await ctx.tool("csi_run_analysis", {"model": inp.model})  # step 11
     kinds = _kinds(ctx.basis.choice("design.run", DesignRun))
     for kind in kinds:  # step 12
@@ -558,6 +559,8 @@ async def run_and_summarize(ctx: Any, inp: SummarizeInput) -> SummarizeOutput:
                 args["previous"] = prior[kind]
             summary = await ctx.calc("harness.design_summary", args)
             designs.append((kind, summary.ref))
+    if not inp.engineer_turn:
+        return SummarizeOutput(analysis=analysis.ref, designs=tuple(designs), turn=None)
     readback_status = VerdictStatus.PASS
     if inp.readback is not None:
         readback_status = VerdictStatus(await _data(ctx, inp.readback, "/status"))
