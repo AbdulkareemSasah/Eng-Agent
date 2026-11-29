@@ -20,7 +20,10 @@ from .conftest import (
     Stand,
     build_stand,
     cycle_responder,
+    is_d3,
+    is_turn,
     seed_clean,
+    seed_results,
     shipped_cycle,
     unlock,
 )
@@ -61,3 +64,20 @@ def test_scenarios_within_one_prompt(tmp_path: Path) -> None:
         counts = _counts(stand, responder)
         assert len(counts) == cycles[name], name
         assert all(c.count <= 1 for c in counts), (name, counts)
+
+
+def test_unclassified_messages_use_the_prompt(stand: Stand) -> None:
+    """AC26 (EC-G3): analysis messages are all `unclassified`, so D-3 reaches the engineer: the cycle's one prompt."""
+    seed_clean(stand)
+    seed_results(stand, messages=[{"Type": "Warning", "Text": "synthetic"}])
+    shown_d3: list[InputRequest] = []
+
+    def respond(stand_i: Stand, shown: Any) -> Any:
+        if isinstance(shown, InputRequest) and is_d3(shown):
+            shown_d3.append(shown)
+        return cycle_responder()(stand_i, shown)
+
+    (cycle,) = _counts(stand, respond)
+    assert shown_d3
+    assert not any(is_turn(r) for r in shown_d3)
+    assert [(r.kind, r.title) for r in cycle.requests] == [("engine.decision", "Analysis messages of the host")]

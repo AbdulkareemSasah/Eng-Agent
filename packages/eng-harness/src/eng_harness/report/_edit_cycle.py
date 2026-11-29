@@ -27,6 +27,9 @@ CYCLE_BLOCK = "edit_cycle_once"
 """The child block that runs one cycle (spec 0007 section 4.1)."""
 TURN_POINT = "edit_cycle_engineer_turn"
 """The decision point of the engineer turn (spec 0007 section 4.6, D-6)."""
+_SIBLINGS = frozenset({"run_and_summarize", "engineer_turn_only"})
+"""The blocks that run right after a cycle's `edit_cycle_once` block: steps 11 to 15, or the turn alone (B-666).
+The cycle's prompts and timings include the one that follows it (spec 0007 section 4.9)."""
 _OWN = frozenset({"CHANGE_SET", "block"})  # a cycle's own first approval and change-set request (spec 0007 4.9)
 _CHANGE_SET = frozenset({"change_set", "CHANGE_SET"})
 _SCOPES = frozenset({"block", "parallel", "attempts"})  # their duration holds their children's
@@ -121,6 +124,12 @@ class _Cycle:
     began: str
     last: int | None = None
     ended: str | None = None
+    sibling: str | None = None
+
+    @property
+    def scopes(self) -> tuple[str, ...]:
+        """The step paths of the cycle: its `edit_cycle_once` block and the sibling block that follows it, if any."""
+        return (self.path,) if self.sibling is None else (self.path, self.sibling)
 
 
 @dataclass(frozen=True)
@@ -144,7 +153,8 @@ def _ms(began: str, ended: str) -> int:
 
 
 def _cycles(events: list[Event]) -> list[_Cycle]:
-    """The cycle blocks in order of first start: a cycle holds the events from its start to its last end."""
+    """The cycle blocks in order of first start: a cycle holds the events from its start to its last end, and the
+    sibling block that follows its `edit_cycle_once` block (B-666)."""
     found: dict[str, _Cycle] = {}
     for e in events:
         if e.path is None:
@@ -157,7 +167,26 @@ def _cycles(events: list[Event]) -> list[_Cycle]:
             found.setdefault(e.path, _Cycle(e.path, e.seq, e.at))
         elif isinstance(e.payload, ev.StepCompleted | ev.StepFailed) and e.path in found:
             found[e.path] = replace(found[e.path], last=e.seq, ended=e.at)
-    return list(found.values())
+    return [_with_sibling(cycle, events) for cycle in found.values()]
+
+
+def _with_sibling(cycle: _Cycle, events: list[Event]) -> _Cycle:
+    """Extend a cycle to the block at the next index of its parent scope when that block is `run_and_summarize` or
+    `engineer_turn_only`: the loop runs them directly after `edit_cycle_once` (B-666). A sibling still running leaves
+    the cycle open, as a cycle still running does."""
+    if cycle.last is None:
+        return cycle
+    parent, _, index = cycle.path.rpartition("/")
+    path = f"{parent}/{int(index) + 1}"
+    begun = next((e for e in events if e.path == path and isinstance(e.payload, ev.StepStarted)), None)
+    if begun is None or not isinstance(begun.payload, ev.StepStarted):
+        return cycle
+    if begun.payload.kind != "block" or begun.payload.name not in _SIBLINGS:
+        return cycle
+    done = next((e for e in events if e.path == path and isinstance(e.payload, ev.StepCompleted | ev.StepFailed)), None)
+    if done is None:
+        return replace(cycle, sibling=path, last=None, ended=None)
+    return replace(cycle, sibling=path, last=done.seq, ended=done.at)
 
 
 def _cycle_of(cycles: list[_Cycle], seq: int) -> int | None:
@@ -265,7 +294,12 @@ def edit_cycle_timings(reader: JournalReader, store: ResultStore | None = None) 
     cycles = _cycles(events)
     requests = _requests(events, cycles)
     prompts = _prompts(requests, len(cycles))
-    views = [(i, view) for view in reader.steps() for i, c in enumerate(cycles, 1) if _inside(view.path, c.path)]
+    views = [
+        (i, view)
+        for view in reader.steps()
+        for i, c in enumerate(cycles, 1)
+        if any(_inside(view.path, scope) for scope in c.scopes)
+    ]
     waits = [(r.cycle, _ms(r.at, r.answered_at)) for r in requests if r.answered_at is not None]
 
     def measured(number: int, cycle: _Cycle) -> CycleTime:
