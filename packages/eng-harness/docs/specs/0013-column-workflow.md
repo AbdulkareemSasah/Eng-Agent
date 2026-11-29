@@ -212,7 +212,8 @@ values are synthetic and say so.
   `RunRefused` `MODE_NOT_ALLOWED` before `run_started`; given the edit-cycle module, then `read_state`,
   `apply_change_set`, `run_and_summarize` and `finish` are exported and `apply_change_set` accepts a change-set
   reference; given a `harness.generated_change_set/1` reference, then `harness.change_set_check` version 2 checks it
-  like an answer (rules K1 to K7) and records the source; the edit-cycle suite passes unchanged. Tests:
+  like an answer (rules K1 to K7) and records the source; the edit-cycle suite passes unchanged except the version pins
+  that the block lock requires after the edit-cycle modules change (amendment B-636). Tests:
   `tests/unit/test_engine_column_amendments.py::test_allowed_modes_refused`,
   `tests/unit/edit_cycle/test_exports.py::test_child_blocks_exported`,
   `tests/unit/calcs/test_change_set_check_v2.py::test_accepts_generated_set`.
@@ -236,7 +237,7 @@ values are synthetic and say so.
 
 ### 4.2 Definitions, inputs, outputs, kinds
 
-- `column_design`: input `ColumnDesignInput` (`model`: `harness.file_input/1` reference; `visible_host: bool`, default
+- `column_design`: input `ColumnDesignInput` (`model`: a `ModelFile`, as in the edit cycle, amendment B-638 Q20; `visible_host: bool`, default
   true); output `ColumnDesignOutput` (the EC output fields plus `record`: reference to
   `harness.column_design_record/1`).
 - `column_revit_update`: input `ColumnRevitInput` (`etabs_model`, `revit_model`: `harness.file_input/1` references;
@@ -649,6 +650,9 @@ EC and engine amendments of §11 (Q3, Q4) are additive.
 | Q15 | How does U2 obtain the family role statuses that `harness.revit_structure/1` does not carry? | Lead, then owner | Decided (owner answer of 2026-11-26; amendment B-610): Pass the validated RV §4.8 family role statuses as an explicit input. An unread value stays distinct from an unmapped role. Clarifications (amendment B-614, owner answers of 2026-11-26): U2 keys statuses by family and then role, treats missing roles as `unmapped`, and requires `reference` for every required role. U4 and R7 derive the new type's `expected_instances` at write time from the elements assigned after duplication, before setting parameters. U5 and R6 treat each `orientation` row as the `ORIENTATION_UNVERIFIED` issue of severity `info`. |
 | Q16 | Which Revit input supplies U5's rotation reference, and in which order are the two references emitted? | Lead, then owner | Decided (owner answer of 2026-11-26; amendment B-610): Pass the Revit `model.frame_placements/1` read used by R4 into R5. In `orientation.rotations`, give the ETABS rotation reference by `frame_id` first and the Revit rotation reference by `unique_id` second. Permute the Revit `frames` in U10. |
 | Q17 | How do B1 and B2 identify types when families share a type name (U4, RV AC16)? | Lead, then owner | Decided (owner answer of 2026-11-26; amendment B-610): Use the existing type id for reuse and (family, name) for new types in the read-back expectations. |
+| Q18 | The edit cycle's `run_and_summarize` runs its own engineer turn (edit-cycle step 15), but §4.6 holds the column turn after the review | Lead | Decided by the lead (amendment B-638, owner's standing instruction; owner queue): `run_and_summarize` takes `engineer_turn: bool` (default true, so the edit cycle is unchanged); the column workflow passes false and holds its own turn after the review (plan T10). |
+| Q19 | Where do gap CW-G1 and the code-pack gap ids reach the review, and does CW-G1 change the status of a concrete column whose code checks pass? | Lead | Decided by the lead (amendment B-638; owner queue), on the safe side: the workflow passes, for every concrete column, a `not_checked` item `host_design_verdict` with gap CW-G1 (no host verdict exists for concrete columns), so the column reaches the engineer as `NEEDS_ENGINEER` under R2 until CW-G1 closes; code-pack gap ids reach the review through their own `not_checked` items. The AC15 all-pass fixture uses steel columns. |
+| Q20 | `ColumnDesignInput.model` is a `harness.file_input/1` reference, which does not locate the file; the reused edit-cycle entry uses `ModelFile`. What does T11's completed run return before T12 adds the record? | Lead | Decided by the lead (amendment B-638; owner queue): `model` is a `ModelFile` as in the edit cycle (spec 0007) and the CLI (spec 0006 §4.2.2); the run header records the file identity. T11's completed run returns the review result with `record: null`; T12 adds the `harness.column_design_record/1` reference. |
 | C1 | Clause specs name `materials.concrete_fc` and `materials.rebar_fy`; spec 0004 AC21 requires a quantity field's unit to match its path suffix, and spec 0004 §4.2 shows paths such as `materials.concrete.<grade>.fc_MPa` (blocked by its Q1) | Owner | Done by amendment B-484 (owner decision OQ-Q44): Table A names `materials.concrete_fc_MPa` and `materials.rebar_fy_MPa` |
 | C2 | CF §1 and engine §4.8 say code packs run through the CalcPort, but no merged harness spec defines that route | Owner | Settled by amendment B-405 (draft; the owner approves): engine §4.8 and calcs §4.12 item 4 name the one route; §4.5 here and spec 0010 §4.3 describe it; an id outside the allowlist is `NOT_FOUND` (spec 0010 C3, C4) |
 | C3 | CK Q1 says B-083 passes "frames of kind `column`", but the CSI reader gives `kind: other` (spec 0002 H-G5) | Owner | Columns are the `harness.column_select` result (§4.4.1); amend CK Q1's text |

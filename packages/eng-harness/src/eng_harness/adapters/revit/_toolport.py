@@ -296,10 +296,12 @@ def _element_row(ref: str, store: ResultStore, current_revision: _Revision) -> t
 
 def _type_id(ref: str, store: ResultStore, current_revision: _Revision, *, field: str) -> int:
     """One type-id entry: `#/types/<i>/type_id` of structure or `#/targets/<i>/type_id` of a write result (§4.8)."""
-    rule = RefRule(kinds=frozenset({_STRUCTURE, _WRITE_RESULT}), field=field)
+    # Amendment B-629 (Q12): a write result names a type this run created; an ElementId survives later edits.
+    rule = RefRule(kinds=frozenset({_STRUCTURE, _WRITE_RESULT}), field=field, stale_ok=True)
     resolved = resolve_ref(ref, rule, store, current_revision)
     _, tokens = parse_ref(ref, field=field)
     if resolved.record_kind == _STRUCTURE:
+        resolve_ref(ref, rule.model_copy(update={"stale_ok": False}), store, current_revision)
         if len(tokens) != len(("types", "0", "type_id")) or tokens[0] != "types" or tokens[2] != "type_id":
             raise ContractError(ErrorCode.INVALID_ARGUMENT, "type ref must select a structure type_id", field=field)
     elif len(tokens) != len(("targets", "0", "type_id")) or tokens[0] != "targets" or tokens[2] != "type_id":
@@ -845,12 +847,19 @@ class RevitToolPort(AdapterToolPort):
         model_key = _model_key(args, None)
         binding = await self._host.binding(self._config.servers[self._server].host_key, model_key, descriptor)
         bound = self._bound_path(model_key)
-        prior = await self._prior(tool, resolved, args)
-        parameter = getattr(validated.model, "parameter_name", None)
-        if isinstance(parameter, str):
-            with contextlib.suppress(ContractError):
-                self._require_value_choice(tool, prior, resolved, parameter)
-        sent = self._host_args(tool, validated, resolved, prior, args)
+        if tool == _DUPLICATE:
+            # Read-back looks for the created name. The pre-send name collision check belongs to writes.
+            duplicate = cast(_DuplicateCaller, validated.model)
+            sent = _host_tools.build_duplicate_family_type_args(
+                source_type_id=resolved.tids[0], new_type_name=duplicate.new_type_name
+            )
+        else:
+            prior = await self._prior(tool, resolved, args)
+            parameter = getattr(validated.model, "parameter_name", None)
+            if isinstance(parameter, str):
+                with contextlib.suppress(ContractError):
+                    self._require_value_choice(tool, prior, resolved, parameter)
+            sent = self._host_args(tool, validated, resolved, prior, args)
         host_model = self._host_model(tool, sent, resolved, validated)
         reconciler = RevitReconciler(
             tolerance_ratio=self._tolerance_value(), bound_path=bound, unique_ids=dict(resolved.unique_ids)
