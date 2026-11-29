@@ -1,4 +1,7 @@
-"""Task-log command module, part 1: status, open, said, note, close, render stub (spec 0015 4.5.1, AC3, AC15, AC31)."""
+"""Task-log command module, parts 1 and 2: status, open, said, note, search, missing, refused, instead, problem.
+
+Also handoff, add --batch, close and the render stub (spec 0015 4.5.1, AC3, AC15 to AC19, AC31).
+"""
 
 from __future__ import annotations
 
@@ -14,26 +17,33 @@ from typing import Any
 
 from eng_contract.canonical import canonical_json
 from eng_contract.ids import Clock, IdSource, SystemClock, SystemIdSource
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
 from eng_harness import __version__
+from eng_harness._runlock import RunLock
 from eng_harness.cli._config import TasklogSection, load_config, resolve_config_path
 from eng_harness.cli._exit import ExitCode
 from eng_harness.errors import RunLocked
+from eng_harness.tasklog._catalog import catalog_status
 from eng_harness.tasklog._guard import GuardRefusalError, guard_record
 from eng_harness.tasklog._hook import HookInstallError, install_hook, is_hook_in_place, shipped_hook_sha256
-from eng_harness.tasklog._ids import new_task_id
+from eng_harness.tasklog._ids import new_need_id, new_task_id
 from eng_harness.tasklog._pushconf import PushFileError, default_push_file, read_push_file
 from eng_harness.tasklog._records import (
+    SEQ_MIN,
     AgentInfo,
+    Answered,
     Narration,
+    NotFound,
     OwnerWords,
     SessionInfo,
     TaskClosed,
     TaskOpened,
     TaskRecord,
+    TriageLine,
 )
 from eng_harness.tasklog._store import (
+    MAX_FILE_BYTES,
     ClosedTaskError,
     TasklogFullError,
     append_record,
@@ -74,6 +84,29 @@ _ZERO_SHA256 = "0" * 64
 _BOM_BYTES = b"\xef\xbb\xbf"
 _RECORDS_ADAPTER = TypeAdapter(TaskRecord)
 _DEFAULT_AGENT_TOOL = "agent"
+_RECORD_SCHEMA = "harness.tasklog_record/1"
+"""Schema of a stored task record (spec 0015 4.3)."""
+_COMMON_KEYS = frozenset({"schema", "task_id", "seq", "at", "by", "policy", "redactions", "prev_sha256"})
+"""Fields the command fills itself; a batch line may not set them (spec 0015 4.5.1)."""
+_BATCH_KINDS = frozenset({"narration", "searched", "not_found", "did_instead", "problem", "handoff"})
+"""Kinds an agent may write through `add --batch` (spec 0015 4.5.1)."""
+_TRIAGE_ADAPTER = TypeAdapter(TriageLine)
+_NOT_AVAILABLE_CODE = "not available in this build"
+"""Refusal code of a workflow this build lacks (spec 0015 4.3, AC18)."""
+_REFUSAL_CATEGORIES = {
+    "UNKNOWN_WORKFLOW": "no_workflow",
+    "BASIS_INCOMPLETE": "value_without_source",
+    _NOT_AVAILABLE_CODE: "harness_unavailable",
+}
+"""Refusal code to `not_found` category (spec 0015 4.5.1, AC18)."""
+_DEFECT_EXIT_CODES = frozenset({int(ExitCode.JOURNAL_INTEGRITY), int(ExitCode.INTERNAL)})
+"""Exit codes of a harness defect, recorded as `harness_defect` (spec 0015 4.3)."""
+_FIRST_LINE = 1
+"""Number of the first line of a batch file, used in usage messages."""
+_ORDINAL_STEP = 1
+"""Step between consecutive seq numbers and need ordinals (spec 0015 4.2)."""
+_LF = b"\n"
+"""Line terminator of the log files: LF only (spec 0015 4.2)."""
 
 
 def _now_utc_str(clock: Clock) -> str:
@@ -234,18 +267,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_search = subparsers.add_parser("search", help="Record search")
     _add_common_options(p_search)
     p_search.add_argument("--task", type=str, default=None, help="Task ID")
-    p_search.add_argument("--for", dest="for_en", type=str, default=None, help="What was searched for")
-    p_search.add_argument("--where", type=str, default=None, help="Where searched")
-    p_search.add_argument("--result", type=str, default=None, help="Result")
-    p_search.add_argument("--detail", type=str, default=None, help="Detail in English")
+    p_search.add_argument("--for", dest="for_en", type=str, required=True, help="What was searched for")
+    p_search.add_argument("--where", type=str, required=True, help="Where searched")
+    p_search.add_argument("--result", type=str, required=True, help="Result")
+    p_search.add_argument("--detail", type=str, required=True, help="Detail in English")
     p_search.add_argument("--ref", action="append", default=[], help="References")
 
     # 6. missing
     p_missing = subparsers.add_parser("missing", help="Record missing capability")
     _add_common_options(p_missing)
     p_missing.add_argument("--task", type=str, default=None, help="Task ID")
-    p_missing.add_argument("--category", type=str, default=None, help="Need category")
-    p_missing.add_argument("--need", type=str, default=None, help="Need description in English")
+    p_missing.add_argument("--category", type=str, required=True, help="Need category")
+    p_missing.add_argument("--need", type=str, required=True, help="Need description in English")
     p_missing.add_argument("--target", type=str, default=None, help="Target")
     p_missing.add_argument("--gap-id", type=str, default=None, help="Gap ID")
     p_missing.add_argument("--code", type=str, default=None, help="Error code")
@@ -257,40 +290,40 @@ def build_parser() -> argparse.ArgumentParser:
     p_refused = subparsers.add_parser("refused", help="Record run refusal")
     _add_common_options(p_refused)
     p_refused.add_argument("--task", type=str, default=None, help="Task ID")
-    p_refused.add_argument("--workflow", type=str, default=None, help="Workflow")
-    p_refused.add_argument("--exit-code", type=int, default=None, help="Exit code")
-    p_refused.add_argument("--code", type=str, default=None, help="Contract code")
+    p_refused.add_argument("--workflow", type=str, required=True, help="Workflow")
+    p_refused.add_argument("--exit-code", type=int, required=True, help="Exit code")
+    p_refused.add_argument("--code", type=str, required=True, help="Contract code")
     p_refused.add_argument("--missing", action="append", default=[], help="Missing basis paths")
 
     # 8. instead
     p_instead = subparsers.add_parser("instead", help="Record did instead")
     _add_common_options(p_instead)
     p_instead.add_argument("--task", type=str, default=None, help="Task ID")
-    p_instead.add_argument("--way", type=str, default=None, help="Way")
-    p_instead.add_argument("--text", type=str, default=None, help="Text in English")
+    p_instead.add_argument("--way", type=str, required=True, help="Way")
+    p_instead.add_argument("--text", type=str, required=True, help="Text in English")
     p_instead.add_argument("--ref", action="append", default=[], help="References")
 
     # 9. problem
     p_problem = subparsers.add_parser("problem", help="Record problem defect")
     _add_common_options(p_problem)
     p_problem.add_argument("--task", type=str, default=None, help="Task ID")
-    p_problem.add_argument("--text", type=str, default=None, help="Problem text in English")
+    p_problem.add_argument("--text", type=str, required=True, help="Problem text in English")
     p_problem.add_argument("--evidence", action="append", default=[], help="Evidence items")
 
     # 10. handoff
     p_handoff = subparsers.add_parser("handoff", help="Record session handoff")
     _add_common_options(p_handoff)
     p_handoff.add_argument("--task", type=str, default=None, help="Task ID")
-    p_handoff.add_argument("--to", type=str, default=None, help="Handoff destination")
-    p_handoff.add_argument("--done", type=str, default=None, help="Done in English")
-    p_handoff.add_argument("--left", type=str, default=None, help="Left in English")
-    p_handoff.add_argument("--why", type=str, default=None, help="Why in English")
+    p_handoff.add_argument("--to", type=str, required=True, help="Handoff destination")
+    p_handoff.add_argument("--done", type=str, required=True, help="Done in English")
+    p_handoff.add_argument("--left", type=str, required=True, help="Left in English")
+    p_handoff.add_argument("--why", type=str, required=True, help="Why in English")
 
     # 11. add
     p_add = subparsers.add_parser("add", help="Add batch records")
     _add_common_options(p_add)
     p_add.add_argument("--task", type=str, default=None, help="Task ID")
-    p_add.add_argument("--batch", type=str, default=None, help="Batch JSON lines file or -")
+    p_add.add_argument("--batch", type=str, required=True, help="Batch JSON lines file or -")
 
     # 12. attach-run
     p_attach = subparsers.add_parser("attach-run", help="Attach completed run to task")
@@ -777,6 +810,348 @@ def _cmd_close(
     return ExitCode.OK
 
 
+def _worktree_of(cfg: TasklogSection, workspace: Path) -> Path:
+    """The log worktree: `[tasklog] worktree`, else `.eng/tasklog/worktree` (spec 0015 4.6)."""
+    return Path(cfg.worktree) if cfg.worktree else workspace / ".eng" / "tasklog" / "worktree"
+
+
+def _prepare_task(explicit: str | None, workspace: Path, cfg: TasklogSection) -> tuple[str, Path] | int:
+    """Resolve the task and its records file, or the exit code after naming the reason (spec 0015 6)."""
+    try:
+        task_id = _resolve_task_id(explicit, workspace)
+    except ValueError as err:
+        sys.stderr.write(f"usage: {err}\n")
+        return ExitCode.USAGE
+    task_file = _find_task_file(_worktree_of(cfg, workspace), task_id)
+    if task_file is None:
+        sys.stderr.write(f"not found: task {task_id}\n")
+        return ExitCode.NOT_FOUND
+    return task_id, task_file
+
+
+def _base_fields(task_id: str, cfg: TasklogSection, clock: Clock) -> dict[str, Any]:
+    """The common fields of an agent record; `seq` and `prev_sha256` are assigned at commit (spec 0015 4.3)."""
+    return {
+        "schema": _RECORD_SCHEMA,
+        "task_id": task_id,
+        "seq": SEQ_MIN,
+        "at": _now_utc_str(clock),
+        "by": f"agent:{cfg.agent or _DEFAULT_AGENT_TOOL}",
+        "policy": cfg.policy,
+        "redactions": [],
+        "prev_sha256": _ZERO_SHA256,
+    }
+
+
+def _build_record(payload: dict[str, Any]) -> TaskRecord | None:
+    """Validate `payload` as a task record; a refusal names failing fields, never their values (spec 0015 6)."""
+    try:
+        return _RECORDS_ADAPTER.validate_python(payload)
+    except ValidationError as err:
+        fields = ", ".join(".".join(str(part) for part in item["loc"]) or "record" for item in err.errors())
+        sys.stderr.write(f"usage: invalid record field(s): {fields}\n")
+        return None
+
+
+def _append_all(task_file: Path, locks_dir: Path, task_id: str, records: list[TaskRecord]) -> list[TaskRecord]:
+    """Append `records` under one task lock, chained as `append_record` chains them; all or none (spec 0015 4.2, AC19).
+
+    The whole batch is sealed in memory and checked against the closed-task rule and the file cap before the one
+    write, so a refusal leaves the file untouched.
+
+    Raises:
+        RunLocked: another writer holds the task's lock.
+        ClosedTaskError: the task is closed.
+        TasklogFullError: the batch would take the file past the cap.
+    """
+    lock_dir = locks_dir / task_id
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    lock = RunLock(lock_dir)
+    lock.acquire()
+    try:
+        raw = task_file.read_bytes() if task_file.is_file() else b""
+        blobs = [blob for blob in raw.split(_LF) if blob]
+        parsed = [_RECORDS_ADAPTER.validate_json(blob) for blob in blobs]
+        if any(isinstance(past, TaskClosed) for past in parsed):
+            raise ClosedTaskError(task_id, records[0].kind)
+        if parsed:
+            seq = parsed[-1].seq + _ORDINAL_STEP
+            prev = hashlib.sha256(blobs[-1] + _LF).hexdigest()
+        else:
+            seq, prev = SEQ_MIN, _ZERO_SHA256
+        stored: list[TaskRecord] = []
+        lines: list[bytes] = []
+        for record in records:
+            sealed = record.model_copy(update={"seq": seq, "prev_sha256": prev})
+            line = canonical_json(_RECORDS_ADAPTER.dump_python(sealed, mode="json")) + _LF
+            stored.append(sealed)
+            lines.append(line)
+            prev = hashlib.sha256(line).hexdigest()
+            seq += _ORDINAL_STEP
+        if len(raw) + sum(len(line) for line in lines) > MAX_FILE_BYTES:
+            raise TasklogFullError(task_file)
+        task_file.parent.mkdir(parents=True, exist_ok=True)
+        with task_file.open("ab") as handle:
+            handle.write(b"".join(lines))
+            handle.flush()
+            os.fsync(handle.fileno())
+        return stored
+    finally:
+        lock.release()
+
+
+def _commit(task_id: str, task_file: Path, workspace: Path, records: list[TaskRecord]) -> list[TaskRecord] | int:
+    """Guard every record, then append them all or none; the exit code on refusal (spec 0015 4.4, 6)."""
+    try:
+        guarded = [guard_record(record) for record in records]
+    except GuardRefusalError as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    try:
+        return _append_all(task_file, _locks_dir_path(workspace), task_id, guarded)
+    except RunLocked as err:
+        sys.stderr.write(f"locked: {err}\n")
+        return ExitCode.RUN_LOCKED
+    except (ClosedTaskError, TasklogFullError) as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+
+
+def _emit_seq(args: argparse.Namespace, task_id: str, seq: int) -> None:
+    """Print the one-line result of a single-record command, or its JSON form with `--json`."""
+    if args.json:
+        sys.stdout.write(json.dumps({"task_id": task_id, "seq": seq}) + "\n")
+    else:
+        sys.stdout.write(f"{task_id} #{seq}\n")
+
+
+def _append_single(
+    args: argparse.Namespace,
+    workspace: Path,
+    cfg: TasklogSection,
+    clock: Clock,
+    fields: dict[str, Any],
+) -> int:
+    """Append one agent record of the given fields to the task named by `--task` or the default (spec 0015 4.5.1)."""
+    resolved = _prepare_task(args.task, workspace, cfg)
+    if isinstance(resolved, int):
+        return resolved
+    task_id, task_file = resolved
+    record = _build_record({**_base_fields(task_id, cfg, clock), **fields})
+    if record is None:
+        return ExitCode.USAGE
+    stored = _commit(task_id, task_file, workspace, [record])
+    if isinstance(stored, int):
+        return stored
+    _emit_seq(args, task_id, stored[0].seq)
+    return ExitCode.OK
+
+
+def _cmd_search(args: argparse.Namespace, workspace: Path, cfg: TasklogSection, clock: Clock) -> int:
+    """Handle search: a `searched` record, with `catalog` read from this build (spec 0015 4.5.1, AC16)."""
+    fields = {
+        "kind": "searched",
+        "for_en": args.for_en,
+        "where": args.where,
+        "result": args.result,
+        "detail_en": args.detail,
+        "refs": args.ref,
+        "catalog": catalog_status(),
+    }
+    return _append_single(args, workspace, cfg, clock, fields)
+
+
+def _next_need_id(task_file: Path, task_id: str) -> str:
+    """The id of the task's next need: its ordinal follows the `not_found` records already written (spec 0015 4.2)."""
+    existing = sum(1 for record in _read_task_records(task_file) if isinstance(record, NotFound))
+    return new_need_id(task_id, existing + _ORDINAL_STEP)
+
+
+def _release_of_need(triage_file: Path) -> str | None:
+    """The release of the last `answered` line of a triage file, or None if unanswered (spec 0015 4.3.1)."""
+    if not triage_file.is_file():
+        return None
+    release: str | None = None
+    for blob in triage_file.read_bytes().split(_LF):
+        if blob.strip():
+            line = _TRIAGE_ADAPTER.validate_json(blob)
+            if isinstance(line, Answered):
+                release = line.release
+    return release
+
+
+def _matching_release(worktree: Path, category: str, target: str | None, gap_id: str | None) -> str | None:
+    """The release of an answered need with the same category and the same target or gap id (spec 0015 4.5.1, AC17)."""
+    tasks_dir = worktree / "tasklog" / "tasks"
+    if not tasks_dir.is_dir():
+        return None
+    triage_dir = worktree / "tasklog" / "triage"
+    for records_file in sorted(tasks_dir.glob("*/*/*/records.jsonl")):
+        for past in _read_task_records(records_file):
+            if not isinstance(past, NotFound) or past.category != category:
+                continue
+            same_target = target is not None and past.target == target
+            same_gap = gap_id is not None and past.gap_id == gap_id
+            if not (same_target or same_gap):
+                continue
+            release = _release_of_need(triage_dir / f"{past.need_id}.jsonl")
+            if release is not None:
+                return release
+    return None
+
+
+def _cmd_missing(args: argparse.Namespace, workspace: Path, cfg: TasklogSection, clock: Clock) -> int:
+    """Handle missing: a `not_found` record, and the release of an answered match if one exists (spec 0015 AC17)."""
+    resolved = _prepare_task(args.task, workspace, cfg)
+    if isinstance(resolved, int):
+        return resolved
+    task_id, task_file = resolved
+    need_id = _next_need_id(task_file, task_id)
+    release = _matching_release(_worktree_of(cfg, workspace), args.category, args.target, args.gap_id)
+    fields = {
+        "kind": "not_found",
+        "need_id": need_id,
+        "category": args.category,
+        "need_en": args.need,
+        "target": args.target,
+        "gap_id": args.gap_id,
+        "code": args.code,
+        "evidence": args.evidence,
+        "blocking": args.blocking,
+        "words_ref": args.words_ref,
+    }
+    record = _build_record({**_base_fields(task_id, cfg, clock), **fields})
+    if record is None:
+        return ExitCode.USAGE
+    stored = _commit(task_id, task_file, workspace, [record])
+    if isinstance(stored, int):
+        return stored
+    seq = stored[0].seq
+    if args.json:
+        payload = {"task_id": task_id, "seq": seq, "need_id": need_id, "answered_by": release}
+        sys.stdout.write(json.dumps(payload) + "\n")
+    else:
+        hint = f" answered by {release}" if release is not None else ""
+        sys.stdout.write(f"{task_id} #{seq} {need_id}{hint}\n")
+    return ExitCode.OK
+
+
+def _cmd_refused(args: argparse.Namespace, workspace: Path, cfg: TasklogSection, clock: Clock) -> int:
+    """Handle refused: a `run_refused` record and the `not_found` it maps to, in one batch (spec 0015 AC18)."""
+    resolved = _prepare_task(args.task, workspace, cfg)
+    if isinstance(resolved, int):
+        return resolved
+    task_id, task_file = resolved
+    if args.code in _REFUSAL_CATEGORIES:
+        category = _REFUSAL_CATEGORIES[args.code]
+    elif args.exit_code in _DEFECT_EXIT_CODES:
+        category = "harness_defect"
+    else:
+        sys.stderr.write("usage: this refusal has no category (spec 0015 4.5.1)\n")
+        return ExitCode.USAGE
+    base = _base_fields(task_id, cfg, clock)
+    run = _build_record(
+        {
+            **base,
+            "kind": "run_refused",
+            "workflow": args.workflow,
+            "exit_code": args.exit_code,
+            "code": args.code,
+            "missing": args.missing,
+            "message_en": f"Run of {args.workflow} refused with exit code {args.exit_code}.",
+        }
+    )
+    need_id = _next_need_id(task_file, task_id)
+    need = _build_record(
+        {
+            **base,
+            "kind": "not_found",
+            "need_id": need_id,
+            "category": category,
+            "need_en": f"Run of {args.workflow} refused: {category}.",
+            "target": args.workflow,
+            "code": args.code,
+            "evidence": [],
+            "blocking": True,
+        }
+    )
+    if run is None or need is None:
+        return ExitCode.USAGE
+    stored = _commit(task_id, task_file, workspace, [run, need])
+    if isinstance(stored, int):
+        return stored
+    if args.json:
+        sys.stdout.write(json.dumps({"task_id": task_id, "seq": stored[0].seq, "need_id": need_id}) + "\n")
+    else:
+        sys.stdout.write(f"{task_id} #{stored[0].seq} {need_id}\n")
+    return ExitCode.OK
+
+
+def _cmd_instead(args: argparse.Namespace, workspace: Path, cfg: TasklogSection, clock: Clock) -> int:
+    """Handle instead: a `did_instead` record (spec 0015 4.5.1)."""
+    fields = {"kind": "did_instead", "way": args.way, "text_en": args.text, "refs": args.ref}
+    return _append_single(args, workspace, cfg, clock, fields)
+
+
+def _cmd_problem(args: argparse.Namespace, workspace: Path, cfg: TasklogSection, clock: Clock) -> int:
+    """Handle problem: a `problem` record for a defect, not a missing capability (spec 0015 4.5.1)."""
+    fields = {"kind": "problem", "text_en": args.text, "evidence": args.evidence}
+    return _append_single(args, workspace, cfg, clock, fields)
+
+
+def _cmd_handoff(args: argparse.Namespace, workspace: Path, cfg: TasklogSection, clock: Clock) -> int:
+    """Handle handoff: a `handoff` record of what is done, left and why (spec 0015 4.5.1)."""
+    fields = {"kind": "handoff", "to": args.to, "done_en": args.done, "left_en": args.left, "why_en": args.why}
+    return _append_single(args, workspace, cfg, clock, fields)
+
+
+def _cmd_add(args: argparse.Namespace, workspace: Path, cfg: TasklogSection, clock: Clock) -> int:
+    """Handle add --batch: every JSON line becomes a record, all under one lock, or none (spec 0015 4.5.1, AC19)."""
+    resolved = _prepare_task(args.task, workspace, cfg)
+    if isinstance(resolved, int):
+        return resolved
+    task_id, task_file = resolved
+    from_stdin = args.batch == "-"
+    try:
+        raw_text = _read_said_input(None if from_stdin else args.batch, from_stdin)
+    except (OSError, ValueError) as err:
+        sys.stderr.write(f"usage: {err}\n")
+        return ExitCode.USAGE
+    base = _base_fields(task_id, cfg, clock)
+    records: list[TaskRecord] = []
+    for number, text in enumerate(raw_text.split("\n"), start=_FIRST_LINE):
+        if not text.strip():
+            continue
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError:
+            sys.stderr.write(f"usage: line {number} is not JSON\n")
+            return ExitCode.USAGE
+        kind = payload.get("kind") if isinstance(payload, dict) else None
+        if not isinstance(kind, str) or kind not in _BATCH_KINDS:
+            sys.stderr.write(f"usage: line {number} is not an allowed agent record\n")
+            return ExitCode.USAGE
+        if not _COMMON_KEYS.isdisjoint(payload):
+            sys.stderr.write(f"usage: line {number} sets a field the command fills\n")
+            return ExitCode.USAGE
+        record = _build_record({**base, **payload})
+        if record is None:
+            return ExitCode.USAGE
+        records.append(record)
+    if not records:
+        sys.stderr.write("usage: the batch holds no records\n")
+        return ExitCode.USAGE
+    stored = _commit(task_id, task_file, workspace, records)
+    if isinstance(stored, int):
+        return stored
+    seqs = [record.seq for record in stored]
+    if args.json:
+        sys.stdout.write(json.dumps({"task_id": task_id, "seqs": seqs}) + "\n")
+    else:
+        sys.stdout.write(f"{task_id} added {len(seqs)} records #{seqs[0]} to #{seqs[-1]}\n")
+    return ExitCode.OK
+
+
 def _cmd_render(
     args: argparse.Namespace,
     workspace: Path,
@@ -842,6 +1217,20 @@ def main(
         return _cmd_said(args, effective_ws, cfg, effective_clock)
     if sub == "note":
         return _cmd_note(args, effective_ws, cfg, effective_clock)
+    if sub == "search":
+        return _cmd_search(args, effective_ws, cfg, effective_clock)
+    if sub == "missing":
+        return _cmd_missing(args, effective_ws, cfg, effective_clock)
+    if sub == "refused":
+        return _cmd_refused(args, effective_ws, cfg, effective_clock)
+    if sub == "instead":
+        return _cmd_instead(args, effective_ws, cfg, effective_clock)
+    if sub == "problem":
+        return _cmd_problem(args, effective_ws, cfg, effective_clock)
+    if sub == "handoff":
+        return _cmd_handoff(args, effective_ws, cfg, effective_clock)
+    if sub == "add":
+        return _cmd_add(args, effective_ws, cfg, effective_clock)
     if sub == "close":
         return _cmd_close(args, effective_ws, cfg, effective_clock)
     if sub == "render":
