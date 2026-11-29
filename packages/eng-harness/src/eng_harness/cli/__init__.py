@@ -3,6 +3,7 @@
 import contextlib
 import os
 import sys
+import time
 from argparse import Namespace
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -17,6 +18,7 @@ from eng_contract.store import ResultStore, Workspace, default_location_probe, r
 from eng_harness._calc._port import CalcRefusal
 from eng_harness.basis import FieldSpec
 from eng_harness.block import Registry, WorkflowDef
+from eng_harness.block import discover as discover_workflows
 from eng_harness.cli._config import HarnessConfig, load_config, resolve_config_path
 from eng_harness.cli._encoding import configure_streams
 from eng_harness.cli._exit import ExitCode
@@ -26,11 +28,19 @@ from eng_harness.cli._run import resume_command, run_command
 from eng_harness.cli._status import doctor_command, report_command, status_command
 from eng_harness.cli._stop import stop_command
 from eng_harness.cli._wiring import EngineFactory, default_engine_factory
+from eng_harness.decisions import Cascade, LabelStore
+from eng_harness.decisions._points import discover as discover_points
 from eng_harness.decisions._policy import DecisionSettings
 from eng_harness.decisions.types import DecisionPolicy
 from eng_harness.doctor import run as doctor_run
+from eng_harness.engine import rule_guard
 from eng_harness.ports import CalcPort, DecisionPort, HostPort, RunClass, ToolPort
-from eng_harness.providers import DecisionRuntime, ProvidersConfig, load_providers_config
+from eng_harness.providers import (
+    DecisionRuntime,
+    ProvidersConfig,
+    assemble_decision_runtime,
+    load_providers_config,
+)
 from eng_harness.servers import ConfigError
 
 Handler = Callable[[Namespace, "CliDeps"], int]
@@ -108,6 +118,34 @@ class DoctorRunner(Protocol):
         ...
 
 
+def build_cascade(
+    runtime: DecisionRuntime, config: HarnessConfig, workspace: Workspace, clock: Clock, ids: IdSource
+) -> DecisionPort:
+    """The cascade of spec 0005 built from the assembled runtime (spec 0006 4.2.2 step 5, AC62; spec 0009 4.1).
+
+    The verified releases replace `[decisions] shadow_released`, so a release that `verify_releases` dropped never
+    turns shadow off. The label store lives for the process, which runs one command.
+    """
+    settings = config.decisions.model_copy(update={"shadow_released": dict(runtime.releases)})
+    return Cascade(
+        discover_points(),
+        settings,
+        LabelStore(workspace.root, settings, clock, ids),
+        clock=clock,
+        monotonic=time.monotonic,
+        rule_guard=rule_guard,
+        model=runtime.model,
+        llm=runtime.llm,
+        max_concurrent_decisions=config.engine.max_concurrent_decisions,
+        runtime=runtime.summary,
+    )
+
+
+def workflow_basis_fields(workflow: WorkflowDef[Any, Any]) -> Sequence[FieldSpec]:
+    """The workflow's basis fields, the `FieldSpec` sequence step 3 of spec 0006 4.2.2 uses."""
+    return workflow.basis_fields
+
+
 @dataclass(frozen=True)
 class CliDeps:
     """Collaborators of `main`; later tasks bind the remaining defaults.
@@ -123,17 +161,17 @@ class CliDeps:
         clock: The time source of runs and results.
         ids: The id source of runs and results.
         engine_factory: Builds the engine from the full port set; defaults to the merged `Engine`.
-        workflow_registry: The registered workflows; `None` until plan 0006 T18a binds it, and `run` and `resume`
-            are then not available in this build.
-        port_builder: Builds the tool and host ports (spec 0002 `build_ports`, plan 0006 T18b); `None` likewise.
-        calc_port_factory: Builds the calc port of a run (plan 0006 T18a); `None` likewise.
+        workflow_registry: The registered workflows; defaults to `eng_harness.block.discover()`.
+        port_builder: Builds the tool and host ports (spec 0002 `build_ports`, plan 0006 T18b); `None` until T18b
+            binds it, and `run` and `resume` are then not available in this build.
+        calc_port_factory: Builds the calc port of a run; `None` until plan 0006 T18c binds it (spec Q25).
         terminal_writer: Writes the launch address to the controlling terminal only; defaults to `write_to_terminal`.
         providers_loader: Validates `[providers.*]`; defaults to `load_providers_config`.
-        decision_assembler: Assembles the decision runtime in step 5 (plan 0006 T18a); `None` likewise.
-        point_policies: Maps each decision point name to its `DecisionPolicy` (plan 0006 T18a); `None` likewise.
-        decision_port_factory: Builds the `DecisionPort` from the assembled runtime (plan 0006 T18a); `None` likewise.
-        basis_fields_of: Returns the workflow's `FieldSpec` sequence for step 3 (plan 0006 T18a); `None` keeps a
-            workflow with required basis fields unavailable in this build.
+        decision_assembler: Assembles the decision runtime in step 5; defaults to `assemble_decision_runtime`.
+        point_policies: Maps each decision point name to its `DecisionPolicy`; defaults to the empty mapping.
+        decision_port_factory: Builds the `DecisionPort` from the assembled runtime; defaults to `build_cascade`.
+        basis_fields_of: Returns the workflow's `FieldSpec` sequence for step 3; defaults to the workflow's
+            `basis_fields`.
         doctor: Runs `eng-harness doctor`; defaults to `eng_harness.doctor.run`.
     """
 
@@ -154,15 +192,15 @@ class CliDeps:
     clock: Clock = field(default_factory=SystemClock)
     ids: IdSource = field(default_factory=lambda: SystemIdSource(SystemClock()))
     engine_factory: EngineFactory = default_engine_factory
-    workflow_registry: Registry | None = None
+    workflow_registry: Registry | None = field(default_factory=discover_workflows)
     port_builder: PortBuilder | None = None
     calc_port_factory: CalcPortFactory | None = None
     terminal_writer: Callable[[str], bool] = write_to_terminal
     providers_loader: ProvidersLoader = load_providers_config
-    decision_assembler: DecisionAssembler | None = None
-    point_policies: Mapping[str, DecisionPolicy] | None = None
-    decision_port_factory: DecisionPortFactory | None = None
-    basis_fields_of: BasisFieldsOf | None = None
+    decision_assembler: DecisionAssembler | None = assemble_decision_runtime
+    point_policies: Mapping[str, DecisionPolicy] | None = field(default_factory=dict)
+    decision_port_factory: DecisionPortFactory | None = build_cascade
+    basis_fields_of: BasisFieldsOf | None = workflow_basis_fields
     doctor: DoctorRunner = doctor_run
 
 
