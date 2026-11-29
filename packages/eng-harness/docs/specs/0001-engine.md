@@ -450,6 +450,11 @@ workspace (process/05 §1 "Workflow" layer, engine side; the server-process side
   `model_saved`, when the run resumes, then no host-state request is raised, the `model_saved` (role `pre_analysis`) is
   appended from the step's stored result before any other step runs, and the revision chain equals an uninterrupted
   run's (§4.5.1 step 8b). Test: `tests/replay/test_host_state.py::test_pre_save_completed_without_model_saved`.
+- AC74. **[added: B-663]** Given a block that raises an exception other than `StepError` (for example `KeyError`),
+  when `run` or `resume` drives it, then the run is journaled `run_escalated` with reason `unhandled_error` and a
+  detail naming the exception type, the call returns `NEEDS_ENGINEER`, and nothing escapes the engine; a
+  `ContractError` from a port still propagates (§4.4.2). Test:
+  `tests/workflow/test_unhandled_block_error.py::test_block_exception_escalates`.
 
 ### 3.7 Approvals (11 §3)
 
@@ -892,7 +897,9 @@ classification, without asking the adapter for a new description of the recorded
 
 `run_escalated` is not terminal: the journal is unchanged and a resume replays (S-10). Terminal events are
 `run_completed` and `run_failed`; after them the run only accepts `signed_off`. A block that raises an uncaught
-`StepError` escalates with `unhandled_error`.
+`StepError` escalates with `unhandled_error`. **[amended: B-663]** So does any other `Exception` that leaves the root
+block (a block code error such as `KeyError`), on `run` and on `resume`, with a detail naming its type; a
+`ContractError` from a port and the run-level errors of §6 (`RunLocked`, journal integrity) still propagate (AC74).
 
 #### 4.4.3 Durability (S-10, ADR-0030)
 
