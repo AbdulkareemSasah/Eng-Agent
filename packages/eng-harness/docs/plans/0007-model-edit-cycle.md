@@ -716,11 +716,15 @@ tasks:
     # step result is empty (spec 0001 4.5.3; spec 0002 4.5.9: no read-back), and _cycle.py read saved_file with a
     # KeyError (B-206 diagnosis). The block escalates instead (the _finish.py pattern); no snapshot is guessed or
     # re-taken (a second save risks ApprovalVoid and a second write). Work item B-663.
+    # Amendment (B-668, documents only): _cycle.py is in the code hash of its five blocks (apply_change_set, edit_cycle_once,
+    # obtain_change_set, read_state, run_and_summarize), so each takes the next version and blocks.lock.json is regenerated
+    # with the repo's writer (python -m eng_harness.block --write-lock); budget 60 -> 80.
     files:
       - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/blocks.lock.json"  # amendment B-668
       - "packages/eng-harness/src/eng_harness/workflows/model_edit_cycle/_cycle.py"
       - "packages/eng-harness/tests/unit/edit_cycle/test_snapshot_missing.py"
-    max_changed_lines: 60
+    max_changed_lines: 80
     max_sessions: 1
     tests_first:
       - "packages/eng-harness/tests/unit/edit_cycle/test_snapshot_missing.py::test_missing_saved_file_escalates"
