@@ -314,6 +314,15 @@ def test_concurrent_append_never_interleaves(tmp_path: Path, monkeypatch: pytest
     assert not worker.is_alive()
     barrier = threading.Barrier(2)
     outcomes: dict[str, TaskRecord | RunLocked] = {}
+    loser_done = threading.Event()
+    counting_fsync = os.fsync
+
+    def _hold_until_refused(fd: int) -> None:
+        # The append holding the lock waits here until the other one was refused, so the two always overlap.
+        loser_done.wait(timeout=5)
+        counting_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", _hold_until_refused)
 
     def _attempt(name: str, record: TaskRecord) -> None:
         barrier.wait(timeout=5)
@@ -321,6 +330,7 @@ def test_concurrent_append_never_interleaves(tmp_path: Path, monkeypatch: pytest
             outcomes[name] = append_record(records, locks, record)
         except RunLocked as busy:
             outcomes[name] = busy
+            loser_done.set()
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         pending = [
