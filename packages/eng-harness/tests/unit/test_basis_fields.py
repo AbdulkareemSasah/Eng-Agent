@@ -47,6 +47,12 @@ def test_field_spec_rules() -> None:
     # path and label shape
     assert _reason(path="drift_ratio") == "field_invalid"
     assert _reason(path="limits..x") == "field_invalid"
+    # contract 4.10.2 path rule (spec Q1, AC21): lowercase segments; a unit suffix only ends the last segment
+    assert _spec(path="compare.stress_MPa", unit="MPa").path == "compare.stress_MPa"
+    assert _spec(path="materials.concrete.c1.fc_MPa", unit="MPa").unit == "MPa"
+    assert _reason(path="Compare.stress_MPa", unit="MPa") == "field_invalid"
+    assert _reason(path="compare.Stress_MPa", unit="MPa") == "field_invalid"
+    assert _reason(path="compare.stress_MPa.max", kind="count", unit=None) == "field_invalid"
     assert _reason(label="") == "field_invalid"
     assert _reason(label="x" * 121) == "field_invalid"
     # bounds: numeric kinds only, in the field's unit, min not above max
