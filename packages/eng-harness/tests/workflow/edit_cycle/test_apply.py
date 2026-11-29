@@ -144,6 +144,42 @@ def test_readback_failure_routes(stand: Stand) -> None:
     assert "csi_run_analysis" not in [c["tool"] for c in stand.calls()]
 
 
+def test_check_failure_routes(stand: Stand) -> None:
+    """AC17 second clause (amendment B-544): the frame-load write reads back differently at the check before the step 9
+    read (the fake changes the F1 load that item a2 wrote), so the check is not clean and the run does not escalate:
+    D-2 opens with the reason `check_model_failed`, the read-back check does not run for that cycle, analysis does not
+    run, and `restore_previous` reopens this cycle's snapshot and the cycle starts again at step 3."""
+    changed: list[bool] = []
+
+    def hook(ports: Any) -> None:
+        call = ports.tool_port.call
+
+        async def after(tool: str, *args: Any, **kwargs: Any) -> Any:
+            result = await call(tool, *args, **kwargs)
+            if tool == "csi_set_frame_load_distributed" and not changed:
+                changed.append(True)
+                stand.hand_edit(lambda m: _row(m, LOADS, "Frame", "F1").update(Value=99.0))
+            return result
+
+        ports.tool_port.call = after
+
+    outcome = stand.play(stand.flow(), _responder(option="restore_previous"), cycles_hook=hook)
+    assert outcome.status is RunStatus.COMPLETED, outcome
+    decisions = [s for s in stand.steps("decide") if s.name == "edit_cycle_readback_result"]
+    assert len(decisions) == 2  # the failed check of cycle 1, then the read-back of cycle 2
+    state = json.dumps(decisions[0].args, sort_keys=True)
+    assert '"reason": "check_model_failed"' in state
+    assert '"status": "NEEDS_ENGINEER"' in state
+    assert '"has_mismatch": false' in state
+    (readback,) = stand.results("harness.readback_check")  # the second cycle's only: the first cycle's did not run
+    assert readback["status"] == "PASS"
+    restored = [s for s in stand.steps("tool") if s.name == "csi_open_revision"]
+    assert len(restored) == 1
+    assert (restored[0].args or {})["revision"].startswith("original.rev")
+    assert len(stand.results("harness.expected_effects")) == 2
+    assert "csi_run_analysis" not in [c["tool"] for c in stand.calls()]
+
+
 def test_empty_change_set_records_revision(stand: Stand) -> None:
     """An empty change set (ask=False) records the model state as a revision snapshot without an
     approval, writes nothing, skips read-back, and saves in place at step 10."""

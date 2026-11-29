@@ -6,9 +6,18 @@ from typing import Any
 from eng_harness.engine import RunStatus
 from eng_harness.journal import EventType
 from eng_harness.journal import _events as ev
-from eng_harness.ports import ApprovalRequest
+from eng_harness.ports import ApprovalRequest, InputRequest
 
-from .conftest import Stand, build_stand, cycle_responder, seed_clean, shipped_cycle
+from .conftest import (
+    CLEAN_STEEL,
+    Stand,
+    build_stand,
+    cycle_responder,
+    seed_clean,
+    seed_results,
+    shipped_cycle,
+    unlock,
+)
 
 
 def _play(stand: Stand, responder: Any, **kwargs: Any) -> Any:
@@ -62,5 +71,44 @@ def test_sign_off_and_draft(stand: Stand) -> None:
     completed = [e.payload for e in stand.events() if isinstance(e.payload, ev.RunCompleted)]
     assert completed
     assert completed[-1].draft is True
+    assert outcome.output is not None
+    assert outcome.output.signed is True
+
+
+def test_sign_off_exception_items(stand: Stand) -> None:
+    """AC22 (amendment B-544, B-670): design verdicts that are neither PASS nor NOT_APPLICABLE in two cycles give the
+    SIGN_OFF preview, after the outputs, one item `exc_<n>` per exception in stored order across the cycles, with the
+    page's label text `<subject.kind> <subject.id> <check_id> <status>` and no refs; the run is then signed."""
+    seed_clean(stand)
+    seed_results(stand, design={"steel": [{**CLEAN_STEEL[0], "ratio": 1.5}]})
+
+    def on_turn(stand_i: Stand, shown: InputRequest, n: int) -> Any:
+        if n == 1:
+            unlock(stand_i)
+            seed_results(stand_i, design={"steel": [{**CLEAN_STEEL[0], "ratio": 1.7}]})
+            return stand_i.choose(shown, "more_edits")
+        return stand_i.choose(shown, "accept")
+
+    outcome = _play(stand, cycle_responder(on_turn=on_turn))
+    assert outcome.status is RunStatus.COMPLETED, outcome
+    results = stand.results("harness.host_design_verdicts")
+    assert len(results) == 2
+    exceptions = [
+        f"{v['subject']['kind']} {v['subject']['id']} {v['check_id']} {v['status']}"
+        for result in results
+        for v in result["verdicts"]
+        if v["status"] not in ("PASS", "NOT_APPLICABLE")
+    ]
+    assert len(exceptions) == 2
+    (request,) = {a.request_id: a for a in stand.approvals.presented if a.kind == "sign_off"}.values()
+    preview: dict[str, Any] = dict(stand.store.payload(request.preview_ref))
+    items = [(i["id"], i["label"], i["refs"]) for i in preview["items"]]
+    assert [i for i, _, _ in items] == list(request.items)
+    outputs = [i for i in items if i[0].startswith("out_")]
+    assert items[: len(outputs)] == outputs
+    assert [(i, label) for i, label, _ in items[len(outputs) :]] == [
+        (f"exc_{n}", text) for n, text in enumerate(exceptions, 1)
+    ]
+    assert all(not refs for _, _, refs in items[len(outputs) :])
     assert outcome.output is not None
     assert outcome.output.signed is True
