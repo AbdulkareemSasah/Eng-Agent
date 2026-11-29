@@ -120,7 +120,9 @@ def _repair_pre_save(rt: Resume, f: Fold, key: str, state: HostModelState) -> bo
     save) and return True; otherwise return False and nothing is appended, so the check of step 8 compares the host
     with the last `model_saved` as before."""
     last = max((s for s in f.steps.values() if s.began.model_key == key), key=lambda s: s.seq, default=None)
-    if last is None or "~pre.save." not in last.path or (last.began.kind, last.began.name) != ("read", "save"):
+    if last is None or last.rerun is not None or "~pre.save." not in last.path:
+        return False
+    if (last.began.kind, last.began.name) != ("read", "save"):
         return False
     done = last.closing.result if isinstance(last.closing, ev.StepCompleted) else None
     if done is None or last.path in _saved_paths(rt) or f.lacking(key) or not rt.store.exists(done.ref):
