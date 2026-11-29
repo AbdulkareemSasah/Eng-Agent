@@ -723,14 +723,16 @@ tasks:
     # Amendment (B-536, documents only): the default passes the files argument of T14c on to build_ports (spec 4.2.2 step 2); files and budget unchanged.
     # Amendment (B-543, documents only): the default also passes the visible argument of T14c on to build_ports (spec 4.2.2 step 2, spec 0002 4.1 item 6); files and budget unchanged.
     # Amendment (B-541, documents only): run prints the line "run id: <run_id>" on standard error once the id is drawn at step 1, and the default converts the server sections with spec 0002 servers_config (AC66); budget 40 -> 45.
+    # Amendment (B-661, documents only; lead decision): the run id is drawn, put in the run-id cell, printed and passed as RunRequest.run_id in cli/_run.py (steps 1 and 2 of 4.2.2 run there; _run.py:136, 148, 220), so cli/_run.py is added; the port builder default passes build_ports no inspector, launcher, lock_dir, checks or allowlists, so spec 0002 build_ports applies its own defaults (platform inspector and launcher, default lock folder); budget 45 -> 60.
     files:
       - "packages/eng-harness/CHANGELOG.md"
       - "packages/eng-harness/src/eng_harness/cli/__init__.py"
+      - "packages/eng-harness/src/eng_harness/cli/_run.py"  # amendment B-661: the run id drawn at step 1
       - "packages/eng-harness/src/eng_harness/cli/_wiring.py"
       - "packages/eng-harness/tests/unit/cli/test_default_deps.py"
     # About 10 lines in cli/__init__.py, 20 in cli/_wiring.py and 3 of CHANGELOG.md (an estimate, not a measurement).
     # Amendment B-541: the run id line about 3 and the servers_config call 1 (an estimate): 33 + 4 = 37; budget 45.
-    max_changed_lines: 45
+    max_changed_lines: 60
     max_sessions: 1
     tests_first:
       - "packages/eng-harness/tests/unit/cli/test_default_deps.py::test_port_builder_bound_and_run_id_drawn"
