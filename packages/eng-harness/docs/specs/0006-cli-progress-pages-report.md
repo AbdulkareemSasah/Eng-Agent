@@ -213,7 +213,11 @@ page tests use a real server on the loopback interface and `http.client`; no bro
   cell holds it before any port is built; the engine receives the same id in `RunRequest.run_id` (engine AC70); and
   `run` and `resume` are available. **[added: B-541]** Standard error holds the line `run id: <run_id>` before any port
   is built, and the default passes `build_ports` the server sections converted by spec 0002 `servers_config`. Test:
-  `tests/unit/cli/test_default_deps.py::test_port_builder_bound_and_run_id_drawn`.
+  `tests/unit/cli/test_default_deps.py::test_port_builder_bound_and_run_id_drawn`. **[amended: B-664]** The line
+  follows the progress mode (§4.3): `tty` and `plain` print `run id: <run_id>`; `json` prints it as one object
+  `{"at", "event": "run_id", "run_id"}` so that every standard-error line stays JSON; `off` prints nothing (the run
+  id is in the `--json` result and the run folder). Drawing the id at step 1 takes one ULID from the ids source before
+  any other draw, so fixed-clock expectations of later stamps move by one tick.
 - AC67. **[added: B-536]** Given a workflow whose input model has a top-level field annotated `pathlib.PurePath`
   (`eng_harness.block.ModelFile`, or `PurePath | None`; amendment B-569, matched by identity, so a field annotated
   `pathlib.Path` is not one) and an input file that gives it the absolute path of an existing file, when `run` is
