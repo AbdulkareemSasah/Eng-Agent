@@ -446,6 +446,10 @@ workspace (process/05 §1 "Workflow" layer, engine side; the server-process side
   (the original's key followed to its working copy, §4.7), the stored preview holds the key and no model id or
   revision, and the promotion runs as AC52 and returns the promoted `ModelHandle`. Test:
   `tests/workflow/test_model_keys.py::test_preview_and_promote_take_a_key`.
+- AC73. **[added: B-656]** Given a crash after the `step_completed` of an engine invariant-7 save step and before its
+  `model_saved`, when the run resumes, then no host-state request is raised, the `model_saved` (role `pre_analysis`) is
+  appended from the step's stored result before any other step runs, and the revision chain equals an uninterrupted
+  run's (§4.5.1 step 8b). Test: `tests/replay/test_host_state.py::test_pre_save_completed_without_model_saved`.
 
 ### 3.7 Approvals (11 §3)
 
@@ -969,6 +973,13 @@ root block.
    `HostPort.model_files(model_key)` for its `file_name` (review fix B-415: the check's `HostModelState` holds no file
    name). That synchronous read (§4.8) is not one of the port calls AC62 orders; step 8a calls no other port, so the
    order AC62 tests is unchanged.
+   8b. (Amendment B-656.) The engine's own invariant-7 save step (`<path>~pre.save.<h>`, §4.6 invariant 7) journals its
+   `step_completed` before its `model_saved`, so a crash between the two leaves the host one revision ahead of the
+   journal. For such a step completed without its `model_saved`, the check of step 8 compares the host with the
+   revision in that step's stored result (`SavedModel`), not with the last `model_saved`; on a pass the engine appends
+   the missing `model_saved` (role `pre_analysis`) from that result, before any other step runs. No host-state request
+   is raised, and the run's revision chain equals an uninterrupted run's (AC73). Found by the crash matrix of spec
+   0007 (plan 0007 T12, B-206).
 9. Call the root block from the start with the replay index.
 
 Reconciliation therefore never runs without the preflight, a lease, a loaded model and verified units on its host; a

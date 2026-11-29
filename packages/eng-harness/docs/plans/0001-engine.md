@@ -717,6 +717,23 @@ tasks:
       - "packages/eng-harness/tests/workflow/test_basis_workflow.py::test_basis_reaches_ctx_over_the_store_port"  # spec 0004 AC28
     covers: [AC18]  # and spec 0004 AC28 (its StoreBasisPort run), which plan 0004 T10 covers
     depends_on: [T17, T23]
+  - id: T25
+    title: Resume repairs an engine pre-analysis save completed without its model_saved
+    # Amendment (B-656, documents only; lead decision under the owner's standing instruction): new (spec 4.5.1 step 8b,
+    # AC73). The crash matrix of plan 0007 T12 (B-206) found that a crash between the step_completed and the model_saved
+    # of an engine ~pre.save step makes the resume raise a host-state request and add a revision. The defect dates from
+    # B-111 (Guard.save journals step_completed before MODEL_SAVED); _hoststate._revision repairs only tool saves.
+    # Plan 0007 T12 (B-206) waits for this task (its test_every_step fails at (after_completed, 93) until then).
+    files:
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/engine/_hoststate.py"
+      - "packages/eng-harness/tests/replay/test_host_state.py"
+    max_changed_lines: 60
+    max_sessions: 1
+    tests_first:
+      - "packages/eng-harness/tests/replay/test_host_state.py::test_pre_save_completed_without_model_saved"
+    covers: [AC73]
+    depends_on: [T24]
 ---
 
 # Implementation plan: eng-harness engine
