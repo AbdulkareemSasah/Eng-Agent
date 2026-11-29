@@ -738,7 +738,7 @@ tasks:
     depends_on: [T18a]
   - id: T18c
     title: "The [calc] max_items setting and the calc-port factory default"
-    # Amendment (B-655, documents only): new; split from T18a. Owner answer to spec Q25 (2026-11-29): `[calc] max_items` is a required key with no default; a configuration without it is refused as config_invalid naming the key.
+    # Amendment (B-655, documents only): new; split from T18a. Owner answer to spec Q25 (2026-11-29): `[calc] max_items` is a required key with no default; a configuration without it is refused with a ConfigError naming the key (exit 2).
     files:
       - "packages/eng-harness/CHANGELOG.md"
       - "packages/eng-harness/src/eng_harness/cli/_config.py"  # the [calc] section with max_items (spec Q25)
