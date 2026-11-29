@@ -1,52 +1,52 @@
 [
   {
     "name": "apply_change_set",
-    "version": 3,
-    "code_sha256": "b9b870b147f56e11d745317053fcd4813938e89d8cafa6ec21881fa968f11f24"
+    "version": 4,
+    "code_sha256": "1b24e612a3d2b62074bdc7bb1314a7247921359e22bb0a1a05150358d1896b9a"
   },
   {
     "name": "edit_cycle_once",
-    "version": 3,
-    "code_sha256": "b9b870b147f56e11d745317053fcd4813938e89d8cafa6ec21881fa968f11f24"
+    "version": 4,
+    "code_sha256": "1b24e612a3d2b62074bdc7bb1314a7247921359e22bb0a1a05150358d1896b9a"
   },
   {
     "name": "engineer_turn_only",
-    "version": 1,
-    "code_sha256": "cca2fafb2c488419753deadbd74d3eb1082b38c059c3f6b60a68725e152f20f2"
+    "version": 2,
+    "code_sha256": "2d3f2c5c293a70052b924498cdac870bf627155397245317e57cdd40724ad810"
   },
   {
     "name": "finish",
-    "version": 1,
-    "code_sha256": "6e57beda26627491c1900395adc51ea6f0c01342cd27619e168295500a5e439d"
+    "version": 2,
+    "code_sha256": "186c2dcc6b2d032d787e78b546decefde37ba4cac314cdcb4da94fcb8d220f3e"
   },
   {
     "name": "model_edit_cycle",
-    "version": 2,
-    "code_sha256": "6e57beda26627491c1900395adc51ea6f0c01342cd27619e168295500a5e439d"
+    "version": 3,
+    "code_sha256": "186c2dcc6b2d032d787e78b546decefde37ba4cac314cdcb4da94fcb8d220f3e"
   },
   {
     "name": "obtain_change_set",
-    "version": 3,
-    "code_sha256": "b9b870b147f56e11d745317053fcd4813938e89d8cafa6ec21881fa968f11f24"
+    "version": 4,
+    "code_sha256": "1b24e612a3d2b62074bdc7bb1314a7247921359e22bb0a1a05150358d1896b9a"
   },
   {
     "name": "promote_revision",
-    "version": 1,
-    "code_sha256": "cca2fafb2c488419753deadbd74d3eb1082b38c059c3f6b60a68725e152f20f2"
+    "version": 2,
+    "code_sha256": "2d3f2c5c293a70052b924498cdac870bf627155397245317e57cdd40724ad810"
   },
   {
     "name": "read_state",
-    "version": 3,
-    "code_sha256": "b9b870b147f56e11d745317053fcd4813938e89d8cafa6ec21881fa968f11f24"
+    "version": 4,
+    "code_sha256": "1b24e612a3d2b62074bdc7bb1314a7247921359e22bb0a1a05150358d1896b9a"
   },
   {
     "name": "run_and_summarize",
-    "version": 3,
-    "code_sha256": "b9b870b147f56e11d745317053fcd4813938e89d8cafa6ec21881fa968f11f24"
+    "version": 4,
+    "code_sha256": "1b24e612a3d2b62074bdc7bb1314a7247921359e22bb0a1a05150358d1896b9a"
   },
   {
     "name": "sign_off_run",
-    "version": 1,
-    "code_sha256": "cca2fafb2c488419753deadbd74d3eb1082b38c059c3f6b60a68725e152f20f2"
+    "version": 2,
+    "code_sha256": "2d3f2c5c293a70052b924498cdac870bf627155397245317e57cdd40724ad810"
   }
 ]

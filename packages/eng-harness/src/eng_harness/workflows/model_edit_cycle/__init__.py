@@ -149,6 +149,7 @@ class FinishInput(PromoteInput):
     """The model to promote and the output references to show at sign-off."""
 
     outputs: tuple[tuple[str, Ref], ...]
+    verdicts: tuple[Ref, ...] = ()
 
 
 class FinishOutput(PromoteOutput):
@@ -157,17 +158,17 @@ class FinishOutput(PromoteOutput):
     signed: bool
 
 
-@block(name="finish", version=1)
+@block(name="finish", version=2)
 async def finish(ctx: Any, inp: FinishInput) -> FinishOutput:
     """Promote the accepted revision, then request sign-off (spec 0007 steps 16 and 17)."""
     promoted = await ctx.block(promote_revision, PromoteInput(model=inp.model))
-    signed = await ctx.block(sign_off_run, SignOffInput(outputs=inp.outputs))
+    signed = await ctx.block(sign_off_run, SignOffInput(outputs=inp.outputs, verdicts=inp.verdicts))
     return FinishOutput(**promoted.model_dump(), signed=signed.signed)
 
 
 @workflow(
     name="model_edit_cycle",
-    version=2,
+    version=3,
     description="Edit an existing model on a working copy: read, change set, approval, write, read back, analysis.",
     min_server_builds={"sasaah-csi-mcp": CSI_BUILD},
     always_ask=("csi_unlock_model",),
@@ -183,6 +184,7 @@ async def model_edit_cycle(ctx: Any, inp: EditCycleInput) -> EditCycleOutput:
     ask = True
     done: list[Any] = []
     summary_refs: list[Any] = []
+    verdicts: list[Ref] = []
     analysis_ref = None
     file_sha256 = ""
     fingerprint = ""
@@ -207,6 +209,7 @@ async def model_edit_cycle(ctx: Any, inp: EditCycleInput) -> EditCycleOutput:
             )
             designs = dict(summarized.designs)
             analysis_ref = summarized.analysis
+            verdicts.extend(summarized.verdicts)
             summary_refs = [summarized.analysis, *(ref for _, ref in summarized.designs)]
             turn = summarized.turn
         elif out.route in (Route.STOPPED, Route.REJECTED):
@@ -234,7 +237,7 @@ async def model_edit_cycle(ctx: Any, inp: EditCycleInput) -> EditCycleOutput:
     if analysis_ref is not None:
         outputs.append(("Analysis summary", analysis_ref))
     outputs.extend((f"Design summary ({kind})", ref) for kind, ref in designs.items())
-    signed = await ctx.block(sign_off_run, SignOffInput(outputs=tuple(outputs)))
+    signed = await ctx.block(sign_off_run, SignOffInput(outputs=tuple(outputs), verdicts=tuple(verdicts)))
     if not file_sha256:
         file_sha256 = promoted_out.file_sha256
     if not fingerprint:

@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict
 
 from eng_harness.block import block
 from eng_harness.ctx import ApprovalKind, Preview, PreviewItem
-from eng_harness.errors import ApprovalVoid
+from eng_harness.errors import ApprovalVoid, ModelIntegrityError
 from eng_harness.rules import edit_cycle as edit_rules
 from eng_harness.workflows.model_edit_cycle._change_set import ChangeSetDraft
 from eng_harness.workflows.model_edit_cycle._points import (
@@ -214,6 +214,7 @@ class SummarizeOutput(_M):
     analysis: Ref
     designs: tuple[tuple[str, Ref], ...]
     turn: TurnAction | None
+    verdicts: tuple[Ref, ...] = ()
 
 
 def _ref(value: object) -> Ref:
@@ -234,7 +235,7 @@ def _sides(prefix: str, refs: StateRefs) -> dict[str, Ref]:
     return {f"{prefix}_{name}": getattr(refs, name) for name in _SECTIONS}
 
 
-@block(name="read_state", version=3)
+@block(name="read_state", version=4)
 async def read_state(ctx: Any, inp: ReadInput) -> ReadOutput:
     """Steps 3 and 4: read the model, then the differences from `R[k-1]` (from itself in cycle 1)."""
     state = _state(await ctx.tool("csi_read_model_state", {"model": inp.model}))
@@ -246,7 +247,7 @@ async def read_state(ctx: Any, inp: ReadInput) -> ReadOutput:
     return ReadOutput(state=state, diff=diff.ref)
 
 
-@block(name="obtain_change_set", version=3)
+@block(name="obtain_change_set", version=4)
 async def obtain_change_set(ctx: Any, inp: ChangeSetInput) -> ChangeSetOutput:
     """Step 5: ask for the change set and check it; a check that fails asks again, up to `attempts.change_set`."""
     title = "Change set"
@@ -393,7 +394,7 @@ async def _record(ctx: Any, inp: ApplyInput) -> ApplyOutput:
     return await _after(ctx, inp.model, done)
 
 
-@block(name="apply_change_set", version=3)
+@block(name="apply_change_set", version=4)
 async def apply_change_set(ctx: Any, inp: ApplyInput) -> ApplyOutput:
     """Steps 6 to 10 of one cycle; an empty change set only records the engineer's changes as a revision."""
     change = inp.change_set
@@ -454,7 +455,13 @@ async def apply_change_set(ctx: Any, inp: ApplyInput) -> ApplyOutput:
             ctx, VerdictStatus.NEEDS_ENGINEER, _NO_FINDINGS, ReadbackReason.MODEL_CHANGED_DURING_APPLY, (effects,)
         )
         return await _after(ctx, inp.model, done.model_copy(update={"route": route}))
-    after = _state(await ctx.tool("csi_read_model_state", {"model": inp.model}))
+    try:
+        after = _state(await ctx.tool("csi_read_model_state", {"model": inp.model}))
+    except ModelIntegrityError:  # the check before the read is not clean: D-2, no escalation (spec 4.6, Q14, B-544)
+        route = await _decide(
+            ctx, VerdictStatus.NEEDS_ENGINEER, _NO_FINDINGS, ReadbackReason.CHECK_MODEL_FAILED, (effects,)
+        )
+        return await _after(ctx, inp.model, done.model_copy(update={"route": route}))
     readback = await ctx.calc(
         "harness.readback_check",
         {"effects": effects, **_sides("before", inp.state), **_sides("after", after), "basis": ctx.basis.record_ref()},
@@ -467,7 +474,7 @@ async def apply_change_set(ctx: Any, inp: ApplyInput) -> ApplyOutput:
     )
 
 
-@block(name="edit_cycle_once", version=3)
+@block(name="edit_cycle_once", version=4)
 async def edit_cycle_once(ctx: Any, inp: CycleInput) -> CycleOutput:
     """Steps 3 to 10 of one cycle, again from step 3 after a voided approval or a restore (D-5, spec 0007 4.5.1)."""
     kept: ChangeSetOutput | None = None
@@ -517,7 +524,7 @@ def _worse(left: VerdictStatus, right: VerdictStatus) -> VerdictStatus:
     return left if _WORST.index(left) <= _WORST.index(right) else right
 
 
-@block(name="run_and_summarize", version=3)
+@block(name="run_and_summarize", version=4)
 async def run_and_summarize(ctx: Any, inp: SummarizeInput) -> SummarizeOutput:
     """Run steps 11 to 14 and optionally step 15 (spec 0007 4.5, 4.6 and spec 0013 Q18)."""
     await ctx.tool("csi_run_analysis", {"model": inp.model})  # step 11
@@ -552,6 +559,7 @@ async def run_and_summarize(ctx: Any, inp: SummarizeInput) -> SummarizeOutput:
         ANALYSIS_POLICY,
     )
     designs: list[tuple[str, Ref]] = []
+    produced: list[Ref] = []  # the host design verdict results of this cycle, for the sign-off (step 17, B-670)
     if decided.choice is AnalysisAction.CONTINUE:  # step 14 design summaries after a continuing D-3
         prior = dict(inp.previous_designs)
         for kind, rows in zip(kinds, design_rows, strict=True):
@@ -559,6 +567,7 @@ async def run_and_summarize(ctx: Any, inp: SummarizeInput) -> SummarizeOutput:
                 "harness.host_design_verdicts",
                 {"results": rows.ref, "kind": kind, "basis": ctx.basis.record_ref()},
             )
+            produced.append(verdicts.ref)
             args: dict[str, Any] = {
                 "verdicts": verdicts.ref,
                 "frames": frames.frames,
@@ -569,7 +578,7 @@ async def run_and_summarize(ctx: Any, inp: SummarizeInput) -> SummarizeOutput:
             summary = await ctx.calc("harness.design_summary", args)
             designs.append((kind, summary.ref))
     if not inp.engineer_turn:
-        return SummarizeOutput(analysis=analysis.ref, designs=tuple(designs), turn=None)
+        return SummarizeOutput(analysis=analysis.ref, designs=tuple(designs), turn=None, verdicts=tuple(produced))
     readback_status = VerdictStatus.PASS
     if inp.readback is not None:
         readback_status = VerdictStatus(await _data(ctx, inp.readback, "/status"))
@@ -597,4 +606,4 @@ async def run_and_summarize(ctx: Any, inp: SummarizeInput) -> SummarizeOutput:
         (),
         TURN_POLICY,
     )
-    return SummarizeOutput(analysis=analysis.ref, designs=tuple(designs), turn=turn.choice)
+    return SummarizeOutput(analysis=analysis.ref, designs=tuple(designs), turn=turn.choice, verdicts=tuple(produced))
