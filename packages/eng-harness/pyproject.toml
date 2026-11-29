@@ -94,6 +94,7 @@ r1_modules = [
   "src/eng_harness/adapters/idea/_reconcile.py",
   "src/eng_harness/servers/_buildcheck.py", "src/eng_harness/servers/_hostlock.py", "src/eng_harness/servers/_guard.py",
   "src/eng_harness/adapters/csi/products/_safe_loads.py", "src/eng_harness/adapters/csi/_tables.py",
+  "src/eng_harness/adapters/csi/products/_sap2000.py",
 ]
 r2_modules = ["src/eng_harness/journal/**", "src/eng_harness/kinds/**", "src/eng_harness/ctx.py", "src/eng_harness/block.py",
               "src/eng_harness/ports.py", "src/eng_harness/errors.py", "src/eng_harness/tasklog/_guard.py",
