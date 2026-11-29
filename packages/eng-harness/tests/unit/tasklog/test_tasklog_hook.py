@@ -1,7 +1,10 @@
 """Unit tests for the shipped task-log pre-push hook (plan 0015 T8h; spec 0015 AC35; ADR-0034 D5, D6)."""
 
 import ast
+import hashlib
 import os
+import re
+import stat
 import sys
 from importlib import import_module
 from pathlib import Path
@@ -244,4 +247,228 @@ def test_status_hook_in_place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     # If modified, it is not in place
     hook_path = repo / ".git" / "hooks" / "pre-push"
     hook_path.write_text("# Tampered\n", encoding="utf-8")
+    assert hook_mod.is_hook_in_place(repo) is False
+
+
+_HOOK_BEGIN_PUSHCONF = "# --- BEGIN EMBEDDED _pushconf.py ---"
+_HOOK_END_PUSHCONF = "# --- END EMBEDDED _pushconf.py ---"
+_HOOK_BEGIN_SCOPE = "# --- BEGIN EMBEDDED _scope.py ---"
+_HOOK_END_SCOPE = "# --- END EMBEDDED _scope.py ---"
+_HOOK_ENTRYPOINT = "# --- BEGIN HOOK ENTRYPOINT ---"
+
+
+def _embedded_block(text: str, begin: str, end: str) -> str:
+    """Return the text strictly between the `begin` and `end` marker lines of the shipped hook."""
+    after_begin = text.split(begin + "\n", 1)[1]
+    return after_begin.split("\n" + end, 1)[0]
+
+
+def _make_unreadable(monkeypatch: pytest.MonkeyPatch, target: Path) -> None:
+    """Make reading `target` fail with PermissionError; every other read is unchanged."""
+    real_read_bytes = Path.read_bytes
+
+    def read_bytes(path: Path) -> bytes:
+        if path.resolve() == target.resolve():
+            raise PermissionError(f"denied: {target}")
+        return real_read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+
+
+def test_shipped_hook_text_layout_and_embedding() -> None:
+    """The shipped text starts with the shebang, embeds each module source exactly between its markers and ends
+    with the entrypoint (spec 0015 §4.7, AC35)."""
+    hook_mod = _hook_module()
+    text = hook_mod.build_hook_text()
+    assert hook_mod.__file__ is not None
+    pkg_tasklog = Path(hook_mod.__file__).parent
+
+    assert text.startswith("#!/usr/bin/env python3\n")
+    assert text.endswith("raise SystemExit(_hook_main())\n")
+    assert "import sys\n\n" + _HOOK_BEGIN_PUSHCONF + "\n" in text
+    assert _embedded_block(text, _HOOK_BEGIN_PUSHCONF, _HOOK_END_PUSHCONF) == (
+        (pkg_tasklog / "_pushconf.py").read_text(encoding="utf-8").strip()
+    )
+    assert _embedded_block(text, _HOOK_BEGIN_SCOPE, _HOOK_END_SCOPE) == (
+        (pkg_tasklog / "_scope.py").read_text(encoding="utf-8").strip()
+    )
+    assert text.index(_HOOK_END_SCOPE) < text.index(_HOOK_ENTRYPOINT)
+
+
+def test_shipped_hook_sha256_is_digest_of_shipped_text() -> None:
+    """The shipped SHA-256 is the lowercase hex digest of the UTF-8 shipped text (spec 0015 AC35)."""
+    hook_mod = _hook_module()
+    digest = hook_mod.shipped_hook_sha256()
+    assert re.fullmatch(r"[0-9a-f]{64}", digest)
+    assert digest == hashlib.sha256(hook_mod.build_hook_text().encode("utf-8")).hexdigest()
+
+
+def test_resolve_hook_path_defaults_to_common_hooks_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without core.hooksPath the hook lives in the repository's common hooks directory (spec 0015 §4.7)."""
+    hook_mod = _hook_module()
+    _setup_git_env(monkeypatch)
+    repo = make_repository(tmp_path / "repo")
+    assert hook_mod.resolve_hook_path(repo).resolve() == (repo / ".git" / "hooks" / "pre-push").resolve()
+
+
+def test_resolve_hook_path_uses_absolute_core_hooks_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An absolute core.hooksPath is used as given (spec 0015 §4.7)."""
+    hook_mod = _hook_module()
+    _setup_git_env(monkeypatch)
+    repo = make_repository(tmp_path / "repo")
+    custom = tmp_path / "custom-hooks"
+    git(repo, "config", "core.hooksPath", custom.as_posix())
+    assert hook_mod.resolve_hook_path(repo) == custom / "pre-push"
+
+
+def test_resolve_hook_path_resolves_relative_core_hooks_path_against_worktree_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A relative core.hooksPath is taken from the worktree root, also when resolving from a subdirectory."""
+    hook_mod = _hook_module()
+    _setup_git_env(monkeypatch)
+    repo = make_repository(tmp_path / "repo")
+    git(repo, "config", "core.hooksPath", "githooks")
+    expected = (repo / "githooks" / "pre-push").resolve()
+    assert hook_mod.resolve_hook_path(repo).resolve() == expected
+    assert hook_mod.resolve_hook_path(repo / "src").resolve() == expected
+
+
+def test_resolve_hook_path_relative_in_bare_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without a worktree a relative core.hooksPath is taken from the repository directory itself."""
+    hook_mod = _hook_module()
+    _setup_git_env(monkeypatch)
+    bare = tmp_path / "bare.git"
+    git(tmp_path, "init", "--bare", str(bare))
+    git(bare, "config", "core.hooksPath", "relhooks")
+    assert hook_mod.resolve_hook_path(bare).resolve() == (bare / "relhooks" / "pre-push").resolve()
+
+
+def test_resolve_hook_path_treats_empty_core_hooks_path_as_unset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty core.hooksPath falls back to the common hooks directory."""
+    hook_mod = _hook_module()
+    _setup_git_env(monkeypatch)
+    repo = make_repository(tmp_path / "repo")
+    git(repo, "config", "core.hooksPath", "")
+    assert hook_mod.resolve_hook_path(repo).resolve() == (repo / ".git" / "hooks" / "pre-push").resolve()
+
+
+def test_resolve_hook_path_refuses_directory_outside_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A directory that is not a Git repository cannot resolve a hook path (HookInstallError)."""
+    hook_mod = _hook_module()
+    _setup_git_env(monkeypatch)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    with pytest.raises(hook_mod.HookInstallError, match="cannot resolve git common directory"):
+        hook_mod.resolve_hook_path(plain)
+
+
+def test_install_hook_writes_shipped_text_executable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """install-hook writes the shipped text byte for byte with mode 0755 (spec 0015 §4.7)."""
+    hook_mod = _hook_module()
+    _setup_git_env(monkeypatch)
+    repo = make_repository(tmp_path / "repo")
+    installed = hook_mod.install_hook(repo)
+    assert installed.resolve() == (repo / ".git" / "hooks" / "pre-push").resolve()
+    assert installed.read_bytes() == hook_mod.build_hook_text().encode("utf-8")
+    assert stat.S_IMODE(installed.stat().st_mode) == 0o755
+
+
+def test_install_hook_accepts_identical_existing_hook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Running install-hook again over the identical shipped hook succeeds and returns its path."""
+    hook_mod = _hook_module()
+    _setup_git_env(monkeypatch)
+    repo = make_repository(tmp_path / "repo")
+    installed = hook_mod.install_hook(repo)
+    assert hook_mod.install_hook(repo) == installed
+    assert stat.S_IMODE(installed.stat().st_mode) == 0o755
+
+
+def test_install_hook_creates_missing_hooks_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A configured hooks directory that does not exist yet is created (spec 0015 §4.7)."""
+    hook_mod = _hook_module()
+    _setup_git_env(monkeypatch)
+    repo = make_repository(tmp_path / "repo")
+    git(repo, "config", "core.hooksPath", "hooks-custom/nested")
+    installed = hook_mod.install_hook(repo)
+    assert installed.resolve() == (repo / "hooks-custom" / "nested" / "pre-push").resolve()
+    assert installed.read_bytes() == hook_mod.build_hook_text().encode("utf-8")
+
+
+def test_install_hook_refuses_symlink_and_directory_at_hook_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A symlink, even to the shipped text, or a directory at the hook path is a foreign hook (spec 0015 §4.7)."""
+    hook_mod = _hook_module()
+    _setup_git_env(monkeypatch)
+    repo = make_repository(tmp_path / "repo")
+    hook_path = repo / ".git" / "hooks" / "pre-push"
+    shipped_copy = tmp_path / "shipped-copy"
+    shipped_copy.write_bytes(hook_mod.build_hook_text().encode("utf-8"))
+    hook_path.symlink_to(shipped_copy)
+    with pytest.raises(hook_mod.HookInstallError, match="foreign"):
+        hook_mod.install_hook(repo)
+    hook_path.unlink()
+    hook_path.mkdir()
+    with pytest.raises(hook_mod.HookInstallError, match="foreign"):
+        hook_mod.install_hook(repo)
+
+
+def test_install_hook_reports_unreadable_existing_hook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An existing hook that cannot be read is refused with the unreadable-hook message, not overwritten."""
+    hook_mod = _hook_module()
+    _setup_git_env(monkeypatch)
+    repo = make_repository(tmp_path / "repo")
+    hook_path = repo / ".git" / "hooks" / "pre-push"
+    hook_path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    _make_unreadable(monkeypatch, hook_path)
+    with pytest.raises(hook_mod.HookInstallError, match="cannot read existing pre-push hook"):
+        hook_mod.install_hook(repo)
+
+
+def test_is_hook_in_place_false_outside_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Outside a repository no hook can be in place."""
+    hook_mod = _hook_module()
+    _setup_git_env(monkeypatch)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert hook_mod.is_hook_in_place(plain) is False
+
+
+def test_is_hook_in_place_requires_executable_hook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A hook with the shipped text that git cannot execute is not in place."""
+    hook_mod = _hook_module()
+    _setup_git_env(monkeypatch)
+    repo = make_repository(tmp_path / "repo")
+    installed = hook_mod.install_hook(repo)
+    installed.chmod(0o644)
+    assert hook_mod.is_hook_in_place(repo) is False
+    installed.chmod(0o755)
+    assert hook_mod.is_hook_in_place(repo) is True
+
+
+def test_is_hook_in_place_rejects_symlink_to_shipped_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A symlink to an executable copy of the shipped text is not the installed hook."""
+    hook_mod = _hook_module()
+    _setup_git_env(monkeypatch)
+    repo = make_repository(tmp_path / "repo")
+    hook_path = repo / ".git" / "hooks" / "pre-push"
+    target = tmp_path / "shipped-target"
+    target.write_bytes(hook_mod.build_hook_text().encode("utf-8"))
+    target.chmod(0o755)
+    hook_path.symlink_to(target)
+    assert hook_mod.is_hook_in_place(repo) is False
+
+
+def test_is_hook_in_place_false_when_hook_unreadable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A hook that cannot be read is reported as not in place."""
+    hook_mod = _hook_module()
+    _setup_git_env(monkeypatch)
+    repo = make_repository(tmp_path / "repo")
+    installed = hook_mod.install_hook(repo)
+    _make_unreadable(monkeypatch, installed)
     assert hook_mod.is_hook_in_place(repo) is False
