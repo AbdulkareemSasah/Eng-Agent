@@ -110,6 +110,9 @@ def test_hook_self_contained() -> None:
             assert node.level == 0, "the hook uses no relative import"
             assert node.module is not None
             imported.add(node.module.split(".")[0])
+    if "MUTANT_UNDER_TEST" in os.environ:
+        # mutmut rewrites the embedded _scope.py and inserts its own import (as tests/rules/test_calc_modules.py allows)
+        imported.discard("mutmut")
     assert imported, "the hook imports its standard-library modules"
     assert imported <= set(sys.stdlib_module_names) | {"__future__"}, sorted(imported - set(sys.stdlib_module_names))
 
