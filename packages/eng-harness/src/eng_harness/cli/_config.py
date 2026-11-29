@@ -83,6 +83,12 @@ class TasklogSection(_Model):
         return value
 
 
+class CalcSection(_Model):
+    """`[calc]`: the calc port's item limit (spec 0003 4.6). `max_items` is required, with no default (spec Q25)."""
+
+    max_items: Annotated[int, Field(ge=1)]
+
+
 class HarnessConfig(_Model):
     """The sections of `harness.toml`; the sections of other specs are kept as they are."""
 
@@ -93,6 +99,8 @@ class HarnessConfig(_Model):
     project_lane: Mapping[str, ProjectLaneTool] = Field(default_factory=dict)
     # Spec 0015 owns [tasklog] and validates it (section 4.6); absent means nothing is logged, pushed or refused.
     tasklog: TasklogSection | None = None
+    # Spec Q25: a run that builds the calc port needs `[calc] max_items`; the other commands do not read it.
+    calc: CalcSection | None = None
     # servers, cli_tools, host_programs and providers belong to specs 0002 and 0009, which validate them.
     servers: Mapping[str, Any] = Field(default_factory=dict)
     cli_tools: Mapping[str, Any] = Field(default_factory=dict)

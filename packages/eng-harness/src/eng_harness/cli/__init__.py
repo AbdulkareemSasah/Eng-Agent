@@ -15,10 +15,13 @@ from eng_contract.errors import ContractError
 from eng_contract.ids import Clock, IdSource, SystemClock, SystemIdSource
 from eng_contract.store import ResultStore, Workspace, default_location_probe, resolve_workspace
 
-from eng_harness._calc._port import CalcRefusal
+from eng_harness._calc._approvals import APPROVALS_PATH, load_approvals
+from eng_harness._calc._port import CalcRefusal, CalcSettings, HarnessCalcPort
 from eng_harness.basis import FieldSpec
 from eng_harness.block import Registry, WorkflowDef
 from eng_harness.block import discover as discover_workflows
+from eng_harness.calcs import REGISTRY as CALC_REGISTRY
+from eng_harness.calcs.model_diff import BASIS_FIELDS as MODEL_DIFF_BASIS_FIELDS
 from eng_harness.cli._config import HarnessConfig, load_config, resolve_config_path
 from eng_harness.cli._encoding import configure_streams
 from eng_harness.cli._exit import ExitCode
@@ -141,6 +144,42 @@ def build_cascade(
     )
 
 
+_CALC_BASIS_FIELDS: Mapping[str, Sequence[str]] = {
+    # Spec 0007 section 4.5 (amendment B-498): both calc ids read the basis paths of model_diff; the other calcs read
+    # their basis from an explicit `basis` input and need no entry.
+    "harness.model_diff": MODEL_DIFF_BASIS_FIELDS,
+    "harness.readback_check": MODEL_DIFF_BASIS_FIELDS,
+}
+
+
+def build_calc_port(
+    config: HarnessConfig, workspace: Workspace, store: ResultStore, run_class: RunClass, clock: Clock, ids: IdSource
+) -> RunCalcPort:
+    """The production calc port of a run (spec 0006 4.2.2 step 4; spec 0003 4.12).
+
+    The registry is the shipped one, the approvals file is `calcs/approvals.yaml`, the settings are `[calc]` and the
+    basis map is `_CALC_BASIS_FIELDS` (spec 0007 4.5, B-498). `[calc] max_items` has no default (spec Q25): without it
+    the run is refused with a ConfigError naming the key (exit 2). The code-pack route is not given: spec 0006 step 4
+    names only the registry, the approvals, the settings and the basis map, and the structural-codes route is phase 2.
+
+    Raises:
+        ConfigError: `[calc]` or its `max_items` is absent.
+    """
+    if config.calc is None:
+        raise ConfigError("calc.max_items", "required by a run that builds the calc port (spec Q25)")
+    approvals = load_approvals(APPROVALS_PATH, CALC_REGISTRY)
+    return HarnessCalcPort(
+        CALC_REGISTRY,
+        approvals,
+        store,
+        CalcSettings(max_items=config.calc.max_items),
+        run_class,
+        clock,
+        ids,
+        basis_fields=_CALC_BASIS_FIELDS,
+    )
+
+
 def workflow_basis_fields(workflow: WorkflowDef[Any, Any]) -> Sequence[FieldSpec]:
     """The workflow's basis fields, the `FieldSpec` sequence step 3 of spec 0006 4.2.2 uses."""
     return workflow.basis_fields
@@ -164,7 +203,7 @@ class CliDeps:
         workflow_registry: The registered workflows; defaults to `eng_harness.block.discover()`.
         port_builder: Builds the tool and host ports (spec 0002 `build_ports`, plan 0006 T18b); `None` until T18b
             binds it, and `run` and `resume` are then not available in this build.
-        calc_port_factory: Builds the calc port of a run; `None` until plan 0006 T18c binds it (spec Q25).
+        calc_port_factory: Builds the calc port of a run; defaults to `build_calc_port` (plan 0006 T18c, spec Q25).
         terminal_writer: Writes the launch address to the controlling terminal only; defaults to `write_to_terminal`.
         providers_loader: Validates `[providers.*]`; defaults to `load_providers_config`.
         decision_assembler: Assembles the decision runtime in step 5; defaults to `assemble_decision_runtime`.
@@ -194,7 +233,7 @@ class CliDeps:
     engine_factory: EngineFactory = default_engine_factory
     workflow_registry: Registry | None = field(default_factory=discover_workflows)
     port_builder: PortBuilder | None = None
-    calc_port_factory: CalcPortFactory | None = None
+    calc_port_factory: CalcPortFactory | None = build_calc_port
     terminal_writer: Callable[[str], bool] = write_to_terminal
     providers_loader: ProvidersLoader = load_providers_config
     decision_assembler: DecisionAssembler | None = assemble_decision_runtime
@@ -248,5 +287,5 @@ def main(argv: Sequence[str] | None = None, *, deps: CliDeps | None = None) -> i
 __all__ = [
     "BasisFieldsOf", "CalcPortFactory", "CliDeps", "ConfigError", "DecisionAssembler", "DecisionPortFactory",
     "DoctorRunner", "ExitCode", "HarnessConfig", "HostedPorts", "PortBuilder", "ProvidersLoader", "RunCalcPort",
-    "RunPorts", "main",
+    "RunPorts", "build_calc_port", "main",
 ]  # fmt: skip
