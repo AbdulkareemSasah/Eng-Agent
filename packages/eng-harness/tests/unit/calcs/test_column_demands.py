@@ -231,6 +231,7 @@ def _base_inputs() -> dict[str, Any]:
         },
         "combinations": ["ULS1"],
         "basis": _basis(),
+        "materials": _materials_payload(),
     }
 
 
@@ -303,12 +304,14 @@ def _setup_port(
         producer,
     ).result_id
     basis_id = store.put("basis.design_basis/1", raw_inputs["basis"], producer).result_id
+    materials_id = store.put("model.materials/1", raw_inputs["materials"], producer).result_id
     store.puts = 0
 
     args: dict[str, JsonValue] = {
         "selection": {"$ref": sel_id},
         "forces": {"$ref": forces_id},
         "sections": {"$ref": sec_id},
+        "materials": {"$ref": materials_id},
         "layouts": {"$ref": f"{layouts_id}#/fields/layout/value"},
         "combinations": {"$ref": f"{scope_id}#/fields/scope/value/combinations"},
         "basis": {"$ref": basis_id},
@@ -381,7 +384,11 @@ def test_axes_undeclared() -> None:
     assert [item["subject"]["id"] for item in out["items"][MAX_AXIAL_ID]] == ["C1", "C2"]
     assert [item["subject"]["id"] for item in out["items"][AXIAL_FLEXURE_ID]] == ["C1"]
     assert [item["subject"]["id"] for item in out["items"][REINF_LIMITS_ID]] == ["C1", "C2"]
-    assert out["not_checked"] == [{"frame_id": "C2", "code": "AXES_UNDECLARED", "gap": "CW-G9"}]
+    assert out["not_checked"] == [
+        {"frame_id": "C1", "code": "host_design_verdict", "gap": "CW-G1"},
+        {"frame_id": "C2", "code": "AXES_UNDECLARED", "gap": "CW-G9"},
+        {"frame_id": "C2", "code": "host_design_verdict", "gap": "CW-G1"},
+    ]
 
     unequal_bars = _base_inputs()
     unequal_bars["selection"]["columns"] = [unequal_bars["selection"]["columns"][0]]
@@ -391,7 +398,10 @@ def test_axes_undeclared() -> None:
     assert [item["subject"]["id"] for item in out_bars["items"][MAX_AXIAL_ID]] == ["C1"]
     assert out_bars["items"][AXIAL_FLEXURE_ID] == []
     assert [item["subject"]["id"] for item in out_bars["items"][REINF_LIMITS_ID]] == ["C1"]
-    assert out_bars["not_checked"] == [{"frame_id": "C1", "code": "AXES_UNDECLARED", "gap": "CW-G9"}]
+    assert out_bars["not_checked"] == [
+        {"frame_id": "C1", "code": "AXES_UNDECLARED", "gap": "CW-G9"},
+        {"frame_id": "C1", "code": "host_design_verdict", "gap": "CW-G1"},
+    ]
 
 
 def test_m2_only_symmetric_puts_sole_moment_in_mu() -> None:
@@ -423,7 +433,7 @@ def test_m2_only_symmetric_puts_sole_moment_in_mu() -> None:
     assert items[0]["inputs"]["Mu_kNm"] == 15.0
     assert items[0]["inputs"]["Mu_other_kNm"] == 0.0
     assert items[0]["inputs"]["Pu_kN"] == 800.0
-    assert out["not_checked"] == []
+    assert out["not_checked"] == [{"frame_id": "C1", "code": "host_design_verdict", "gap": "CW-G1"}]
 
 
 @pytest.mark.parametrize(
@@ -525,11 +535,11 @@ def test_registration_describe_and_trace(tmp_path: Path) -> None:
     definition = REGISTRY[CALC_ID]
     assert definition is column_demands
     assert (definition.version, definition.output_kind, definition.verification) == (
-        1,
+        2,
         "harness.column_check_items/1",
         "draft",
     )
-    assert definition.method_source == "eng-harness spec 0013 §4.4.2 (E1 to E6)"
+    assert definition.method_source == "eng-harness spec 0013 §4.4.2 (E1 to E8)"
     assert BASIS_FIELDS == BASIS_PATHS
 
     port, _, _, _ = _setup_port(tmp_path, _base_inputs())
@@ -539,6 +549,7 @@ def test_registration_describe_and_trace(tmp_path: Path) -> None:
         "selection": ["harness.column_selection/1"],
         "forces": ["forces.member_end/1"],
         "sections": ["model.sections/1"],
+        "materials": ["model.materials/1"],
         "layouts": ["basis.engineer_input/1"],
         "combinations": ["basis.engineer_input/1"],
         "basis": ["basis.design_basis/1"],
@@ -558,6 +569,7 @@ def test_registration_describe_and_trace(tmp_path: Path) -> None:
         "selection": (2, None, meta.refs["selection"].result_id),
         "forces": (2, None, meta.refs["forces"].result_id),
         "sections": (2, None, meta.refs["sections"].result_id),
+        "materials": (3, None, meta.refs["materials"].result_id),
         "layouts": (2, None, meta.refs["layouts"].result_id),
         "combinations": (1, None, meta.refs["combinations"].result_id),
         "materials_concrete_fc_MPa": (30.0, "MPa", f"{basis_id}#/fields/materials.concrete_fc_MPa"),
@@ -581,12 +593,18 @@ def test_registration_describe_and_trace(tmp_path: Path) -> None:
     assert steps["max_axial_strength_items"] == (2, None, "spec 0013 4.4.2 E2, E6")
     assert steps["axial_flexure_uniaxial_items"] == (1, None, "spec 0013 4.4.2 E3, E6")
     assert steps["longitudinal_reinforcement_limits_items"] == (2, None, "spec 0013 4.4.2 E5, E6")
-    assert steps["not_checked"] == (1, None, "spec 0013 4.4.2 E2, E3, E6")
+    # C1 and C2 are concrete: each gets host_design_verdict (E8); C2 also has AXES_UNDECLARED (CW-G9).
+    assert steps["not_checked"] == (3, None, "spec 0013 4.4.2 E2, E3, E6, E8")
+    assert steps["host_only"] == (0, None, "spec 0013 4.4.2 E7")
+    assert steps["host_design_verdict_entries"] == (2, None, "spec 0013 4.4.2 E8")
+    assert steps["col_0_material_type"] == ("concrete", None, "spec 0013 4.4.2 E7")
     assert built.outputs == [
         "max_axial_strength_items",
         "axial_flexure_uniaxial_items",
         "longitudinal_reinforcement_limits_items",
         "not_checked",
+        "host_only",
+        "host_design_verdict_entries",
     ]
     step_values = {s.name: s.value for s in built.steps}
     af_item = out["items"][AXIAL_FLEXURE_ID][0]["inputs"]
@@ -778,7 +796,7 @@ def test_missing_refs_sections_spiral_sorting_and_zero_sign() -> None:
     """Missing refs, missing sections, spiral gap, -0.0 normalization, empty selection, and sorting."""
     inp = DemandsInput.model_validate(_base_inputs())
     full_meta = _meta()
-    for missing_name in ("selection", "forces", "sections", "layouts", "combinations", "basis"):
+    for missing_name in ("selection", "forces", "sections", "materials", "layouts", "combinations", "basis"):
         trimmed = InputMeta(refs={k: v for k, v in full_meta.refs.items() if k != missing_name})
         with pytest.raises(ContractError) as caught:
             column_demands(inp, trimmed, TraceBuilder())
@@ -852,8 +870,10 @@ def test_missing_refs_sections_spiral_sorting_and_zero_sign() -> None:
     zero_pu = ma_items[1]["inputs"]["Pu_kN"]
     assert math.copysign(1.0, zero_pu) == 1.0
     assert out_combo["not_checked"] == [
+        {"frame_id": "C1", "code": "host_design_verdict", "gap": "CW-G1"},
         {"frame_id": "C2", "code": "AXES_UNDECLARED", "gap": "CW-G9"},
         {"frame_id": "C2", "code": "FORCES_MISSING", "gap": None},
+        {"frame_id": "C2", "code": "host_design_verdict", "gap": "CW-G1"},
     ]
 
     empty = _base_inputs()
@@ -863,6 +883,7 @@ def test_missing_refs_sections_spiral_sorting_and_zero_sign() -> None:
     assert out_empty == {
         "items": {MAX_AXIAL_ID: [], AXIAL_FLEXURE_ID: [], REINF_LIMITS_ID: []},
         "not_checked": [],
+        "host_only": [],
     }
 
 
@@ -1018,8 +1039,9 @@ def _materials_payload() -> dict[str, Any]:
 def test_non_concrete_material_is_host_only() -> None:
     """AC6 (E7, amendment B-649): a column whose material is not concrete is host_only (MATERIAL_NOT_CONCRETE) with no
     item and no not_checked entry, so its non-square section gets no AXES_UNDECLARED either."""
-    data = _base_inputs() | _materials_payload()
-    data["selection"]["columns"][1]["material"] = "S355"  # C2 is 400x600 without symmetry: a concrete column would be AXES_UNDECLARED
+    data = _base_inputs()
+    # C2 is 400x600 without symmetry: a concrete column would be AXES_UNDECLARED.
+    data["selection"]["columns"][1]["material"] = "S355"
     out = _run_direct(data)
     assert out["host_only"] == [{"frame_id": "C2", "code": "MATERIAL_NOT_CONCRETE", "material_type": "steel"}]
     for check_id in (MAX_AXIAL_ID, AXIAL_FLEXURE_ID, REINF_LIMITS_ID):
@@ -1032,7 +1054,7 @@ def test_concrete_columns_report_host_design_verdict_gap() -> None:
     shape, layout or forces; a steel column never does."""
     # Hand derivation: C1 (C40, symmetric, 2 load rows) gives only the host entry; C2 (C40x60, 3x4 bars) gives
     # AXES_UNDECLARED and the host entry; the list is sorted by frame id and code.
-    out = _run_direct(_base_inputs() | _materials_payload())
+    out = _run_direct(_base_inputs())
     assert out["host_only"] == []
     assert out["not_checked"] == [
         {"frame_id": "C1", "code": "host_design_verdict", "gap": "CW-G1"},
@@ -1040,8 +1062,8 @@ def test_concrete_columns_report_host_design_verdict_gap() -> None:
         {"frame_id": "C2", "code": "host_design_verdict", "gap": "CW-G1"},
     ]
 
-    # No force rows and no layout for C2: FORCES_MISSING and LAYOUT_MISSING, plus the host entry; C1 has FORCES_MISSING too.
-    bare = _base_inputs() | _materials_payload()
+    # No force rows, and no layout for C2: FORCES_MISSING (both), LAYOUT_MISSING (C2), plus the host entry of each.
+    bare = _base_inputs()
     bare["forces"]["rows"] = []
     bare["layouts"]["sections"] = [bare["layouts"]["sections"][0]]
     assert _run_direct(bare)["not_checked"] == [
@@ -1054,12 +1076,11 @@ def test_concrete_columns_report_host_design_verdict_gap() -> None:
 
 
 def test_unknown_material_refused() -> None:
-    """AC7 (E7, amendment B-649): a column material name that is not in materials is INVALID_ARGUMENT, field materials."""
-    data = _base_inputs() | _materials_payload()
+    """AC7 (E7, amendment B-649): a column material not in materials is INVALID_ARGUMENT, field materials."""
+    data = _base_inputs()
     data["selection"]["columns"][0]["material"] = "C99"
     with pytest.raises(ContractError) as caught:
         _run_direct(data)
     detail = caught.value.detail
     assert (detail.code, detail.field) == (ErrorCode.INVALID_ARGUMENT, "materials")
     assert detail.received == "C99"
-

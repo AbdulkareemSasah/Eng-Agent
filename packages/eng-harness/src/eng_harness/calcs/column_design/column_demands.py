@@ -1,16 +1,20 @@
-"""Calc `harness.column_demands` v1: column code-check items and not-checked reasons (spec 0013 4.4.2, E1 to E6).
+"""Calc `harness.column_demands` v2: check items, host-only columns and not-checked reasons (spec 0013 4.4.2,
+E1 to E8; amendment B-649, OQ-Q108, spec Q21).
 
 Purpose: for each selected column, build check items for `max_axial_strength`, `axial_flexure_uniaxial` (only when
 symmetric by geometry and layout: `b_mm == h_mm` and `n_bars_b == n_bars_h`, else `AXES_UNDECLARED` `CW-G9`;
 Mu=|M3|, Mu_other=|M2| except M2-only Mu=|M2|, Mu_other=0 per amendment B-596 / OQ-Q98), and one
 `longitudinal_reinforcement_limits` item per column; report `SHAPE_NOT_CHECKED`, `LAYOUT_MISSING`, `FORCES_MISSING` and
-`AXES_UNDECLARED` in `not_checked`. Converted demands, geometry and layout values are literals equal to E3-E5 trace
-steps; confirmed basis fields (`fc_MPa`, `fy_MPa`, `k_factor`, `ratio_limit`) are `{"$ref"}` references into `basis`.
+`AXES_UNDECLARED` in `not_checked`. Version 2: a column whose material is not concrete (E7) is `host_only` with no item
+and no `not_checked` entry; every concrete column gets the `not_checked` entry `host_design_verdict` (E8, gap `CW-G1`).
+Converted demands, geometry and layout values are literals equal to E3-E5 trace steps; confirmed basis fields (`fc_MPa`,
+`fy_MPa`, `k_factor`, `ratio_limit`) are `{"$ref"}` references into `basis`.
 Units: mm, mm2, kN, kN.m, MPa.
 Errors: `ContractError` `INVALID_ARGUMENT` (forces `sign_convention` enforced by `forces.member_end/1`, missing or
 unconfirmed basis field with `field="basis.fields.<path>"`, `limits.ratio_limit_ratio` above the contract
-`Verdict.ratio_limit` default, missing record reference, unknown column section), `UNIT_MISMATCH` / `OUT_OF_RANGE` on
-basis/layout quantities, `NotImplementedGap` (`CK Q4`) for spiral reinforcement.
+`Verdict.ratio_limit` default, missing record reference, unknown column section, a column material not in `materials`
+with `field="materials"`), `UNIT_MISMATCH` / `OUT_OF_RANGE` on basis/layout quantities, `NotImplementedGap` (`CK Q4`)
+for spiral reinforcement of a concrete column.
 """
 
 import math
@@ -21,7 +25,7 @@ from eng_contract.cited import Cited
 from eng_contract.errors import ContractError, ErrorCode
 from eng_contract.kinds.basis import DesignBasis
 from eng_contract.kinds.forces import MemberEnd, MemberEndForce
-from eng_contract.kinds.model import Rectangular, Sections
+from eng_contract.kinds.model import Materials, MaterialType, Rectangular, Sections
 from eng_contract.params import eng_param
 from eng_contract.refs import RefString
 from eng_contract.units import unit
@@ -63,9 +67,13 @@ REINF_LIMITS_ID = "aci318_14.10_6_1_1.longitudinal_reinforcement_limits"
 ZERO = Cited(value=0, unit="1", source="Geometry: a bar area or cover distance is positive")
 TWO = Cited(value=2, unit="1", source="Geometry: two opposite faces per direction (b and h), AF CS S1")
 FOUR = Cited(value=4, unit="1", source="Geometry: four corner bars counted twice in 2*n_bars_b + 2*n_bars_h (AF CS S1)")
-VERSION = Cited(value=1, unit="1", source="Calc version 1 of spec 0013 §4.4.2; a change of method is a new version")
+VERSION = Cited(
+    value=2, unit="1", source="Calc version 2 of spec 0013 §4.4.2 (B-649); a change of method is a new version"
+)
+CW_G1 = "CW-G1"
+"""Gap of the concrete host design verdict (spec 0013 CW-G1; E8)."""
 
-_REFS = ("selection", "forces", "sections", "layouts", "combinations", "basis")
+_REFS = ("selection", "forces", "sections", "materials", "layouts", "combinations", "basis")
 _RULE = "spec 0013 4.4.2"
 _LOAD_COMBINATION = "load_combination"
 _MM = "mm"
@@ -108,11 +116,12 @@ class ColumnLayout(_M):
 
 
 class DemandsInput(CalcInput):
-    """Selection, member-end forces, sections, layouts, combinations and design basis, all by reference."""
+    """Selection, member-end forces, sections, materials, layouts, combinations and design basis, all by reference."""
 
     selection: ColumnSelection = _ref("harness.column_selection/1")
     forces: MemberEnd = _ref("forces.member_end/1")
     sections: Sections = _ref("model.sections/1")
+    materials: Materials = _ref("model.materials/1")
     layouts: ColumnLayout = _ref("basis.engineer_input/1")
     combinations: Annotated[list[Label], Field(min_length=NONEMPTY)] = _ref("basis.engineer_input/1")
     basis: DesignBasis = _ref("basis.design_basis/1")
@@ -132,8 +141,14 @@ class _CheckItem(_M):
 
 class _NotChecked(_M):
     frame_id: str
-    code: Literal["FORCES_MISSING", "AXES_UNDECLARED", "SHAPE_NOT_CHECKED", "LAYOUT_MISSING"]
+    code: Literal["FORCES_MISSING", "AXES_UNDECLARED", "SHAPE_NOT_CHECKED", "LAYOUT_MISSING", "host_design_verdict"]
     gap: str | None = None
+
+
+class _HostOnly(_M):
+    frame_id: str
+    code: Literal["MATERIAL_NOT_CONCRETE"]
+    material_type: str
 
 
 class DemandsBody(_M):
@@ -141,6 +156,7 @@ class DemandsBody(_M):
 
     items: dict[str, list[_CheckItem]]
     not_checked: list[_NotChecked]
+    host_only: list[_HostOnly] = Field(default_factory=list)
 
 
 def _refuse_basis(code: ErrorCode, path: str, why: str, **extra: Any) -> ContractError:
@@ -225,6 +241,22 @@ def _resolve_quantity(
     return raw * unit(field.unit).factor / unit(target_unit).factor, [input_name]
 
 
+def _material_types(materials: Materials, frame_materials: list[tuple[str, str]]) -> dict[str, MaterialType]:
+    """E7: the type of the material of each selected column; a name that is not in `materials` is refused."""
+    by_name = {row.name: row.type for row in materials.materials}
+    types: dict[str, MaterialType] = {}
+    for frame_id, material in frame_materials:
+        if (kind := by_name.get(material)) is None:
+            raise ContractError(
+                ErrorCode.INVALID_ARGUMENT,
+                f"material {material} of column {frame_id} is not in materials",
+                field="materials",
+                received=material,
+            )
+        types[frame_id] = kind
+    return types
+
+
 def _to_finite_float(exact: Fraction, what: str) -> float:
     """Convert `exact` once to a positive finite binary64 float."""
     try:
@@ -242,8 +274,8 @@ def _to_finite_float(exact: Fraction, what: str) -> float:
     id="harness.column_demands",
     version=int(VERSION.value),
     output_kind="harness.column_check_items/1",
-    title="Column check items: demand sign, axes, length, layout and not-checked reasons",
-    method_source="eng-harness spec 0013 §4.4.2 (E1 to E6)",
+    title="Column check items: material split, demand sign, axes, length, layout and not-checked reasons",
+    method_source="eng-harness spec 0013 §4.4.2 (E1 to E8)",
     verification="draft",
 )
 def column_demands(inp: DemandsInput, meta: InputMeta, trace: TraceBuilder) -> DemandsBody:
@@ -264,6 +296,11 @@ def column_demands(inp: DemandsInput, meta: InputMeta, trace: TraceBuilder) -> D
     trace.input("sections", len(inp.sections.frame_sections), ref=refs["sections"])
     trace.input("layouts", len(inp.layouts.sections), ref=refs["layouts"])
     trace.input("combinations", len(inp.combinations), ref=refs["combinations"])
+    trace.input("materials", len(inp.materials.materials), ref=refs["materials"])
+    columns = sorted(inp.selection.columns, key=lambda col: col.frame_id)
+    # E7 is decided first, for every selected column (amendment B-649).
+    types = _material_types(inp.materials, [(col.frame_id, col.material) for col in columns])
+    concrete_ids = {fid for fid, kind in types.items() if kind is MaterialType.CONCRETE}
     basis_refs = _read_basis(inp.basis, refs["basis"], trace)
     traced_basis = set(BASIS_FIELDS)
 
@@ -273,14 +310,13 @@ def column_demands(inp: DemandsInput, meta: InputMeta, trace: TraceBuilder) -> D
     sections = {row.name: row for row in inp.sections.frame_sections}
     layouts = {row.section: row for row in inp.layouts.sections}
     wanted_combos = set(inp.combinations)
-    columns = sorted(inp.selection.columns, key=lambda col: col.frame_id)
 
     for col in columns:
         sec = sections.get(col.section)
         if sec is None:
             message = f"section {col.section} of column {col.frame_id} is not in the sections"
             raise ContractError(ErrorCode.INVALID_ARGUMENT, message, field="sections", received=col.section)
-        if isinstance(sec.shape, Rectangular):
+        if col.frame_id in concrete_ids and isinstance(sec.shape, Rectangular):
             layout = layouts.get(col.section)
             if layout is not None and layout.transverse_kind == "spiral":
                 raise NotImplementedGap(
@@ -303,6 +339,7 @@ def column_demands(inp: DemandsInput, meta: InputMeta, trace: TraceBuilder) -> D
     axial_flexure_items: list[_CheckItem] = []
     reinf_limits_items: list[_CheckItem] = []
     not_checked: list[_NotChecked] = []
+    host_only: list[_HostOnly] = []
 
     fc_ref = basis_refs[_FC]
     fy_ref = basis_refs[_FY]
@@ -312,6 +349,20 @@ def column_demands(inp: DemandsInput, meta: InputMeta, trace: TraceBuilder) -> D
     for col_idx, col in enumerate(columns):
         fid = col.frame_id
         c_tag = f"col_{col_idx}"
+        trace.step(
+            f"{c_tag}_material_type",
+            types[fid].value,
+            unit=None,
+            formula="materials[material].type",
+            source=f"{_RULE} E7",
+            uses=["selection", "materials"],
+        )
+        if fid not in concrete_ids:
+            # E7: no item, no not_checked entry; the host verdict alone decides this column (CW-G5).
+            host_only.append(_HostOnly(frame_id=fid, code="MATERIAL_NOT_CONCRETE", material_type=types[fid].value))
+            continue
+        # E8: the host reply holds no concrete column design (CW-G1), whatever the shape, layout or forces.
+        not_checked.append(_NotChecked(frame_id=fid, code="host_design_verdict", gap=CW_G1))
         shape = sections[col.section].shape
         # E2 before E6 (spec 0013 §4.4.2): missing combination rows are reported even when shape/layout exit.
         col_rows = rows_by_col.get(fid, [])
@@ -502,7 +553,21 @@ def column_demands(inp: DemandsInput, meta: InputMeta, trace: TraceBuilder) -> D
                 )
 
     not_checked.sort(key=lambda item: (item.frame_id, item.code))
-    all_uses = ["selection", "forces", "sections", "layouts", "combinations"]
+    all_uses = ["selection", "forces", "sections", "materials", "layouts", "combinations"]
+    trace.step(
+        "host_only",
+        len(host_only),
+        formula="selected columns whose material type is not concrete",
+        source=f"{_RULE} E7",
+        uses=["selection", "materials"],
+    )
+    trace.step(
+        "host_design_verdict_entries",
+        len(concrete_ids),
+        formula="one host_design_verdict entry per concrete column",
+        source=f"{_RULE} E8",
+        uses=["selection", "materials"],
+    )
     trace.step(
         "max_axial_strength_items",
         len(max_axial_items),
@@ -527,8 +592,8 @@ def column_demands(inp: DemandsInput, meta: InputMeta, trace: TraceBuilder) -> D
     trace.step(
         "not_checked",
         len(not_checked),
-        formula="selected columns with SHAPE_NOT_CHECKED, LAYOUT_MISSING, FORCES_MISSING or AXES_UNDECLARED",
-        source=f"{_RULE} E2, E3, E6",
+        formula="concrete columns with a not_checked code (E2, E6, E8 codes)",
+        source=f"{_RULE} E2, E3, E6, E8",
         uses=all_uses,
     )
     trace.output(
@@ -536,6 +601,8 @@ def column_demands(inp: DemandsInput, meta: InputMeta, trace: TraceBuilder) -> D
         "axial_flexure_uniaxial_items",
         "longitudinal_reinforcement_limits_items",
         "not_checked",
+        "host_only",
+        "host_design_verdict_entries",
     )
     return DemandsBody(
         items={
@@ -544,4 +611,5 @@ def column_demands(inp: DemandsInput, meta: InputMeta, trace: TraceBuilder) -> D
             REINF_LIMITS_ID: reinf_limits_items,
         },
         not_checked=not_checked,
+        host_only=host_only,
     )

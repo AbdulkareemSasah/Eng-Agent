@@ -136,9 +136,7 @@ def _items(
 def _basis(top_n: int = 5) -> dict[str, Any]:
     return {
         "template": None,
-        "fields": {
-            "report.top_n": {"value": top_n, "unit": None, "source": SRC, "confirmed": True, "citation": None}
-        },
+        "fields": {"report.top_n": {"value": top_n, "unit": None, "source": SRC, "confirmed": True, "citation": None}},
     }
 
 
@@ -176,7 +174,9 @@ def test_code_pack_gap_ids_reach_row() -> None:
     """
     verdicts = [
         _verdict(AXIAL_FLEXURE, "C1", "NEEDS_ENGINEER", unit="kN.m", station=0.0, case="ULS1", trace_ref="#/traces/0"),
-        _verdict(AXIAL_FLEXURE, "C1", "NEEDS_ENGINEER", unit="kN.m", station=3000.0, case="ULS2", trace_ref="#/traces/1"),
+        _verdict(
+            AXIAL_FLEXURE, "C1", "NEEDS_ENGINEER", unit="kN.m", station=3000.0, case="ULS2", trace_ref="#/traces/1"
+        ),
         _verdict(AXIAL_FLEXURE, "C1", "PASS", 0.5, unit="kN.m", station=0.0, case="ULS1", trace_ref="#/traces/2"),
         _verdict(AXIAL_FLEXURE, "C9", "NEEDS_ENGINEER", unit="kN.m", station=0.0, case="ULS1", trace_ref="#/traces/3"),
     ]
@@ -227,7 +227,7 @@ def test_host_design_verdict_gap_needs_engineer() -> None:
 def test_host_only_column_status_from_host() -> None:
     """AC8, R2 (amendment B-649): a steel column in items.host_only has the status of its host members only.
 
-    C1 has a host PASS (0.4): status PASS, not_checked and gaps empty. C2 has no host verdict: no member, NEEDS_ENGINEER.
+    C1 has a host PASS (0.4): status PASS, not_checked and gaps empty. C2 has no host verdict: NEEDS_ENGINEER.
     """
     out = _run(
         {

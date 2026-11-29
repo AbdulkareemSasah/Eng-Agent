@@ -189,11 +189,11 @@ def test_registration_and_kinds() -> None:
     assert definition.method_source == "eng-harness spec 0013 §4.4.1 (L1 to L3); eng-harness spec 0003 §4.11 P2"
     review = REGISTRY["harness.column_review"]
     assert (review.version, review.output_kind, review.verification) == (
-        1,
+        2,
         "harness.column_review/1",
         "draft",
     )
-    assert review.method_source == "eng-harness spec 0013 §4.4.3 (R1 to R4); eng-harness spec 0003 §4.9 (S2, S5)"
+    assert review.method_source == "eng-harness spec 0013 §4.4.3 (R1 to R5); eng-harness spec 0003 §4.9 (S2, S5)"
     assert (
         column_select,
         column_demands,
