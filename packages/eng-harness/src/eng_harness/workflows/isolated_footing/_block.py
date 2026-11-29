@@ -108,11 +108,14 @@ def _cases_ref(ref: Ref, field: str) -> Ref:
     return ref if "#" in ref.ref else _pointer(ref, f"/fields/{field}/value")
 
 
-async def _copy(ctx: Any, kind: str, sources: Sequence[_Source], wanted: dict[str, Ref]) -> Ref:
+async def _copy(ctx: Any, kind: str, sources: Sequence[_Source], wanted: dict[str, Ref]) -> Ref | None:
     """Fold sources in storage order, keeping each selected row from its last applicable source."""
     active = ((ref, [key for key in ids if wanted.get(key) == ref]) for ref, ids in sources)
     participating = ((ref, ids) for ref, ids in active if ids)
-    base, ids = next(participating)
+    first = next(participating, None)
+    if first is None:
+        return None
+    base, ids = first
     selected = list(ids)
     extras = list(participating)
     calc = f"harness.footing_rows_{kind}"
@@ -195,21 +198,25 @@ async def _checks(
 
 
 async def _reasons(ctx: Any, verdict_sets: dict[str, Ref]) -> dict[str, str]:
-    """Retain a non-passing verdict's trace reason, using the B-635 reason for partial contact."""
+    """Read the terminal precondition or gap note of each NEEDS_ENGINEER verdict."""
     reasons: dict[str, str] = {}
     for family, ref in verdict_sets.items():
         record = cast(_Row, (await ctx.read(ref)).data)
         for verdict in record["verdicts"]:
             trace = verdict["trace_ref"]
-            if verdict["status"] in {"PASS", "FAIL"} or trace is None:
+            if verdict["status"] != _NEEDS or trace is None:
                 continue
             key = verdict["subject"]["id"]
             evidence = cast(_Row, (await ctx.read(ref, trace.removeprefix("#"))).data)
-            for message in evidence["messages"]:
-                if family == "bearing" and message.startswith("FULL_CONTACT ("):
-                    reasons[key] = "G-1"
-                else:
-                    reasons.setdefault(key, message)
+            # The runner records input notes first and appends `CODE (clause): reason` when the check stops.
+            message = next(reversed(evidence["messages"]), "")
+            code, opening, detail = message.partition(" (")
+            if not opening or "): " not in detail or ": " in code:
+                continue
+            if family == "bearing" and code == "FULL_CONTACT":
+                reasons[key] = "G-1"
+            else:
+                reasons.setdefault(key, code)
     return reasons
 
 
@@ -264,12 +271,13 @@ async def design_isolated_footing(ctx: Any, inp: DesignIsolatedFootingInput) -> 
     )
     dims: dict[str, Ref] = {}
     designs: dict[str, Ref] = {}
+    checked_designs: dict[str, Ref] = {}
     statuses: dict[str, Ref] = {}
     closures: list[FootingClosure] = []
     decisions: list[FootingDecision] = []
     verdict_sets: list[Ref] = []
     rounds: list[Ref] = []
-    checked_designs: list[_Source] = []
+    design_sources: list[_Source] = []
     checked_statuses: list[_Source] = []
 
     def close(key: str, status: str, reason: str | None) -> None:
@@ -289,7 +297,10 @@ async def design_isolated_footing(ctx: Any, inp: DesignIsolatedFootingInput) -> 
         dims[key] = plan.ref
         if row["status"] == _NEEDS:
             close(key, _NEEDS, row["reason"])
-    if not dims:
+    limit = ctx.basis.count("attempts.footing_rounds") if dims else None
+    if not limit:
+        for key in list(dims):
+            close(key, _NEEDS, "ATTEMPTS_EXHAUSTED")
         return DesignIsolatedFootingOutput(
             design=None,
             status=None,
@@ -306,8 +317,10 @@ async def design_isolated_footing(ctx: Any, inp: DesignIsolatedFootingInput) -> 
     factored = cast("list[str]", (await ctx.read(_cases_ref(inp.factored_cases, "factored_cases"))).data)
     early = inp.engineer_plan, inp.engineer_depth, inp.engineer_spacing
 
-    async for attempt in ctx.attempts(ctx.basis.count("attempts.footing_rounds")):
+    async for attempt in ctx.attempts(limit):
         layout_dims = await _copy(ctx, "dims", dim_sources, dims)
+        if layout_dims is None:
+            raise ValueError("open footings have no dimensions source")
         layout = await ctx.calc(
             "harness.footing_layout",
             {
@@ -327,18 +340,21 @@ async def design_isolated_footing(ctx: Any, inp: DesignIsolatedFootingInput) -> 
             break
 
         ids = list(dims)
-        design = await _copy(ctx, "design", [(layout.ref, ids)], designs)
+        design = await _copy(ctx, "design", [(layout.ref, ids)], dict.fromkeys(ids, layout.ref))
+        if design is None:
+            raise ValueError("open footings have no layout source")
         families = await _checks(ctx, inp, design, await _rows(ctx, design), subjects, reactions, service, factored)
         verdict_sets.extend(families.values())
         status = await ctx.calc("harness.footing_status", {"subjects": inp.subjects, "design": design, **families})
-        checked_designs.append((design, ids))
+        design_sources.append((design, ids))
         checked_statuses.append((status.ref, ids))
         rows = await _rows(ctx, status.ref)
         reasons = await _reasons(ctx, families) if any(row["closure"] == "needs_engineer" for row in rows) else {}
         failing = []
         for row in rows:
             key = row["id"]
-            designs[key], statuses[key] = design, status.ref
+            designs[key] = checked_designs[key] = design
+            statuses[key] = status.ref
             if row["closure"] == "passed":
                 close(key, "PASSED", None)
             elif row["closure"] == "needs_engineer":
@@ -383,10 +399,8 @@ async def design_isolated_footing(ctx: Any, inp: DesignIsolatedFootingInput) -> 
         if not dims:
             break
 
-    design_out = (
-        await _copy(ctx, "design", checked_designs, {key: designs[key] for key in statuses}) if statuses else None
-    )
-    status_out = await _copy(ctx, "status", checked_statuses, statuses) if statuses else None
+    design_out = await _copy(ctx, "design", design_sources, checked_designs)
+    status_out = await _copy(ctx, "status", checked_statuses, statuses)
     return DesignIsolatedFootingOutput(
         design=design_out,
         status=status_out,
