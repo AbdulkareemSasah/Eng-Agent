@@ -9,6 +9,9 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+import pytest
+from eng_contract.errors import ContractError, ErrorCode
+from fakes.ports import Raise
 from workflows.ctx_flows import flow
 from workflows.rig import make_rig, request
 
@@ -41,3 +44,15 @@ def test_block_exception_escalates(tmp_path: Path) -> None:
     assert second.escalation.reason == "unhandled_error"
     assert "KeyError" in second.escalation.detail
     assert rig.types(first.run_id)[-2:] == [T.RUN_RESUMED, T.RUN_ESCALATED]
+
+
+def test_port_contract_error_still_propagates(tmp_path: Path) -> None:
+    """A `ContractError` raised by a port is not block code's error: it propagates out of `run` (spec 4.4.2)."""
+    rig = make_rig(tmp_path)
+    rig.host.script("read_a", Raise(ContractError(ErrorCode.NOT_FOUND, "the port is down")))
+
+    async def body(ctx: Any) -> list[str]:
+        return [(await ctx.tool("read_a", {"n": 0})).ref.ref]
+
+    with pytest.raises(ContractError, match="the port is down"):
+        asyncio.run(rig.engine(flow(body)).start(request()))
