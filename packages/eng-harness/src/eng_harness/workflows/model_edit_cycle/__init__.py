@@ -13,7 +13,7 @@ from eng_contract.refs import Ref
 from eng_contract.verdicts import VerdictStatus
 from pydantic import BaseModel, ConfigDict
 
-from eng_harness.block import FieldSpec, ModelFile, workflow
+from eng_harness.block import FieldSpec, ModelFile, block, workflow
 from eng_harness.ctx import ModelHandle
 from eng_harness.workflows.model_edit_cycle._change_set import (
     REFUSED_KIND_GAPS,
@@ -34,6 +34,7 @@ from eng_harness.workflows.model_edit_cycle._cycle import (
 )
 from eng_harness.workflows.model_edit_cycle._finish import (
     PromoteInput,
+    PromoteOutput,
     SignOffInput,
     TurnOnlyInput,
     engineer_turn_only,
@@ -52,9 +53,12 @@ __all__ = [
     "ChangeSetSettings",
     "EditCycleInput",
     "EditCycleOutput",
+    "FinishInput",
+    "FinishOutput",
     "apply_change_set",
     "edit_cycle_once",
     "engineer_turn_only",
+    "finish",
     "model_edit_cycle",
     "obtain_change_set",
     "promote_revision",
@@ -141,9 +145,29 @@ class EditCycleOutput(BaseModel):
     signed: bool
 
 
+class FinishInput(PromoteInput):
+    """The model to promote and the output references to show at sign-off."""
+
+    outputs: tuple[tuple[str, Ref], ...]
+
+
+class FinishOutput(PromoteOutput):
+    """The promotion result and the engineer's sign-off."""
+
+    signed: bool
+
+
+@block(name="finish", version=1)
+async def finish(ctx: Any, inp: FinishInput) -> FinishOutput:
+    """Promote the accepted revision, then request sign-off (spec 0007 steps 16 and 17)."""
+    promoted = await ctx.block(promote_revision, PromoteInput(model=inp.model))
+    signed = await ctx.block(sign_off_run, SignOffInput(outputs=inp.outputs))
+    return FinishOutput(**promoted.model_dump(), signed=signed.signed)
+
+
 @workflow(
     name="model_edit_cycle",
-    version=1,
+    version=2,
     description="Edit an existing model on a working copy: read, change set, approval, write, read back, analysis.",
     min_server_builds={"sasaah-csi-mcp": CSI_BUILD},
     always_ask=("csi_unlock_model",),

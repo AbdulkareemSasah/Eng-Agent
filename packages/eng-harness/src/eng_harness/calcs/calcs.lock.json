@@ -1,152 +1,152 @@
 {
   "calcs": [
     {
-      "content_sha256": "634e94382747892c4d68346ffac2ddfe7805ea23229f7b236f00f3976190bd8b",
+      "content_sha256": "c8b8d47042abc6406bfd57baa6eb1b099adca299ec3e72af958c44731d2611d9",
       "id": "harness.analysis_summary",
       "version": 1
     },
     {
-      "content_sha256": "8e19856219a45d09ef7c0a1bf733a2ed59f6934c8b625d37703eaf80ded5508b",
+      "content_sha256": "43a1202f935170f772c81f4091ab7fc6e8c62f384739ed1761635f2920fec7ad",
       "id": "harness.change_set_check",
-      "version": 1
+      "version": 2
     },
     {
-      "content_sha256": "f7ba40d7eaee4e90db114d570a12c421a330af48c8d0203ec10403fbaa267427",
+      "content_sha256": "fc122a51ea3962c1178ac292683db083bc14fbad13991956db294c55b75a1e82",
       "id": "harness.column_change_set",
       "version": 1
     },
     {
-      "content_sha256": "024fbedf004ce2ad7fbb23a9dbc82d5fa4ae8de7c138a49d6651d3a5c0cbb166",
+      "content_sha256": "ba02f0024d42c966e3b2bf3aab58ad9e631b97ba12627af38936484b23c3f028",
       "id": "harness.column_demands",
       "version": 2
     },
     {
-      "content_sha256": "bcc76b13c22ede2bea7054cd8b115efdd763308cbcf81ebae886cb569626df5a",
+      "content_sha256": "4669156cff61a87c233aced11b699c709ec0b56da788ed23c6b4d8ccbbe753bf",
       "id": "harness.column_review",
       "version": 2
     },
     {
-      "content_sha256": "a70295c687ed93ea0366ef4c60b9de70f584a05c75037512a8aca2260536e4e6",
+      "content_sha256": "386a27924a8e4ad49986fcc16fb65c3ee72659b8816a8e0a9d2879c46c6d535f",
       "id": "harness.column_section_match",
       "version": 1
     },
     {
-      "content_sha256": "e5ad30fc7592b38434aac8fa48c108ee1899e096c99f4d034019107dfea13364",
+      "content_sha256": "e11ffcda8712b7cc42ff8fba48bcfa4671ce1e8703daf646e62731fadbd50e91",
       "id": "harness.column_select",
       "version": 1
     },
     {
-      "content_sha256": "ca70d586b52b647b7fcab5863c62e7175965e9348d73984779ebf9fed0fb5c35",
+      "content_sha256": "6b4bfc5f11b2f1b0768ff40424ad276955405b28524a427685ed0ccb32c10d21",
       "id": "harness.design_summary",
       "version": 1
     },
     {
-      "content_sha256": "1fea54b7b599b1579726a3c9ed1d4f3cedb1f8ffb8f751a3ed8f4d7c92efd123",
+      "content_sha256": "661fdb8286480e44984410aea15e95ce2354dd7a777f7c40784bd9e5e92a772c",
       "id": "harness.expected_effects",
       "version": 1
     },
     {
-      "content_sha256": "9db96b393b62f4bfb89cb3d86aa101b0155f799fa8330ce8fc30e3e71e2caad8",
+      "content_sha256": "a63b20cecacc85caf41b46060db7b0464e7e49b61946f697792b41d47553e3b4",
       "id": "harness.footing_layout",
       "version": 1
     },
     {
-      "content_sha256": "8330ffa4b1adb261a28ef2e2132a37c9b80ff851911d8629cd6ca0020ccdf805",
+      "content_sha256": "33f8f8c3a51f88ca246293d5ce8482910d7696f13764a50e3c41e2e7bcd97417",
       "id": "harness.footing_plan_size",
       "version": 1
     },
     {
-      "content_sha256": "0113f25a59d1a07250be40728493ea099f775dbf6b122aa0cea903fc7bcdc8b0",
+      "content_sha256": "646b8e34b0baa1a3f72de37904faf392481e7f6cac7577a037913929bfbc0f8f",
       "id": "harness.footing_resize",
       "version": 1
     },
     {
-      "content_sha256": "905e1b5a9b72762bd84d884428552bc765f8e85da8f0f0d76d4d974d8a872361",
+      "content_sha256": "4083a4b36439d54f3324ecaa1b85183bb5803a2b0cb0697b1b76b5bdf1f71603",
       "id": "harness.footing_rows_design",
       "version": 1
     },
     {
-      "content_sha256": "3dafef05b3c2cbbe711ead6a72f7aec3525916281bd79c5ec79827bcc8fa2824",
+      "content_sha256": "9c2cb40078cca68da02717befb96e47c0e21d16ad7ebf7ad4c3e3dd331871656",
       "id": "harness.footing_rows_dims",
       "version": 1
     },
     {
-      "content_sha256": "42ebdf30ff93cb99ba50106db391ddde218c33453173b8364c43bb0a4f76c2d6",
+      "content_sha256": "6ca81d3aa92697e0819fbdd2c2ef59dc9593aa808e013ce3c4a8b05ba18d7b49",
       "id": "harness.footing_rows_status",
       "version": 1
     },
     {
-      "content_sha256": "33cbacc451ea811e6dfc87197d2f719d96e5287b272e7abb1f0593f1c89e92fd",
+      "content_sha256": "1de59f0270aabe81c6f12fbdd2c7090c2d79c8798df49f3fc97a92e3fcabf9f9",
       "id": "harness.footing_rows_subjects",
       "version": 1
     },
     {
-      "content_sha256": "6e165b4f5803e682bcd1205f4d71663f1bb939f54d77357d67f884edf25615c2",
+      "content_sha256": "497edb2ba89bdd8dd8832ad1ef79c328c287e5afb299b35a8b82525f89bfb82f",
       "id": "harness.footing_schedule",
       "version": 1
     },
     {
-      "content_sha256": "d10b33ad332b2d0757a531fc5ba638104428654ab4f526f604933875f5c9a469",
+      "content_sha256": "50a1e39ae6144d2b7327f3eaf3a708d4985ac19005be57561f5063a30a0c8362",
       "id": "harness.footing_status",
       "version": 1
     },
     {
-      "content_sha256": "273136e554ad7d750c5027e9d172004847eb0e03ee20141ff914efd015255457",
+      "content_sha256": "6b7ddcca6b0a9d4ca06898db5a480c9d3016b7aaf5ac6ef21e0275998381fd33",
       "id": "harness.footing_subjects",
       "version": 1
     },
     {
-      "content_sha256": "9c6b2c12b7d637c069632eb5116bac477b73f183fff4f30ad3e15130ab7d0342",
+      "content_sha256": "672b8750a744e446e9a1b212d5ad9c3fdb2a824fbeb98dd2f8695cf329727395",
       "id": "harness.frame_element_map",
       "version": 1
     },
     {
-      "content_sha256": "eca43bde6ddb2e420c22e2cb561a8d34cbc60d9f799e8140bdfc933def8c1f8e",
+      "content_sha256": "acf3ac79c481be22245ccf12c3848382b2fbded8bc86950ee04c547bbbc41b9b",
       "id": "harness.host_design_verdicts",
       "version": 1
     },
     {
-      "content_sha256": "104880a4f26188105e01fba271c396a92a95ff843d6bf9e1d55cab5d2d3b5b66",
+      "content_sha256": "2a2929dd212b3a5bb1b265276e2682423c602cea15714ffef19f5daea0e2d7d3",
       "id": "harness.model_diff",
       "version": 1
     },
     {
-      "content_sha256": "027188b390c0162e355856b63af322a8584e400ec68331db0527bc97a4664560",
+      "content_sha256": "f9d64a850414092d540a6ca8f70a464f3876ccac17b82d619e9b80422531f9ee",
       "id": "harness.model_fingerprint",
       "version": 1
     },
     {
-      "content_sha256": "5c3455b113c71eeee12cd4f0b2030379477649a6bb6335791a788cb4f133e286",
+      "content_sha256": "e7bbd979ee892f55ec6ee80e1f8da18c7fe576b35a5597d57fb28683aa715032",
       "id": "harness.placement_compare",
       "version": 1
     },
     {
-      "content_sha256": "7e933fbf37da13df38440aaa85596a47860d3642ef9020180090ef746b8b4b2b",
+      "content_sha256": "b7e45380cc6892ac57e6ed3e3b103af0fba8c826990750745d47559c1b4d758d",
       "id": "harness.reactions_to_joint_loads",
       "version": 1
     },
     {
-      "content_sha256": "b0c4f8c5e3a3e07731fe466ddf293da4005a3f997db58c4fef4a1ac0c7acfc48",
+      "content_sha256": "4eeb3914a9bfd53f2714fdff38e08bd7720824262a339cebe27420284e544c61",
       "id": "harness.readback_check",
       "version": 1
     },
     {
-      "content_sha256": "deda01db248d7d54c4149e5aa17fd00f26dce591bf0f186ac93aa5b1226dbc13",
+      "content_sha256": "bb69487f80b71d44c6e16dafb963cbd2693a693e607ad4ef8035b8cc2d22c407",
       "id": "harness.revit_column_readback",
       "version": 1
     },
     {
-      "content_sha256": "4fccf0a7af5080ee5cf18106775026f5a6f95880da84212f1c895166d487fbb7",
+      "content_sha256": "d4ab4deb5bd6fefdf45b83003c4d7aaa1207b2fcb9b84d9d1ea4dbd467cec331",
       "id": "harness.revit_column_update",
       "version": 1
     },
     {
-      "content_sha256": "98425f3aed8d727b293ce1873ba862179052f09aadd98509d15bfa67c6165814",
+      "content_sha256": "4514ceaae8e56abb8a7fe2a45706df541b9f5fdffd3d81bad23ef9e41e0594be",
       "id": "harness.safe_equilibrium",
       "version": 1
     },
     {
-      "content_sha256": "cb8b9c12cd248a2d39f1025969ec2ab389a2002ba7474e73d2b22f90e40b9069",
+      "content_sha256": "b4dcd51a13e5741a8f0974ac88b0594aad757f25424f16bcb041c2bc54d3d2a7",
       "id": "harness.section_round",
       "version": 1
     }

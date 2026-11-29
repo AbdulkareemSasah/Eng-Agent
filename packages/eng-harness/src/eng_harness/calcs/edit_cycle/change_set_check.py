@@ -4,8 +4,8 @@ Purpose: resolve each item's selection to sorted explicit names (K1), check ever
 target and property and an item id that is not a page token (K3), check each value's source, unit and bounds (K4), name
 the gap of a refused kind (K5), warn where the engineer changed a property an item also sets (K6), and fail on any
 error (K7).
-Inputs: `change_set` (the answer field), the step 3 read set as flat fields (`frames`, `areas`, `sections`,
-`restraints`), `names` (`harness.csi_name_lists/1`), `diff` (the step 4 `harness.model_diff/1`) and `basis`.
+Inputs: `change_set` (an answer field or a generated record), the step 3 read set as flat fields (`frames`, `areas`,
+`sections`, `restraints`), `names` (`harness.csi_name_lists/1`), `diff` (the step 4 `harness.model_diff/1`) and `basis`.
 Units: a value is compared exactly in the canonical unit of its quantity kind (the unit of its bounds), converted by
 `eng_contract.units`; the bounds are the `bounds.*` fields of spec 0007 4.8. Resolved values hold references only, each
 pointing at the number: `.../value` of a basis field, `.../value_<suffix>` of an input (K4), so step 8 passes it as the
@@ -27,7 +27,9 @@ from pydantic import BaseModel, ConfigDict
 
 from eng_harness.calc import CalcInput, InputMeta, TraceBuilder, calc
 from eng_harness.calcs._compare import as_fraction
+from eng_harness.calcs.column_design.change_set import ChangeSetBody
 from eng_harness.kinds.calcs import Change, ModelDiff
+from eng_harness.kinds.column_design import GeneratedChangeSet
 from eng_harness.kinds.edit_cycle import CsiNameLists, Issue, ResolvedItem, ResolvedValue
 from eng_harness.workflows.model_edit_cycle._change_set import ChangeSetDraft, refused_gap
 
@@ -52,6 +54,8 @@ _RESERVED_IDS = ("revision", "unlock")
 """K3 (spec 0007 4.4.1): an item id is a page token of spec 0006 AC49 (`[A-Za-z0-9_.-]`, at most 64) less the 7 of the
 field prefix `reject_` and `reason_` (1 to 57 characters), and not an id step 6 adds to the preview itself."""
 _REFS = ("change_set", "frames", "areas", "sections", "restraints", "names", "diff", "basis")
+_ANSWER_KIND = "basis.engineer_input/1"
+_GENERATED_KIND = "harness.generated_change_set/1"
 _VALUES = (
     ("wall_section", "thickness", "length", "/thickness_mm"),
     ("frame_uniform_load", "w", "line_load", "/w_kN_m"),
@@ -86,7 +90,9 @@ def _ref(kind: str, default: Any = ...) -> Any:
 class CheckInput(CalcInput):
     """The change set, the step 3 read set, the name lists, the step 4 difference report and the basis."""
 
-    change_set: ChangeSetDraft = _ref("basis.engineer_input/1")
+    change_set: ChangeSetDraft | GeneratedChangeSet | ChangeSetBody = eng_param(
+        ..., ref_capable=True, ref_kinds={_ANSWER_KIND, _GENERATED_KIND}, engineering_quantity=True
+    )
     frames: FramePlacements = _ref(_FRAMES)
     areas: AreaPlacements = _ref(_AREAS)
     sections: Sections | None = _ref(_SECTIONS, None)
@@ -293,7 +299,7 @@ def _conflicts(
 
 @calc(
     id="harness.change_set_check",
-    version=1,
+    version=2,
     output_kind="harness.change_set_check/1",
     title="Change-set check against the model state, the names and the basis bounds",
     method_source="eng-harness spec 0007 §4.4.1 (K1 to K7); 18 §4 step 5",
@@ -308,9 +314,20 @@ def change_set_check(inp: CheckInput, meta: InputMeta, trace: TraceBuilder) -> C
         if (ref := meta.refs.get(name)) is None:
             raise ContractError(ErrorCode.INVALID_ARGUMENT, "each input must be a record reference", field=name)
         refs[name] = ref.result_id
+    change_ref = meta.refs["change_set"]
+    change_set = inp.change_set
+    answer = isinstance(change_set, ChangeSetDraft)
+    if change_ref.kind != (_ANSWER_KIND if answer else _GENERATED_KIND):
+        raise ContractError(ErrorCode.INVALID_ARGUMENT, "change set does not match its record kind", field="change_set")
+    items = change_set.items
+    if len({item.id for item in items}) != len(items):
+        raise ContractError(ErrorCode.INVALID_ARGUMENT, "change-set item ids must be unique", field="change_set")
     check = _Check(inp, refs, read_bounds(inp.basis, refs["basis"], trace))
-    items = inp.change_set.items
-    trace.input("items", len(items), ref=f"{refs['change_set']}#/{ANSWER_FIELD}")
+    if isinstance(change_set, ChangeSetDraft):
+        trace.input("items", len(items), ref=f"{change_ref.result_id}#/{ANSWER_FIELD}")
+    else:
+        trace.input("source", change_set.source, ref=f"{change_ref.result_id}#/source")
+        trace.input("items", len(items), ref=f"{change_ref.result_id}#/items")
     changes: dict[tuple[str, tuple[str, ...]], list[Change]] = {}
     for change in inp.diff.changes:
         changes.setdefault((change.section, tuple(change.key)), []).append(change)

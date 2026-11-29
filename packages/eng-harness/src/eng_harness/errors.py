@@ -48,6 +48,7 @@ class HarnessCode(StrEnum):
     BASIS_INCOMPLETE = "BASIS_INCOMPLETE"
     SERVER_CHECK_FAILED = "SERVER_CHECK_FAILED"
     RUN_CLASS_MISMATCH = "RUN_CLASS_MISMATCH"
+    MODE_NOT_ALLOWED = "MODE_NOT_ALLOWED"
     RUN_LOCKED = "RUN_LOCKED"
     JOURNAL_INTEGRITY = "JOURNAL_INTEGRITY"
     MODEL_INTEGRITY = "MODEL_INTEGRITY"
@@ -189,11 +190,16 @@ class NotImplementedGap(StepError):
 class RunRefused(Exception, _Fields):
     """A run was refused before `run_started`, or at resume before any live step."""
 
-    _ALLOWED = (HarnessCode.BASIS_INCOMPLETE, HarnessCode.SERVER_CHECK_FAILED, HarnessCode.RUN_CLASS_MISMATCH)
+    _ALLOWED = (
+        HarnessCode.BASIS_INCOMPLETE,
+        HarnessCode.SERVER_CHECK_FAILED,
+        HarnessCode.RUN_CLASS_MISMATCH,
+        HarnessCode.MODE_NOT_ALLOWED,
+    )
 
     def __init__(self, code: HarnessCode, message: str, *, evidence: Sequence[str] = ()) -> None:
         """Raises:
-        ValueError: `code` is not `BASIS_INCOMPLETE`, `SERVER_CHECK_FAILED` or `RUN_CLASS_MISMATCH`.
+        ValueError: `code` is outside the run refusal codes.
         """
         Exception.__init__(self, message)
         self._set(self._pick(code, self._ALLOWED), message, evidence)
