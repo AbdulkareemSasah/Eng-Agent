@@ -19,6 +19,19 @@ SPEC_0014_SECTION_9 = (
     "src/eng_harness/adapters/idea/_reconcile.py",
 )
 
+# Spec 0002 section 9: "mutation testing on `adapters/_errors.py`, `adapters/csi/_errors.py`,
+# `adapters/csi/_reconcile.py`, `adapters/_args.py`, `servers/_buildcheck.py`, `servers/_hostlock.py` and
+# `servers/_guard.py` (R1)".
+SPEC_0002_SECTION_9 = (
+    "src/eng_harness/adapters/_errors.py",
+    "src/eng_harness/adapters/csi/_errors.py",
+    "src/eng_harness/adapters/csi/_reconcile.py",
+    "src/eng_harness/adapters/_args.py",
+    "src/eng_harness/servers/_buildcheck.py",
+    "src/eng_harness/servers/_hostlock.py",
+    "src/eng_harness/servers/_guard.py",
+)
+
 # Spec 0011 section 9: "mutation testing on adapters/revit/_errors.py, _reconcile.py, _edits.py, _units.py and
 # calcs/frame_element_map.py (R1)".
 SPEC_0011_SECTION_9 = (
@@ -41,6 +54,14 @@ def _r1_modules() -> list[str]:
 def test_spec_0014_section_9_modules_in_r1() -> None:
     r1 = _r1_modules()
     for module in SPEC_0014_SECTION_9:
+        assert (PACKAGE_ROOT / module).is_file(), f"{module} does not exist"
+        matching = [glob for glob in r1 if PurePosixPath(module).full_match(glob)]
+        assert matching, f"{module} is not matched by any [tool.eng-gate] r1_modules glob: {r1}"
+
+
+def test_spec_0002_section_9_modules_in_r1() -> None:
+    r1 = _r1_modules()
+    for module in SPEC_0002_SECTION_9:
         assert (PACKAGE_ROOT / module).is_file(), f"{module} does not exist"
         matching = [glob for glob in r1 if PurePosixPath(module).full_match(glob)]
         assert matching, f"{module} is not matched by any [tool.eng-gate] r1_modules glob: {r1}"
