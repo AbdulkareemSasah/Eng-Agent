@@ -388,6 +388,43 @@ def test_limit_closes(tmp_path: Path) -> None:
     assert (dims(row), row["status"], row["plan_at_max"]) == (before, "LIMIT_REACHED", True)
 
 
+def test_one_way_shear_deepens(tmp_path: Path) -> None:
+    # Concentric synthetic factored reaction and rectangular column isolate one-way shear in the real ACI pack.
+    stand = build_stand(
+        tmp_path,
+        subjects=subjects_payload(subject(cx_mm=800.0, cy_mm=400.0)),
+        reactions=reactions_payload(
+            reaction_row("J1", "S1", fz=SERVICE),
+            reaction_row("J1", "U1", fz=2900.0),
+        ),
+        basis={SPACING: (75.0, "mm")},
+    )
+    lx, ly, depth, spacing = initial(stand.basis)
+    expected = lx, ly, depth + stand.number(DEPTH_STEP), spacing
+    _automatic(stand, "one_way_shear", "increase_depth", "shear_only", expected)
+
+
+def test_noncompression_closes_with_precondition_code(tmp_path: Path) -> None:
+    stand = singleton(tmp_path, factored=0, moment=0)
+    out = play(stand, rounds=1)
+    (status,) = completed(stand, STATUS)
+    state(stand, status, one_way_shear="NEEDS_ENGINEER", punching="NEEDS_ENGINEER", flexure="NEEDS_ENGINEER")
+    closure(out, "F1", "COMPRESSION")
+    assert_decisions(stand, [], input_screens=[])
+    assert calls(stand, RESIZE) == []
+
+
+def test_zero_attempts_closes_open_footing(tmp_path: Path) -> None:
+    stand = singleton(tmp_path, basis={ATTEMPTS: (0, None)})
+    out = play(stand, rounds=int(stand.number(ATTEMPTS)))
+    kept = closure_rows(stand, closure(out, "F1", "ATTEMPTS_EXHAUSTED"))
+    (plan,) = completed(stand, PLAN)
+    assert kept == {"harness.footing_dims/1": rows(stand, plan)["F1"]}
+    assert out["design"] is out["status"] is None
+    assert_decisions(stand, [], input_screens=[])
+    assert [step.name for step in stand.steps("calc")] == [PLAN]
+
+
 def _batch_inputs(stand: Stand, call: dict[str, JsonValue]) -> list[dict[str, Any]]:
     if "batch" in call:
         return cast(list[dict[str, Any]], stand.store.payload(ref(call["batch"]))["items"])
