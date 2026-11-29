@@ -1,6 +1,6 @@
 # HANDOFF: resume point of the v1 build
 
-> **Current resume point (2026-11-29): [docs/build/resume/PAUSE-2026-11-29.md](docs/build/resume/PAUSE-2026-11-29.md).** About 326 of about 372 plan tasks merged; in-flight PRs, stacked branches and the two owner-blocked items (B-400, B-290) are listed there. Earlier:
+> **Current resume point (2026-11-29): [docs/build/resume/PAUSE-2026-11-29.md](docs/build/resume/PAUSE-2026-11-29.md).** About 329 of about 372 plan tasks merged (88 %); in-flight PRs (#579, #583), pushed branches (B-640, B-641, B-643, B-606), the B-527 mutation finding and the items waiting for the owner's ETABS recording (plan 0002 T25, B-400) are listed there. Earlier:
 
 > **Current resume point (2026-11-26): [docs/build/resume/PAUSE-2026-11-26.md](docs/build/resume/PAUSE-2026-11-26.md).** (The second pause of 2026-11-25 named PAUSE-2026-11-25b.md, which was never pushed.) Earlier:
 
