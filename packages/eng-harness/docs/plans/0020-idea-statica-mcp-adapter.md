@@ -30,25 +30,36 @@ tasks:
       - "packages/eng-harness/tests/workflow/servers/test_session.py::test_idea_statica_launcher_receives_argv"
     covers: [AC1]
     depends_on: []
-  - id: T2
-    title: Synthetic IDEA fake server (test-only), its faults and its schema check
-    # Supersedes plan 0014 T2: the fake models the new server's envelopes (status, loading in
-    # canonical units, check_results, stale precondition, unsupported errors) instead of Sasaah's.
+  - id: T2a
+    title: Synthetic IDEA fake server (test-only) with core envelopes and schema check
+    # Supersedes plan 0014 T2 in part: the fake models the new server's envelopes (status,
+    # loading in canonical units, check_results) instead of Sasaah's; faults follow in T2b.
+    files:
+      - "packages/eng-harness/tests/fakes/idea_statica/**"
+      - "packages/eng-harness/tests/contract/test_idea_statica_recordings.py"
+    max_changed_lines: 250
+    max_sessions: 2
+    tests_first:
+      - "packages/eng-harness/tests/contract/test_idea_statica_recordings.py::test_synthetic_matches_recordings"
+    covers: [AC18]
+    depends_on: [T1]
+  - id: T2b
+    title: Synthetic IDEA fake faults (stale precondition, unsupported errors) and packaging check
+    # Second half of plan 0014 T2: fault envelopes plus the check that the fake is not shipped.
     files:
       - "packages/eng-harness/tests/fakes/idea_statica/**"
       - "packages/eng-harness/tests/contract/test_idea_statica_recordings.py"
       - "packages/eng-harness/tests/unit/test_package_contents.py"
-    max_changed_lines: 550
-    max_sessions: 3
+    max_changed_lines: 200
+    max_sessions: 2
     tests_first:
-      - "packages/eng-harness/tests/contract/test_idea_statica_recordings.py::test_synthetic_matches_recordings"
       - "packages/eng-harness/tests/unit/test_package_contents.py::test_idea_statica_fake_not_shipped"
     covers: [AC18]
-    depends_on: [T1]
-  - id: T3
-    title: IDEA allowlist data (per-version serve sets), argument models, build check and unit header
-    # Supersedes plan 0014 T3: per-version served sets from the pinned coverage specs replace the
-    # fixed 9-tool table; the fingerprint covers the served set for the connected version.
+    depends_on: [T2a]
+  - id: T3a
+    title: IDEA allowlist data (per-version serve sets) and argument models
+    # Supersedes plan 0014 T3 in part: per-version served sets from the pinned coverage specs
+    # replace the fixed 9-tool table; the build check follows in T3b.
     files:
       - "packages/eng-harness/pyproject.toml"  # public_modules entries (amendment B-356)
       - "packages/eng-harness/CHANGELOG.md"
@@ -57,27 +68,39 @@ tasks:
       - "packages/eng-harness/src/eng_harness/adapters/idea/_tools.py"
       - "packages/eng-harness/src/eng_harness/adapters/idea/_server_info.py"
       - "packages/eng-harness/src/eng_harness/adapters/_allowlist.py"
-      - "packages/eng-harness/src/eng_harness/servers/_buildcheck.py"
       - "packages/eng-harness/tests/unit/adapters/test_allowlist.py"
       - "packages/eng-harness/tests/unit/adapters/test_idea_statica_args.py"
-      - "packages/eng-harness/tests/unit/adapters/test_idea_statica_units.py"
-      - "packages/eng-harness/tests/unit/servers/test_buildcheck.py"
       - "packages/eng-harness/tests/contract/test_idea_statica_allowlist.py"
-      - "packages/eng-harness/tests/workflow/servers/test_session.py"
-    max_changed_lines: 450
-    max_sessions: 3
+    max_changed_lines: 250
+    max_sessions: 2
     tests_first:
       - "packages/eng-harness/tests/unit/adapters/test_allowlist.py::test_idea_statica_entries_match_classification"
       - "packages/eng-harness/tests/unit/adapters/test_allowlist.py::test_idea_statica_unsupported_refused"
       - "packages/eng-harness/tests/unit/adapters/test_allowlist.py::test_idea_statica_view_not_served"
       - "packages/eng-harness/tests/contract/test_idea_statica_allowlist.py::test_against_coverage"
       - "packages/eng-harness/tests/contract/test_idea_statica_allowlist.py::test_fingerprint_from_coverage"
+      - "packages/eng-harness/tests/unit/adapters/test_idea_statica_args.py::test_confirm_only_under_approval"
+    covers: [AC2]
+    depends_on: [T1, T2b]
+  - id: T3b
+    title: IDEA build check and unit header
+    # Second half of plan 0014 T3: the fingerprint covers the served set for the connected
+    # version, and the unit header declares the boundary units.
+    files:
+      - "packages/eng-harness/pyproject.toml"  # public_modules entries (amendment B-356)
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/servers/_buildcheck.py"
+      - "packages/eng-harness/tests/unit/servers/test_buildcheck.py"
+      - "packages/eng-harness/tests/unit/adapters/test_idea_statica_units.py"
+      - "packages/eng-harness/tests/workflow/servers/test_session.py"
+    max_changed_lines: 200
+    max_sessions: 2
+    tests_first:
       - "packages/eng-harness/tests/unit/servers/test_buildcheck.py::test_idea_statica_pins"
       - "packages/eng-harness/tests/workflow/servers/test_session.py::test_idea_statica_unsupported_listed_stops_run"
-      - "packages/eng-harness/tests/unit/adapters/test_idea_statica_args.py::test_confirm_only_under_approval"
       - "packages/eng-harness/tests/unit/adapters/test_idea_statica_units.py::test_declared_units_and_status"
-    covers: [AC2, AC3, AC13]
-    depends_on: [T1, T2]
+    covers: [AC3, AC13]
+    depends_on: [T3a]
   - id: T4
     title: Error mapping, timeouts and licensing outcomes
     # Supersedes plan 0014 T4: the code table is the server envelope vocabulary (§4.8); the
@@ -97,7 +120,7 @@ tasks:
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_license.py::test_refusal_maps"
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_license.py::test_hang_bounded"
     covers: [AC14, AC15, AC16]
-    depends_on: [T3]
+    depends_on: [T3b]
   - id: T5
     title: Replies, harness kinds and the host-verdict mapping
     # Supersedes plan 0014 T5 in part: no stub guard (the server has no stub); verdict rules and
@@ -117,7 +140,7 @@ tasks:
       - "packages/eng-harness/tests/golden/test_idea_statica_verdicts.py::test_mapping_cases"
       - "packages/eng-harness/tests/property/test_idea_statica_verdicts_props.py::test_no_status_upgrade"
     covers: [AC10]
-    depends_on: [T3]
+    depends_on: [T3b]
   - id: T6
     title: Working copy, route preconditions, HostPort methods and gap entries
     # Supersedes plan 0014 T6: same session discipline; preconditions become legacy21-host and
@@ -142,100 +165,166 @@ tasks:
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_session_ops.py::test_status_revision_lifecycle"
     covers: [AC4, AC5, AC6, AC12]
     depends_on: [T4, T5]
-  - id: T7
-    title: Load plan, set_load_effects, joint loads, read-back and check_model
-    # Supersedes plan 0014 T7: no unset map — the server §5.1 rule is adopted (Q6) with harness
-    # ref guards and read-back; the synthetic map fixture is deleted.
+  - id: T7a
+    title: Load plan and builder against the adopted server rule
+    # Supersedes plan 0014 T7 in part: no unset map — the server §5.1 rule is adopted (Q6) with
+    # harness ref guards; set_load_effects follows in T7b.
     files:
       - "packages/eng-harness/pyproject.toml"  # public_modules entries (amendment B-356)
       - "packages/eng-harness/CHANGELOG.md"
       - "packages/eng-harness/src/eng_harness/adapters/idea/_load_map.toml"
       - "packages/eng-harness/src/eng_harness/adapters/idea/_loads.py"
-      - "packages/eng-harness/src/eng_harness/adapters/idea/_checks.py"
       - "packages/eng-harness/tests/unit/adapters/test_idea_statica_loads.py"
       - "packages/eng-harness/tests/property/test_idea_statica_loads_props.py"
-      - "packages/eng-harness/tests/unit/adapters/test_idea_statica_units.py"
-      - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_loads.py"
-    max_changed_lines: 600
-    max_sessions: 3
+    max_changed_lines: 250
+    max_sessions: 2
     tests_first:
       - "packages/eng-harness/tests/unit/adapters/test_idea_statica_loads.py::test_refs_resolved_converted"
       - "packages/eng-harness/tests/unit/adapters/test_idea_statica_loads.py::test_literal_force_refused"
       - "packages/eng-harness/tests/unit/adapters/test_idea_statica_loads.py::test_stale_ref_refused"
       - "packages/eng-harness/tests/unit/adapters/test_idea_statica_loads.py::test_unmapped_member_refused"
       - "packages/eng-harness/tests/property/test_idea_statica_loads_props.py::test_structure_preserved"
+    covers: [AC7]
+    depends_on: [T6]
+  - id: T7b
+    title: set_load_effects with read-back inside the basis tolerance
+    # Second part of plan 0014 T7: the write plus the read-back; joint loads follow in T7c.
+    files:
+      - "packages/eng-harness/pyproject.toml"  # public_modules entries (amendment B-356)
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/adapters/idea/_loads.py"
+      - "packages/eng-harness/tests/unit/adapters/test_idea_statica_units.py"
+      - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_loads.py"
+    max_changed_lines: 200
+    max_sessions: 2
+    tests_first:
       - "packages/eng-harness/tests/unit/adapters/test_idea_statica_units.py::test_read_back_loads_canonical"
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_loads.py::test_set_load_effects_writes_new_file"
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_loads.py::test_readback_mismatch_detected"
+    covers: [AC8, AC13]
+    depends_on: [T7a]
+  - id: T7c
+    title: Joint loads, sidecar fingerprint checks and check_model
+    # Last part of plan 0014 T7: the joint-link sidecar with fingerprint checks, check_model
+    # for the adapter, and deletion of the old synthetic map fixture.
+    files:
+      - "packages/eng-harness/pyproject.toml"  # public_modules entries (amendment B-356)
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/adapters/idea/_loads.py"
+      - "packages/eng-harness/src/eng_harness/adapters/idea/_checks.py"
+      - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_loads.py"
+    max_changed_lines: 200
+    max_sessions: 2
+    tests_first:
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_loads.py::test_joint_link_required"
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_loads.py::test_single_joint_typical_refused"
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_loads.py::test_bundle_fingerprint_mismatch"
-    covers: [AC7, AC8, AC9, AC13]
-    depends_on: [T6]
-  - id: T8
-    title: Calculation, host-verdict reads and reconciliation
-    # Supersedes plan 0014 T8: stub refusal becomes positive-shape assertion; reconcile uses the
-    # server op_id plus idea_reconcile_operation probes with the harness read-back authoritative.
+    covers: [AC9]
+    depends_on: [T7b]
+  - id: T8a
+    title: Calculation with op_id and host-verdict reads
+    # Supersedes plan 0014 T8 in part: stub refusal becomes positive-shape assertion; the
+    # stale precondition guards verdict reads; reconciliation follows in T8b.
     files:
       - "packages/eng-harness/pyproject.toml"  # public_modules entries (amendment B-356)
       - "packages/eng-harness/CHANGELOG.md"
       - "packages/eng-harness/src/eng_harness/adapters/idea/_calculate.py"
-      - "packages/eng-harness/src/eng_harness/adapters/idea/_reconcile.py"
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_calculate.py"
-      - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_reconcile.py"
-    max_changed_lines: 400
-    max_sessions: 3
+    max_changed_lines: 200
+    max_sessions: 2
     tests_first:
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_calculate.py::test_stale_results_precondition"
+    covers: [AC10, AC11]
+    depends_on: [T5, T7c]
+  - id: T8b
+    title: Reconciliation through idea_reconcile_operation probes
+    # Second half of plan 0014 T8: reconcile uses the server op_id plus
+    # idea_reconcile_operation probes with the harness read-back authoritative, and unknown
+    # never re-runs.
+    files:
+      - "packages/eng-harness/pyproject.toml"  # public_modules entries (amendment B-356)
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/adapters/idea/_reconcile.py"
+      - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_reconcile.py"
+    max_changed_lines: 200
+    max_sessions: 2
+    tests_first:
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_reconcile.py::test_calculate_unknown_no_rerun"
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_reconcile.py::test_set_load_effects_outcomes"
-    covers: [AC10, AC11, AC15]
-    depends_on: [T5, T7]
-  - id: T9
+    covers: [AC11, AC15]
+    depends_on: [T8a]
+  - id: T9a
     title: IDEA tool port and build_ports dispatch
-    # Supersedes plan 0014 T9a: same port shape; native/rest dispatch becomes
-    # legacy21/rest dispatch with op_id settlement through the server reconcile tool.
+    # Supersedes plan 0014 T9a in part: same port shape; native/rest dispatch becomes
+    # legacy21/rest dispatch; calculation and reconcile wiring follow in T9b.
     files:
       - "packages/eng-harness/src/eng_harness/adapters/idea/_toolport.py"
       - "packages/eng-harness/src/eng_harness/adapters/idea/_ledger.py"
       - "packages/eng-harness/src/eng_harness/adapters/__init__.py"  # only the IDEA dispatch in build_ports
       - "packages/eng-harness/CHANGELOG.md"
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_toolport.py"
-    max_changed_lines: 450
-    max_sessions: 3
+    max_changed_lines: 250
+    max_sessions: 2
     tests_first:
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_toolport.py::test_build_ports_dispatches_idea_by_route"
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_toolport.py::test_load_preview_call_and_read_back"
+    covers: [AC7, AC8]
+    depends_on: [T8b]
+  - id: T9b
+    title: Calculation, check results and reconcile through the IDEA port
+    # Second half of plan 0014 T9a: wire T8a calculation and check-result reads plus the
+    # reconciler for supports_reconcile and reconcile, with op_id settlement through the
+    # server reconcile tool.
+    files:
+      - "packages/eng-harness/src/eng_harness/adapters/idea/_toolport.py"
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_toolport.py"
+    max_changed_lines: 200
+    max_sessions: 2
+    tests_first:
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_toolport.py::test_calculation_and_check_results_through_port"
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_toolport.py::test_reconcile_lost_writes_through_port"
-    covers: [AC7, AC8, AC10, AC11, AC15]
-    depends_on: [T8]
-  - id: T10
-    title: End-to-end cycles, crash matrix, recorded-reply contract tests, doctor section and local-testing steps
-    # Supersedes plan 0014 T9: both routes are legacy21/rest against the new server; the record
-    # script targets idea-statica-mcp; T9a dependency becomes T9 above.
+    covers: [AC10, AC11, AC15]
+    depends_on: [T9a]
+  - id: T10a
+    title: End-to-end cycles and crash matrix with resume
+    # Supersedes plan 0014 T9 in part: both routes are legacy21/rest against the new server;
+    # resume restores the journaled binding; doctor and recordings follow in T10b.
     files:
-      - "packages/eng-harness/pyproject.toml"  # public_modules entry for eng_harness.doctor (amendment B-356)
       - "packages/eng-harness/CHANGELOG.md"
-      - "packages/eng-harness/src/eng_harness/doctor.py"  # only the IDEA checks
       - "packages/eng-harness/src/eng_harness/adapters/idea/_session_ops.py"  # only persistence and restoration of bindings and file hashes
-      - "packages/eng-harness/docs/local-testing.md"
-      - "packages/eng-harness/acceptance/scripts/record_idea_statica.py"
-      - "packages/eng-harness/tests/unit/test_doctor.py"
       - "packages/eng-harness/tests/workflow/test_idea_statica_cycle.py"
       - "packages/eng-harness/tests/replay/test_idea_statica_resume.py"
-      - "packages/eng-harness/tests/contract/test_idea_statica_recordings.py"
-    max_changed_lines: 450
-    max_sessions: 3
+    max_changed_lines: 250
+    max_sessions: 2
     tests_first:
       - "packages/eng-harness/tests/workflow/test_idea_statica_cycle.py::test_legacy21_cycle_steps"
       - "packages/eng-harness/tests/workflow/test_idea_statica_cycle.py::test_rest_cycle_steps"
       - "packages/eng-harness/tests/replay/test_idea_statica_resume.py::test_crash_matrix"
+    covers: [AC17]
+    depends_on: [T8b, T9b]
+  - id: T10b
+    title: Recorded-reply contract tests, doctor section and local-testing steps
+    # Second half of plan 0014 T9: the record script targets idea-statica-mcp; recorded-reply
+    # contract tests, the doctor section, and the §12 steps L1 to L12 in docs/local-testing.md.
+    # If another plan's task has not created docs/local-testing.md, T10b creates it with the
+    # IDEA part only.
+    files:
+      - "packages/eng-harness/pyproject.toml"  # public_modules entry for eng_harness.doctor (amendment B-356)
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/doctor.py"  # only the IDEA checks
+      - "packages/eng-harness/docs/local-testing.md"
+      - "packages/eng-harness/acceptance/scripts/record_idea_statica.py"
+      - "packages/eng-harness/tests/unit/test_doctor.py"
+      - "packages/eng-harness/tests/contract/test_idea_statica_recordings.py"
+    max_changed_lines: 250
+    max_sessions: 2
+    tests_first:
       - "packages/eng-harness/tests/contract/test_idea_statica_recordings.py::test_adapter_on_recordings"
       - "packages/eng-harness/tests/contract/test_idea_statica_recordings.py::test_synthetic_matches_recordings"
       - "packages/eng-harness/tests/unit/test_doctor.py::test_idea_statica_section"
-    covers: [AC17, AC18, AC19]
-    depends_on: [T8, T9]
+    covers: [AC18, AC19]
+    depends_on: [T10a]
   - id: T11
     title: "Mutation scope: the section 9 modules in r1_modules"
     # Mirrors plan 0014 T10 (amendment B-601, decision D-46): the shared
@@ -252,7 +341,7 @@ tasks:
     tests_first:
       - "packages/eng-harness/tests/contract/test_mutation_scope.py::test_spec_0020_section_9_modules_in_r1"
     covers: []
-    depends_on: [T4, T8]
+    depends_on: [T4, T8b]
   - id: T12
     title: Owner live checks L1 to L12 and old-adapter retirement
     # No plan 0014 equivalent as a task (its S-08 steps ran under B-677+); runs only on the
@@ -267,7 +356,7 @@ tasks:
     tests_first:
       - "packages/eng-harness/tests/contract/test_idea_statica_allowlist.py::test_old_adapter_retired"
     covers: [AC20]
-    depends_on: [T10]
+    depends_on: [T10b]
 ---
 
 # Implementation plan: the `idea-statica-mcp` adapter
@@ -279,11 +368,12 @@ in the structure of [plan 0014](0014-idea-adapter.md). Nothing is reused by copy
 difference from plan 0014 is that the server is a compatible counterpart rather than an
 opaque legacy: typed tools, real reads, a documented load rule, server-side write safety
 (`op_id`, oplog, reconcile probes), and machine-readable per-version coverage. The plan is
-therefore ordered by barriers: options and the served set first (T1 to T3), then the mapping
-tables (T4, T5), then the session and the one write family the workflows need (T6, T7), then
-calculation glue (T8). T9 assembles the ports. T10 runs the cycles, the crash matrix, and the
-recorded-reply tests, and writes the local-test steps. T11 holds the mutation scope. T12 is
-the owner's live session and the retirement of the old adapter.
+therefore ordered by barriers: options and the served set first (T1 to T3b), then the mapping
+tables (T4, T5), then the session and the one write family the workflows need (T6, T7a to
+T7c), then calculation glue (T8a, T8b). T9a and T9b assemble the ports. T10a runs the cycles
+and the crash matrix; T10b runs the recorded-reply tests and writes the local-test steps.
+T11 holds the mutation scope. T12 is the owner's live session and the retirement of the old
+adapter. Every task stays at or under 250 counted lines (lead review of B-684).
 
 ## 2. Tasks
 
@@ -294,14 +384,20 @@ the owner's live session and the retirement of the old adapter.
 `--view-*`, other arguments and `ENG_*`/`IDEA_*` variables, `audit_log = false`.
 The launcher argv of §4.2 with launcher-constant `--include-unverified` (spec Q2).
 
-**T2 Fake** (AC18 in part). The test-only fake of spec §4.12 with all faults, reply shapes
-from `docs/tools.md` and the coverage specs, and the check that it is not packaged.
+**T2a Fake core** (AC18 in part). The test-only fake of spec §4.12 with the core reply
+shapes (status, loading in canonical units, check results) from `docs/tools.md` and the
+coverage specs.
 
-**T3 Allowlist, argument models, build check** (AC2, AC3, AC13 in part). The `_allowlist.toml`
-per-version serve sets from the pinned coverage specs, the pinned fingerprint over the served
-set for the connected version, `idea_get_server_info` facts in the build check, the argument
-models (`confirm` only under approval), and the unit header with its statuses. This is the
-barrier against unsupported tools, so the security lens reviews it.
+**T2b Fake faults** (AC18 in part). The fault envelopes (stale precondition, unsupported
+errors) and the check that the fake is not packaged.
+
+**T3a Allowlist and argument models** (AC2). The `_allowlist.toml` per-version serve sets
+from the pinned coverage specs, the pinned fingerprint over the served set for the connected
+version, and the argument models (`confirm` only under approval). This is the barrier against
+unsupported tools, so the security lens reviews it.
+
+**T3b Build check and unit header** (AC3, AC13 in part). `idea_get_server_info` facts in the
+build check and the unit header with its statuses.
 
 **T4 Errors, timeouts, licensing** (AC14 to AC16). The code table of §4.8, the read/write
 timeout rule, and the licensing outcomes bounded by the backstop. Reconciliation of the
@@ -317,30 +413,40 @@ preconditions, single-open `CONFLICT`, dirty-close confirm, `acquire`, `locate`,
 `save_as` with lineage, `restore`, `read_units`, the model-status lifecycle, and the
 `NotImplementedGap` entries.
 
-**T7 Loads** (AC7 to AC9, AC13 in part). The load plan and builder against the adopted server
-§5.1 rule, `set_load_effects` with read-back inside the basis tolerance, joint-link sidecar
-handling with fingerprint checks, and `check_model` for the adapter. The old synthetic map
-fixture is deleted.
+**T7a Load plan** (AC7). The load plan and builder against the adopted server §5.1 rule
+with harness ref guards. The old synthetic map fixture is deleted.
 
-**T8 Calculation** (AC10, AC11, AC15 in part). `idea_run_calculation` with the `wait` flag
-and `op_id`, `idea_get_check_results` with the stale precondition and host verdicts out,
-reconciliation through `idea_reconcile_operation` probes with the harness read-back
-authoritative, and `unknown` without re-run.
+**T7b set_load_effects** (AC8, AC13 in part). `set_load_effects` with read-back inside the
+basis tolerance.
 
-**T9 IDEA tool port and `build_ports` dispatch.** The IDEA tool port of spec §4.10 on the
+**T7c Joint loads and check_model** (AC9). Joint-link sidecar handling with fingerprint
+checks and `check_model` for the adapter.
+
+**T8a Calculation** (AC10, AC11). `idea_run_calculation` with the `wait` flag and `op_id`
+and `idea_get_check_results` with the stale precondition and host verdicts out.
+
+**T8b Reconciliation** (AC11, AC15 in part). Reconciliation through
+`idea_reconcile_operation` probes with the harness read-back authoritative, and `unknown`
+without re-run.
+
+**T9a IDEA tool port and `build_ports` dispatch.** The IDEA tool port of spec §4.10 on the
 shared `AdapterToolPort` framework. Assemble it with `IdeaHostPort` and the configured
 route's allowlist in `build_ports`. Through the returned port, test route-specific
 `describe`, the load `preview` with the plan, and native load `call` and `read_back`.
-Wire T8's calculation and check-result reads and test that the matching tools return host
-verdicts through `call`. Wire the reconciler for `supports_reconcile` and `reconcile`; test
-the load-write outcome from the file and its read-back and the lost calculation's `unknown`
-outcome without a re-run.
 
-**T10 End to end** (AC17 to AC19). Both cycles, the crash matrix at every write step with
-resume restoring the journaled binding, recorded-reply contract tests (skipped with a reason
-until the owner commits recordings), the doctor section, the §12 steps L1 to L12 in
-`docs/local-testing.md`, and a record script under `acceptance/scripts/`. If another plan's
-task has not created `docs/local-testing.md`, T10 creates it with the IDEA part only.
+**T9b Calculation and reconcile through the port.** Wire T8a's calculation and check-result
+reads and test that the matching tools return host verdicts through `call`. Wire the
+reconciler for `supports_reconcile` and `reconcile`; test the load-write outcome from the
+file and its read-back and the lost calculation's `unknown` outcome without a re-run.
+
+**T10a End to end** (AC17). Both cycles and the crash matrix at every write step with
+resume restoring the journaled binding.
+
+**T10b Recordings, doctor, local testing** (AC18, AC19). Recorded-reply contract tests
+(skipped with a reason until the owner commits recordings), the doctor section, the §12
+steps L1 to L12 in `docs/local-testing.md`, and a record script under
+`acceptance/scripts/`. If another plan's task has not created `docs/local-testing.md`, T10b
+creates it with the IDEA part only.
 
 **T11 Mutation scope** (mirrors plan 0014 T10, amendment B-601, decision D-46). Adds the
 section 9 modules to `r1_modules`, adds
@@ -357,7 +463,7 @@ superseded `sasaah-idea-mcp` adapter modules and turns `test_old_adapter_retired
 
 - Runtime: none new. Development: none new (Q1 recommends `tests/fakes/`, no package ADR).
 - Plans: plan 0002 config/transport/allowlist/build-check/lock/guard/adapter-framework tasks
-  before T1 and T3 of this plan; plan 0001 (engine ports, `NotImplementedGap`) before T6.
+  before T1 and T3a of this plan; plan 0001 (engine ports, `NotImplementedGap`) before T6.
 - Specs: `eng-contract` 0.1.0 merged and its `verdicts.set/1`, `forces.member_end/1` and
   `issues.model_check/1` kinds built before T7 runs a workflow.
 - Owner decisions that do not block T1 to T10: Q1 to Q8 of the spec (the recommendations are
@@ -381,8 +487,8 @@ superseded `sasaah-idea-mcp` adapter modules and turns `test_old_adapter_retired
 ## 5. Rollback
 
 Each task is one squash-merged pull request into `build/v1`; reverting it removes it and its
-dependants. T1 and T3 only add a server section and an allowlist, so their revert leaves the
-other adapters (and their pinned fingerprints) untouched. A wrong verdict rule or load rule is
+dependants. T1, T3a and T3b only add a server section and an allowlist, so their revert leaves
+the other adapters (and their pinned fingerprints) untouched. A wrong verdict rule or load rule is
 fixed forward in the mapping; a server build the allowlist was not tested with is refused by
 the build check rather than run. The old `sasaah-idea-mcp` adapter stays until T12, so every
 task before T12 is additive.
