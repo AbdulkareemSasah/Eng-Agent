@@ -12,7 +12,7 @@ from typing import cast
 from eng_contract.canonical import payload_sha256
 from pydantic import JsonValue
 
-from eng_harness.engine._inflight import Fold, Resume
+from eng_harness.engine._inflight import Fold, Resume, Step
 from eng_harness.engine._inputs import Question
 from eng_harness.engine._invariants import path_key
 from eng_harness.engine._steps import inserted_path
@@ -97,8 +97,10 @@ async def check(rt: Resume) -> None:
     """Step 8 of a resume (4.5.4): compare each model the run wrote with the journal; on a difference ask the engineer.
 
     The state is read from the bound instance as `@resume<n>.model_state.<key>`; a model never bound is left alone.
+    A model the run never wrote is visited only for the step-8b pre-save repair, and stays silent without it (B-674).
     """
-    for key in Fold(rt.events()).written():
+    first = Fold(rt.events())
+    for key in first.written() + _pre_save_pending(rt, first):
         f = Fold(rt.events())  # an earlier model's answer may have added events
         if key not in f.bound or handed_off(f, key):
             continue
@@ -106,33 +108,47 @@ async def check(rt: Resume) -> None:
         rt.note("model_state", key, {"loaded": state.loaded, "revision": state.revision})
         if _repair_pre_save(rt, f, key, state):
             continue
+        if key not in f.written():
+            continue  # no baseline to compare with: step 8 never had this model (B-674)
         if (found := _difference(rt, f, key, state)) is not None:
             await _resolve(rt, f, key, *found)
         else:
             await _revision(rt, f, key, state)
 
 
-def _repair_pre_save(rt: Resume, f: Fold, key: str, state: HostModelState) -> bool:
-    """Step 8b of a resume (4.5.1, B-656): the last step on `key` is an engine pre-analysis save (`<p>~pre.save.<h>`,
-    invariant 7) that completed without its `model_saved`, a crash between the two journal writes. When the host is at
-    the model identity, revision and fingerprint of that save's stored result (`SavedModel`; the file hash is not
-    compared, as in `_difference`), append the missing `model_saved` (role `pre_analysis`, the event shape of the live
-    save) and return True; otherwise return False and nothing is appended, so the check of step 8 compares the host
-    with the last `model_saved` as before."""
+def _pending_pre_save(rt: Resume, f: Fold, key: str) -> Step | None:
+    """The last step on `key` when it is a completed pre-save without its `model_saved`, else None (step 8b, B-676)."""
     last = max((s for s in f.steps.values() if s.began.model_key == key), key=lambda s: s.seq, default=None)
     if last is None or last.rerun is not None or "~pre.save." not in last.path:
-        return False
+        return None
     if (last.began.kind, last.began.name) != ("read", "save"):
-        return False
+        return None
     done = last.closing.result if isinstance(last.closing, ev.StepCompleted) else None
     if done is None or last.path in _saved_paths(rt) or f.lacking(key) or not rt.store.exists(done.ref):
+        return None
+    return last
+
+
+def _pre_save_pending(rt: Resume, f: Fold) -> list[str]:
+    """Bound models the run never wrote whose last step may need the step-8b repair (B-674)."""
+    return [key for key in sorted(f.bound) if key not in f.written() and _pending_pre_save(rt, f, key) is not None]
+
+
+def _repair_pre_save(rt: Resume, f: Fold, key: str, state: HostModelState) -> bool:
+    """Step 8b (4.5.1, B-656): the pending pre-save on `key` (see `_pending_pre_save`) lost its `model_saved`
+    in a crash between the two journal writes. When the host holds that save, append the missing `model_saved`
+    (role `pre_analysis`) and `check_enforced` (invariant 7, `pass`) at the same path and return True; else False."""
+    last = _pending_pre_save(rt, f, key)
+    if last is None or not isinstance(last.closing, ev.StepCompleted) or last.closing.result is None:
         return False
+    done = last.closing.result
     saved = SavedModel.model_validate(rt.store.payload(done.ref)["value"])
     host = (state.model_id, state.revision, state.fingerprint)
     if not state.loaded or (saved.model_id, saved.revision, saved.fingerprint) != host:
         return False
     body = {"model_key": key, "role": "pre_analysis", **saved.model_dump(mode="json")}
     rt.writer.append(EventType.MODEL_SAVED, body, path=last.path)
+    rt.writer.append(EventType.CHECK_ENFORCED, {"invariant": 7, "model_key": key, "outcome": "pass"}, path=last.path)
     return True
 
 
