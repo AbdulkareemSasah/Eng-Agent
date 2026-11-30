@@ -473,6 +473,12 @@ Steps:
 3. Run the record script for the CSI server, `record_csi.py`
    ([plan 0002](packages/eng-harness/docs/plans/0002-servers-and-adapters.md) task T17 creates it under
    `packages/eng-harness/acceptance/scripts/`). Its options are not defined yet. Run it from a normal terminal.
+   For the frame-details and material-table recording ([spec 0002](packages/eng-harness/docs/specs/0002-servers-and-adapters.md)
+   §12 item 14, plan task T27), on a copy of a real analysed ETABS model from `packages/eng-harness`:
+
+   ```powershell
+   uv run python acceptance/scripts/record_csi.py --config harness.toml --model <copy> --details --analysis --cases <names> --combos <names>
+   ```
    Revit and IDEA have their own record scripts under `packages/eng-harness/acceptance/scripts/`: `record_revit.py`
    (available once [plan 0011](packages/eng-harness/docs/plans/0011-revit-adapter.md) task T13 has merged) and
    `record_idea.py` (available once [plan 0014](packages/eng-harness/docs/plans/0014-idea-adapter.md) task T9 has
