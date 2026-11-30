@@ -123,6 +123,14 @@ with the real `ToolPort` and `HostPort` of this spec against synthetic fakes.
 - AC14. Given a lock file whose holder has died, then the lock is acquired (the OS released it) and the takeover is
   logged; given the same pid with a different start time, then it is a different lock. Test:
   `tests/unit/servers/test_hostlock.py::test_stale_and_pid_reuse`.
+- AC54. **[added: B-671]** Given a lock file whose holder is alive and writing its holder record, when another engine
+  reads the record (a refused `acquire`, or `holder`), then the reader re-reads up to `_RECORD_READ_ATTEMPTS` times,
+  waiting `_RECORD_READ_RETRY_DELAY_S` between reads, while the frame is incomplete: when a complete valid frame
+  appears it reports that record (is read whole); when none appears within the bound it reports the record as
+  unreadable, the same outcome as a crashed writer's torn record (`unknown` run, no previous holder logged).
+  Tests: `tests/unit/servers/test_hostlock.py::test_live_holder_record_empty_then_complete`,
+  `::test_live_holder_record_torn_then_complete`, `::test_refusal_without_a_readable_record` (still invalid after
+  the bound; plan task T26).
 - AC15. Given instances this run launched (journaled `host_started`) and an instance it attached to, when
   `close_started` runs, then only launched instances whose pid and start time still match are closed: through
   `csi_exit` when the launching role holds launch ownership and `csi_status` names the instance as the current
@@ -612,7 +620,21 @@ item 8). `ServerCheck.build` is `"<commit[:12]>+<exe sha256[:12]>"`, also used a
   process dies, so a lock whose holder died is acquired normally (stale handling) and the previous holder record is
   logged. After acquiring, the holder record (`engine_pid`, its `started_at`, `run_id`, `acquired_at`) is written to
   the file. Lock files are never deleted (deleting a lock file others may hold races); a new instance with a reused
-  pid has another start time, so another file.
+  pid has another start time, so another file. **[added: B-671]** The record is a length-prefixed frame with a
+  checksum, written in place from byte 1 (byte 0 stays the lock byte, so a live holder's lock and another engine's
+  read never contend); the new frame replaces the previous record's bytes, and the file is truncated after it. A
+  reader validates the length prefix and the checksum and re-reads up to `_RECORD_READ_ATTEMPTS` times, waiting
+  `_RECORD_READ_RETRY_DELAY_S` between reads, while the frame is incomplete, so a live holder's in-progress write
+  resolves to the complete record when it lands within the bound (AC54). A record still invalid afterwards is a
+  crashed writer's torn record and stays unreadable. A record written before B-671 (raw JSON from byte 1, no frame)
+  fails validation and reads as unreadable (`unknown`); that is acceptable because v1 has no release and lock files
+  of older builds belong to dead engines (a live engine of an older build on the same machine is still refused
+  correctly through the byte-0 lock; only its run id shows as `unknown`). Decision: in-place framing, not a
+  sibling temporary record file (for example `host-...lock.json`) with `os.replace`: a reader holding the record
+  file open makes the replace fail on Windows with a `PermissionError` (Python's `open` does not pass
+  `FILE_SHARE_DELETE`), so the writer would need its own retry loop, and a second file per instance would join a
+  folder whose files are never deleted; framing keeps the one file the byte-0 lock already guards, on Windows
+  (`msvcrt.locking`) and on POSIX (`fcntl.flock`).
 - Refusal: `ContractError(HOST_LOCKED, message="host instance driven by run <run_id>")`, never retried (04 §8.1).
 - `HostPort.acquire(host_key)` returns a `HostLease` for the server group; the lease locks each instance before the
   first call addressed to it: after `csi_launch` returns (and before any other call), or before `csi_attach` to an
@@ -1221,7 +1243,7 @@ Output: a table, or JSON with `--json`; paths shown as base names unless `--show
 
 | Criteria | Layer | Location |
 |---|---|---|
-| AC1 to AC3, AC7, AC13, AC14, AC16, AC17 to AC21, AC29 (interim), AC30, AC33, AC37 to AC42, AC48 to AC50 | Unit | `tests/unit/` |
+| AC1 to AC3, AC7, AC13, AC14, AC54, AC16, AC17 to AC21, AC29 (interim), AC30, AC33, AC37 to AC42, AC48 to AC50 | Unit | `tests/unit/` |
 | AC4, AC6 (POSIX) | Unit with real processes | `tests/unit/servers/` |
 | AC5, AC6, AC7, AC37, AC49 (Windows; AC49 in `tests/windows/test_platform_windows.py`, B-541) | Unit, marker `windows` | `tests/windows/` |
 | AC10, AC16, AC34, AC35, AC46 | Contract (inventory, recordings, kinds; markers `synthetic`, `recorded`) | `tests/contract/` |

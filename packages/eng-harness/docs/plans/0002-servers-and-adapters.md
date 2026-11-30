@@ -798,6 +798,45 @@ tasks:
       - "packages/eng-harness/tests/unit/adapters/test_csi_replies.py::test_frame_details_mapping"
     covers: [AC53]
     depends_on: [T11b, T13, T21, T23]  # external: plan 0007 T5; owner's local recording (H-G11, H-G12)
+  - id: T26
+    title: The host lock holder record is read whole or reported unreadable
+    # Amendment (B-671, documents only): new (spec 4.4.1, AC54). _acquire opens or creates the lock file, takes the
+    # byte-0 lock, then writes the JSON holder record in place from byte 1, so a reader that fails to take the lock
+    # can read an empty or partially written record: HOST_LOCKED then names run "unknown", and a takeover after a
+    # crash in that window logs no previous holder (the B-206 crash matrix read an empty lock file once). The holder
+    # record becomes a length-prefixed frame with a checksum, written in place from byte 1; the reader validates the
+    # frame and re-reads up to _RECORD_READ_ATTEMPTS times with _RECORD_READ_RETRY_DELAY_S between reads while it is
+    # incomplete (5 attempts, 0.01 s between reads: at most about 40 ms of re-read wait, well under one second, so the
+    # refused-acquire path stays fast; software timing values of _hostlock.py, not engineering values). When a
+    # complete valid frame appears it reports that record; when none appears within the bound it reports the record
+    # as unreadable (unknown run, no previous holder logged), the same outcome as a crashed writer's torn record
+    # (the existing test_refusal_without_a_readable_record keeps passing). Decision: in-place framing, not a sibling
+    # temporary record file (for example host-...lock.json) with os.replace: a reader holding the record file open
+    # makes the replace fail on Windows with a PermissionError (Python's open does not pass FILE_SHARE_DELETE), so
+    # the writer would need its own retry loop, and a second file per instance would join a folder whose files are
+    # never deleted; byte 0 stays the msvcrt.locking/flock lock byte and readers take no lock, on both Windows and
+    # POSIX. A record written before B-671 (raw JSON from byte 1, no frame) fails validation and reads as unreadable
+    # (unknown); acceptable because v1 has no release and older-build lock files belong to dead engines (spec 4.4.1).
+    # No host program is needed: the new tests drive the "followed by" without real threads or sleeps through an
+    # injectable read or wait seam on HostLocks (for example optional read-bytes and sleep callables defaulting to
+    # the real file read and time.sleep); the scripted seam returns the empty or torn bytes first and the complete
+    # frame after, so each run is deterministic. No engineering values are involved.
+    # Budget: frame encode about 20, decode and checksum validation about 20, the bounded re-read with its seam about
+    # 25, acquire/holder call sites about 10, CHANGELOG.md 1: about 76 counted lines (test code not counted, as in
+    # T22/T23); budget 120 leaves review headroom, above T23's measured 77 for a comparable hostport change (budget
+    # 80) and far below T7's merged 200 and the 400 cap (gate GC005).
+    files:
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/servers/_hostlock.py"
+      - "packages/eng-harness/tests/unit/servers/test_hostlock.py"
+    max_changed_lines: 120
+    max_sessions: 1
+    tests_first:
+      - "packages/eng-harness/tests/unit/servers/test_hostlock.py::test_live_holder_record_empty_then_complete"
+      - "packages/eng-harness/tests/unit/servers/test_hostlock.py::test_live_holder_record_torn_then_complete"
+    # test_refusal_without_a_readable_record (the still-invalid case of AC54) already passes and stays unchanged
+    covers: [AC54]
+    depends_on: [T7]
 ---
 
 # Implementation plan: eng-harness servers and adapters
