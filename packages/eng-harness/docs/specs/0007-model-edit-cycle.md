@@ -781,7 +781,7 @@ Spec 0004's proposed `modeling.merge_tolerance_mm`, `modeling.snap_tolerance_mm`
 Every journal event carries its time from the contract `Clock` (engine §4.4). The workflow adds no event type; it makes
 the journal sufficient for B-1:
 
-- each cycle is the scope `<loop path>/<k>`, so every event's cycle follows from its step path;
+- each cycle is its `edit_cycle_once` block (steps 3 to 10) extended to the sibling block at the next index of its parent scope when that block is `run_and_summarize` (steps 11 to 15) or `engineer_turn_only` (the turn alone), so every event's cycle follows from its step path falling inside either block; a sibling still running leaves the cycle open **[added: B-673]** (amendment B-666);
 - the change set carries the optional `benchmark_request` label, recorded through the answer: the stored
   `basis.engineer_input/1` holds one entry per field of `ChangeSetRequest`, so the label is at
   `fields.change_set.value.benchmark_request` (§4.3.1; amendment B-545: the merged timings read a top-level

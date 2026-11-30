@@ -753,6 +753,30 @@ tasks:
       - "packages/eng-harness/tests/workflow/edit_cycle/test_prompts.py::test_unclassified_messages_use_the_prompt"
     covers: [AC26, AC29]
     depends_on: [T11]
+  - id: T20
+    title: The timings fixture lays out each cycle's engineer turn in its sibling block, as the workflow runs it
+    # Amendment (B-673, documents only): new test-only task (spec AC29, §4.9). write_cycles in
+    # tests/unit/edit_cycle/test_timings.py lays each cycle's engineer turn (the decide TURN step) and the D-3
+    # decision inside the edit_cycle_once block, but the workflow runs D-3 and the turn in the sibling
+    # run_and_summarize (or engineer_turn_only) block that follows it (model_edit_cycle in
+    # workflows/model_edit_cycle/__init__.py; report/_edit_cycle.py _with_sibling, B-666), so the timings tests never
+    # exercise the real layout. The fixture moves those steps to the sibling block and the affected expectations
+    # follow (walls run to the sibling end, sibling steps are listed). Test-only pull request (title type test:,
+    # the test file only; CHANGELOG.md leaves files, as plan T12): per gate spec 4.7 step 3 a test: pull request is
+    # judged by TF007 only (the tests run in gate), so no failing-first run is needed — the sibling-aware code
+    # already covers both layouts and the suite stays green throughout. Budget 80 (an estimate; the B-666 addition
+    # to the same file measured 35).
+    files:
+      - "packages/eng-harness/tests/unit/edit_cycle/test_timings.py"
+    max_changed_lines: 80
+    max_sessions: 1
+    tests_first:
+      - "packages/eng-harness/tests/unit/edit_cycle/test_timings.py::test_cycle_and_turn_timings"
+      - "packages/eng-harness/tests/unit/edit_cycle/test_timings.py::test_benchmark_without_accept_or_label"
+      - "packages/eng-harness/tests/unit/edit_cycle/test_timings.py::test_report_adds_the_cycle_timings"
+      - "packages/eng-harness/tests/unit/edit_cycle/test_timings.py::test_cycle_timings_file"
+    covers: [AC29]
+    depends_on: [T19]
 ---
 
 # Implementation plan: eng-harness model edit cycle (spec 0007)
