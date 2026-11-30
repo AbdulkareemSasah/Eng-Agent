@@ -97,8 +97,10 @@ async def check(rt: Resume) -> None:
     """Step 8 of a resume (4.5.4): compare each model the run wrote with the journal; on a difference ask the engineer.
 
     The state is read from the bound instance as `@resume<n>.model_state.<key>`; a model never bound is left alone.
+    A model the run never wrote is visited only for the step-8b pre-save repair, and stays silent without it (B-674).
     """
-    for key in Fold(rt.events()).written():
+    first = Fold(rt.events())
+    for key in first.written() + _pre_save_pending(rt, first):
         f = Fold(rt.events())  # an earlier model's answer may have added events
         if key not in f.bound or handed_off(f, key):
             continue
@@ -106,10 +108,31 @@ async def check(rt: Resume) -> None:
         rt.note("model_state", key, {"loaded": state.loaded, "revision": state.revision})
         if _repair_pre_save(rt, f, key, state):
             continue
+        if key not in f.written():
+            continue  # no baseline to compare with: step 8 never had this model (B-674)
         if (found := _difference(rt, f, key, state)) is not None:
             await _resolve(rt, f, key, *found)
         else:
             await _revision(rt, f, key, state)
+
+
+def _pre_save_pending(rt: Resume, f: Fold) -> list[str]:
+    """Bound models the run never wrote whose last step may need the step-8b repair (B-674): an engine pre-analysis
+    save (`<p>~pre.save.<h>`, invariant 7) completed without its `model_saved`. The host decides the repair itself."""
+    pending: list[str] = []
+    for key in sorted(f.bound):
+        if key in f.written():
+            continue
+        last = max((s for s in f.steps.values() if s.began.model_key == key), key=lambda s: s.seq, default=None)
+        if last is None or last.rerun is not None or "~pre.save." not in last.path:
+            continue
+        if (last.began.kind, last.began.name) != ("read", "save"):
+            continue
+        done = last.closing.result if isinstance(last.closing, ev.StepCompleted) else None
+        if done is None or last.path in _saved_paths(rt) or f.lacking(key) or not rt.store.exists(done.ref):
+            continue
+        pending.append(key)
+    return pending
 
 
 def _repair_pre_save(rt: Resume, f: Fold, key: str, state: HostModelState) -> bool:
@@ -117,8 +140,9 @@ def _repair_pre_save(rt: Resume, f: Fold, key: str, state: HostModelState) -> bo
     invariant 7) that completed without its `model_saved`, a crash between the two journal writes. When the host is at
     the model identity, revision and fingerprint of that save's stored result (`SavedModel`; the file hash is not
     compared, as in `_difference`), append the missing `model_saved` (role `pre_analysis`, the event shape of the live
-    save) and return True; otherwise return False and nothing is appended, so the check of step 8 compares the host
-    with the last `model_saved` as before."""
+    save) and then its `check_enforced` (invariant 7, outcome `pass`, as `Guard.save` journals) at the same path, and
+    return True; otherwise return False and nothing is appended, so the check of step 8 compares the host with the
+    last `model_saved` as before."""
     last = max((s for s in f.steps.values() if s.began.model_key == key), key=lambda s: s.seq, default=None)
     if last is None or last.rerun is not None or "~pre.save." not in last.path:
         return False
@@ -133,6 +157,7 @@ def _repair_pre_save(rt: Resume, f: Fold, key: str, state: HostModelState) -> bo
         return False
     body = {"model_key": key, "role": "pre_analysis", **saved.model_dump(mode="json")}
     rt.writer.append(EventType.MODEL_SAVED, body, path=last.path)
+    rt.writer.append(EventType.CHECK_ENFORCED, {"invariant": 7, "model_key": key, "outcome": "pass"}, path=last.path)
     return True
 
 
