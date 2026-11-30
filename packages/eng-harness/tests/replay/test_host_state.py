@@ -772,3 +772,122 @@ def test_pre_save_completed_without_model_saved(tmp_path: Path, monkeypatch: pyt
     )
     assert repaired[0].seq < next_step  # appended before any other step runs
     assert _revisions(rig, run_id) == expected
+
+
+def _read_only_pre_save_run(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Rig, ScriptedHost, Any]:
+    """A rig and a run that only analyses m1, then reads: the engine saves m1 before the analysis (invariant 7,
+    `0~pre.save.m1`), so the run never writes m1 and its journal holds no `model_saved` for another save."""
+    rig, host = scripted_rig(root)
+    host._tools["analyze"] = ToolInfo(
+        name="analyze", effect="read", action="analysis", host_key="csi", model_param="model"
+    )
+    serve = host.call
+
+    async def call(tool: str, args: Mapping[str, JsonValue], *, op_id: str, model: str | None) -> Any:
+        # the fake keeps no result: store each one, as a host adapter does
+        envelope = await serve(tool, args, op_id=op_id, model=model)
+        return envelope.model_copy(update={"result_id": _result(rig, host, hosted=False)})
+
+    monkeypatch.setattr(host, "call", call)
+
+    async def body(ctx: Any) -> list[str]:
+        await ctx.tool("analyze", {"model": "m1"})
+        await ctx.tool("read_a", {"n": 1})
+        return []
+
+    return rig, host, flow(body)
+
+
+def _run_until_pre_save_dies(
+    rig: Rig, workflow: Any, monkeypatch: pytest.MonkeyPatch, save_path: str
+) -> str:
+    """Start `workflow` and die between the `step_completed` and the `model_saved` of the pre-save at `save_path`."""
+    real = JournalWriter.append
+
+    def append(
+        self: JournalWriter,
+        type_: EventType,
+        payload: BaseModel | Mapping[str, object],
+        *,
+        path: str | None = None,
+        attempt: int | None = None,
+    ) -> int:
+        if type_ is T.MODEL_SAVED and path == save_path:
+            raise DiedError  # the pre-save's step_completed is journaled; its model_saved is not
+        return real(self, type_, payload, path=path, attempt=attempt)
+
+    monkeypatch.setattr(JournalWriter, "append", append)
+    with pytest.raises(DiedError):
+        asyncio.run(rig.engine(workflow).start(request()))
+    monkeypatch.undo()
+    return next((rig.workspace.root / "runs").iterdir()).name
+
+
+def test_pre_save_completed_without_model_saved_for_a_model_never_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A crash between the step_completed and the model_saved of an engine pre-analysis save of a model the run
+    never writes (AC75, 4.5.1 step 8b).
+
+    The resume visits the model although the run never wrote it: it asks nothing, appends the missing `model_saved`
+    (role `pre_analysis`) before the next step runs, and the revision chain is the one of an uninterrupted run.
+    """
+    ref_rig, _, ref_flow = _read_only_pre_save_run(tmp_path / "reference", monkeypatch)
+    reference = asyncio.run(ref_rig.engine(ref_flow).start(request()))
+    assert reference.status is RunStatus.COMPLETED
+    expected = _revisions(ref_rig, reference.run_id)
+
+    rig, _, workflow = _read_only_pre_save_run(tmp_path / "crash", monkeypatch)
+    run_id = _run_until_pre_save_dies(rig, workflow, monkeypatch, "0~pre.save.m1")
+    assert [e.path for e in rig.events(run_id) if e.type is T.MODEL_SAVED] == []
+
+    outcome = resume(rig, workflow, run_id)
+    assert outcome.status is RunStatus.COMPLETED
+    assert rig.inputs.presented == []  # no host-state request
+    events = rig.events(run_id)
+    completed_at = next(e.seq for e in events if e.type is T.STEP_COMPLETED and e.path == "0~pre.save.m1")
+    repaired = [e for e in events if e.type is T.MODEL_SAVED and e.path == "0~pre.save.m1"]
+    assert len(repaired) == 1
+    assert isinstance(repaired[0].payload, ev.ModelSaved)
+    assert repaired[0].payload.role == "pre_analysis"
+    next_step = min(
+        e.seq
+        for e in events
+        if e.seq > completed_at and e.type is T.STEP_STARTED and not (e.path or "").startswith("@")
+    )
+    assert repaired[0].seq < next_step  # appended before any other step runs
+    assert _revisions(rig, run_id) == expected
+
+
+def test_repaired_pre_save_appends_check_enforced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The repaired pre-save of a model the run never wrote is followed by its `check_enforced` (AC75, 4.5.1 step 8b).
+
+    The two events are the ones of the live path: the save (role `pre_analysis`), then `check_enforced` (invariant 7,
+    outcome `pass`) for the model key, at the pre-save's path.
+    """
+    ref_rig, _, ref_flow = _read_only_pre_save_run(tmp_path / "reference", monkeypatch)
+    reference = asyncio.run(ref_rig.engine(ref_flow).start(request()))
+    assert reference.status is RunStatus.COMPLETED
+
+    rig, _, workflow = _read_only_pre_save_run(tmp_path / "crash", monkeypatch)
+    run_id = _run_until_pre_save_dies(rig, workflow, monkeypatch, "0~pre.save.m1")
+    assert resume(rig, workflow, run_id).status is RunStatus.COMPLETED
+
+    SAVE_PATH = "0~pre.save.m1"
+
+    def save_and_check(target: Rig, target_run: str) -> tuple[ev.ModelSaved, ev.CheckEnforced]:
+        saved = [e.payload for e in target.events(target_run) if e.type is T.MODEL_SAVED and e.path == SAVE_PATH]
+        checks = [
+            e.payload for e in target.events(target_run) if e.type is T.CHECK_ENFORCED and e.path == SAVE_PATH
+        ]
+        assert len(saved) == 1 and len(checks) == 1
+        assert isinstance(saved[0], ev.ModelSaved) and isinstance(checks[0], ev.CheckEnforced)
+        return saved[0], checks[0]
+
+    repaired_saved, repaired_check = save_and_check(rig, run_id)
+    assert (repaired_check.invariant, repaired_check.outcome, repaired_check.model_key) == (7, "pass", "m1")
+    expected_saved, expected_check = save_and_check(ref_rig, reference.run_id)
+    assert repaired_saved == expected_saved  # the same save event as the live path
+    assert repaired_check == expected_check  # and the same check event
+    ordered = [e for e in rig.events(run_id) if e.path == SAVE_PATH and e.type in (T.MODEL_SAVED, T.CHECK_ENFORCED)]
+    assert [e.type for e in ordered] == [T.MODEL_SAVED, T.CHECK_ENFORCED]  # the check follows the repaired save
