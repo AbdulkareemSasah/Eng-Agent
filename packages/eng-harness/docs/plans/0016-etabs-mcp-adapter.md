@@ -1,0 +1,287 @@
+---
+id: plan-b680-etabs-mcp-adapter
+issue: "B-680"
+spec: packages/eng-harness/docs/specs/0016-etabs-mcp-adapter.md
+status: draft            # draft | approved (approving this file's own pull request)
+size: large
+risk: [r1, r3]  # r3 from the public_modules entries in pyproject.toml (plans 0008/0012 pattern)
+tasks:
+  - id: T1
+    title: etabs-mcp server section, build pin, single topology and error pass-through
+    files:
+      - "packages/eng-harness/pyproject.toml"  # public_modules entry for eng_harness.adapters.etabs_mcp
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/servers/_config.py"
+      - "packages/eng-harness/src/eng_harness/servers/_buildcheck.py"
+      - "packages/eng-harness/src/eng_harness/adapters/__init__.py"  # build_ports selects the adapter by the section's adapter value
+      - "packages/eng-harness/src/eng_harness/adapters/etabs_mcp/_allowlist.toml"
+      - "packages/eng-harness/src/eng_harness/adapters/etabs_mcp/_errors.py"
+      - "packages/eng-harness/tests/unit/servers/test_config.py"
+      - "packages/eng-harness/tests/unit/servers/test_buildcheck.py"
+      - "packages/eng-harness/tests/unit/adapters/test_allowlist.py"
+      - "packages/eng-harness/tests/unit/adapters/test_toolport.py"
+      - "packages/eng-harness/tests/contract/test_etabs_allowlist.py"
+    max_changed_lines: 300
+    max_sessions: 3
+    tests_first:
+      - "packages/eng-harness/tests/unit/servers/test_config.py::test_etabs_mcp_server_section"
+      - "packages/eng-harness/tests/unit/servers/test_config.py::test_etabs_mcp_forbidden_options"
+      - "packages/eng-harness/tests/unit/servers/test_config.py::test_etabs_mcp_single_topology"
+      - "packages/eng-harness/tests/unit/servers/test_buildcheck.py::test_etabs_mcp_fingerprint_definition"
+      - "packages/eng-harness/tests/unit/adapters/test_allowlist.py::test_etabs_entries_complete"
+      - "packages/eng-harness/tests/unit/adapters/test_toolport.py::test_etabs_not_allowlisted"
+    covers: [AC1, AC2, AC3, AC7]
+    depends_on: []
+  - id: T2
+    title: Synthetic etabs fake and its schema check
+    files:
+      - "packages/eng-harness/tests/fakes/etabs_mcp/**"
+      - "packages/eng-harness/tests/contract/test_etabs_allowlist.py"
+      - "packages/eng-harness/tests/unit/test_package_contents.py"
+    max_changed_lines: 150
+    max_sessions: 3
+    tests_first:
+      - "packages/eng-harness/tests/contract/test_etabs_allowlist.py::test_fake_schemas_match_documented"
+      - "packages/eng-harness/tests/unit/test_package_contents.py::test_etabs_fake_not_shipped"
+    covers: [AC18]
+    depends_on: [T1]
+  - id: T3
+    title: Session lifecycle, HostPort open/save/restore/status and .EDB routing
+    files:
+      - "packages/eng-harness/pyproject.toml"  # public_modules entry for eng_harness.adapters.etabs_mcp
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/adapters/etabs_mcp/_session_ops.py"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_session.py"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_session_ops.py"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_transition.py"
+      - "packages/eng-harness/tests/workflow/servers/test_session.py"  # the etabs-mcp engine stop of AC2
+      - "packages/eng-harness/tests/workflow/servers/test_guard.py"  # parametrized over the new adapter
+    max_changed_lines: 300
+    max_sessions: 3
+    tests_first:
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_session.py::test_launch_records_instance"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_session.py::test_attach_never_closed"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_session.py::test_visible_launch_kept"
+      - "packages/eng-harness/tests/workflow/servers/test_session.py::test_etabs_mcp_build_mismatch_stops_run"
+      - "packages/eng-harness/tests/workflow/servers/test_session.py::test_etabs_crash_restart_attaches"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_session_ops.py::test_working_copy_edb"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_session_ops.py::test_save_conflict_and_results_flag"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_transition.py::test_edb_routes_to_etabs_mcp"
+    covers: [AC4, AC5, AC6, AC8, AC20]
+    depends_on: [T1, T2]
+  - id: T4
+    title: Model-state reader with frame details and typed materials, fingerprint, check_model
+    files:
+      - "packages/eng-harness/pyproject.toml"  # public_modules entry for eng_harness.adapters.etabs_mcp
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/adapters/etabs_mcp/_state.py"
+      - "packages/eng-harness/src/eng_harness/adapters/etabs_mcp/_replies.py"
+      - "packages/eng-harness/src/eng_harness/adapters/etabs_mcp/_checks.py"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_state.py"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_checks.py"
+      - "packages/eng-harness/tests/property/test_fingerprint.py"
+    max_changed_lines: 350
+    max_sessions: 3
+    tests_first:
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_state.py::test_kinds_and_fingerprint"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_state.py::test_status_identity_and_revision"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_state.py::test_missing_and_omitted_fields"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_checks.py::test_check_model_issues"
+      - "packages/eng-harness/tests/property/test_fingerprint.py::test_etabs_order_independent_and_edit_sensitive"
+    covers: [AC9, AC10, AC11, AC12]
+    depends_on: [T2]
+  - id: T5
+    title: Edits with op_id pass-through, read-back and reconcile through the server report
+    files:
+      - "packages/eng-harness/pyproject.toml"  # public_modules entry for eng_harness.adapters.etabs_mcp
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/adapters/etabs_mcp/_tools.py"
+      - "packages/eng-harness/src/eng_harness/adapters/etabs_mcp/_edits.py"
+      - "packages/eng-harness/src/eng_harness/adapters/etabs_mcp/_reconcile.py"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_edits.py"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_reconcile.py"
+    max_changed_lines: 350
+    max_sessions: 3
+    tests_first:
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_edits.py::test_edit_kinds"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_edits.py::test_unsupported_not_retried"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_reconcile.py::test_outcomes_per_tool"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_reconcile.py::test_long_tools_unknown_without_proof_of_end"
+    covers: [AC13, AC14]
+    depends_on: [T3, T4]
+  - id: T6
+    title: Analysis, results and host-design readers
+    files:
+      - "packages/eng-harness/pyproject.toml"  # public_modules entry for eng_harness.adapters.etabs_mcp
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/adapters/etabs_mcp/_tools.py"  # T6 may only merge the result-reader tokens, argument models and readers (the plan 0008 T7 pattern); T5 owns the edit builders
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_analysis.py"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_results.py"
+    max_changed_lines: 250
+    max_sessions: 3
+    tests_first:
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_analysis.py::test_save_first_and_locked"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_results.py::test_result_kinds"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_results.py::test_stale_analysis_refused"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_results.py::test_design_results_raw"
+    covers: [AC15, AC16]
+    depends_on: [T5]
+  - id: T7
+    title: Recordings contract tests, crash matrix, doctor rows, local-testing list
+    files:
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/docs/local-testing.md"
+      - "packages/eng-harness/acceptance/scripts/record_etabs_mcp.py"
+      - "packages/eng-harness/tests/contract/test_etabs_recordings.py"
+      - "packages/eng-harness/tests/workflow/test_etabs_cycle.py"
+      - "packages/eng-harness/tests/replay/test_etabs_resume.py"
+      - "packages/eng-harness/tests/unit/test_doctor.py"
+      - "packages/eng-harness/tests/windows/test_doctor_windows.py"
+      - "packages/eng-harness/tests/unit/servers/test_record.py"
+    max_changed_lines: 150
+    max_sessions: 3
+    tests_first:
+      - "packages/eng-harness/tests/contract/test_etabs_recordings.py::test_adapter_on_recordings"
+      - "packages/eng-harness/tests/contract/test_etabs_recordings.py::test_synthetic_matches_recordings"
+      - "packages/eng-harness/tests/workflow/test_etabs_cycle.py::test_cycle_steps"
+      - "packages/eng-harness/tests/replay/test_etabs_resume.py::test_crash_matrix"
+      - "packages/eng-harness/tests/unit/test_doctor.py::test_etabs_mcp_checks_and_output"
+      - "packages/eng-harness/tests/unit/servers/test_record.py::test_etabs_sanitized_and_manifest"
+    covers: [AC17, AC19]
+    depends_on: [T6]
+  - id: T8
+    title: "Documents: plans 0010 and 0013 wait for the new reader task instead of plan 0002 T25"
+    files:
+      - "packages/eng-harness/docs/plans/0010-design-isolated-footing.md"  # T9 waits for this plan's T4 (was: plan 0002 T25)
+      - "packages/eng-harness/docs/plans/0013-column-workflow.md"  # T10b/T11 wait for this plan's T4 (was: plan 0002 T25)
+    max_changed_lines: 50
+    max_sessions: 1
+    tests_first: []
+    covers: []
+    depends_on: [T4]
+  - id: T9
+    title: Owner live checks, gap closure record and CSI ETABS retirement
+    files:
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/docs/local-testing.md"  # the §12 runs, recorded by the owner
+      - "packages/eng-harness/src/eng_harness/adapters/csi/_allowlist.toml"  # T9 may only remove the ETABS entries and re-pin the ETABS fingerprint (AC21)
+      - "packages/eng-harness/tests/contract/test_csi_allowlist.py"
+    max_changed_lines: 100
+    max_sessions: 2
+    tests_first:
+      - "packages/eng-harness/tests/contract/test_csi_allowlist.py::test_etabs_entries_retired"
+    covers: [AC21]
+    depends_on: [T7, T8]
+---
+
+# Implementation plan: ETABS through etabs-mcp
+
+## 1. Approach
+
+The CSI adapter of plan 0002 already carries everything server-neutral, so this plan adds one server in the order
+of risk. T1 fixes what may be called on `etabs-mcp` (server section, build pin, single topology, the allowlist shape
+and the error table), which is the safety boundary. T2 extends the test-only fake so every later task runs against a
+real fake process with the documented reply shapes. T3 wires the session lifecycle that has no CSI counterpart
+(startup flags instead of launch tools, launch identification from the server record, close by server stop, crash
+restart by re-attach) together with the HostPort open/save/restore/status reads. T4 reads: the model-state mapping
+with frame details and typed materials, the fingerprint and the check_model codes. T5 writes: the edit mapping with
+`op_id` pass-through, read-back and reconciliation through the server's report. T6 runs the analysis and reads
+results. T7 closes the loop end to end with recordings and the crash matrix. T8 is documents-only and moves the plan
+0010 and 0013 waits from 0002 T25 to this plan's T4. T9 is the owner's live check, which closes H-G11, H-G12 and
+S12-G8 on the recorded replies and retires the CSI ETABS profile.
+
+Every task is test-first: its first commit is `test:` with the tests in `tests_first`, failing on `build/v1`
+(process/05 §9). Each task adds a `CHANGELOG.md` line. No public module is added (everything is internal), so
+`[tool.eng-gate] public_modules` gains only the internal-module entries in the 0008/0012 pattern. Tasks that share a
+source file are serialized by `depends_on`: `_allowlist.toml` (T1; T9 for the retirement only),
+`adapters/etabs_mcp/_tools.py` (T5 for the edit builders, T6 for the result readers only),
+`tests/contract/test_etabs_allowlist.py` (T1, T2), `test_session.py` and `test_guard.py` (T3).
+
+Reuse (spec §2): everything in plan 0002; the `etabs-mcp` documentation and the generated `docs/tools.md` at the
+pinned commit as the only source of reply shapes, never copied code.
+
+## 2. Tasks
+
+**T1 Separation** (spec §4.2, §4.4, §4.8). `[servers.<name>]` with `adapter = "etabs-mcp"`, the build pin
+`{ etabs_mcp_commit, uv_lock_sha256, version }`, the `single`-topology refusal of a second role, the `plans`
+refusal, the timeout requirements; `build_ports` selects the adapter by the section's `adapter` value; the
+`etabs-mcp` allowlist header with the pinned tool-list fingerprint; the error pass-through table of §4.8 (with the
+interim mappings for `host_owned` and the minor-less `model_path_ascii`/`host_visible` rows, which a later
+`eng-contract` minor completes). Before starting, the writer lists the enabled toolsets' catalog with
+`etabs-mcp --list-tools --include-unverified` at the pinned commit and checks every allowlisted entry against it.
+
+**T2 Fake** (spec §4.9). Test code only: `tests/fakes/etabs_mcp/` serves the allowlisted surface with the documented
+envelope shape and the behaviors the adapter relies on (single-instance binding, `model_locked` after analysis,
+`host_owned` in attach mode, `NOT_SUPPORTED_BY_VERSION` for the V-04 shapes, paging, R-1 omissions, the four control
+faults). No `etabs-mcp` import anywhere in it. The contract test keeps its tool list equal to the documented
+schemas, and the packaging test keeps it out of the built package.
+
+**T3 Session** (spec §4.3, §4.4, AC20). Launch identification from the server's instance record confirmed by the
+process inspector; attach by pid; the harness host lock keyed by pid and start time; `close_started` by server stop
+for launched instances and never for attached ones; visible launches with `--keep-host-on-exit` reported left
+running; crash restart by re-attach with epoch and wedge rules; `open_original`, `working_copy`, `restore`,
+`etabs_save_model` with `CONFLICT` and the results-survival flag; `.EDB` routing to the new adapter while the CSI
+adapter keeps SAFE and SAP2000.
+
+**T4 State** (spec §4.5). The reader: stories, grids, joints with restraints, frames joined with details (kind,
+joints, rotation), sections with `dims_mm` and area `thickness_mm`, typed materials with R-1 omissions as `info`
+issues, load set with assigned loads, status with the server's `model_id`/`model_revision`; the fingerprint and its
+property test; `UNEXPECTED_REPLY` for unmappable rows; the check_model code mapping.
+
+**T5 Edits** (spec §4.6). The edit mapping with `dry_run` first and `op_id` pass-through; `NOT_SUPPORTED_BY_VERSION`
+never retried; read-back at the next `check_model`; reconciliation through `etabs_reconcile_operation` with the
+report stored as evidence; analysis and design keep the `unknown` rule.
+
+**T6 Analysis and results** (spec §4.7). Synchronous `etabs_run_analysis` with the engine save first, `saved_to`
+journaled, `locked` read after; status polling only after a timeout; the results readers to their neutral kinds with
+the `analysis_current` refusal passed through; design results raw with `source: host`; tables as the typed-read
+fallback with field maps; the EG-1 combination-list caveat as a gap test.
+
+**T7 End to end** (spec AC17, AC19, §12). The cycle test block through the real engine and fake processes, the crash
+matrix at each write step, the recorded-reply contract tests (run on every applicable committed recording under
+`acceptance/recordings` and on the synthetic recording produced by record mode; the real server is verified only
+once the owner commits a recording, the B-573 pattern), the record script gaining an `etabs-mcp` scenario, the
+doctor rows, and the spec §12 list in `docs/local-testing.md`.
+
+**T8 Plan dependencies (documents only).** Moves the plan 0010 T9 wait and the plan 0013 T10b/T11 wait from 0002 T25
+to this plan's T4, naming the new reader task in their `depends_on` comments. No source file is listed: if the lead
+prefers to do this in a follow-up amendment, T8 is dropped and T9 depends on T7 only.
+
+**T9 Live check and retirement (owner-gated).** Starts only after the owner has run the §12 list and committed the
+recordings. Then: the reply spellings are pinned in the mapping (H-G11, H-G12, S12-G8 close for ETABS on the recorded
+evidence), the gap tests they replace are updated because the accepted behavior changes (a spec change, never a test
+changed to pass), and the CSI allowlist loses its ETABS entries with the ETABS fingerprint re-pinned (AC21). If the
+live check shows that a gap cannot close, this task records that instead and the gap stays.
+
+## 3. Dependencies
+
+- Runtime: none new (`mcp`, `eng-contract`, `pydantic` as in plan 0002). Development: none new (spec Q4: the committed
+  fake replaces an `etabs-mcp` dependency; no package ADR is filed).
+- Work items: plan 0002 T1 (config), T6b (build check), T7 (guard) and T19a (`build_ports`) merged before T1 of this
+  plan, because T1 adapts `build_ports` and T3 writes the engine stop next to the CSI one. Engine plan 0001 tasks as
+  for plan 0002 T19a where the real engine runs (T3, T7). The `eng-contract` minors for `model_path_ascii` and
+  `host_visible` (spec Q6) are an external track: until they land, the interim mapping of §4.8 holds.
+- First live run: T1 to T7 run ETABS-free (fake only) and are off no live path; T9 is the owner's session.
+- Owner decisions that do not block T1 to T7: Q1 to Q8 of the spec (the recommendations are implemented).
+
+## 4. Verification
+
+- Local gate per task (`uv run --package eng-dev-gate eng-gate check --package eng-harness --only
+  imports,lint,format,forbidden,ratchet` after `uv sync --all-packages`); the pull request links its CI run.
+- Fake-host workflow tests run the etabs fake as a real process through the harness launcher (POSIX in Linux CI;
+  the fake runs on both systems).
+- Needs local test (spec §12, listed in `docs/local-testing.md`): everything that drives `etabs-mcp` and ETABS, in
+  particular the launch and close behavior (L1, L9), the reply spellings (L4), reconciliation (L5), design results
+  (L7), paths (L8) and the fake-host route (L12). No claim of a live result is made by any task before T9.
+- Review: correctness, Python, type-design, silent-failure and test lenses on every task; R1 review against the
+  spec's units, read-back and reconciliation rules on T4, T5 and T6; the security lens on T1 (allowlist as the
+  barrier) and T3 (close only what was started). Second-family review and owner approvals are `awaiting owner`
+  (ADR-0028 §4).
+
+## 5. Rollback
+
+Each task is one squash-merged pull request into `build/v1`; reverting it removes it and its dependants. T1 changes
+the `build_ports` adapter selection: its revert restores the CSI-only selection, and the plan 0002 suite (with the
+tests T1 adapts) is its regression test. Nothing here writes to a host program in CI. A wrong reply field is fixed
+forward in the mapping data; a server pin the allowlist was not tested with is refused by the build check rather
+than run.
