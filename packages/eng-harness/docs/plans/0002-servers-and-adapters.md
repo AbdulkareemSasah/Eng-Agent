@@ -834,7 +834,7 @@ tasks:
     tests_first:
       - "packages/eng-harness/tests/unit/servers/test_hostlock.py::test_live_holder_record_empty_then_complete"
       - "packages/eng-harness/tests/unit/servers/test_hostlock.py::test_live_holder_record_torn_then_complete"
-      - "packages/eng-harness/tests/unit/servers/test_hostlock.py::test_refusal_without_a_readable_record"
+    # test_refusal_without_a_readable_record (the still-invalid case of AC54) already passes and stays unchanged
     covers: [AC54]
     depends_on: [T7]
 ---
