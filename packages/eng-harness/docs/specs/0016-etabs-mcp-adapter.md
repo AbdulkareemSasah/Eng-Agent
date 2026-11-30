@@ -12,8 +12,8 @@ Package: `eng-harness` (import package `eng_harness`) · Author: agent identity 
 [ADR-0028](../../../../design/docs/adr/0028-build-v1-in-this-repository.md) §4) · Date: 2026-12-01
 
 This spec adds ETABS on the owner's `etabs-mcp` server as a second ETABS adapter beside the CSI adapter of
-[spec 0002](0002-servers-and-adapters.md) ("0002 §n"), under [ADR-0037](../../../../design/docs/adr/0037-etabs-on-etabs-mcp.md).
-It follows ADR-0024 only for what stays on `sasaah-csi-mcp` (SAFE, SAP2000). Tool facts come from a read-only reading
+[spec 0002](0002-servers-and-adapters.md) ("0002 §n"), under [ADR-0037](../../../../design/docs/adr/0037-host-programs-on-standalone-servers.md).
+It follows ADR-0024 only for what stays on `sasaah-csi-mcp` until specs 0017 and 0018 (SAFE through `safe-mcp`, SAP2000 through `sap2000-mcp`) pass their live checks. Tool facts come from a read-only reading
 of the `etabs-mcp` checkout (`../etabs-mcp/`, read-only): `README.md`, `PLAN.md` (all 903 lines, "PLAN §n" below),
 `docs/tools.md` (generated from the tool registry), `docs/migration-from-csi.md` ("migration §n", the `csi_*` to
 `etabs_*` map with the unit-suffixed reply fields), `docs/eng-agent-migration.md` (open decision D-01),
@@ -431,7 +431,7 @@ Everything of 0002 §6 applies. Additions:
   in-process plugin path (the COM path is the v1 path; the adapter records which adapter the server reports in
   provenance).
 - Copying `etabs-mcp` code, schemas or the fake into the harness (the owner's rule O-2).
-- The SAFE and SAP2000 move (a later owner decision); the CSI adapter otherwise (it stays as specified).
+- The SAFE and SAP2000 move: specs 0017 and 0018 under ADR-0037; until then the CSI adapter stays as specified.
 - Scripts, generic invoke, table writes or any escape hatch, in any form and as a workaround for any gap.
 - Engineering checks beyond read-back equality within a basis tolerance.
 

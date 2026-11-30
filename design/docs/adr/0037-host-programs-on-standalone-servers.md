@@ -1,8 +1,8 @@
-# ADR-0037: ETABS is driven through `etabs-mcp`
+# ADR-0037: Host programs are driven through the owner's standalone MCP servers
 
 Status: Proposed · Date: 2026-12-01 · Deciders: owner (pending)
 
-Amends [ADR-0024](0024-harness-on-existing-sasaah-servers.md) for ETABS only.
+Amends [ADR-0024](0024-harness-on-existing-sasaah-servers.md) for every host program the harness drives.
 
 ## Context
 
@@ -23,7 +23,9 @@ finding: on real ETABS the edit cycle would fail at the open.
 
 Second, the owner built `etabs-mcp` for Eng-Agent. In the live session of 2026-12-01 the owner said, in Arabic:
 «انقل الى etabs mcp لاني بنيته ليكون متوافق بشكل خاص مع eng agent» ("move to etabs-mcp, because I built it to be
-specifically compatible with eng agent"). The local checkout (read only, `../etabs-mcp/`) was reviewed: `README.md`,
+specifically compatible with eng agent"), and then «القرار هذا يشمل كل السيرفرات الmcp» ("this decision covers all
+the MCP servers"). The owner built one standalone server per host program: `etabs-mcp`, `safe-mcp`, `sap2000-mcp`,
+`revit-mcp`, `idea-statica-mcp` and `dxf-mcp` (local checkouts beside this repository, read only). For ETABS, the local checkout (read only, `../etabs-mcp/`) was reviewed: `README.md`,
 `PLAN.md` (all 903 lines), `docs/tools.md`, `docs/migration-from-csi.md` (which maps every `csi_*` tool the harness
 uses to an `etabs_*` tool and lists the unit-suffixed reply fields), `docs/eng-agent-migration.md` (its open decision
 D-01), `SUPPORT.md`, and `src/etabs_mcp/` (host modes, `host/fake.py`, `host/session.py`, the tool registry,
@@ -37,12 +39,16 @@ with deterministic names, `applied` / `partial` / `not_applied` reconciliation, 
 
 ## Decision
 
-1. ETABS is driven through `etabs-mcp` (the owner's server), over MCP only. This amends ADR-0024 for ETABS: item 1 of
-   that decision no longer names ETABS under `sasaah-csi-mcp`, and item 4 (05, 06, ADR-0007 and ADR-0008 as the target
-   for the Sasaah servers) is met for ETABS by `etabs-mcp` itself.
-2. SAFE and SAP2000 stay on `sasaah-csi-mcp` until the owner decides otherwise. That future move is a lead decision in
-   the owner queue, not part of this decision.
-3. The harness never imports `etabs-mcp` code. It reaches the server over MCP only (`packages/eng-harness/AGENTS.md`
+1. Every host program the harness drives is reached through the owner's standalone server for it, over MCP only:
+   ETABS through `etabs-mcp` (spec 0016), SAFE through `safe-mcp` (spec 0017), SAP2000 through `sap2000-mcp`
+   (spec 0018), Revit through `revit-mcp` (spec 0019) and IDEA StatiCa Connection through `idea-statica-mcp`
+   (spec 0020). DXF reading, when the harness needs it (ADR-0020), goes through `dxf-mcp`. This amends ADR-0024: its
+   item 1 no longer names the Sasaah servers for these programs, and its item 4 (05, 06, ADR-0007 and ADR-0008 as the
+   target for the servers) is met by the owner's servers themselves.
+2. The order of work is the owner's: the CSI programs (ETABS, SAFE, SAP2000), then DXF, then IDEA StatiCa, and Revit
+   last. Each program's Sasaah adapter keeps working until that program's new adapter passes the owner's live check;
+   then the Sasaah entries for that program are retired (one retirement task per spec).
+3. The harness never imports the code of any of these servers. It reaches the server over MCP only (`packages/eng-harness/AGENTS.md`
    "May import": `eng-contract` and no other package). No code is copied between the repositories (the owner's rule
    O-2 in the `etabs-mcp` plan).
 4. The contract, the engine, the journal and the workflows are unchanged. `etabs-mcp` v1 speaks no `eng-contract`
@@ -64,8 +70,8 @@ with deterministic names, `applied` / `partial` / `not_applied` reconciliation, 
 
 - A new adapter (`etabs-mcp`) is specified (spec 0016) and planned (plan 0016) on top of spec 0002's framework: server
   configuration, host lock, record mode, doctor and the contract wrapping stay as specified there.
-- The Sasaah CSI adapter keeps serving SAFE and SAP2000 unchanged. Its ETABS product profile is retired only after the
-  owner's live check of the new adapter passes (lead recommendation in spec 0016).
+- The Sasaah adapters keep serving each program until its new adapter passes the owner's live check (specs 0016 to
+  0020); each program's Sasaah entries are then retired by that spec's retirement task.
 - The harness keeps one adapter per server (ADR-0024 item 2, unchanged): the ETABS adapter lists `etabs_*` tools, so a
   Sasaah change can no longer alter ETABS behavior without failing the new adapter's contract tests.
 - New `eng-contract` minors are needed for precondition values `etabs-mcp` already reports (`model_path_ascii`,
