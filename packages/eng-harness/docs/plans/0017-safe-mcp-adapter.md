@@ -33,7 +33,7 @@ tasks:
       - "packages/eng-harness/tests/unit/adapters/test_safe_mcp_products.py::test_product_by_extension"
       - "packages/eng-harness/tests/unit/servers/test_buildcheck.py::test_safe_mcp_fingerprint"
       - "packages/eng-harness/tests/unit/adapters/test_safe_mcp_allowlist.py::test_core_and_file_entries"
-    covers: [AC1, AC2, AC4]
+    covers: [AC1, AC2, AC3, AC4]  # AC3: the allowlist file and test_core_and_file_entries are this task's (lead review, GC016)
     depends_on: []
   - id: T2
     # Supersedes plan 0008 T2. Implements the spec Q2 recommendation (harness-owned fake from the
