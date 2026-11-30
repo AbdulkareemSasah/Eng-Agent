@@ -1,5 +1,7 @@
 # HANDOFF: resume point of the v1 build
 
+> **Current resume point (2026-11-30): [docs/build/resume/PAUSE-2026-11-30.md](docs/build/resume/PAUSE-2026-11-30.md).** About 356 of 380 plan tasks merged; everything that needs no host program is merged; the rest waits for the owner's ETABS recording (plan 0002 T25). The 2026-11-29 cloud state is in PAUSE-2026-11-29.md on branch `docs/b644-resume-2026-11-29`. Earlier:
+
 > **Current resume point (2026-11-26): [docs/build/resume/PAUSE-2026-11-26.md](docs/build/resume/PAUSE-2026-11-26.md).** (The second pause of 2026-11-25 named PAUSE-2026-11-25b.md, which was never pushed.) Earlier:
 
 > **Current resume point (2026-11-25): [docs/build/resume/PAUSE-2026-11-25.md](docs/build/resume/PAUSE-2026-11-25.md).** The owner moved the writing to a cloud session; that file holds the state (306 of 360 plan tasks merged), every branch in flight with its head and next step, and the resume prompt. It supersedes the pause notes below.
