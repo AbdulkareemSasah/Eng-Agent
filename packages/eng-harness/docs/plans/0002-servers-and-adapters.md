@@ -848,14 +848,15 @@ tasks:
     # whose name holds "Material", its csi_db_table_fields and one csi_db_table_read with row_limit
     # _MATERIAL_TABLE_ROW_LIMIT (2000, a software constant). A refused details call raises RefusedError like the other
     # steps, never hidden; with --analysis the results reads stay. Estimate: the option and the details read about 60,
-    # the two local-testing lines about 6, CHANGELOG.md 1 (test code not counted, as in T22/T23): about 67; budget 100.
+    # the two local-testing lines about 6, CHANGELOG.md 1 (test code not counted, as in T22/T23): about 67; budget 120 (the B-679 writer measured 110:
+    # the reply-shape guard of the unconfirmed csi_db_tables_list reply and the frame capture in the call wrapper).
     files:
       - "packages/eng-harness/acceptance/scripts/record_csi.py"
       - "packages/eng-harness/tests/unit/acceptance/test_record_csi_details.py"  # new: a fake client, no host program
       - "packages/eng-harness/CHANGELOG.md"
       - "LOCAL-TESTING.md"  # the exact owner command for spec 12 item 14
       - "packages/eng-harness/docs/local-testing.md"  # the exact owner command for spec 12 item 14
-    max_changed_lines: 100
+    max_changed_lines: 120
     max_sessions: 1
     tests_first:
       - "packages/eng-harness/tests/unit/acceptance/test_record_csi_details.py::test_details_records_frame_batches_and_material_tables"
