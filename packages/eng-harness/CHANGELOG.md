@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- B-679 (plan 0002 T27): `record_csi.py --details` records `csi_frame_details` in batches of 50 under `kN_mm_C`, `csi_list_materials`, `csi_db_tables_list` and each Material table's fields and rows (row limit 2000); a refused details call raises `RefusedError` like the other steps.
 - Column workflow foundations: enforce workflow permission modes at run start, export reusable edit-cycle blocks, support deferring the engineer turn in `run_and_summarize`, and validate generated change sets with source provenance in `harness.change_set_check` v2 (plan 0013 T10, B-289, B-638).
 - B-672 (plan 0002 T26): the host lock holder record is a length-prefixed frame with a CRC-32 checksum written in place from byte 1; the reader validates the frame and re-reads it up to `_RECORD_READ_ATTEMPTS` times while it is incomplete, else reports it unreadable (spec 0002 AC54).
 

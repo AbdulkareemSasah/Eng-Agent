@@ -48,9 +48,7 @@ class _FakeClient:
         if not queue:
             raise AssertionError(f"unscripted call {tool}")
         body, is_error = queue.pop(0)
-        return types.CallToolResult(
-            content=[types.TextContent(type="text", text=json.dumps(body))], isError=is_error
-        )
+        return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(body))], is_error=is_error)
 
 
 _INFO: dict[str, Any] = {
@@ -61,9 +59,7 @@ _INFO: dict[str, Any] = {
 }
 
 
-def _state_replies(
-    frames: list[dict[str, Any]], table_reads: int
-) -> dict[str, list[tuple[dict[str, Any], bool]]]:
+def _state_replies(frames: list[dict[str, Any]], table_reads: int) -> dict[str, list[tuple[dict[str, Any], bool]]]:
     """Canned replies for the session and the ETABS state read; `table_reads` table reads follow it."""
     replies = {
         "csi_status": _ok({}),
@@ -135,7 +131,7 @@ def test_details_records_frame_batches_and_material_tables() -> None:
     assert details_at[0] > model_info_at[1]  # the details read runs after the state read
     batches = [args for tool, args in client.calls if tool == "csi_frame_details"]
     assert [args["frames"] for args in batches] == [
-        [f"F{i}" for i in range(0, 50)],
+        [f"F{i}" for i in range(50)],
         [f"F{i}" for i in range(50, 100)],
         [f"F{i}" for i in range(100, 102)],
     ]
@@ -145,11 +141,7 @@ def test_details_records_frame_batches_and_material_tables() -> None:
     assert tools.count("csi_db_tables_list") == 1
     fields = [args["table"] for tool, args in client.calls if tool == "csi_db_table_fields"]
     assert fields == ["Material Properties - General", "Material Properties - Concrete Data"]
-    reads = [
-        (args["table"], args["row_limit"])
-        for tool, args in client.calls
-        if tool == "csi_db_table_read"
-    ]
+    reads = [(args["table"], args["row_limit"]) for tool, args in client.calls if tool == "csi_db_table_read"]
     assert reads[-2:] == [
         ("Material Properties - General", 2000),
         ("Material Properties - Concrete Data", 2000),
@@ -169,17 +161,16 @@ def test_details_records_frame_batches_and_material_tables() -> None:
     )
 
     async def explicit() -> None:
-        async def call(
-            tool: str, arguments: dict[str, Any], effect: CallEffect
-        ) -> dict[str, Any]:
-            return await module._body(listed, tool, arguments)
+        async def call(tool: str, arguments: dict[str, Any], effect: CallEffect) -> dict[str, Any]:
+            body: dict[str, Any] = await module._body(listed, tool, arguments)
+            return body
 
         await module._record_details(call, {"target": {"product": "ETABS", "pid": 7}}, None)
 
     anyio.run(explicit)
-    assert [tool for tool, _ in listed.calls].index("csi_list_frames") < [
-        tool for tool, _ in listed.calls
-    ].index("csi_frame_details")
+    assert [tool for tool, _ in listed.calls].index("csi_list_frames") < [tool for tool, _ in listed.calls].index(
+        "csi_frame_details"
+    )
 
 
 def test_details_refusal_raises_refused_error() -> None:
