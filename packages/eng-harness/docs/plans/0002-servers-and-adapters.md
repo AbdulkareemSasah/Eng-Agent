@@ -798,6 +798,30 @@ tasks:
       - "packages/eng-harness/tests/unit/adapters/test_csi_replies.py::test_frame_details_mapping"
     covers: [AC53]
     depends_on: [T11b, T13, T21, T23]  # external: plan 0007 T5; owner's local recording (H-G11, H-G12)
+  - id: T26
+    title: The host lock holder record is never read empty or torn
+    # Amendment (B-671, documents only): new (spec 4.4.1, AC54). _acquire opens or creates the lock file, takes the
+    # byte-0 lock, then writes the JSON holder record in place from byte 1, so a reader that fails to take the lock
+    # can read an empty or partially written record: HOST_LOCKED then names run "unknown", and a takeover after a
+    # crash in that window logs no previous holder (the B-206 crash matrix read an empty lock file once). The holder
+    # record becomes a length-prefixed frame with a checksum, written in place from byte 1; the reader validates the
+    # frame and re-reads a bounded number of times while it is incomplete, reporting the previous or the new complete
+    # record. A record still invalid afterwards is a crashed writer's torn record and stays unreadable (the existing
+    # test_refusal_without_a_readable_record keeps passing). Decision: in-place framing, not a sibling temporary file
+    # with os.replace, because the holder keeps the lock file open for the whole hold and a replace over a file
+    # another process holds open fails on Windows; byte 0 stays the msvcrt.locking/flock lock byte and readers take
+    # no lock, on both Windows and POSIX. No host program is needed: the new test faults a torn frame followed by the
+    # completed frame. No engineering values are involved.
+    files:
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/servers/_hostlock.py"
+      - "packages/eng-harness/tests/unit/servers/test_hostlock.py"
+    max_changed_lines: 60
+    max_sessions: 1
+    tests_first:
+      - "packages/eng-harness/tests/unit/servers/test_hostlock.py::test_live_holder_record_never_torn"
+    covers: [AC54]
+    depends_on: [T7]
 ---
 
 # Implementation plan: eng-harness servers and adapters
