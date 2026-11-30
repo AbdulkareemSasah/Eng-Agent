@@ -798,9 +798,7 @@ def _read_only_pre_save_run(root: Path, monkeypatch: pytest.MonkeyPatch) -> tupl
     return rig, host, flow(body)
 
 
-def _run_until_pre_save_dies(
-    rig: Rig, workflow: Any, monkeypatch: pytest.MonkeyPatch, save_path: str
-) -> str:
+def _run_until_pre_save_dies(rig: Rig, workflow: Any, monkeypatch: pytest.MonkeyPatch, save_path: str) -> str:
     """Start `workflow` and die between the `step_completed` and the `model_saved` of the pre-save at `save_path`."""
     real = JournalWriter.append
 
@@ -873,15 +871,15 @@ def test_repaired_pre_save_appends_check_enforced(tmp_path: Path, monkeypatch: p
     run_id = _run_until_pre_save_dies(rig, workflow, monkeypatch, "0~pre.save.m1")
     assert resume(rig, workflow, run_id).status is RunStatus.COMPLETED
 
-    SAVE_PATH = "0~pre.save.m1"
+    save_path = "0~pre.save.m1"
 
     def save_and_check(target: Rig, target_run: str) -> tuple[ev.ModelSaved, ev.CheckEnforced]:
-        saved = [e.payload for e in target.events(target_run) if e.type is T.MODEL_SAVED and e.path == SAVE_PATH]
-        checks = [
-            e.payload for e in target.events(target_run) if e.type is T.CHECK_ENFORCED and e.path == SAVE_PATH
-        ]
-        assert len(saved) == 1 and len(checks) == 1
-        assert isinstance(saved[0], ev.ModelSaved) and isinstance(checks[0], ev.CheckEnforced)
+        saved = [e.payload for e in target.events(target_run) if e.type is T.MODEL_SAVED and e.path == save_path]
+        checks = [e.payload for e in target.events(target_run) if e.type is T.CHECK_ENFORCED and e.path == save_path]
+        assert len(saved) == 1
+        assert len(checks) == 1
+        assert isinstance(saved[0], ev.ModelSaved)
+        assert isinstance(checks[0], ev.CheckEnforced)
         return saved[0], checks[0]
 
     repaired_saved, repaired_check = save_and_check(rig, run_id)
@@ -889,5 +887,5 @@ def test_repaired_pre_save_appends_check_enforced(tmp_path: Path, monkeypatch: p
     expected_saved, expected_check = save_and_check(ref_rig, reference.run_id)
     assert repaired_saved == expected_saved  # the same save event as the live path
     assert repaired_check == expected_check  # and the same check event
-    ordered = [e for e in rig.events(run_id) if e.path == SAVE_PATH and e.type in (T.MODEL_SAVED, T.CHECK_ENFORCED)]
+    ordered = [e for e in rig.events(run_id) if e.path == save_path and e.type in (T.MODEL_SAVED, T.CHECK_ENFORCED)]
     assert [e.type for e in ordered] == [T.MODEL_SAVED, T.CHECK_ENFORCED]  # the check follows the repaired save
