@@ -17,6 +17,7 @@ from eng_harness.servers._hostlock import (
     _RECORD_READ_RETRY_DELAY_S,
     HolderRecord,
     HostLocks,
+    _read_record_bytes,
     default_lock_dir,
 )
 from eng_harness.servers._procinfo import ProcessIdentity
@@ -140,7 +141,8 @@ def test_record_still_invalid_after_the_bound(tmp_path: Path, caplog: pytest.Log
     torn = complete[:10]  # a full header but a partial payload: the length prefix names more bytes
     corrupt = bytes(bytearray(complete[:8]) + bytes([complete[8] ^ 0x01]) + complete[9:])
     locks, sleeps, reads = _scripted_locks(tmp_path, [b"", torn, corrupt, b"", torn])
-    caplog.clear()  # _complete_frame's writer acquire logs its own empty-read warning; count only the holder call
+    caplog.clear()  # _complete_frame's writer acquire on the fresh file still logs its empty-record warning once
+    # (a taken lock reads the previous record once, as before B-672); count only the holder call below
     with caplog.at_level(logging.WARNING, logger="eng_harness.servers._hostlock"):
         assert locks.holder("ETABS", INSTANCE) is None
     assert len(reads) == _RECORD_READ_ATTEMPTS
@@ -172,6 +174,43 @@ def test_missing_lock_file_is_not_re_read(tmp_path: Path, caplog: pytest.LogCapt
     assert len(reads) == 1  # a missing file returns at once: nothing to re-read
     assert sleeps == []
     assert [record for record in caplog.records if record.name == "eng_harness.servers._hostlock"] == []
+
+
+def test_taken_lock_reads_the_previous_record_once(tmp_path: Path) -> None:
+    """A taken lock reads the previous record once, with no re-read wait (finding R3)."""
+    sleeps: list[float] = []
+    reads: list[int] = []
+
+    def read_bytes(path: Path) -> bytes:
+        reads.append(1)
+        return _read_record_bytes(path)
+
+    def taken_locks(lock_dir: Path, run_id: str, engine_pid: int) -> HostLocks:
+        engine = ProcessIdentity(pid=engine_pid, started_at=f"boot:{engine_pid}", exe_name="python")
+        return HostLocks(
+            lock_dir,
+            run_id=run_id,
+            engine=engine,
+            clock=FixedClock(1_700_000_000_000),
+            read_bytes=read_bytes,
+            sleep=sleeps.append,
+        )
+
+    taken_locks(tmp_path / "fresh", "run-B", 12).acquire("ETABS", INSTANCE)  # brand-new file, empty record
+    assert len(reads) == 1
+    assert sleeps == []
+
+    dead = _locks(tmp_path, "run-A")
+    dead.acquire("ETABS", INSTANCE)
+    dead.release_all()  # the holder died: the OS released its lock, a complete record stays
+    reads.clear()
+    taker = taken_locks(tmp_path, "run-C", 13)
+    taker.acquire("ETABS", INSTANCE)
+    assert len(reads) == 1
+    assert sleeps == []
+    holder = taker.holder("ETABS", INSTANCE)
+    assert holder is not None
+    assert holder.run_id == "run-C"
 
 
 def test_refusal_without_a_readable_record(tmp_path: Path) -> None:

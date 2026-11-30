@@ -144,9 +144,9 @@ class HostLocks:
             os.close(fd)
         self._held.clear()
 
-    def _holder_at(self, path: Path) -> HolderRecord | None:
+    def _holder_at(self, path: Path, *, attempts: int = _RECORD_READ_ATTEMPTS) -> HolderRecord | None:
         last_error: ValueError | None = None
-        for attempt in range(_RECORD_READ_ATTEMPTS):
+        for attempt in range(attempts):
             try:
                 raw = self._read_bytes(path)
             except FileNotFoundError:
@@ -155,7 +155,7 @@ class HostLocks:
                 return _decode_record(raw)
             except ValueError as error:  # an empty or torn frame of a live writer; re-read within the bound
                 last_error = error
-                if attempt < _RECORD_READ_ATTEMPTS - 1:
+                if attempt < attempts - 1:
                     self._sleep(_RECORD_READ_RETRY_DELAY_S)
         logger.warning("lock file %s holds no readable record: %s", path.name, last_error)
         return None
@@ -166,7 +166,9 @@ class HostLocks:
         self._dir.mkdir(parents=True, exist_ok=True)
         fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
         locked = _try_lock(fd)
-        previous = self._holder_at(path)  # read after the attempt: the record is then the last holder's
+        # Read after the attempt: a refused lock may face a live writer's in-progress record (bounded
+        # re-read), while a taken lock's previous record is final (one read, no wait).
+        previous = self._holder_at(path, attempts=1 if locked else _RECORD_READ_ATTEMPTS)
         if not locked:
             os.close(fd)
             run = "unknown" if previous is None else previous.run_id
