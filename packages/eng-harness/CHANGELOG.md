@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Column workflow foundations: enforce workflow permission modes at run start, export reusable edit-cycle blocks, support deferring the engineer turn in `run_and_summarize`, and validate generated change sets with source provenance in `harness.change_set_check` v2 (plan 0013 T10, B-289, B-638).
+- B-672 (plan 0002 T26): the host lock holder record is a length-prefixed frame with a CRC-32 checksum written in place from byte 1; the reader validates the frame and re-reads it up to `_RECORD_READ_ATTEMPTS` times while it is incomplete, else reports it unreadable (spec 0002 AC54).
 
 - Log-worktree validation (draft): `eng_harness.tasklog._worktree` holds the read-only `check_log_worktree`, which refuses a candidate outside the repository, under `runs/`, the main checkout, a foreign or non-sparse checkout, a detached HEAD, another branch, a branch with an upstream, or a branch without a merge base with the integration branch, raising `WorktreeRefusedError` with the failed rule and never touching the owner's checkout, index or HEAD (plan 0015 T3b, B-626; spec 0015 AC13, §4.7).
 - Task-log configuration (draft): the `[tasklog]` section of `HarnessConfig` (`worktree` absolute and outside `runs/`, required `integration_branch`, `policy` and `require_task`, optional `agent` and `since`; no `push` key) and the standard-library-only reader of the user-level push file (`push`, `integration_branch`, `remote`), refused inside a git working tree (plan 0015 T4a, B-627; spec 0015 AC26, §4.6, §4.7).
