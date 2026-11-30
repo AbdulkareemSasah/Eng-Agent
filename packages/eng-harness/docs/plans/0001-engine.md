@@ -752,6 +752,29 @@ tasks:
       - "packages/eng-harness/tests/workflow/test_unhandled_block_error.py::test_block_exception_escalates"
     covers: [AC74]
     depends_on: [T25]
+  - id: T27
+    title: Resume repairs an unwritten model's pre-analysis save and journals its check_enforced
+    # Amendment (B-674, documents only; lead decision (owner queue), two items): extends spec 4.5.1 step 8b, new
+    # AC75. (1) The B-657 review found the repair unreachable for a model the run analyses but never wrote: check()
+    # loops Fold.written() (effect write steps) while the pre-save step takes effect read (Guard.save), so such a
+    # model is never visited and its host save stays unjournaled while the check stays silent. The check also visits
+    # every model with a pre-save step completed without its model_saved (bound instance; the same pass bar of model
+    # identity, revision and fingerprint; silent when the host differs, as _difference has no baseline to compare).
+    # (2) The repair appends check_enforced (invariant 7, pass) after the repaired model_saved, the events the live
+    # Guard.save journals; no src reader consumes check_enforced (Fold ignores it; only tests assert it), so the
+    # append is behavior-inert and live and repaired journals match. The B-206 crash matrix compares outcome,
+    # identities, revision chain and writes, not check_enforced sequences, so it is unaffected.
+    files:
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/engine/_hoststate.py"
+      - "packages/eng-harness/tests/replay/test_host_state.py"
+    max_changed_lines: 40
+    max_sessions: 1
+    tests_first:
+      - "packages/eng-harness/tests/replay/test_host_state.py::test_pre_save_completed_without_model_saved_for_a_model_never_written"
+      - "packages/eng-harness/tests/replay/test_host_state.py::test_repaired_pre_save_appends_check_enforced"
+    covers: [AC75]
+    depends_on: [T26]
 ---
 
 # Implementation plan: eng-harness engine

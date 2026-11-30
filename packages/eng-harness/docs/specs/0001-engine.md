@@ -455,6 +455,13 @@ workspace (process/05 §1 "Workflow" layer, engine side; the server-process side
   detail naming the exception type, the call returns `NEEDS_ENGINEER`, and nothing escapes the engine; a
   `ContractError` or an `OSError` from a port still propagates (§4.4.2; amendment B-667). Test:
   `tests/workflow/test_unhandled_block_error.py::test_block_exception_escalates`.
+- AC75. **[added: B-674]** Given a crash after the `step_completed` of an engine invariant-7 save step and before its
+  `model_saved`, for a model the run never wrote, when the run resumes, then the check still visits the model, no
+  host-state request is raised, the `model_saved` (role `pre_analysis`) is appended from the step's stored result
+  before any other step runs, a `check_enforced` (invariant 7, outcome `pass`) is appended after it as on the live
+  path, and the journal carries the same save and check events as an uninterrupted run's (§4.5.1 step 8b). Tests:
+  `tests/replay/test_host_state.py::test_pre_save_completed_without_model_saved_for_a_model_never_written`,
+  `::test_repaired_pre_save_appends_check_enforced`.
 
 ### 3.7 Approvals (11 §3)
 
@@ -988,6 +995,15 @@ root block.
    the missing `model_saved` (role `pre_analysis`) from that result, before any other step runs. No host-state request
    is raised, and the run's revision chain equals an uninterrupted run's (AC73). Found by the crash matrix of spec
    0007 (plan 0007 T12, B-206).
+   **[added: B-674]** The repair covers every such step, not only models the run wrote: the pre-save step takes
+   effect `read` (§4.6), so a model the run analyses but never writes never reaches the step-8 loop, and a crash in
+   its first pre-save would leave the host's save permanently unjournaled while the check stays silent (with no
+   `model_saved` nothing is compared, §4.5.4). The check therefore also visits each model with a pre-save step
+   completed without its `model_saved`, against its bound instance, and repairs it as above (lead decision (owner
+   queue): the host performed the save, so the journal records the fact; replay notes the revision from the stored
+   result either way, so no replay outcome changes). The repair appends `check_enforced` (invariant 7, outcome
+   `pass`) after the repaired `model_saved`, the events the live path journals (§4.6; lead decision (owner queue):
+   no engine or report reader consumes `check_enforced`, so the append is behavior-inert). (AC75).
 9. Call the root block from the start with the replay index.
 
 Reconciliation therefore never runs without the preflight, a lease, a loaded model and verified units on its host; a
@@ -1460,7 +1476,7 @@ journaled `step_failed` then `run_escalated` (`unhandled_error`).
 | AC19 | Unit (source rules) | `tests/rules/` |
 | AC4 (lock), AC57 | Contract | `tests/contract/` |
 | AC10, AC33, AC37 to AC39, AC41 to AC46, AC48 to AC51, AC71, AC72 | Fake-host workflow (real engine, fake ports, real SQLite) | `tests/workflow/` |
-| AC27 to AC32, AC34 to AC36, AC46 (resume case), AC47, AC62 to AC64, AC71 (resume case) | Replay (process/05 §1) | `tests/replay/` |
+| AC27 to AC32, AC34 to AC36, AC46 (resume case), AC47, AC62 to AC64, AC71 (resume case), AC73, AC75 | Replay (process/05 §1) | `tests/replay/` |
 | AC37 (generated programs) | Property (Hypothesis, CI profile `derandomize=True`) | `tests/property/` |
 | AC60 | Performance | `tests/perf/` |
 | AC23 (Windows lock) | Unit, marker `windows` | `tests/windows/` |
