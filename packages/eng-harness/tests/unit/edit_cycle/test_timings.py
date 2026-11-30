@@ -38,10 +38,28 @@ def started(s: Script, path: str, kind: str, name: str, start: float) -> None:
     s.at(start, _KINDS.STEP_STARTED, body, path)
 
 
+def sibling(s: Script, path: str, start: float) -> None:
+    """The `run_and_summarize` block at `path` starts: the sibling that runs the cycle's D-3 and engineer turn."""
+    body = {
+        "kind": "block",
+        "name": "run_and_summarize",
+        "args": {},
+        "args_sha256": SHA,
+        "effect": "read",
+        "child": {"name": "run_and_summarize", "version": "1", "code_sha256": SHA},
+    }
+    s.at(start, _KINDS.STEP_STARTED, body, path)
+
+
 def write_cycles(
     run_dir: Path, store: ResultStore, ids: IdSource, *, open_tail: bool = False, accept: bool = True
 ) -> JournalReader:
-    """Two cycles and the run-level steps; `open_tail` adds a third cycle still running with two open requests."""
+    """Two cycles and the run-level steps; `open_tail` adds a third cycle whose sibling is still running.
+
+    Each cycle's engineer turn (and the second cycle's D-3) runs in the sibling `run_and_summarize` block at the
+    next index of the cycle's parent scope, as the workflow runs it: `edit_cycle_once` at `1/<k>/0`, the sibling
+    at `1/<k>/1`.
+    """
     s = Script(run_dir, store, ids)
     s.at(0, _KINDS.RUN_STARTED, {**HEADER, "input_ref": s.base, "basis_ref": s.base})
     s.step("0", "tool", "csi_open_model", 1, 2_000)
@@ -58,9 +76,11 @@ def write_cycles(
     s.step("1/0/0/6", "approve", "CHANGE_SET", 80, 0)
     s.step("1/0/0/7", "tool", "csi_save_model", 80, 3_000, effect="write")
     s.step("1/0/0/8", "tool", "csi_frame_section", 83, 2_000, effect="write")
+    s.end("1/0/0", 10, 100)
+    sibling(s, "1/0/1", 100)
     s.decision("dec1", TURN, "more_edits", 100, 30)
-    s.step("1/0/0/9", "decide", TURN, 130, 30_000, 0)
-    s.end("1/0/0", 10, 130)
+    s.step("1/0/1/0", "decide", TURN, 130, 30_000, 0)
+    s.end("1/0/1", 100, 130)
     s.begin("1/1/0", 131)
     s.step("1/1/0/0", "tool", "csi_read_model_state", 131, 2_000)
     s.asked("ask_b1", "block", "Change set", 133, 1, "R1")
@@ -69,17 +89,21 @@ def write_cycles(
     s.approval("ap2", "CHANGE_SET", 140, 10)
     s.approval("ap3", "CHANGE_SET", 152, 8)
     s.asked("fl1", "engine.in_flight", "In flight", 161, 1)
+    s.end("1/1/0", 131, 170)
+    sibling(s, "1/1/1", 170)
     s.decision("dec2", "edit_cycle_analysis_messages", "proceed", 170, 5)
-    s.step("1/1/0/2", "decide", "edit_cycle_analysis_messages", 175, 5_000, 0)
+    s.step("1/1/1/0", "decide", "edit_cycle_analysis_messages", 175, 5_000, 0)
     s.decision("dec3", TURN, "accept" if accept else "more_edits", 180, 10)
-    s.step("1/1/0/3", "decide", TURN, 190, 10_000, 0)
-    s.end("1/1/0", 131, 200)
+    s.step("1/1/1/1", "decide", TURN, 190, 10_000, 0)
+    s.end("1/1/1", 170, 200)
     s.approval("pr1", "PROMOTION", 201, 9)
     if open_tail:
         s.begin("1/2/0", 220)
-        s.approval("open1", "INFO", 221, None)
+        s.end("1/2/0", 220, 230)
+        sibling(s, "1/2/1", 230)
+        s.approval("open1", "INFO", 231, None)
         s.at(
-            222,
+            232,
             _KINDS.INPUT_REQUESTED,
             {"request_id": "dec9", "kind": "engine.decision", "title": "d", "fields_schema_sha256": SHA},
         )
@@ -105,10 +129,15 @@ def test_cycle_and_turn_timings(run_dir: Path, store: ResultStore, ids: IdSource
     machine = [s.duration_ms or 0 for s in timings.steps if s.kind not in {"block", "ask", "approve", "decide"}]
     assert sum(machine) == first.machine_ms + second.machine_ms == 12_000
     steps = [(s.path, s.kind, s.name, s.duration_ms) for s in timings.steps]
-    assert steps[0] == ("1/0/0", "block", "edit_cycle_once", 120_000)
-    assert ("1/0/0/9", "decide", TURN, 30_000) in steps
+    # The cycle block ends where `edit_cycle_once` returns (100 - 10); the cycle wall runs to the sibling end.
+    assert steps[0] == ("1/0/0", "block", "edit_cycle_once", 90_000)
+    assert ("1/0/1", "block", "run_and_summarize", 30_000) in steps
+    assert ("1/0/1/0", "decide", TURN, 30_000) in steps
+    assert ("1/1/1/0", "decide", "edit_cycle_analysis_messages", 5_000) in steps
+    assert ("1/1/1/1", "decide", TURN, 10_000) in steps
     assert not any(path == "0" for path, *_ in steps)
-    assert len(steps) == 1 + 10 + 1 + 4 + 1
+    # Each cycle: its block, its children, its sibling, the sibling's children; the tail adds its block and sibling.
+    assert len(steps) == 1 + 9 + 1 + 1 + 1 + 2 + 1 + 2 + 1 + 1
 
 
 def test_benchmark_without_accept_or_label(run_dir: Path, store: ResultStore, ids: IdSource) -> None:
