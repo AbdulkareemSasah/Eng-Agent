@@ -763,7 +763,8 @@ tasks:
     title: ETABS model-state reader supplies frame kind, joints, sections and materials (csi_frame_details)
     # Amendment (B-648, documents only; owner answer of 2026-11-29, OQ-Q107): new (spec 4.6.4 "Sections, column kind and
     # joints on ETABS", AC53, Q17; closes H-G5 for ETABS and S12-G8 for frame sections, not the area sections). BLOCKED
-    # until the owner's local check records the csi_frame_details reply (gap H-G11, spec 12 item 14) and, for the
+    # until the owner's local check records the csi_frame_details reply (gap H-G11, spec 12 item 14, recorded with
+    # record_csi.py --details by plan task T27, amendment B-678) and, for the
     # materials part, confirms the material table keys and columns (H-G12): the writer reports NEEDS_CONTEXT and
     # builds no fake reply from a guess. Waiting on this task: plan 0010 T9 (footing workflow step 5), the ETABS run of
     # plan 0013 T11 (model.sections/1 and model.materials/1 for the column workflow). Estimate (an estimate only, no
@@ -837,6 +838,30 @@ tasks:
     # test_refusal_without_a_readable_record (the still-invalid case of AC54) already passes and stays unchanged
     covers: [AC54]
     depends_on: [T7]
+  - id: T27
+    title: record_csi.py --details records csi_frame_details and the material tables (ETABS)
+    # Amendment (B-678, documents only): the owner's record script reads the model state as the adapter does today,
+    # but the adapter calls neither csi_frame_details nor the material tables, so the script cannot record what T25
+    # needs. A --details option records, after the state read: csi_list_frames (only when the state read did not list
+    # them already), csi_frame_details for the model's frames in batches of at most _FRAME_DETAILS_BATCH names (50, a
+    # software constant) under the kN_mm_C units token, csi_list_materials, csi_db_tables_list and, for every table
+    # whose name holds "Material", its csi_db_table_fields and one csi_db_table_read with row_limit
+    # _MATERIAL_TABLE_ROW_LIMIT (2000, a software constant). A refused details call raises RefusedError like the other
+    # steps, never hidden; with --analysis the results reads stay. Estimate: the option and the details read about 60,
+    # the two local-testing lines about 6, CHANGELOG.md 1 (test code not counted, as in T22/T23): about 67; budget 100.
+    files:
+      - "packages/eng-harness/acceptance/scripts/record_csi.py"
+      - "packages/eng-harness/tests/unit/acceptance/test_record_csi_details.py"  # new: a fake client, no host program
+      - "packages/eng-harness/CHANGELOG.md"
+      - "LOCAL-TESTING.md"  # the exact owner command for spec 12 item 14
+      - "packages/eng-harness/docs/local-testing.md"  # the exact owner command for spec 12 item 14
+    max_changed_lines: 100
+    max_sessions: 1
+    tests_first:
+      - "packages/eng-harness/tests/unit/acceptance/test_record_csi_details.py::test_details_records_frame_batches_and_material_tables"
+      - "packages/eng-harness/tests/unit/acceptance/test_record_csi_details.py::test_details_refusal_raises_refused_error"
+    covers: []  # unblocks T25 (AC53); no acceptance criterion of its own
+    depends_on: [T17]  # the task that created the record script
 ---
 
 # Implementation plan: eng-harness servers and adapters

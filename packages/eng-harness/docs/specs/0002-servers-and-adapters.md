@@ -1322,4 +1322,4 @@ blind spots of the read set (S-04); (9) `close_started` closing a hidden launche
 adapter, including the configuration rewrite and the build-artifact hash; (12) `eng-harness doctor` on the owner's
 machine, including the integrity level and installed products, and that its tool-list rows come from roles started
 through `platform_launcher` (`servers/_platform.py`) in a Job Object (**[added: B-541]**); (13) record mode on a copy, and the owner's review of
-the recordings before commit; (14) **[added: B-648]** `csi_frame_details` on a copy of a real analysed model: the reply fields and values named in §4.6.4 ("Needs the owner's local ETABS check"), recorded, and the material table keys and columns (H-G12).
+the recordings before commit; (14) **[added: B-648]** `csi_frame_details` on a copy of a real analysed model: the reply fields and values named in §4.6.4 ("Needs the owner's local ETABS check"), recorded, and the material table keys and columns (H-G12). The owner records them with `record_csi.py --details` (plan task T27, amendment B-678).
