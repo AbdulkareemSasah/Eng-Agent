@@ -889,3 +889,26 @@ def test_repaired_pre_save_appends_check_enforced(tmp_path: Path, monkeypatch: p
     assert repaired_check == expected_check  # and the same check event
     ordered = [e for e in rig.events(run_id) if e.path == save_path and e.type in (T.MODEL_SAVED, T.CHECK_ENFORCED)]
     assert [e.type for e in ordered] == [T.MODEL_SAVED, T.CHECK_ENFORCED]  # the check follows the repaired save
+
+
+def test_unwritten_model_without_a_pre_save_is_not_read(tmp_path: Path) -> None:
+    """An unwritten bound model whose last step is no pre-save stays silent at the resume (step 8b, B-676).
+
+    The step-8b visit is only for a completed pre-save without its `model_saved`: a model last read by an ordinary
+    step is not read, so the resume journals no `@resume.model_state` note for it.
+    """
+    rig, host = scripted_rig(tmp_path)
+    host.add_model("m1", INSTANCE)
+    workflow = chain([("read_a", M1), ("read_c", {"n": 2})])
+    run_id = forge(
+        rig,
+        workflow,
+        start("0", "read_a", M1),
+        done("0"),
+        bound("m1", INSTANCE),
+        start("1", "read_c", {"n": 2}),
+        done("1"),
+    )
+    assert resume(rig, workflow, run_id).status is RunStatus.COMPLETED
+    assert ("model_state", "m1", "csi-1") not in host.calls  # the check never read the unwritten model
+    assert "@resume1.model_state.m1" not in _housekeeping(rig, run_id, 1)
