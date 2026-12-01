@@ -1,0 +1,1291 @@
+"""Synthetic safe-mcp server: a test double, never packaged (spec 0017 section 4.8, Q2).
+
+Run as a script over stdio. The tool list is generated from ``schemas.json`` (the documented input
+and output schemas of the allowlisted core and file tools at the pinned commit). Replies follow the
+safe-mcp envelope shape: a success envelope (``ok``, ``kind``, ``summary``, ``data``, ``complete``,
+``warnings``, ``provenance`` with ``host`` carrying program, version, pid, path, ``model_id`` and
+``model_revision``) as both ``structuredContent`` and one JSON text block, and ``isError`` with the
+failure envelope on failure. The in-memory model holds the open state, the file path, ``model_id``,
+``model_revision``, the present units, unit verification, the derived-from lineage and the op
+journal. The core and file tools carry no engineering quantities, so values are stored as given.
+
+Second bind: the first process holds ``<control-dir>/safe-mcp-fake.lock`` with its pid; a second
+process whose owner pid is still alive answers every call with ``HOST_LOCKED``. Faults come from the
+JSON control file named by the environment variable ``SAFE_MCP_FAKE_CONTROL``::
+
+    {"faults": [{"fault": "timeout_before_apply", "tool": "safe_save_model"}], "seed": {...}}
+
+A fault fires once and is removed from the file. Faults: ``timeout_before_apply``,
+``timeout_after_apply``, ``crash_during_call``, ``units_left_changed`` (with optional ``units``),
+``conflict_on_save`` (the next save reports the externally changed file). The ``attached`` flag
+marks the instance as attached (never launched by this server), so a file write that replaces the
+model is refused with ``host_owned``. The fake never touches the host program and imports no
+``safe-mcp`` code: every reply shape above is written fresh from the documented replies. Documented
+deviations from the live server: ``safe_open_model`` requires a ``.FDB`` suffix and an existing
+file (the live server refuses ``.f2k``/``.$sf`` explicitly and opens through the host); the fake
+reports its own fixed version ``0.1.0`` for the pinned commit; ``capabilities`` is empty (the live
+server reports its version profile); model ids are ``mdl_fakeNNNN`` (the live server stamps
+``mdl_<ULID>``); physical-range bounds from the input schemas are not re-checked (the documented
+semantic rules are).
+"""
+
+import asyncio
+import contextlib
+import hashlib
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+from mcp import types
+from mcp.server import Server, ServerRequestContext
+from mcp.server.stdio import stdio_server
+
+SCHEMAS = json.loads((Path(__file__).resolve().parent / "schemas.json").read_text())
+TOOLS: dict[str, dict[str, Any]] = {
+    t["name"]: {"input_schema": t["input_schema"], "output_schema": t["output_schema"]} for t in SCHEMAS["tools"]
+}
+CONTROL = os.environ.get("SAFE_MCP_FAKE_CONTROL")
+PID = 4242  # the bound instance; the fake serves one instance with no target (spec 0017 section 4.2)
+PROGRAM = "SAFE"
+VERSION = "22.0.0"  # the fake host version reported in provenance and status
+SERVER_VERSION = "0.1.0"  # the server version at the pinned commit (spec 0017 section 4.1)
+PRESENT_UNITS = "kN_m_C"  # the only units the fake models besides kN_mm_C (FileUnitsChoice)
+UNIT_CHOICES = ("kN_m_C", "kN_mm_C")
+STARTED_AT = "2026-01-01T00:00:00.000Z"  # the fake reports a fixed envelope timestamp
+TOOLSETS = (
+    "core",
+    "read",
+    "file",
+    "define",
+    "edit",
+    "loads",
+    "analysis",
+    "results",
+    "tables",
+)  # the v1 toolsets of the allowlist (spec 0017 section 4.2 rule 3)
+
+# Documented output kinds per allowlisted core and file tool (the `kind` of each success envelope).
+KINDS: dict[str, str] = {
+    "safe_get_server_info": "safe.server_info/1",
+    "safe_get_model_status": "safe.model_status/1",
+    "safe_check_model": "safe.model_check/1",
+    "safe_reconcile_operation": "safe.operation_reconciliation/1",
+    "safe_create_model": "safe.file_write/1",
+    "safe_open_model": "safe.file_write/1",
+    "safe_save_model": "safe.file_write/1",
+    "safe_save_model_as": "safe.file_write/1",
+    "safe_close_model": "safe.file_write/1",
+    "safe_export_model": "safe.file_write/1",
+}
+
+# Every file tool carries an op_id through the write pipeline (op log and idempotency, spec 0017
+# section 4.2); the reads never take one.
+WRITE_TOOLS = frozenset(
+    {
+        "safe_create_model",
+        "safe_open_model",
+        "safe_save_model",
+        "safe_save_model_as",
+        "safe_close_model",
+        "safe_export_model",
+    }
+)
+
+
+class FakeError(Exception):
+    """A failure envelope the fake answers with ``isError``."""
+
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        retryable: bool = False,
+        precondition: str | None = None,
+        hint: str | None = None,
+        field: str | None = None,
+        expected: Any | None = None,
+        received: Any | None = None,
+        host_code: str | int | None = None,
+        host_method: str | None = None,
+        op_id: str | None = None,
+        incident_id: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.retryable = retryable
+        self.precondition = precondition
+        self.hint = hint
+        self.field = field
+        self.expected = expected
+        self.received = received
+        self.host_code = host_code
+        self.host_method = host_method
+        self.op_id = op_id
+        self.incident_id = incident_id
+
+
+def _error_dict(error: FakeError) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "code": error.code,
+        "message": str(error),
+        "retryable": error.retryable,
+    }
+    if error.precondition is not None:
+        payload["precondition"] = error.precondition
+    if error.hint is not None:
+        payload["hint"] = error.hint
+    if error.field is not None:
+        payload["field"] = error.field
+    if error.expected is not None:
+        payload["expected"] = error.expected
+    if error.received is not None:
+        payload["received"] = error.received
+    if error.host_code is not None:
+        payload["host_code"] = error.host_code
+    if error.host_method is not None:
+        payload["host_method"] = error.host_method
+    if error.op_id is not None:
+        payload["op_id"] = error.op_id
+    if error.incident_id is not None:
+        payload["incident_id"] = error.incident_id
+    return payload
+
+
+def _lock_path() -> Path | None:
+    """The second-bind lock file next to the control file, if a control file is configured."""
+    if not CONTROL:
+        return None
+    return Path(CONTROL).parent / "safe-mcp-fake.lock"
+
+
+def _pid_alive(pid: int) -> bool:
+    """Whether a pid still names a live process (a permission refusal means it is alive)."""
+    if pid == os.getpid():
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return True
+    return True
+
+
+def _claim_bind() -> bool:
+    """Take the bind lock, or report a live other owner (the second bind, spec 0017 AC5)."""
+    path = _lock_path()
+    if path is None:
+        return False
+    try:
+        raw = json.loads(path.read_text())
+        owner = raw.get("server_pid")
+    except OSError, ValueError:
+        owner = None
+    if isinstance(owner, int) and owner != os.getpid() and _pid_alive(owner):
+        return True
+    try:
+        path.write_text(json.dumps({"server_pid": os.getpid()}))
+    except OSError:
+        return False
+    return False
+
+
+def _release_bind() -> None:
+    """Release the bind lock when this process still owns it."""
+    path = _lock_path()
+    if path is None:
+        return
+    try:
+        owner = json.loads(path.read_text()).get("server_pid")
+    except OSError, ValueError:
+        return
+    if owner == os.getpid():
+        with contextlib.suppress(OSError):
+            path.unlink()
+
+
+SECOND_BOUND = _claim_bind()
+
+
+class State:
+    """The in-memory model, session and journal of the fake."""
+
+    def __init__(self) -> None:
+        control = json.loads(Path(CONTROL).read_text()) if CONTROL else {}
+        self.attached = bool(control.get("attached", False))
+        self.persist = bool(control.get("persist_model", False))
+        seed: dict[str, Any] = control.get("seed", {})
+        self.present_units = str(seed.get("present_units", PRESENT_UNITS))
+        self.units_verified = bool(seed.get("units_verified", True))
+        self.model_open = bool(seed.get("model_open", False))
+        self.model_path: str | None = seed.get("model_path")
+        self.model_id: str | None = seed.get("model_id")
+        self.model_revision = int(seed.get("model_revision", 0))
+        self.derived_from: str | None = seed.get("derived_from")
+        self.dirty = bool(seed.get("dirty", False))
+        self.disk_mtime_ns: int | None = seed.get("disk_mtime_ns")
+        self._id_counter = int(seed.get("id_counter", 1))
+        self.journal: dict[str, Any] = seed.get("journal", {})
+        saved = control.get("model")
+        if self.persist and isinstance(saved, dict):
+            self._load_snapshot(saved)
+
+    def mint_id(self) -> str:
+        """Mint the next deterministic fake model id."""
+        model_id = f"mdl_fake{self._id_counter:04d}"
+        self._id_counter += 1
+        return model_id
+
+    def pop_fault(self, tool: str, kinds: set[str]) -> dict[str, Any] | None:
+        """Remove and return the first pending fault of one of ``kinds`` aimed at ``tool``."""
+        if not CONTROL:
+            return None
+        path = Path(CONTROL)
+        data = json.loads(path.read_text())
+        for index, entry in enumerate(data.get("faults", [])):
+            if entry["fault"] in kinds and entry.get("tool", tool) == tool:
+                del data["faults"][index]
+                path.write_text(json.dumps(data))
+                return dict(entry)
+        return None
+
+    def _snapshot(self) -> dict[str, Any]:
+        """The seed-shaped model and journal for crash-matrix restarts."""
+        return {
+            "present_units": self.present_units,
+            "units_verified": self.units_verified,
+            "model_open": self.model_open,
+            "model_path": self.model_path,
+            "model_id": self.model_id,
+            "model_revision": self.model_revision,
+            "derived_from": self.derived_from,
+            "dirty": self.dirty,
+            "disk_mtime_ns": self.disk_mtime_ns,
+            "id_counter": self._id_counter,
+            "journal": self.journal,
+        }
+
+    def _load_snapshot(self, saved: dict[str, Any]) -> None:
+        """Restore the model and journal from a persisted snapshot."""
+        for key, value in saved.items():
+            if key == "id_counter":
+                self._id_counter = int(value)
+            elif hasattr(self, key):
+                setattr(self, key, value)
+
+    def persist_state(self) -> None:
+        """Write the model and journal back to the control file (crash-matrix runs)."""
+        if not CONTROL or not self.persist:
+            return
+        path = Path(CONTROL)
+        data = json.loads(path.read_text())
+        data["model"] = self._snapshot()
+        path.write_text(json.dumps(data))
+
+
+STATE = State()
+
+
+def _provenance(tool: str) -> dict[str, Any]:
+    host = {
+        "program": PROGRAM,
+        "version": VERSION,
+        "pid": PID,
+        "model_path": STATE.model_path,
+        "model_id": STATE.model_id,
+        "model_revision": STATE.model_revision,
+    }
+    return {
+        "tool": f"safe-mcp/{tool}",
+        "tool_version": SERVER_VERSION,
+        "host": host,
+        "adapter": "fake",
+        "started_at": STARTED_AT,
+        "duration_ms": 0,
+    }
+
+
+def _success(
+    tool: str,
+    summary: dict[str, Any],
+    data: dict[str, Any] | list[Any] | None,
+    *,
+    complete: bool = True,
+    warnings: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    return {
+        "ok": True,
+        "kind": KINDS[tool],
+        "summary": summary,
+        "data": data,
+        "complete": complete,
+        "warnings": warnings or [],
+        "provenance": _provenance(tool),
+    }
+
+
+def _check_args(tool: str, args: dict[str, Any]) -> None:
+    """Reject unknown or missing top-level arguments (extra is forbidden, like the server)."""
+    schema = TOOLS[tool]["input_schema"]
+    properties: dict[str, Any] = schema.get("properties", {})
+    unknown = sorted(name for name in args if name not in properties)
+    if unknown:
+        accepted = ", ".join(sorted(properties))
+        raise FakeError(
+            "INVALID_ARGUMENT",
+            f"Input does not match schema for {tool}: {len(unknown)} error(s).",
+            hint=f"Unknown argument(s) {', '.join(unknown)} for {tool}. Accepted arguments: {accepted}.",
+        )
+    missing = sorted(name for name in schema.get("required", []) if name not in args)
+    if missing:
+        raise FakeError(
+            "INVALID_ARGUMENT",
+            f"Input does not match schema for {tool}: {len(missing)} error(s).",
+            hint=f"Missing required argument(s) {', '.join(missing)} for {tool}.",
+        )
+
+
+def _require_open() -> None:
+    """Raise PRECONDITION_FAILED (model_open) with no model open."""
+    if not STATE.model_open:
+        raise FakeError(
+            "PRECONDITION_FAILED",
+            "No model is currently open in SAFE.",
+            precondition="model_open",
+            hint="Call safe_create_model or safe_open_model first.",
+        )
+
+
+def _require_saved() -> None:
+    """Raise PRECONDITION_FAILED (model_saved) with no saved file path."""
+    if STATE.model_path is None:
+        raise FakeError(
+            "PRECONDITION_FAILED",
+            "The model has no saved file path on disk.",
+            precondition="model_saved",
+            hint="Call safe_save_model_as first.",
+        )
+
+
+def _require_verified() -> None:
+    """Raise PRECONDITION_FAILED (units_verified) for unverified present units."""
+    if not STATE.units_verified:
+        raise FakeError(
+            "PRECONDITION_FAILED",
+            "Model present units are unverified and must be confirmed before writing.",
+            precondition="units_verified",
+            hint="Confirm the present units in SAFE and verify them explicitly.",
+        )
+
+
+def _require_owned(tool: str) -> None:
+    """Raise PRECONDITION_FAILED (host_owned) for a replacing write on an attached instance."""
+    if STATE.attached:
+        raise FakeError(
+            "PRECONDITION_FAILED",
+            f"Refusing to replace the model of an attached SAFE instance with {tool}.",
+            precondition="host_owned",
+            hint="Relaunch with --host-mode launch; the harness never attaches for runs.",
+        )
+
+
+def _check_units(units: str) -> None:
+    """Reject a present-units value outside the documented FileUnitsChoice."""
+    if units not in UNIT_CHOICES:
+        raise FakeError(
+            "INVALID_ARGUMENT",
+            f"Unknown present units {units!r}; use 'kN_m_C' or 'kN_mm_C'.",
+            field="units",
+            received=units,
+        )
+
+
+def _check_op_id(op_id: str) -> None:
+    """Reject an empty op_id (the schema requires a non-empty idempotency key)."""
+    if not op_id:
+        raise FakeError(
+            "INVALID_ARGUMENT",
+            "op_id must be a non-empty string.",
+            field="op_id",
+            received=op_id,
+        )
+
+
+def _canon_inputs(args: dict[str, Any]) -> dict[str, Any]:
+    """The journaled inputs: everything but ``dry_run`` in canonical order."""
+    return {key: args[key] for key in sorted(args) if key != "dry_run"}
+
+
+def _journal_check(op_id: str, tool: str, inputs: dict[str, Any]) -> dict[str, Any] | None:
+    """Replay the stored result for a repeated op_id, or raise CONFLICT (oplog rule)."""
+    entry = STATE.journal.get(op_id)
+    if entry is None:
+        return None
+    if entry["tool"] != tool or entry["inputs"] != inputs:
+        raise FakeError(
+            "CONFLICT",
+            f"op_id {op_id!r} was already used with different inputs or tool.",
+            op_id=op_id,
+            hint="Generate a fresh op_id for different inputs.",
+        )
+    if entry["status"] in ("in_progress", "timed_out") or entry.get("needs_reconcile"):
+        raise FakeError(
+            "CONFLICT",
+            f"op_id {op_id!r} is in {entry['status']!r} state; call safe_reconcile_operation before retrying.",
+            op_id=op_id,
+            hint=f"Call safe_reconcile_operation(op_id={op_id!r}).",
+        )
+    if entry["status"] != "completed" or entry["result"] is None:
+        return None
+    stored = dict(entry["result"])
+    stored_warnings = list(stored.get("warnings", []))
+    stored_warnings.append(
+        {
+            "code": "HOST_WARNING",
+            "message": (
+                f"Replayed the stored result of op_id {op_id!r}; no SAFE call was "
+                "made. Use a new op_id (or omit it where optional) to run it again."
+            ),
+        }
+    )
+    stored["warnings"] = stored_warnings
+    return stored
+
+
+def _journal_begin(op_id: str, tool: str, inputs: dict[str, Any], planned: list[dict[str, Any]]) -> None:
+    """Record intent before the apply."""
+    STATE.journal[op_id] = {
+        "op_id": op_id,
+        "tool": tool,
+        "inputs": inputs,
+        "planned_items": planned,
+        "status": "in_progress",
+        "result": None,
+        "needs_reconcile": False,
+        "revision_before": STATE.model_revision,
+        "revision_after": None,
+    }
+
+
+def _journal_complete(op_id: str, *, result: dict[str, Any]) -> None:
+    entry = STATE.journal[op_id]
+    entry["status"] = "completed"
+    entry["result"] = result
+    entry["needs_reconcile"] = False
+    entry["revision_after"] = STATE.model_revision
+
+
+def _change_set(
+    created: list[dict[str, Any]],
+    modified: list[dict[str, Any]],
+    deleted: list[dict[str, Any]],
+    *,
+    dry_run: bool,
+) -> dict[str, Any]:
+    """The WriteChangeSet payload: created, modified and deleted items with the revision."""
+    return {
+        "dry_run": dry_run,
+        "model_revision": STATE.model_revision,
+        "created": created,
+        "modified": modified,
+        "deleted": deleted,
+    }
+
+
+def _write_summary(op_id: str, change_set: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]:
+    """The applied or dry-run summary: op_id, counts, revision and the tool's updates."""
+    summary: dict[str, Any] = {
+        "op_id": op_id,
+        "dry_run": change_set["dry_run"],
+        "created_count": len(change_set["created"]),
+        "modified_count": len(change_set["modified"]),
+        "deleted_count": len(change_set["deleted"]),
+        "model_revision": change_set["model_revision"],
+    }
+    summary.update(updates)
+    return summary
+
+
+def _dry_run_envelope(tool: str, op_id: str, change_set: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]:
+    """The dry_run envelope: the planned change set, nothing mutated."""
+    return _success(tool, _write_summary(op_id, change_set, updates), dict(change_set))
+
+
+def _write_envelope(
+    tool: str,
+    op_id: str,
+    change_set: dict[str, Any],
+    updates: dict[str, Any],
+    *,
+    warnings: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """The applied-write envelope with counts over the change set."""
+    return _success(
+        tool,
+        _write_summary(op_id, change_set, updates),
+        dict(change_set),
+        warnings=warnings,
+    )
+
+
+def _execute_write(
+    tool: str,
+    args: dict[str, Any],
+    *,
+    op_id: str,
+    planned: list[dict[str, Any]],
+    needs_open: bool,
+    needs_saved: bool,
+    needs_owned: bool,
+    destructive: bool,
+    dry_updates: dict[str, Any],
+    dry_items: tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]],
+    apply: Any,
+) -> dict[str, Any]:
+    """The generic write pipeline: confirm, journal, preconditions, apply.
+
+    ``apply`` mutates the model and returns ``(created, modified, deleted, updates)``; the
+    revision is bumped here before the change set is stamped. ``dry_items`` holds the planned
+    ``(created, modified, deleted)`` ChangeItems for the dry-run envelope.
+    """
+    confirm = bool(args.get("confirm", False))
+    if destructive and not confirm and not args.get("dry_run"):
+        raise FakeError(
+            "CONFIRMATION_REQUIRED",
+            f"{tool} is destructive and requires explicit confirm=true.",
+            field="confirm",
+            expected=True,
+            received=confirm,
+            op_id=op_id,
+            hint=f"Re-invoke {tool} with confirm=true after verifying the target.",
+        )
+    dry_run = bool(args.get("dry_run", False))
+    inputs = _canon_inputs(args)
+    if dry_run:
+        if needs_open:
+            _require_open()
+        if needs_saved:
+            _require_saved()
+        if needs_owned:
+            _require_owned(tool)
+        _require_verified()
+        created, modified, deleted = dry_items
+        change_set = _change_set(created, modified, deleted, dry_run=True)
+        return _dry_run_envelope(tool, op_id, change_set, dry_updates)
+    replayed = _journal_check(op_id, tool, inputs)
+    if replayed is not None:
+        return replayed
+    if needs_open:
+        _require_open()
+    if needs_saved:
+        _require_saved()
+    if needs_owned:
+        _require_owned(tool)
+    _require_verified()
+    _journal_begin(op_id, tool, inputs, planned)
+    try:
+        created, modified, deleted, updates = apply()
+    except FakeError:
+        entry = STATE.journal[op_id]
+        entry["needs_reconcile"] = True
+        entry["status"] = "failed"
+        raise
+    STATE.model_revision += 1
+    change_set = _change_set(created, modified, deleted, dry_run=False)
+    env = _write_envelope(tool, op_id, change_set, updates)
+    _journal_complete(op_id, result=env)
+    return env
+
+
+def _server_info(args: dict[str, Any]) -> dict[str, Any]:
+    """The connected server-info shape with the v1 toolsets and no hidden tools."""
+    del args
+    data = {
+        "server_name": "safe-mcp",
+        "server_version": SERVER_VERSION,
+        "enabled_toolsets": list(TOOLSETS),
+        "connected": True,
+        "adapter": "fake",
+        "host": {
+            "program": PROGRAM,
+            "version": VERSION,
+            "pid": PID,
+            "model_path": STATE.model_path,
+            "model_id": STATE.model_id,
+            "model_revision": STATE.model_revision,
+        },
+        "capabilities": {},
+        "running_instances": [{"pid": PID, "version": VERSION, "model_path": STATE.model_path}],
+        "saved_plans_count": 0,
+    }
+    return _success(
+        "safe_get_server_info",
+        {
+            "server_version": SERVER_VERSION,
+            "connected": True,
+            "adapter": "fake",
+            "program_version": VERSION,
+            "enabled_toolsets": list(TOOLSETS),
+            "running_instances_count": 1,
+            "saved_plans_count": 0,
+            "warnings_count": 0,
+        },
+        data,
+    )
+
+
+def _model_status(args: dict[str, Any]) -> dict[str, Any]:
+    """The model-status shape; the no-model shape with no model open."""
+    del args
+    data: dict[str, Any]
+    if not STATE.model_open:
+        data = {
+            "model_open": False,
+            "model_id": None,
+            "model_path": None,
+            "model_revision": None,
+            "model_saved": False,
+            "locked": False,
+            "analysis_current": False,
+            "dirty": False,
+            "units_verified": True,
+            "present_units": STATE.present_units,
+        }
+    else:
+        data = {
+            "model_open": True,
+            "model_id": STATE.model_id,
+            "model_path": STATE.model_path,
+            "model_revision": STATE.model_revision,
+            "model_saved": STATE.model_path is not None and not STATE.dirty,
+            "locked": False,
+            "analysis_current": False,
+            "dirty": STATE.dirty,
+            "units_verified": STATE.units_verified,
+            "present_units": STATE.present_units,
+        }
+    return _success(
+        "safe_get_model_status",
+        {
+            "model_open": data["model_open"],
+            "model_id": data["model_id"],
+            "model_revision": data["model_revision"],
+            "model_saved": data["model_saved"],
+            "locked": data["locked"],
+            "analysis_current": data["analysis_current"],
+            "dirty": data["dirty"],
+            "units_verified": data["units_verified"],
+            "present_units": data["present_units"],
+        },
+        data,
+    )
+
+
+def _check_model(args: dict[str, Any]) -> dict[str, Any]:
+    """The model-check shape; the fake holds no areas or frames, so the model is clean."""
+    del args
+    _require_open()
+    data: dict[str, Any] = {"issues": []}
+    return _success(
+        "safe_check_model",
+        {"errors": 0, "warnings": 0, "infos": 0, "clean": True},
+        data,
+    )
+
+
+def _reconcile(args: dict[str, Any]) -> dict[str, Any]:
+    """Compare an op_id's planned items against the journal: applied, partial or not_applied."""
+    op_id = str(args["op_id"])
+    entry = STATE.journal.get(op_id)
+    if entry is None:
+        raise FakeError(
+            "NOT_FOUND",
+            f"No operation log entry found for op_id {op_id!r}.",
+            op_id=op_id,
+            hint="Verify the op_id matches a previously dispatched write operation.",
+        )
+    names = [str(item.get("name", "")) for item in entry["planned_items"]]
+    if entry["status"] == "completed" and not entry.get("needs_reconcile"):
+        status, present, missing = "applied", names, []
+        evidence = [f"{name}: present in host (name check)" for name in names]
+    elif entry["status"] in ("in_progress", "timed_out") or entry.get("needs_reconcile"):
+        status, present, missing = "undetermined", [], names
+        evidence = [f"{name}: no host evidence for the interrupted write" for name in names]
+    else:
+        status, present, missing = "not_applied", [], names
+        evidence = [f"{name}: missing from host" for name in names]
+    entry["needs_reconcile"] = False
+    return _success(
+        "safe_reconcile_operation",
+        {
+            "op_id": op_id,
+            "status": status,
+            "applied_count": len(present),
+            "missing_count": len(missing),
+        },
+        {
+            "op_id": op_id,
+            "status": status,
+            "applied_items": present,
+            "missing_items": missing,
+            "evidence": evidence,
+            "calls": [],
+        },
+    )
+
+
+def _create_model(args: dict[str, Any]) -> dict[str, Any]:
+    """Create a blank model; refused on an attached instance without replacement."""
+    units = str(args.get("units", PRESENT_UNITS))
+    _check_units(units)
+    op_id = str(args["op_id"])
+    _check_op_id(op_id)
+    planned = [{"kind": "model", "name": "new_blank", "index": 0, "action": "create"}]
+
+    def _apply() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+        model_id = STATE.mint_id()
+        STATE.model_open = True
+        STATE.model_path = None
+        STATE.model_id = model_id
+        STATE.model_revision = -1  # the pipeline bump below stamps revision 0
+        STATE.derived_from = None
+        STATE.dirty = False
+        STATE.present_units = units
+        STATE.units_verified = True
+        created = [
+            {
+                "id": model_id,
+                "kind": "model",
+                "values": {"model_id": model_id, "present_units": units, "model_open": True, "locked": False},
+            }
+        ]
+        updates = {"action": "create_model", "model_id": model_id, "present_units": units}
+        return created, [], [], updates
+
+    return _execute_write(
+        "safe_create_model",
+        args,
+        op_id=op_id,
+        planned=planned,
+        needs_open=False,
+        needs_saved=False,
+        needs_owned=True,
+        destructive=False,
+        dry_updates={"action": "create_model", "present_units": units},
+        dry_items=(
+            [{"id": "new_blank", "kind": "model", "values": {"present_units": units}}],
+            [],
+            [],
+        ),
+        apply=_apply,
+    )
+
+
+def _open_model(args: dict[str, Any]) -> dict[str, Any]:
+    """Open an existing native SAFE .FDB model file; refused on an attached host with a model open."""
+    path = str(args["path"])
+    op_id = str(args["op_id"])
+    _check_op_id(op_id)
+    if STATE.model_open and STATE.attached:
+        raise FakeError(
+            "PRECONDITION_FAILED",
+            "Refusing to replace the model of an attached SAFE instance.",
+            precondition="host_owned",
+            hint="Relaunch with --host-mode launch.",
+        )
+    if Path(path).suffix.lower() in (".f2k", ".$sf"):
+        raise FakeError(
+            "INVALID_ARGUMENT",
+            f"Cannot open {path!r}: SAFE File.OpenFile does not import F2K text files.",
+            field="path",
+            received=path,
+            op_id=op_id,
+            hint="Open a native SAFE .FDB model file instead.",
+        )
+    if Path(path).suffix.lower() != ".fdb":
+        raise FakeError(
+            "INVALID_ARGUMENT",
+            f"Model file {path!r} is not a native SAFE .FDB model.",
+            field="path",
+            received=path,
+            op_id=op_id,
+            hint="Open a native SAFE .FDB model file instead.",
+        )
+    if not Path(path).is_file():
+        raise FakeError(
+            "NOT_FOUND",
+            f"Model file not found on disk: {path!r}.",
+            field="path",
+            received=path,
+            op_id=op_id,
+            hint="Verify the file path exists on the local machine before calling safe_open_model.",
+        )
+    planned = [{"kind": "model", "name": path, "index": 0, "action": "modify"}]
+
+    def _apply() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+        model_id = STATE.mint_id()
+        STATE.model_open = True
+        STATE.model_path = path
+        STATE.model_id = model_id
+        STATE.model_revision = -1  # the pipeline bump below stamps revision 0
+        STATE.derived_from = None
+        STATE.dirty = False
+        try:
+            STATE.disk_mtime_ns = Path(path).stat().st_mtime_ns
+        except OSError:
+            STATE.disk_mtime_ns = None
+        modified = [
+            {
+                "id": model_id,
+                "kind": "model",
+                "values": {
+                    "path": path,
+                    "model_id": model_id,
+                    "present_units": STATE.present_units,
+                    "locked": False,
+                },
+            }
+        ]
+        updates = {"action": "open_model", "opened_path": path, "model_id": model_id}
+        return [], modified, [], updates
+
+    return _execute_write(
+        "safe_open_model",
+        args,
+        op_id=op_id,
+        planned=planned,
+        needs_open=False,
+        needs_saved=False,
+        needs_owned=False,
+        destructive=False,
+        dry_updates={"action": "open_model", "opened_path": path},
+        dry_items=(
+            [],
+            [{"id": path, "kind": "model", "values": {"path": path}}],
+            [],
+        ),
+        apply=_apply,
+    )
+
+
+def _disk_changed(path: str) -> bool:
+    """Whether the model file changed on disk since the last open, save or save_as."""
+    if STATE.disk_mtime_ns is None:
+        return False
+    try:
+        current = Path(path).stat().st_mtime_ns
+    except OSError:
+        return False
+    return current != STATE.disk_mtime_ns
+
+
+def _touch_disk(path: str) -> None:
+    """Record the model file's current disk state after a save."""
+    try:
+        STATE.disk_mtime_ns = Path(path).stat().st_mtime_ns
+    except OSError:
+        STATE.disk_mtime_ns = None
+
+
+def _save_model(args: dict[str, Any]) -> dict[str, Any]:
+    """Save with confirm and the externally changed file conflict."""
+    op_id = str(args["op_id"])
+    _check_op_id(op_id)
+    if STATE.pop_fault("safe_save_model", {"conflict_on_save"}):
+        changed = STATE.model_path if STATE.model_path is not None else "active_model"
+        raise FakeError(
+            "CONFLICT",
+            f"Model file {changed!r} changed on disk since the last save.",
+            field="path",
+            received=changed,
+            op_id=op_id,
+            hint="Re-open the model and re-apply the write with a fresh op_id.",
+        )
+    if STATE.model_path is not None and _disk_changed(STATE.model_path):
+        raise FakeError(
+            "CONFLICT",
+            f"Model file {STATE.model_path!r} changed on disk since the last save.",
+            field="path",
+            received=STATE.model_path,
+            op_id=op_id,
+            hint="Re-open the model and re-apply the write with a fresh op_id.",
+        )
+    destructive = STATE.model_path is not None and Path(STATE.model_path).is_file()
+    planned = [{"kind": "file", "name": "active_model", "index": 0, "action": "modify"}]
+
+    def _apply() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+        assert STATE.model_path is not None
+        STATE.dirty = False
+        _touch_disk(STATE.model_path)
+        modified = [
+            {
+                "id": STATE.model_path,
+                "kind": "file",
+                "values": {
+                    "saved_to": STATE.model_path,
+                    "had_analysis_results_before": False,
+                    "analysis_results_survived": False,
+                    "locked_after": False,
+                },
+            }
+        ]
+        updates = {
+            "action": "save_model",
+            "saved_to": STATE.model_path,
+            "had_analysis_results_before": False,
+            "analysis_results_survived": False,
+        }
+        return [], modified, [], updates
+
+    return _execute_write(
+        "safe_save_model",
+        args,
+        op_id=op_id,
+        planned=planned,
+        needs_open=True,
+        needs_saved=True,
+        needs_owned=False,
+        destructive=destructive,
+        dry_updates={"action": "save_model"},
+        dry_items=(
+            [],
+            [{"id": "active_model", "kind": "file", "values": {"action": "save_model"}}],
+            [],
+        ),
+        apply=_apply,
+    )
+
+
+def _save_model_as(args: dict[str, Any]) -> dict[str, Any]:
+    """Save to a path, minting a derived id for a working copy, with confirm on overwrite."""
+    path = str(args["path"])
+    as_working_copy = bool(args.get("as_working_copy", False))
+    op_id = str(args["op_id"])
+    _check_op_id(op_id)
+    dest = Path(path)
+    existed_before = dest.is_file()
+    planned = [{"kind": "file", "name": path, "index": 0, "action": "modify" if existed_before else "create"}]
+
+    def _apply() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+        old_id = STATE.model_id
+        effective_id = STATE.mint_id() if as_working_copy else old_id
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if not dest.is_file():
+            dest.touch()
+        STATE.model_path = path
+        STATE.model_id = effective_id
+        STATE.derived_from = old_id if as_working_copy else STATE.derived_from
+        STATE.dirty = False
+        _touch_disk(path)
+        item = {
+            "id": path,
+            "kind": "file",
+            "values": {
+                "saved_to": path,
+                "model_id": effective_id,
+                "derived_from": old_id if as_working_copy else None,
+                "had_analysis_results_before": False,
+                "analysis_results_survived": False,
+                "locked_after": False,
+            },
+        }
+        updates = {
+            "action": "save_model_as",
+            "saved_to": path,
+            "model_id": effective_id,
+            "had_analysis_results_before": False,
+            "analysis_results_survived": False,
+        }
+        if existed_before:
+            return [], [item], [], updates
+        return [item], [], [], updates
+
+    return _execute_write(
+        "safe_save_model_as",
+        args,
+        op_id=op_id,
+        planned=planned,
+        needs_open=True,
+        needs_saved=False,
+        needs_owned=False,
+        destructive=existed_before,
+        dry_updates={"action": "save_model_as", "saved_to": path},
+        dry_items=(
+            [] if existed_before else [{"id": path, "kind": "file", "values": {"saved_to": path}}],
+            [{"id": path, "kind": "file", "values": {"saved_to": path}}] if existed_before else [],
+            [],
+        ),
+        apply=_apply,
+    )
+
+
+def _close_model(args: dict[str, Any]) -> dict[str, Any]:
+    """Close the model; SAFE replaces it by a blank untitled open model."""
+    op_id = str(args["op_id"])
+    _check_op_id(op_id)
+    planned = [{"kind": "model", "name": "active_model", "index": 0, "action": "delete"}]
+
+    def _apply() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+        closed_id = STATE.model_id
+        closed_path = STATE.model_path
+        STATE.model_path = None
+        STATE.dirty = False
+        STATE.disk_mtime_ns = None
+        deleted = [
+            {
+                "id": closed_id or "active_model",
+                "kind": "model",
+                "values": {"closed_model_id": closed_id, "closed_path": closed_path},
+            }
+        ]
+        updates = {"action": "close_model", "closed_model_id": closed_id, "closed_path": closed_path}
+        return [], [], deleted, updates
+
+    return _execute_write(
+        "safe_close_model",
+        args,
+        op_id=op_id,
+        planned=planned,
+        needs_open=True,
+        needs_saved=False,
+        needs_owned=True,
+        destructive=False,
+        dry_updates={"action": "close_model"},
+        dry_items=(
+            [],
+            [],
+            [{"id": "active_model", "kind": "model", "values": {"action": "close_model"}}],
+        ),
+        apply=_apply,
+    )
+
+
+def _export_model(args: dict[str, Any]) -> dict[str, Any]:
+    """Export the model to F2K text; the export never saves the model."""
+    export_format = str(args.get("format", "f2k"))
+    if export_format != "f2k":
+        raise FakeError(
+            "INVALID_ARGUMENT",
+            f"Unknown export format {export_format!r}; SAFE exports 'f2k' text only.",
+            field="format",
+            received=export_format,
+        )
+    units = str(args.get("units", PRESENT_UNITS))
+    _check_units(units)
+    op_id = str(args["op_id"])
+    _check_op_id(op_id)
+    if args.get("path") is not None:
+        dest = Path(str(args["path"]))
+    elif STATE.model_path is not None:
+        dest = Path(STATE.model_path).with_suffix(".f2k")
+    elif CONTROL:
+        dest = Path(CONTROL).parent / "model.f2k"
+    else:
+        dest = Path("model.f2k")
+    planned = [{"kind": "export", "name": str(dest), "index": 0, "action": "create"}]
+
+    def _apply() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        existed = dest.is_file()
+        dest.write_text(f"SAFE F2K export (synthetic fake)\nmodel: {STATE.model_id}\n")
+        digest = hashlib.sha256(dest.read_bytes()).hexdigest()
+        size_bytes = dest.stat().st_size
+        item = {
+            "id": str(dest),
+            "kind": "export",
+            "values": {
+                "exported_to": str(dest),
+                "format": export_format,
+                "units": units,
+                "size_bytes": size_bytes,
+                "sha256": digest,
+            },
+        }
+        updates = {
+            "action": "export_model",
+            "exported_to": str(dest),
+            "format": export_format,
+            "units": units,
+            "size_bytes": size_bytes,
+        }
+        if existed:
+            return [], [item], [], updates
+        return [item], [], [], updates
+
+    return _execute_write(
+        "safe_export_model",
+        args,
+        op_id=op_id,
+        planned=planned,
+        needs_open=True,
+        needs_saved=True,
+        needs_owned=False,
+        destructive=dest.is_file(),
+        dry_updates={
+            "action": "export_model",
+            "exported_to": str(dest),
+            "format": export_format,
+            "units": units,
+        },
+        dry_items=(
+            [
+                {
+                    "id": str(dest),
+                    "kind": "export",
+                    "values": {"format": export_format, "units": units},
+                }
+            ],
+            [],
+            [],
+        ),
+        apply=_apply,
+    )
+
+
+def _leave_units_changed(fault: dict[str, Any] | None) -> None:
+    """Apply the units_left_changed fault: present units stay changed, unverified."""
+    if fault is None:
+        return
+    STATE.present_units = str(fault.get("units", "kN_mm_C"))
+    STATE.units_verified = False
+
+
+def _dispatch(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    """Run one tool against the in-memory model."""
+    if name == "safe_get_server_info":
+        return _server_info(args)
+    if name == "safe_get_model_status":
+        return _model_status(args)
+    if name == "safe_check_model":
+        return _check_model(args)
+    if name == "safe_reconcile_operation":
+        return _reconcile(args)
+    if name == "safe_create_model":
+        return _create_model(args)
+    if name == "safe_open_model":
+        return _open_model(args)
+    if name == "safe_save_model":
+        return _save_model(args)
+    if name == "safe_save_model_as":
+        return _save_model_as(args)
+    if name == "safe_close_model":
+        return _close_model(args)
+    if name == "safe_export_model":
+        return _export_model(args)
+    raise AssertionError(f"allowlisted tool {name} has no fake handler")
+
+
+def _call(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    if SECOND_BOUND:
+        raise FakeError(
+            "HOST_LOCKED",
+            f"SAFE instance (PID {PID}) is already locked by a live safe-mcp server.",
+            hint="Stop the other safe-mcp server or bind to a different SAFE instance.",
+        )
+    if name not in TOOLS:
+        raise FakeError("INVALID_ARGUMENT", f"Unknown tool: {name}.")
+    _check_args(name, args)
+    if STATE.pop_fault(name, {"crash_during_call"}):
+        os._exit(1)
+    if STATE.pop_fault(name, {"timeout_before_apply"}):
+        STATE.persist_state()
+        _leave_units_changed(STATE.pop_fault(name, {"units_left_changed"}))
+        raise FakeError(
+            "TIMEOUT_NO_EFFECT",
+            f"Fake host call {name!r} timed out before dispatch.",
+            retryable=True,
+        )
+    if name in WRITE_TOOLS:
+        after = STATE.pop_fault(name, {"timeout_after_apply"})
+        env = _dispatch(name, args)
+        if after is not None:
+            op_id = str(args.get("op_id", ""))
+            entry = STATE.journal.get(op_id)
+            if entry is not None:
+                entry["status"] = "timed_out"
+                entry["needs_reconcile"] = True
+            _leave_units_changed(STATE.pop_fault(name, {"units_left_changed"}))
+            STATE.persist_state()
+            raise FakeError(
+                "TIMEOUT_UNKNOWN_OUTCOME",
+                f"Write host call {name!r} timed out while executing; reconcile before retrying (op_id {op_id!r}).",
+                retryable=True,
+                op_id=op_id or None,
+                hint=f"Call safe_reconcile_operation(op_id={op_id!r}).",
+            )
+        _leave_units_changed(STATE.pop_fault(name, {"units_left_changed"}))
+        return env
+    env = _dispatch(name, args)
+    _leave_units_changed(STATE.pop_fault(name, {"units_left_changed"}))
+    return env
+
+
+def _reply(body: dict[str, Any], *, error: bool) -> types.CallToolResult:
+    text = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=text)],
+        structured_content=body,
+        is_error=error,
+    )
+
+
+async def on_list_tools(
+    ctx: ServerRequestContext[Any], params: types.PaginatedRequestParams | None
+) -> types.ListToolsResult:
+    """Serve the tool list generated from ``schemas.json``."""
+    del ctx, params
+    return types.ListToolsResult(
+        tools=[
+            types.Tool(name=n, input_schema=s["input_schema"], output_schema=s["output_schema"])
+            for n, s in TOOLS.items()
+        ]
+    )
+
+
+def _note(name: str, args: dict[str, Any]) -> None:
+    """Record the call, without dropping faults already in the control file."""
+    if not CONTROL:
+        return
+    path = Path(CONTROL)
+    data = json.loads(path.read_text()) if path.is_file() else {}
+    if not isinstance(data, dict):
+        return
+    entry: dict[str, Any] = {"tool": name, "pid": PID}
+    if "path" in args:
+        entry["path"] = args["path"]
+    if "op_id" in args:
+        entry["op_id"] = args["op_id"]
+    calls = data.get("calls")
+    data["calls"] = [*calls, entry] if isinstance(calls, list) else [entry]
+    path.write_text(json.dumps(data))
+
+
+async def on_call_tool(ctx: ServerRequestContext[Any], params: types.CallToolRequestParams) -> types.CallToolResult:
+    """Run one tool and answer in the safe-mcp envelope shape."""
+    del ctx
+    args = dict(params.arguments or {})
+    try:
+        return _reply(_call(params.name, args), error=False)
+    except FakeError as error:
+        return _reply({"ok": False, "error": _error_dict(error)}, error=True)
+    finally:
+        STATE.persist_state()
+        _note(params.name, args)  # os._exit on crash_during_call skips this
+
+
+async def main() -> None:
+    """Serve over stdio until the client closes the pipe."""
+    server: Server[Any] = Server("safe-mcp-fake", on_list_tools=on_list_tools, on_call_tool=on_call_tool)
+    try:
+        async with stdio_server() as (read_stream, write_stream):
+            await server.run(read_stream, write_stream, server.create_initialization_options())
+    finally:
+        _release_bind()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

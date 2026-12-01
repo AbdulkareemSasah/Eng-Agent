@@ -1,0 +1,5159 @@
+{
+ "safe_mcp_commit": "9fd287cba10718f2b159771a1d44533da87c0aa8",
+ "source": "the tool registry input and output schemas at the pinned commit (plan 0017 section 4.8; verified against the live tools/list fingerprint)",
+ "tools": [
+  {
+   "name": "safe_get_server_info",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input schema for ``safe_get_server_info`` (no parameters).",
+    "properties": {},
+    "title": "GetServerInfoInput",
+    "type": "object"
+   },
+   "output_schema": {
+    "type": "object",
+    "$defs": {
+     "ErrorCode": {
+      "description": "Closed vocabulary of error codes (PLAN \u00a710.2).",
+      "enum": [
+       "INVALID_ARGUMENT",
+       "OUT_OF_RANGE",
+       "UNIT_MISMATCH",
+       "NOT_FOUND",
+       "CONFLICT",
+       "PRECONDITION_FAILED",
+       "CONFIRMATION_REQUIRED",
+       "LIMIT_EXCEEDED",
+       "HOST_NOT_CONNECTED",
+       "HOST_BUSY",
+       "HOST_WEDGED",
+       "HOST_LOCKED",
+       "HOST_ERROR",
+       "TIMEOUT_NO_EFFECT",
+       "TIMEOUT_UNKNOWN_OUTCOME",
+       "NOT_SUPPORTED_BY_VERSION",
+       "INTERNAL"
+      ],
+      "title": "ErrorCode",
+      "type": "string"
+     },
+     "ErrorInfo": {
+      "additionalProperties": false,
+      "description": "Structured error details for a failed tool call (PLAN \u00a710.1, \u00a710.2).",
+      "properties": {
+       "code": {
+        "$ref": "#/$defs/ErrorCode"
+       },
+       "message": {
+        "title": "Message",
+        "type": "string"
+       },
+       "retryable": {
+        "title": "Retryable",
+        "type": "boolean"
+       },
+       "precondition": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/PreconditionName"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "hint": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Hint"
+       },
+       "field": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Field"
+       },
+       "expected": {
+        "anyOf": [
+         {},
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Expected"
+       },
+       "received": {
+        "anyOf": [
+         {},
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Received"
+       },
+       "host_code": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Host Code"
+       },
+       "host_method": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Host Method"
+       },
+       "op_id": {
+        "anyOf": [
+         {
+          "maxLength": 200,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Op Id"
+       },
+       "incident_id": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Incident Id"
+       }
+      },
+      "required": [
+       "code",
+       "message",
+       "retryable"
+      ],
+      "title": "ErrorInfo",
+      "type": "object"
+     },
+     "FailureEnvelope": {
+      "additionalProperties": false,
+      "description": "Structured failure envelope returned by all tools (PLAN \u00a710.1).",
+      "properties": {
+       "ok": {
+        "const": false,
+        "default": false,
+        "title": "Ok",
+        "type": "boolean"
+       },
+       "error": {
+        "$ref": "#/$defs/ErrorInfo"
+       }
+      },
+      "required": [
+       "error"
+      ],
+      "title": "FailureEnvelope",
+      "type": "object"
+     },
+     "HostProvenance": {
+      "additionalProperties": false,
+      "description": "Host instance and model identity recorded in provenance (PLAN \u00a78.3, \u00a710.1).",
+      "properties": {
+       "program": {
+        "default": "SAFE",
+        "title": "Program",
+        "type": "string"
+       },
+       "version": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Version"
+       },
+       "pid": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Pid"
+       },
+       "model_path": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Path"
+       },
+       "model_id": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Id"
+       },
+       "model_revision": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Revision"
+       }
+      },
+      "title": "HostProvenance",
+      "type": "object"
+     },
+     "PreconditionName": {
+      "description": "Closed vocabulary of precondition names (PLAN \u00a710.2).",
+      "enum": [
+       "model_open",
+       "model_saved",
+       "model_unlocked",
+       "model_path_ascii",
+       "analysis_current",
+       "units_verified",
+       "local_workspace",
+       "host_owned",
+       "host_visible"
+      ],
+      "title": "PreconditionName",
+      "type": "string"
+     },
+     "Provenance": {
+      "additionalProperties": false,
+      "description": "Execution metadata for a successful tool call (PLAN \u00a710.1).",
+      "properties": {
+       "tool": {
+        "title": "Tool",
+        "type": "string"
+       },
+       "tool_version": {
+        "title": "Tool Version",
+        "type": "string"
+       },
+       "host": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/HostProvenance"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "adapter": {
+        "default": "none",
+        "enum": [
+         "none",
+         "com",
+         "plugin",
+         "fake"
+        ],
+        "title": "Adapter",
+        "type": "string"
+       },
+       "started_at": {
+        "title": "Started At",
+        "type": "string"
+       },
+       "duration_ms": {
+        "minimum": 0,
+        "title": "Duration Ms",
+        "type": "integer"
+       }
+      },
+      "required": [
+       "tool",
+       "tool_version",
+       "started_at",
+       "duration_ms"
+      ],
+      "title": "Provenance",
+      "type": "object"
+     },
+     "RunningHostInstance": {
+      "additionalProperties": false,
+      "description": "Summary of a running SAFE instance discovered on the machine.",
+      "properties": {
+       "pid": {
+        "title": "Pid",
+        "type": "integer"
+       },
+       "version": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Version"
+       },
+       "model_path": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Path"
+       }
+      },
+      "required": [
+       "pid"
+      ],
+      "title": "RunningHostInstance",
+      "type": "object"
+     },
+     "ServerInfoData": {
+      "additionalProperties": false,
+      "description": "Result payload for ``safe_get_server_info`` (kind ``safe.server_info/1``).",
+      "properties": {
+       "server_name": {
+        "default": "safe-mcp",
+        "title": "Server Name",
+        "type": "string"
+       },
+       "server_version": {
+        "title": "Server Version",
+        "type": "string"
+       },
+       "enabled_toolsets": {
+        "items": {
+         "type": "string"
+        },
+        "title": "Enabled Toolsets",
+        "type": "array"
+       },
+       "connected": {
+        "title": "Connected",
+        "type": "boolean"
+       },
+       "adapter": {
+        "default": "none",
+        "enum": [
+         "none",
+         "com",
+         "plugin",
+         "fake"
+        ],
+        "title": "Adapter",
+        "type": "string"
+       },
+       "host": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/HostProvenance"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "capabilities": {
+        "additionalProperties": {
+         "type": "boolean"
+        },
+        "title": "Capabilities",
+        "type": "object"
+       },
+       "running_instances": {
+        "items": {
+         "$ref": "#/$defs/RunningHostInstance"
+        },
+        "title": "Running Instances",
+        "type": "array"
+       },
+       "saved_plans_count": {
+        "default": 0,
+        "minimum": 0,
+        "title": "Saved Plans Count",
+        "type": "integer"
+       }
+      },
+      "required": [
+       "server_version",
+       "enabled_toolsets",
+       "connected"
+      ],
+      "title": "ServerInfoData",
+      "type": "object"
+     },
+     "SuccessEnvelope_ServerInfoData_": {
+      "additionalProperties": false,
+      "properties": {
+       "ok": {
+        "const": true,
+        "default": true,
+        "title": "Ok",
+        "type": "boolean"
+       },
+       "kind": {
+        "title": "Kind",
+        "type": "string"
+       },
+       "summary": {
+        "additionalProperties": true,
+        "title": "Summary",
+        "type": "object"
+       },
+       "data": {
+        "$ref": "#/$defs/ServerInfoData"
+       },
+       "complete": {
+        "default": true,
+        "title": "Complete",
+        "type": "boolean"
+       },
+       "warnings": {
+        "items": {
+         "$ref": "#/$defs/WarningItem"
+        },
+        "title": "Warnings",
+        "type": "array"
+       },
+       "provenance": {
+        "$ref": "#/$defs/Provenance"
+       }
+      },
+      "required": [
+       "kind",
+       "summary",
+       "data",
+       "provenance"
+      ],
+      "title": "SuccessEnvelope[ServerInfoData]",
+      "type": "object"
+     },
+     "WarningCode": {
+      "description": "Closed vocabulary of warning codes (PLAN \u00a710.2).",
+      "enum": [
+       "PARTIAL_DATA",
+       "MODEL_CHANGED_OUTSIDE",
+       "HOST_WARNING",
+       "DEPRECATED"
+      ],
+      "title": "WarningCode",
+      "type": "string"
+     },
+     "WarningItem": {
+      "additionalProperties": false,
+      "description": "A single non-fatal warning attached to a success envelope.",
+      "properties": {
+       "code": {
+        "$ref": "#/$defs/WarningCode"
+       },
+       "message": {
+        "title": "Message",
+        "type": "string"
+       }
+      },
+      "required": [
+       "code",
+       "message"
+      ],
+      "title": "WarningItem",
+      "type": "object"
+     }
+    },
+    "discriminator": {
+     "mapping": {
+      "false": "#/$defs/FailureEnvelope",
+      "true": "#/$defs/SuccessEnvelope_ServerInfoData_"
+     },
+     "propertyName": "ok"
+    },
+    "oneOf": [
+     {
+      "$ref": "#/$defs/SuccessEnvelope_ServerInfoData_"
+     },
+     {
+      "$ref": "#/$defs/FailureEnvelope"
+     }
+    ]
+   }
+  },
+  {
+   "name": "safe_get_model_status",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input schema for ``safe_get_model_status`` (no parameters).",
+    "properties": {},
+    "title": "GetModelStatusInput",
+    "type": "object"
+   },
+   "output_schema": {
+    "type": "object",
+    "$defs": {
+     "ErrorCode": {
+      "description": "Closed vocabulary of error codes (PLAN \u00a710.2).",
+      "enum": [
+       "INVALID_ARGUMENT",
+       "OUT_OF_RANGE",
+       "UNIT_MISMATCH",
+       "NOT_FOUND",
+       "CONFLICT",
+       "PRECONDITION_FAILED",
+       "CONFIRMATION_REQUIRED",
+       "LIMIT_EXCEEDED",
+       "HOST_NOT_CONNECTED",
+       "HOST_BUSY",
+       "HOST_WEDGED",
+       "HOST_LOCKED",
+       "HOST_ERROR",
+       "TIMEOUT_NO_EFFECT",
+       "TIMEOUT_UNKNOWN_OUTCOME",
+       "NOT_SUPPORTED_BY_VERSION",
+       "INTERNAL"
+      ],
+      "title": "ErrorCode",
+      "type": "string"
+     },
+     "ErrorInfo": {
+      "additionalProperties": false,
+      "description": "Structured error details for a failed tool call (PLAN \u00a710.1, \u00a710.2).",
+      "properties": {
+       "code": {
+        "$ref": "#/$defs/ErrorCode"
+       },
+       "message": {
+        "title": "Message",
+        "type": "string"
+       },
+       "retryable": {
+        "title": "Retryable",
+        "type": "boolean"
+       },
+       "precondition": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/PreconditionName"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "hint": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Hint"
+       },
+       "field": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Field"
+       },
+       "expected": {
+        "anyOf": [
+         {},
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Expected"
+       },
+       "received": {
+        "anyOf": [
+         {},
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Received"
+       },
+       "host_code": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Host Code"
+       },
+       "host_method": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Host Method"
+       },
+       "op_id": {
+        "anyOf": [
+         {
+          "maxLength": 200,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Op Id"
+       },
+       "incident_id": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Incident Id"
+       }
+      },
+      "required": [
+       "code",
+       "message",
+       "retryable"
+      ],
+      "title": "ErrorInfo",
+      "type": "object"
+     },
+     "FailureEnvelope": {
+      "additionalProperties": false,
+      "description": "Structured failure envelope returned by all tools (PLAN \u00a710.1).",
+      "properties": {
+       "ok": {
+        "const": false,
+        "default": false,
+        "title": "Ok",
+        "type": "boolean"
+       },
+       "error": {
+        "$ref": "#/$defs/ErrorInfo"
+       }
+      },
+      "required": [
+       "error"
+      ],
+      "title": "FailureEnvelope",
+      "type": "object"
+     },
+     "HostProvenance": {
+      "additionalProperties": false,
+      "description": "Host instance and model identity recorded in provenance (PLAN \u00a78.3, \u00a710.1).",
+      "properties": {
+       "program": {
+        "default": "SAFE",
+        "title": "Program",
+        "type": "string"
+       },
+       "version": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Version"
+       },
+       "pid": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Pid"
+       },
+       "model_path": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Path"
+       },
+       "model_id": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Id"
+       },
+       "model_revision": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Revision"
+       }
+      },
+      "title": "HostProvenance",
+      "type": "object"
+     },
+     "ModelStatusData": {
+      "additionalProperties": false,
+      "description": "Result payload for ``safe_get_model_status`` (kind ``safe.model_status/1``).",
+      "properties": {
+       "model_open": {
+        "title": "Model Open",
+        "type": "boolean"
+       },
+       "model_id": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Id"
+       },
+       "model_path": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Path"
+       },
+       "model_revision": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Revision"
+       },
+       "model_saved": {
+        "default": false,
+        "title": "Model Saved",
+        "type": "boolean"
+       },
+       "locked": {
+        "default": false,
+        "title": "Locked",
+        "type": "boolean"
+       },
+       "analysis_current": {
+        "default": false,
+        "title": "Analysis Current",
+        "type": "boolean"
+       },
+       "dirty": {
+        "default": false,
+        "title": "Dirty",
+        "type": "boolean"
+       },
+       "units_verified": {
+        "default": false,
+        "title": "Units Verified",
+        "type": "boolean"
+       },
+       "present_units": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Present Units"
+       }
+      },
+      "required": [
+       "model_open"
+      ],
+      "title": "ModelStatusData",
+      "type": "object"
+     },
+     "PreconditionName": {
+      "description": "Closed vocabulary of precondition names (PLAN \u00a710.2).",
+      "enum": [
+       "model_open",
+       "model_saved",
+       "model_unlocked",
+       "model_path_ascii",
+       "analysis_current",
+       "units_verified",
+       "local_workspace",
+       "host_owned",
+       "host_visible"
+      ],
+      "title": "PreconditionName",
+      "type": "string"
+     },
+     "Provenance": {
+      "additionalProperties": false,
+      "description": "Execution metadata for a successful tool call (PLAN \u00a710.1).",
+      "properties": {
+       "tool": {
+        "title": "Tool",
+        "type": "string"
+       },
+       "tool_version": {
+        "title": "Tool Version",
+        "type": "string"
+       },
+       "host": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/HostProvenance"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "adapter": {
+        "default": "none",
+        "enum": [
+         "none",
+         "com",
+         "plugin",
+         "fake"
+        ],
+        "title": "Adapter",
+        "type": "string"
+       },
+       "started_at": {
+        "title": "Started At",
+        "type": "string"
+       },
+       "duration_ms": {
+        "minimum": 0,
+        "title": "Duration Ms",
+        "type": "integer"
+       }
+      },
+      "required": [
+       "tool",
+       "tool_version",
+       "started_at",
+       "duration_ms"
+      ],
+      "title": "Provenance",
+      "type": "object"
+     },
+     "SuccessEnvelope_ModelStatusData_": {
+      "additionalProperties": false,
+      "properties": {
+       "ok": {
+        "const": true,
+        "default": true,
+        "title": "Ok",
+        "type": "boolean"
+       },
+       "kind": {
+        "title": "Kind",
+        "type": "string"
+       },
+       "summary": {
+        "additionalProperties": true,
+        "title": "Summary",
+        "type": "object"
+       },
+       "data": {
+        "$ref": "#/$defs/ModelStatusData"
+       },
+       "complete": {
+        "default": true,
+        "title": "Complete",
+        "type": "boolean"
+       },
+       "warnings": {
+        "items": {
+         "$ref": "#/$defs/WarningItem"
+        },
+        "title": "Warnings",
+        "type": "array"
+       },
+       "provenance": {
+        "$ref": "#/$defs/Provenance"
+       }
+      },
+      "required": [
+       "kind",
+       "summary",
+       "data",
+       "provenance"
+      ],
+      "title": "SuccessEnvelope[ModelStatusData]",
+      "type": "object"
+     },
+     "WarningCode": {
+      "description": "Closed vocabulary of warning codes (PLAN \u00a710.2).",
+      "enum": [
+       "PARTIAL_DATA",
+       "MODEL_CHANGED_OUTSIDE",
+       "HOST_WARNING",
+       "DEPRECATED"
+      ],
+      "title": "WarningCode",
+      "type": "string"
+     },
+     "WarningItem": {
+      "additionalProperties": false,
+      "description": "A single non-fatal warning attached to a success envelope.",
+      "properties": {
+       "code": {
+        "$ref": "#/$defs/WarningCode"
+       },
+       "message": {
+        "title": "Message",
+        "type": "string"
+       }
+      },
+      "required": [
+       "code",
+       "message"
+      ],
+      "title": "WarningItem",
+      "type": "object"
+     }
+    },
+    "discriminator": {
+     "mapping": {
+      "false": "#/$defs/FailureEnvelope",
+      "true": "#/$defs/SuccessEnvelope_ModelStatusData_"
+     },
+     "propertyName": "ok"
+    },
+    "oneOf": [
+     {
+      "$ref": "#/$defs/SuccessEnvelope_ModelStatusData_"
+     },
+     {
+      "$ref": "#/$defs/FailureEnvelope"
+     }
+    ]
+   }
+  },
+  {
+   "name": "safe_check_model",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input schema for ``safe_check_model`` (no parameters).",
+    "properties": {},
+    "title": "CheckModelInput",
+    "type": "object"
+   },
+   "output_schema": {
+    "type": "object",
+    "$defs": {
+     "ErrorCode": {
+      "description": "Closed vocabulary of error codes (PLAN \u00a710.2).",
+      "enum": [
+       "INVALID_ARGUMENT",
+       "OUT_OF_RANGE",
+       "UNIT_MISMATCH",
+       "NOT_FOUND",
+       "CONFLICT",
+       "PRECONDITION_FAILED",
+       "CONFIRMATION_REQUIRED",
+       "LIMIT_EXCEEDED",
+       "HOST_NOT_CONNECTED",
+       "HOST_BUSY",
+       "HOST_WEDGED",
+       "HOST_LOCKED",
+       "HOST_ERROR",
+       "TIMEOUT_NO_EFFECT",
+       "TIMEOUT_UNKNOWN_OUTCOME",
+       "NOT_SUPPORTED_BY_VERSION",
+       "INTERNAL"
+      ],
+      "title": "ErrorCode",
+      "type": "string"
+     },
+     "ErrorInfo": {
+      "additionalProperties": false,
+      "description": "Structured error details for a failed tool call (PLAN \u00a710.1, \u00a710.2).",
+      "properties": {
+       "code": {
+        "$ref": "#/$defs/ErrorCode"
+       },
+       "message": {
+        "title": "Message",
+        "type": "string"
+       },
+       "retryable": {
+        "title": "Retryable",
+        "type": "boolean"
+       },
+       "precondition": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/PreconditionName"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "hint": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Hint"
+       },
+       "field": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Field"
+       },
+       "expected": {
+        "anyOf": [
+         {},
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Expected"
+       },
+       "received": {
+        "anyOf": [
+         {},
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Received"
+       },
+       "host_code": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Host Code"
+       },
+       "host_method": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Host Method"
+       },
+       "op_id": {
+        "anyOf": [
+         {
+          "maxLength": 200,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Op Id"
+       },
+       "incident_id": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Incident Id"
+       }
+      },
+      "required": [
+       "code",
+       "message",
+       "retryable"
+      ],
+      "title": "ErrorInfo",
+      "type": "object"
+     },
+     "FailureEnvelope": {
+      "additionalProperties": false,
+      "description": "Structured failure envelope returned by all tools (PLAN \u00a710.1).",
+      "properties": {
+       "ok": {
+        "const": false,
+        "default": false,
+        "title": "Ok",
+        "type": "boolean"
+       },
+       "error": {
+        "$ref": "#/$defs/ErrorInfo"
+       }
+      },
+      "required": [
+       "error"
+      ],
+      "title": "FailureEnvelope",
+      "type": "object"
+     },
+     "HostProvenance": {
+      "additionalProperties": false,
+      "description": "Host instance and model identity recorded in provenance (PLAN \u00a78.3, \u00a710.1).",
+      "properties": {
+       "program": {
+        "default": "SAFE",
+        "title": "Program",
+        "type": "string"
+       },
+       "version": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Version"
+       },
+       "pid": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Pid"
+       },
+       "model_path": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Path"
+       },
+       "model_id": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Id"
+       },
+       "model_revision": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Revision"
+       }
+      },
+      "title": "HostProvenance",
+      "type": "object"
+     },
+     "ModelCheckData": {
+      "additionalProperties": false,
+      "description": "Result payload for ``safe_check_model`` (kind ``safe.model_check/1``).",
+      "properties": {
+       "issues": {
+        "items": {
+         "$ref": "#/$defs/ModelCheckIssue"
+        },
+        "title": "Issues",
+        "type": "array"
+       }
+      },
+      "title": "ModelCheckData",
+      "type": "object"
+     },
+     "ModelCheckIssue": {
+      "additionalProperties": false,
+      "description": "Single model integrity finding reported by ``safe_check_model`` (PLAN \u00a712).",
+      "properties": {
+       "severity": {
+        "enum": [
+         "error",
+         "warning",
+         "info"
+        ],
+        "title": "Severity",
+        "type": "string"
+       },
+       "code": {
+        "title": "Code",
+        "type": "string"
+       },
+       "subject": {
+        "$ref": "#/$defs/ModelIssueSubject"
+       },
+       "message": {
+        "title": "Message",
+        "type": "string"
+       }
+      },
+      "required": [
+       "severity",
+       "code",
+       "subject",
+       "message"
+      ],
+      "title": "ModelCheckIssue",
+      "type": "object"
+     },
+     "ModelIssueSubject": {
+      "additionalProperties": false,
+      "description": "Identifies the element or aspect referenced by a model integrity issue.",
+      "properties": {
+       "kind": {
+        "title": "Kind",
+        "type": "string"
+       },
+       "id": {
+        "title": "Id",
+        "type": "string"
+       }
+      },
+      "required": [
+       "kind",
+       "id"
+      ],
+      "title": "ModelIssueSubject",
+      "type": "object"
+     },
+     "PreconditionName": {
+      "description": "Closed vocabulary of precondition names (PLAN \u00a710.2).",
+      "enum": [
+       "model_open",
+       "model_saved",
+       "model_unlocked",
+       "model_path_ascii",
+       "analysis_current",
+       "units_verified",
+       "local_workspace",
+       "host_owned",
+       "host_visible"
+      ],
+      "title": "PreconditionName",
+      "type": "string"
+     },
+     "Provenance": {
+      "additionalProperties": false,
+      "description": "Execution metadata for a successful tool call (PLAN \u00a710.1).",
+      "properties": {
+       "tool": {
+        "title": "Tool",
+        "type": "string"
+       },
+       "tool_version": {
+        "title": "Tool Version",
+        "type": "string"
+       },
+       "host": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/HostProvenance"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "adapter": {
+        "default": "none",
+        "enum": [
+         "none",
+         "com",
+         "plugin",
+         "fake"
+        ],
+        "title": "Adapter",
+        "type": "string"
+       },
+       "started_at": {
+        "title": "Started At",
+        "type": "string"
+       },
+       "duration_ms": {
+        "minimum": 0,
+        "title": "Duration Ms",
+        "type": "integer"
+       }
+      },
+      "required": [
+       "tool",
+       "tool_version",
+       "started_at",
+       "duration_ms"
+      ],
+      "title": "Provenance",
+      "type": "object"
+     },
+     "SuccessEnvelope_ModelCheckData_": {
+      "additionalProperties": false,
+      "properties": {
+       "ok": {
+        "const": true,
+        "default": true,
+        "title": "Ok",
+        "type": "boolean"
+       },
+       "kind": {
+        "title": "Kind",
+        "type": "string"
+       },
+       "summary": {
+        "additionalProperties": true,
+        "title": "Summary",
+        "type": "object"
+       },
+       "data": {
+        "$ref": "#/$defs/ModelCheckData"
+       },
+       "complete": {
+        "default": true,
+        "title": "Complete",
+        "type": "boolean"
+       },
+       "warnings": {
+        "items": {
+         "$ref": "#/$defs/WarningItem"
+        },
+        "title": "Warnings",
+        "type": "array"
+       },
+       "provenance": {
+        "$ref": "#/$defs/Provenance"
+       }
+      },
+      "required": [
+       "kind",
+       "summary",
+       "data",
+       "provenance"
+      ],
+      "title": "SuccessEnvelope[ModelCheckData]",
+      "type": "object"
+     },
+     "WarningCode": {
+      "description": "Closed vocabulary of warning codes (PLAN \u00a710.2).",
+      "enum": [
+       "PARTIAL_DATA",
+       "MODEL_CHANGED_OUTSIDE",
+       "HOST_WARNING",
+       "DEPRECATED"
+      ],
+      "title": "WarningCode",
+      "type": "string"
+     },
+     "WarningItem": {
+      "additionalProperties": false,
+      "description": "A single non-fatal warning attached to a success envelope.",
+      "properties": {
+       "code": {
+        "$ref": "#/$defs/WarningCode"
+       },
+       "message": {
+        "title": "Message",
+        "type": "string"
+       }
+      },
+      "required": [
+       "code",
+       "message"
+      ],
+      "title": "WarningItem",
+      "type": "object"
+     }
+    },
+    "discriminator": {
+     "mapping": {
+      "false": "#/$defs/FailureEnvelope",
+      "true": "#/$defs/SuccessEnvelope_ModelCheckData_"
+     },
+     "propertyName": "ok"
+    },
+    "oneOf": [
+     {
+      "$ref": "#/$defs/SuccessEnvelope_ModelCheckData_"
+     },
+     {
+      "$ref": "#/$defs/FailureEnvelope"
+     }
+    ]
+   }
+  },
+  {
+   "name": "safe_reconcile_operation",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input schema for ``safe_reconcile_operation``.",
+    "properties": {
+     "op_id": {
+      "description": "Caller-generated idempotency key of the write operation to reconcile.",
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id"
+    ],
+    "title": "ReconcileOperationInput",
+    "type": "object"
+   },
+   "output_schema": {
+    "type": "object",
+    "$defs": {
+     "ErrorCode": {
+      "description": "Closed vocabulary of error codes (PLAN \u00a710.2).",
+      "enum": [
+       "INVALID_ARGUMENT",
+       "OUT_OF_RANGE",
+       "UNIT_MISMATCH",
+       "NOT_FOUND",
+       "CONFLICT",
+       "PRECONDITION_FAILED",
+       "CONFIRMATION_REQUIRED",
+       "LIMIT_EXCEEDED",
+       "HOST_NOT_CONNECTED",
+       "HOST_BUSY",
+       "HOST_WEDGED",
+       "HOST_LOCKED",
+       "HOST_ERROR",
+       "TIMEOUT_NO_EFFECT",
+       "TIMEOUT_UNKNOWN_OUTCOME",
+       "NOT_SUPPORTED_BY_VERSION",
+       "INTERNAL"
+      ],
+      "title": "ErrorCode",
+      "type": "string"
+     },
+     "ErrorInfo": {
+      "additionalProperties": false,
+      "description": "Structured error details for a failed tool call (PLAN \u00a710.1, \u00a710.2).",
+      "properties": {
+       "code": {
+        "$ref": "#/$defs/ErrorCode"
+       },
+       "message": {
+        "title": "Message",
+        "type": "string"
+       },
+       "retryable": {
+        "title": "Retryable",
+        "type": "boolean"
+       },
+       "precondition": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/PreconditionName"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "hint": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Hint"
+       },
+       "field": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Field"
+       },
+       "expected": {
+        "anyOf": [
+         {},
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Expected"
+       },
+       "received": {
+        "anyOf": [
+         {},
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Received"
+       },
+       "host_code": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Host Code"
+       },
+       "host_method": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Host Method"
+       },
+       "op_id": {
+        "anyOf": [
+         {
+          "maxLength": 200,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Op Id"
+       },
+       "incident_id": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Incident Id"
+       }
+      },
+      "required": [
+       "code",
+       "message",
+       "retryable"
+      ],
+      "title": "ErrorInfo",
+      "type": "object"
+     },
+     "FailureEnvelope": {
+      "additionalProperties": false,
+      "description": "Structured failure envelope returned by all tools (PLAN \u00a710.1).",
+      "properties": {
+       "ok": {
+        "const": false,
+        "default": false,
+        "title": "Ok",
+        "type": "boolean"
+       },
+       "error": {
+        "$ref": "#/$defs/ErrorInfo"
+       }
+      },
+      "required": [
+       "error"
+      ],
+      "title": "FailureEnvelope",
+      "type": "object"
+     },
+     "HostProvenance": {
+      "additionalProperties": false,
+      "description": "Host instance and model identity recorded in provenance (PLAN \u00a78.3, \u00a710.1).",
+      "properties": {
+       "program": {
+        "default": "SAFE",
+        "title": "Program",
+        "type": "string"
+       },
+       "version": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Version"
+       },
+       "pid": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Pid"
+       },
+       "model_path": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Path"
+       },
+       "model_id": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Id"
+       },
+       "model_revision": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Revision"
+       }
+      },
+      "title": "HostProvenance",
+      "type": "object"
+     },
+     "PreconditionName": {
+      "description": "Closed vocabulary of precondition names (PLAN \u00a710.2).",
+      "enum": [
+       "model_open",
+       "model_saved",
+       "model_unlocked",
+       "model_path_ascii",
+       "analysis_current",
+       "units_verified",
+       "local_workspace",
+       "host_owned",
+       "host_visible"
+      ],
+      "title": "PreconditionName",
+      "type": "string"
+     },
+     "Provenance": {
+      "additionalProperties": false,
+      "description": "Execution metadata for a successful tool call (PLAN \u00a710.1).",
+      "properties": {
+       "tool": {
+        "title": "Tool",
+        "type": "string"
+       },
+       "tool_version": {
+        "title": "Tool Version",
+        "type": "string"
+       },
+       "host": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/HostProvenance"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "adapter": {
+        "default": "none",
+        "enum": [
+         "none",
+         "com",
+         "plugin",
+         "fake"
+        ],
+        "title": "Adapter",
+        "type": "string"
+       },
+       "started_at": {
+        "title": "Started At",
+        "type": "string"
+       },
+       "duration_ms": {
+        "minimum": 0,
+        "title": "Duration Ms",
+        "type": "integer"
+       }
+      },
+      "required": [
+       "tool",
+       "tool_version",
+       "started_at",
+       "duration_ms"
+      ],
+      "title": "Provenance",
+      "type": "object"
+     },
+     "ReconcileOperationData": {
+      "additionalProperties": false,
+      "description": "Result payload for ``safe_reconcile_operation``.",
+      "properties": {
+       "op_id": {
+        "title": "Op Id",
+        "type": "string"
+       },
+       "status": {
+        "enum": [
+         "applied",
+         "partial",
+         "not_applied",
+         "undetermined"
+        ],
+        "title": "Status",
+        "type": "string"
+       },
+       "applied_items": {
+        "items": {
+         "type": "string"
+        },
+        "title": "Applied Items",
+        "type": "array"
+       },
+       "missing_items": {
+        "items": {
+         "type": "string"
+        },
+        "title": "Missing Items",
+        "type": "array"
+       },
+       "evidence": {
+        "items": {
+         "type": "string"
+        },
+        "title": "Evidence",
+        "type": "array"
+       },
+       "calls": {
+        "items": {
+         "additionalProperties": true,
+         "type": "object"
+        },
+        "title": "Calls",
+        "type": "array"
+       }
+      },
+      "required": [
+       "op_id",
+       "status"
+      ],
+      "title": "ReconcileOperationData",
+      "type": "object"
+     },
+     "SuccessEnvelope_ReconcileOperationData_": {
+      "additionalProperties": false,
+      "properties": {
+       "ok": {
+        "const": true,
+        "default": true,
+        "title": "Ok",
+        "type": "boolean"
+       },
+       "kind": {
+        "title": "Kind",
+        "type": "string"
+       },
+       "summary": {
+        "additionalProperties": true,
+        "title": "Summary",
+        "type": "object"
+       },
+       "data": {
+        "$ref": "#/$defs/ReconcileOperationData"
+       },
+       "complete": {
+        "default": true,
+        "title": "Complete",
+        "type": "boolean"
+       },
+       "warnings": {
+        "items": {
+         "$ref": "#/$defs/WarningItem"
+        },
+        "title": "Warnings",
+        "type": "array"
+       },
+       "provenance": {
+        "$ref": "#/$defs/Provenance"
+       }
+      },
+      "required": [
+       "kind",
+       "summary",
+       "data",
+       "provenance"
+      ],
+      "title": "SuccessEnvelope[ReconcileOperationData]",
+      "type": "object"
+     },
+     "WarningCode": {
+      "description": "Closed vocabulary of warning codes (PLAN \u00a710.2).",
+      "enum": [
+       "PARTIAL_DATA",
+       "MODEL_CHANGED_OUTSIDE",
+       "HOST_WARNING",
+       "DEPRECATED"
+      ],
+      "title": "WarningCode",
+      "type": "string"
+     },
+     "WarningItem": {
+      "additionalProperties": false,
+      "description": "A single non-fatal warning attached to a success envelope.",
+      "properties": {
+       "code": {
+        "$ref": "#/$defs/WarningCode"
+       },
+       "message": {
+        "title": "Message",
+        "type": "string"
+       }
+      },
+      "required": [
+       "code",
+       "message"
+      ],
+      "title": "WarningItem",
+      "type": "object"
+     }
+    },
+    "discriminator": {
+     "mapping": {
+      "false": "#/$defs/FailureEnvelope",
+      "true": "#/$defs/SuccessEnvelope_ReconcileOperationData_"
+     },
+     "propertyName": "ok"
+    },
+    "oneOf": [
+     {
+      "$ref": "#/$defs/SuccessEnvelope_ReconcileOperationData_"
+     },
+     {
+      "$ref": "#/$defs/FailureEnvelope"
+     }
+    ]
+   }
+  },
+  {
+   "name": "safe_create_model",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input schema for ``safe_create_model``.",
+    "properties": {
+     "op_id": {
+      "description": "Caller-generated idempotency key for write-ahead oplog and replay safety.",
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
+     "dry_run": {
+      "default": false,
+      "description": "When true, validates preconditions and returns the planned change set without modifying the host model or disk.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "units": {
+      "default": "kN_m_C",
+      "description": "Initial SAFE present units passed to InitializeNewModel ('kN_m_C' or 'kN_mm_C').",
+      "enum": [
+       "kN_m_C",
+       "kN_mm_C"
+      ],
+      "title": "Units",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id"
+    ],
+    "title": "CreateModelInput",
+    "type": "object"
+   },
+   "output_schema": {
+    "type": "object",
+    "$defs": {
+     "ChangeItem": {
+      "additionalProperties": false,
+      "description": "Single object created, modified, or deleted with read-back boundary-unit values.",
+      "properties": {
+       "id": {
+        "title": "Id",
+        "type": "string"
+       },
+       "kind": {
+        "title": "Kind",
+        "type": "string"
+       },
+       "values": {
+        "additionalProperties": true,
+        "title": "Values",
+        "type": "object"
+       }
+      },
+      "required": [
+       "id",
+       "kind"
+      ],
+      "title": "ChangeItem",
+      "type": "object"
+     },
+     "ErrorCode": {
+      "description": "Closed vocabulary of error codes (PLAN \u00a710.2).",
+      "enum": [
+       "INVALID_ARGUMENT",
+       "OUT_OF_RANGE",
+       "UNIT_MISMATCH",
+       "NOT_FOUND",
+       "CONFLICT",
+       "PRECONDITION_FAILED",
+       "CONFIRMATION_REQUIRED",
+       "LIMIT_EXCEEDED",
+       "HOST_NOT_CONNECTED",
+       "HOST_BUSY",
+       "HOST_WEDGED",
+       "HOST_LOCKED",
+       "HOST_ERROR",
+       "TIMEOUT_NO_EFFECT",
+       "TIMEOUT_UNKNOWN_OUTCOME",
+       "NOT_SUPPORTED_BY_VERSION",
+       "INTERNAL"
+      ],
+      "title": "ErrorCode",
+      "type": "string"
+     },
+     "ErrorInfo": {
+      "additionalProperties": false,
+      "description": "Structured error details for a failed tool call (PLAN \u00a710.1, \u00a710.2).",
+      "properties": {
+       "code": {
+        "$ref": "#/$defs/ErrorCode"
+       },
+       "message": {
+        "title": "Message",
+        "type": "string"
+       },
+       "retryable": {
+        "title": "Retryable",
+        "type": "boolean"
+       },
+       "precondition": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/PreconditionName"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "hint": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Hint"
+       },
+       "field": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Field"
+       },
+       "expected": {
+        "anyOf": [
+         {},
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Expected"
+       },
+       "received": {
+        "anyOf": [
+         {},
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Received"
+       },
+       "host_code": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Host Code"
+       },
+       "host_method": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Host Method"
+       },
+       "op_id": {
+        "anyOf": [
+         {
+          "maxLength": 200,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Op Id"
+       },
+       "incident_id": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Incident Id"
+       }
+      },
+      "required": [
+       "code",
+       "message",
+       "retryable"
+      ],
+      "title": "ErrorInfo",
+      "type": "object"
+     },
+     "FailureEnvelope": {
+      "additionalProperties": false,
+      "description": "Structured failure envelope returned by all tools (PLAN \u00a710.1).",
+      "properties": {
+       "ok": {
+        "const": false,
+        "default": false,
+        "title": "Ok",
+        "type": "boolean"
+       },
+       "error": {
+        "$ref": "#/$defs/ErrorInfo"
+       }
+      },
+      "required": [
+       "error"
+      ],
+      "title": "FailureEnvelope",
+      "type": "object"
+     },
+     "HostProvenance": {
+      "additionalProperties": false,
+      "description": "Host instance and model identity recorded in provenance (PLAN \u00a78.3, \u00a710.1).",
+      "properties": {
+       "program": {
+        "default": "SAFE",
+        "title": "Program",
+        "type": "string"
+       },
+       "version": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Version"
+       },
+       "pid": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Pid"
+       },
+       "model_path": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Path"
+       },
+       "model_id": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Id"
+       },
+       "model_revision": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Revision"
+       }
+      },
+      "title": "HostProvenance",
+      "type": "object"
+     },
+     "PreconditionName": {
+      "description": "Closed vocabulary of precondition names (PLAN \u00a710.2).",
+      "enum": [
+       "model_open",
+       "model_saved",
+       "model_unlocked",
+       "model_path_ascii",
+       "analysis_current",
+       "units_verified",
+       "local_workspace",
+       "host_owned",
+       "host_visible"
+      ],
+      "title": "PreconditionName",
+      "type": "string"
+     },
+     "Provenance": {
+      "additionalProperties": false,
+      "description": "Execution metadata for a successful tool call (PLAN \u00a710.1).",
+      "properties": {
+       "tool": {
+        "title": "Tool",
+        "type": "string"
+       },
+       "tool_version": {
+        "title": "Tool Version",
+        "type": "string"
+       },
+       "host": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/HostProvenance"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "adapter": {
+        "default": "none",
+        "enum": [
+         "none",
+         "com",
+         "plugin",
+         "fake"
+        ],
+        "title": "Adapter",
+        "type": "string"
+       },
+       "started_at": {
+        "title": "Started At",
+        "type": "string"
+       },
+       "duration_ms": {
+        "minimum": 0,
+        "title": "Duration Ms",
+        "type": "integer"
+       }
+      },
+      "required": [
+       "tool",
+       "tool_version",
+       "started_at",
+       "duration_ms"
+      ],
+      "title": "Provenance",
+      "type": "object"
+     },
+     "SuccessEnvelope_WriteChangeSet_": {
+      "additionalProperties": false,
+      "properties": {
+       "ok": {
+        "const": true,
+        "default": true,
+        "title": "Ok",
+        "type": "boolean"
+       },
+       "kind": {
+        "title": "Kind",
+        "type": "string"
+       },
+       "summary": {
+        "additionalProperties": true,
+        "title": "Summary",
+        "type": "object"
+       },
+       "data": {
+        "$ref": "#/$defs/WriteChangeSet"
+       },
+       "complete": {
+        "default": true,
+        "title": "Complete",
+        "type": "boolean"
+       },
+       "warnings": {
+        "items": {
+         "$ref": "#/$defs/WarningItem"
+        },
+        "title": "Warnings",
+        "type": "array"
+       },
+       "provenance": {
+        "$ref": "#/$defs/Provenance"
+       }
+      },
+      "required": [
+       "kind",
+       "summary",
+       "data",
+       "provenance"
+      ],
+      "title": "SuccessEnvelope[WriteChangeSet]",
+      "type": "object"
+     },
+     "WarningCode": {
+      "description": "Closed vocabulary of warning codes (PLAN \u00a710.2).",
+      "enum": [
+       "PARTIAL_DATA",
+       "MODEL_CHANGED_OUTSIDE",
+       "HOST_WARNING",
+       "DEPRECATED"
+      ],
+      "title": "WarningCode",
+      "type": "string"
+     },
+     "WarningItem": {
+      "additionalProperties": false,
+      "description": "A single non-fatal warning attached to a success envelope.",
+      "properties": {
+       "code": {
+        "$ref": "#/$defs/WarningCode"
+       },
+       "message": {
+        "title": "Message",
+        "type": "string"
+       }
+      },
+      "required": [
+       "code",
+       "message"
+      ],
+      "title": "WarningItem",
+      "type": "object"
+     },
+     "WriteChangeSet": {
+      "additionalProperties": false,
+      "description": "Standard change set payload returned by every write tool (PLAN \u00a76.2).",
+      "properties": {
+       "dry_run": {
+        "default": false,
+        "title": "Dry Run",
+        "type": "boolean"
+       },
+       "model_revision": {
+        "minimum": 0,
+        "title": "Model Revision",
+        "type": "integer"
+       },
+       "created": {
+        "items": {
+         "$ref": "#/$defs/ChangeItem"
+        },
+        "title": "Created",
+        "type": "array"
+       },
+       "modified": {
+        "items": {
+         "$ref": "#/$defs/ChangeItem"
+        },
+        "title": "Modified",
+        "type": "array"
+       },
+       "deleted": {
+        "items": {
+         "$ref": "#/$defs/ChangeItem"
+        },
+        "title": "Deleted",
+        "type": "array"
+       }
+      },
+      "required": [
+       "model_revision"
+      ],
+      "title": "WriteChangeSet",
+      "type": "object"
+     }
+    },
+    "discriminator": {
+     "mapping": {
+      "false": "#/$defs/FailureEnvelope",
+      "true": "#/$defs/SuccessEnvelope_WriteChangeSet_"
+     },
+     "propertyName": "ok"
+    },
+    "oneOf": [
+     {
+      "$ref": "#/$defs/SuccessEnvelope_WriteChangeSet_"
+     },
+     {
+      "$ref": "#/$defs/FailureEnvelope"
+     }
+    ]
+   }
+  },
+  {
+   "name": "safe_open_model",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input schema for ``safe_open_model``.",
+    "properties": {
+     "op_id": {
+      "description": "Caller-generated idempotency key for write-ahead oplog and replay safety.",
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
+     "dry_run": {
+      "default": false,
+      "description": "When true, validates preconditions and returns the planned change set without modifying the host model or disk.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "path": {
+      "description": "Local filesystem path to an existing native SAFE .FDB model file.",
+      "maxLength": 1000,
+      "minLength": 1,
+      "title": "Path",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "path"
+    ],
+    "title": "OpenModelInput",
+    "type": "object"
+   },
+   "output_schema": {
+    "type": "object",
+    "$defs": {
+     "ChangeItem": {
+      "additionalProperties": false,
+      "description": "Single object created, modified, or deleted with read-back boundary-unit values.",
+      "properties": {
+       "id": {
+        "title": "Id",
+        "type": "string"
+       },
+       "kind": {
+        "title": "Kind",
+        "type": "string"
+       },
+       "values": {
+        "additionalProperties": true,
+        "title": "Values",
+        "type": "object"
+       }
+      },
+      "required": [
+       "id",
+       "kind"
+      ],
+      "title": "ChangeItem",
+      "type": "object"
+     },
+     "ErrorCode": {
+      "description": "Closed vocabulary of error codes (PLAN \u00a710.2).",
+      "enum": [
+       "INVALID_ARGUMENT",
+       "OUT_OF_RANGE",
+       "UNIT_MISMATCH",
+       "NOT_FOUND",
+       "CONFLICT",
+       "PRECONDITION_FAILED",
+       "CONFIRMATION_REQUIRED",
+       "LIMIT_EXCEEDED",
+       "HOST_NOT_CONNECTED",
+       "HOST_BUSY",
+       "HOST_WEDGED",
+       "HOST_LOCKED",
+       "HOST_ERROR",
+       "TIMEOUT_NO_EFFECT",
+       "TIMEOUT_UNKNOWN_OUTCOME",
+       "NOT_SUPPORTED_BY_VERSION",
+       "INTERNAL"
+      ],
+      "title": "ErrorCode",
+      "type": "string"
+     },
+     "ErrorInfo": {
+      "additionalProperties": false,
+      "description": "Structured error details for a failed tool call (PLAN \u00a710.1, \u00a710.2).",
+      "properties": {
+       "code": {
+        "$ref": "#/$defs/ErrorCode"
+       },
+       "message": {
+        "title": "Message",
+        "type": "string"
+       },
+       "retryable": {
+        "title": "Retryable",
+        "type": "boolean"
+       },
+       "precondition": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/PreconditionName"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "hint": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Hint"
+       },
+       "field": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Field"
+       },
+       "expected": {
+        "anyOf": [
+         {},
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Expected"
+       },
+       "received": {
+        "anyOf": [
+         {},
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Received"
+       },
+       "host_code": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Host Code"
+       },
+       "host_method": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Host Method"
+       },
+       "op_id": {
+        "anyOf": [
+         {
+          "maxLength": 200,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Op Id"
+       },
+       "incident_id": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Incident Id"
+       }
+      },
+      "required": [
+       "code",
+       "message",
+       "retryable"
+      ],
+      "title": "ErrorInfo",
+      "type": "object"
+     },
+     "FailureEnvelope": {
+      "additionalProperties": false,
+      "description": "Structured failure envelope returned by all tools (PLAN \u00a710.1).",
+      "properties": {
+       "ok": {
+        "const": false,
+        "default": false,
+        "title": "Ok",
+        "type": "boolean"
+       },
+       "error": {
+        "$ref": "#/$defs/ErrorInfo"
+       }
+      },
+      "required": [
+       "error"
+      ],
+      "title": "FailureEnvelope",
+      "type": "object"
+     },
+     "HostProvenance": {
+      "additionalProperties": false,
+      "description": "Host instance and model identity recorded in provenance (PLAN \u00a78.3, \u00a710.1).",
+      "properties": {
+       "program": {
+        "default": "SAFE",
+        "title": "Program",
+        "type": "string"
+       },
+       "version": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Version"
+       },
+       "pid": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Pid"
+       },
+       "model_path": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Path"
+       },
+       "model_id": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Id"
+       },
+       "model_revision": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Revision"
+       }
+      },
+      "title": "HostProvenance",
+      "type": "object"
+     },
+     "PreconditionName": {
+      "description": "Closed vocabulary of precondition names (PLAN \u00a710.2).",
+      "enum": [
+       "model_open",
+       "model_saved",
+       "model_unlocked",
+       "model_path_ascii",
+       "analysis_current",
+       "units_verified",
+       "local_workspace",
+       "host_owned",
+       "host_visible"
+      ],
+      "title": "PreconditionName",
+      "type": "string"
+     },
+     "Provenance": {
+      "additionalProperties": false,
+      "description": "Execution metadata for a successful tool call (PLAN \u00a710.1).",
+      "properties": {
+       "tool": {
+        "title": "Tool",
+        "type": "string"
+       },
+       "tool_version": {
+        "title": "Tool Version",
+        "type": "string"
+       },
+       "host": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/HostProvenance"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "adapter": {
+        "default": "none",
+        "enum": [
+         "none",
+         "com",
+         "plugin",
+         "fake"
+        ],
+        "title": "Adapter",
+        "type": "string"
+       },
+       "started_at": {
+        "title": "Started At",
+        "type": "string"
+       },
+       "duration_ms": {
+        "minimum": 0,
+        "title": "Duration Ms",
+        "type": "integer"
+       }
+      },
+      "required": [
+       "tool",
+       "tool_version",
+       "started_at",
+       "duration_ms"
+      ],
+      "title": "Provenance",
+      "type": "object"
+     },
+     "SuccessEnvelope_WriteChangeSet_": {
+      "additionalProperties": false,
+      "properties": {
+       "ok": {
+        "const": true,
+        "default": true,
+        "title": "Ok",
+        "type": "boolean"
+       },
+       "kind": {
+        "title": "Kind",
+        "type": "string"
+       },
+       "summary": {
+        "additionalProperties": true,
+        "title": "Summary",
+        "type": "object"
+       },
+       "data": {
+        "$ref": "#/$defs/WriteChangeSet"
+       },
+       "complete": {
+        "default": true,
+        "title": "Complete",
+        "type": "boolean"
+       },
+       "warnings": {
+        "items": {
+         "$ref": "#/$defs/WarningItem"
+        },
+        "title": "Warnings",
+        "type": "array"
+       },
+       "provenance": {
+        "$ref": "#/$defs/Provenance"
+       }
+      },
+      "required": [
+       "kind",
+       "summary",
+       "data",
+       "provenance"
+      ],
+      "title": "SuccessEnvelope[WriteChangeSet]",
+      "type": "object"
+     },
+     "WarningCode": {
+      "description": "Closed vocabulary of warning codes (PLAN \u00a710.2).",
+      "enum": [
+       "PARTIAL_DATA",
+       "MODEL_CHANGED_OUTSIDE",
+       "HOST_WARNING",
+       "DEPRECATED"
+      ],
+      "title": "WarningCode",
+      "type": "string"
+     },
+     "WarningItem": {
+      "additionalProperties": false,
+      "description": "A single non-fatal warning attached to a success envelope.",
+      "properties": {
+       "code": {
+        "$ref": "#/$defs/WarningCode"
+       },
+       "message": {
+        "title": "Message",
+        "type": "string"
+       }
+      },
+      "required": [
+       "code",
+       "message"
+      ],
+      "title": "WarningItem",
+      "type": "object"
+     },
+     "WriteChangeSet": {
+      "additionalProperties": false,
+      "description": "Standard change set payload returned by every write tool (PLAN \u00a76.2).",
+      "properties": {
+       "dry_run": {
+        "default": false,
+        "title": "Dry Run",
+        "type": "boolean"
+       },
+       "model_revision": {
+        "minimum": 0,
+        "title": "Model Revision",
+        "type": "integer"
+       },
+       "created": {
+        "items": {
+         "$ref": "#/$defs/ChangeItem"
+        },
+        "title": "Created",
+        "type": "array"
+       },
+       "modified": {
+        "items": {
+         "$ref": "#/$defs/ChangeItem"
+        },
+        "title": "Modified",
+        "type": "array"
+       },
+       "deleted": {
+        "items": {
+         "$ref": "#/$defs/ChangeItem"
+        },
+        "title": "Deleted",
+        "type": "array"
+       }
+      },
+      "required": [
+       "model_revision"
+      ],
+      "title": "WriteChangeSet",
+      "type": "object"
+     }
+    },
+    "discriminator": {
+     "mapping": {
+      "false": "#/$defs/FailureEnvelope",
+      "true": "#/$defs/SuccessEnvelope_WriteChangeSet_"
+     },
+     "propertyName": "ok"
+    },
+    "oneOf": [
+     {
+      "$ref": "#/$defs/SuccessEnvelope_WriteChangeSet_"
+     },
+     {
+      "$ref": "#/$defs/FailureEnvelope"
+     }
+    ]
+   }
+  },
+  {
+   "name": "safe_save_model",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input schema for ``safe_save_model``.",
+    "properties": {
+     "op_id": {
+      "description": "Caller-generated idempotency key for write-ahead oplog and replay safety.",
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
+     "dry_run": {
+      "default": false,
+      "description": "When true, validates preconditions and returns the planned change set without modifying the host model or disk.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "confirm": {
+      "default": false,
+      "description": "Must be true to overwrite an existing model file on disk.",
+      "title": "Confirm",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "op_id"
+    ],
+    "title": "SaveModelInput",
+    "type": "object"
+   },
+   "output_schema": {
+    "type": "object",
+    "$defs": {
+     "ChangeItem": {
+      "additionalProperties": false,
+      "description": "Single object created, modified, or deleted with read-back boundary-unit values.",
+      "properties": {
+       "id": {
+        "title": "Id",
+        "type": "string"
+       },
+       "kind": {
+        "title": "Kind",
+        "type": "string"
+       },
+       "values": {
+        "additionalProperties": true,
+        "title": "Values",
+        "type": "object"
+       }
+      },
+      "required": [
+       "id",
+       "kind"
+      ],
+      "title": "ChangeItem",
+      "type": "object"
+     },
+     "ErrorCode": {
+      "description": "Closed vocabulary of error codes (PLAN \u00a710.2).",
+      "enum": [
+       "INVALID_ARGUMENT",
+       "OUT_OF_RANGE",
+       "UNIT_MISMATCH",
+       "NOT_FOUND",
+       "CONFLICT",
+       "PRECONDITION_FAILED",
+       "CONFIRMATION_REQUIRED",
+       "LIMIT_EXCEEDED",
+       "HOST_NOT_CONNECTED",
+       "HOST_BUSY",
+       "HOST_WEDGED",
+       "HOST_LOCKED",
+       "HOST_ERROR",
+       "TIMEOUT_NO_EFFECT",
+       "TIMEOUT_UNKNOWN_OUTCOME",
+       "NOT_SUPPORTED_BY_VERSION",
+       "INTERNAL"
+      ],
+      "title": "ErrorCode",
+      "type": "string"
+     },
+     "ErrorInfo": {
+      "additionalProperties": false,
+      "description": "Structured error details for a failed tool call (PLAN \u00a710.1, \u00a710.2).",
+      "properties": {
+       "code": {
+        "$ref": "#/$defs/ErrorCode"
+       },
+       "message": {
+        "title": "Message",
+        "type": "string"
+       },
+       "retryable": {
+        "title": "Retryable",
+        "type": "boolean"
+       },
+       "precondition": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/PreconditionName"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "hint": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Hint"
+       },
+       "field": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Field"
+       },
+       "expected": {
+        "anyOf": [
+         {},
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Expected"
+       },
+       "received": {
+        "anyOf": [
+         {},
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Received"
+       },
+       "host_code": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Host Code"
+       },
+       "host_method": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Host Method"
+       },
+       "op_id": {
+        "anyOf": [
+         {
+          "maxLength": 200,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Op Id"
+       },
+       "incident_id": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Incident Id"
+       }
+      },
+      "required": [
+       "code",
+       "message",
+       "retryable"
+      ],
+      "title": "ErrorInfo",
+      "type": "object"
+     },
+     "FailureEnvelope": {
+      "additionalProperties": false,
+      "description": "Structured failure envelope returned by all tools (PLAN \u00a710.1).",
+      "properties": {
+       "ok": {
+        "const": false,
+        "default": false,
+        "title": "Ok",
+        "type": "boolean"
+       },
+       "error": {
+        "$ref": "#/$defs/ErrorInfo"
+       }
+      },
+      "required": [
+       "error"
+      ],
+      "title": "FailureEnvelope",
+      "type": "object"
+     },
+     "HostProvenance": {
+      "additionalProperties": false,
+      "description": "Host instance and model identity recorded in provenance (PLAN \u00a78.3, \u00a710.1).",
+      "properties": {
+       "program": {
+        "default": "SAFE",
+        "title": "Program",
+        "type": "string"
+       },
+       "version": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Version"
+       },
+       "pid": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Pid"
+       },
+       "model_path": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Path"
+       },
+       "model_id": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Id"
+       },
+       "model_revision": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Revision"
+       }
+      },
+      "title": "HostProvenance",
+      "type": "object"
+     },
+     "PreconditionName": {
+      "description": "Closed vocabulary of precondition names (PLAN \u00a710.2).",
+      "enum": [
+       "model_open",
+       "model_saved",
+       "model_unlocked",
+       "model_path_ascii",
+       "analysis_current",
+       "units_verified",
+       "local_workspace",
+       "host_owned",
+       "host_visible"
+      ],
+      "title": "PreconditionName",
+      "type": "string"
+     },
+     "Provenance": {
+      "additionalProperties": false,
+      "description": "Execution metadata for a successful tool call (PLAN \u00a710.1).",
+      "properties": {
+       "tool": {
+        "title": "Tool",
+        "type": "string"
+       },
+       "tool_version": {
+        "title": "Tool Version",
+        "type": "string"
+       },
+       "host": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/HostProvenance"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "adapter": {
+        "default": "none",
+        "enum": [
+         "none",
+         "com",
+         "plugin",
+         "fake"
+        ],
+        "title": "Adapter",
+        "type": "string"
+       },
+       "started_at": {
+        "title": "Started At",
+        "type": "string"
+       },
+       "duration_ms": {
+        "minimum": 0,
+        "title": "Duration Ms",
+        "type": "integer"
+       }
+      },
+      "required": [
+       "tool",
+       "tool_version",
+       "started_at",
+       "duration_ms"
+      ],
+      "title": "Provenance",
+      "type": "object"
+     },
+     "SuccessEnvelope_WriteChangeSet_": {
+      "additionalProperties": false,
+      "properties": {
+       "ok": {
+        "const": true,
+        "default": true,
+        "title": "Ok",
+        "type": "boolean"
+       },
+       "kind": {
+        "title": "Kind",
+        "type": "string"
+       },
+       "summary": {
+        "additionalProperties": true,
+        "title": "Summary",
+        "type": "object"
+       },
+       "data": {
+        "$ref": "#/$defs/WriteChangeSet"
+       },
+       "complete": {
+        "default": true,
+        "title": "Complete",
+        "type": "boolean"
+       },
+       "warnings": {
+        "items": {
+         "$ref": "#/$defs/WarningItem"
+        },
+        "title": "Warnings",
+        "type": "array"
+       },
+       "provenance": {
+        "$ref": "#/$defs/Provenance"
+       }
+      },
+      "required": [
+       "kind",
+       "summary",
+       "data",
+       "provenance"
+      ],
+      "title": "SuccessEnvelope[WriteChangeSet]",
+      "type": "object"
+     },
+     "WarningCode": {
+      "description": "Closed vocabulary of warning codes (PLAN \u00a710.2).",
+      "enum": [
+       "PARTIAL_DATA",
+       "MODEL_CHANGED_OUTSIDE",
+       "HOST_WARNING",
+       "DEPRECATED"
+      ],
+      "title": "WarningCode",
+      "type": "string"
+     },
+     "WarningItem": {
+      "additionalProperties": false,
+      "description": "A single non-fatal warning attached to a success envelope.",
+      "properties": {
+       "code": {
+        "$ref": "#/$defs/WarningCode"
+       },
+       "message": {
+        "title": "Message",
+        "type": "string"
+       }
+      },
+      "required": [
+       "code",
+       "message"
+      ],
+      "title": "WarningItem",
+      "type": "object"
+     },
+     "WriteChangeSet": {
+      "additionalProperties": false,
+      "description": "Standard change set payload returned by every write tool (PLAN \u00a76.2).",
+      "properties": {
+       "dry_run": {
+        "default": false,
+        "title": "Dry Run",
+        "type": "boolean"
+       },
+       "model_revision": {
+        "minimum": 0,
+        "title": "Model Revision",
+        "type": "integer"
+       },
+       "created": {
+        "items": {
+         "$ref": "#/$defs/ChangeItem"
+        },
+        "title": "Created",
+        "type": "array"
+       },
+       "modified": {
+        "items": {
+         "$ref": "#/$defs/ChangeItem"
+        },
+        "title": "Modified",
+        "type": "array"
+       },
+       "deleted": {
+        "items": {
+         "$ref": "#/$defs/ChangeItem"
+        },
+        "title": "Deleted",
+        "type": "array"
+       }
+      },
+      "required": [
+       "model_revision"
+      ],
+      "title": "WriteChangeSet",
+      "type": "object"
+     }
+    },
+    "discriminator": {
+     "mapping": {
+      "false": "#/$defs/FailureEnvelope",
+      "true": "#/$defs/SuccessEnvelope_WriteChangeSet_"
+     },
+     "propertyName": "ok"
+    },
+    "oneOf": [
+     {
+      "$ref": "#/$defs/SuccessEnvelope_WriteChangeSet_"
+     },
+     {
+      "$ref": "#/$defs/FailureEnvelope"
+     }
+    ]
+   }
+  },
+  {
+   "name": "safe_save_model_as",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input schema for ``safe_save_model_as``.",
+    "properties": {
+     "op_id": {
+      "description": "Caller-generated idempotency key for write-ahead oplog and replay safety.",
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
+     "dry_run": {
+      "default": false,
+      "description": "When true, validates preconditions and returns the planned change set without modifying the host model or disk.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "path": {
+      "description": "Destination local filesystem path for the saved SAFE .FDB model file.",
+      "maxLength": 1000,
+      "minLength": 1,
+      "title": "Path",
+      "type": "string"
+     },
+     "as_working_copy": {
+      "default": false,
+      "description": "When true, stamps a fresh model_id with derived_from pointing to the original model.",
+      "title": "As Working Copy",
+      "type": "boolean"
+     },
+     "confirm": {
+      "default": false,
+      "description": "Must be true when overwriting an existing file at path.",
+      "title": "Confirm",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "op_id",
+     "path"
+    ],
+    "title": "SaveModelAsInput",
+    "type": "object"
+   },
+   "output_schema": {
+    "type": "object",
+    "$defs": {
+     "ChangeItem": {
+      "additionalProperties": false,
+      "description": "Single object created, modified, or deleted with read-back boundary-unit values.",
+      "properties": {
+       "id": {
+        "title": "Id",
+        "type": "string"
+       },
+       "kind": {
+        "title": "Kind",
+        "type": "string"
+       },
+       "values": {
+        "additionalProperties": true,
+        "title": "Values",
+        "type": "object"
+       }
+      },
+      "required": [
+       "id",
+       "kind"
+      ],
+      "title": "ChangeItem",
+      "type": "object"
+     },
+     "ErrorCode": {
+      "description": "Closed vocabulary of error codes (PLAN \u00a710.2).",
+      "enum": [
+       "INVALID_ARGUMENT",
+       "OUT_OF_RANGE",
+       "UNIT_MISMATCH",
+       "NOT_FOUND",
+       "CONFLICT",
+       "PRECONDITION_FAILED",
+       "CONFIRMATION_REQUIRED",
+       "LIMIT_EXCEEDED",
+       "HOST_NOT_CONNECTED",
+       "HOST_BUSY",
+       "HOST_WEDGED",
+       "HOST_LOCKED",
+       "HOST_ERROR",
+       "TIMEOUT_NO_EFFECT",
+       "TIMEOUT_UNKNOWN_OUTCOME",
+       "NOT_SUPPORTED_BY_VERSION",
+       "INTERNAL"
+      ],
+      "title": "ErrorCode",
+      "type": "string"
+     },
+     "ErrorInfo": {
+      "additionalProperties": false,
+      "description": "Structured error details for a failed tool call (PLAN \u00a710.1, \u00a710.2).",
+      "properties": {
+       "code": {
+        "$ref": "#/$defs/ErrorCode"
+       },
+       "message": {
+        "title": "Message",
+        "type": "string"
+       },
+       "retryable": {
+        "title": "Retryable",
+        "type": "boolean"
+       },
+       "precondition": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/PreconditionName"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "hint": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Hint"
+       },
+       "field": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Field"
+       },
+       "expected": {
+        "anyOf": [
+         {},
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Expected"
+       },
+       "received": {
+        "anyOf": [
+         {},
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Received"
+       },
+       "host_code": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Host Code"
+       },
+       "host_method": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Host Method"
+       },
+       "op_id": {
+        "anyOf": [
+         {
+          "maxLength": 200,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Op Id"
+       },
+       "incident_id": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Incident Id"
+       }
+      },
+      "required": [
+       "code",
+       "message",
+       "retryable"
+      ],
+      "title": "ErrorInfo",
+      "type": "object"
+     },
+     "FailureEnvelope": {
+      "additionalProperties": false,
+      "description": "Structured failure envelope returned by all tools (PLAN \u00a710.1).",
+      "properties": {
+       "ok": {
+        "const": false,
+        "default": false,
+        "title": "Ok",
+        "type": "boolean"
+       },
+       "error": {
+        "$ref": "#/$defs/ErrorInfo"
+       }
+      },
+      "required": [
+       "error"
+      ],
+      "title": "FailureEnvelope",
+      "type": "object"
+     },
+     "HostProvenance": {
+      "additionalProperties": false,
+      "description": "Host instance and model identity recorded in provenance (PLAN \u00a78.3, \u00a710.1).",
+      "properties": {
+       "program": {
+        "default": "SAFE",
+        "title": "Program",
+        "type": "string"
+       },
+       "version": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Version"
+       },
+       "pid": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Pid"
+       },
+       "model_path": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Path"
+       },
+       "model_id": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Id"
+       },
+       "model_revision": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Revision"
+       }
+      },
+      "title": "HostProvenance",
+      "type": "object"
+     },
+     "PreconditionName": {
+      "description": "Closed vocabulary of precondition names (PLAN \u00a710.2).",
+      "enum": [
+       "model_open",
+       "model_saved",
+       "model_unlocked",
+       "model_path_ascii",
+       "analysis_current",
+       "units_verified",
+       "local_workspace",
+       "host_owned",
+       "host_visible"
+      ],
+      "title": "PreconditionName",
+      "type": "string"
+     },
+     "Provenance": {
+      "additionalProperties": false,
+      "description": "Execution metadata for a successful tool call (PLAN \u00a710.1).",
+      "properties": {
+       "tool": {
+        "title": "Tool",
+        "type": "string"
+       },
+       "tool_version": {
+        "title": "Tool Version",
+        "type": "string"
+       },
+       "host": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/HostProvenance"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "adapter": {
+        "default": "none",
+        "enum": [
+         "none",
+         "com",
+         "plugin",
+         "fake"
+        ],
+        "title": "Adapter",
+        "type": "string"
+       },
+       "started_at": {
+        "title": "Started At",
+        "type": "string"
+       },
+       "duration_ms": {
+        "minimum": 0,
+        "title": "Duration Ms",
+        "type": "integer"
+       }
+      },
+      "required": [
+       "tool",
+       "tool_version",
+       "started_at",
+       "duration_ms"
+      ],
+      "title": "Provenance",
+      "type": "object"
+     },
+     "SuccessEnvelope_WriteChangeSet_": {
+      "additionalProperties": false,
+      "properties": {
+       "ok": {
+        "const": true,
+        "default": true,
+        "title": "Ok",
+        "type": "boolean"
+       },
+       "kind": {
+        "title": "Kind",
+        "type": "string"
+       },
+       "summary": {
+        "additionalProperties": true,
+        "title": "Summary",
+        "type": "object"
+       },
+       "data": {
+        "$ref": "#/$defs/WriteChangeSet"
+       },
+       "complete": {
+        "default": true,
+        "title": "Complete",
+        "type": "boolean"
+       },
+       "warnings": {
+        "items": {
+         "$ref": "#/$defs/WarningItem"
+        },
+        "title": "Warnings",
+        "type": "array"
+       },
+       "provenance": {
+        "$ref": "#/$defs/Provenance"
+       }
+      },
+      "required": [
+       "kind",
+       "summary",
+       "data",
+       "provenance"
+      ],
+      "title": "SuccessEnvelope[WriteChangeSet]",
+      "type": "object"
+     },
+     "WarningCode": {
+      "description": "Closed vocabulary of warning codes (PLAN \u00a710.2).",
+      "enum": [
+       "PARTIAL_DATA",
+       "MODEL_CHANGED_OUTSIDE",
+       "HOST_WARNING",
+       "DEPRECATED"
+      ],
+      "title": "WarningCode",
+      "type": "string"
+     },
+     "WarningItem": {
+      "additionalProperties": false,
+      "description": "A single non-fatal warning attached to a success envelope.",
+      "properties": {
+       "code": {
+        "$ref": "#/$defs/WarningCode"
+       },
+       "message": {
+        "title": "Message",
+        "type": "string"
+       }
+      },
+      "required": [
+       "code",
+       "message"
+      ],
+      "title": "WarningItem",
+      "type": "object"
+     },
+     "WriteChangeSet": {
+      "additionalProperties": false,
+      "description": "Standard change set payload returned by every write tool (PLAN \u00a76.2).",
+      "properties": {
+       "dry_run": {
+        "default": false,
+        "title": "Dry Run",
+        "type": "boolean"
+       },
+       "model_revision": {
+        "minimum": 0,
+        "title": "Model Revision",
+        "type": "integer"
+       },
+       "created": {
+        "items": {
+         "$ref": "#/$defs/ChangeItem"
+        },
+        "title": "Created",
+        "type": "array"
+       },
+       "modified": {
+        "items": {
+         "$ref": "#/$defs/ChangeItem"
+        },
+        "title": "Modified",
+        "type": "array"
+       },
+       "deleted": {
+        "items": {
+         "$ref": "#/$defs/ChangeItem"
+        },
+        "title": "Deleted",
+        "type": "array"
+       }
+      },
+      "required": [
+       "model_revision"
+      ],
+      "title": "WriteChangeSet",
+      "type": "object"
+     }
+    },
+    "discriminator": {
+     "mapping": {
+      "false": "#/$defs/FailureEnvelope",
+      "true": "#/$defs/SuccessEnvelope_WriteChangeSet_"
+     },
+     "propertyName": "ok"
+    },
+    "oneOf": [
+     {
+      "$ref": "#/$defs/SuccessEnvelope_WriteChangeSet_"
+     },
+     {
+      "$ref": "#/$defs/FailureEnvelope"
+     }
+    ]
+   }
+  },
+  {
+   "name": "safe_close_model",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input schema for ``safe_close_model``.",
+    "properties": {
+     "op_id": {
+      "description": "Caller-generated idempotency key for write-ahead oplog and replay safety.",
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
+     "dry_run": {
+      "default": false,
+      "description": "When true, validates preconditions and returns the planned change set without modifying the host model or disk.",
+      "title": "Dry Run",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "op_id"
+    ],
+    "title": "CloseModelInput",
+    "type": "object"
+   },
+   "output_schema": {
+    "type": "object",
+    "$defs": {
+     "ChangeItem": {
+      "additionalProperties": false,
+      "description": "Single object created, modified, or deleted with read-back boundary-unit values.",
+      "properties": {
+       "id": {
+        "title": "Id",
+        "type": "string"
+       },
+       "kind": {
+        "title": "Kind",
+        "type": "string"
+       },
+       "values": {
+        "additionalProperties": true,
+        "title": "Values",
+        "type": "object"
+       }
+      },
+      "required": [
+       "id",
+       "kind"
+      ],
+      "title": "ChangeItem",
+      "type": "object"
+     },
+     "ErrorCode": {
+      "description": "Closed vocabulary of error codes (PLAN \u00a710.2).",
+      "enum": [
+       "INVALID_ARGUMENT",
+       "OUT_OF_RANGE",
+       "UNIT_MISMATCH",
+       "NOT_FOUND",
+       "CONFLICT",
+       "PRECONDITION_FAILED",
+       "CONFIRMATION_REQUIRED",
+       "LIMIT_EXCEEDED",
+       "HOST_NOT_CONNECTED",
+       "HOST_BUSY",
+       "HOST_WEDGED",
+       "HOST_LOCKED",
+       "HOST_ERROR",
+       "TIMEOUT_NO_EFFECT",
+       "TIMEOUT_UNKNOWN_OUTCOME",
+       "NOT_SUPPORTED_BY_VERSION",
+       "INTERNAL"
+      ],
+      "title": "ErrorCode",
+      "type": "string"
+     },
+     "ErrorInfo": {
+      "additionalProperties": false,
+      "description": "Structured error details for a failed tool call (PLAN \u00a710.1, \u00a710.2).",
+      "properties": {
+       "code": {
+        "$ref": "#/$defs/ErrorCode"
+       },
+       "message": {
+        "title": "Message",
+        "type": "string"
+       },
+       "retryable": {
+        "title": "Retryable",
+        "type": "boolean"
+       },
+       "precondition": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/PreconditionName"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "hint": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Hint"
+       },
+       "field": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Field"
+       },
+       "expected": {
+        "anyOf": [
+         {},
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Expected"
+       },
+       "received": {
+        "anyOf": [
+         {},
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Received"
+       },
+       "host_code": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Host Code"
+       },
+       "host_method": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Host Method"
+       },
+       "op_id": {
+        "anyOf": [
+         {
+          "maxLength": 200,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Op Id"
+       },
+       "incident_id": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Incident Id"
+       }
+      },
+      "required": [
+       "code",
+       "message",
+       "retryable"
+      ],
+      "title": "ErrorInfo",
+      "type": "object"
+     },
+     "FailureEnvelope": {
+      "additionalProperties": false,
+      "description": "Structured failure envelope returned by all tools (PLAN \u00a710.1).",
+      "properties": {
+       "ok": {
+        "const": false,
+        "default": false,
+        "title": "Ok",
+        "type": "boolean"
+       },
+       "error": {
+        "$ref": "#/$defs/ErrorInfo"
+       }
+      },
+      "required": [
+       "error"
+      ],
+      "title": "FailureEnvelope",
+      "type": "object"
+     },
+     "HostProvenance": {
+      "additionalProperties": false,
+      "description": "Host instance and model identity recorded in provenance (PLAN \u00a78.3, \u00a710.1).",
+      "properties": {
+       "program": {
+        "default": "SAFE",
+        "title": "Program",
+        "type": "string"
+       },
+       "version": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Version"
+       },
+       "pid": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Pid"
+       },
+       "model_path": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Path"
+       },
+       "model_id": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Id"
+       },
+       "model_revision": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Revision"
+       }
+      },
+      "title": "HostProvenance",
+      "type": "object"
+     },
+     "PreconditionName": {
+      "description": "Closed vocabulary of precondition names (PLAN \u00a710.2).",
+      "enum": [
+       "model_open",
+       "model_saved",
+       "model_unlocked",
+       "model_path_ascii",
+       "analysis_current",
+       "units_verified",
+       "local_workspace",
+       "host_owned",
+       "host_visible"
+      ],
+      "title": "PreconditionName",
+      "type": "string"
+     },
+     "Provenance": {
+      "additionalProperties": false,
+      "description": "Execution metadata for a successful tool call (PLAN \u00a710.1).",
+      "properties": {
+       "tool": {
+        "title": "Tool",
+        "type": "string"
+       },
+       "tool_version": {
+        "title": "Tool Version",
+        "type": "string"
+       },
+       "host": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/HostProvenance"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "adapter": {
+        "default": "none",
+        "enum": [
+         "none",
+         "com",
+         "plugin",
+         "fake"
+        ],
+        "title": "Adapter",
+        "type": "string"
+       },
+       "started_at": {
+        "title": "Started At",
+        "type": "string"
+       },
+       "duration_ms": {
+        "minimum": 0,
+        "title": "Duration Ms",
+        "type": "integer"
+       }
+      },
+      "required": [
+       "tool",
+       "tool_version",
+       "started_at",
+       "duration_ms"
+      ],
+      "title": "Provenance",
+      "type": "object"
+     },
+     "SuccessEnvelope_WriteChangeSet_": {
+      "additionalProperties": false,
+      "properties": {
+       "ok": {
+        "const": true,
+        "default": true,
+        "title": "Ok",
+        "type": "boolean"
+       },
+       "kind": {
+        "title": "Kind",
+        "type": "string"
+       },
+       "summary": {
+        "additionalProperties": true,
+        "title": "Summary",
+        "type": "object"
+       },
+       "data": {
+        "$ref": "#/$defs/WriteChangeSet"
+       },
+       "complete": {
+        "default": true,
+        "title": "Complete",
+        "type": "boolean"
+       },
+       "warnings": {
+        "items": {
+         "$ref": "#/$defs/WarningItem"
+        },
+        "title": "Warnings",
+        "type": "array"
+       },
+       "provenance": {
+        "$ref": "#/$defs/Provenance"
+       }
+      },
+      "required": [
+       "kind",
+       "summary",
+       "data",
+       "provenance"
+      ],
+      "title": "SuccessEnvelope[WriteChangeSet]",
+      "type": "object"
+     },
+     "WarningCode": {
+      "description": "Closed vocabulary of warning codes (PLAN \u00a710.2).",
+      "enum": [
+       "PARTIAL_DATA",
+       "MODEL_CHANGED_OUTSIDE",
+       "HOST_WARNING",
+       "DEPRECATED"
+      ],
+      "title": "WarningCode",
+      "type": "string"
+     },
+     "WarningItem": {
+      "additionalProperties": false,
+      "description": "A single non-fatal warning attached to a success envelope.",
+      "properties": {
+       "code": {
+        "$ref": "#/$defs/WarningCode"
+       },
+       "message": {
+        "title": "Message",
+        "type": "string"
+       }
+      },
+      "required": [
+       "code",
+       "message"
+      ],
+      "title": "WarningItem",
+      "type": "object"
+     },
+     "WriteChangeSet": {
+      "additionalProperties": false,
+      "description": "Standard change set payload returned by every write tool (PLAN \u00a76.2).",
+      "properties": {
+       "dry_run": {
+        "default": false,
+        "title": "Dry Run",
+        "type": "boolean"
+       },
+       "model_revision": {
+        "minimum": 0,
+        "title": "Model Revision",
+        "type": "integer"
+       },
+       "created": {
+        "items": {
+         "$ref": "#/$defs/ChangeItem"
+        },
+        "title": "Created",
+        "type": "array"
+       },
+       "modified": {
+        "items": {
+         "$ref": "#/$defs/ChangeItem"
+        },
+        "title": "Modified",
+        "type": "array"
+       },
+       "deleted": {
+        "items": {
+         "$ref": "#/$defs/ChangeItem"
+        },
+        "title": "Deleted",
+        "type": "array"
+       }
+      },
+      "required": [
+       "model_revision"
+      ],
+      "title": "WriteChangeSet",
+      "type": "object"
+     }
+    },
+    "discriminator": {
+     "mapping": {
+      "false": "#/$defs/FailureEnvelope",
+      "true": "#/$defs/SuccessEnvelope_WriteChangeSet_"
+     },
+     "propertyName": "ok"
+    },
+    "oneOf": [
+     {
+      "$ref": "#/$defs/SuccessEnvelope_WriteChangeSet_"
+     },
+     {
+      "$ref": "#/$defs/FailureEnvelope"
+     }
+    ]
+   }
+  },
+  {
+   "name": "safe_export_model",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input schema for ``safe_export_model``.",
+    "properties": {
+     "op_id": {
+      "description": "Caller-generated idempotency key for write-ahead oplog and replay safety.",
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
+     "dry_run": {
+      "default": false,
+      "description": "When true, validates preconditions and returns the planned change set without modifying the host model or disk.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "format": {
+      "const": "f2k",
+      "default": "f2k",
+      "description": "Export format; SAFE supports 'f2k' text export only (no import_model exists).",
+      "title": "Format",
+      "type": "string"
+     },
+     "path": {
+      "anyOf": [
+       {
+        "maxLength": 1000,
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional explicit destination path. When omitted, writes under <workspace>/.eng/exports/<model_stem>.f2k.",
+      "title": "Path"
+     },
+     "units": {
+      "default": "kN_m_C",
+      "description": "SAFE present units set before Save and File.ExportFile ('kN_m_C' or 'kN_mm_C').",
+      "enum": [
+       "kN_m_C",
+       "kN_mm_C"
+      ],
+      "title": "Units",
+      "type": "string"
+     },
+     "confirm": {
+      "default": false,
+      "description": "Must be true when overwriting an existing export file on disk.",
+      "title": "Confirm",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "op_id"
+    ],
+    "title": "ExportModelInput",
+    "type": "object"
+   },
+   "output_schema": {
+    "type": "object",
+    "$defs": {
+     "ChangeItem": {
+      "additionalProperties": false,
+      "description": "Single object created, modified, or deleted with read-back boundary-unit values.",
+      "properties": {
+       "id": {
+        "title": "Id",
+        "type": "string"
+       },
+       "kind": {
+        "title": "Kind",
+        "type": "string"
+       },
+       "values": {
+        "additionalProperties": true,
+        "title": "Values",
+        "type": "object"
+       }
+      },
+      "required": [
+       "id",
+       "kind"
+      ],
+      "title": "ChangeItem",
+      "type": "object"
+     },
+     "ErrorCode": {
+      "description": "Closed vocabulary of error codes (PLAN \u00a710.2).",
+      "enum": [
+       "INVALID_ARGUMENT",
+       "OUT_OF_RANGE",
+       "UNIT_MISMATCH",
+       "NOT_FOUND",
+       "CONFLICT",
+       "PRECONDITION_FAILED",
+       "CONFIRMATION_REQUIRED",
+       "LIMIT_EXCEEDED",
+       "HOST_NOT_CONNECTED",
+       "HOST_BUSY",
+       "HOST_WEDGED",
+       "HOST_LOCKED",
+       "HOST_ERROR",
+       "TIMEOUT_NO_EFFECT",
+       "TIMEOUT_UNKNOWN_OUTCOME",
+       "NOT_SUPPORTED_BY_VERSION",
+       "INTERNAL"
+      ],
+      "title": "ErrorCode",
+      "type": "string"
+     },
+     "ErrorInfo": {
+      "additionalProperties": false,
+      "description": "Structured error details for a failed tool call (PLAN \u00a710.1, \u00a710.2).",
+      "properties": {
+       "code": {
+        "$ref": "#/$defs/ErrorCode"
+       },
+       "message": {
+        "title": "Message",
+        "type": "string"
+       },
+       "retryable": {
+        "title": "Retryable",
+        "type": "boolean"
+       },
+       "precondition": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/PreconditionName"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "hint": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Hint"
+       },
+       "field": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Field"
+       },
+       "expected": {
+        "anyOf": [
+         {},
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Expected"
+       },
+       "received": {
+        "anyOf": [
+         {},
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Received"
+       },
+       "host_code": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Host Code"
+       },
+       "host_method": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Host Method"
+       },
+       "op_id": {
+        "anyOf": [
+         {
+          "maxLength": 200,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Op Id"
+       },
+       "incident_id": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Incident Id"
+       }
+      },
+      "required": [
+       "code",
+       "message",
+       "retryable"
+      ],
+      "title": "ErrorInfo",
+      "type": "object"
+     },
+     "FailureEnvelope": {
+      "additionalProperties": false,
+      "description": "Structured failure envelope returned by all tools (PLAN \u00a710.1).",
+      "properties": {
+       "ok": {
+        "const": false,
+        "default": false,
+        "title": "Ok",
+        "type": "boolean"
+       },
+       "error": {
+        "$ref": "#/$defs/ErrorInfo"
+       }
+      },
+      "required": [
+       "error"
+      ],
+      "title": "FailureEnvelope",
+      "type": "object"
+     },
+     "HostProvenance": {
+      "additionalProperties": false,
+      "description": "Host instance and model identity recorded in provenance (PLAN \u00a78.3, \u00a710.1).",
+      "properties": {
+       "program": {
+        "default": "SAFE",
+        "title": "Program",
+        "type": "string"
+       },
+       "version": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Version"
+       },
+       "pid": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Pid"
+       },
+       "model_path": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Path"
+       },
+       "model_id": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Id"
+       },
+       "model_revision": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Model Revision"
+       }
+      },
+      "title": "HostProvenance",
+      "type": "object"
+     },
+     "PreconditionName": {
+      "description": "Closed vocabulary of precondition names (PLAN \u00a710.2).",
+      "enum": [
+       "model_open",
+       "model_saved",
+       "model_unlocked",
+       "model_path_ascii",
+       "analysis_current",
+       "units_verified",
+       "local_workspace",
+       "host_owned",
+       "host_visible"
+      ],
+      "title": "PreconditionName",
+      "type": "string"
+     },
+     "Provenance": {
+      "additionalProperties": false,
+      "description": "Execution metadata for a successful tool call (PLAN \u00a710.1).",
+      "properties": {
+       "tool": {
+        "title": "Tool",
+        "type": "string"
+       },
+       "tool_version": {
+        "title": "Tool Version",
+        "type": "string"
+       },
+       "host": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/HostProvenance"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "adapter": {
+        "default": "none",
+        "enum": [
+         "none",
+         "com",
+         "plugin",
+         "fake"
+        ],
+        "title": "Adapter",
+        "type": "string"
+       },
+       "started_at": {
+        "title": "Started At",
+        "type": "string"
+       },
+       "duration_ms": {
+        "minimum": 0,
+        "title": "Duration Ms",
+        "type": "integer"
+       }
+      },
+      "required": [
+       "tool",
+       "tool_version",
+       "started_at",
+       "duration_ms"
+      ],
+      "title": "Provenance",
+      "type": "object"
+     },
+     "SuccessEnvelope_WriteChangeSet_": {
+      "additionalProperties": false,
+      "properties": {
+       "ok": {
+        "const": true,
+        "default": true,
+        "title": "Ok",
+        "type": "boolean"
+       },
+       "kind": {
+        "title": "Kind",
+        "type": "string"
+       },
+       "summary": {
+        "additionalProperties": true,
+        "title": "Summary",
+        "type": "object"
+       },
+       "data": {
+        "$ref": "#/$defs/WriteChangeSet"
+       },
+       "complete": {
+        "default": true,
+        "title": "Complete",
+        "type": "boolean"
+       },
+       "warnings": {
+        "items": {
+         "$ref": "#/$defs/WarningItem"
+        },
+        "title": "Warnings",
+        "type": "array"
+       },
+       "provenance": {
+        "$ref": "#/$defs/Provenance"
+       }
+      },
+      "required": [
+       "kind",
+       "summary",
+       "data",
+       "provenance"
+      ],
+      "title": "SuccessEnvelope[WriteChangeSet]",
+      "type": "object"
+     },
+     "WarningCode": {
+      "description": "Closed vocabulary of warning codes (PLAN \u00a710.2).",
+      "enum": [
+       "PARTIAL_DATA",
+       "MODEL_CHANGED_OUTSIDE",
+       "HOST_WARNING",
+       "DEPRECATED"
+      ],
+      "title": "WarningCode",
+      "type": "string"
+     },
+     "WarningItem": {
+      "additionalProperties": false,
+      "description": "A single non-fatal warning attached to a success envelope.",
+      "properties": {
+       "code": {
+        "$ref": "#/$defs/WarningCode"
+       },
+       "message": {
+        "title": "Message",
+        "type": "string"
+       }
+      },
+      "required": [
+       "code",
+       "message"
+      ],
+      "title": "WarningItem",
+      "type": "object"
+     },
+     "WriteChangeSet": {
+      "additionalProperties": false,
+      "description": "Standard change set payload returned by every write tool (PLAN \u00a76.2).",
+      "properties": {
+       "dry_run": {
+        "default": false,
+        "title": "Dry Run",
+        "type": "boolean"
+       },
+       "model_revision": {
+        "minimum": 0,
+        "title": "Model Revision",
+        "type": "integer"
+       },
+       "created": {
+        "items": {
+         "$ref": "#/$defs/ChangeItem"
+        },
+        "title": "Created",
+        "type": "array"
+       },
+       "modified": {
+        "items": {
+         "$ref": "#/$defs/ChangeItem"
+        },
+        "title": "Modified",
+        "type": "array"
+       },
+       "deleted": {
+        "items": {
+         "$ref": "#/$defs/ChangeItem"
+        },
+        "title": "Deleted",
+        "type": "array"
+       }
+      },
+      "required": [
+       "model_revision"
+      ],
+      "title": "WriteChangeSet",
+      "type": "object"
+     }
+    },
+    "discriminator": {
+     "mapping": {
+      "false": "#/$defs/FailureEnvelope",
+      "true": "#/$defs/SuccessEnvelope_WriteChangeSet_"
+     },
+     "propertyName": "ok"
+    },
+    "oneOf": [
+     {
+      "$ref": "#/$defs/SuccessEnvelope_WriteChangeSet_"
+     },
+     {
+      "$ref": "#/$defs/FailureEnvelope"
+     }
+    ]
+   }
+  }
+ ]
+}
