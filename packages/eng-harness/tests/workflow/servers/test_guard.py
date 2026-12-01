@@ -724,3 +724,134 @@ def test_etabs_close_only_started(tmp_path: Path, mode: str, visible: bool) -> N
                 assert not listing.exists()
 
     anyio.run(body)
+
+
+# ---- sap2000-mcp (plan 0018 T3; spec 0018 AC7, section 4.2) -------------------------------------
+# The guard suite against the new adapter: the server process drives one SAP2000 instance for its
+# whole life, so the launch below snapshots the guard, reads the bound pid from
+# `sap_get_server_info` and confirms it by before/after snapshot, exactly as the session does. A
+# `sap2000-mcp` server has no exit tool: a hidden launched instance is ended by the guard
+# fallback, a visible one is left open and listed, and launch ownership still decides between them.
+
+SAP2000_FAKE = Path(__file__).resolve().parents[2] / "fakes" / "sap2000_mcp" / "server.py"
+SAP2000_EXE = "SAP2000.exe"
+
+
+def _sap2000_config(control: Path, tmp_path: Path) -> ServersConfig:
+    """One `sap2000` server (the single `main` role) driving the SAP2000 fake (spec 0018 section 4.1 shape)."""
+    # Validated from a plain dict in one pass: a second pass would re-read the normalized pin.
+    return ServersConfig.model_validate(
+        {
+            "servers": {
+                "sap2000": {
+                    "adapter": "sap2000-mcp",
+                    "command": sys.executable,
+                    "args": [
+                        str(SAP2000_FAKE),
+                        "--toolsets",
+                        "core,read,results,file,define,edit,loads,analysis,tables,host_design",
+                        "--host-mode",
+                        "launch",
+                        "--timeout-fast",
+                        "5",
+                        "--timeout-normal",
+                        "30",
+                        "--timeout-long",
+                        "60",
+                        "--workspace",
+                        str(tmp_path),
+                        "--plans-dir",
+                        str(tmp_path),
+                    ],
+                    "env": {"SAP2000_MCP_FAKE_CONTROL": str(control)},
+                    "audit_log": False,
+                    "client_grace_s": 5,
+                    "max_restarts_per_run": 1,
+                    "shutdown_grace_s": 5,
+                    "build": {"server_commit": "9" * 40, "uv_lock_sha256": "8" * 64, "version": "0.1.0"},
+                    "host_key": "sap2000",
+                    "product": "SAP2000",
+                    "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 30}},
+                }
+            }
+        }
+    )
+
+
+def _sap2000_body(result: types.CallToolResult) -> dict[str, Any]:
+    """The JSON envelope of a fake reply (the one text block)."""
+    block = result.content[0]
+    assert isinstance(block, types.TextContent)
+    body: dict[str, Any] = json.loads(block.text)
+    return body
+
+
+async def _sap2000_launch(
+    manager: ServerManager, guard: ProcessGuard, inspector: FakeInspector, *, visible: bool
+) -> StartedInstance:
+    """Bind the fake's instance: snapshot, read the bound pid from the server, confirm it, record it."""
+    before = guard.snapshot()
+    reply = await manager.call("sap2000", "main", "sap_get_server_info", {}, CallEffect.READ)
+    assert not reply.is_error
+    running = _sap2000_body(reply)["data"]["running_instances"]
+    assert len(running) == 1  # launch mode binds exactly one instance (spec 0018 section 4.2)
+    pid = running[0]["pid"]
+    inspector.running[pid] = ProcessIdentity(pid, "t1", SAP2000_EXE)  # the host the server bound
+    return guard.record_launch(manager, guard.identify_launch(before, named_pid=pid), visible=visible, server="sap2000")
+
+
+def _sap2000_run(
+    tmp_path: Path, control: Path, body: Callable[[ServerManager, ProcessGuard, FakeInspector], Any]
+) -> None:
+    inspector = FakeInspector()
+    guard = ProcessGuard(inspector, tmp_path / "run", host_exes=[SAP2000_EXE])
+
+    async def scenario() -> None:
+        async with ServerManager(_sap2000_config(control, tmp_path), tmp_path / "run", helpers=guard) as manager:
+            await body(manager, guard, inspector)
+
+    anyio.run(scenario)
+
+
+def test_sap2000_close_only_started(tmp_path: Path, control: Path) -> None:
+    """AC7: only the started hidden instance is ended; a foreign live instance is never touched."""
+
+    async def body(manager: ServerManager, guard: ProcessGuard, inspector: FakeInspector) -> None:
+        started = await _sap2000_launch(manager, guard, inspector, visible=False)
+        inspector.running[5000] = ProcessIdentity(5000, "t9", SAP2000_EXE)  # an instance the run never started
+
+        assert await guard.close_started(manager, [started]) == []
+        assert inspector.terminated == [ProcessIdentity(started.pid, "t1", SAP2000_EXE)]
+        assert 5000 in inspector.running
+        assert not (tmp_path / "run" / "hosts" / "left_open.json").exists()
+
+    _sap2000_run(tmp_path, control, body)
+
+
+def test_sap2000_visible_instance_left_open(tmp_path: Path, control: Path) -> None:
+    """AC7: a launched visible instance is left running and listed; closing is idempotent."""
+
+    async def body(manager: ServerManager, guard: ProcessGuard, inspector: FakeInspector) -> None:
+        started = await _sap2000_launch(manager, guard, inspector, visible=True)
+
+        for _ in range(2):  # idempotent
+            assert await guard.close_started(manager, [started]) == [started]
+
+        assert inspector.terminated == []
+        listed = json.loads((tmp_path / "run" / "hosts" / "left_open.json").read_text())
+        assert listed == [{"pid": started.pid, "started_at": "t1", "program": SAP2000_EXE}]
+
+    _sap2000_run(tmp_path, control, body)
+
+
+def test_sap2000_close_after_session_loss_terminates(tmp_path: Path, control: Path) -> None:
+    """AC7: when the role session is lost, launch ownership is gone: the hidden instance is terminated."""
+
+    async def body(manager: ServerManager, guard: ProcessGuard, inspector: FakeInspector) -> None:
+        started = await _sap2000_launch(manager, guard, inspector, visible=False)
+        manager.invalidate_session("sap2000", "main")  # a reconnect ends launch ownership
+
+        assert await guard.close_started(manager, [started]) == []
+        assert inspector.terminated == [ProcessIdentity(started.pid, "t1", SAP2000_EXE)]
+
+    _sap2000_run(tmp_path, control, body)
