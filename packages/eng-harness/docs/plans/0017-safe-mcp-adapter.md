@@ -11,6 +11,10 @@ tasks:
     # External base (already merged on build/v1; the writer checks with git ls-tree before
     # starting): plan 0002 T1, T6, T6b, T19a (config, build check, build_ports), engine 0001
     # T13, T15, T16, T16b, T19.
+    # Amendment B-691 [changed: B-691]: this task also renames the merged etabs_mcp_commit pin
+    # key to server_commit in servers/_config.py with the matching test expectations (the etabs
+    # tests in tests/unit/servers/test_config.py and tests/unit/servers/test_buildcheck.py are
+    # already in this task's files).
     title: safe-mcp server section, build pin, product resolution, adapter skeleton, core and file descriptors
     files:
       - "packages/eng-harness/pyproject.toml"  # public_modules entry for eng_harness.adapters.safe_mcp (amendment B-356)
@@ -302,8 +306,9 @@ reference, never copied code.
 ## 2. Tasks
 
 **T1 Section and build** (spec §4.1). `[servers.safe]` with `adapter = "safe-mcp"`, the `uv run
---project --no-sync --locked` start, the `{repo_commit, lock_sha256}` build pin, the single role
-serving `fast`, `normal`, `long`, the required class timeouts, the `toolsets` rule (no `plans`,
+--project --no-sync --locked` start, the `{ server_commit, uv_lock_sha256, version }` build pin, the single `main`
+role serving harness classes `session`, `call`, `long` with `call_timeout_s`, the server `--timeout-*` flags
+in `args` **[changed: B-691]**, the `toolsets` rule (no `plans`,
 `view`, or `host_design`), `host_mode` fixed to `launch`, and `[host_programs.safe]`; `.FDB`
 resolution; the adapter skeleton with the loader; the allowlist header with the fingerprint over the
 core and file entries; the build check comparing checkout HEAD, lock hash, and fingerprint. No server

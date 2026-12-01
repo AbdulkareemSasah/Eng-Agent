@@ -61,7 +61,7 @@ real engine with the real `ToolPort` and `HostPort` of this spec against the syn
 
 - AC1. Given a `harness.toml` with `[servers.etabs_mcp]` (`adapter = "etabs-mcp"`, absolute entry-point `command`,
   `args` with `--toolsets`, `--host-mode`, `--host-instance`, timeout and workspace flags, required `client_grace_s`,
-  `max_restarts_per_run`, `shutdown_grace_s`, `build = { etabs_mcp_commit, uv_lock_sha256, version }`, own `host_key`)
+  `max_restarts_per_run`, `shutdown_grace_s`, `build = { server_commit, uv_lock_sha256, version }` **[changed: B-691]**, own `host_key`)
   and `[host_programs.etabs]`, when loaded, then `ServersConfig` holds them; a missing timeout, a `plans` toolset, or
   a missing build field gives `ConfigError` naming the key. Tests:
   `tests/unit/servers/test_config.py::test_etabs_mcp_server_section`, `::test_etabs_mcp_forbidden_options`.
@@ -207,7 +207,7 @@ env = {}
 client_grace_s = <required>
 max_restarts_per_run = 1
 shutdown_grace_s = 10
-build = { etabs_mcp_commit = "<40 hex>", uv_lock_sha256 = "<64 hex>", version = "<server --version>" }
+build = { server_commit = "<40 hex>", uv_lock_sha256 = "<64 hex>", version = "<server --version>" }  # **[changed: B-691]**
 host_key = "etabs"
 ```
 
@@ -483,7 +483,7 @@ and `host_visible` need additive `eng-contract` minors with regenerated JSON Sch
 | EG-2 | `view` toolset (windows, view state, screenshots) and the uimap self-check (V-08, V-11) | Owner | Not adopted in v1; the engineer's own window shows the model, and screenshots never enter a verdict |
 | EG-3 | Shapes and properties the COM path does not serve (`I`, `Box`, `Pipe`, `Channel`, `Angle`, `Tee` frame sections; `Deck`, ribbed/waffle geometry; V-04, V-16) | Owner | Stay `NOT_SUPPORTED_BY_VERSION`; a typed tool for an unserved shape is never improvised |
 | EG-4 | `model_path_ascii`: proven for another product, unproven on ETABS (V-25) | Owner | The adapter honors the server's refusal; whether models must avoid non-ASCII paths is settled by the local check |
-| A1 | **[added]** `adapters/etabs_mcp/` modules; `[servers.<key>].adapter = "etabs-mcp"`; build pin `{ etabs_mcp_commit, uv_lock_sha256, version }`; `single` topology; harness kinds reused unchanged (`model.*`, `forces.*`, `harness.csi_model_status/1` carried as the status kind); no `target` parameter on any call | Owner | Accept with this spec |
+| A1 | **[added]** `adapters/etabs_mcp/` modules; `[servers.<key>].adapter = "etabs-mcp"`; build pin `{ server_commit, uv_lock_sha256, version }` **[changed: B-691]**; `single` topology; harness kinds reused unchanged (`model.*`, `forces.*`, `harness.csi_model_status/1` carried as the status kind); no `target` parameter on any call | Owner | Accept with this spec |
 | C1 | Conflict: 0002 C1 chose synchronous analysis; `etabs_run_analysis` also offers `wait: false` with polling | Owner | This spec follows 0002 (synchronous, `wait: true`); `wait: false` with status polling is a later amendment with its own proof-of-end argument |
 
 ## 12. Needs local test

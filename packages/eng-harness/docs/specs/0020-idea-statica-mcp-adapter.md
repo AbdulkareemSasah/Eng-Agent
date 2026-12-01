@@ -87,11 +87,12 @@ the real `ToolPort` and `HostPort` against it.
 
 ### 3.1 Server section, allowlist, build check
 
-- AC1. Given a `harness.toml` with `[servers.idea]` (`adapter = "idea-statica-mcp"`, one role
-  `main`, `route`, `service_url`, `host_instance`, required timeouts), when loaded, then it is
+- AC1. Given a `harness.toml` with `[servers.idea]` (`adapter = "idea-statica-mcp"`, one `main`
+  role with harness classes `["session", "call", "long"]` and `call_timeout_s`, `route`, `service_url`,
+  `host_instance`, required `client_grace_s`, the server's `--timeout-*` flags in `args`), when loaded, then it is
   accepted; a second role, `--read-only`, a `service_url` whose host is not loopback, a missing
-  `route`, a missing `idea_statica_commit`, a missing `uv_lock_sha256`, or any `ENG_*`,
-  `IDEA_*` key in `env` gives a load error naming the field. Tests:
+  `route`, a missing `server_commit`, a missing `uv_lock_sha256`, a missing `version`, or any `ENG_*`,
+  `IDEA_*` key in `env` gives a load error naming the field **[changed: B-691]**. Tests:
   `tests/unit/servers/test_config.py::test_idea_statica_server_section`,
   `::test_idea_statica_forbidden_options`, `::test_idea_statica_service_url_loopback_only`,
   `::test_idea_statica_env_keys_refused`,
@@ -108,7 +109,7 @@ the real `ToolPort` and `HostPort` against it.
   `tests/contract/test_idea_statica_allowlist.py::test_against_coverage` (the classes
   partition the 51 registered names per version).
 - AC3. Given a started server, when the build check of 0002 §4.3.4 runs with the IDEA items of
-  §4.3, then it passes only if `idea_statica_commit`, `uv_lock_sha256`, the tool-list
+  §4.3, then it passes only if `server_commit`, `uv_lock_sha256`, `version`, the tool-list **[changed: B-691]**
   fingerprint over the served set for the connected version, `idea_get_server_info.backend`,
   and the coverage `verified` flags hold as recorded; a listed unsupported tool or a fingerprint
   mismatch stops the run before any write. Tests:
@@ -247,10 +248,10 @@ and coverage-fingerprint parsing) and `_ledger.py` (durable write targets, kept 
 - `service_url`: required for `rest` without an installed service, loopback-only; refused for
   `legacy21`. `host_instance`: optional install directory or version, absolute path when a
   directory.
-- Required timeouts with no defaults (0002 §4.2 rule 1): `client_grace_s`, `call_timeout_s`,
-  `timeout_s` for classes fast/normal/long, passed as `--timeout-fast`, `--timeout-normal`,
-  `--timeout-long`. Defaults are named, never used: 10, 60, 7200.
-- `build = { idea_statica_commit, uv_lock_sha256 }` (§4.3).
+- Required timeouts with no defaults (0002 §4.2 rule 1): the harness timeouts `client_grace_s` and
+  the `main` role's `call_timeout_s`, and the server timeouts passed as `--timeout-fast`, `--timeout-normal`,
+  `--timeout-long` in `args`. Server defaults are named, never used: 10, 60, 7200 **[changed: B-691]**.
+- `build = { server_commit, uv_lock_sha256, version }` (§4.3) **[changed: B-691]**.
 - `host_key = "idea"`. `[host_programs.idea]` names the IDEA product for the host lock; the
   harness never launches IDEA executables directly — the server discovers and starts them.
 - Forbidden: `--read-only` (no such flag; saves are governed by `confirm`), `--include-unverified`
@@ -271,8 +272,9 @@ checkout. No `--audit-log` is built.
 
 The 0002 §4.3.4 items with the IDEA rows:
 
-1. `idea_statica_commit` equals the allowlist pin and `uv_lock_sha256` equals the hash of the
-   server's `uv.lock` at that commit (candidate pin in §1; re-pinned at a clean commit in §12 L1).
+1. `server_commit` equals the allowlist pin, `uv_lock_sha256` equals the hash of the
+   server's `uv.lock` at that commit, and `version` equals the recorded `idea_get_server_info` version
+   (candidate pin in §1; re-pinned at a clean commit in §12 L1) **[changed: B-691]**.
 2. `idea_get_server_info` recorded: server version, backend, selected version, verified flags,
    discovered versions, capability flags.
 3. Tool-list fingerprint over the served set for the connected version, computed from the
@@ -313,8 +315,9 @@ Served sets at the pinned commit:
   (server-side workflow gaps, not single operations). The `view` 4 are unsupported on REST by
   the server and not served on 21.x by this adapter.
 
-Timeout classes come from the registry `_meta`: `fast` for status/list/info/close checks,
-`normal` for all writes and reads, `long` for `idea_run_calculation` (7200 named seconds).
+Server classes map to harness classes once: server `fast` (status/list/info/close checks) and `normal`
+(all other reads and writes) → harness `call`; server `long` (`idea_run_calculation`, 7200 named
+seconds) → harness `long` **[changed: B-691]**.
 `confirm` is required for every `destructive: true` tool and for `idea_save_project` over the
 original and `idea_close_project` while dirty; `dry_run` previews with zero host effect;
 `op_id` (1 to 128 characters) is generated per write for idempotency; batch limit 500.

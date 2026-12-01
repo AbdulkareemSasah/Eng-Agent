@@ -216,7 +216,8 @@ owner-gated). No task touches the shared CSI adapter except T10's removal, and n
 ## 2. Tasks
 
 T1 registers the adapter (`adapter = "sap2000-mcp"`), the `[servers.sap2000]` section with the `single`-topology
-rule and the commit-plus-lock build pin, `.SDB` product resolution, and the allowlist file with the fingerprint
+rule (one `main` role, harness classes `session`/`call`/`long`) and the `{ server_commit, uv_lock_sha256, version }`
+build pin **[changed: B-691]**, `.SDB` product resolution, and the allowlist file with the fingerprint
 computed from the served tools of the generated reference. T2 builds the synthetic fake from the documented replies
 with fault injection and the schema check against the reference. T3 wires the launch-mode session (open, save,
 save-as lineage, close, server-stop closing, guard parametrization, isolation). T4 builds the state reader

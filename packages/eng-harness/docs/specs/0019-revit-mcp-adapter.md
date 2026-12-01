@@ -74,8 +74,10 @@ the real engine with the real ports of this adapter against the fake-mode server
 ### 3.1 Server section, allowlist, build check
 
 - AC1. Given a `harness.toml` with `[servers.revit]` (`adapter = "revit-mcp"`, `command` of §4.2, a single
-  `main` role, the required server timeout keys and a build pin), when loaded, then `ServersConfig` holds
-  it; a second role, a missing server timeout, a forbidden option or variable of §4.2, or
+  `main` role serving harness classes `["session", "call", "long"]` with `call_timeout_s`, the server's
+  `--timeout-*` flags in `args`, and a `build` pin `{ server_commit, uv_lock_sha256, version }`) **[changed: B-691]**,
+  when loaded, then `ServersConfig` holds
+  it; a second role, a missing harness timeout, a forbidden option or variable of §4.2, or
   `--include-unverified` on a live run gives `ConfigError` naming the key. Tests:
   `tests/unit/servers/test_config.py::test_revit_mcp_server_section`,
   `::test_revit_mcp_forbidden_options`.
@@ -213,7 +215,7 @@ the real engine with the real ports of this adapter against the fake-mode server
 - AC27. Given `eng-harness doctor` with a `[servers.revit]` section, then it reports the `uv` command and
   checkout, the commit and lock hashes against the pin, the role fingerprint, the bound instance pid and
   Revit year, the approval mode and allowed dirs, the open document's base name, and a `warn` when the
-  `main` role's `call_timeout_s` is not greater than the server's `timeout_long_s`; a `fail` gives exit 1.
+  `main` role's `call_timeout_s` is not greater than the `--timeout-long` value in `args` **[changed: B-691]**; a `fail` gives exit 1.
   Test: `tests/unit/test_doctor.py::test_revit_mcp_checks`.
 - AC28. Given each Revit kind of §4.5 and the ref rules of §4.8, a valid fixture and one invalid fixture
   per rule (an unknown field, a unit-bearing field without its suffix, counts that do not match rows, an
@@ -237,30 +239,33 @@ calc `eng_harness/calcs/frame_element_map.py` and the kinds `eng_harness/kinds/r
 [servers.revit]
 adapter = "revit-mcp"
 command = "<absolute path to uv>"
-args = ["run", "--project", "<absolute path to the revit-mcp checkout>", "revit-mcp", "serve"]
+args = ["run", "--project", "<absolute path to the revit-mcp checkout>", "revit-mcp", "serve",
+  "--timeout-fast", "<s>", "--timeout-normal", "<s>", "--timeout-long", "<s>"]  # server-side timeouts live in args, not in section keys **[changed: B-691]**
 checkout = "<absolute path to the revit-mcp checkout>"
 host_instance = "<optional pid>"
 toolsets = ["core", "read", "structure_read"]   # passed as --toolsets; plans only when asked (Q8)
 workspace = "<run workspace>"
-timeout_fast_s = <required>                     # passed as --timeout-fast
-timeout_normal_s = <required>                   # passed as --timeout-normal
-timeout_long_s = <required>                     # passed as --timeout-long
 client_grace_s = <required>
 max_restarts_per_run = 1                        # software setting
 shutdown_grace_s = 10                           # software setting
-build = { revit_mcp_commit = "<40 hex>", lock_sha256 = "<64 hex of revit-mcp uv.lock>" }
+build = { server_commit = "<40 hex>", uv_lock_sha256 = "<64 hex of revit-mcp uv.lock>", version = "<server --version>" }  # **[changed: B-691]**
 host_key = "revit"
 audit_log = false                               # the server has no --audit-log option
+
+[servers.revit.roles.main]                      # single main role with the harness classes **[changed: B-691]**
+classes = ["session", "call", "long"]
+call_timeout_s = <required>
 ```
 
 Rules (in addition to 0002 §4.2): (1) no timeout has a default; the `main` role's `call_timeout_s` must
-exceed `timeout_long_s` by a margin the engineer chooses, because approval waits run in the `long` class
-and the server's own timeout must fire before the harness backstop (the doctor warns otherwise, AC27).
+exceed the `--timeout-long` value in `args` by a margin the engineer chooses, because approval waits run
+in the `long` class and the server's own timeout must fire before the harness backstop (the doctor warns
+otherwise, AC27) **[changed: B-691]**.
 (2) One role only (`single` topology, as IDEA in 0002 §4.2 rule 4): the server process binds one Revit
 instance, so a second role cannot act on it; a second role is a `ConfigError`. (3) **[added]** The adapter
-builds its own argv in `_launch_args.py`: `command` plus `args` plus `--host-mode attach`,
-`--host-instance` when set, `--toolsets`, `--workspace`, the three `--timeout-*` flags, and
-`--plans-dir` only when the owner asks for saved plans. `--call-timeout-sec` and `--audit-log` are never
+builds its own argv in `_launch_args.py`: `command` plus `args` (which already carry the three
+`--timeout-*` flags) **[changed: B-691]** plus `--host-mode attach`, `--host-instance` when set, `--toolsets`,
+`--workspace`, and `--plans-dir` only when the owner asks for saved plans. `--call-timeout-sec` and `--audit-log` are never
 passed (the server has neither option); a harness that passes them fails at server start, which the
 contract test covers. (4) **Forbidden**: `--include-unverified` on a live run (only `verified` tools run
 against the owner's model; the fake surface lists everything), any `ENG_*` or `REVIT_MCP_*` variable set
@@ -271,8 +276,9 @@ Revit; the harness changes no Revit setting (A9) and only reports them in the do
 
 ### 4.3 Build check (extends 0002 §4.3.4)
 
-(1) `git rev-parse HEAD` in `checkout` equals `build.revit_mcp_commit`. (2) SHA-256 of
-`<checkout>/uv.lock` equals `build.lock_sha256`. (3) The **tool-list fingerprint** of 0002 §4.3.4 item 4
+(1) `git rev-parse HEAD` in `checkout` equals `build.server_commit`. (2) SHA-256 of
+`<checkout>/uv.lock` equals `build.uv_lock_sha256`, and the recorded `--version` equals `build.version`
+**[changed: B-691]**. (3) The **tool-list fingerprint** of 0002 §4.3.4 item 4
 over the allowlisted tools of the role equals the allowlist header's fingerprint; every allowlisted tool
 must be listed by the fake-mode server at the pinned commit. (4) The attached Revit year has a
 `versions/<year>.toml` in the checkout, else `PRECONDITION_FAILED` with a message naming the supported
@@ -281,7 +287,9 @@ are recorded when the first model is bound.
 
 ### 4.4 Allowlist (column workflow)
 
-Names are MCP names. `kind` and `class` as 0002 §4.5.1. `confirm` is the harness mapping: `always` passes
+Names are MCP names. `kind` and `class` as 0002 §4.5.1. The `class` column names harness classes
+(`session` for server info, `call` for the rest); the server's `--timeout-*` flags travel in `args` and never
+appear as harness classes **[changed: B-691]**. `confirm` is the harness mapping: `always` passes
 `confirm: true`; `never` omits it. The `units` column names the wire suffix from §4.6. Migration source is
 `revit-mcp` `docs/migration.md` (M/*) unless stated.
 
@@ -514,7 +522,7 @@ in-Revit approval, a wedged Revit thread) is covered by envelope unit tests plus
 | `expected_instances` | list of element ids | | non-empty | no | the workflow (§4.8, Q4 of 0011 kept) |
 | `compare.length_mm` | float | mm | ≥ 0 | basis field | design basis (0013 §2), no default |
 | `mapping.offset_x_mm`, `_y_mm`, `_z_mm` | float | mm | finite | basis field | design basis or engineer, confirmed |
-| `call_timeout_s`, `client_grace_s`, `timeout_fast_s`, `timeout_normal_s`, `timeout_long_s` | int/float | s | ≥ 1 / > 0 | no | `harness.toml`, required |
+| `call_timeout_s`, `client_grace_s` (harness) and the server `--timeout-*` values in `args` | int/float | s | ≥ 1 / > 0 | no | `harness.toml`, required **[changed: B-691]** |
 | `checks.readback_relative_tolerance_ratio` | float | 1 | > 0 | basis field | design basis (0002 G-2) |
 | Outputs | envelopes of the kinds of §4.5 | canonical | | | adapter |
 
@@ -588,7 +596,7 @@ of 0002; plan T1 carries it. The Sasaah adapter files stay untouched.
 |---|---|---|---|
 | Q1 | Tests start the real `revit-mcp` binary (fake mode) from a checkout; a pinned Python checkout as a test-only dependency needs a package ADR (A10) — or else a thin fake under `tests/fakes/` re-implements documented replies and drifts | Owner | Dev dependency with a package ADR: the tests run the same binary the run uses. The fake-server fallback duplicates 389 tools of surface and rots |
 | Q2 | Start form: `uv run --project <checkout>` against the pinned checkout versus an installed `revit-mcp` entry point | Owner | Checkout: only the checkout carries the verifiable pin (HEAD plus `uv.lock` hash). Revisit when the owner publishes the package |
-| Q3 | Single `main` role serving all timeout classes | Owner | Accept: one process binds one instance; the backstop still guards every call |
+| Q3 | Single `main` role serving the harness classes `session`, `call`, `long` **[changed: B-691]** | Owner | Accept: one process binds one instance; the backstop still guards every call |
 | Q4 | Host lock keyed by program, pid and start time (0002 §4.4.1) instead of the pipe-name hash | Owner | Accept: the server reports the pid; reuse beats a Revit-specific helper |
 | Q5 | `restore` maps to `revit_apply_document_checkpoint` (later state lost) rather than reopening a file | Owner | Accept for checkpoints the run created; file-level revert stays out of scope |
 | Q6 | Rotation source (role parameter vs section-type record) and section dimensions from `revit_list_structural_section_types` | Owner | Confirm live (L6); rows without them stay out of the neutral kinds |

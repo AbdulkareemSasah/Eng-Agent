@@ -379,8 +379,9 @@ adapter. Every task stays at or under 250 counted lines (lead review of B-684).
 
 **T1 Server section** (AC1). The `[servers.idea]` rules of spec §4.2: `adapter =
 "idea-statica-mcp"`, the `single` topology, required `route` (`legacy21` or `rest`,
-`auto` refused), loopback-only `service_url`, required `idea_statica_commit` and
-`uv_lock_sha256`, required timeouts with no defaults, forbidden `--read-only`,
+`auto` refused), loopback-only `service_url`, required `server_commit`, `uv_lock_sha256` and `version`,
+harness timeouts (`client_grace_s`, `call_timeout_s`) with the server `--timeout-*` flags in `args`
+**[changed: B-691]**, forbidden `--read-only`,
 `--view-*`, other arguments and `ENG_*`/`IDEA_*` variables, `audit_log = false`.
 The launcher argv of §4.2 with launcher-constant `--include-unverified` (spec Q2).
 

@@ -207,7 +207,7 @@ pinned commit as the only source of reply shapes, never copied code.
 ## 2. Tasks
 
 **T1 Separation** (spec §4.2, §4.4, §4.8). `[servers.<name>]` with `adapter = "etabs-mcp"`, the build pin
-`{ etabs_mcp_commit, uv_lock_sha256, version }`, the `single`-topology refusal of a second role, the `plans`
+`{ server_commit, uv_lock_sha256, version }` **[changed: B-691]**, the `single`-topology refusal of a second role, the `plans`
 refusal, the timeout requirements; `build_ports` selects the adapter by the section's `adapter` value; the
 `etabs-mcp` allowlist header with the pinned tool-list fingerprint; the error pass-through table of §4.8 (with the
 interim mappings for `host_owned` and the minor-less `model_path_ascii`/`host_visible` rows, which a later

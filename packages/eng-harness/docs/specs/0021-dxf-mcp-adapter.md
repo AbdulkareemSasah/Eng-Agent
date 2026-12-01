@@ -66,7 +66,7 @@ run as a real process over stdio. "Fake-host workflow test" is a test block run 
 
 - AC1. Given a `harness.toml` with `[servers.dxf_mcp]` (`adapter = "dxf-mcp"`, absolute entry-point `command`,
   `args` with `--toolsets`, `--dwg-backend`, timeout flags and workspace flags, required `client_grace_s`,
-  `max_restarts_per_run`, `shutdown_grace_s`, `build = { dxf_mcp_commit, uv_lock_sha256, version }`, own
+  `max_restarts_per_run`, `shutdown_grace_s`, `build = { server_commit, uv_lock_sha256, version }` **[changed: B-691]**, own
   `host_key`) and `[host_programs.dxf]`, when loaded, then `ServersConfig` holds them; a missing timeout, a
   `plans` toolset, or a missing build field gives `ConfigError` naming the key. Tests:
   `tests/unit/servers/test_config.py::test_dxf_mcp_server_section`, `::test_dxf_mcp_forbidden_options`.
@@ -217,8 +217,12 @@ env = {}
 client_grace_s = <required>
 max_restarts_per_run = 1
 shutdown_grace_s = 10
-build = { dxf_mcp_commit = "<40 hex>", uv_lock_sha256 = "<64 hex>", version = "<server --version>" }
+build = { server_commit = "<40 hex>", uv_lock_sha256 = "<64 hex>", version = "<server --version>" }  # **[changed: B-691]**
 host_key = "dxf"
+
+[servers.dxf_mcp.roles.main]  # single main role with the harness classes **[changed: B-691]**
+classes = ["session", "call", "long"]
+call_timeout_s = <required>
 ```
 
 Rules (mirroring 0002 §4.2 where the server allows it):
@@ -226,7 +230,7 @@ Rules (mirroring 0002 §4.2 where the server allows it):
 1. No timeout has a default: `client_grace_s` and `ENG_TIMEOUT_<CLASS>_S` (fast 10 s, normal 60 s, long 600 s,
    the server's own defaults in `config.py`) are required in the section; the doctor prints the server defaults
    beside them. The conversion timeout (server default 120 s) is covered by the `long` class, never set apart.
-2. `single` topology only (AC3): one role serves all classes. The open-drawing sessions live in the one server
+2. `single` topology only (AC3): one `main` role serves the harness classes `session`, `call`, `long` with its `call_timeout_s` **[changed: B-691]**. The open-drawing sessions live in the one server
    process, so a second role is a `ConfigError`. The doctor warns that a hung conversion then waits as long as a
    conversion (0002 §4.9 timeouts row).
 3. The harness never enables the `plans` toolset (engine sequencing lives in the harness, ADR-0037 decision 7,
@@ -261,7 +265,9 @@ and no per-instance lock: `config.py` and `cli.py` expose only `--dwg-backend`, 
 ### 4.4 Allowlist and HostPort
 
 Tool descriptors (`_allowlist.toml`, a sibling of the CSI one) carry kind, timeout class, effect, action, units
-handling and the canonical argument model, as in 0002 §4.5.1. The escape-hatch deny list is applied and empty by
+handling and the canonical argument model, as in 0002 §4.5.1. The `timeout_class` values are harness classes:
+server `fast` and `normal` → harness `call`, server `long` (conversion) → harness `long` **[changed: B-691]**.
+The escape-hatch deny list is applied and empty by
 construction: the catalog holds no script runner, free-named call, generic setter or in-place overwrite (README
 boundaries). The `plans` toolset is refused at load (AC7).
 
@@ -465,7 +471,7 @@ Part of `eng-harness` 0.1.0. A new allowlist data file and its fingerprint are v
 | DW-1 | DWG without a detected converter (no AutoCAD, no ODA) | Owner | Stay `NOT_SUPPORTED_BY_VERSION`; a DWG the engine cannot open is never approximated from elsewhere |
 | DW-2 | `geom.candidates/1` meaning (which line families and outlines the later workflow consumes) | Owner | The reader serves all four candidate tools raw; the DXF-to-ETABS workflow spec chooses, this spec never filters |
 | DW-3 | `etabs-model/build` input: whether it accepts the converted DXF working copy path as recorded here | Owner | Settled by the DXF-to-ETABS workflow spec; until then the CLI entry keeps its own `dxf` config value |
-| A1 | **[added]** `adapters/dxf_mcp/` modules; `[servers.<key>].adapter = "dxf-mcp"`; build pin `{ dxf_mcp_commit, uv_lock_sha256, version }`; `single` topology; new neutral kinds (`geom.*`, `harness.dxf_model_status/1`); no host lifecycle, no host lock, `started_instances` always empty; `.dxf`/`.dwg` routing in `build_ports` | Owner | Accept with this spec |
+| A1 | **[added]** `adapters/dxf_mcp/` modules; `[servers.<key>].adapter = "dxf-mcp"`; build pin `{ server_commit, uv_lock_sha256, version }` **[changed: B-691]**; `single` topology; new neutral kinds (`geom.*`, `harness.dxf_model_status/1`); no host lifecycle, no host lock, `started_instances` always empty; `.dxf`/`.dwg` routing in `build_ports` | Owner | Accept with this spec |
 
 ## 12. Needs local test
 
