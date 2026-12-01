@@ -9,9 +9,10 @@ failure envelope on failure. The in-memory model holds the open state, the file 
 ``model_revision``, the present units, unit verification, the derived-from lineage and the op
 journal, plus the footing-model state the plan 0017 T5 reads serve (grids, joints, frames, areas
 with details, sections, materials, springs, patterns, cases, combinations and point loads). The
-core and file tools carry no engineering quantities, so values are stored as given. The reads are
-served but not listed (``tools/list`` stays the pinned core+file surface until the allowlist pins
-them): the T5 dispatch checks their documented arguments the same way.
+core and file tools carry no engineering quantities, so values are stored as given. The reads
+(T5) and the loads and define writes (T6) are served but not listed (``tools/list`` stays the
+pinned core+file surface until the allowlist pins them): the dispatch checks their documented
+input shapes the same way.
 
 Second bind: the first process holds ``<control-dir>/safe-mcp-fake.lock`` with its pid; a second
 process whose owner pid is still alive answers every call with ``HOST_LOCKED``. Faults come from the
@@ -33,9 +34,12 @@ documented replies. Documented deviations from the live server: ``safe_open_mode
 opens through the host); the fake reports its own fixed version ``0.1.0`` for the pinned commit;
 ``capabilities`` is empty (the live server reports its version profile); model ids are
 ``mdl_fakeNNNN`` (the live server stamps ``mdl_<ULID>``); physical-range bounds from the input
-schemas are not re-checked (the documented semantic rules are); provenance reports the live
-``com`` adapter value (the double stands in for the live server, so the harness offline-stub
-refusal of spec 0017 AC13 does not fire on it; that path is unit-tested).
+schemas are not re-checked (the documented semantic rules are); assigned point rows also carry
+``x_dim_mm`` and ``y_dim_mm`` when the write set them (the live server keeps the punch
+dimensions in the joint-loads table served by ``safe_read_table``; the adapter's point-load
+reader ignores the extra keys); provenance reports the live ``com`` adapter value (the double
+stands in for the live server, so the harness offline-stub refusal of spec 0017 AC13 does not
+fire on it; that path is unit-tested).
 """
 
 import asyncio
@@ -110,6 +114,15 @@ READ_KINDS: dict[str, str] = {
 }
 KINDS.update(READ_KINDS)
 
+# Documented output kinds of the served-but-unlisted write tools (plan 0017 T6; the kinds of
+# the server's loads and define write payloads).
+WRITE_KINDS: dict[str, str] = {
+    "safe_assign_joint_loads": "safe.loads_write/1",
+    "safe_define_load_patterns": "safe.define_write/1",
+    "safe_define_load_combinations": "safe.define_write/1",
+}
+KINDS.update(WRITE_KINDS)
+
 # Documented input shapes of the served-but-unlisted reads (written fresh from the server's
 # documented inputs: every list pages with `offset` and `limit`; assigned loads filter by
 # `object_type` with optional `name` and `load_pattern`; details take optional `names`).
@@ -153,6 +166,116 @@ READ_SCHEMAS: dict[str, dict[str, Any]] = {
             "limit": {"type": "integer", "minimum": 1},
         },
         "required": ["object_type"],
+        "additionalProperties": False,
+    },
+}
+
+# Documented input shapes of the served-but-unlisted write tools (plan 0017 T6; written fresh
+# from the server's documented inputs: every write carries an `op_id`, and the joint loads
+# carry a required replace/add `mode` with optional punch dimensions).
+WRITE_SCHEMAS: dict[str, dict[str, Any]] = {
+    "safe_assign_joint_loads": {
+        "type": "object",
+        "properties": {
+            "op_id": {"type": "string", "minLength": 1, "maxLength": 200},
+            "dry_run": {"type": "boolean"},
+            "items": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 500,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "joint": {"type": "string"},
+                        "pattern": {"type": "string"},
+                        "fx_kN": {"type": "number"},
+                        "fy_kN": {"type": "number"},
+                        "fz_kN": {"type": "number"},
+                        "mx_kNm": {"type": "number"},
+                        "my_kNm": {"type": "number"},
+                        "mz_kNm": {"type": "number"},
+                        "x_dim_mm": {"type": "number"},
+                        "y_dim_mm": {"type": "number"},
+                        "mode": {"type": "string", "enum": ["replace", "add"]},
+                    },
+                    "required": [
+                        "joint",
+                        "pattern",
+                        "fx_kN",
+                        "fy_kN",
+                        "fz_kN",
+                        "mx_kNm",
+                        "my_kNm",
+                        "mz_kNm",
+                        "mode",
+                    ],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        "required": ["op_id", "items"],
+        "additionalProperties": False,
+    },
+    "safe_define_load_patterns": {
+        "type": "object",
+        "properties": {
+            "op_id": {"type": "string", "minLength": 1, "maxLength": 200},
+            "dry_run": {"type": "boolean"},
+            "items": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 500,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "pattern_type": {"type": "string"},
+                        "self_weight_ratio": {"type": "number"},
+                        "add_analysis_case": {"type": "boolean"},
+                    },
+                    "required": ["pattern_type", "self_weight_ratio"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        "required": ["op_id", "items"],
+        "additionalProperties": False,
+    },
+    "safe_define_load_combinations": {
+        "type": "object",
+        "properties": {
+            "op_id": {"type": "string", "minLength": 1, "maxLength": 200},
+            "dry_run": {"type": "boolean"},
+            "items": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 500,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "combo_type": {"type": "string"},
+                        "components": {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "kind": {"type": "string", "enum": ["case", "combo"]},
+                                    "name": {"type": "string"},
+                                    "factor": {"type": "number"},
+                                },
+                                "required": ["kind", "name", "factor"],
+                                "additionalProperties": False,
+                            },
+                        },
+                    },
+                    "required": ["combo_type", "components"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        "required": ["op_id", "items"],
         "additionalProperties": False,
     },
 }
@@ -393,8 +516,8 @@ DEFAULT_MODEL: dict[str, Any] = {
     ],
 }
 
-# Every file tool carries an op_id through the write pipeline (op log and idempotency, spec 0017
-# section 4.2); the reads never take one.
+# Every file, loads and define tool carries an op_id through the write pipeline (op log and
+# idempotency, spec 0017 section 4.2); the reads never take one.
 WRITE_TOOLS = frozenset(
     {
         "safe_create_model",
@@ -403,6 +526,9 @@ WRITE_TOOLS = frozenset(
         "safe_save_model_as",
         "safe_close_model",
         "safe_export_model",
+        "safe_assign_joint_loads",
+        "safe_define_load_patterns",
+        "safe_define_load_combinations",
     }
 )
 
@@ -672,7 +798,12 @@ def _success(
 
 def _check_args(tool: str, args: dict[str, Any]) -> None:
     """Reject unknown or missing top-level arguments (extra is forbidden, like the server)."""
-    schema = TOOLS[tool]["input_schema"] if tool in TOOLS else READ_SCHEMAS[tool]
+    if tool in TOOLS:
+        schema = TOOLS[tool]["input_schema"]
+    elif tool in READ_SCHEMAS:
+        schema = READ_SCHEMAS[tool]
+    else:
+        schema = WRITE_SCHEMAS[tool]
     properties: dict[str, Any] = schema.get("properties", {})
     unknown = sorted(name for name in args if name not in properties)
     if unknown:
@@ -1574,6 +1705,375 @@ def _read_assigned(args: dict[str, Any]) -> dict[str, Any]:
     return _paged_list("safe_get_assigned_loads", args, rows)
 
 
+_COMBO_CODES: dict[str, int] = {
+    "linear_add": 0,
+    "envelope": 1,
+    "abs_add": 2,
+    "srss": 3,
+    "range_add": 4,
+}
+"""Documented combination type codes of the served-but-unlisted define writes (plan 0017 T6)."""
+
+_PATTERN_TYPES = (
+    "Dead",
+    "SuperDead",
+    "Live",
+    "ReduceLive",
+    "Quake",
+    "Wind",
+    "Snow",
+    "Other",
+    "Temperature",
+    "RoofLive",
+    "Notional",
+)
+"""Documented load pattern types of the served-but-unlisted define writes (plan 0017 T6)."""
+
+
+def _assigned_match(joint: Any, pattern: Any) -> Any:
+    """Whether an assigned point Force row is the load of `joint` under `pattern`."""
+
+    def matches(load: dict[str, Any]) -> bool:
+        return (
+            load.get("object_type") == "point"
+            and load.get("object_name") == joint
+            and load.get("load_pattern") == pattern
+            and load.get("load_type") == "Force"
+        )
+
+    return matches
+
+
+def _assign_joint_loads(args: dict[str, Any]) -> dict[str, Any]:
+    """Replace or add point loads by (joint, pattern); an all-zero row clears the assignment.
+
+    Punch dimensions ride on the assigned row (a documented deviation of the module
+    docstring: the live server keeps them in the joint-loads table).
+    """
+    op_id = str(args["op_id"])
+    _check_op_id(op_id)
+    items = args["items"]
+    joints = {row.get("name") for row in STATE.model.get("joints", [])}
+    patterns = {row.get("name") for row in STATE.model.get("patterns", [])}
+    seen: set[tuple[Any, Any]] = set()
+    for index, item in enumerate(items):
+        if item.get("mode") not in ("replace", "add"):
+            raise FakeError(
+                "INVALID_ARGUMENT",
+                f"items[{index}].mode must be 'replace' or 'add'.",
+                field=f"items[{index}].mode",
+                received=item.get("mode"),
+            )
+        key = (item.get("joint"), item.get("pattern"))
+        if key in seen:
+            raise FakeError(
+                "CONFLICT",
+                "A joint and load pattern may appear only once per batch.",
+                field="items",
+                received=[item.get("joint"), item.get("pattern")],
+            )
+        seen.add(key)
+        if item.get("joint") not in joints:
+            raise FakeError(
+                "NOT_FOUND",
+                f"Joint {item.get('joint')!r} was not found.",
+                field="joint",
+                received=item.get("joint"),
+            )
+        if item.get("pattern") not in patterns:
+            raise FakeError(
+                "NOT_FOUND",
+                f"Load pattern {item.get('pattern')!r} was not found.",
+                field="pattern",
+                received=item.get("pattern"),
+            )
+    planned = [
+        {"kind": "joint_load", "name": f"{item.get('joint')}:{item.get('pattern')}", "index": index, "action": "assign"}
+        for index, item in enumerate(items)
+    ]
+
+    def _apply() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+        changed: list[dict[str, Any]] = []
+        for item in items:
+            joint, pattern = item.get("joint"), item.get("pattern")
+            current = next((load for load in STATE.model["assigned"] if _assigned_match(joint, pattern)(load)), None)
+            forces = [float(item[key]) for key in ("fx_kN", "fy_kN", "fz_kN")]
+            moments = [float(item[key]) for key in ("mx_kNm", "my_kNm", "mz_kNm")]
+            if item.get("mode") == "add" and current is not None:
+                forces = [
+                    mine + float(current.get(key, 0.0))
+                    for mine, key in zip(forces, ("fx_kN", "fy_kN", "fz_kN"), strict=True)
+                ]
+                moments = [
+                    mine + float(current.get(key, 0.0))
+                    for mine, key in zip(moments, ("mx_kNm", "my_kNm", "mz_kNm"), strict=True)
+                ]
+            if all(value == 0.0 for value in (*forces, *moments)):
+                STATE.model["assigned"] = [
+                    load for load in STATE.model["assigned"] if not _assigned_match(joint, pattern)(load)
+                ]
+            else:
+                row = {
+                    "object_type": "point",
+                    "object_name": joint,
+                    "load_pattern": pattern,
+                    "load_type": "Force",
+                    "direction": 10,
+                    "direction_name": "Gravity",
+                    "csys": "Global",
+                    "fx_kN": forces[0],
+                    "fy_kN": forces[1],
+                    "fz_kN": forces[2],
+                    "mx_kNm": moments[0],
+                    "my_kNm": moments[1],
+                    "mz_kNm": moments[2],
+                    "x_dim_mm": item.get("x_dim_mm"),
+                    "y_dim_mm": item.get("y_dim_mm"),
+                }
+                if current is None:
+                    STATE.model["assigned"].append(row)
+                else:
+                    STATE.model["assigned"][STATE.model["assigned"].index(current)] = row
+            changed.append(
+                {
+                    "id": joint,
+                    "kind": "joint_load",
+                    "values": {
+                        "pattern": pattern,
+                        "forces_kN": forces,
+                        "moments_kNm": moments,
+                        "mode": item.get("mode"),
+                    },
+                }
+            )
+        return [], changed, [], {"action": "assign_joint_loads"}
+
+    return _execute_write(
+        "safe_assign_joint_loads",
+        args,
+        op_id=op_id,
+        planned=planned,
+        needs_open=True,
+        needs_saved=False,
+        needs_owned=False,
+        destructive=False,
+        dry_updates={"action": "assign_joint_loads"},
+        dry_items=(
+            [],
+            [
+                {"id": f"{item.get('joint')}", "kind": "joint_load", "values": {"pattern": item.get("pattern")}}
+                for item in items
+            ],
+            [],
+        ),
+        apply=_apply,
+    )
+
+
+def _define_load_patterns(args: dict[str, Any]) -> dict[str, Any]:
+    """Define load patterns; an identical pattern is a no-op, a differing one is CONFLICT.
+
+    A defined pattern gains its matching analysis case (the server creates one when
+    `add_analysis_case` is true, the default), so a combination can reference it as a case.
+    """
+    op_id = str(args["op_id"])
+    _check_op_id(op_id)
+    items = args["items"]
+    for index, item in enumerate(items):
+        if item.get("pattern_type") not in _PATTERN_TYPES:
+            raise FakeError(
+                "INVALID_ARGUMENT",
+                f"Unknown load pattern type {item.get('pattern_type')!r}.",
+                field=f"items[{index}].pattern_type",
+                received=item.get("pattern_type"),
+            )
+    known = {str(row.get("name", "")).lower(): row for row in STATE.model.get("patterns", [])}
+    for index, item in enumerate(items):
+        name = str(item.get("name") or f"load_pattern-{op_id}-{index}")
+        prev = known.get(name.lower())
+        if prev is None:
+            continue
+        if str(prev.get("pattern_type")).lower() != str(item.get("pattern_type")).lower() or float(
+            prev.get("self_weight_ratio", 0.0)
+        ) != float(item.get("self_weight_ratio", 0.0)):
+            raise FakeError(
+                "CONFLICT",
+                f"Load pattern {prev.get('name')!r} already exists with different settings.",
+                field=f"items[{index}].name",
+                received=name,
+                hint=f"Use a different pattern name, or request the existing settings of {prev.get('name')!r}.",
+            )
+    planned = [
+        {
+            "kind": "load_pattern",
+            "name": str(item.get("name") or f"load_pattern-{op_id}-{index}"),
+            "index": index,
+            "action": "create",
+        }
+        for index, item in enumerate(items)
+    ]
+
+    def _apply() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+        created: list[dict[str, Any]] = []
+        modified: list[dict[str, Any]] = []
+        names = {str(row.get("name")) for row in STATE.model.get("patterns", [])}
+        cases = {str(row.get("name")) for row in STATE.model.get("cases", [])}
+        for index, item in enumerate(items):
+            name = str(item.get("name") or f"load_pattern-{op_id}-{index}")
+            row = {
+                "name": name,
+                "pattern_type": item.get("pattern_type"),
+                "self_weight_ratio": item.get("self_weight_ratio", 0.0),
+            }
+            change = {"id": name, "kind": "load_pattern", "values": dict(row)}
+            if name in names:
+                STATE.model["patterns"] = [
+                    row if str(entry.get("name")) == name else entry for entry in STATE.model["patterns"]
+                ]
+                modified.append(change)
+            else:
+                STATE.model["patterns"].append(row)
+                names.add(name)
+                created.append(change)
+            if item.get("add_analysis_case", True) and name not in cases:
+                STATE.model["cases"].append(
+                    {"name": name, "case_type": "LinearStatic", "sub_type": 1, "design_type": 1, "auto": True}
+                )
+                cases.add(name)
+        return created, modified, [], {"action": "define_load_patterns"}
+
+    return _execute_write(
+        "safe_define_load_patterns",
+        args,
+        op_id=op_id,
+        planned=planned,
+        needs_open=True,
+        needs_saved=False,
+        needs_owned=False,
+        destructive=False,
+        dry_updates={"action": "define_load_patterns"},
+        dry_items=(
+            [
+                {
+                    "id": str(item.get("name")),
+                    "kind": "load_pattern",
+                    "values": {"pattern_type": item.get("pattern_type")},
+                }
+                for item in items
+            ],
+            [],
+            [],
+        ),
+        apply=_apply,
+    )
+
+
+def _define_load_combinations(args: dict[str, Any]) -> dict[str, Any]:
+    """Define or replace load combinations; an unknown referenced case or combo is NOT_FOUND."""
+    op_id = str(args["op_id"])
+    _check_op_id(op_id)
+    items = args["items"]
+    for index, item in enumerate(items):
+        if item.get("combo_type") not in _COMBO_CODES:
+            raise FakeError(
+                "INVALID_ARGUMENT",
+                f"Unknown combination type {item.get('combo_type')!r}.",
+                field=f"items[{index}].combo_type",
+                received=item.get("combo_type"),
+            )
+    cases = {str(row.get("name")) for row in STATE.model.get("cases", [])}
+    combos = {str(row.get("name")) for row in STATE.model.get("combos", [])}
+    for index, item in enumerate(items):
+        name = str(item.get("name") or f"load_combination-{op_id}-{index}")
+        for component in item.get("components", []):
+            if component.get("kind") == "case" and component.get("name") not in cases:
+                raise FakeError(
+                    "NOT_FOUND",
+                    f"Load case {component.get('name')!r} referenced by combination {name!r} was not found.",
+                    field="components.name",
+                    received=component.get("name"),
+                    hint="Define the load case first or inspect safe_list_load_cases.",
+                )
+            if component.get("kind") == "combo" and component.get("name") not in combos:
+                raise FakeError(
+                    "NOT_FOUND",
+                    f"Nested load combination {component.get('name')!r} referenced by {name!r} was not found.",
+                    field="components.name",
+                    received=component.get("name"),
+                    hint="Define referenced combinations earlier in the batch or before calling.",
+                )
+            if component.get("kind") not in ("case", "combo"):
+                raise FakeError(
+                    "INVALID_ARGUMENT",
+                    f"Unknown combination component kind {component.get('kind')!r}.",
+                    field="components.kind",
+                    received=component.get("kind"),
+                )
+        combos.add(name)
+    planned = [
+        {
+            "kind": "load_combination",
+            "name": str(item.get("name") or f"load_combination-{op_id}-{index}"),
+            "index": index,
+            "action": "create",
+        }
+        for index, item in enumerate(items)
+    ]
+
+    def _apply() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+        created: list[dict[str, Any]] = []
+        modified: list[dict[str, Any]] = []
+        names = {str(row.get("name")) for row in STATE.model.get("combos", [])}
+        for index, item in enumerate(items):
+            name = str(item.get("name") or f"load_combination-{op_id}-{index}")
+            combo_type = str(item.get("combo_type"))
+            row = {
+                "name": name,
+                "combo_type": _COMBO_CODES[combo_type],
+                "combo_type_name": combo_type,
+                "components": [
+                    {"kind": component.get("kind"), "name": component.get("name"), "factor": component.get("factor")}
+                    for component in item.get("components", [])
+                ],
+            }
+            change = {"id": name, "kind": "load_combination", "values": dict(row)}
+            if name in names:
+                STATE.model["combos"] = [
+                    row if str(entry.get("name")) == name else entry for entry in STATE.model["combos"]
+                ]
+                modified.append(change)
+            else:
+                STATE.model["combos"].append(row)
+                names.add(name)
+                created.append(change)
+        return created, modified, [], {"action": "define_load_combinations"}
+
+    return _execute_write(
+        "safe_define_load_combinations",
+        args,
+        op_id=op_id,
+        planned=planned,
+        needs_open=True,
+        needs_saved=False,
+        needs_owned=False,
+        destructive=False,
+        dry_updates={"action": "define_load_combinations"},
+        dry_items=(
+            [
+                {
+                    "id": str(item.get("name")),
+                    "kind": "load_combination",
+                    "values": {"combo_type": item.get("combo_type")},
+                }
+                for item in items
+            ],
+            [],
+            [],
+        ),
+        apply=_apply,
+    )
+
+
 _READ_HANDLERS: dict[str, tuple[str, str]] = {
     "safe_list_stories": ("list", "stories"),
     "safe_list_grids": ("list", "grids"),
@@ -1616,6 +2116,12 @@ def _dispatch(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return _export_model(args)
     if name == "safe_get_assigned_loads":
         return _read_assigned(args)
+    if name == "safe_assign_joint_loads":
+        return _assign_joint_loads(args)
+    if name == "safe_define_load_patterns":
+        return _define_load_patterns(args)
+    if name == "safe_define_load_combinations":
+        return _define_load_combinations(args)
     if name in _READ_HANDLERS:
         kind, key = _READ_HANDLERS[name]
         if kind == "details":
@@ -1631,7 +2137,7 @@ def _call(name: str, args: dict[str, Any]) -> dict[str, Any]:
             f"SAFE instance (PID {PID}) is already locked by a live safe-mcp server.",
             hint="Stop the other safe-mcp server or bind to a different SAFE instance.",
         )
-    if name not in TOOLS and name not in READ_SCHEMAS:
+    if name not in TOOLS and name not in READ_SCHEMAS and name not in WRITE_SCHEMAS:
         raise FakeError("INVALID_ARGUMENT", f"Unknown tool: {name}.")
     _check_args(name, args)
     if STATE.pop_fault(name, {"crash_during_call"}):
