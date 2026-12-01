@@ -533,8 +533,8 @@ def _seeded_state() -> dict[str, Any]:
                 "name": "ULS",
                 "combo_type": "linear_add",
                 "components": [
-                    {"kind": "case", "name": "Dead", "scale_factor_ratio": 1.2},
-                    {"kind": "case", "name": "Live", "scale_factor_ratio": 1.6},
+                    {"kind": "case", "name": "Dead", "scale_factor": 1.2},
+                    {"kind": "case", "name": "Live", "scale_factor": 1.6},
                 ],
             },
         ],
@@ -1262,7 +1262,16 @@ def _lists(tool: str, args: dict[str, Any]) -> dict[str, Any]:
                 "name": c["name"],
                 "combo_type": 0,
                 "combo_type_name": c.get("combo_type", "linear_add"),
-                "components": [dict(comp) for comp in c["components"]],
+                # The list view carries `scale_factor` (service/read.py); stored rows from the
+                # define echo carry `scale_factor_ratio` (service/define.py `_load_combo_readback`).
+                "components": [
+                    {
+                        "kind": comp["kind"],
+                        "name": comp["name"],
+                        "scale_factor": comp.get("scale_factor", comp.get("scale_factor_ratio", 0.0)),
+                    }
+                    for comp in c["components"]
+                ],
             }
             for c in STATE.load_combinations
         ]
