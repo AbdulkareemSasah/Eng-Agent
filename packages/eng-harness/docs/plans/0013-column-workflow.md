@@ -442,6 +442,7 @@ tasks:
     # materials beside sections to harness.column_demands (spec 4.6 steps 7, 8); the source of model.sections/1 and
     # model.materials/1 in the ETABS run is open (spec Q22).
     # Amendment (B-649 with B-648; OQ-Q107, OQ-Q108): the ETABS run of T11 also waits for plan 0002 T25 (sections and materials, spec 0013 Q22).
+    # Amendment (B-698, documents only; plan 0016 T8, ADR-0037): that ETABS run now waits for plan 0016 T4 (etabs-mcp reader: sections and typed materials) instead of plan 0002 T25 (superseded).
     depends_on: [T3, T4, T6, T9, T10, T10b]
   - id: T12
     title: Workflow column_design part 2 - proposals, rounding and match, decisions, apply, design record (steps 11 to 14)

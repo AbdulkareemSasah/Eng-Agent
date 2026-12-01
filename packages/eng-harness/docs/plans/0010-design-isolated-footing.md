@@ -265,6 +265,8 @@ tasks:
     # Amendment (B-648, documents only; OQ-Q107): waits for plan 0002 T25 (step 5 reads kind, joints and sections); adds the
     # route-id form to _code_packs.py (spec Q33), the early triple to the step 6 screen (Q34), steps 15 and 16 and
     # FootingOutput.closures (Q35). The line budget is not changed here: the writer reports NEEDS_PLAN_AMENDMENT if it is exceeded.
+    # Amendment (B-698, documents only; plan 0016 T8, ADR-0037): ETABS is read through etabs-mcp, so step 5 waits for
+    # plan 0016 T4 (EtabsStateReader: frame kind, joints, sections, typed materials), not plan 0002 T25 (superseded).
     title: Workflow isolated_footing_design (definition, basis fields, steps 1 to 13, review, code packs)
     files:
       - "packages/eng-harness/pyproject.toml"  # public_modules entry for eng_harness.workflows, eng_harness.workflows.isolated_footing (amendment B-356); structural-codes-sbc304-2018 dependency (B-418)
@@ -303,7 +305,7 @@ tasks:
       - "packages/eng-harness/tests/workflow/footing/test_workflow.py::test_review_reject_skips_sign_off"
       - "packages/eng-harness/tests/workflow/footing/test_workflow.py::test_closures_in_output"
     covers: [AC1, AC2, AC5, AC21, AC22, AC23, AC29, AC30, AC36]
-    depends_on: [T8, T7b]  # external: plan 0002 T25 (ETABS reader: frame kind, joints, sections; amendment B-648, OQ-Q107)
+    depends_on: [T8, T7b]  # external: plan 0016 T4 (etabs-mcp reader: frame kind, joints, sections; amendment B-698, was plan 0002 T25)
   - id: T10
     # Amendment (B-585, documents only): T10 registers its §4.9 result kind harness.reactions_to_joint_loads/1 in
     # kinds/footing.py (a T1 file: only that new kind, plus the contract test and fixture); kinds/footing.py is in
@@ -525,7 +527,7 @@ references (spec Q25).
 seismic refusal, the SAFE-source gap, the SBC run (with the `structural-codes-sbc304-2018` workspace dependency, its
 `uv.lock` entry and the SBC ids from `check_id_for` in the route's allowlist in `_calc/_code_packs.py`, with their
 allowlist cases in `tests/unit/calcs/test_code_pack_route.py`, moved here from T2 by amendment B-418),
-approvals per mode. Step 5 reads the ETABS model state of plan 0002 T25. `check_ids` are the route ids of spec Q33; the step 6 screen holds the early triple (Q34); step 15 and the sign-off of step 16 and `FootingOutput.closures` follow spec Q35. Step 13 uses `harness.footing_rows_subjects` (T7b) to build the filtered subjects reference and
+approvals per mode. Step 5 reads the ETABS model state of plan 0016 T4 (etabs-mcp; amendment B-698, was plan 0002 T25). `check_ids` are the route ids of spec Q33; the step 6 screen holds the early triple (Q34); step 15 and the sign-off of step 16 and `FootingOutput.closures` follow spec Q35. Step 13 uses `harness.footing_rows_subjects` (T7b) to build the filtered subjects reference and
 passes it with the matching design and status to `harness.footing_schedule` (spec Q25, Q28). Test inclusion of
 earlier closures with both rows, omission of early closures missing either row, and skipping the calc when every
 footing closes early. Carry early closure statuses
@@ -574,7 +576,7 @@ determinism. The non-test lines are at most a test-support helper.
 | T7 | plan 0005 T1 to T4, T7 |
 | T7b | plan 0003 T1 to T6 (calc framework, hash, approvals, port, rules test, golden loader) |
 | T8 | plan 0001 T10, T14, T14b (ctx calls, decide, ask); plan 0005 T9 (`decide_many`); plan 0009 T5 is not needed (the fake provider is in plan 0005 T5); ACI T9 (registered pack) |
-| T9 | plan 0002 T25 (amendment B-648); plan 0001 T16, T17; plan 0002 T11, T13, T19a (amendment B-475); plan 0004 T8 to T10; plan 0006 T10 (choice screens); plan 0007 T6 (`copy_on_open`, `basis_fields`); plan 0007 T9b (shipped-workflow registry in `workflows/__init__.py` and `block.discover()`, amendment B-417); SBC T1 (workspace member) and T3 (registration, `check_id_for`) |
+| T9 | plan 0016 T4 (amendment B-698, was plan 0002 T25 by B-648); plan 0001 T16, T17; plan 0002 T11, T13, T19a (amendment B-475); plan 0004 T8 to T10; plan 0006 T10 (choice screens); plan 0007 T6 (`copy_on_open`, `basis_fields`); plan 0007 T9b (shipped-workflow registry in `workflows/__init__.py` and `block.discover()`, amendment B-417); SBC T1 (workspace member) and T3 (registration, `check_id_for`) |
 | T10 | plan 0008 T5 (`harness.joint_loads/1`, points); plan 0008 T7 (`harness.base_reactions/1`, amendment B-585) |
 | T11 | plan 0008 T6, T7 (load import, analysis, soil pressures, reactions) |
 | T12 | plan 0006 T11 to T13 (report); plan 0007 T10 (audits); SC T13 (calculation notes) |
