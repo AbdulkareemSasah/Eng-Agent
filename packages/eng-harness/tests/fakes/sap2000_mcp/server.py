@@ -407,7 +407,7 @@ def _check_precondition(pre: str, tool: str) -> None:
         _require_verified()
     elif pre == "unlocked":
         _require_unlocked(tool)
-    else:  # pragma: no cover - the table above names every precondition the fake checks
+    else:  # the table above names every precondition the fake checks
         raise AssertionError(f"unknown precondition {pre}")
 
 
@@ -1306,7 +1306,7 @@ def _lists(tool: str, args: dict[str, Any]) -> dict[str, Any]:
             items = [i for i in items if i["name"] in names]
         if args.get("group") is not None:
             items = [i for i in items if i.get("group") == args["group"]]
-    else:  # pragma: no cover - dispatch names every allowlisted list tool
+    else:  # dispatch names every allowlisted list tool
         raise AssertionError(f"no list handler for {tool}")
     summary, page = _paged(items, offset, limit)
     return _success(tool, summary, {"items": page})
@@ -1380,7 +1380,7 @@ def _details(tool: str, args: dict[str, Any]) -> dict[str, Any]:
         return _success(tool, {"name": data["name"], "point_count": len(points)}, data)
     resolved = str(name) if name else _resolve_joint({"label": label}, host_method="PointObj.GetNameFromLabel")
     joint = _find_joint(resolved)
-    if joint is None:  # pragma: no cover - _resolve_joint already refused unknown names
+    if joint is None:  # _resolve_joint already refused unknown names
         raise FakeError("NOT_FOUND", f"Joint {resolved!r} was not found.")
     items: list[dict[str, Any]] = []
     for frame in STATE.frames:
