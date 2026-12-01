@@ -88,7 +88,7 @@ def _etabs_config(
                     "max_restarts_per_run": max_restarts,
                     "shutdown_grace_s": 5,
                     "build": {
-                        "etabs_mcp_commit": COMMIT,
+                        "server_commit": COMMIT,
                         "uv_lock_sha256": "1" * 64,
                         "version": "0.1.0",
                     },

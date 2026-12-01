@@ -961,7 +961,7 @@ def _etabs_server_config(control: Path, *args: str, max_restarts: int = 1) -> Se
                     "max_restarts_per_run": max_restarts,
                     "shutdown_grace_s": 5,
                     "build": {
-                        "etabs_mcp_commit": _ETABS_COMMIT,
+                        "server_commit": _ETABS_COMMIT,
                         "uv_lock_sha256": "1" * 64,
                         "version": "0.1.0",
                     },

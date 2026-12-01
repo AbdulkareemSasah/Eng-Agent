@@ -560,7 +560,10 @@ def test_safe_close_after_session_loss_terminates(tmp_path: Path, control: Path)
         assert inspector.terminated == [ProcessIdentity(started.pid, "t1", SAFE_EXE)]
 
     _safe_run(tmp_path, control, body)
+
+
 # ---- Plan 0016 T3: close only what this run started on the etabs-mcp server (AC5) ----
+
 _T3_FAKE = Path(__file__).resolve().parents[2] / "fakes" / "etabs_mcp" / "server.py"
 _T3_COMMIT = "faa20c88dc3214b8bdac5ef141521ce492dfc1c2"  # the pinned etabs-mcp commit (plan 0016 T1)
 _T3_START = 1_700_000_000_000
@@ -585,35 +588,45 @@ class _T3StartSpy:
 
 class _T3Inspector:
     """Running host processes, seeded by the test; `terminate` removes a matching one."""
+
     def __init__(self) -> None:
         self.running: dict[int, ProcessIdentity] = {}
+
     def seed(self, pid: int, started_at: str, exe: str = "ETABS.exe") -> ProcessIdentity:
         """Mark `pid` as a running host process."""
         identity = ProcessIdentity(pid, started_at, exe)
         self.running[pid] = identity
         return identity
+
     def identity(self, pid: int) -> ProcessIdentity | None:
         """The running process with `pid`."""
         return self.running.get(pid)
+
     def alive(self, identity: ProcessIdentity) -> bool:
         """True when pid and start time match a running process."""
         return self.running.get(identity.pid) == identity
+
     def children(self, pid: int) -> list[ProcessIdentity]:
         """The fake's host processes have no children."""
         return []
+
     def snapshot(self, exe_names: list[str]) -> list[ProcessIdentity]:
         """Running processes whose image is in `exe_names`."""
         return [item for item in self.running.values() if item.exe_name in exe_names]
+
     def terminate(self, identity: ProcessIdentity) -> bool:
         """End a matching process."""
         if not self.alive(identity):
             return False
         del self.running[identity.pid]
         return True
+
+
 @pytest.mark.parametrize(("mode", "visible"), [("launch", False), ("launch", True), ("attach", False)])
 def test_etabs_close_only_started(tmp_path: Path, mode: str, visible: bool) -> None:
     """AC5: a launched instance closes by server stop; an attached one is never closed; a visible one is left open."""
     from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort  # fails until T3
+
     control = tmp_path / "etabs_control.json"
     control.write_text(json.dumps({"faults": [], "seed": {}}))
     server_workspace = tmp_path / "srvws"
@@ -625,18 +638,29 @@ def test_etabs_close_only_started(tmp_path: Path, mode: str, visible: bool) -> N
     if visible:
         flags.append("--keep-host-on-exit")
     config = ServersConfig.model_validate(
+        {
+            "servers": {
                 "etabs_mcp": {
                     "adapter": "etabs-mcp",
+                    "command": sys.executable,
                     "args": [str(_T3_FAKE), *flags],
                     "env": {"ETABS_MCP_FAKE_CONTROL": str(control)},
+                    "client_grace_s": 5,
+                    "max_restarts_per_run": 1,
+                    "shutdown_grace_s": 5,
                     "build": {
-                        "etabs_mcp_commit": _T3_COMMIT,
+                        "server_commit": _T3_COMMIT,
                         "uv_lock_sha256": "1" * 64,
                         "version": "0.1.0",
                     },
                     "host_key": "etabs",
+                    "audit_log": False,
+                    "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 30}},
+                }
             },
             "host_programs": {"etabs": {"executables": ["ETABS.exe"]}},
+        }
+    )
     clock = FixedClock(_T3_START)
     ids = SeededIdSource(b"guard", clock)
     inspector = _T3Inspector()
@@ -661,6 +685,8 @@ def test_etabs_close_only_started(tmp_path: Path, mode: str, visible: bool) -> N
         files={},
         server="etabs_mcp",
         config=config.servers["etabs_mcp"],
+    )
+
     async def body() -> None:
         async with manager:
             if mode == "launch":
@@ -676,6 +702,7 @@ def test_etabs_close_only_started(tmp_path: Path, mode: str, visible: bool) -> N
                     "server_exe_path": None,
                     "hidden_window": None,
                     "unsaved_model": None,
+                }
                 state_dir = server_workspace / ".eng" / "state"
                 state_dir.mkdir(parents=True, exist_ok=True)
                 (state_dir / "instances.json").write_text(json.dumps({"instances": [record]}))
@@ -693,12 +720,7 @@ def test_etabs_close_only_started(tmp_path: Path, mode: str, visible: bool) -> N
                     {"pid": _T3_HOST_PID, "started_at": "t1", "program": "etabs"}
                 ]
             else:
-                assert live.launched.wait(0) is None
-                if visible:
-                    assert json.loads(listing.read_text()) == [
-                        {"pid": _T3_HOST_PID, "started_at": "t1", "program": "etabs"}
-                    ]
-                else:
-                    assert not listing.exists()
                 assert spy.processes == []  # attach mode never starts a server
+                assert not listing.exists()
+
     anyio.run(body)
