@@ -627,24 +627,42 @@ def test_etabs_mcp_server_section(tmp_path: Path) -> None:
     assert server.audit_log is False
     assert tuple(server.roles) == ("main",)
     assert server.roles["main"].classes == ("session", "call", "long")
-    assert load_servers_config(_write(tmp_path, _etabs(extra='product = "ETABS"'))).servers[
-        "etabs_mcp"
-    ].product == ("ETABS")
+    assert load_servers_config(_write(tmp_path, _etabs(extra='product = "ETABS"'))).servers["etabs_mcp"].product == (
+        "ETABS"
+    )
     # Attach is the server default: --host-instance without --host-mode attaches by pid.
     attached = load_servers_config(
         _write(tmp_path, _etabs(args='"serve", "--toolsets", "core,read", "--host-instance", "4242"'))
     ).servers["etabs_mcp"]
     assert attached.args[-1] == "4242"
+    explicit = load_servers_config(
+        _write(
+            tmp_path,
+            _etabs(args='"serve", "--toolsets", "core,read", "--host-mode", "attach", "--host-instance", "4242"'),
+        )
+    ).servers["etabs_mcp"]
+    assert explicit.args[-1] == "4242"
 
 
 _ETABS_FORBIDDEN = [
     (_etabs(extra='toolsets = ["core", "plans"]'), "servers.etabs_mcp.toolsets", "plans"),
     (_etabs(args='"serve", "--toolsets", "core,read,plans"'), "servers.etabs_mcp.args", "plans"),
     (_etabs(args='"serve", "--toolsets=core,plans"'), "servers.etabs_mcp.args", "plans"),
+    (_etabs(args='"serve", "--toolsets", "--host-mode", "launch"'), "servers.etabs_mcp.args", "--toolsets"),
+    (_etabs(args='"serve", "--toolsets"'), "servers.etabs_mcp.args", "--toolsets"),
     (_etabs(args='"serve", "--host-mode", "launch"'), "servers.etabs_mcp.args", "--toolsets"),
-    (_etabs(extra="audit_log = true"), "servers.etabs_mcp.audit_log", "audit_log"),
+    (
+        _etabs().replace("audit_log = false", "audit_log = true"),
+        "servers.etabs_mcp.audit_log",
+        "audit_log",
+    ),
     (
         _etabs(args='"serve", "--toolsets", "core,read", "--host-mode", "launch", "--host-instance", "4242"'),
+        "servers.etabs_mcp.args",
+        "--host-instance",
+    ),
+    (
+        _etabs(args='"serve", "--toolsets", "core,read", "--host-mode=launch", "--host-instance=4242"'),
         "servers.etabs_mcp.args",
         "--host-instance",
     ),
@@ -676,10 +694,10 @@ _ETABS_FORBIDDEN = [
     (
         _etabs(
             build=f'build = {{ etabs_mcp_commit = "{_ETABS_COMMIT}", uv_lock_sha256 = "{_ETABS_LOCK}", '
-            f'version = "{_ETABS_VERSION}", addin_paths = ["/a.dll"] }}'
+            f'version = "{_ETABS_VERSION}", addin_paths = ["/a.dll"], addin_sha256 = ["{SHA}"] }}'
         ),
         "servers.etabs_mcp",
-        "addin",
+        "add-in",
     ),
     (
         _etabs(build=f'build = {{ uv_lock_sha256 = "{_ETABS_LOCK}", version = "{_ETABS_VERSION}" }}'),
@@ -692,9 +710,7 @@ _ETABS_FORBIDDEN = [
         "uv_lock_sha256",
     ),
     (
-        _etabs(
-            build=f'build = {{ etabs_mcp_commit = "{_ETABS_COMMIT}", uv_lock_sha256 = "{_ETABS_LOCK}" }}'
-        ),
+        _etabs(build=f'build = {{ etabs_mcp_commit = "{_ETABS_COMMIT}", uv_lock_sha256 = "{_ETABS_LOCK}" }}'),
         "servers.etabs_mcp",
         "version",
     ),
@@ -719,6 +735,14 @@ _ETABS_FORBIDDEN = [
         ),
         "servers.csi",
         "version",
+    ),
+    (
+        _minimal().replace(
+            f'exe_sha256 = "{SHA}"',
+            f'exe_sha256 = "{SHA}", uv_lock_sha256 = "{_ETABS_LOCK}"',
+        ),
+        "servers.csi",
+        "uv_lock_sha256",
     ),
 ]
 

@@ -303,9 +303,7 @@ def _etabs_pin() -> BuildPin:
         version="0.1.0",
     )
     assert pin.exe_sha256 is None  # a Python server pins no executable
-    return pin.model_copy(
-        update={"sasaah_commit": pin.etabs_mcp_commit, "server_info_version": pin.version}
-    )
+    return pin.model_copy(update={"sasaah_commit": pin.etabs_mcp_commit, "server_info_version": pin.version})
 
 
 def test_etabs_mcp_build_check_skips_the_missing_executable() -> None:

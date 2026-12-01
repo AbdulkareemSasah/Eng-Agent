@@ -51,7 +51,16 @@ ROWS: list[tuple[str | None, str | None, CallEffect, dict[str, Any], ErrorCode, 
     ("HOST_BUSY", None, R, {"host_code": 7}, C.HOST_BUSY, True, "7", None),
     ("HOST_WEDGED", None, R, {}, C.HOST_WEDGED, True, None, None),
     ("HOST_LOCKED", None, W, {}, C.HOST_LOCKED, False, None, None),
-    ("HOST_ERROR", None, R, {"host_code": "9", "host_method": "SapModel.Bar"}, C.HOST_ERROR, False, "9", "SapModel.Bar"),  # fmt: skip
+    (
+        "HOST_ERROR",
+        None,
+        R,
+        {"host_code": "9", "host_method": "SapModel.Bar"},
+        C.HOST_ERROR,
+        False,
+        "9",
+        "SapModel.Bar",
+    ),
     ("HOST_ERROR", None, W, {}, C.HOST_ERROR, False, None, None),
     ("TIMEOUT_NO_EFFECT", None, R, {}, C.TIMEOUT_NO_EFFECT, True, None, None),
     ("TIMEOUT_NO_EFFECT", None, W, {}, C.TIMEOUT_NO_EFFECT, True, None, None),
@@ -142,7 +151,8 @@ def test_long_messages_are_bounded() -> None:
 def test_hint_passes_through() -> None:
     hinted = ErrorReply(code="NOT_FOUND", message="m", data={"hint": "Call etabs_open_model first."})
     assert _mapper().map(hinted, effect=R, tool="etabs_x", op_id="op-9").hint == "Call etabs_open_model first."
-    assert _mapper().map(ErrorReply(code="NOT_FOUND", message="m", data={}), effect=R, tool="etabs_x", op_id="op-9").hint is None  # fmt: skip
+    bare = ErrorReply(code="NOT_FOUND", message="m", data={})
+    assert _mapper().map(bare, effect=R, tool="etabs_x", op_id="op-9").hint is None
 
 
 def test_long_host_fields_are_capped() -> None:
