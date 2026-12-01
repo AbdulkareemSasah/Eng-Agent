@@ -3751,7 +3751,9 @@ def _status_data() -> dict[str, Any]:
 
 async def main() -> None:
     """Serve over stdio until the client closes the pipe."""
-    server: Server[Any] = Server("etabs-mcp-fake", on_list_tools=on_list_tools, on_call_tool=on_call_tool)
+    server: Server[Any] = Server(
+        "etabs-mcp-fake", version=SERVER_VERSION, on_list_tools=on_list_tools, on_call_tool=on_call_tool
+    )
     async with stdio_server() as (read_stream, write_stream):
         await server.run(read_stream, write_stream, server.create_initialization_options())
 
