@@ -9,6 +9,10 @@ tasks:
   - id: T1
     title: etabs-mcp server section, build pin, single topology and error pass-through
     files:
+      - "packages/eng-harness/src/eng_harness/adapters/etabs_mcp/__init__.py"  # amendment B-688: the new package
+      - "packages/eng-harness/src/eng_harness/servers/_session.py"  # amendment B-688: the build label tolerates a pin with no executable (spec 4.2)
+      - "packages/eng-harness/tests/unit/adapters/test_etabs_errors.py"  # amendment B-688: the error table tests
+      - "packages/eng-harness/tests/workflow/servers/test_session.py"  # amendment B-688: the build label case
       - "packages/eng-harness/pyproject.toml"  # public_modules entry for eng_harness.adapters.etabs_mcp
       - "packages/eng-harness/CHANGELOG.md"
       - "packages/eng-harness/src/eng_harness/servers/_config.py"
