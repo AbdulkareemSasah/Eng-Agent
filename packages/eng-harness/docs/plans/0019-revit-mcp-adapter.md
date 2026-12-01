@@ -293,9 +293,10 @@ role map ships as data. No task edits a protected path except `docs/local-testin
 ## 2. Tasks
 
 **T1 Config and build check** (spec §4.2, §4.3). `[servers.revit]` for `adapter = "revit-mcp"`: checkout
-key, single `main` role, required server timeout keys, build pin, required and forbidden options, the
-adapter-specific argv branch (no `--call-timeout-sec`, no `--audit-log`), and the commit/lock/fingerprint
-checks. The plan 0002 suite that reads these structures changes only in how it constructs them, never in
+key, single `main` role with harness classes `session`/`call`/`long` and `call_timeout_s`, server `--timeout-*`
+flags in `args`, `{ server_commit, uv_lock_sha256, version }` build pin **[changed: B-691]**, required and
+forbidden options, the adapter-specific argv branch (no `--call-timeout-sec`, no `--audit-log`), and the
+commit/lock/fingerprint checks. The plan 0002 suite that reads these structures changes only in how it constructs them, never in
 what it expects.
 
 **T2 Allowlist** (spec §4.4). The closed allowlist entries with kind, class, effect, confirm, units,

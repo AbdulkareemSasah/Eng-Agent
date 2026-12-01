@@ -199,7 +199,7 @@ pinned commit as the only source of reply shapes, never copied code.
 ## 2. Tasks
 
 **T1 Separation** (spec §4.2, §4.4, §4.8). `[servers.<name>]` with `adapter = "dxf-mcp"`, the build pin
-`{ dxf_mcp_commit, uv_lock_sha256, version }`, the `single`-topology refusal of a second role, the `plans`
+`{ server_commit, uv_lock_sha256, version }` **[changed: B-691]**, the `single`-topology refusal of a second role, the `plans`
 refusal, the timeout requirements (including the conditional convert fingerprint); `build_ports` selects the
 adapter by the section's `adapter` value and by `.dxf`/`.dwg` extension; the `dxf-mcp` allowlist header with the
 pinned tool-list fingerprint; the error pass-through table of §4.8 (with the interim mapping for `drawing_open`

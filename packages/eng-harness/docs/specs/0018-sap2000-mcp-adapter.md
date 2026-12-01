@@ -64,7 +64,9 @@ run by the real engine with the real `ToolPort` and `HostPort` of this spec agai
 ### 3.1 Server selection and allowlist
 
 - AC1. Given a `harness.toml` with `[servers.sap2000]` (`adapter = "sap2000-mcp"`, a launch command for the Python
-  server, `toolsets`, required per-class timeouts, and a `build` pin with the server commit and lock hash of §4.1),
+  server, `toolsets`, the server's `--timeout-*` flags in `args`, one `main` role serving harness classes
+  `["session", "call", "long"]` with `call_timeout_s`, required `client_grace_s`,
+  and a `build` pin `{ server_commit, uv_lock_sha256, version }` of §4.1) **[changed: B-691]**,
   and `[host_programs.sap2000]`, when loaded, then `ServersConfig` holds it; a missing adapter, an unknown toolset, a
   second role, or a missing timeout gives `ConfigError` naming the key; a model file name resolves `.SDB` to this
   server; a product different from the server's gives `INVALID_ARGUMENT` (`field: model`) before any call. Tests:
@@ -198,14 +200,14 @@ command = ["uv", "run", "--project", "<absolute path to sap2000-mcp>", "sap2000-
 args = ["--host-mode", "launch", "--toolsets", "<§4.3 toolsets>", "--timeout-fast", "<s>",
   "--timeout-normal", "<s>", "--timeout-long", "<s>", "--include-unverified"]
 env = {}                                  # added to a minimal inherited environment
-build = { sap2000_mcp_commit = "<40 hex>", lock_sha256 = "<64 hex>" }
+build = { server_commit = "<40 hex>", uv_lock_sha256 = "<64 hex>", version = "<server --version>" }  # **[changed: B-691]**
 host_key = "sap2000"
 client_grace_s = <required>
 max_restarts_per_run = 1                  # software setting
 shutdown_grace_s = 10                     # software setting
 
 [servers.sap2000.roles.main]
-classes = ["fast", "normal", "long"]      # single topology only (AC5)
+classes = ["session", "call", "long"]  # single topology only (AC5); harness classes, mapped in §4.3 **[changed: B-691]**
 call_timeout_s = <required>
 ```
 
@@ -214,16 +216,17 @@ Rules:
 1. The `command` is either `uv run --project <checkout> sap2000-mcp` (a Python server: no exe to hash) or an
    installed entry point; no default. The build pin is the server commit plus the hash of its lock file at that
    commit **[added]** (the exact lock file hashed is open question Q8; the recommendation is `uv.lock`).
-2. No timeout has a default (0002 §4.2 rule 1): `client_grace_s`, the role's `call_timeout_s` and the per-class
-   values passed as `--timeout-fast/normal/long` are required; the server defaults (10/60/7200 s) are printed by the
-   doctor for comparison only.
+   The pin shape is `{ server_commit, uv_lock_sha256, version }` **[changed: B-691]**.
+2. No timeout has a default (0002 §4.2 rule 1): the harness timeouts (`client_grace_s`, the role's `call_timeout_s`)
+   and the server values passed as `--timeout-fast/normal/long` in `args` are required **[changed: B-691]**;
+   the server defaults (10/60/7200 s) are printed by the doctor for comparison only.
 3. The adapter passes `--host-mode launch` without `--host-instance` (the server launches and owns its instance);
    `--toolsets` for exactly the toolsets of §4.3 the run needs (never `plans`, never `view`); `--include-unverified`
    until the owner records acceptance (SUPPORT.md: nothing verified yet), removed by the task that lands the first
    verified acceptance. Forbidden for runs: `--host-mode attach` (a run never drives the engineer's instance),
    `--keep-host-on-exit` (close_started owns the exit), `--no-backup` (the pre-write backup of foreign models stays
    on), `--allow-replace-model` and `--allow-view-on-attached` (attach-mode flags; runs do not attach).
-4. One role only (AC5). Every timeout class of §4.3 is served by it; the doctor's `single`-topology warning still
+4. One role only (AC5). Every harness class of §4.3 is served by it **[changed: B-691]**; the doctor's `single`-topology warning still
    applies (a hung read waits as long as an analysis).
 5. `host_programs.sap2000` names `SAP2000.exe` to recognise host instances, as in 0002 §4.2.
 
@@ -255,8 +258,10 @@ The server binds exactly one host instance for its whole process lifetime (migra
 
 ### 4.3 Allowlist (tool by tool)
 
-Kind, effect/action and `confirm` follow 0002 §4.5.1; timeout class is the server's own (`_meta.timeoutClass`,
-tools §n). `serve` means the adapter may call it; `not served` means `INVALID_ARGUMENT` before any call. Evidence
+Kind, effect/action and `confirm` follow 0002 §4.5.1; `timeout_class` is a harness class (`session`,
+`call`, `long`): server `fast` and `normal` → harness `call`, server `long` → harness `long`, and the
+session-start `sap_get_server_info` → harness `session` **[changed: B-691]**. `serve` means the adapter may call
+it; `not served` means `INVALID_ARGUMENT` before any call. Evidence
 is T (typed tool in the generated reference) plus the migration note; L marks what still needs the owner's live
 acceptance (§12). The reference below was read from `docs/tools.md` at server 0.1.0; the live listing (L0) is
 authoritative and any difference is a spec amendment, never a silent allowlist change. The adapter is a new
@@ -265,33 +270,34 @@ adapter: envelope, units, `op_id` and reconcile all differ by construction).
 
 | Tools | Status | Kind / effect, action | Timeout | `confirm` |
 |---|---|---|---|---|
-| `sap_get_server_info`, `sap_get_model_status` | serve | session / read, `plain` | fast | never |
-| `sap_reconcile_operation` | serve (adapter-internal; workflows do not call it) | session / read, `plain` | normal | never |
-| `sap_check_model` | serve | read / read, `plain` | normal | never |
-| `sap_create_model` | serve | session / write, `open` | normal | approved (L: blank models ship no sections; define after) |
-| `sap_open_model` | serve | session / write, `open` | normal | approved (owned by construction: runs only launch) |
-| `sap_save_model`, `sap_save_model_as` | serve | write / `save` | normal | approved |
-| `sap_close_model` | serve | session / write, `plain` | normal | approved |
-| `sap_delete_analysis_results` | serve (the unlock step, ADR-0031) | write / `unlock` | normal | approved; always-ask action `unlock` |
-| `sap_list_joints`, `sap_list_frames`, `sap_list_areas` | serve | read / read, `plain` | normal | never |
-| `sap_get_frame_details` (no label/design-orientation per SAP2000v1.dll), `sap_get_area_details`, `sap_get_joint_connectivity` | serve | read / read, `plain` | normal | never |
-| `sap_get_assigned_loads` | serve | read / read, `plain` | normal | never |
-| `sap_get_selection` | serve | read / read, `plain` | fast | never |
-| `sap_list_materials`, `sap_list_frame_sections`, `sap_list_area_sections`, `sap_list_load_patterns`, `sap_list_load_cases`, `sap_list_load_combinations`, `sap_list_groups`, `sap_list_constraints`, `sap_list_coordinate_systems`, `sap_list_section_cuts` | serve | read / read, `plain` | per-tool class from `_meta` (L0 confirms; reference shows fast for coordinate systems and selection, normal for joints, frames, tables, file and assign tools) | never |
-| `sap_define_materials`, `sap_define_frame_sections`, `sap_define_area_sections`, `sap_define_load_patterns`, `sap_define_load_cases`, `sap_define_load_combinations`, `sap_define_constraints`, `sap_define_groups`, `sap_define_coordinate_systems`, `sap_define_mass_source`, `sap_define_functions` | serve (SP-2 closes) | write / write, `plain` | per-tool class from `_meta` (L0 confirms) | approved |
-| `sap_delete_definitions` (patterns, combinations and other definition families) | serve | write / `delete` | per-tool class from `_meta` (L0 confirms) | approved |
-| `sap_add_frames`, `sap_add_areas` | serve | write / write, `plain` | per-tool class from `_meta` (L0 confirms) | approved |
-| `sap_assign_frame_sections`, `sap_assign_area_sections` | serve | write / write, `plain` | per-tool class from `_meta` (L0 confirms) | approved |
-| `sap_assign_restraints`, `sap_assign_joint_loads`, `sap_assign_frame_loads`, `sap_assign_area_loads` | serve (read back through the matching list or `sap_get_assigned_loads`) | write / write, `plain` | normal for the three assign-loads tools (reference); per-tool class from `_meta` for restraints (L0 confirms) | approved |
-| `sap_assign_frame_local_axes`, `sap_assign_area_local_axes` | serve (SP-5 partial: axes readable and writable; orientation verdicts stay out) | write / write, `plain` | per-tool class from `_meta` (L0 confirms) | approved |
-| `sap_set_run_cases` | serve (SP-6 closes) | write / write, `plain` | normal (reference; L0 confirms) | approved |
+| `sap_get_server_info` | serve | session / read, `plain` | session | never |
+| `sap_get_model_status` | serve | read / read, `plain` | call | never |
+| `sap_reconcile_operation` | serve (adapter-internal; workflows do not call it) | session / read, `plain` | call | never |
+| `sap_check_model` | serve | read / read, `plain` | call | never |
+| `sap_create_model` | serve | session / write, `open` | call | approved (L: blank models ship no sections; define after) |
+| `sap_open_model` | serve | session / write, `open` | call | approved (owned by construction: runs only launch) |
+| `sap_save_model`, `sap_save_model_as` | serve | write / `save` | call | approved |
+| `sap_close_model` | serve | session / write, `plain` | call | approved |
+| `sap_delete_analysis_results` | serve (the unlock step, ADR-0031) | write / `unlock` | call | approved; always-ask action `unlock` |
+| `sap_list_joints`, `sap_list_frames`, `sap_list_areas` | serve | read / read, `plain` | call | never |
+| `sap_get_frame_details` (no label/design-orientation per SAP2000v1.dll), `sap_get_area_details`, `sap_get_joint_connectivity` | serve | read / read, `plain` | call | never |
+| `sap_get_assigned_loads` | serve | read / read, `plain` | call | never |
+| `sap_get_selection` | serve | read / read, `plain` | call | never |
+| `sap_list_materials`, `sap_list_frame_sections`, `sap_list_area_sections`, `sap_list_load_patterns`, `sap_list_load_cases`, `sap_list_load_combinations`, `sap_list_groups`, `sap_list_constraints`, `sap_list_coordinate_systems`, `sap_list_section_cuts` | serve | read / read, `plain` | call | never |
+| `sap_define_materials`, `sap_define_frame_sections`, `sap_define_area_sections`, `sap_define_load_patterns`, `sap_define_load_cases`, `sap_define_load_combinations`, `sap_define_constraints`, `sap_define_groups`, `sap_define_coordinate_systems`, `sap_define_mass_source`, `sap_define_functions` | serve (SP-2 closes) | write / write, `plain` | call | approved |
+| `sap_delete_definitions` (patterns, combinations and other definition families) | serve | write / `delete` | call | approved |
+| `sap_add_frames`, `sap_add_areas` | serve | write / write, `plain` | call | approved |
+| `sap_assign_frame_sections`, `sap_assign_area_sections` | serve | write / write, `plain` | call | approved |
+| `sap_assign_restraints`, `sap_assign_joint_loads`, `sap_assign_frame_loads`, `sap_assign_area_loads` | serve (read back through the matching list or `sap_get_assigned_loads`) | write / write, `plain` | call | approved |
+| `sap_assign_frame_local_axes`, `sap_assign_area_local_axes` | serve (SP-5 partial: axes readable and writable; orientation verdicts stay out) | write / write, `plain` | call | approved |
+| `sap_set_run_cases` | serve (SP-6 closes) | write / write, `plain` | call (reference) | approved |
 | `sap_run_analysis` (`wait` true/false) | serve | analysis / `analysis` | long | approved |
-| `sap_get_analysis_status` | serve | read / read, `plain` | fast | never |
-| `sap_get_joint_reactions`, `sap_get_frame_forces`, `sap_get_base_reactions` | serve | read / read, `plain` | normal | never |
+| `sap_get_analysis_status` | serve | read / read, `plain` | call | never |
+| `sap_get_joint_reactions`, `sap_get_frame_forces`, `sap_get_base_reactions` | serve | read / read, `plain` | call | never |
 | `sap_run_design` (`design_kind`) | serve | design / `design` | long | approved |
-| `sap_get_design_results`, `sap_list_design_combinations` | serve (SP-3: concrete non-beam results stay a gap until §12) | read / read, `plain` | normal | never |
-| `sap_list_tables`, `sap_get_table_fields`, `sap_read_table` | serve (read-only; toolset enabled only when needed; SP-4 closes for reads) | read / read, `plain` | normal | never |
-| `sap_export_joint` | serve | read / read, `plain` | normal | never |
+| `sap_get_design_results`, `sap_list_design_combinations` | serve (SP-3: concrete non-beam results stay a gap until §12) | read / read, `plain` | call | never |
+| `sap_list_tables`, `sap_get_table_fields`, `sap_read_table` | serve (read-only; toolset enabled only when needed; SP-4 closes for reads) | read / read, `plain` | call | never |
+| `sap_export_joint` | serve | read / read, `plain` | call | never |
 | `plans` toolset (`sap_run_plan`, `sap_check_plan`, `sap_save_plan`, `sap_get_plan`, `sap_list_plans`, `sap_delete_plan`) | not served (the harness owns sequencing; server plans are a composition mechanism, refused like scripts) | — | — | — |
 | `view` toolset (11 tools: windows, capture, zoom, results display) | not served in v1 (no workflow names viewport work; owner question Q11) | — | — | — |
 | `sap_add_joints`, `sap_add_cables`, `sap_add_tendons`, `sap_add_solids`, `sap_add_links`, `sap_move_objects`, `sap_delete_objects`, `sap_delete_loads` | not served in v1 (no workflow names them; SP-8) | — | — | — |
@@ -389,8 +395,8 @@ scripts live in `acceptance/scripts/` (owner only). When a recording exists for 
 ### 4.10 Doctor rows
 
 `eng-harness doctor` keeps the rows of 0002 §4.9 with SAP2000 substitutions: the server command exists and is
-executable; the build pin fields (`sap2000_mcp_commit`, `lock_sha256`) match the checkout or the installed package
-(Q8); the live `tools/list` fingerprint (brief start, no host launched) matches the allowlist; installed host
+executable; the build pin fields (`server_commit`, `uv_lock_sha256`, `version`) match the checkout or the installed package
+(Q8) **[changed: B-691]**; the live `tools/list` fingerprint (brief start, no host launched) matches the allowlist; installed host
 programs from `[host_programs.sap2000]`; integrity level, workspace, the `single`-topology warning (always shown
 for this adapter), lock directory, unreleased tools. A row that needs the host program is `skip` without it.
 
@@ -436,7 +442,7 @@ SAP2000 as the frame model.
 |---|---|---|---|---|---|
 | `op_id` (every write) | string (ULID) | n/a | max 200 | no | adapter-generated, journaled |
 | `confirm` (writes, destructive tools) | bool | n/a | true only under an approval | no | engine approval |
-| `call_timeout_s`, `client_grace_s`, per-class timeouts | int/float | s | >= 1, required, no default | no | `harness.toml` |
+| `call_timeout_s`, `client_grace_s` (harness) and the server `--timeout-*` values in `args` | int/float | s | >= 1, required, no default | no | `harness.toml` **[changed: B-691]** |
 | `cases`, `combos`, `names`, `objects`, `limit`, `offset`, `steps`, `step_types` (readers) | arrays/int | n/a | server paging bounds | no | workflow step |
 | Outputs | envelopes of the kinds of §4.5 and §4.7 | canonical | - | - | adapter |
 
@@ -490,7 +496,7 @@ issue reuse (no new issue codes: absences reuse the 0012 mechanism). `eng-contra
 
 | Id | Question or gap | Owner | Recommendation |
 |---|---|---|---|
-| Q1 | Single topology and the timeout mapping: one role serves fast, normal and long through `--timeout-fast/normal/long` | Owner | Accept §4.1 (the server holds the open model; a second process cannot act on it) |
+| Q1 | Single topology and the timeout mapping: one role serves the harness classes `session`, `call`, `long`; the server's `--timeout-fast/normal/long` travel in `args` **[changed: B-691]** | Owner | Accept §4.1 (the server holds the open model; a second process cannot act on it) |
 | Q2 | Supported SAP2000 versions: none verified; 26 pending owner acceptance | Owner | Pin 26 once accepted; any other version is refused by the build check until listed |
 | Q3 | Fake server under `tests/fakes/` now, real server in `--host-mode fake` as a dev dependency later (needs a package ADR) | Owner | Route A now; route B after live acceptance through that ADR |
 | Q4 | v1 route to a model: engineer-prepared `.SDB` (as in 0012) or `sap_create_model` plus `define_*` | Owner | Serve the tool, keep the prepared route valid; decide after the blank-model live check |
@@ -502,14 +508,14 @@ issue reuse (no new issue codes: absences reuse the 0012 mechanism). `eng-contra
 | Q10 | Retirement of the 0012 SAP2000 product after the live check passes | Owner | Retire (lead recommendation, §4.12); one owner-gated plan task |
 | Q11 | `view` toolset (capture, windows, results display) in a later spec | Owner | Not in v1; serve only when a workflow names viewport work |
 | Q12 | `sap_export_model` (text export inside the workspace) and further result readers | Owner | Not in v1; serve when a workflow names them |
-| A1 | **[added]** adapter name, `single` topology requirement, commit-plus-lock build pin, `op_id`-per-step with server-side reconcile as the outcome source, suffix-based units, no read cache, plans/view toolsets refused | Owner | Accept with this spec |
+| A1 | **[added]** adapter name, `single` topology requirement, `{ server_commit, uv_lock_sha256, version }` build pin **[changed: B-691]**, `op_id`-per-step with server-side reconcile as the outcome source, suffix-based units, no read cache, plans/view toolsets refused | Owner | Accept with this spec |
 
 ## 12. Needs local test
 
 Listed in `docs/local-testing.md` by the plan (no host program runs in CI), on a copy of a frame model, SAP2000 26:
 
-- L0. `sap2000-mcp --list-tools --include-unverified` (and `--json`): the served set and every `_meta.timeoutClass`
-  against §4.3; the fingerprint against the allowlist header. (Could not run in this session: no shell.)
+- L0. `sap2000-mcp --list-tools --include-unverified` (and `--json`): the served set and every served tool's
+  harness class against §4.3 **[changed: B-691]**; the fingerprint against the allowlist header. (Could not run in this session: no shell.)
 - L1. Server start with the §4.1 flags, hidden launch, the pid from `sap_get_server_info`, survival after unrelated
   calls, stop-on-server-exit, and the exit of the launched instance (AC6, AC8).
 - L2. `sap_open_model` and `sap_save_model` on `.SDB`: hash change, backup behavior, copy equality (AC6).

@@ -65,7 +65,7 @@ and everything unverified stays unverified: no claim of a live result is made by
 | Candidate | Finding | Decision |
 |---|---|---|
 | 0008 SAFE path (CSI adapter product profile, field-mapped tables, gaps SG-1 to SG-9) | Product-specific code in `adapters/csi/products/_safe*.py`, `_safe_tables.toml`, and the SAFE entries of `adapters/csi/_allowlist.toml` | Retired after the owner's live check passes (§4.10, plan task T9); this spec reuses its kind names, its workflow step order, and its local-check list shape, not its code |
-| 0002 framework (server lifecycle, build check, host lock, process guard, ledger, reconciliation, record mode, doctor, error table) | Product-neutral except the `sasaah-csi-mcp` start options, the `target` parameter, the timeout-class words (`session`, `call`, `long`), and Sasaah-specific build pins | Reused unchanged; the new adapter adds its own section shape, start flags, class words (`fast`, `normal`, `long`), build pin, and error rows (§4) |
+| 0002 framework (server lifecycle, build check, host lock, process guard, ledger, reconciliation, record mode, doctor, error table) | Product-neutral except the `sasaah-csi-mcp` start options, the `target` parameter, the timeout-class words (`session`, `call`, `long`), and Sasaah-specific build pins | Reused unchanged; the new adapter adds its own section shape, start flags, the unified `build` pin of §4.1, and error rows (§4). The server's own classes (`fast`, `normal`, `long`) map to harness classes once in §4.3 and never appear as harness classes **[changed: B-691]** |
 | `safe-mcp` 0.1.0 (93 registered tools; 87 in the harness-relevant toolsets) | Typed tools with Pydantic inputs, explicit physical bounds, canonical boundary units (`mm`, `kN`, `kN.m`, `MPa`, `kPa`, `kN/m3`), structured envelopes with `kind`, `summary`, `complete`, `warnings`, and `provenance.host` (`program`, `version`, `pid`, `model_path`, `model_id`, `model_revision`); error and precondition vocabularies identical in code to the contract's; `outputSchema` per tool | The harness maps replies into its kinds instead of wrapping raw tables; the error mapping is 1:1 except four precondition names the contract lacks (Q3, §4.7) |
 | PLAN §18.1 correspondence table, §16.1 SG map | Every Sasaah tool the Eng-Agent adapter consumes has a named `safe-mcp` successor except `csi_db_tables_apply` (no successor by D-03) and the design-result tools (M5); the nine SG gaps each name their tool | Followed tool by tool in §4.3; the table-read path (`list_tables`, `get_table_fields`, `read_table`) is kept only for owner diagnosis and table-backed read-back, never as a workflow table API |
 | S-12 inventory, 83 tools | The schema reference behind the 0008 fingerprint | Not reused: the fingerprint is recomputed over the `safe-mcp` allowlist from its live `tools/list` (§4.1) |
@@ -80,10 +80,11 @@ real engine with the real `ToolPort` and `HostPort` against the fake.
 
 ### 3.1 Server configuration and build
 
-- AC1. Given a `harness.toml` with `[servers.safe]` (`adapter = "safe-mcp"`, `command`, `args`,
-  `build = { repo_commit, lock_sha256 }`, own `host_key`, one `main` role serving classes
-  `["fast", "normal", "long"]`, required `timeout_fast_s`, `timeout_normal_s`, `timeout_long_s`,
-  `client_grace_s`, and `[host_programs.safe]`), when loaded, then `ServersConfig` holds the section;
+- AC1. Given a `harness.toml` with `[servers.safe]` (`adapter = "safe-mcp"`, `command`, `args`
+  (carrying the server's `--timeout-fast`, `--timeout-normal`, `--timeout-long` flags),
+  `build = { server_commit, uv_lock_sha256, version }`, own `host_key`, one `main` role serving harness classes
+  `["session", "call", "long"]` with `call_timeout_s`, required `client_grace_s`,
+  and `[host_programs.safe]`) **[changed: B-691]**, when loaded, then `ServersConfig` holds the section;
   a missing adapter, a second role, a missing timeout, a `toolsets` entry naming `plans`, `view`, or
   `host_design`, or `host_mode` other than `launch` give `ConfigError` naming the key. Test:
   `tests/unit/servers/test_config.py::test_safe_mcp_server_section`,
@@ -92,7 +93,7 @@ real engine with the real `ToolPort` and `HostPort` against the fake.
   gives `INVALID_ARGUMENT` (`field: model`) before any call. Test:
   `tests/unit/adapters/test_safe_mcp_products.py::test_product_by_extension`.
 - AC3. Given the allowlist, when loaded, then every entry has `kind`, `effect`, `timeout_class` (one of
-  `fast`, `normal`, `long`), `confirm`, and, for every `write`, a read-back helper; a tool outside it
+  `session`, `call`, `long`, mapped once from the server classes in §4.3) **[changed: B-691]**, `confirm`, and, for every `write`, a read-back helper; a tool outside it
   (for example `safe_run_plan`, `safe_export_view_image`, or any `safe-mcp` tool of §4.3 not served in
   v1) gives `INVALID_ARGUMENT` (`field: tool`); the deny list (any name containing `script`, `invoke`,
   `eval`, or `tables_apply`) is refused even if a future server lists one. Tests:
@@ -251,18 +252,18 @@ command = "<absolute path to uv>"
 args = ["run", "--project", "<absolute path to the safe-mcp checkout>", "--no-sync", "--locked",
   "safe-mcp", "--host-mode", "launch", "--toolsets",
   "core,read,file,define,edit,loads,analysis,results,tables",
-  "--timeout-fast", "<from timeout_fast_s>", "--timeout-normal", "<from timeout_normal_s>",
-  "--timeout-long", "<from timeout_long_s>",
+  "--timeout-fast", "<s>", "--timeout-normal", "<s>",  # server-side timeouts live in args, not in section keys **[changed: B-691]**
+  "--timeout-long", "<s>",
   "--workspace", "<run workspace>", "--plans-dir", "<run workspace>/.eng/safe-mcp-plans"]
 env = {}
 client_grace_s = <required>
 max_restarts_per_run = 1
 shutdown_grace_s = 10
-build = { repo_commit = "<40 hex>", lock_sha256 = "<64 hex>" }
+build = { server_commit = "<40 hex>", uv_lock_sha256 = "<64 hex>", version = "<server --version>" }  # **[changed: B-691]**
 host_key = "safe"
 
 [servers.safe.roles.main]          # single topology: one process serves every class (Q1)
-classes = ["fast", "normal", "long"]
+classes = ["session", "call", "long"]  # harness classes; §4.3 maps the server classes once **[changed: B-691]**
 call_timeout_s = <required>        # covers the longest class served; the client backstop per call is the class timeout + client_grace_s
 
 [host_programs.safe]
@@ -270,9 +271,10 @@ executables = ["SAFE.exe"]
 install_dirs = ["<optional install folders, checked by doctor>"]
 ```
 
-Rules (0002 §4.2 as adapted): every timeout is named in `harness.toml` (`timeout_fast_s`,
-`timeout_normal_s`, `timeout_long_s`, each ≥ 1 s, no defaults); the adapter passes all three class
-flags to the one role process, so no server default ever governs a run. `command` is `uv` and the
+Rules (0002 §4.2 as adapted): the harness timeouts are the `main` role's `call_timeout_s` and
+`client_grace_s` (each ≥ 1 s, no defaults); the server's own timeouts travel in `args` as `--timeout-fast`,
+`--timeout-normal`, `--timeout-long`, so no server default ever governs a run **[changed: B-691]**.
+`command` is `uv` and the
 project is the pinned checkout; `--no-sync --locked` (both named by `uv run --help`) keep the start
 offline and fail on a changed lockfile instead of resolving. An installed entry point (`safe-mcp` on
 `PATH` from a pinned install) is allowed as an alternative `command` with no `args` prefix; the build
@@ -308,10 +310,10 @@ not start is never touched. The harness machine-level host lock (0002 §4.4.1) a
 per-instance lock file coexist: the first guards engines against each other, the second guards server
 processes against each other (a second process binding the same live instance gets `HOST_LOCKED`, AC5).
 
-**Single topology (Q1).** Because a second server process cannot bind the same live instance, the `long`
-class is served by the same process as `fast` and `normal`. The doctor warns for the `single` topology
-as 0002 §4.2 rule 2 says (a hung read then waits as long as an analysis). Timeout classes keep their
-server meanings: `fast` 10 s, `normal` 60 s, `long` 7200 s defaults replaced by the configured values;
+**Single topology (Q1).** Because a second server process cannot bind the same live instance, all three
+harness classes are served by the same process. The doctor warns for the `single` topology
+as 0002 §4.2 rule 2 says (a hung read then waits as long as an analysis). The server classes keep their
+meanings: `fast` 10 s, `normal` 60 s, `long` 7200 s defaults replaced by the `args` values **[changed: B-691]**;
 the client backstop is the class timeout plus `client_grace_s`, with the same wedge rules as 0002
 §4.5.6 (`HOST_WEDGED` until the stuck call returns; the server never swaps the worker thread).
 
@@ -331,10 +333,10 @@ harness working copy are different layers (host file vs run folder) and both sta
 
 ### 4.3 Tool allowlist
 
-`adapters/safe_mcp/_allowlist.toml`: header `adapter`, `repo_commit`, `lock_sha256`,
+`adapters/safe_mcp/_allowlist.toml`: header `adapter`, `server_commit`, `uv_lock_sha256`, `version`,
 `tool_fingerprint`, `fingerprint_source` (`output-schema` until a recording replaces it, then
-`recording`), and one `[[tool]]` entry per tool with `kind` (`read`, `write`, `analysis`, `design`,
-`session`), `timeout_class` (`fast`, `normal`, `long`), `effect` (`read` or `write`), `action`
+`recording`) **[changed: B-691]**, and one `[[tool]]` entry per tool with `kind` (`read`, `write`, `analysis`, `design`,
+`session`), `timeout_class` (`session`, `call`, `long`) **[changed: B-691]**, `effect` (`read` or `write`), `action`
 (engine `ToolInfo`: `plain`, `open`, `save`, `analysis`, `design`, `delete`), `args_model`,
 `result_kind`, `units` (`boundary`: quantities follow the boundary-unit contract of PLAN §9.1,
 converted by `eng_contract.units`; `none`: no quantity), `confirm` (`never` or `approved`; no `owned`:
@@ -342,88 +344,91 @@ attachment refusal is enforced by the server itself, §4.2), and `readback` (req
 `write`). The `plans` toolset (6 tools) is never enabled; the read extras, the FE result extras, and
 the unimplemented design and view tools are not served in v1 (second table). Tool facts below come from
 `safe-mcp --list-tools --include-unverified` and the tool sources at the pinned commit.
+Server classes map to harness classes once: server `fast` and `normal` → harness `call`, server
+`long` → harness `long`, and the session-start `safe_get_server_info` → harness `session`; the `Class`
+column below names the harness class **[changed: B-691]**.
 
 | Tool | Kind | Effect | Class | Confirm | Read-back / notes |
 |---|---|---|---|---|---|
-| `safe_get_server_info` | session | read | fast | never | running instances, capabilities, plan count; no host needed |
-| `safe_get_model_status` | read | read | fast | never | identity, path, revision, `dirty`, lock, analysis, units state |
-| `safe_check_model` | read | read | normal | never | §4.7 issue codes; `dirty` clears after it |
-| `safe_reconcile_operation` | session | read | fast | never | `applied`, `partial` (with missing), `not_applied`, with evidence |
-| `safe_list_stories` | read | read | fast | never | empty on footing models (L9) |
-| `safe_list_grids` | read | read | fast | never | `model.grid_system/1` |
-| `safe_list_joints` | read | read | normal | never | `harness.model_points/1` |
-| `safe_list_frames` | read | read | normal | never | `model.frame_placements/1`, `kind: other` |
-| `safe_list_areas` | read | read | normal | never | `model.area_placements/1` |
-| `safe_list_materials` | read | read | fast | never | `model.materials/1` (AC11) |
-| `safe_list_frame_sections` | read | read | fast | never | ground-beam sections |
-| `safe_list_area_sections` | read | read | fast | never | `model.sections/1` (AC11) |
-| `safe_list_spring_properties` | read | read | fast | never | `harness.safe_soil_supports/1` (AC12) |
-| `safe_list_load_patterns` | read | read | fast | never | `model.load_set/1` |
-| `safe_list_load_cases` | read | read | fast | never | `model.load_set/1` |
-| `safe_list_load_combinations` | read | read | fast | never | `model.load_set/1` |
-| `safe_list_groups` | read | read | fast | never | per-footing groups (SG-6 route) |
-| `safe_list_tendons` | read | read | fast | never | helper: read-back of tendon writes (evidence only; no tendon kind in v1) |
-| `safe_list_design_strips` | read | read | fast | never | helper: read-back of `safe_define_design_strips` when verified (G5) |
-| `safe_get_frame_details` | read | read | normal | never | helper: read-back of frame assignments (releases, offsets, modifiers) |
-| `safe_get_area_details` | read | read | normal | never | helper: vertices, spring assignment; read-back of moves |
-| `safe_get_assigned_loads` | read | read | normal | never | helper: read-back of every load write (AC17) |
-| `safe_create_model` | session | write | normal | approved | `InitializeNewModel` then `NewBlank` (SG-1) |
-| `safe_open_model` | session | read | normal | never | `.FDB` only; working copy and restore |
-| `safe_save_model` | session | write | normal | approved | `confirm` on overwrite; reports `saved_to` and whether results survived |
-| `safe_save_model_as` | session | write | normal | approved | lineage copy; `derived_from` recorded |
-| `safe_close_model` | session | read | fast | never | model replaced by blank untitled (no close-without-new); instance untouched |
-| `safe_export_model` | read | read | normal | never | F2K text export for owner diagnosis; no F2K import exists (G3) |
-| `safe_define_stories` | write | write | normal | approved | read-back `safe_list_stories` |
-| `safe_add_grid_systems` | write | write | normal | approved | read-back `safe_list_grids` |
-| `safe_define_materials` | write | write | normal | approved | read-back `safe_list_materials` |
-| `safe_define_frame_sections` | write | write | normal | approved | read-back `safe_list_frame_sections` |
-| `safe_define_frame_section_reinforcement` | write | write | normal | approved | read-back frame details |
-| `safe_define_area_sections` | write | write | normal | approved | slab/drop/stiff/mat/footing/ribbed/waffle (SG-2); read-back `safe_list_area_sections` |
-| `safe_define_tendon_sections` | write | write | normal | approved | helper read-back `safe_list_tendons` |
-| `safe_define_spring_properties` | write | write | normal | approved | nonlinearity enum explicit (SG-3); read-back `safe_list_spring_properties` |
-| `safe_define_load_patterns` | write | write | normal | approved | native types incl. `SuperDead`; read-back `safe_list_load_patterns` |
-| `safe_define_load_cases` | write | write | normal | approved | read-back `safe_list_load_cases` |
-| `safe_define_load_combinations` | write | write | normal | approved | `linear_add`, `envelope`, `abs_add`, `srss`, `range_add`; read-back `safe_list_load_combinations` |
-| `safe_define_groups` | write | write | normal | approved | read-back `safe_list_groups` |
-| `safe_define_design_strips` | write | write | normal | approved | coverage pending V-16 (G5); served, read back from strips list when verified (L-phase) |
-| `safe_delete_definitions` | write | write | normal | approved | refuses referenced definitions with `CONFLICT`; delete always asks |
-| `safe_set_analysis_options` | write | write | normal | approved | `two_d_only` etc.; field-level merge |
-| `safe_add_joints` | write | write | normal | approved | global mm coords; read-back `safe_list_joints` |
-| `safe_add_frames` | write | write | normal | approved | read-back `safe_list_frames` |
-| `safe_add_areas` | write | write | normal | approved | at `z = 0` only, else `OUT_OF_RANGE`; read-back `safe_list_areas` |
-| `safe_add_tendons` | write | write | normal | approved | helper read-back `safe_list_tendons` |
-| `safe_move_objects` | write | write | normal | approved | delete + re-add with restored assignments, declared in the changeset (SG-4); in-place moves need `confirm` |
-| `safe_delete_objects` | write | write | normal | approved | `confirm`; delete always asks |
-| `safe_assign_frame_sections` | write | write | normal | approved | read-back `safe_list_frames` |
-| `safe_assign_area_sections` | write | write | normal | approved | read-back `safe_list_areas` |
-| `safe_assign_area_springs` | write | write | normal | approved | (SG-3); read-back `safe_get_area_details` |
-| `safe_assign_frame_releases` | write | write | normal | approved | helper read-back `safe_get_frame_details` |
-| `safe_assign_frame_end_offsets` | write | write | normal | approved | helper read-back `safe_get_frame_details` |
-| `safe_assign_frame_insertion_points` | write | write | normal | approved | helper read-back `safe_get_frame_details` |
-| `safe_assign_frame_modifiers` | write | write | normal | approved | helper read-back `safe_get_frame_details` |
-| `safe_assign_area_modifiers` | write | write | normal | approved | read-back `safe_get_area_details` |
-| `safe_assign_area_openings` | write | write | normal | approved | read-back `safe_get_area_details` |
-| `safe_assign_restraints` | write | write | normal | approved | read-back `safe_list_joints` |
-| `safe_assign_joint_springs` | write | write | normal | approved | read-back `safe_list_joints` |
-| `safe_assign_line_springs` | write | write | normal | approved | helper read-back `safe_get_frame_details` / `safe_get_area_details` |
-| `safe_assign_groups` | write | write | normal | approved | read-back `safe_list_groups` |
-| `safe_assign_tendon_properties` | write | write | normal | approved | helper read-back `safe_list_tendons` |
-| `safe_assign_joint_loads` | write | write | normal | approved | batches to 500; zero clears; `x_dim_mm`, `y_dim_mm` (AC14, AC15) |
-| `safe_assign_frame_loads` | write | write | normal | approved | typed directions; v1 serves gravity (H-G2 closed-for-SAFE, §11) |
-| `safe_assign_area_loads` | write | write | normal | approved | gravity default (code 10), `+z` code 6 explicit |
-| `safe_assign_tendon_loads` | write | write | normal | approved | coverage pending V-15 (G4); served, reconciled when verified |
-| `safe_delete_loads` | write | write | normal | approved | `confirm`; delete always asks |
-| `safe_set_run_cases` | write | write | normal | approved | read-back `safe_get_analysis_status` |
+| `safe_get_server_info` | session | read | session | never | running instances, capabilities, plan count; no host needed |
+| `safe_get_model_status` | read | read | call | never | identity, path, revision, `dirty`, lock, analysis, units state |
+| `safe_check_model` | read | read | call | never | §4.7 issue codes; `dirty` clears after it |
+| `safe_reconcile_operation` | session | read | call | never | `applied`, `partial` (with missing), `not_applied`, with evidence |
+| `safe_list_stories` | read | read | call | never | empty on footing models (L9) |
+| `safe_list_grids` | read | read | call | never | `model.grid_system/1` |
+| `safe_list_joints` | read | read | call | never | `harness.model_points/1` |
+| `safe_list_frames` | read | read | call | never | `model.frame_placements/1`, `kind: other` |
+| `safe_list_areas` | read | read | call | never | `model.area_placements/1` |
+| `safe_list_materials` | read | read | call | never | `model.materials/1` (AC11) |
+| `safe_list_frame_sections` | read | read | call | never | ground-beam sections |
+| `safe_list_area_sections` | read | read | call | never | `model.sections/1` (AC11) |
+| `safe_list_spring_properties` | read | read | call | never | `harness.safe_soil_supports/1` (AC12) |
+| `safe_list_load_patterns` | read | read | call | never | `model.load_set/1` |
+| `safe_list_load_cases` | read | read | call | never | `model.load_set/1` |
+| `safe_list_load_combinations` | read | read | call | never | `model.load_set/1` |
+| `safe_list_groups` | read | read | call | never | per-footing groups (SG-6 route) |
+| `safe_list_tendons` | read | read | call | never | helper: read-back of tendon writes (evidence only; no tendon kind in v1) |
+| `safe_list_design_strips` | read | read | call | never | helper: read-back of `safe_define_design_strips` when verified (G5) |
+| `safe_get_frame_details` | read | read | call | never | helper: read-back of frame assignments (releases, offsets, modifiers) |
+| `safe_get_area_details` | read | read | call | never | helper: vertices, spring assignment; read-back of moves |
+| `safe_get_assigned_loads` | read | read | call | never | helper: read-back of every load write (AC17) |
+| `safe_create_model` | session | write | call | approved | `InitializeNewModel` then `NewBlank` (SG-1) |
+| `safe_open_model` | session | read | call | never | `.FDB` only; working copy and restore |
+| `safe_save_model` | session | write | call | approved | `confirm` on overwrite; reports `saved_to` and whether results survived |
+| `safe_save_model_as` | session | write | call | approved | lineage copy; `derived_from` recorded |
+| `safe_close_model` | session | read | call | never | model replaced by blank untitled (no close-without-new); instance untouched |
+| `safe_export_model` | read | read | call | never | F2K text export for owner diagnosis; no F2K import exists (G3) |
+| `safe_define_stories` | write | write | call | approved | read-back `safe_list_stories` |
+| `safe_add_grid_systems` | write | write | call | approved | read-back `safe_list_grids` |
+| `safe_define_materials` | write | write | call | approved | read-back `safe_list_materials` |
+| `safe_define_frame_sections` | write | write | call | approved | read-back `safe_list_frame_sections` |
+| `safe_define_frame_section_reinforcement` | write | write | call | approved | read-back frame details |
+| `safe_define_area_sections` | write | write | call | approved | slab/drop/stiff/mat/footing/ribbed/waffle (SG-2); read-back `safe_list_area_sections` |
+| `safe_define_tendon_sections` | write | write | call | approved | helper read-back `safe_list_tendons` |
+| `safe_define_spring_properties` | write | write | call | approved | nonlinearity enum explicit (SG-3); read-back `safe_list_spring_properties` |
+| `safe_define_load_patterns` | write | write | call | approved | native types incl. `SuperDead`; read-back `safe_list_load_patterns` |
+| `safe_define_load_cases` | write | write | call | approved | read-back `safe_list_load_cases` |
+| `safe_define_load_combinations` | write | write | call | approved | `linear_add`, `envelope`, `abs_add`, `srss`, `range_add`; read-back `safe_list_load_combinations` |
+| `safe_define_groups` | write | write | call | approved | read-back `safe_list_groups` |
+| `safe_define_design_strips` | write | write | call | approved | coverage pending V-16 (G5); served, read back from strips list when verified (L-phase) |
+| `safe_delete_definitions` | write | write | call | approved | refuses referenced definitions with `CONFLICT`; delete always asks |
+| `safe_set_analysis_options` | write | write | call | approved | `two_d_only` etc.; field-level merge |
+| `safe_add_joints` | write | write | call | approved | global mm coords; read-back `safe_list_joints` |
+| `safe_add_frames` | write | write | call | approved | read-back `safe_list_frames` |
+| `safe_add_areas` | write | write | call | approved | at `z = 0` only, else `OUT_OF_RANGE`; read-back `safe_list_areas` |
+| `safe_add_tendons` | write | write | call | approved | helper read-back `safe_list_tendons` |
+| `safe_move_objects` | write | write | call | approved | delete + re-add with restored assignments, declared in the changeset (SG-4); in-place moves need `confirm` |
+| `safe_delete_objects` | write | write | call | approved | `confirm`; delete always asks |
+| `safe_assign_frame_sections` | write | write | call | approved | read-back `safe_list_frames` |
+| `safe_assign_area_sections` | write | write | call | approved | read-back `safe_list_areas` |
+| `safe_assign_area_springs` | write | write | call | approved | (SG-3); read-back `safe_get_area_details` |
+| `safe_assign_frame_releases` | write | write | call | approved | helper read-back `safe_get_frame_details` |
+| `safe_assign_frame_end_offsets` | write | write | call | approved | helper read-back `safe_get_frame_details` |
+| `safe_assign_frame_insertion_points` | write | write | call | approved | helper read-back `safe_get_frame_details` |
+| `safe_assign_frame_modifiers` | write | write | call | approved | helper read-back `safe_get_frame_details` |
+| `safe_assign_area_modifiers` | write | write | call | approved | read-back `safe_get_area_details` |
+| `safe_assign_area_openings` | write | write | call | approved | read-back `safe_get_area_details` |
+| `safe_assign_restraints` | write | write | call | approved | read-back `safe_list_joints` |
+| `safe_assign_joint_springs` | write | write | call | approved | read-back `safe_list_joints` |
+| `safe_assign_line_springs` | write | write | call | approved | helper read-back `safe_get_frame_details` / `safe_get_area_details` |
+| `safe_assign_groups` | write | write | call | approved | read-back `safe_list_groups` |
+| `safe_assign_tendon_properties` | write | write | call | approved | helper read-back `safe_list_tendons` |
+| `safe_assign_joint_loads` | write | write | call | approved | batches to 500; zero clears; `x_dim_mm`, `y_dim_mm` (AC14, AC15) |
+| `safe_assign_frame_loads` | write | write | call | approved | typed directions; v1 serves gravity (H-G2 closed-for-SAFE, §11) |
+| `safe_assign_area_loads` | write | write | call | approved | gravity default (code 10), `+z` code 6 explicit |
+| `safe_assign_tendon_loads` | write | write | call | approved | coverage pending V-15 (G4); served, reconciled when verified |
+| `safe_delete_loads` | write | write | call | approved | `confirm`; delete always asks |
+| `safe_set_run_cases` | write | write | call | approved | read-back `safe_get_analysis_status` |
 | `safe_run_analysis` | analysis | write | long | approved | `SetRunCaseFlag` all then run; `wait` true; saves file, locks (AC19) |
-| `safe_get_analysis_status` | read | read | fast | never | raw codes 1–4, lock state, currency |
-| `safe_get_analysis_messages` | read | read | fast | never | `harness.safe_analysis_messages/1` **[added]** (raw host output, never a verdict) |
-| `safe_delete_analysis_results` | write | write | normal | approved | unlock; discards results (ADR-0031 step) |
-| `safe_get_base_reactions` | read | read | normal | never | explicit cases; `harness.base_reactions/1` (AC21) |
-| `safe_get_joint_reactions` | read | read | normal | never | explicit cases; `forces.joint_reactions/1` (AC21) |
-| `safe_get_soil_pressures` | read | read | normal | never | explicit cases; `harness.safe_soil_pressures/1` (AC20) |
-| `safe_list_tables` | read | read | fast | never | diagnosis only; never a workflow table API |
-| `safe_get_table_fields` | read | read | fast | never | diagnosis only |
-| `safe_read_table` | read | read | normal | never | diagnosis and table-backed read-back only; no table-write tool exists (D-03) |
+| `safe_get_analysis_status` | read | read | call | never | raw codes 1–4, lock state, currency |
+| `safe_get_analysis_messages` | read | read | call | never | `harness.safe_analysis_messages/1` **[added]** (raw host output, never a verdict) |
+| `safe_delete_analysis_results` | write | write | call | approved | unlock; discards results (ADR-0031 step) |
+| `safe_get_base_reactions` | read | read | call | never | explicit cases; `harness.base_reactions/1` (AC21) |
+| `safe_get_joint_reactions` | read | read | call | never | explicit cases; `forces.joint_reactions/1` (AC21) |
+| `safe_get_soil_pressures` | read | read | call | never | explicit cases; `harness.safe_soil_pressures/1` (AC20) |
+| `safe_list_tables` | read | read | call | never | diagnosis only; never a workflow table API |
+| `safe_get_table_fields` | read | read | call | never | diagnosis only |
+| `safe_read_table` | read | read | call | never | diagnosis and table-backed read-back only; no table-write tool exists (D-03) |
 
 Not served in v1 (unlisted tools are refused per AC3):
 
@@ -562,7 +567,7 @@ plus the harness-only read-back (`READBACK_MISMATCH`, `READBACK_UNAVAILABLE`) an
 `RecordMode` wraps the process transport of the session exactly as in 0002 §4.8.1 (it is
 server-neutral: request and reply JSON per `tools/list` and `tools/call`). Sanitizing gains the SAFE
 habits: `<model-N>.FDB` placeholders, and `run_dir` mapping as before. Recordings live under
-`acceptance/recordings/safe-mcp-<repo_commit[:12]>/` with a `manifest.json` listing the adapter, the
+`acceptance/recordings/safe-mcp-<server_commit[:12]>/` **[changed: B-691]** with a `manifest.json` listing the adapter, the
 commit, the lock hash, the tool fingerprint, and the harness version. The owner reviews every file for
 client, project, and person names before commit (free text cannot be sanitized mechanically).
 
@@ -579,7 +584,7 @@ The checks of 0002 §4.9, adapted:
 | Check | How |
 |---|---|
 | uv and Python | `uv --version` on PATH; CPython 3.14 (ADR-0028 §5) |
-| Server source and lock | the checkout exists; `git rev-parse HEAD` equals `build.repo_commit`; `uv.lock` hash equals `build.lock_sha256` |
+| Server source and lock | the checkout exists; `git rev-parse HEAD` equals `build.server_commit`; `uv.lock` hash equals `build.uv_lock_sha256`; `--version` equals `build.version` **[changed: B-691]** |
 | Tool-list fingerprints | starts each role briefly (no host program is launched; only `tools/list` with the role's flags and `--include-unverified`), compares with the allowlist; reports `include_unverified`, `host_mode`, enabled toolsets, and the `HOST_WARNING` of an untested server version from `safe_get_server_info` |
 | Installed host programs | `install_dirs` plus the running instances `safe_get_server_info` reports; no registry probe (0008 H-G6 stands) |
 | Integrity level, workspace, timeouts, lock directory, unreleased tools | as 0002 §4.9 (the `single`-topology warning always prints for this adapter) |
@@ -603,7 +608,7 @@ name of 0008 stays valid on the new path; the two payload notes of §4.6 (`field
 | `thickness_mm` (read) | float | mm | > 0 | n/a | model |
 | `pressure_kPa` (read) | float | kPa | finite | n/a | model (computed `-ks * Uz`) |
 | `u3_kN_m3` (read) | float | kN/m3 | finite | n/a | model (0008 Q3 stays open: no contract quantity kind yet) |
-| `timeout_fast_s`, `timeout_normal_s`, `timeout_long_s`, `client_grace_s` | int | s | ≥ 1 | no | `harness.toml`, required, no default (0002 §4.2) |
+| `call_timeout_s`, `client_grace_s` (harness) and the server `--timeout-fast`, `--timeout-normal`, `--timeout-long` values in `args` | int | s | ≥ 1 | no | `harness.toml`, required, no default (0002 §4.2) **[changed: B-691]** |
 | `checks.readback_relative_tolerance_ratio` | float | 1 | > 0 | basis field | design basis (0002 G-2) |
 | Outputs | envelopes of the kinds in §4.4 and §4.6 | canonical | — | — | adapter |
 
@@ -672,7 +677,7 @@ Coverage floors 85% line and 75% branch (process/05 §2); mutation testing on `a
 ## 10. Version impact
 
 Part of `eng-harness` 0.1.0. A new adapter package `adapters/safe_mcp/` and its allowlist with a new
-header shape (`repo_commit`, `lock_sha256`); two new harness kinds (`harness.safe_analysis_status/1`,
+header shape (`server_commit`, `uv_lock_sha256`, `version`) **[changed: B-691]**; two new harness kinds (`harness.safe_analysis_status/1`,
 `harness.safe_analysis_messages/1`); additive optional evidence fields on the soil-pressure rows
 (`ks_kN_m3`, `u3_mm`, `spring`, `nonlinearity`); a new warning `ZERO_LOAD_CLEARED`; the interim
 precondition mappings of §4.7 (a minor with a changelog entry; the final mappings need the
@@ -699,7 +704,7 @@ precondition mappings of §4.7 (a minor with a changelog entry; the final mappin
 | G7 | Read extras (`safe_get_joint_connectivity`, `safe_get_selection`) | Owner | Served when a step needs them |
 | G8 | No proof that a host call abandoned at a timeout has ended (0002 H-G7, inherited) | Owner | Long tools reconcile `unknown`; re-run is the engineer's journaled retry |
 | G9 | Operation on an untested server version (server falls back with `HOST_WARNING`) | Owner | L0 decision; refused outright if the owner prefers, by a one-line config rule |
-| A1 | **[added]** `adapters/safe_mcp/` package; allowlist header (`repo_commit`, `lock_sha256`, `fingerprint_source`); `timeout_class` words `fast`, `normal`, `long`; `units: boundary`; harness kinds `harness.safe_analysis_status/1`, `harness.safe_analysis_messages/1`; warning `ZERO_LOAD_CLEARED` | Owner | Accept with this spec |
+| A1 | **[added]** `adapters/safe_mcp/` package; allowlist header (`server_commit`, `uv_lock_sha256`, `version`, `fingerprint_source`); harness `timeout_class` words `session`, `call`, `long` (server classes mapped in §4.3) **[changed: B-691]**; `units: boundary`; harness kinds `harness.safe_analysis_status/1`, `harness.safe_analysis_messages/1`; warning `ZERO_LOAD_CLEARED` | Owner | Accept with this spec |
 | C1 | Conflict: 06 §8 lists soil supports, punching output and strip results as SAFE tools; `sasaah-csi-mcp` has none of them, `safe-mcp` has all but the design output (M5) | Owner | This spec follows the server; 06 §8 is met except design output (G1) |
 | C2 | Conflict: 0008 C2 (Sasaah `csi_new_model` fails on SAFE while the footing tool builds one) | Owner | Resolved: `safe_create_model` (`InitializeNewModel` then `NewBlank`, PLAN §16.2) is the supported sequence |
 | C3 | Conflict: 0008 C3 (ACI 318-14 scope vs a host design result) | Owner | Unchanged: no host design result is compared with a code-pack result (G1) |
@@ -730,7 +735,7 @@ model, SAFE 22:
 - L8. `safe_assign_joint_loads`: batch replace semantics, zero-row clearing, `x_dim_mm` / `y_dim_mm`
   write and read-back, units handling, and the assigned-loads read-back (SG-7, SG-8).
 - L9. `safe_list_stories`, `safe_list_grids`, `safe_list_frames` on a footing model (empty vs absent).
-- L10. `safe_run_analysis`: duration for a footing model (sizes `timeout_long_s`), the save the tool
+- L10. `safe_run_analysis`: duration for a footing model (sizes the `--timeout-long` `args` value) **[changed: B-691]**, the save the tool
   performs, `locked` afterwards, `safe_delete_analysis_results`, the proof-of-end question (G8).
 - L11. `model_path_ascii`: an Arabic-path copy refused before any call; the warning on a non-ASCII
   sibling path.
