@@ -1069,3 +1069,241 @@ def test_etabs_entries_complete() -> None:
             allowlist.descriptor(name)
     assert len(_ETABS_EXPECTED) == 75  # the v1 surface of the plan task; a new tool is a reviewed data change
     assert len(_ETABS_EXPECTED) + len(_ETABS_NOT_SERVED) == 144  # every catalog tool is classified exactly once
+
+
+_SAP2000_MCP_SPEC = Path(__file__).resolve().parents[3] / "docs" / "specs" / "0018-sap2000-mcp-adapter.md"
+# Spec 0018 section 4.3: kind, timeout class, effect, action, confirm (spec 0002 section 4.5.1), the argument
+# model of the generated tool reference, and the read-back helper for writes. No entry carries `result_kind`
+# in T1 (no reader is wired yet); every quantity is an explicit unit-suffixed field, so `units` is "none".
+_SAP2000_MCP_EXPECTED: dict[str, tuple[str, str, str, str, str, str, str | None]] = {
+    # name: (kind, timeout_class, effect, action, confirm, args_model, readback)
+    "sap_get_server_info": ("session", "session", "read", "plain", "never", "GetServerInfoInput", None),
+    "sap_get_model_status": ("read", "call", "read", "plain", "never", "GetModelStatusInput", None),
+    "sap_reconcile_operation": ("session", "call", "read", "plain", "never", "ReconcileOperationInput", None),
+    "sap_check_model": ("read", "call", "read", "plain", "never", "CheckModelInput", None),
+    "sap_create_model": ("session", "call", "write", "open", "approved", "CreateModelInput", "model_file"),
+    "sap_open_model": ("session", "call", "write", "open", "approved", "OpenModelInput", "model_file"),
+    "sap_save_model": ("write", "call", "write", "save", "approved", "SaveModelInput", "model_file"),
+    "sap_save_model_as": ("write", "call", "write", "save", "approved", "SaveModelAsInput", "model_file"),
+    "sap_close_model": ("session", "call", "write", "plain", "approved", "CloseModelInput", "model_file"),
+    "sap_delete_analysis_results": (
+        "write",
+        "call",
+        "write",
+        "unlock",
+        "approved",
+        "DeleteAnalysisResultsInput",
+        "locked",
+    ),
+    "sap_list_joints": ("read", "call", "read", "plain", "never", "ListJointsInput", None),
+    "sap_list_frames": ("read", "call", "read", "plain", "never", "ListFramesInput", None),
+    "sap_list_areas": ("read", "call", "read", "plain", "never", "ListAreasInput", None),
+    "sap_get_frame_details": ("read", "call", "read", "plain", "never", "GetFrameDetailsInput", None),
+    "sap_get_area_details": ("read", "call", "read", "plain", "never", "GetAreaDetailsInput", None),
+    "sap_get_joint_connectivity": ("read", "call", "read", "plain", "never", "GetJointConnectivityInput", None),
+    "sap_get_assigned_loads": ("read", "call", "read", "plain", "never", "GetAssignedLoadsInput", None),
+    "sap_get_selection": ("read", "call", "read", "plain", "never", "GetSelectionInput", None),
+    "sap_list_materials": ("read", "call", "read", "plain", "never", "ListMaterialsInput", None),
+    "sap_list_frame_sections": ("read", "call", "read", "plain", "never", "ListFrameSectionsInput", None),
+    "sap_list_area_sections": ("read", "call", "read", "plain", "never", "ListAreaSectionsInput", None),
+    "sap_list_load_patterns": ("read", "call", "read", "plain", "never", "ListLoadPatternsInput", None),
+    "sap_list_load_cases": ("read", "call", "read", "plain", "never", "ListLoadCasesInput", None),
+    "sap_list_load_combinations": ("read", "call", "read", "plain", "never", "ListLoadCombinationsInput", None),
+    "sap_list_groups": ("read", "call", "read", "plain", "never", "ListGroupsInput", None),
+    "sap_list_constraints": ("read", "call", "read", "plain", "never", "ListConstraintsInput", None),
+    "sap_list_coordinate_systems": ("read", "call", "read", "plain", "never", "ListCoordinateSystemsInput", None),
+    "sap_list_section_cuts": ("read", "call", "read", "plain", "never", "ListSectionCutsInput", None),
+    "sap_define_materials": ("write", "call", "write", "plain", "approved", "DefineMaterialsInput", "material"),
+    "sap_define_frame_sections": (
+        "write",
+        "call",
+        "write",
+        "plain",
+        "approved",
+        "DefineFrameSectionsInput",
+        "frame_section",
+    ),
+    "sap_define_area_sections": (
+        "write",
+        "call",
+        "write",
+        "plain",
+        "approved",
+        "DefineAreaSectionsInput",
+        "area_section",
+    ),
+    "sap_define_load_patterns": (
+        "write",
+        "call",
+        "write",
+        "plain",
+        "approved",
+        "DefineLoadPatternsInput",
+        "load_pattern",
+    ),
+    "sap_define_load_cases": ("write", "call", "write", "plain", "approved", "DefineLoadCasesInput", "load_case"),
+    "sap_define_load_combinations": (
+        "write",
+        "call",
+        "write",
+        "plain",
+        "approved",
+        "DefineLoadCombinationsInput",
+        "load_combination",
+    ),
+    "sap_define_constraints": ("write", "call", "write", "plain", "approved", "DefineConstraintsInput", "constraint"),
+    "sap_define_groups": ("write", "call", "write", "plain", "approved", "DefineGroupsInput", "group"),
+    "sap_define_coordinate_systems": (
+        "write",
+        "call",
+        "write",
+        "plain",
+        "approved",
+        "DefineCoordinateSystemsInput",
+        "coordinate_system",
+    ),
+    "sap_define_mass_source": ("write", "call", "write", "plain", "approved", "DefineMassSourceInput", "mass_source"),
+    "sap_define_functions": ("write", "call", "write", "plain", "approved", "DefineFunctionsInput", "function"),
+    "sap_delete_definitions": (
+        "write",
+        "call",
+        "write",
+        "delete",
+        "approved",
+        "DeleteDefinitionsInput",
+        "definitions",
+    ),
+    "sap_add_frames": ("write", "call", "write", "plain", "approved", "AddFramesInput", "frame"),
+    "sap_add_areas": ("write", "call", "write", "plain", "approved", "AddAreasInput", "area"),
+    "sap_assign_frame_sections": (
+        "write",
+        "call",
+        "write",
+        "plain",
+        "approved",
+        "AssignFrameSectionsInput",
+        "frame_section",
+    ),
+    "sap_assign_area_sections": (
+        "write",
+        "call",
+        "write",
+        "plain",
+        "approved",
+        "AssignAreaSectionsInput",
+        "area_section",
+    ),
+    "sap_assign_restraints": ("write", "call", "write", "plain", "approved", "AssignRestraintsInput", "restraint"),
+    "sap_assign_joint_loads": ("write", "call", "write", "plain", "approved", "AssignJointLoadsInput", "joint_load"),
+    "sap_assign_frame_loads": ("write", "call", "write", "plain", "approved", "AssignFrameLoadsInput", "frame_load"),
+    "sap_assign_area_loads": ("write", "call", "write", "plain", "approved", "AssignAreaLoadsInput", "area_load"),
+    "sap_assign_frame_local_axes": (
+        "write",
+        "call",
+        "write",
+        "plain",
+        "approved",
+        "AssignFrameLocalAxesInput",
+        "frame_axes",
+    ),
+    "sap_assign_area_local_axes": (
+        "write",
+        "call",
+        "write",
+        "plain",
+        "approved",
+        "AssignAreaLocalAxesInput",
+        "area_axes",
+    ),
+    "sap_set_run_cases": ("write", "call", "write", "plain", "approved", "SetRunCasesInput", "run_flags"),
+    "sap_run_analysis": ("analysis", "long", "write", "analysis", "approved", "RunAnalysisInput", "analysis_status"),
+    "sap_get_analysis_status": ("read", "call", "read", "plain", "never", "GetAnalysisStatusInput", None),
+    "sap_get_joint_reactions": ("read", "call", "read", "plain", "never", "ResultInput", None),
+    "sap_get_frame_forces": ("read", "call", "read", "plain", "never", "ResultInput", None),
+    "sap_get_base_reactions": ("read", "call", "read", "plain", "never", "ResultInput", None),
+    "sap_run_design": ("design", "long", "write", "design", "approved", "RunDesignInput", "design_results"),
+    "sap_get_design_results": ("read", "call", "read", "plain", "never", "GetDesignResultsInput", None),
+    "sap_list_design_combinations": ("read", "call", "read", "plain", "never", "ListDesignCombinationsInput", None),
+    "sap_list_tables": ("read", "call", "read", "plain", "never", "ListTablesInput", None),
+    "sap_get_table_fields": ("read", "call", "read", "plain", "never", "GetTableFieldsInput", None),
+    "sap_read_table": ("read", "call", "read", "plain", "never", "ReadTableInput", None),
+    "sap_export_joint": ("read", "call", "read", "plain", "never", "ExportJointInput", None),
+}
+
+# The `view` toolset of the generated tool reference (spec 0018 section 4.3): never enabled in v1.
+_SAP2000_MCP_VIEW_TOOLS = frozenset(
+    {
+        "sap_list_windows",
+        "sap_set_active_window",
+        "sap_set_window_layout",
+        "sap_set_app_window",
+        "sap_get_view_state",
+        "sap_set_view",
+        "sap_set_view_zoom",
+        "sap_set_view_options",
+        "sap_set_view_results",
+        "sap_set_selection",
+        "sap_export_view_image",
+    }
+)
+
+
+def _sap2000_mcp_coverage(status_prefix: str) -> frozenset[str]:
+    """Tool names whose coverage-table status starts with `status_prefix` (spec 0018 section 4.3)."""
+    import re
+
+    found: set[str] = set()
+    for line in _SAP2000_MCP_SPEC.read_text(encoding="utf-8").splitlines():
+        if not line.startswith("| `sap_"):
+            continue
+        parts = [part.strip() for part in line.strip("|").split("|")]
+        tools_cell, status = parts[0], parts[1].lower()
+        if not status.startswith(status_prefix):
+            continue
+        found.update(re.findall(r"sap_[a-z0-9_]+", tools_cell))
+    return frozenset(found)
+
+
+def test_sap2000_mcp_entries_match_coverage_table() -> None:
+    """AC2: packaged sap2000-mcp allowlist is exactly the serve rows of spec 0018 section 4.3, every
+    entry complete, with no instance target and neither the plans nor the view toolset."""
+    from eng_harness.adapters.sap2000_mcp import sap2000_mcp_allowlist
+
+    serve = _sap2000_mcp_coverage("serve")
+    allowlist = sap2000_mcp_allowlist()
+    assert allowlist.adapter == "sap2000-mcp"
+    assert allowlist.product == "SAP2000"
+    assert set(allowlist.tool_names) == serve
+    assert {tool.name for tool in allowlist.tools} == serve
+    assert set(_SAP2000_MCP_EXPECTED) == serve  # the table below classifies every serve row exactly once
+    for tool in allowlist.tools:
+        kind, timeout, effect, action, confirm, args_model, readback = _SAP2000_MCP_EXPECTED[tool.name]
+        assert (tool.kind, tool.timeout_class, tool.effect, tool.action) == (kind, timeout, effect, action)
+        assert (tool.confirm, tool.args_model, tool.readback) == (confirm, args_model, readback)
+        assert tool.result_kind is None  # T1 wires no reader; later tasks map replies to kinds in code
+        assert tool.products == ("SAP2000",)
+        assert tool.routes is None  # the server has no routes; one topology serves everything
+        assert tool.units == "none"  # every quantity is an explicit unit-suffixed field (spec 4.5 to 4.7)
+        assert "target" not in tool.args_model.lower()  # no entry carries an instance target (spec 4.2)
+        if tool.effect == "write":
+            assert tool.readback is not None
+    assert len(_SAP2000_MCP_EXPECTED) == 63  # the v1 serve surface; a new tool is a reviewed data change
+
+
+def test_unlisted_tools_refused_for_sap2000_mcp() -> None:
+    """AC2: a `not served` tool of the coverage table, or a `view` toolset tool, is absent from the
+    sap2000-mcp allowlist (`INVALID_ARGUMENT` at the tool port once T3 wires it)."""
+    from eng_harness.adapters.sap2000_mcp import sap2000_mcp_allowlist
+
+    allowlist = sap2000_mcp_allowlist()
+    refused = {name for name in _sap2000_mcp_coverage("not served") if not name.endswith("_")}
+    refused |= _SAP2000_MCP_VIEW_TOOLS
+    refused -= set(allowlist.tool_names)
+    assert refused  # the plans toolset, the view toolset and the v1-out-of-scope tools
+    assert "sap_run_plan" in refused  # the plans toolset is never enabled (spec 0018 section 4.1 rule 3)
+    assert "sap_set_view" in refused  # the view toolset is not adopted in v1 (spec 0018 section 4.3)
+    assert "sap_add_joints" in refused  # SP-8: no workflow names it in v1
+    for name in sorted(refused):
+        assert name not in allowlist.tool_names
+        with pytest.raises(KeyError, match=name):
+            allowlist.descriptor(name)

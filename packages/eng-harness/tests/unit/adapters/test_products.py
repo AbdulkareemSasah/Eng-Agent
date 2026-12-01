@@ -200,3 +200,20 @@ def test_product_by_extension_three_products() -> None:
     assert error.value.detail.code is ErrorCode.INVALID_ARGUMENT
     assert error.value.detail.field == "model"
     assert "SAP2000" in error.value.detail.message
+
+
+def test_product_by_extension_sap2000_mcp() -> None:
+    """AC1: `.SDB` is SAP2000 through the sap2000-mcp loader, whatever the case and the path separator;
+    any other extension, or a model of another product, is `INVALID_ARGUMENT` (`field: model`)."""
+    from eng_harness.adapters.sap2000_mcp import sap2000_product_of_model
+
+    for model in ("frame.SDB", "frame.sdb", "/data/model.sdb", "C:\\Projects\\Tower\\model.Sdb"):
+        found = sap2000_product_of_model(model)
+        assert found.name == "SAP2000"
+        assert found is products.profile("SAP2000")
+        assert found.model_extensions == (".SDB",)
+    for other in ("model.EDB", "footing.FDB", "model.XYZ"):
+        with pytest.raises(ContractError) as error:
+            sap2000_product_of_model(other)
+        assert error.value.detail.code is ErrorCode.INVALID_ARGUMENT
+        assert error.value.detail.field == "model"
