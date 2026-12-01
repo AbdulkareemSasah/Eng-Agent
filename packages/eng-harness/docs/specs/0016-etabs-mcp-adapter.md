@@ -366,8 +366,8 @@ call, exactly as for the Sasaah replies.
 |---|---|---|
 | `model_locked` (as `PRECONDITION_FAILED` with `model_unlocked`) | `PRECONDITION_FAILED` (`model_unlocked`) after ADR-0031; interim `HOST_LOCKED` | never retried; certain not-applied; unlock only under approval |
 | `host_owned` | `PRECONDITION_FAILED` (`server_owned_instance`) after ADR-0031; interim `CONFLICT` (ADR-0031 decision 5 pattern) | an open, create or close on an attached host |
-| `model_path_ascii` | `PRECONDITION_FAILED` (`model_path_ascii`) | needs the `eng-contract` minor of plan task T1; until it lands, mapped to `PRECONDITION_FAILED` with the ASCII hint in the message and no `precondition` value |
-| `host_visible` | `PRECONDITION_FAILED` (`host_visible`) | same minor as above; a hidden instance at a view or capture-scale step |
+| `model_path_ascii` | `PRECONDITION_FAILED` (`model_path_ascii`) | needs the `eng-contract` minor of plan task T1; until it lands, mapped to `HOST_ERROR` with `host_code` `model_path_ascii`, never retried, the ASCII hint in the message **[changed: B-688]** (`eng-contract` refuses `PRECONDITION_FAILED` without a `precondition` value; found by the B-685 writer) |
+| `host_visible` | `PRECONDITION_FAILED` (`host_visible`) | same minor as above, and the same interim `HOST_ERROR` with `host_code` `host_visible` **[changed: B-688]**; a hidden instance at a view or capture-scale step |
 | `NOT_SUPPORTED_BY_VERSION` | `NOT_SUPPORTED_BY_VERSION` | never retried, never re-expressed (AC13); an unverified shape or an older ETABS under `--include-unverified` |
 | `TIMEOUT_UNKNOWN_OUTCOME` | `TIMEOUT_UNKNOWN_OUTCOME` with the `op_id` | reconcile with `etabs_reconcile_operation` before anything else (§4.6) |
 | unexpected shape or missing rows | `HOST_ERROR` (`UNEXPECTED_REPLY`) | raised by the adapter itself (0002 §4.5.5 harness host codes); the reply is stored only as failure evidence |
@@ -476,7 +476,7 @@ and `host_visible` need additive `eng-contract` minors with regenerated JSON Sch
 | Q3 | Visible launches: start the server with `--keep-host-on-exit` and report the instance left running | Owner | Accept (matches 0002 §4.4.2: a visible instance is never terminated) |
 | Q4 | Test dependency: committed `tests/fakes/etabs_mcp/` from documented replies, or a development dependency on `etabs-mcp` with `ENG_HOST_ADAPTER=fake` | Owner | The committed fake: `serve` fails fast off Windows so Linux CI could not run it, and the owner's rule O-2 forbids shared code; no package ADR is filed |
 | Q5 | `op_id` namespace: the harness journal key passed straight to the server, or a derived per-call key | Owner | Pass-through: one key for the journal, the server ledger and the reconcile call, so the evidence joins without a map |
-| Q6 | New `eng-contract` precondition values `model_path_ascii` and `host_visible` (additive minors) | Owner | Accept with this spec; until they land the adapter maps them without the `precondition` value (§4.8) |
+| Q6 | New `eng-contract` precondition values `model_path_ascii` and `host_visible` (additive minors) | Owner | Accept with this spec; until they land the adapter maps them to `HOST_ERROR` with the precondition name in `host_code` (§4.8, B-688) |
 | Q7 | Long-tool reconciliation stays `unknown` (0002 H-G7 carries over) despite the server's evidenced report | Owner | Keep `unknown` until the live check proves the report distinguishes an abandoned call; then amend this spec |
 | Q8 | Retirement of the CSI ETABS profile: right after the live check, or a transition period with both adapters | Lead | Retire right after the acceptance record lands (AC21): two ETABS adapters invite addressing the wrong one |
 | EG-1 | `etabs_list_design_combinations` on concrete: `GetComboStrength` returns -99 on ETABS 22 (V-18) | Owner | Local check first; until proven, the combination list is a gap and design combinations are engineer input |
