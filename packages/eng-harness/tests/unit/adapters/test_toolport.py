@@ -401,7 +401,7 @@ def _etabs_port(
                     "args": ["serve", "--toolsets", "core,read"],
                     "client_grace_s": 5,
                     "build": {
-                        "etabs_mcp_commit": "e" * 40,
+                        "server_commit": "e" * 40,
                         "uv_lock_sha256": "f" * 64,
                         "version": "0.1.0",
                     },

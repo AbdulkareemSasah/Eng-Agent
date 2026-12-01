@@ -298,12 +298,12 @@ def _etabs_seen(want: BuildExpectation) -> Observed:
 def _etabs_pin() -> BuildPin:
     """A normalized etabs-mcp pin (the config copies the commit and version onto the shared fields)."""
     pin = BuildPin(
-        etabs_mcp_commit="faa20c88dc3214b8bdac5ef141521ce492dfc1c2",
+        server_commit="faa20c88dc3214b8bdac5ef141521ce492dfc1c2",
         uv_lock_sha256="5" * 64,
         version="0.1.0",
     )
     assert pin.exe_sha256 is None  # a Python server pins no executable
-    return pin.model_copy(update={"sasaah_commit": pin.etabs_mcp_commit, "server_info_version": pin.version})
+    return pin.model_copy(update={"sasaah_commit": pin.server_commit, "server_info_version": pin.version})
 
 
 def test_etabs_mcp_build_check_skips_the_missing_executable() -> None:
@@ -337,10 +337,91 @@ def test_etabs_mcp_build_check_pin_mismatches() -> None:
     assert "serverinfo" in wrong_version.reason.lower()
     wrong_commit = check_build(
         "etabs_mcp",
-        _etabs_pin().model_copy(update={"etabs_mcp_commit": OTHER_COMMIT, "sasaah_commit": OTHER_COMMIT}),
+        _etabs_pin().model_copy(update={"server_commit": OTHER_COMMIT, "sasaah_commit": OTHER_COMMIT}),
         want,
         seen,
         product="ETABS",
+    )
+    assert wrong_commit.ok is False
+    assert wrong_commit.reason is not None
+    assert "commit" in wrong_commit.reason.lower()
+
+
+_SAFE_COMMIT = "9fd287cba10718f2b159771a1d44533da87c0aa8"
+_SAFE_LOCK = "c91dd105848db7fafcd1e9934a22f869d56ee23e8b32e437998534573455a59d"
+_SAFE_VERSION = "0.1.0"
+_SAFE_FINGERPRINT = "790a7e7d6c8cf886a08799525e2802a4db33129144f67d76fd1f8d74e4420e56"
+
+
+def _safe_seen(want: BuildExpectation) -> Observed:
+    """A started safe-mcp with placeholder schemas (the fingerprint is over the live schemas)."""
+    return Observed(
+        exe_sha256=EXE,
+        server_info=types.Implementation(name="safe-mcp", version=_SAFE_VERSION),
+        tools={name: {"type": "object"} for name in want.tool_names},
+        status={"read_only": False, "script_enabled": False},
+    )
+
+
+def _safe_pin() -> BuildPin:
+    """A normalized safe-mcp pin (the config copies the commit and version onto the shared fields)."""
+    pin = BuildPin(
+        server_commit=_SAFE_COMMIT,
+        uv_lock_sha256=_SAFE_LOCK,
+        version=_SAFE_VERSION,
+    )
+    assert pin.exe_sha256 is None  # a Python server pins no executable
+    return pin.model_copy(update={"sasaah_commit": pin.server_commit, "server_info_version": pin.version})
+
+
+def test_safe_mcp_fingerprint() -> None:
+    """AC4: the safe-mcp pin names the server commit, lock hash and version, and its tool-list
+    fingerprint covers exactly the allowlisted core and file entries."""
+    from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
+
+    allowlist = safe_mcp_allowlist()
+    assert allowlist.adapter == "safe-mcp"
+    # Pinned safe-mcp commit, lock hash and server version (verified against the checkout when pinned:
+    # the fingerprint below is tool_list_fingerprint over the live tools/list input schemas at that commit,
+    # with the v1 toolsets and --include-unverified; recompute it the same way when the set changes).
+    assert allowlist.sasaah_commit == _SAFE_COMMIT
+    assert allowlist.also_tested_commits == ()
+    assert set(allowlist.fingerprint) == {"SAFE"}
+    assert allowlist.fingerprint["SAFE"] == allowlist.tool_fingerprint
+    assert allowlist.tool_fingerprint == _SAFE_FINGERPRINT
+    expectation = allowlist.build_expectation()
+    assert (expectation.sasaah_commit, expectation.tool_fingerprint, expectation.product) == (
+        _SAFE_COMMIT,
+        _SAFE_FINGERPRINT,
+        "SAFE",
+    )
+    assert expectation.tool_names == {tool.name for tool in allowlist.tools}
+    assert expectation.tool_names
+    assert all(name.startswith("safe_") for name in expectation.tool_names)
+    # With no executable pin, the entry-point hash never fails the check; the placeholder
+    # schemas fail it on the fingerprint row instead.
+    checked = check_build("safe", _safe_pin(), expectation, _safe_seen(expectation), product="SAFE")
+    assert checked.ok is False
+    assert checked.reason is not None
+    assert "executable" not in checked.reason
+    assert "fingerprint" in checked.reason
+    # A wrong normalized version or commit fails the check with its reason.
+    wrong_version = check_build(
+        "safe",
+        _safe_pin().model_copy(update={"version": "0.2.0", "server_info_version": "0.2.0"}),
+        expectation,
+        _safe_seen(expectation),
+        product="SAFE",
+    )
+    assert wrong_version.ok is False
+    assert wrong_version.reason is not None
+    assert "serverinfo" in wrong_version.reason.lower()
+    wrong_commit = check_build(
+        "safe",
+        _safe_pin().model_copy(update={"server_commit": OTHER_COMMIT, "sasaah_commit": OTHER_COMMIT}),
+        expectation,
+        _safe_seen(expectation),
+        product="SAFE",
     )
     assert wrong_commit.ok is False
     assert wrong_commit.reason is not None

@@ -29,6 +29,7 @@ from eng_harness.adapters.csi._tools import CsiToolPort
 from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
 from eng_harness.adapters.revit._session_ops import RevitHostPort
 from eng_harness.adapters.revit._toolport import _WRITE_RESULT, RevitToolPort
+from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
 from eng_harness.basis import BasisInvalid, StoreBasisPort
 from eng_harness.ctx import Preview, PreviewItem
 from eng_harness.errors import JournalIntegrityError
@@ -319,6 +320,9 @@ def build_ports(
         # The T3 to T6 ports wire the dispatch below this selection; until then an etabs-mcp section loads its
         # allowlist here and the dispatch guard below reports the adapter not yet implemented (spec 0016 T1).
         "etabs-mcp": lambda _route: etabs_mcp_allowlist(),
+        # The T3 to T8 ports wire the dispatch below this selection; until then a safe-mcp section loads its
+        # allowlist here and the dispatch guard below reports the adapter not yet implemented (spec 0017 T1).
+        "safe-mcp": lambda _route: safe_mcp_allowlist(),
     }
     loaded: dict[str, Allowlist] = {}
     for name, section in config.servers.items():
