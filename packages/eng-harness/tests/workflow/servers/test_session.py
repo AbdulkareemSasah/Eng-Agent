@@ -28,7 +28,7 @@ from eng_harness.errors import HarnessCode, RunRefused, ToolFailed
 from eng_harness.servers import CallEffect, ServerManager, ServersConfig
 from eng_harness.servers._buildcheck import BuildExpectation, tool_list_fingerprint
 from eng_harness.servers._hostlock import HostLocks
-from eng_harness.servers._launcher import JobPolicy, LaunchedProcess, LaunchSpec, PosixLauncher
+from eng_harness.servers._launcher import JobPolicy, LaunchedProcess, LaunchSpec, PosixLauncher, ProcessLauncher
 from eng_harness.servers._platform import platform_inspector, platform_launcher
 from eng_harness.servers._procinfo import PosixProcessInspector, ProcessIdentity
 
@@ -895,6 +895,22 @@ _ETABS_START = 1_700_000_000_000
 _ETABS_HOST_PID = 4242  # the pid the fake binds (spec 0016 section 4.3: one instance, no target)
 
 
+class _EtabsStartSpy:
+    """Records every server start; delegates to the platform launcher (public API only)."""
+
+    def __init__(self, inner: ProcessLauncher) -> None:
+        self._inner = inner
+        self.specs: list[LaunchSpec] = []
+        self.processes: list[LaunchedProcess] = []
+
+    def start(self, spec: LaunchSpec) -> LaunchedProcess:
+        """Start `spec` and record the spec and process."""
+        process = self._inner.start(spec)
+        self.specs.append(spec)
+        self.processes.append(process)
+        return process
+
+
 class _EtabsInspector:
     """Running host processes, seeded by the test; `terminate` removes a matching one."""
 
@@ -1070,10 +1086,11 @@ def test_etabs_crash_restart_attaches(tmp_path: Path, etabs_fake_control: Path) 
     workspace = Workspace(root=tmp_path / "ws", classification=LocationClass.LOCAL)
     states = ModelStateStore(workspace, clock)
     run_dir = tmp_path / "run"
+    spy = _EtabsStartSpy(platform_launcher(platform_inspector()))
     manager = ServerManager(
         config,
         run_dir,
-        launcher=platform_launcher(platform_inspector()),
+        launcher=spy,
         check={"etabs_mcp": etabs_build_expectation()},
     )
     port = EtabsHostPort(
@@ -1097,7 +1114,7 @@ def test_etabs_crash_restart_attaches(tmp_path: Path, etabs_fake_control: Path) 
     async def body() -> None:
         async with manager:
             await manager.call("etabs_mcp", "main", "etabs_get_model_status", {}, CallEffect.READ)
-            server_pid: int = manager._roles[("etabs_mcp", "main")].live.launched.pid  # noqa: SLF001
+            server_pid = spy.processes[-1].pid
             _write_etabs_record(server_workspace, server_pid)
             inspector.seed(_ETABS_HOST_PID, "t1")
             launched = await port.ensure_launched()
@@ -1115,9 +1132,8 @@ def test_etabs_crash_restart_attaches(tmp_path: Path, etabs_fake_control: Path) 
             assert port.session_epoch("etabs") == before + 2
             assert _text(result)["provenance"]["host"]["pid"] == launched.pid == _ETABS_HOST_PID
             assert _text(result)["data"]["model_path"] == str(model)
-            restarted: int = manager._roles[("etabs_mcp", "main")].live.launched.pid  # noqa: SLF001
-            assert restarted != server_pid
-            args = manager._roles[("etabs_mcp", "main")].config.args  # noqa: SLF001
-            assert args[args.index("--host-instance") + 1] == str(_ETABS_HOST_PID)
+            assert spy.processes[-1].pid != server_pid
+            argv = list(spy.specs[-1].argv)
+            assert argv[argv.index("--host-instance") + 1] == str(_ETABS_HOST_PID)
 
     anyio.run(body)

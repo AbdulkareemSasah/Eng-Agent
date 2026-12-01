@@ -18,8 +18,11 @@ from eng_contract.errors import ContractError, ErrorCode
 from eng_contract.ids import FixedClock, SeededIdSource
 from eng_contract.store import LocationClass, ModelStateStore, Workspace
 
+from eng_harness.adapters._identity import IdentityStore
+from eng_harness.ports import HostModelState, UnitsState
 from eng_harness.servers import CallEffect, ServerManager, ServersConfig
 from eng_harness.servers._hostlock import HostLocks
+from eng_harness.servers._launcher import LaunchedProcess, LaunchSpec, ProcessLauncher
 from eng_harness.servers._platform import platform_inspector, platform_launcher
 from eng_harness.servers._procinfo import ProcessIdentity
 
@@ -126,11 +129,26 @@ def _write_record(server_workspace: Path, server_pid: int, **overrides: Any) -> 
     (path / "instances.json").write_text(json.dumps({"instances": [record]}))
 
 
-async def _server_pid(manager: ServerManager, server: str = "etabs_mcp") -> int:
-    """Start the server with a status call and return its process pid."""
+class _StartSpy:
+    """Records every server start; delegates to the platform launcher (public API only)."""
+
+    def __init__(self, inner: ProcessLauncher) -> None:
+        self._inner = inner
+        self.specs: list[LaunchSpec] = []
+        self.processes: list[LaunchedProcess] = []
+
+    def start(self, spec: LaunchSpec) -> LaunchedProcess:
+        """Start `spec` and record the spec and process."""
+        process = self._inner.start(spec)
+        self.specs.append(spec)
+        self.processes.append(process)
+        return process
+
+
+async def _server_pid(manager: ServerManager, spy: _StartSpy, server: str = "etabs_mcp") -> int:
+    """Start the server with a status call and return its process pid (recorded by the spy)."""
     await manager.call(server, "main", "etabs_get_model_status", {}, CallEffect.READ)
-    pid: int = manager._roles[(server, "main")].live.launched.pid  # noqa: SLF001
-    return pid
+    return spy.processes[-1].pid
 
 
 def _sha(path: Path) -> str:
@@ -146,17 +164,18 @@ def _rig(
     ids: SeededIdSource,
     original: Path,
     server: str = "etabs_mcp",
-) -> tuple[Any, ServerManager]:
-    """The etabs host port with the model `original` bound as `m`, and its server manager."""
-    from eng_harness.adapters._identity import IdentityStore
+) -> tuple[Any, ServerManager, _StartSpy, IdentityStore]:
+    """The etabs host port with the model `original` bound as `m`, its manager, spy and identity."""
     from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort
 
     workspace = Workspace(root=tmp_path / "ws", classification=LocationClass.LOCAL)
     states = ModelStateStore(workspace, clock)
     run_dir = tmp_path / "run"
-    manager = ServerManager(config, run_dir, launcher=platform_launcher(platform_inspector()))
+    spy = _StartSpy(platform_launcher(platform_inspector()))
+    manager = ServerManager(config, run_dir, launcher=spy)
+    identity = IdentityStore(workspace=workspace, states=states, ids=ids)
     port = EtabsHostPort(
-        identity=IdentityStore(workspace=workspace, states=states, ids=ids),
+        identity=identity,
         sessions=manager,
         inspector=inspector,
         locks=HostLocks(
@@ -172,20 +191,21 @@ def _rig(
         server=server,
         config=config.servers[server],
     )
-    return port, manager
+    return port, manager, spy, identity
 
 
 async def _launched(
     tmp_path: Path,
     port: Any,
     manager: ServerManager,
+    spy: _StartSpy,
     control: Path,
     inspector: EtabsInspector,
     server_workspace: Path,
     server: str = "etabs_mcp",
 ) -> Any:
     """Start the server, seed its instance record and identify the launch."""
-    server_pid = await _server_pid(manager, server)
+    server_pid = await _server_pid(manager, spy, server)
     _write_record(server_workspace, server_pid)
     inspector.seed(FAKE_HOST_PID, "t1")
     return await port.ensure_launched()
@@ -201,7 +221,6 @@ def etabs_control(tmp_path: Path) -> Path:
 
 def test_working_copy_edb(tmp_path: Path, etabs_control: Path) -> None:
     """AC8: a working copy opens on the bound instance with equal hashes, recorded units and lineage."""
-    from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort  # noqa: F401  # fails until T3
 
     clock = FixedClock(_START)
     ids = SeededIdSource(b"copy", clock)
@@ -210,11 +229,11 @@ def test_working_copy_edb(tmp_path: Path, etabs_control: Path) -> None:
     config = _etabs_config(etabs_control, *_launch_args(server_workspace))
     original = tmp_path / "original.EDB"
     original.write_bytes(b"model-v1")
-    port, manager = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
+    port, manager, spy, identity = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
 
     async def body() -> None:
         async with manager:
-            await _launched(tmp_path, port, manager, etabs_control, inspector, server_workspace)
+            await _launched(tmp_path, port, manager, spy, etabs_control, inspector, server_workspace)
             copy_key = await port.working_copy("m", tmp_path / "run" / "copies")
             assert copy_key == "m@copy"
             (copy,) = port.model_files(copy_key)
@@ -226,14 +245,19 @@ def test_working_copy_edb(tmp_path: Path, etabs_control: Path) -> None:
             units = await port.read_units(copy_key, held.instance_id)
             assert (units.loaded, units.ok, units.present) == (True, True, "kN_m_C")
             assert units.expected == "kN_m_C"
+            assert await port.read_units(copy_key, "no-such-instance") == UnitsState(
+                loaded=False, ok=True, present=None, expected="kN_m_C"
+            )
+            state_now = await port.model_state(copy_key, held.instance_id)
+            assert (state_now.loaded, state_now.file_sha256) == (True, _sha(copy))
+            assert state_now.model_id is not None
+            assert state_now.revision is not None
+            assert await port.model_state(copy_key, "no-such-instance") == HostModelState(loaded=False)
+            assert await port.model_state("missing", held.instance_id) == HostModelState(loaded=False)
             # The copy's identity derives from the original through the server's save_as lineage.
             saved = await port.save(copy_key, "pre_analysis")
-            states = port._identity._states  # noqa: SLF001
-            copy_state = states.get(saved.model_id)
-            assert copy_state is not None
-            assert copy_state.derived_from is not None
-            original_id = port._identity.resolve(original).model_id  # noqa: SLF001
-            assert copy_state.derived_from == original_id
+            assert saved.model_id is not None
+            assert identity.resolve(copy).derived_from == identity.resolve(original).model_id
             # A second working copy refuses: the destination already exists.
             with pytest.raises(ContractError, match="already exists") as refused:
                 await port.working_copy("m", tmp_path / "run" / "copies")
@@ -244,7 +268,6 @@ def test_working_copy_edb(tmp_path: Path, etabs_control: Path) -> None:
 
 def test_save_conflict_and_results_flag(tmp_path: Path, etabs_control: Path) -> None:
     """AC8: save confirms, an externally changed file gives CONFLICT, and the survival flag is journaled."""
-    from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort  # noqa: F401  # fails until T3
 
     clock = FixedClock(_START)
     ids = SeededIdSource(b"save", clock)
@@ -253,11 +276,11 @@ def test_save_conflict_and_results_flag(tmp_path: Path, etabs_control: Path) -> 
     config = _etabs_config(etabs_control, *_launch_args(server_workspace))
     original = tmp_path / "original.EDB"
     original.write_bytes(b"model-v1")
-    port, manager = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
+    port, manager, spy, _identity = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
 
     async def body() -> None:
         async with manager:
-            await _launched(tmp_path, port, manager, etabs_control, inspector, server_workspace)
+            await _launched(tmp_path, port, manager, spy, etabs_control, inspector, server_workspace)
             copy_key = await port.working_copy("m", tmp_path / "run" / "copies")
             data = json.loads(etabs_control.read_text())
             data["faults"].append({"fault": "conflict_on_save", "tool": "etabs_save_model"})
@@ -278,7 +301,6 @@ def test_save_conflict_and_results_flag(tmp_path: Path, etabs_control: Path) -> 
 
 def test_open_original_and_restore(tmp_path: Path, etabs_control: Path) -> None:
     """AC8: the original opens in place, a save records it, and a restore reopens the bound instance."""
-    from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort  # noqa: F401  # fails until T3
 
     clock = FixedClock(_START)
     ids = SeededIdSource(b"restore", clock)
@@ -287,16 +309,21 @@ def test_open_original_and_restore(tmp_path: Path, etabs_control: Path) -> None:
     config = _etabs_config(etabs_control, *_launch_args(server_workspace))
     original = tmp_path / "original.EDB"
     original.write_bytes(b"model-v1")
-    port, manager = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
+    port, manager, spy, _identity = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
 
     async def body() -> None:
         async with manager:
-            await _launched(tmp_path, port, manager, etabs_control, inspector, server_workspace)
+            await _launched(tmp_path, port, manager, spy, etabs_control, inspector, server_workspace)
             assert await port.open_original("m") == original
             held = await port.locate("m")
             assert held is not None
             assert held.pid == FAKE_HOST_PID
             assert await port.locate("missing") is None
+            # The bound instance holding another file is not this model.
+            other = tmp_path / "other.EDB"
+            other.write_bytes(b"other")
+            await manager.call("etabs_mcp", "main", "etabs_open_model", {"path": str(other)}, CallEffect.WRITE)
+            assert await port.locate("m") is None
             saved = await port.save("m", "pre_analysis")
             assert saved.file_sha256 == _sha(original)
             with pytest.raises(ContractError, match="hash") as refused:
@@ -310,7 +337,6 @@ def test_open_original_and_restore(tmp_path: Path, etabs_control: Path) -> None:
 
 def test_restore_dead_instance_relaunches(tmp_path: Path, etabs_control: Path) -> None:
     """AC6/AC8: a dead binding relaunches and attaches anew; the old instance is left to close_started."""
-    from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort  # noqa: F401  # fails until T3
 
     clock = FixedClock(_START)
     ids = SeededIdSource(b"relaunch", clock)
@@ -319,19 +345,19 @@ def test_restore_dead_instance_relaunches(tmp_path: Path, etabs_control: Path) -
     config = _etabs_config(etabs_control, *_launch_args(server_workspace))
     original = tmp_path / "original.EDB"
     original.write_bytes(b"model-v1")
-    port, manager = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
+    port, manager, spy, _identity = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
 
     async def body() -> None:
         async with manager:
-            await _launched(tmp_path, port, manager, etabs_control, inspector, server_workspace)
+            await _launched(tmp_path, port, manager, spy, etabs_control, inspector, server_workspace)
             await port.open_original("m")
             saved = await port.save("m", "pre_analysis")
             old = await port.locate("m")
             assert old is not None
             # The host dies; the server writes a fresh record for a new host (the owner restarts ETABS).
             inspector.running.pop(FAKE_HOST_PID)
-            server_pid = manager._roles[("etabs_mcp", "main")].live.launched.pid  # noqa: SLF001
-            _write_record(server_workspace, server_pid, host_pid=4243)
+            await port.acquire("etabs")  # a lease over no live instance still succeeds
+            _write_record(server_workspace, spy.processes[-1].pid, host_pid=4243)
             inspector.seed(4243, "t2")
             restored = await port.restore("m", saved)
             assert restored.pid == 4243
@@ -345,7 +371,6 @@ def test_restore_dead_instance_relaunches(tmp_path: Path, etabs_control: Path) -
 
 def test_save_without_open_refused(tmp_path: Path, etabs_control: Path) -> None:
     """A save with no bound instance is PRECONDITION_FAILED (model_open)."""
-    from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort  # noqa: F401  # fails until T3
 
     clock = FixedClock(_START)
     ids = SeededIdSource(b"nosave", clock)
@@ -353,7 +378,7 @@ def test_save_without_open_refused(tmp_path: Path, etabs_control: Path) -> None:
     config = _etabs_config(etabs_control, "--toolsets", "core,read")
     original = tmp_path / "original.EDB"
     original.write_bytes(b"model-v1")
-    port, manager = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
+    port, manager, _spy, _identity = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
 
     async def body() -> None:
         async with manager:
@@ -366,7 +391,6 @@ def test_save_without_open_refused(tmp_path: Path, etabs_control: Path) -> None:
 
 def test_open_unknown_key_not_found(tmp_path: Path, etabs_control: Path) -> None:
     """An open of a model key the run never bound is NOT_FOUND."""
-    from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort  # noqa: F401  # fails until T3
 
     clock = FixedClock(_START)
     ids = SeededIdSource(b"nokey", clock)
@@ -374,33 +398,171 @@ def test_open_unknown_key_not_found(tmp_path: Path, etabs_control: Path) -> None
     config = _etabs_config(etabs_control, "--toolsets", "core,read")
     original = tmp_path / "original.EDB"
     original.write_bytes(b"model-v1")
-    port, manager = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
+    port, manager, _spy, _identity = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
 
     async def body() -> None:
         async with manager:
             with pytest.raises(ContractError) as refused:
                 await port.open_original("nope")
             assert refused.value.detail.code is ErrorCode.NOT_FOUND
+            assert await port.read_units("nope", "no-such-instance") == UnitsState(
+                loaded=False, ok=True, present=None, expected=""
+            )
+
+    anyio.run(body)
+
+
+def test_restore_without_binding_launches(tmp_path: Path, etabs_control: Path) -> None:
+    """A restore with no binding launches the instance and opens the saved file."""
+    from eng_harness.ports import SavedModel
+
+    clock = FixedClock(_START)
+    ids = SeededIdSource(b"fresh", clock)
+    inspector = EtabsInspector()
+    server_workspace = tmp_path / "srvws"
+    config = _etabs_config(etabs_control, *_launch_args(server_workspace))
+    original = tmp_path / "original.EDB"
+    original.write_bytes(b"model-v1")
+    port, manager, spy, _identity = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
+
+    async def body() -> None:
+        async with manager:
+            server_pid = await _server_pid(manager, spy)
+            _write_record(server_workspace, server_pid)
+            inspector.seed(FAKE_HOST_PID, "t1")
+            saved = SavedModel(
+                model_id="mdl_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                revision=0,
+                fingerprint="",
+                file_sha256=_sha(original),
+                file_name=original.name,
+            )
+            restored = await port.restore("m", saved)
+            assert restored.pid == FAKE_HOST_PID
+            held = await port.locate("m")
+            assert held is not None
+            assert held.instance_id == restored.instance_id
+
+    anyio.run(body)
+
+
+def test_restore_attach_dead_refused(tmp_path: Path, etabs_control: Path) -> None:
+    """A restore in attach mode with a dead instance has nowhere to relaunch to: HOST_NOT_CONNECTED."""
+    from eng_harness.ports import SavedModel
+
+    clock = FixedClock(_START)
+    ids = SeededIdSource(b"attachdead", clock)
+    inspector = EtabsInspector()
+    config = _etabs_config(
+        etabs_control, "--toolsets", "core,read", "--host-mode", "attach", "--host-instance", str(FAKE_HOST_PID)
+    )
+    original = tmp_path / "original.EDB"
+    original.write_bytes(b"model-v1")
+    port, manager, _spy, _identity = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
+
+    async def body() -> None:
+        async with manager:
+            saved = SavedModel(
+                model_id="mdl_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                revision=0,
+                fingerprint="",
+                file_sha256=_sha(original),
+                file_name=original.name,
+            )
+            with pytest.raises(ContractError) as refused:
+                await port.restore("m", saved)
+            assert refused.value.detail.code is ErrorCode.HOST_NOT_CONNECTED
+
+    anyio.run(body)
+
+
+def test_locate_before_open_is_none(tmp_path: Path, etabs_control: Path) -> None:
+    """A key the run never opened is not located, even with a live instance."""
+
+    clock = FixedClock(_START)
+    ids = SeededIdSource(b"unopened", clock)
+    inspector = EtabsInspector()
+    server_workspace = tmp_path / "srvws"
+    config = _etabs_config(etabs_control, *_launch_args(server_workspace))
+    original = tmp_path / "original.EDB"
+    original.write_bytes(b"model-v1")
+    port, manager, spy, _identity = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
+
+    async def body() -> None:
+        async with manager:
+            await _launched(tmp_path, port, manager, spy, etabs_control, inspector, server_workspace)
+            assert await port.locate("m") is None  # a file is bound, but no instance holds it
+            assert await port.locate("missing") is None
+
+    anyio.run(body)
+
+
+def test_open_attached_with_model_open_is_conflict(tmp_path: Path, etabs_control: Path) -> None:
+    """An open on an attached host with a model already open is refused as host_owned (interim CONFLICT)."""
+
+    clock = FixedClock(_START)
+    ids = SeededIdSource(b"owned", clock)
+    inspector = EtabsInspector()
+    config = _etabs_config(
+        etabs_control,
+        "--toolsets",
+        "core,read",
+        "--host-mode",
+        "attach",
+        "--host-instance",
+        str(FAKE_HOST_PID),
+    )
+    original = tmp_path / "original.EDB"
+    original.write_bytes(b"model-v1")
+    etabs_control.write_text(
+        json.dumps(
+            {
+                "faults": [],
+                "attached": True,
+                "seed": {
+                    "model_open": True,
+                    "model_path": str(original),
+                    "model_id": "mdl_fake0001",
+                    "model_revision": 0,
+                },
+            }
+        )
+    )
+    port, manager, _spy, _identity = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
+
+    async def body() -> None:
+        async with manager:
+            inspector.seed(FAKE_HOST_PID, "t9")
+            await port.ensure_launched()
+            with pytest.raises(ContractError) as refused:
+                await port.open_original("m")
+            assert refused.value.detail.code is ErrorCode.CONFLICT
+            assert refused.value.detail.hint is not None
 
     anyio.run(body)
 
 
 def test_check_model_owned_by_next_task(tmp_path: Path, etabs_control: Path) -> None:
     """check_model is wired by plan 0016 T4; until then it refuses as INTERNAL."""
-    from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort  # noqa: F401  # fails until T3
 
     clock = FixedClock(_START)
     ids = SeededIdSource(b"check", clock)
     inspector = EtabsInspector()
-    config = _etabs_config(etabs_control, "--toolsets", "core,read")
+    server_workspace = tmp_path / "srvws"
+    config = _etabs_config(etabs_control, *_launch_args(server_workspace))
     original = tmp_path / "original.EDB"
     original.write_bytes(b"model-v1")
-    port, manager = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
+    port, manager, spy, _identity = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
 
     async def body() -> None:
         async with manager:
-            with pytest.raises(ContractError) as refused:
+            await _launched(tmp_path, port, manager, spy, etabs_control, inspector, server_workspace)
+            await port.open_original("m")
+            with pytest.raises(ContractError, match="plan 0016 T4") as refused:
                 await port.check_model("m")
             assert refused.value.detail.code is ErrorCode.INTERNAL
+            with pytest.raises(ContractError, match="not open") as missing:
+                await port.check_model("nope")
+            assert missing.value.detail.code is ErrorCode.PRECONDITION_FAILED
 
     anyio.run(body)

@@ -24,6 +24,7 @@ from eng_harness.errors import ToolFailed
 from eng_harness.servers import CallEffect, ServerManager, ServersConfig
 from eng_harness.servers._guard import ProcessGuard, StartedInstance
 from eng_harness.servers._hostlock import HostLocks
+from eng_harness.servers._launcher import LaunchedProcess, LaunchSpec, ProcessLauncher
 from eng_harness.servers._platform import platform_inspector, platform_launcher
 from eng_harness.servers._procinfo import ProcessIdentity
 
@@ -564,6 +565,24 @@ _T3_FAKE = Path(__file__).resolve().parents[2] / "fakes" / "etabs_mcp" / "server
 _T3_COMMIT = "faa20c88dc3214b8bdac5ef141521ce492dfc1c2"  # the pinned etabs-mcp commit (plan 0016 T1)
 _T3_START = 1_700_000_000_000
 _T3_HOST_PID = 4242  # the pid the fake binds (spec 0016 section 4.3: one instance, no target)
+
+
+class _T3StartSpy:
+    """Records every server start; delegates to the platform launcher (public API only)."""
+
+    def __init__(self, inner: ProcessLauncher) -> None:
+        self._inner = inner
+        self.specs: list[LaunchSpec] = []
+        self.processes: list[LaunchedProcess] = []
+
+    def start(self, spec: LaunchSpec) -> LaunchedProcess:
+        """Start `spec` and record the spec and process."""
+        process = self._inner.start(spec)
+        self.specs.append(spec)
+        self.processes.append(process)
+        return process
+
+
 class _T3Inspector:
     """Running host processes, seeded by the test; `terminate` removes a matching one."""
     def __init__(self) -> None:
@@ -624,7 +643,8 @@ def test_etabs_close_only_started(tmp_path: Path, mode: str, visible: bool) -> N
     workspace = Workspace(root=tmp_path / "ws", classification=LocationClass.LOCAL)
     states = ModelStateStore(workspace, clock)
     run_dir = tmp_path / "run"
-    manager = ServerManager(config, run_dir, launcher=platform_launcher(platform_inspector()))
+    spy = _T3StartSpy(platform_launcher(platform_inspector()))
+    manager = ServerManager(config, run_dir, launcher=spy)
     port = EtabsHostPort(
         identity=IdentityStore(workspace=workspace, states=states, ids=ids),
         sessions=manager,
@@ -645,10 +665,9 @@ def test_etabs_close_only_started(tmp_path: Path, mode: str, visible: bool) -> N
         async with manager:
             if mode == "launch":
                 await manager.call("etabs_mcp", "main", "etabs_get_model_status", {}, CallEffect.READ)
-                server_pid: int = manager._roles[("etabs_mcp", "main")].live.launched.pid  # noqa: SLF001
                 record = {
                     "host_pid": _T3_HOST_PID,
-                    "server_pid": server_pid,
+                    "server_pid": spy.processes[-1].pid,
                     "exe_path": "C:\\ETABS\\ETABS.exe",
                     "version": "22.0",
                     "launched_at": "2026-01-01T00:00:00Z",
@@ -664,12 +683,15 @@ def test_etabs_close_only_started(tmp_path: Path, mode: str, visible: bool) -> N
             instance = await port.ensure_launched()
             await port.close_started("etabs", [instance])
             await port.close_started("etabs", [instance])  # idempotent
-            live = manager._roles[("etabs_mcp", "main")].live  # noqa: SLF001
-            assert live is not None
             listing = run_dir / "hosts" / "left_open.json"
             if mode == "launch" and not visible:
-                assert live.launched.wait(10) is not None
+                assert spy.processes[-1].wait(10) is not None
                 assert not listing.exists()
+            elif mode == "launch":
+                assert spy.processes[-1].wait(0) is None
+                assert json.loads(listing.read_text()) == [
+                    {"pid": _T3_HOST_PID, "started_at": "t1", "program": "etabs"}
+                ]
             else:
                 assert live.launched.wait(0) is None
                 if visible:
@@ -678,4 +700,5 @@ def test_etabs_close_only_started(tmp_path: Path, mode: str, visible: bool) -> N
                     ]
                 else:
                     assert not listing.exists()
+                assert spy.processes == []  # attach mode never starts a server
     anyio.run(body)

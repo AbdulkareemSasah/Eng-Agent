@@ -20,6 +20,7 @@ from eng_contract.store import LocationClass, ModelStateStore, Workspace
 
 from eng_harness.servers import CallEffect, ServerManager, ServersConfig
 from eng_harness.servers._hostlock import HostLocks
+from eng_harness.servers._launcher import LaunchedProcess, LaunchSpec, ProcessLauncher
 from eng_harness.servers._platform import platform_inspector, platform_launcher
 from eng_harness.servers._procinfo import ProcessIdentity
 
@@ -126,11 +127,26 @@ def _write_record(server_workspace: Path, server_pid: int, **overrides: Any) -> 
     (path / "instances.json").write_text(json.dumps({"instances": [record]}))
 
 
-async def _server_pid(manager: ServerManager, server: str = "etabs_mcp") -> int:
-    """Start the server with a status call and return its process pid."""
+class _StartSpy:
+    """Records every server start; delegates to the platform launcher (public API only)."""
+
+    def __init__(self, inner: ProcessLauncher) -> None:
+        self._inner = inner
+        self.specs: list[LaunchSpec] = []
+        self.processes: list[LaunchedProcess] = []
+
+    def start(self, spec: LaunchSpec) -> LaunchedProcess:
+        """Start `spec` and record the spec and process."""
+        process = self._inner.start(spec)
+        self.specs.append(spec)
+        self.processes.append(process)
+        return process
+
+
+async def _server_pid(manager: ServerManager, spy: _StartSpy, server: str = "etabs_mcp") -> int:
+    """Start the server with a status call and return its process pid (recorded by the spy)."""
     await manager.call(server, "main", "etabs_get_model_status", {}, CallEffect.READ)
-    pid: int = manager._roles[(server, "main")].live.launched.pid  # noqa: SLF001
-    return pid
+    return spy.processes[-1].pid
 
 
 def _rig(
@@ -141,16 +157,16 @@ def _rig(
     clock: FixedClock,
     ids: SeededIdSource,
     server: str = "etabs_mcp",
-) -> tuple[Any, ServerManager]:
-    """The etabs host port and its server manager (the adapter import fails until T3)."""
+) -> tuple[Any, ServerManager, _StartSpy]:
+    """The etabs host port, its server manager and the start spy (the adapter import fails until T3)."""
     from eng_harness.adapters._identity import IdentityStore
     from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort
 
     workspace = Workspace(root=tmp_path / "ws", classification=LocationClass.LOCAL)
     states = ModelStateStore(workspace, clock)
     run_dir = tmp_path / "run"
-    launcher = platform_launcher(platform_inspector())
-    manager = ServerManager(config, run_dir, launcher=launcher)
+    spy = _StartSpy(platform_launcher(platform_inspector()))
+    manager = ServerManager(config, run_dir, launcher=spy)
     port = EtabsHostPort(
         identity=IdentityStore(workspace=workspace, states=states, ids=ids),
         sessions=manager,
@@ -168,7 +184,7 @@ def _rig(
         server=server,
         config=config.servers[server],
     )
-    return port, manager
+    return port, manager, spy
 
 
 @pytest.fixture
@@ -186,24 +202,28 @@ def test_launch_records_instance(tmp_path: Path, etabs_control: Path) -> None:
     inspector = EtabsInspector()
     server_workspace = tmp_path / "srvws"
     config = _etabs_config(etabs_control, *_launch_args(server_workspace))
-    port, manager = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
+    port, manager, spy = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
 
     async def body() -> None:
         async with manager:
-            server_pid = await _server_pid(manager)
-            _write_record(server_workspace, server_pid)
-            inspector.seed(HOST_PID, "t1")
+            server_pid = await _server_pid(manager, spy)
+            _write_record(server_workspace, server_pid, host_created_at=777000)
+            inspector.seed(HOST_PID, "777000")
             instance = await port.ensure_launched()
             assert instance.pid == HOST_PID
             assert instance.program == "etabs"
+            assert (await port.ensure_launched()).instance_id == instance.instance_id
             assert [item.pid for item in await port.started_instances("etabs")] == [HOST_PID]
             assert await port.started_instances("other") == []
-            # The next server start attaches by the recorded pid: the launch rewrote the role args.
-            args = manager._roles[("etabs_mcp", "main")].config.args  # noqa: SLF001
-            assert "--host-mode" in args
-            assert args[args.index("--host-mode") + 1] == "attach"
-            assert args[args.index("--host-instance") + 1] == str(HOST_PID)
             assert port.session_epoch("etabs") == 0
+            # The launch rewrote the role args, so the next start attaches to the recorded pid.
+            spy.processes[0].terminate_job()
+            assert spy.processes[0].wait(10) is not None
+            await manager.call("etabs_mcp", "main", "etabs_get_model_status", {}, CallEffect.READ)
+            assert len(spy.processes) == 2  # the next call restarted the server
+            argv = list(spy.specs[-1].argv)
+            assert argv[argv.index("--host-mode") + 1] == "attach"
+            assert argv[argv.index("--host-instance") + 1] == str(HOST_PID)
 
     anyio.run(body)
 
@@ -216,19 +236,17 @@ def test_attach_never_closed(tmp_path: Path, etabs_control: Path) -> None:
     config = _etabs_config(
         etabs_control, "--toolsets", "core,read", "--host-mode", "attach", "--host-instance", str(HOST_PID)
     )
-    port, manager = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
+    port, manager, spy = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
 
     async def body() -> None:
         async with manager:
             inspector.seed(HOST_PID, "t9")
             instance = await port.ensure_launched()
             assert instance.pid == HOST_PID
+            assert (await port.ensure_launched()).instance_id == instance.instance_id
             assert await port.started_instances("etabs") == []
-            attached = next(iter(port._attached.values()))  # noqa: SLF001
-            assert attached.pid == HOST_PID
             await port.close_started("etabs", [instance])
-            live = manager._roles[("etabs_mcp", "main")].live  # noqa: SLF001
-            assert live is not None and live.launched.wait(0) is None
+            assert spy.processes == []  # attach mode never started a server
             assert not (tmp_path / "run" / "hosts" / "left_open.json").exists()
 
     anyio.run(body)
@@ -241,21 +259,25 @@ def test_visible_launch_kept(tmp_path: Path, etabs_control: Path) -> None:
     inspector = EtabsInspector()
     server_workspace = tmp_path / "srvws"
     config = _etabs_config(etabs_control, *_launch_args(server_workspace), "--keep-host-on-exit")
-    port, manager = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
+    port, manager, spy = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
 
     async def body() -> None:
         async with manager:
-            server_pid = await _server_pid(manager)
+            server_pid = await _server_pid(manager, spy)
             _write_record(server_workspace, server_pid)
             inspector.seed(HOST_PID, "t1")
             instance = await port.ensure_launched()
             for _ in range(2):  # idempotent
                 await port.close_started("etabs", [instance])
-            live = manager._roles[("etabs_mcp", "main")].live  # noqa: SLF001
-            assert live is not None and live.launched.wait(0) is None
+            assert spy.processes[-1].wait(0) is None
             assert inspector.terminated == []
-            listed = json.loads((tmp_path / "run" / "hosts" / "left_open.json").read_text())
-            assert listed == [{"pid": HOST_PID, "started_at": "t1", "program": "etabs"}]
+            listing = tmp_path / "run" / "hosts" / "left_open.json"
+            assert json.loads(listing.read_text()) == [{"pid": HOST_PID, "started_at": "t1", "program": "etabs"}]
+            # After a reconnect the ownership is lost, but the visible instance is still only listed.
+            manager.invalidate_session("etabs_mcp", "main")
+            await port.close_started("etabs", [instance])
+            assert spy.processes[-1].wait(0) is None
+            assert json.loads(listing.read_text()) == [{"pid": HOST_PID, "started_at": "t1", "program": "etabs"}]
 
     anyio.run(body)
 
@@ -267,17 +289,25 @@ def test_hidden_launch_closed_by_server_stop(tmp_path: Path, etabs_control: Path
     inspector = EtabsInspector()
     server_workspace = tmp_path / "srvws"
     config = _etabs_config(etabs_control, *_launch_args(server_workspace))
-    port, manager = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
+    port, manager, spy = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
 
     async def body() -> None:
         async with manager:
-            server_pid = await _server_pid(manager)
+            from eng_harness.ports import HostInstance
+
+            server_pid = await _server_pid(manager, spy)
             _write_record(server_workspace, server_pid)
             inspector.seed(HOST_PID, "t1")
             instance = await port.ensure_launched()
-            await port.close_started("etabs", [instance])
-            live = manager._roles[("etabs_mcp", "main")].live  # noqa: SLF001
-            assert live is not None and live.launched.wait(10) is not None
+            unknown = HostInstance(
+                instance_id="no-such-instance",
+                pid=1,
+                process_started_at=instance.process_started_at,
+                program="etabs",
+            )
+            await port.close_started("other", [instance])  # another host key is ignored
+            await port.close_started("etabs", [instance, unknown])  # unknown ids are ignored
+            assert spy.processes[-1].wait(10) is not None
             assert not (tmp_path / "run" / "hosts" / "left_open.json").exists()
             # A second close is a no-op.
             await port.close_started("etabs", [instance])
@@ -292,11 +322,11 @@ def test_launch_without_record_is_conflict(tmp_path: Path, etabs_control: Path) 
     inspector = EtabsInspector()
     server_workspace = tmp_path / "srvws"
     config = _etabs_config(etabs_control, *_launch_args(server_workspace))
-    port, manager = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
+    port, manager, spy = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
 
     async def body() -> None:
         async with manager:
-            await _server_pid(manager)
+            await _server_pid(manager, spy)
             inspector.seed(HOST_PID, "t1")
             with pytest.raises(ContractError, match="launched instance not identified") as refused:
                 await port.ensure_launched()
@@ -313,11 +343,11 @@ def test_launch_ambiguous_record_is_conflict(tmp_path: Path, etabs_control: Path
     inspector = EtabsInspector()
     server_workspace = tmp_path / "srvws"
     config = _etabs_config(etabs_control, *_launch_args(server_workspace))
-    port, manager = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
+    port, manager, spy = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
 
     async def body() -> None:
         async with manager:
-            server_pid = await _server_pid(manager)
+            server_pid = await _server_pid(manager, spy)
             _write_record(server_workspace, server_pid)
             path = server_workspace / ".eng" / "state" / "instances.json"
             data = json.loads(path.read_text())
@@ -339,11 +369,11 @@ def test_launch_dead_instance_is_conflict(tmp_path: Path, etabs_control: Path) -
     inspector = EtabsInspector()
     server_workspace = tmp_path / "srvws"
     config = _etabs_config(etabs_control, *_launch_args(server_workspace))
-    port, manager = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
+    port, manager, spy = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
 
     async def body() -> None:
         async with manager:
-            server_pid = await _server_pid(manager)
+            server_pid = await _server_pid(manager, spy)
             _write_record(server_workspace, server_pid)
             with pytest.raises(ContractError, match="launched instance not identified") as refused:
                 await port.ensure_launched()
@@ -359,11 +389,11 @@ def test_launch_wrong_exe_is_conflict(tmp_path: Path, etabs_control: Path) -> No
     inspector = EtabsInspector()
     server_workspace = tmp_path / "srvws"
     config = _etabs_config(etabs_control, *_launch_args(server_workspace))
-    port, manager = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
+    port, manager, spy = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
 
     async def body() -> None:
         async with manager:
-            server_pid = await _server_pid(manager)
+            server_pid = await _server_pid(manager, spy)
             _write_record(server_workspace, server_pid)
             inspector.seed(HOST_PID, "t1", exe="other.exe")
             with pytest.raises(ContractError, match="launched instance not identified") as refused:
@@ -380,11 +410,11 @@ def test_launch_stale_start_time_is_conflict(tmp_path: Path, etabs_control: Path
     inspector = EtabsInspector()
     server_workspace = tmp_path / "srvws"
     config = _etabs_config(etabs_control, *_launch_args(server_workspace))
-    port, manager = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
+    port, manager, spy = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
 
     async def body() -> None:
         async with manager:
-            server_pid = await _server_pid(manager)
+            server_pid = await _server_pid(manager, spy)
             _write_record(server_workspace, server_pid, host_created_at=777000)
             inspector.seed(HOST_PID, "t1")
             with pytest.raises(ContractError, match="launched instance not identified") as refused:
@@ -400,7 +430,7 @@ def test_attach_without_pid_refused(tmp_path: Path, etabs_control: Path) -> None
     ids = SeededIdSource(b"nopid", clock)
     inspector = EtabsInspector()
     config = _etabs_config(etabs_control, "--toolsets", "core,read", "--host-mode", "attach")
-    port, manager = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
+    port, manager, _spy = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
 
     async def body() -> None:
         async with manager:
@@ -419,7 +449,7 @@ def test_attach_dead_instance_refused(tmp_path: Path, etabs_control: Path) -> No
     config = _etabs_config(
         etabs_control, "--toolsets", "core,read", "--host-mode", "attach", "--host-instance", str(HOST_PID)
     )
-    port, manager = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
+    port, manager, _spy = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
 
     async def body() -> None:
         async with manager:
@@ -437,19 +467,42 @@ def test_close_after_crash_terminates_host(tmp_path: Path, etabs_control: Path) 
     inspector = EtabsInspector()
     server_workspace = tmp_path / "srvws"
     config = _etabs_config(etabs_control, *_launch_args(server_workspace))
-    port, manager = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
+    port, manager, spy = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
 
     async def body() -> None:
         async with manager:
-            server_pid = await _server_pid(manager)
+            server_pid = await _server_pid(manager, spy)
             _write_record(server_workspace, server_pid)
             inspector.seed(HOST_PID, "t1")
             instance = await port.ensure_launched()
             manager.invalidate_session("etabs_mcp", "main")  # a reconnect ends launch ownership
             await port.close_started("etabs", [instance])
             assert inspector.terminated == [ProcessIdentity(HOST_PID, "t1", HOST_EXE)]
-            live = manager._roles[("etabs_mcp", "main")].live  # noqa: SLF001
-            assert live is not None and live.launched.wait(0) is None
+            assert spy.processes[-1].wait(0) is None
+
+    anyio.run(body)
+
+
+def test_close_after_server_death_terminates_host(tmp_path: Path, etabs_control: Path) -> None:
+    """AC5: when the server is already down, close ends the hidden host itself."""
+    clock = FixedClock(_START)
+    ids = SeededIdSource(b"deadsrv", clock)
+    inspector = EtabsInspector()
+    server_workspace = tmp_path / "srvws"
+    config = _etabs_config(etabs_control, *_launch_args(server_workspace))
+    port, manager, spy = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
+
+    async def body() -> None:
+        async with manager:
+            server_pid = await _server_pid(manager, spy)
+            _write_record(server_workspace, server_pid)
+            inspector.seed(HOST_PID, "t1")
+            instance = await port.ensure_launched()
+            spy.processes[0].terminate_job()  # the server dies on its own; the host survives
+            assert spy.processes[0].wait(10) is not None
+            await port.close_started("etabs", [instance])
+            assert inspector.terminated == [ProcessIdentity(HOST_PID, "t1", HOST_EXE)]
+            assert not (tmp_path / "run" / "hosts" / "left_open.json").exists()
 
     anyio.run(body)
 
@@ -461,11 +514,11 @@ def test_acquire_leases_host_key(tmp_path: Path, etabs_control: Path) -> None:
     inspector = EtabsInspector()
     server_workspace = tmp_path / "srvws"
     config = _etabs_config(etabs_control, *_launch_args(server_workspace))
-    port, manager = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
+    port, manager, spy = _rig(tmp_path, config, etabs_control, inspector, clock, ids)
 
     async def body() -> None:
         async with manager:
-            server_pid = await _server_pid(manager)
+            server_pid = await _server_pid(manager, spy)
             _write_record(server_workspace, server_pid)
             inspector.seed(HOST_PID, "t1")
             await port.ensure_launched()
