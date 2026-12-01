@@ -242,3 +242,13 @@ def test_check_rejects_bad_rows() -> None:
         with pytest.raises(ContractError) as shape_caught:
             check_issues(_dump({**_body("FRAME_ZERO_LENGTH"), **bad, "data": bad.get("data", {})}))
         assert shape_caught.value.detail.code is ErrorCode.HOST_ERROR
+
+    base = _body("FRAME_ZERO_LENGTH")
+    for malformed in (
+        {**base, "data": {"issues": "oops"}},
+        {**base, "data": {"issues": ["oops"]}},
+        {**base, "summary": None},
+    ):
+        with pytest.raises(ContractError) as malformed_caught:
+            check_issues(_dump(malformed))
+        assert malformed_caught.value.detail.code is ErrorCode.HOST_ERROR

@@ -79,8 +79,16 @@ def check_issues(result: Mapping[str, Any]) -> tuple[CheckModelSummary, list[Mod
     try:
         body = parse_etabs_reply(dict(result)).body
         data = data_of(body)
-        rows = [dict(row) for row in data["issues"]]
-        counts = dict(body["summary"])
+        raw_rows = data["issues"]
+        summary = body["summary"]
+        if not isinstance(raw_rows, list) or not isinstance(summary, Mapping):
+            raise TypeError("the check_model reply issues and summary are not a list and an object")
+        rows = []
+        for row in raw_rows:
+            if not isinstance(row, Mapping):
+                raise TypeError(f"a check_model issue is not an object: {row!r}"[:200])
+            rows.append(dict(row))
+        counts = dict(summary)
         expected = (counts["errors"], counts["warnings"], counts["infos"])
     except (KeyError, TypeError, ValueError) as error:
         _unexpected(f"the check_model reply has no usable issues: {error}")

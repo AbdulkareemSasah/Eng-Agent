@@ -19,7 +19,6 @@ from eng_contract.errors import ContractError, ErrorCode
 from eng_contract.issues import ModelIssue, Severity
 from eng_contract.kinds.model import (
     Area,
-    AreaKind,
     AreaLoad,
     AreaPlacements,
     AreaSection,
@@ -237,6 +236,7 @@ def names_of(rows: list[dict[str, Any]]) -> list[str]:
 
 
 def _point(raw: object, *, field: str) -> dict[str, float]:
+    """A host point as a plain dict; `Frame`/`Area` coerce it through `model_validate` (revit pattern)."""
     if not isinstance(raw, Mapping):
         _bad_reply(field, raw)
     return {
@@ -345,16 +345,18 @@ def frame_placements(rows: list[dict[str, Any]], details: list[dict[str, Any]]) 
             _bad_reply("rows", name, f"frame {name!r} is missing from the frame details")
         orientation = str(detail["design_orientation"]).lower()
         placements.append(
-            Frame(
-                id=name,
-                kind=FrameKind(orientation) if orientation in _FRAME_KIND else FrameKind.OTHER,
-                section=row["section"],
-                i_joint=detail["point1"]["name"],
-                j_joint=detail["point2"]["name"],
-                i=_point(detail["point1"], field="point1"),
-                j=_point(detail["point2"], field="point2"),
-                story=row.get("story") or None,
-                rotation_deg=_num(detail["angle_deg"], field="angle_deg"),
+            Frame.model_validate(
+                {
+                    "id": name,
+                    "kind": orientation if orientation in _FRAME_KIND else FrameKind.OTHER,
+                    "section": row["section"],
+                    "i_joint": detail["point1"]["name"],
+                    "j_joint": detail["point2"]["name"],
+                    "i": _point(detail["point1"], field="point1"),
+                    "j": _point(detail["point2"], field="point2"),
+                    "story": row.get("story") or None,
+                    "rotation_deg": _num(detail["angle_deg"], field="angle_deg"),
+                }
             )
         )
     return FramePlacements(frames=placements)
@@ -373,6 +375,8 @@ def _frame_shape(host_type: object, dims: object, *, field: str) -> Rectangular 
         )
     if lowered == "circular":
         return Circular(type="circular", D_mm=_mm(dims["D"], field=f"{field}.D"))
+    if not isinstance(host_type, str):
+        _bad_reply(field, host_type, f"{field}: the host section type is not a string")
     return OtherShape(type="other", host_shape=host_type)
 
 
@@ -481,13 +485,15 @@ def area_placements(
             _bad_reply("rows", name, f"area {name!r} is missing from the area details")
         points = [_point(point, field="points") for point in detail["points"]]
         placements.append(
-            Area(
-                id=name,
-                kind=AreaKind(kinds[row["section"]].value),
-                section=row["section"],
-                points=points,
-                joints=[point["name"] for point in detail["points"]],
-                story=row.get("story") or None,
+            Area.model_validate(
+                {
+                    "id": name,
+                    "kind": kinds[row["section"]].value,
+                    "section": row["section"],
+                    "points": points,
+                    "joints": [point["name"] for point in detail["points"]],
+                    "story": row.get("story") or None,
+                }
             )
         )
     return AreaPlacements(areas=placements)

@@ -827,6 +827,19 @@ def test_truncated_empty_page_is_unexpected() -> None:
     anyio.run(body)
 
 
+def test_section_unmappable_shape_is_unexpected() -> None:
+    """A frame section whose host type is not a string is UNEXPECTED_REPLY, never guessed."""
+    from eng_harness.adapters.etabs_mcp._replies import sections
+
+    with pytest.raises(ContractError) as caught:
+        sections(
+            [{"name": "X", "material": "C30", "type": 5, "dims_mm": {"b": 400.0, "d": 400.0}}],
+            [],
+            [],
+        )
+    assert caught.value.detail.code is ErrorCode.HOST_ERROR
+
+
 def test_paging_reads_to_the_end(tmp_path: Path) -> None:
     """The reader pages past the 5000-row server cap, so no 2000-row truncation rule applies (spec §4.5 Q2)."""
     control = tmp_path / "control.json"
