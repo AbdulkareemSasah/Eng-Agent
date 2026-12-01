@@ -395,10 +395,10 @@ def sections(
     for detail in frame_details:
         section = detail["section"]
         row = listed.get(section["name"])
-        if (
-            row is None
-            or (row.get("type"), row.get("material"), row.get("dims_mm"))
-            != (section.get("type"), section.get("material"), section.get("dims_mm"))
+        if row is None or (row.get("type"), row.get("material"), row.get("dims_mm")) != (
+            section.get("type"),
+            section.get("material"),
+            section.get("dims_mm"),
         ):
             _bad_reply("rows", section.get("name"), f"section {section.get('name')!r} disagrees with its list row")
     return Sections(
@@ -535,9 +535,7 @@ _DIRECTION = {
 }
 
 
-def _assigned_loads(
-    rows: list[dict[str, Any]], issues: list[ModelIssue]
-) -> tuple[list[FrameLoad], list[AreaLoad]]:
+def _assigned_loads(rows: list[dict[str, Any]], issues: list[ModelIssue]) -> tuple[list[FrameLoad], list[AreaLoad]]:
     """Frame and area assigned loads; point loads have no neutral field and stay out (spec §4.5)."""
     frames: list[FrameLoad] = []
     areas: list[AreaLoad] = []

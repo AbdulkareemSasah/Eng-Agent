@@ -24,9 +24,9 @@ from eng_contract.kinds import NEUTRAL_KINDS
 from eng_harness.servers import CallEffect, ServerManager, ServersConfig
 from eng_harness.servers._config import BuildPin, RoleConfig, ServerConfig
 from eng_harness.servers._launcher import (
+    LaunchedProcess,
     LaunchError,
     LaunchSpec,
-    LaunchedProcess,
     ProcessLauncher,
 )
 from eng_harness.servers._procinfo import ProcessIdentity
@@ -53,7 +53,8 @@ class _DirectProcess:
         self._popen = popen
         self.pid: int = popen.pid
         self.started_at: str = "test"
-        assert popen.stdin is not None and popen.stdout is not None
+        assert popen.stdin is not None
+        assert popen.stdout is not None
         self.stdin: IO[bytes] = popen.stdin
         self.stdout: IO[bytes] = popen.stdout
         self._stderr = stderr
@@ -96,7 +97,7 @@ class _DirectLauncher(ProcessLauncher):
         spec.stderr_path.parent.mkdir(parents=True, exist_ok=True)
         stderr = spec.stderr_path.open("ab")
         try:
-            popen = subprocess.Popen(  # noqa: S603  # test only: argv comes from the test's own config
+            popen = subprocess.Popen(  # noqa: S603  # B-693 test only: argv comes from the test's own config
                 list(spec.argv),
                 env=dict(spec.env),
                 cwd=spec.cwd,
@@ -535,7 +536,9 @@ def test_kinds_and_fingerprint(tmp_path: Path) -> None:
         )
         second = await _read(manager)
         assert second.fingerprint != first.fingerprint
-        assert "NEW" in {row["name"] for row in second.payloads["model.materials/1"].model_dump(mode="json")["materials"]}
+        assert "NEW" in {
+            row["name"] for row in second.payloads["model.materials/1"].model_dump(mode="json")["materials"]
+        }
         assert await _read(manager) == second
 
     _run(tmp_path, config, body)
@@ -727,8 +730,12 @@ def test_missing_and_omitted_fields(tmp_path: Path) -> None:
 
     async def omitted_body(manager: ServerManager) -> None:
         read = await _read(manager)
-        assert "S355" not in {row["name"] for row in read.payloads["model.materials/1"].model_dump(mode="json")["materials"]}
-        assert [row["name"] for row in read.payloads["model.grid_system/1"].model_dump(mode="json")["systems"]] == ["G1"]
+        assert "S355" not in {
+            row["name"] for row in read.payloads["model.materials/1"].model_dump(mode="json")["materials"]
+        }
+        assert [row["name"] for row in read.payloads["model.grid_system/1"].model_dump(mode="json")["systems"]] == [
+            "G1"
+        ]
         assert [(issue.code, issue.subject.id) for issue in read.issues] == [
             ("GRID_TYPE_SKIPPED", "G2"),
             ("MATERIAL_VALUE_OMITTED", "S355"),
@@ -745,8 +752,9 @@ def test_missing_and_omitted_fields(tmp_path: Path) -> None:
 
 def test_load_direction_spellings() -> None:
     """Every documented read-path direction maps; a projected one is UNEXPECTED_REPLY, never guessed."""
-    from eng_harness.adapters.etabs_mcp._replies import load_set
     from eng_contract.kinds.model import LoadDirection
+
+    from eng_harness.adapters.etabs_mcp._replies import load_set
 
     patterns = [{"name": "Dead", "type": "Dead", "self_weight": 1.0}]
 

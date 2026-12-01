@@ -142,7 +142,9 @@ class EtabsStateReader:
         rows: list[dict[str, Any]] = []
         offset = 0
         while True:
-            items, truncated = page_items(await self._invoke(tool, {**arguments, "offset": offset, "limit": _PAGE_LIMIT}))
+            items, truncated = page_items(
+                await self._invoke(tool, {**arguments, "offset": offset, "limit": _PAGE_LIMIT})
+            )
             rows.extend(items)
             if not truncated:
                 return rows

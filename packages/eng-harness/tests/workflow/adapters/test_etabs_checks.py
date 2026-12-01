@@ -14,7 +14,6 @@ from typing import Any
 import pytest
 from eng_contract.errors import ContractError, ErrorCode
 from eng_contract.issues import CheckModelSummary, Severity
-
 from eng_contract.verdicts import SubjectKind
 
 from eng_harness.servers import CallEffect, ServerManager
@@ -73,7 +72,9 @@ def _seed_issues() -> dict[str, Any]:
                 "design_orientation": "Beam",
             }
         ],
-        "load_combos": [{"name": "BAD", "type": "linear_add", "items": [{"kind": "case", "name": "Nope", "factor": 1.0}]}],
+        "load_combos": [
+            {"name": "BAD", "type": "linear_add", "items": [{"kind": "case", "name": "Nope", "factor": 1.0}]}
+        ],
     }
 
 
@@ -134,7 +135,12 @@ def _body(code: str, severity: str = "error", kind: str = "frame", subject: str 
         "summary": {"errors": 1, "warnings": 0, "infos": 0, "clean": False},
         "data": {
             "issues": [
-                {"severity": severity, "code": code, "subject": {"kind": kind, "id": subject}, "message": f"{code} on {subject}."}
+                {
+                    "severity": severity,
+                    "code": code,
+                    "subject": {"kind": kind, "id": subject},
+                    "message": f"{code} on {subject}.",
+                }
             ]
         },
         "complete": True,

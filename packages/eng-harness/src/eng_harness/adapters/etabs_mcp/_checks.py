@@ -51,9 +51,7 @@ _SUBJECT = {  # the server's `analysis` subject has no SubjectKind twin, so it m
 
 
 def _unexpected(message: str) -> NoReturn:
-    raise ContractError(
-        ErrorCode.HOST_ERROR, message, retryable=False, host_code="UNEXPECTED_REPLY", field="issues"
-    )
+    raise ContractError(ErrorCode.HOST_ERROR, message, retryable=False, host_code="UNEXPECTED_REPLY", field="issues")
 
 
 def _issue(row: Mapping[str, Any]) -> ModelIssue:
