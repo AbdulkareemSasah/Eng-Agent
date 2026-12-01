@@ -143,15 +143,17 @@ real engine with the real `ToolPort` and `HostPort` against the fake.
 - AC10. Given a paged read with `complete: false`, then `LIMIT_EXCEEDED` with the received count; no
   partial payload is stored. Test:
   `tests/workflow/adapters/test_safe_mcp_state.py::test_partial_raises`.
-- AC11. Given `safe_list_area_sections` and `safe_list_materials`, when read, then slab sections become
-  `model.sections/1` entries with `thickness_mm`, types `slab`, `drop`, `stiff`, `mat`, `footing`,
-  `ribbed`, `waffle` all map to kind `slab` (SG-2 is closed: the server defines every type), and
-  concrete materials carry `fc_MPa` and `gamma_kN_m3`; other material types are kind `other`. Test:
-  `tests/unit/adapters/test_safe_mcp_tables.py::test_sections_and_materials`.
-- AC12. Given `safe_list_spring_properties` and `safe_list_areas`, when read, then
-  `harness.safe_soil_supports/1` lists each property with its nonlinearity option and stiffnesses and
-  each area with its property name or `null` for none. Test:
-  `tests/unit/adapters/test_safe_mcp_tables.py::test_soil_supports`.
+- AC11. **[changed: B-702]** Given `safe_list_area_sections` and `safe_list_materials`, when read, then the server's
+  section types `Slab`, `Wall` and `Deck` become `model.sections/1` entries of kinds `SLAB`, `WALL` and `DECK` with
+  `thickness_mm`, and `Unknown` is left out with an `info` issue (the server at the pinned commit defines these four
+  types, not the seven CSI slab types first assumed); materials other than concrete become kind `other` with `E`,
+  `gamma` and `nu`; a concrete material is left out with `MATERIAL_VALUE_OMITTED` because the server's material
+  payload carries no strength (gap G10). Test: `tests/unit/adapters/test_safe_mcp_tables.py::test_sections_and_materials`.
+- AC12. **[changed: B-702]** Given `safe_list_spring_properties` and the area details (`safe_list_areas` carries no
+  spring; §4.3 names the details as the spring-assignment helper), when read, then `harness.safe_soil_supports/1`
+  lists each area-spring property with its nonlinearity option verbatim and its u1, u2, u3 stiffnesses, and each area
+  with its property name or `null`; point and line springs are left out with an `info` issue (their units do not fit
+  the kind). Test: `tests/unit/adapters/test_safe_mcp_tables.py::test_soil_supports`.
 - AC13. Given a reply whose shape does not match the tool's `outputSchema`, then `HOST_ERROR`
   (`UNEXPECTED_REPLY`, 0002 §4.5.5 A3 row) with the tool as `host_method`; a reply the server invented
   with no host behind it is `HOST_ERROR` (`OFFLINE_STUB`). Test:
@@ -704,6 +706,7 @@ precondition mappings of §4.7 (a minor with a changelog entry; the final mappin
 | G7 | Read extras (`safe_get_joint_connectivity`, `safe_get_selection`) | Owner | Served when a step needs them |
 | G8 | No proof that a host call abandoned at a timeout has ended (0002 H-G7, inherited) | Owner | Long tools reconcile `unknown`; re-run is the engineer's journaled retry |
 | G9 | Operation on an untested server version (server falls back with `HOST_WARNING`) | Owner | L0 decision; refused outright if the owner prefers, by a one-line config rule |
+| G10 | **[added: B-702]** `safe_list_materials` returns no concrete strength (`fc`) at the pinned commit, so the reader cannot build a concrete `model.materials/1` entry from the server | Owner | Either safe-mcp adds the strength to its material payload (recommended: the server already reads the material from the host), or the footing workflow takes `fc` from the design basis for SAFE and the reader stays as it is; until then concrete rows are omitted with `MATERIAL_VALUE_OMITTED` and the live check L5 confirms the payload |
 | A1 | **[added]** `adapters/safe_mcp/` package; allowlist header (`server_commit`, `uv_lock_sha256`, `version`, `fingerprint_source`); harness `timeout_class` words `session`, `call`, `long` (server classes mapped in §4.3) **[changed: B-691]**; `units: boundary`; harness kinds `harness.safe_analysis_status/1`, `harness.safe_analysis_messages/1`; warning `ZERO_LOAD_CLEARED` | Owner | Accept with this spec |
 | C1 | Conflict: 06 §8 lists soil supports, punching output and strip results as SAFE tools; `sasaah-csi-mcp` has none of them, `safe-mcp` has all but the design output (M5) | Owner | This spec follows the server; 06 §8 is met except design output (G1) |
 | C2 | Conflict: 0008 C2 (Sasaah `csi_new_model` fails on SAFE while the footing tool builds one) | Owner | Resolved: `safe_create_model` (`InitializeNewModel` then `NewBlank`, PLAN §16.2) is the supported sequence |
