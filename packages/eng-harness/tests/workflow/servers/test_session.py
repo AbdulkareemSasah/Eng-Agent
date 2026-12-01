@@ -18,13 +18,19 @@ from typing import Any
 import anyio
 import pytest
 from eng_contract.errors import ErrorCode
+from eng_contract.ids import FixedClock, SeededIdSource
+from eng_contract.store import LocationClass, ModelStateStore, Workspace
 
+from eng_harness.adapters._identity import IdentityStore
 from eng_harness.adapters.csi import csi_allowlist
-from eng_harness.errors import ToolFailed
+from eng_harness.engine._hostsafety import check_servers
+from eng_harness.errors import HarnessCode, RunRefused, ToolFailed
 from eng_harness.servers import CallEffect, ServerManager, ServersConfig
 from eng_harness.servers._buildcheck import BuildExpectation, tool_list_fingerprint
+from eng_harness.servers._hostlock import HostLocks
 from eng_harness.servers._launcher import JobPolicy, LaunchedProcess, LaunchSpec, PosixLauncher
-from eng_harness.servers._procinfo import PosixProcessInspector
+from eng_harness.servers._platform import platform_inspector, platform_launcher
+from eng_harness.servers._procinfo import PosixProcessInspector, ProcessIdentity
 
 ConfigFactory = Callable[..., ServersConfig]
 
@@ -879,3 +885,239 @@ def test_idea_listed_run_script_stops_run(tmp_path: Path, launcher: RecordingLau
         assert "idea_run_script" in checks[0].reason
 
     _run(tmp_path, cfg, launcher, body, check=expect)
+
+
+# ---- Plan 0016 T3: the etabs-mcp engine stop (AC2) and crash restart (AC6) ----
+
+_ETABS_FAKE = Path(__file__).resolve().parents[2] / "fakes" / "etabs_mcp" / "server.py"
+_ETABS_COMMIT = "faa20c88dc3214b8bdac5ef141521ce492dfc1c2"  # the pinned etabs-mcp commit (plan 0016 T1)
+_ETABS_START = 1_700_000_000_000
+_ETABS_HOST_PID = 4242  # the pid the fake binds (spec 0016 section 4.3: one instance, no target)
+
+
+class _EtabsInspector:
+    """Running host processes, seeded by the test; `terminate` removes a matching one."""
+
+    def __init__(self) -> None:
+        self.running: dict[int, ProcessIdentity] = {}
+
+    def seed(self, pid: int, started_at: str, exe: str = "ETABS.exe") -> ProcessIdentity:
+        """Mark `pid` as a running host process."""
+        identity = ProcessIdentity(pid, started_at, exe)
+        self.running[pid] = identity
+        return identity
+
+    def identity(self, pid: int) -> ProcessIdentity | None:
+        """The running process with `pid`."""
+        return self.running.get(pid)
+
+    def alive(self, identity: ProcessIdentity) -> bool:
+        """True when pid and start time match a running process."""
+        return self.running.get(identity.pid) == identity
+
+    def children(self, pid: int) -> list[ProcessIdentity]:
+        """The fake's host processes have no children."""
+        return []
+
+    def snapshot(self, exe_names: list[str]) -> list[ProcessIdentity]:
+        """Running processes whose image is in `exe_names`."""
+        return [item for item in self.running.values() if item.exe_name in exe_names]
+
+    def terminate(self, identity: ProcessIdentity) -> bool:
+        """End a matching process."""
+        if not self.alive(identity):
+            return False
+        del self.running[identity.pid]
+        return True
+
+
+def _etabs_server_config(control: Path, *args: str, max_restarts: int = 1) -> ServersConfig:
+    """One etabs-mcp server section over the synthetic fake."""
+    return ServersConfig.model_validate(
+        {
+            "servers": {
+                "etabs_mcp": {
+                    "adapter": "etabs-mcp",
+                    "command": sys.executable,
+                    "args": [str(_ETABS_FAKE), *args],
+                    "env": {"ETABS_MCP_FAKE_CONTROL": str(control)},
+                    "client_grace_s": 5,
+                    "max_restarts_per_run": max_restarts,
+                    "shutdown_grace_s": 5,
+                    "build": {
+                        "etabs_mcp_commit": _ETABS_COMMIT,
+                        "uv_lock_sha256": "1" * 64,
+                        "version": "0.1.0",
+                    },
+                    "host_key": "etabs",
+                    "audit_log": False,
+                    "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 30}},
+                }
+            },
+            "host_programs": {"etabs": {"executables": ["ETABS.exe"]}},
+        }
+    )
+
+
+@pytest.fixture
+def etabs_fake_control(tmp_path: Path) -> Path:
+    """The etabs fake's control file, empty."""
+    path = tmp_path / "etabs_control.json"
+    path.write_text(json.dumps({"faults": [], "seed": {}}))
+    return path
+
+
+def _etabs_launch_args(server_workspace: Path) -> tuple[str, ...]:
+    """Launch-mode server flags with a workspace the test owns."""
+    return ("--toolsets", "core,read", "--host-mode", "launch", "--workspace", str(server_workspace))
+
+
+def _write_etabs_record(server_workspace: Path, server_pid: int) -> None:
+    """Seed the server's instance record for `server_pid` (spec 0016 section 4.3)."""
+    record = {
+        "host_pid": _ETABS_HOST_PID,
+        "server_pid": server_pid,
+        "exe_path": "C:\\ETABS\\ETABS.exe",
+        "version": "22.0",
+        "launched_at": "2026-01-01T00:00:00Z",
+        "host_created_at": None,
+        "server_created_at": None,
+        "server_exe_path": None,
+        "hidden_window": None,
+        "unsaved_model": None,
+    }
+    path = server_workspace / ".eng" / "state"
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "instances.json").write_text(json.dumps({"instances": [record]}))
+
+
+def test_etabs_mcp_build_mismatch_stops_run(tmp_path: Path, etabs_fake_control: Path) -> None:
+    """AC2: a wrong etabs-mcp pin stops the run through the engine's server check, before any write."""
+    from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort, etabs_build_expectation
+
+    clock = FixedClock(_ETABS_START)
+    ids = SeededIdSource(b"mismatch", clock)
+    workspace = Workspace(root=tmp_path / "ws", classification=LocationClass.LOCAL)
+    states = ModelStateStore(workspace, clock)
+    run_dir = tmp_path / "run"
+    config = _etabs_server_config(etabs_fake_control, "--toolsets", "core,read")
+    wrong = replace(etabs_build_expectation(), tool_fingerprint="0" * 64)
+    manager = ServerManager(
+        config, run_dir, launcher=platform_launcher(platform_inspector()), check={"etabs_mcp": wrong}
+    )
+    port = EtabsHostPort(
+        identity=IdentityStore(workspace=workspace, states=states, ids=ids),
+        sessions=manager,
+        inspector=_EtabsInspector(),
+        locks=HostLocks(
+            tmp_path / "locks",
+            run_id="b692",
+            engine=ProcessIdentity(os.getpid(), "t0", "python"),
+            clock=clock,
+        ),
+        clock=clock,
+        ids=ids,
+        run_dir=run_dir,
+        files={},
+        server="etabs_mcp",
+        config=config.servers["etabs_mcp"],
+    )
+
+    async def body() -> None:
+        async with manager:
+            with pytest.raises(RunRefused) as refused:
+                await check_servers(port, {"etabs_mcp": _ETABS_COMMIT})
+            assert refused.value.code is HarnessCode.SERVER_CHECK_FAILED
+            assert refused.value.evidence == ("etabs_mcp",)
+            assert "fingerprint" in refused.value.message
+            calls = json.loads(etabs_fake_control.read_text()).get("calls", [])
+            assert [call["tool"] for call in calls] == ["etabs_get_server_info"]
+
+    anyio.run(body)
+
+
+def test_etabs_crash_restart_attaches(tmp_path: Path, etabs_fake_control: Path) -> None:
+    """AC6: after a crash the session epoch grows and the restarted server attaches to the recorded pid."""
+    from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort, etabs_build_expectation
+
+    model = tmp_path / "model.EDB"
+    model.write_bytes(b"seeded")
+    etabs_fake_control.write_text(
+        json.dumps(
+            {
+                "faults": [],
+                "seed": {},
+                "model": {
+                    "model_open": True,
+                    "model_path": str(model),
+                    "model_id": "mdl_fake0001",
+                    "model_revision": 3,
+                    "dirty": False,
+                    "locked": False,
+                    "has_results": False,
+                    "analysis_current": False,
+                    "units": "kN_m_C",
+                    "units_verified": True,
+                },
+            }
+        )
+    )
+    clock = FixedClock(_ETABS_START)
+    ids = SeededIdSource(b"crash", clock)
+    inspector = _EtabsInspector()
+    server_workspace = tmp_path / "srvws"
+    config = _etabs_server_config(etabs_fake_control, *_etabs_launch_args(server_workspace), max_restarts=2)
+    workspace = Workspace(root=tmp_path / "ws", classification=LocationClass.LOCAL)
+    states = ModelStateStore(workspace, clock)
+    run_dir = tmp_path / "run"
+    manager = ServerManager(
+        config,
+        run_dir,
+        launcher=platform_launcher(platform_inspector()),
+        check={"etabs_mcp": etabs_build_expectation()},
+    )
+    port = EtabsHostPort(
+        identity=IdentityStore(workspace=workspace, states=states, ids=ids),
+        sessions=manager,
+        inspector=inspector,
+        locks=HostLocks(
+            tmp_path / "locks",
+            run_id="b692",
+            engine=ProcessIdentity(os.getpid(), "t0", "python"),
+            clock=clock,
+        ),
+        clock=clock,
+        ids=ids,
+        run_dir=run_dir,
+        files={},
+        server="etabs_mcp",
+        config=config.servers["etabs_mcp"],
+    )
+
+    async def body() -> None:
+        async with manager:
+            await manager.call("etabs_mcp", "main", "etabs_get_model_status", {}, CallEffect.READ)
+            server_pid: int = manager._roles[("etabs_mcp", "main")].live.launched.pid  # noqa: SLF001
+            _write_etabs_record(server_workspace, server_pid)
+            inspector.seed(_ETABS_HOST_PID, "t1")
+            launched = await port.ensure_launched()
+            assert launched.pid == _ETABS_HOST_PID
+            before = port.session_epoch("etabs")
+            data = json.loads(etabs_fake_control.read_text())
+            data["faults"].append({"fault": "crash_during_call", "tool": "etabs_get_model_status"})
+            etabs_fake_control.write_text(json.dumps(data))
+            with pytest.raises(ToolFailed) as failure:
+                await manager.call("etabs_mcp", "main", "etabs_get_model_status", {}, CallEffect.READ)
+            assert failure.value.detail.code is ErrorCode.HOST_NOT_CONNECTED
+            assert port.session_epoch("etabs") == before + 1
+            # The next call restarts the role and attaches to the recorded instance: no second launch.
+            result = await manager.call("etabs_mcp", "main", "etabs_get_model_status", {}, CallEffect.READ)
+            assert port.session_epoch("etabs") == before + 2
+            assert _text(result)["provenance"]["host"]["pid"] == launched.pid == _ETABS_HOST_PID
+            assert _text(result)["data"]["model_path"] == str(model)
+            restarted: int = manager._roles[("etabs_mcp", "main")].live.launched.pid  # noqa: SLF001
+            assert restarted != server_pid
+            args = manager._roles[("etabs_mcp", "main")].config.args  # noqa: SLF001
+            assert args[args.index("--host-instance") + 1] == str(_ETABS_HOST_PID)
+
+    anyio.run(body)
