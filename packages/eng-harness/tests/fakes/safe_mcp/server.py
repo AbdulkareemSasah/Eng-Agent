@@ -211,6 +211,30 @@ def _release_bind() -> None:
 SECOND_BOUND = _claim_bind()
 
 
+def _note_launch() -> None:
+    """Record the bound host pid for the harness inspector (the launch record of the fake).
+
+    The harness confirms the launched instance by before/after snapshot (spec 0017 section 4.2):
+    before the first call the control file names no launch; starting the server to answer it
+    records the bound pid here. A second process bound to the same live instance records
+    nothing (it is refused with ``HOST_LOCKED`` on every call).
+    """
+    if not CONTROL or SECOND_BOUND:
+        return
+    path = Path(CONTROL)
+    try:
+        data = json.loads(path.read_text()) if path.is_file() else {}
+    except ValueError:
+        data = {}
+    if not isinstance(data, dict):
+        return
+    data["launched"] = [PID]
+    path.write_text(json.dumps(data))
+
+
+_note_launch()
+
+
 class State:
     """The in-memory model, session and journal of the fake."""
 
