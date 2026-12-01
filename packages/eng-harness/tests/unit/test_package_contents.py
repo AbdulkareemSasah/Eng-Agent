@@ -64,3 +64,13 @@ def test_idea_fake_not_shipped(tmp_path: Path) -> None:
     assert (fake / "schemas.json").is_file()
     names = _built_wheel_names(tmp_path)
     assert not [n for n in names if {"tests", "fakes", "sasaah_idea"} & set(n.split("/"))]
+
+
+def test_etabs_fake_not_shipped(tmp_path: Path) -> None:
+    """AC18: the synthetic etabs-mcp fake under tests/ is never part of the built wheel."""
+    fake = PACKAGE_ROOT / "tests" / "fakes" / "etabs_mcp"
+    assert (fake / "server.py").is_file()
+    assert (fake / "schemas.json").is_file()
+    names = _built_wheel_names(tmp_path)
+    # All three components: the shipped adapter package also names etabs_mcp.
+    assert not [n for n in names if {"tests", "fakes", "etabs_mcp"} <= set(n.split("/"))]
