@@ -62,7 +62,10 @@ def test_op_id_conflict(tmp_path: Path, control: Path) -> None:
             # The same op_id with different inputs is CONFLICT naming the repeated op_id.
             (tmp_path / "other.FDB").write_bytes(b"other-v1")  # existing, so the refusal is the op_id, not the path
             refused = await manager.call(
-                "safe", "main", "safe_open_model", {"op_id": open_op, "path": str(tmp_path / "other.FDB")},
+                "safe",
+                "main",
+                "safe_open_model",
+                {"op_id": open_op, "path": str(tmp_path / "other.FDB")},
                 CallEffect.WRITE,
             )
             error = _error(refused)

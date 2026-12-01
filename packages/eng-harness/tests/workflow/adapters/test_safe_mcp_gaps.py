@@ -9,6 +9,7 @@ fails the test.
 from pathlib import Path
 
 import pytest
+
 from eng_harness.errors import HarnessCode, NotImplementedGap
 
 from . import _safe_mcp_case as case
@@ -39,3 +40,31 @@ def test_gaps_not_implemented(control: Path) -> None:
         assert refused.value.code is HarnessCode.NOT_IMPLEMENTED
         assert refused.value.evidence == (gap_id,)
     assert len(case.safe_calls(control)) == sent  # nothing was sent for any gap
+
+
+def test_gap_step_wiring_covers_every_gap() -> None:
+    """Every gap id is raised by a step or directly; every step names a known gap."""
+    from eng_harness.adapters.safe_mcp import _gaps as gaps
+
+    assert set(gaps.GAPS) == {"G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9"}
+    assert set(gaps.STEP_GAPS.values()) <= set(gaps.GAPS)
+    assert set(gaps.STEP_GAPS) == {
+        "slab_design",
+        "design_results",
+        "views",
+        "f2k_import",
+        "tendon_loads",
+        "design_strips",
+        "fe_results",
+        "read_extras",
+    }
+
+
+def test_unknown_gap_and_step() -> None:
+    """An unknown gap id or step is a `KeyError`: gaps are a closed registry, never a message."""
+    from eng_harness.adapters.safe_mcp import _gaps as gaps
+
+    with pytest.raises(KeyError):
+        gaps.raise_gap("G10")
+    with pytest.raises(KeyError):
+        gaps.refuse_step("run_analysis")
