@@ -21,6 +21,8 @@ _ETABS_ADAPTER = "etabs-mcp"  # spec 0016 section 4.2
 _ETABS_PRODUCT = "ETABS"  # the one product the etabs-mcp server drives (spec 0016 section 4.2)
 _SAFE_ADAPTER = "safe-mcp"  # spec 0017 section 4.1
 _SAFE_PRODUCT = "SAFE"  # the one product the safe-mcp server drives (spec 0017 section 4.1)
+_SAP2000_ADAPTER = "sap2000-mcp"  # spec 0018 section 4.1
+_SAP2000_PRODUCT = "SAP2000"  # the one product the sap2000-mcp server drives (spec 0018 section 4.1)
 _IDEA_ADAPTER = "sasaah-idea-mcp"  # spec 0014 section 4.2
 _IDEA_ROUTES = ("native", "rest")
 _IDEA_ARG = "--disable-script"  # the one argument the section may carry; the adapter adds the rest from the keys
@@ -131,7 +133,7 @@ class ReleaseMarked(_Model):
         return self
 
 
-_STANDALONE_ADAPTERS = (_ETABS_ADAPTER, _SAFE_ADAPTER)  # one shared pin, no per-adapter commit field
+_STANDALONE_ADAPTERS = (_ETABS_ADAPTER, _SAFE_ADAPTER, _SAP2000_ADAPTER)  # one shared pin, no per-adapter commit field
 # Flags a safe-mcp section must never carry in `args` (spec 0017 section 4.1: runs close what they started,
 # keep the server backup on, and never address an instance the run did not launch).
 _SAFE_FORBIDDEN_ARGS = ("--allow-replace-model", "--keep-host-on-exit", "--no-backup", "--host-instance")
@@ -139,13 +141,27 @@ _SAFE_FORBIDDEN_ARGS = ("--allow-replace-model", "--keep-host-on-exit", "--no-ba
 _SAFE_TIMEOUT_FLAGS = ("--timeout-fast", "--timeout-normal", "--timeout-long")
 # Toolsets the harness never enables (spec 0017 section 4.1 rule 3: sequencing lives in the harness engine).
 _SAFE_REFUSED_TOOLSETS = frozenset({"plans", "view", "host_design"})
+# Flags a sap2000-mcp section must never carry in `args` (spec 0018 section 4.1 rule 3: runs launch what they
+# close, keep the server backup on, and never address an instance the run did not launch or the engineer's own).
+_SAP2000_FORBIDDEN_ARGS = (
+    "--allow-replace-model",
+    "--keep-host-on-exit",
+    "--no-backup",
+    "--host-instance",
+    "--allow-view-on-attached",
+)
+# The server-side timeouts travel in `args`, never as section keys, so no server default ever governs a run.
+_SAP2000_TIMEOUT_FLAGS = ("--timeout-fast", "--timeout-normal", "--timeout-long")
+# Toolsets the harness never enables (spec 0018 section 4.1 rule 3: sequencing lives in the harness engine;
+# the design toolset is served, unlike on safe-mcp).
+_SAP2000_REFUSED_TOOLSETS = frozenset({"plans", "view"})
 
 
 class BuildPin(_Model):
     """Pinned server build (spec section 4.3.4).
 
-    The Sasaah servers pin `sasaah_commit` and `exe_sha256`. An `etabs-mcp` or `safe-mcp` section pins
-    `server_commit` (the standalone-server repository commit), `uv_lock_sha256` and `version` instead
+    The Sasaah servers pin `sasaah_commit` and `exe_sha256`. An `etabs-mcp`, `safe-mcp` or `sap2000-mcp`
+    section pins `server_commit` (the standalone-server repository commit), `uv_lock_sha256` and `version` instead
     (spec 0016 section 4.2, spec 0017 section 4.1; a Python server has no executable hash, ADR-0037):
     the section validator normalizes the commit and version onto the shared fields the build check
     and doctor read.
@@ -214,6 +230,8 @@ class ServerConfig(_Model):
                 return {**data, "product": _ETABS_PRODUCT}
             if data.get("adapter") == _SAFE_ADAPTER:
                 return {**data, "product": _SAFE_PRODUCT}
+            if data.get("adapter") == _SAP2000_ADAPTER:
+                return {**data, "product": _SAP2000_PRODUCT}
         return data
 
     @field_validator("command")
@@ -248,6 +266,10 @@ class ServerConfig(_Model):
             if value != _SAFE_PRODUCT:
                 raise ValueError(f"unknown product {value!r} for {_SAFE_ADAPTER}; omit product or use 'SAFE'")
             return _SAFE_PRODUCT
+        if adapter == _SAP2000_ADAPTER:
+            if value != _SAP2000_PRODUCT:
+                raise ValueError(f"unknown product {value!r} for {_SAP2000_ADAPTER}; omit product or use 'SAP2000'")
+            return _SAP2000_PRODUCT
         if not value:
             raise ValueError("product is required")
         if value not in KNOWN_PRODUCTS:
@@ -271,6 +293,8 @@ class ServerConfig(_Model):
                 raise ValueError(f"argument {name} is forbidden (set by the adapter only or enables an escape hatch)")
             if adapter == _SAFE_ADAPTER and name in _SAFE_FORBIDDEN_ARGS:
                 raise ValueError(f"argument {name} is forbidden for {_SAFE_ADAPTER} (spec 0017 section 4.1)")
+            if adapter == _SAP2000_ADAPTER and name in _SAP2000_FORBIDDEN_ARGS:
+                raise ValueError(f"argument {name} is forbidden for {_SAP2000_ADAPTER} (spec 0018 section 4.1)")
             # The IDEA server ignores unknown arguments with only a warning, so a typo would pass silently (4.2 rule 4).
             if adapter == _IDEA_ADAPTER and arg != _IDEA_ARG:
                 raise ValueError(
@@ -307,6 +331,20 @@ class ServerConfig(_Model):
             for flag in _SAFE_TIMEOUT_FLAGS:
                 if not _flag_present(value, flag):
                     raise ValueError(f"args must contain {flag} (no server default ever governs a run)")
+        if adapter == _SAP2000_ADAPTER:
+            toolsets = _flag_value(value, "--toolsets")
+            if not toolsets:
+                # Without --toolsets the server default enables the plans toolset, which the harness never serves.
+                raise ValueError("args must contain --toolsets (the server default enables the plans toolset)")
+            refused = _SAP2000_REFUSED_TOOLSETS & {item.strip().lower() for item in toolsets.split(",")}
+            if refused:
+                raise ValueError(f"args must not enable the {sorted(refused)[0]} toolset (the harness never serves it)")
+            if _flag_value(value, "--host-mode") != "launch":
+                # The server default attaches; attach is for the owner's hand sessions only and never runs.
+                raise ValueError("args must contain --host-mode launch (attach never appears in harness.toml)")
+            for flag in _SAP2000_TIMEOUT_FLAGS:
+                if not _flag_present(value, flag):
+                    raise ValueError(f"args must contain {flag} (no server default ever governs a run)")
         return value
 
     @field_validator("env")
@@ -332,6 +370,12 @@ class ServerConfig(_Model):
             for name in names:
                 if name.startswith("ENG_") or name == "SAFE_MCP_FAKE_HOST":
                     raise ValueError(f"{name} is forbidden for {_SAFE_ADAPTER} (an alias of a server option)")
+        if adapter == _SAP2000_ADAPTER:
+            # Every ENG_* name is a CLI-over-env-over-default server option (sap2000_mcp/config.py); the
+            # adapter sets options by argument only, exactly like the IDEA rule above.
+            for name in names:
+                if name.startswith("ENG_"):
+                    raise ValueError(f"{name} is forbidden for {_SAP2000_ADAPTER} (an alias of a server option)")
         if adapter == _REVIT_ADAPTER:
             for name in names:
                 if name.startswith("SASAAH_MCP_"):
@@ -352,12 +396,16 @@ class ServerConfig(_Model):
             for name in value:
                 if name.lower() in _SAFE_REFUSED_TOOLSETS:
                     raise ValueError(f"toolset {name} is forbidden for safe-mcp (the harness never serves it)")
+        if info.data.get("adapter") == _SAP2000_ADAPTER:
+            for name in value:
+                if name.lower() in _SAP2000_REFUSED_TOOLSETS:
+                    raise ValueError(f"toolset {name} is forbidden for sap2000-mcp (the harness never serves it)")
         return value
 
     @field_validator("audit_log")
     @classmethod
     def _audit_log_unsupported(cls, value: bool, info: ValidationInfo) -> bool:
-        if value and info.data.get("adapter") in (_IDEA_ADAPTER, _ETABS_ADAPTER, _SAFE_ADAPTER):
+        if value and info.data.get("adapter") in (_IDEA_ADAPTER, _ETABS_ADAPTER, _SAFE_ADAPTER, _SAP2000_ADAPTER):
             raise ValueError(
                 f"audit_log must be false for {info.data.get('adapter')}: the server has no --audit-log option"
             )
@@ -390,6 +438,14 @@ class ServerConfig(_Model):
             if set(value["main"].classes) != {"session", "call", "long"}:
                 raise ValueError(
                     f"{_SAFE_ADAPTER} needs the single topology: "
+                    "the main role serves the session, call and long classes"
+                )
+        if adapter == _SAP2000_ADAPTER:
+            if tuple(value) != ("main",):
+                raise ValueError(f"{_SAP2000_ADAPTER} needs the single topology: exactly one role, named main")
+            if set(value["main"].classes) != {"session", "call", "long"}:
+                raise ValueError(
+                    f"{_SAP2000_ADAPTER} needs the single topology: "
                     "the main role serves the session, call and long classes"
                 )
         if adapter == _REVIT_ADAPTER:
@@ -451,18 +507,19 @@ class ServerConfig(_Model):
 
     @model_validator(mode="after")
     def _standalone_build(self) -> Self:
-        """The standalone-server build pin (spec 0016 section 4.2, spec 0017 section 4.1, AC1).
+        """The standalone-server build pin (spec 0016 section 4.2, spec 0017 section 4.1, spec 0018 section 4.1, AC1).
 
-        An `etabs-mcp` or `safe-mcp` section names `server_commit`, `uv_lock_sha256` and `version`,
-        never the Sasaah or add-in fields; other adapters name `sasaah_commit` and `exe_sha256`, never
-        the standalone fields. The server commit and version are normalized onto the shared fields
+        An `etabs-mcp`, `safe-mcp` or `sap2000-mcp` section names `server_commit`, `uv_lock_sha256` and
+        `version`, never the Sasaah or add-in fields; other adapters name `sasaah_commit` and `exe_sha256`,
+        never the standalone fields. The server commit and version are normalized onto the shared fields
         the build check and doctor read.
         """
         build = self.build
         if self.adapter not in _STANDALONE_ADAPTERS:
             if build.server_commit is not None or build.uv_lock_sha256 is not None or build.version is not None:
                 raise ValueError(
-                    "build.server_commit, build.uv_lock_sha256 and build.version are only for etabs-mcp and safe-mcp"
+                    "build.server_commit, build.uv_lock_sha256 and build.version "
+                    "are only for etabs-mcp, safe-mcp and sap2000-mcp"
                 )
             if build.sasaah_commit is None:
                 raise ValueError("build.sasaah_commit is required")
