@@ -482,6 +482,8 @@ def test_preflight_over_the_csi_fake(tmp_path: Path, make_config: ConfigFactory,
     config = make_config()
     commit = config.servers["csi"].build.sasaah_commit
     exe = config.servers["csi"].build.exe_sha256
+    assert commit is not None  # the CSI pin always names both (spec 0002 section 4.2)
+    assert exe is not None
 
     async def body(manager: ServerManager) -> None:
         [check] = await manager.preflight({"csi": commit})

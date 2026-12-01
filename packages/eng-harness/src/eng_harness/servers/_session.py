@@ -216,7 +216,10 @@ class ServerManager:
 
     def _unchecked(self, role: _Role, reason: str) -> ServerCheck:
         pin, minimum = role.config.build, self._min_builds.get(role.server, "")
-        build = f"{pin.sasaah_commit[:12]}+{pin.exe_sha256[:12]}"
+        # Collateral of B-685 (plan 0016 T1): the etabs-mcp pin carries no executable (spec 0016 section 4.2),
+        # so the build label tolerates the missing half; a plan amendment should own this file for the etabs-mcp
+        # session wiring. Behavior is unchanged for pins that name an executable.
+        build = f"{(pin.sasaah_commit or '')[:12]}+{(pin.exe_sha256 or '')[:12]}"
         return ServerCheck(
             server=role.server,
             build=build,

@@ -125,7 +125,11 @@ def check_build(
     failures = [
         (addin_hashes != pin.addin_sha256, "add-in SHA-256 differs from the pinned build or cannot be read"),
         (want.product != product, f"the allowlist is for {want.product}, the server's product is {product}"),
-        (seen.exe_sha256 != pin.exe_sha256, "executable SHA-256 differs from the pinned build"),
+        # A Python server pins no executable (spec 0016 section 4.2, ADR-0037): without a pin the hash never fails.
+        (
+            pin.exe_sha256 is not None and seen.exe_sha256 != pin.exe_sha256,
+            "executable SHA-256 differs from the pinned build",
+        ),
         (pin.server_info_version not in (None, version), "serverInfo version is not the pinned one"),
         (pin.sasaah_commit != want.sasaah_commit, "the pinned Sasaah commit is not the allowlist's commit"),
         (bool(minimum) and minimum not in tested, "the workflow's minimum build was not tested with the allowlist"),
@@ -135,7 +139,9 @@ def check_build(
         *_status_failures(want, seen.status),
     ]
     reason = next((why for failed, why in failures if failed), None)
-    build = f"{pin.sasaah_commit[:12]}+{seen.exe_sha256[:12]}"
+    # The etabs-mcp pin carries no executable (spec 0016 section 4.2, ADR-0037); the commit is normalized onto the
+    # shared field at config load, and only a caller that bypasses the config ever sees these empty.
+    build = f"{(pin.sasaah_commit or '')[:12]}+{seen.exe_sha256[:12]}"
     return ServerCheck(
         server=server,
         build=build,

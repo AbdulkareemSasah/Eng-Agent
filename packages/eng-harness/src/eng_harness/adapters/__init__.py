@@ -26,6 +26,7 @@ from eng_harness.adapters.csi._errors import CsiErrorMapper
 from eng_harness.adapters.csi._reconcile import CsiReconciler
 from eng_harness.adapters.csi._revisions import Revisions
 from eng_harness.adapters.csi._tools import CsiToolPort
+from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
 from eng_harness.adapters.revit._session_ops import RevitHostPort
 from eng_harness.adapters.revit._toolport import _WRITE_RESULT, RevitToolPort
 from eng_harness.basis import BasisInvalid, StoreBasisPort
@@ -315,6 +316,9 @@ def build_ports(
         idea_adapter: idea_allowlist,
         **(allowlists or {}),
         "sasaah-revit-mcp": lambda _route: revit_allowlist(),
+        # The T3 to T6 ports wire the dispatch below this selection; until then an etabs-mcp section loads its
+        # allowlist here and the dispatch guard below reports the adapter not yet implemented (spec 0016 T1).
+        "etabs-mcp": lambda _route: etabs_mcp_allowlist(),
     }
     loaded: dict[str, Allowlist] = {}
     for name, section in config.servers.items():
@@ -374,7 +378,9 @@ def build_ports(
     pin = section.build
     check = (checks or {}).get(name) or ServerCheck(
         server=name,
-        build=f"{pin.sasaah_commit[:12]}+{pin.exe_sha256[:12]}",
+        # The etabs-mcp pin carries no executable (spec 0016 section 4.2): an unchecked etabs port shows the
+        # normalized commit with an empty hash half until its first check runs.
+        build=f"{(pin.sasaah_commit or '')[:12]}+{(pin.exe_sha256 or '')[:12]}",
         min_build="",
         fingerprint="",
         expected_fingerprint="",

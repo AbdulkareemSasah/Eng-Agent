@@ -17,6 +17,8 @@ _FORBIDDEN_ARGS = ("--enable-script", "--enable-generic-invoke", "--allow-attach
 _ADAPTER_ONLY_ARGS = ("--call-timeout-sec", "--audit-log")
 _ADAPTER_ONLY_ENV = "SASAAH_CSI_CALL_TIMEOUT_SEC"
 _CSI_ADAPTER = "sasaah-csi-mcp"
+_ETABS_ADAPTER = "etabs-mcp"  # spec 0016 section 4.2
+_ETABS_PRODUCT = "ETABS"  # the one product the etabs-mcp server drives (spec 0016 section 4.2)
 _IDEA_ADAPTER = "sasaah-idea-mcp"  # spec 0014 section 4.2
 _IDEA_ROUTES = ("native", "rest")
 _IDEA_ARG = "--disable-script"  # the one argument the section may carry; the adapter adds the rest from the keys
@@ -88,6 +90,21 @@ def _loopback_url(value: str) -> str:
 Seconds = Annotated[int, Field(strict=True, ge=1)]  # unit: s
 
 
+def _etabs_option(args: tuple[str, ...], flag: str) -> str | None:
+    """The value of `--flag value` or `--flag=value` in server `args`; `None` when absent or bare."""
+    for index, arg in enumerate(args):
+        if arg == flag and index + 1 < len(args) and not args[index + 1].startswith("--"):
+            return args[index + 1]
+        if arg.startswith(flag + "="):
+            return arg.partition("=")[2]
+    return None
+
+
+def _etabs_present(args: tuple[str, ...], flag: str) -> bool:
+    """Whether server `args` carry `--flag`, bare or with a value."""
+    return flag in args or any(arg.startswith(flag + "=") for arg in args)
+
+
 class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -113,10 +130,19 @@ class ReleaseMarked(_Model):
 
 
 class BuildPin(_Model):
-    """Pinned server build (spec section 4.3.4)."""
+    """Pinned server build (spec section 4.3.4).
 
-    sasaah_commit: str = Field(pattern=r"^[0-9a-f]{40}$")
-    exe_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    The Sasaah servers pin `sasaah_commit` and `exe_sha256`. An `etabs-mcp` section pins `etabs_mcp_commit`
+    (the etabs-mcp repository commit), `uv_lock_sha256` and `version` instead (spec 0016 section 4.2; a Python
+    server has no executable hash, ADR-0037): the section validator normalizes the commit and version onto the
+    shared fields the build check and doctor read.
+    """
+
+    sasaah_commit: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
+    exe_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    etabs_mcp_commit: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
+    uv_lock_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    version: str | None = Field(default=None, min_length=1)
     server_info_version: str | None = None
     addin_sha256: tuple[Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")], ...] = ()
     addin_paths: tuple[str, ...] = Field(default=(), validate_default=True)
@@ -167,9 +193,12 @@ class ServerConfig(_Model):
 
     @model_validator(mode="before")
     @classmethod
-    def _revit_product(cls, data: object) -> object:
-        if isinstance(data, dict) and data.get("adapter") == _REVIT_ADAPTER and "product" not in data:
-            return {**data, "product": "Revit"}
+    def _default_product(cls, data: object) -> object:
+        if isinstance(data, dict) and "product" not in data:
+            if data.get("adapter") == _REVIT_ADAPTER:
+                return {**data, "product": "Revit"}
+            if data.get("adapter") == _ETABS_ADAPTER:
+                return {**data, "product": _ETABS_PRODUCT}
         return data
 
     @field_validator("command")
@@ -196,6 +225,10 @@ class ServerConfig(_Model):
             if value != "Revit":
                 raise ValueError(f"product must be 'Revit', not {value!r}")
             return "Revit"
+        if adapter == _ETABS_ADAPTER:
+            if value != _ETABS_PRODUCT:
+                raise ValueError(f"unknown product {value!r} for {_ETABS_ADAPTER}; omit product or use 'ETABS'")
+            return _ETABS_PRODUCT
         if not value:
             raise ValueError("product is required")
         if value not in KNOWN_PRODUCTS:
@@ -225,6 +258,20 @@ class ServerConfig(_Model):
                 )
             if adapter == _REVIT_ADAPTER and name in _REVIT_FORBIDDEN_ARGS:
                 raise ValueError(f"argument {name} is forbidden (adapter-only or enables an escape hatch)")
+            if adapter == _ETABS_ADAPTER and name == "--allow-replace-model":
+                raise ValueError(
+                    "argument --allow-replace-model is forbidden "
+                    "(an open, create or close on an attached host stays host_owned, spec 0016 section 4.8)"
+                )
+        if adapter == _ETABS_ADAPTER:
+            toolsets = _etabs_option(value, "--toolsets")
+            if not toolsets:
+                # Without --toolsets the server default enables the plans toolset, which the harness never serves.
+                raise ValueError("args must contain --toolsets (the server default enables the plans toolset)")
+            if "plans" in {item.strip().lower() for item in toolsets.split(",")}:
+                raise ValueError("args must not enable the plans toolset (sequencing lives in the harness engine)")
+            if _etabs_present(value, "--host-instance") and _etabs_option(value, "--host-mode") == "launch":
+                raise ValueError("args must not carry --host-instance in launch mode (attach by pid only)")
         return value
 
     @field_validator("env")
@@ -258,13 +305,17 @@ class ServerConfig(_Model):
                 raise ValueError(f"toolset {name} includes an escape hatch")
         if info.data.get("adapter") == _REVIT_ADAPTER and value:
             raise ValueError("toolsets is forbidden for Revit (the allowlist is the filter)")
+        if info.data.get("adapter") == _ETABS_ADAPTER and any(name.lower() == "plans" for name in value):
+            raise ValueError("toolset plans is forbidden for etabs-mcp (sequencing lives in the harness engine)")
         return value
 
     @field_validator("audit_log")
     @classmethod
-    def _idea_has_no_audit_log(cls, value: bool, info: ValidationInfo) -> bool:
-        if value and info.data.get("adapter") == _IDEA_ADAPTER:
-            raise ValueError(f"audit_log must be false for {_IDEA_ADAPTER}: the server has no --audit-log option")
+    def _audit_log_unsupported(cls, value: bool, info: ValidationInfo) -> bool:
+        if value and info.data.get("adapter") in (_IDEA_ADAPTER, _ETABS_ADAPTER):
+            raise ValueError(
+                f"audit_log must be false for {info.data.get('adapter')}: the server has no --audit-log option"
+            )
         return value
 
     @field_validator("route")
@@ -280,6 +331,14 @@ class ServerConfig(_Model):
         adapter = info.data.get("adapter")
         if adapter == _IDEA_ADAPTER and tuple(value) != ("main",):
             raise ValueError(f"{_IDEA_ADAPTER} needs the single topology: exactly one role, named main")
+        if adapter == _ETABS_ADAPTER:
+            if tuple(value) != ("main",):
+                raise ValueError(f"{_ETABS_ADAPTER} needs the single topology: exactly one role, named main")
+            if set(value["main"].classes) != {"session", "call", "long"}:
+                raise ValueError(
+                    f"{_ETABS_ADAPTER} needs the single topology: "
+                    "the main role serves the session, call and long classes"
+                )
         if adapter == _REVIT_ADAPTER:
             if set(value) != {"read", "write"}:
                 raise ValueError("Revit requires read and write roles")
@@ -336,6 +395,47 @@ class ServerConfig(_Model):
 
             load_role_map(self.parameters, key="servers.revit.parameters")
         return self
+
+    @model_validator(mode="after")
+    def _etabs_build(self) -> Self:
+        """The etabs-mcp build pin (spec 0016 section 4.2, AC1).
+
+        The section names `etabs_mcp_commit`, `uv_lock_sha256` and `version`, never the Sasaah or add-in fields;
+        other adapters name `sasaah_commit` and `exe_sha256`, never the etabs fields. The etabs commit and version
+        are normalized onto the shared fields the build check and doctor read.
+        """
+        build = self.build
+        if self.adapter != _ETABS_ADAPTER:
+            if build.etabs_mcp_commit is not None or build.uv_lock_sha256 is not None or build.version is not None:
+                raise ValueError(
+                    "build.etabs_mcp_commit, build.uv_lock_sha256 and build.version are only for etabs-mcp"
+                )
+            if build.sasaah_commit is None:
+                raise ValueError("build.sasaah_commit is required")
+            if build.exe_sha256 is None:
+                raise ValueError("build.exe_sha256 is required")
+            return self
+        missing = [name for name in ("etabs_mcp_commit", "uv_lock_sha256", "version") if getattr(build, name) is None]
+        if missing:
+            raise ValueError(f"build fields required for etabs-mcp: {', '.join(missing)}")
+        if (
+            build.sasaah_commit is not None
+            or build.exe_sha256 is not None
+            or build.server_info_version is not None
+            or build.addin_paths
+            or build.addin_sha256
+        ):
+            raise ValueError(
+                "build.sasaah_commit, build.exe_sha256, build.server_info_version and build add-ins "
+                "are refused for etabs-mcp"
+            )
+        return self.model_copy(
+            update={
+                "build": build.model_copy(
+                    update={"sasaah_commit": build.etabs_mcp_commit, "server_info_version": build.version}
+                )
+            }
+        )
 
 
 class BuildArtifact(_Model):

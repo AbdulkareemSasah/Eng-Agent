@@ -256,6 +256,97 @@ def test_fingerprint_three_products() -> None:
     assert "SAP2000" in wrong.reason
 
 
+def test_etabs_mcp_fingerprint_definition() -> None:
+    """AC2: the etabs-mcp pin names the server commit, lock hash and version, and its tool-list
+    fingerprint covers exactly the allowlisted etabs_* entries."""
+    from importlib.resources import files
+
+    from eng_harness.adapters import load_allowlist
+
+    text = files("eng_harness.adapters.etabs_mcp").joinpath("_allowlist.toml").read_text(encoding="utf-8")
+    allowlist = load_allowlist(text, "etabs_mcp/_allowlist.toml")
+    assert allowlist.adapter == "etabs-mcp"
+    # Pinned etabs-mcp commit, lock hash and server version (verified against the checkout when pinned:
+    # the fingerprint below is tool_list_fingerprint over the live tools/list schemas at that commit,
+    # with the v1 toolsets and --include-unverified; recompute it the same way when the set changes).
+    assert allowlist.sasaah_commit == "faa20c88dc3214b8bdac5ef141521ce492dfc1c2"
+    assert allowlist.also_tested_commits == ()
+    assert set(allowlist.fingerprint) == {"ETABS"}
+    assert allowlist.fingerprint["ETABS"] == allowlist.tool_fingerprint
+    assert allowlist.tool_fingerprint == "3861c432fcfb4b80c6eea810a3ffd351f1392ac97492c25e15b82861a3231edf"
+    expectation = allowlist.build_expectation()
+    assert (expectation.sasaah_commit, expectation.tool_fingerprint, expectation.product) == (
+        "faa20c88dc3214b8bdac5ef141521ce492dfc1c2",
+        "3861c432fcfb4b80c6eea810a3ffd351f1392ac97492c25e15b82861a3231edf",
+        "ETABS",
+    )
+    assert expectation.tool_names == {tool.name for tool in allowlist.tools}
+    assert expectation.tool_names
+    assert all(name.startswith("etabs_") for name in expectation.tool_names)
+
+
+def _etabs_seen(want: BuildExpectation) -> Observed:
+    """A started etabs-mcp with placeholder schemas (the fingerprint is over the live schemas)."""
+    return Observed(
+        exe_sha256=EXE,
+        server_info=types.Implementation(name="etabs-mcp", version="0.1.0"),
+        tools={name: {"type": "object"} for name in want.tool_names},
+        status={"read_only": False, "script_enabled": False},
+    )
+
+
+def _etabs_pin() -> BuildPin:
+    """A normalized etabs-mcp pin (the config copies the commit and version onto the shared fields)."""
+    pin = BuildPin(
+        etabs_mcp_commit="faa20c88dc3214b8bdac5ef141521ce492dfc1c2",
+        uv_lock_sha256="5" * 64,
+        version="0.1.0",
+    )
+    assert pin.exe_sha256 is None  # a Python server pins no executable
+    return pin.model_copy(update={"sasaah_commit": pin.etabs_mcp_commit, "server_info_version": pin.version})
+
+
+def test_etabs_mcp_build_check_skips_the_missing_executable() -> None:
+    """AC2: with no executable pin, the entry-point hash never fails the check; the placeholder
+    schemas fail it on the fingerprint row instead."""
+    from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
+
+    want = etabs_mcp_allowlist().build_expectation()
+    checked = check_build("etabs_mcp", _etabs_pin(), want, _etabs_seen(want), product="ETABS")
+    assert checked.ok is False
+    assert checked.reason is not None
+    assert "executable" not in checked.reason
+    assert "fingerprint" in checked.reason
+
+
+def test_etabs_mcp_build_check_pin_mismatches() -> None:
+    """AC2: a wrong normalized version or commit fails the check with its reason."""
+    from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
+
+    want = etabs_mcp_allowlist().build_expectation()
+    seen = _etabs_seen(want)
+    wrong_version = check_build(
+        "etabs_mcp",
+        _etabs_pin().model_copy(update={"version": "0.2.0", "server_info_version": "0.2.0"}),
+        want,
+        seen,
+        product="ETABS",
+    )
+    assert wrong_version.ok is False
+    assert wrong_version.reason is not None
+    assert "serverinfo" in wrong_version.reason.lower()
+    wrong_commit = check_build(
+        "etabs_mcp",
+        _etabs_pin().model_copy(update={"etabs_mcp_commit": OTHER_COMMIT, "sasaah_commit": OTHER_COMMIT}),
+        want,
+        seen,
+        product="ETABS",
+    )
+    assert wrong_commit.ok is False
+    assert wrong_commit.reason is not None
+    assert "commit" in wrong_commit.reason.lower()
+
+
 def test_idea_status_flags() -> None:
     """AC3: IDEA build check requires idea_status.read_only and script_enabled false; idea_run_script listed fails."""
     from eng_harness.adapters.idea import idea_allowlist

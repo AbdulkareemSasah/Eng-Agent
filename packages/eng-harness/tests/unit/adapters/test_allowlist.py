@@ -877,3 +877,195 @@ def test_idea_run_script_refused() -> None:
     )
     with pytest.raises(AllowlistError, match="idea_run_script"):
         load_allowlist(header + entry, "idea/_allowlist.toml", route="native")
+
+
+_ETABS_EXPECTED: dict[str, tuple[str, str, str, str, str, str | None, str | None]] = {
+    # name: (kind, timeout_class, effect, action, confirm, result_kind, readback); spec 0016 sections 4.4 to 4.7.
+    "etabs_open_model": ("session", "call", "write", "open", "never", None, "model_file"),
+    "etabs_save_model": ("session", "call", "write", "save", "approved", None, "model_file"),
+    "etabs_save_model_as": ("session", "call", "write", "save", "approved", None, "model_file"),
+    "etabs_get_server_info": ("session", "session", "read", "plain", "never", None, None),
+    "etabs_check_model": ("read", "call", "read", "plain", "never", None, None),
+    "etabs_get_model_status": ("read", "call", "read", "plain", "never", "harness.csi_model_status/1", None),
+    "etabs_list_stories": ("read", "call", "read", "plain", "never", "model.stories/1", None),
+    "etabs_list_grids": ("read", "call", "read", "plain", "never", "model.grid_system/1", None),
+    "etabs_list_frames": ("read", "call", "read", "plain", "never", "model.frame_placements/1", None),
+    "etabs_get_frame_details": ("read", "call", "read", "plain", "never", None, None),
+    "etabs_list_frame_sections": ("read", "call", "read", "plain", "never", "model.sections/1", None),
+    "etabs_list_area_sections": ("read", "call", "read", "plain", "never", "model.sections/1", None),
+    "etabs_list_materials": ("read", "call", "read", "plain", "never", "model.materials/1", None),
+    "etabs_list_areas": ("read", "call", "read", "plain", "never", "model.area_placements/1", None),
+    "etabs_get_area_details": ("read", "call", "read", "plain", "never", None, None),
+    "etabs_list_load_patterns": ("read", "call", "read", "plain", "never", "model.load_set/1", None),
+    "etabs_list_load_cases": ("read", "call", "read", "plain", "never", "model.load_set/1", None),
+    "etabs_list_load_combinations": ("read", "call", "read", "plain", "never", "model.load_set/1", None),
+    "etabs_get_assigned_loads": ("read", "call", "read", "plain", "never", None, None),
+    "etabs_list_joints": ("read", "call", "read", "plain", "never", "model.joint_restraints/1", None),
+    "etabs_get_joint_reactions": ("read", "call", "read", "plain", "never", "forces.joint_reactions/1", None),
+    "etabs_get_frame_forces": ("read", "call", "read", "plain", "never", "forces.member_end/1", None),
+    "etabs_get_story_drifts": ("read", "call", "read", "plain", "never", "forces.story_drifts/1", None),
+    "etabs_get_base_reactions": ("read", "call", "read", "plain", "never", None, None),
+    "etabs_get_joint_displacements": ("read", "call", "read", "plain", "never", None, None),
+    "etabs_get_modal_results": ("read", "call", "read", "plain", "never", None, None),
+    "etabs_get_frame_joint_forces": ("read", "call", "read", "plain", "never", None, None),
+    "etabs_get_area_forces": ("read", "call", "read", "plain", "never", None, None),
+    "etabs_get_link_forces": ("read", "call", "read", "plain", "never", None, None),
+    "etabs_get_pier_forces": ("read", "call", "read", "plain", "never", None, None),
+    "etabs_get_spandrel_forces": ("read", "call", "read", "plain", "never", None, None),
+    "etabs_get_story_forces": ("read", "call", "read", "plain", "never", None, None),
+    "etabs_get_analysis_status": ("read", "call", "read", "plain", "never", None, None),
+    "etabs_list_tables": ("read", "call", "read", "plain", "never", None, None),
+    "etabs_get_table_fields": ("read", "call", "read", "plain", "never", None, None),
+    "etabs_read_table": ("read", "call", "read", "plain", "never", None, None),
+    "etabs_run_analysis": ("analysis", "long", "write", "analysis", "never", None, "analysis_status"),
+    "etabs_set_run_cases": ("write", "call", "write", "plain", "never", None, "run_flags"),
+    "etabs_delete_analysis_results": ("write", "call", "write", "unlock", "approved", None, "locked"),
+    "etabs_run_design": ("design", "long", "write", "design", "never", None, "design_results"),
+    "etabs_get_design_results": ("read", "call", "read", "plain", "never", None, None),
+    "etabs_get_shear_wall_design_results": ("read", "call", "read", "plain", "never", None, None),
+    "etabs_get_slab_design_results": ("read", "call", "read", "plain", "never", None, None),
+    "etabs_list_design_combinations": ("read", "call", "read", "plain", "never", None, None),
+    "etabs_reconcile_operation": ("read", "call", "read", "plain", "never", None, None),
+    "etabs_define_frame_sections": ("write", "call", "write", "plain", "never", None, "frame_section"),
+    "etabs_define_area_sections": ("write", "call", "write", "plain", "never", None, "area_section"),
+    "etabs_define_materials": ("write", "call", "write", "plain", "never", None, "material"),
+    "etabs_define_frame_section_reinforcement": (
+        "write",
+        "call",
+        "write",
+        "plain",
+        "never",
+        None,
+        "frame_reinforcement",
+    ),
+    "etabs_define_load_patterns": ("write", "call", "write", "plain", "never", None, "load_pattern"),
+    "etabs_define_load_combinations": ("write", "call", "write", "plain", "never", None, "load_combination"),
+    "etabs_define_auto_seismic": ("write", "call", "write", "plain", "never", None, "auto_seismic"),
+    "etabs_define_auto_wind": ("write", "call", "write", "plain", "never", None, "auto_wind"),
+    "etabs_define_mass_source": ("write", "call", "write", "plain", "never", None, "mass_source"),
+    "etabs_assign_frame_sections": ("write", "call", "write", "plain", "never", None, "frame_section"),
+    "etabs_assign_area_sections": ("write", "call", "write", "plain", "never", None, "area_section"),
+    "etabs_assign_frame_loads": ("write", "call", "write", "plain", "never", None, "frame_load"),
+    "etabs_assign_area_loads": ("write", "call", "write", "plain", "never", None, "area_load"),
+    "etabs_assign_joint_loads": ("write", "call", "write", "plain", "never", None, "joint_load"),
+    "etabs_assign_restraints": ("write", "call", "write", "plain", "never", None, "restraint"),
+    "etabs_assign_frame_local_axes": ("write", "call", "write", "plain", "never", None, "frame_axes"),
+    "etabs_assign_frame_end_offsets": ("write", "call", "write", "plain", "never", None, "frame_offsets"),
+    "etabs_assign_frame_releases": ("write", "call", "write", "plain", "never", None, "frame_releases"),
+    "etabs_assign_frame_insertion_points": ("write", "call", "write", "plain", "never", None, "frame_insertion"),
+    "etabs_assign_area_insertion_points": ("write", "call", "write", "plain", "never", None, "area_insertion"),
+    "etabs_assign_frame_modifiers": ("write", "call", "write", "plain", "never", None, "frame_modifiers"),
+    "etabs_assign_area_modifiers": ("write", "call", "write", "plain", "never", None, "area_modifiers"),
+    "etabs_assign_diaphragms": ("write", "call", "write", "plain", "never", None, "diaphragm"),
+    "etabs_assign_groups": ("write", "call", "write", "plain", "never", None, "group"),
+    "etabs_assign_pier_labels": ("write", "call", "write", "plain", "never", None, "pier_label"),
+    "etabs_assign_spandrel_labels": ("write", "call", "write", "plain", "never", None, "spandrel_label"),
+    "etabs_move_objects": ("write", "call", "write", "plain", "never", None, "moved_objects"),
+    "etabs_delete_objects": ("write", "call", "write", "delete", "approved", None, "objects"),
+    "etabs_delete_definitions": ("write", "call", "write", "delete", "approved", None, "definitions"),
+    "etabs_delete_loads": ("write", "call", "write", "delete", "approved", None, "loads"),
+}
+
+_ETABS_NOT_SERVED = frozenset(
+    {
+        # Never called by the spec 0016 mapping: session identity is by startup flags, models come from
+        # files, views and plans are out of v1, and objects, stories, cases, links, tendons, springs,
+        # diaphragms, groups and preferences are read or defined outside the v1 edit and state sets.
+        "etabs_create_model",
+        "etabs_close_model",
+        "etabs_get_project_info",
+        "etabs_set_project_info",
+        "etabs_export_model",
+        "etabs_export_joint",
+        "etabs_get_analysis_messages",
+        "etabs_get_selection",
+        "etabs_get_joint_connectivity",
+        "etabs_get_view_state",
+        "etabs_list_windows",
+        "etabs_list_links",
+        "etabs_list_tendons",
+        "etabs_list_link_properties",
+        "etabs_list_spring_properties",
+        "etabs_list_diaphragms",
+        "etabs_list_groups",
+        "etabs_list_pier_labels",
+        "etabs_list_spandrel_labels",
+        "etabs_add_areas",
+        "etabs_add_frames",
+        "etabs_add_joints",
+        "etabs_add_links",
+        "etabs_add_tendons",
+        "etabs_add_grid_systems",
+        "etabs_add_area_openings",
+        "etabs_add_replicated_objects",
+        "etabs_add_story",
+        "etabs_delete_story",
+        "etabs_edit_grid_lines",
+        "etabs_edit_story",
+        "etabs_set_merge_tolerance",
+        "etabs_define_load_cases",
+        "etabs_define_stories",
+        "etabs_define_diaphragms",
+        "etabs_define_groups",
+        "etabs_define_pier_labels",
+        "etabs_define_spandrel_labels",
+        "etabs_define_link_properties",
+        "etabs_define_spring_properties",
+        "etabs_define_tendon_sections",
+        "etabs_define_response_spectrum_functions",
+        "etabs_define_rs_cases",
+        "etabs_set_active_dof",
+        "etabs_set_design_combinations",
+        "etabs_set_design_overwrites",
+        "etabs_set_design_preferences",
+        "etabs_get_design_preferences",
+        "etabs_assign_frame_material_overwrite",
+        "etabs_assign_joint_mass",
+        "etabs_assign_area_springs",
+        "etabs_assign_joint_springs",
+        "etabs_assign_tendon_properties",
+        "etabs_assign_tendon_loads",
+        "etabs_check_plan",
+        "etabs_delete_plan",
+        "etabs_get_plan",
+        "etabs_list_plans",
+        "etabs_run_plan",
+        "etabs_save_plan",
+        "etabs_export_view_image",
+        "etabs_set_active_window",
+        "etabs_set_app_window",
+        "etabs_set_selection",
+        "etabs_set_view",
+        "etabs_set_view_options",
+        "etabs_set_view_results",
+        "etabs_set_view_zoom",
+        "etabs_set_window_layout",
+    }
+)
+
+
+def test_etabs_entries_complete() -> None:
+    """AC7: the packaged etabs-mcp allowlist serves exactly the v1 surface of spec 0016 sections
+    4.4 to 4.7, every entry complete, with no target parameter and no plans toolset."""
+    from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
+
+    allowlist = etabs_mcp_allowlist()
+    assert allowlist.adapter == "etabs-mcp"
+    assert allowlist.product == "ETABS"
+    assert set(allowlist.tool_names) == set(_ETABS_EXPECTED)
+    assert {tool.name for tool in allowlist.tools} == set(_ETABS_EXPECTED)
+    for tool in allowlist.tools:
+        kind, timeout, effect, action, confirm, result_kind, readback = _ETABS_EXPECTED[tool.name]
+        assert (tool.kind, tool.timeout_class, tool.effect, tool.action) == (kind, timeout, effect, action)
+        assert (tool.confirm, tool.result_kind, tool.readback) == (confirm, result_kind, readback)
+        assert tool.products == ("ETABS",)
+        assert tool.routes is None  # the server has no routes; one topology serves everything
+        assert tool.units == "none"  # every quantity is an explicit unit-suffixed field (spec 4.5 to 4.7)
+        assert "target" not in tool.args_model.lower()  # no entry carries a target parameter (spec 4.3)
+        if tool.effect == "write":
+            assert tool.readback is not None
+    for name in sorted(_ETABS_NOT_SERVED):
+        with pytest.raises(KeyError, match=name):
+            allowlist.descriptor(name)
+    assert len(_ETABS_EXPECTED) == 75  # the v1 surface of the plan task; a new tool is a reviewed data change
+    assert len(_ETABS_EXPECTED) + len(_ETABS_NOT_SERVED) == 144  # every catalog tool is classified exactly once
