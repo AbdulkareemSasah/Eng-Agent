@@ -1122,3 +1122,115 @@ def test_safe_mcp_section_rules(tmp_path: Path) -> None:
         with pytest.raises(ConfigError, match=match) as caught:
             load_servers_config(_write(tmp_path, text))
         assert caught.value.key == key
+
+
+_SAP2000_COMMIT = "0" * 40
+_SAP2000_LOCK = "1" * 64
+_SAP2000_VERSION = "0.1.0"
+
+_SAP2000_TOOLSETS = "core,read,file,define,edit,loads,analysis,results,host_design,tables"
+
+
+def _sap2000_roles() -> str:
+    return """
+[servers.sap2000.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 10
+"""
+
+
+def _sap2000(
+    *,
+    args: str | None = None,
+    extra: str = "",
+    roles: str | None = None,
+    build: str | None = None,
+) -> str:
+    """A `[servers.sap2000]` section of spec 0018 section 4.1 (plan 0018 T1)."""
+    flags = args or (
+        '"sap2000-mcp", "--host-mode", "launch", "--toolsets", "'
+        + _SAP2000_TOOLSETS
+        + '", "--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200", "--include-unverified"'
+    )
+    pin = build or (
+        f'build = {{ server_commit = "{_SAP2000_COMMIT}", '
+        f'uv_lock_sha256 = "{_SAP2000_LOCK}", version = "{_SAP2000_VERSION}" }}'
+    )
+    return f"""
+[servers.sap2000]
+adapter = "sap2000-mcp"
+command = "/opt/uv"
+args = [{flags}]
+client_grace_s = 5
+{pin}
+host_key = "sap2000"
+audit_log = false
+{extra}
+{roles if roles is not None else _sap2000_roles()}
+"""
+
+
+def test_sap2000_mcp_server_section(tmp_path: Path) -> None:
+    """AC1: the sap2000-mcp section holds the adapter, the shared build pin, the flags and one role
+    (product SAP2000, resolved from `.SDB` by the adapter)."""
+    server = load_servers_config(_write(tmp_path, _sap2000() + SAP2000_PROGRAM)).servers["sap2000"]
+    assert (server.adapter, server.product, server.host_key) == ("sap2000-mcp", "SAP2000", "sap2000")
+    assert server.command == "/opt/uv"
+    assert server.args[:4] == ("sap2000-mcp", "--host-mode", "launch", "--toolsets")
+    assert "--include-unverified" in server.args
+    assert (server.build.server_commit, server.build.uv_lock_sha256, server.build.version) == (
+        _SAP2000_COMMIT,
+        _SAP2000_LOCK,
+        _SAP2000_VERSION,
+    )
+    # The shared machinery (build check, doctor) reads the normalized commit and version.
+    assert (server.build.sasaah_commit, server.build.server_info_version) == (_SAP2000_COMMIT, _SAP2000_VERSION)
+    assert server.build.exe_sha256 is None  # a Python server pins no executable (spec 0018 section 4.1)
+    assert server.audit_log is False
+    assert tuple(server.roles) == ("main",)
+    assert server.roles["main"].classes == ("session", "call", "long")
+    assert server.roles["main"].call_timeout_s == 10
+    assert server.client_grace_s == 5
+    assert (
+        load_servers_config(_write(tmp_path, _sap2000(extra='product = "SAP2000"'))).servers["sap2000"].product
+        == "SAP2000"
+    )
+    assert load_servers_config(_write(tmp_path, _sap2000() + SAP2000_PROGRAM)).host_program("SAP2000").executables == (
+        "SAP2000.exe",
+    )
+    # The design toolset is served (spec 0018 section 4.3): host_design is allowed on the section and in args.
+    assert (
+        "host_design"
+        in load_servers_config(_write(tmp_path, _sap2000(extra='toolsets = ["host_design"]')))
+        .servers["sap2000"]
+        .toolsets
+    )
+    assert "host_design" in ",".join(load_servers_config(_write(tmp_path, _sap2000())).servers["sap2000"].args)
+
+
+def test_sap2000_mcp_single_topology_required(tmp_path: Path) -> None:
+    """AC5: sap2000-mcp binds one instance per process, so a second role is refused, as is a role
+    that does not serve the session, call and long classes."""
+    two = _sap2000(
+        roles="""
+[servers.sap2000.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 10
+[servers.sap2000.roles.long]
+classes = ["long"]
+call_timeout_s = 20
+"""
+    )
+    with pytest.raises(ConfigError, match="single") as caught:
+        load_servers_config(_write(tmp_path, two))
+    assert caught.value.key == "servers.sap2000.roles"
+    narrow = _sap2000(
+        roles="""
+[servers.sap2000.roles.main]
+classes = ["session", "call"]
+call_timeout_s = 10
+"""
+    )
+    with pytest.raises(ConfigError, match="long") as caught:
+        load_servers_config(_write(tmp_path, narrow))
+    assert caught.value.key == "servers.sap2000.roles"
