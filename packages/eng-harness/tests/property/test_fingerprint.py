@@ -361,6 +361,71 @@ def etabs_host_reads(draw: st.DrawFn) -> tuple[dict[str, Any], dict[str, int]]:
     return sections, draw(st.dictionaries(_label, st.integers(0, 2000), min_size=1, max_size=4))
 
 
+SAP2000_MCP_HOST_KINDS = (
+    "joints",
+    "frames",
+    "frame_details",
+    "areas",
+    "area_details",
+    "materials",
+    "frame_sections",
+    "area_sections",
+    "patterns",
+    "cases",
+    "combos",
+    "assigned_joint",
+    "assigned_frame",
+    "assigned_area",
+    "groups",
+    "constraints",
+    "coordinate_systems",
+    "section_cuts",
+)
+SAP2000_MCP_EDITS = ("value", "name", "coordinate", "add_row", "drop_row", "count", "empty")
+
+
+@st.composite
+def sap2000_mcp_host_reads(draw: st.DrawFn) -> tuple[dict[str, Any], dict[str, int]]:
+    """SAP2000 host sections (spec 0018 section 4.5) and object counts for one synthetic read."""
+    rows = st.lists(_host_row(), min_size=1, max_size=4, unique_by=lambda row: row["name"])
+    sections = {kind: {"rows": draw(rows)} for kind in SAP2000_MCP_HOST_KINDS}
+    return sections, draw(st.dictionaries(_label, st.integers(0, 2000), min_size=1, max_size=4))
+
+
+@settings(derandomize=True, max_examples=100, deadline=None)
+@given(sap2000_mcp_host_reads(), st.sampled_from(SAP2000_MCP_EDITS), st.data())
+def test_sap2000_mcp_order_independent_and_edit_sensitive(
+    read: tuple[dict[str, Any], dict[str, int]], edit: str, data: st.DataObject
+) -> None:
+    """AC9: the sap2000-mcp fingerprint ignores row and key order and changes with each edit kind."""
+    from eng_harness.adapters.sap2000_mcp._state import fingerprint
+
+    sections, counts = read
+    base = fingerprint(sections, counts)
+    assert len(base) == 64
+    assert fingerprint(_mixed(data, sections), _mixed(data, counts)) == base
+
+    changed, more = copy.deepcopy(sections), dict(counts)
+    kind = data.draw(st.sampled_from(SAP2000_MCP_HOST_KINDS))
+    rows = changed[kind]["rows"]
+    row = rows[data.draw(st.integers(0, len(rows) - 1))]
+    if edit == "value":
+        row["value"] = data.draw(_coord.filter(lambda v: v != row["value"]))
+    elif edit == "name":
+        row["name"] += "x"
+    elif edit == "coordinate":
+        row["point"][data.draw(st.integers(0, 2))] += 1.0
+    elif edit == "add_row":
+        rows.append({"name": "new", "value": 0.0, "point": [0.0, 0.0, 0.0], "items": []})
+    elif edit == "drop_row":
+        rows.remove(row)
+    elif edit == "count":
+        more[data.draw(st.sampled_from(sorted(more)))] += 1
+    else:
+        changed[kind] = {"rows": []}
+    assert fingerprint(changed, more) != base
+
+
 @settings(derandomize=True, max_examples=100, deadline=None)
 @given(etabs_host_reads(), st.sampled_from(ETABS_EDITS), st.data())
 def test_etabs_order_independent_and_edit_sensitive(
