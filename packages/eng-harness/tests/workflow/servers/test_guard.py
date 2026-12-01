@@ -6,6 +6,7 @@ inventory describes (its instance has the fixed pid 4242). The host programs the
 """
 
 import json
+import os
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -14,11 +15,17 @@ from typing import Any
 import anyio
 import pytest
 from eng_contract.errors import ContractError, ErrorCode
+from eng_contract.ids import FixedClock, SeededIdSource
+from eng_contract.store import LocationClass, ModelStateStore, Workspace
 from mcp import types
 
+from eng_harness.adapters._identity import IdentityStore
 from eng_harness.errors import ToolFailed
 from eng_harness.servers import CallEffect, ServerManager, ServersConfig
 from eng_harness.servers._guard import ProcessGuard, StartedInstance
+from eng_harness.servers._hostlock import HostLocks
+from eng_harness.servers._launcher import LaunchedProcess, LaunchSpec, ProcessLauncher
+from eng_harness.servers._platform import platform_inspector, platform_launcher
 from eng_harness.servers._procinfo import ProcessIdentity
 
 ConfigFactory = Callable[..., ServersConfig]
@@ -553,3 +560,167 @@ def test_safe_close_after_session_loss_terminates(tmp_path: Path, control: Path)
         assert inspector.terminated == [ProcessIdentity(started.pid, "t1", SAFE_EXE)]
 
     _safe_run(tmp_path, control, body)
+
+
+# ---- Plan 0016 T3: close only what this run started on the etabs-mcp server (AC5) ----
+
+_T3_FAKE = Path(__file__).resolve().parents[2] / "fakes" / "etabs_mcp" / "server.py"
+_T3_COMMIT = "faa20c88dc3214b8bdac5ef141521ce492dfc1c2"  # the pinned etabs-mcp commit (plan 0016 T1)
+_T3_START = 1_700_000_000_000
+_T3_HOST_PID = 4242  # the pid the fake binds (spec 0016 section 4.3: one instance, no target)
+
+
+class _T3StartSpy:
+    """Records every server start; delegates to the platform launcher (public API only)."""
+
+    def __init__(self, inner: ProcessLauncher) -> None:
+        self._inner = inner
+        self.specs: list[LaunchSpec] = []
+        self.processes: list[LaunchedProcess] = []
+
+    def start(self, spec: LaunchSpec) -> LaunchedProcess:
+        """Start `spec` and record the spec and process."""
+        process = self._inner.start(spec)
+        self.specs.append(spec)
+        self.processes.append(process)
+        return process
+
+
+class _T3Inspector:
+    """Running host processes, seeded by the test; `terminate` removes a matching one."""
+
+    def __init__(self) -> None:
+        self.running: dict[int, ProcessIdentity] = {}
+
+    def seed(self, pid: int, started_at: str, exe: str = "ETABS.exe") -> ProcessIdentity:
+        """Mark `pid` as a running host process."""
+        identity = ProcessIdentity(pid, started_at, exe)
+        self.running[pid] = identity
+        return identity
+
+    def identity(self, pid: int) -> ProcessIdentity | None:
+        """The running process with `pid`."""
+        return self.running.get(pid)
+
+    def alive(self, identity: ProcessIdentity) -> bool:
+        """True when pid and start time match a running process."""
+        return self.running.get(identity.pid) == identity
+
+    def children(self, pid: int) -> list[ProcessIdentity]:
+        """The fake's host processes have no children."""
+        return []
+
+    def snapshot(self, exe_names: list[str]) -> list[ProcessIdentity]:
+        """Running processes whose image is in `exe_names`."""
+        return [item for item in self.running.values() if item.exe_name in exe_names]
+
+    def terminate(self, identity: ProcessIdentity) -> bool:
+        """End a matching process."""
+        if not self.alive(identity):
+            return False
+        del self.running[identity.pid]
+        return True
+
+
+@pytest.mark.parametrize(("mode", "visible"), [("launch", False), ("launch", True), ("attach", False)])
+def test_etabs_close_only_started(tmp_path: Path, mode: str, visible: bool) -> None:
+    """AC5: a launched instance closes by server stop; an attached one is never closed; a visible one is left open."""
+    from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort  # fails until T3
+
+    control = tmp_path / "etabs_control.json"
+    control.write_text(json.dumps({"faults": [], "seed": {}}))
+    server_workspace = tmp_path / "srvws"
+    flags = ["--toolsets", "core,read"]
+    if mode == "launch":
+        flags += ["--host-mode", "launch", "--workspace", str(server_workspace)]
+    else:
+        flags += ["--host-mode", "attach", "--host-instance", str(_T3_HOST_PID)]
+    if visible:
+        flags.append("--keep-host-on-exit")
+    config = ServersConfig.model_validate(
+        {
+            "servers": {
+                "etabs_mcp": {
+                    "adapter": "etabs-mcp",
+                    "command": sys.executable,
+                    "args": [str(_T3_FAKE), *flags],
+                    "env": {"ETABS_MCP_FAKE_CONTROL": str(control)},
+                    "client_grace_s": 5,
+                    "max_restarts_per_run": 1,
+                    "shutdown_grace_s": 5,
+                    "build": {
+                        "server_commit": _T3_COMMIT,
+                        "uv_lock_sha256": "1" * 64,
+                        "version": "0.1.0",
+                    },
+                    "host_key": "etabs",
+                    "audit_log": False,
+                    "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 30}},
+                }
+            },
+            "host_programs": {"etabs": {"executables": ["ETABS.exe"]}},
+        }
+    )
+    clock = FixedClock(_T3_START)
+    ids = SeededIdSource(b"guard", clock)
+    inspector = _T3Inspector()
+    workspace = Workspace(root=tmp_path / "ws", classification=LocationClass.LOCAL)
+    states = ModelStateStore(workspace, clock)
+    run_dir = tmp_path / "run"
+    spy = _T3StartSpy(platform_launcher(platform_inspector()))
+    manager = ServerManager(config, run_dir, launcher=spy)
+    port = EtabsHostPort(
+        identity=IdentityStore(workspace=workspace, states=states, ids=ids),
+        sessions=manager,
+        inspector=inspector,
+        locks=HostLocks(
+            tmp_path / "locks",
+            run_id="b692",
+            engine=ProcessIdentity(os.getpid(), "t0", "python"),
+            clock=clock,
+        ),
+        clock=clock,
+        ids=ids,
+        run_dir=run_dir,
+        files={},
+        server="etabs_mcp",
+        config=config.servers["etabs_mcp"],
+    )
+
+    async def body() -> None:
+        async with manager:
+            if mode == "launch":
+                await manager.call("etabs_mcp", "main", "etabs_get_model_status", {}, CallEffect.READ)
+                record = {
+                    "host_pid": _T3_HOST_PID,
+                    "server_pid": spy.processes[-1].pid,
+                    "exe_path": "C:\\ETABS\\ETABS.exe",
+                    "version": "22.0",
+                    "launched_at": "2026-01-01T00:00:00Z",
+                    "host_created_at": None,
+                    "server_created_at": None,
+                    "server_exe_path": None,
+                    "hidden_window": None,
+                    "unsaved_model": None,
+                }
+                state_dir = server_workspace / ".eng" / "state"
+                state_dir.mkdir(parents=True, exist_ok=True)
+                (state_dir / "instances.json").write_text(json.dumps({"instances": [record]}))
+            inspector.seed(_T3_HOST_PID, "t1")
+            instance = await port.ensure_launched()
+            await port.close_started("etabs", [instance])
+            await port.close_started("etabs", [instance])  # idempotent
+            listing = run_dir / "hosts" / "left_open.json"
+            if mode == "launch" and not visible:
+                assert spy.processes[-1].wait(10) is not None
+                assert not listing.exists()
+            elif mode == "launch":
+                assert spy.processes[-1].wait(0) is None
+                assert json.loads(listing.read_text()) == [
+                    {"pid": _T3_HOST_PID, "started_at": "t1", "program": "etabs"}
+                ]
+            else:
+                assert spy.processes == []  # attach mode never starts a server
+                assert not listing.exists()
+
+    anyio.run(body)
