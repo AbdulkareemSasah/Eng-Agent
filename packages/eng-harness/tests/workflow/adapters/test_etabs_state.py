@@ -1,20 +1,19 @@
 """ETABS model-state reader, fingerprint and typed materials (plan 0016 T4; spec 0016 AC9, AC11, AC12, §4.5).
 
-Workflow tests drive the synthetic etabs-mcp fake as a real process through ServerManager with a
-test-local Popen launcher (no /proc inspector: launch identity is plan 0016 T3's, not this task's).
+Workflow tests drive the synthetic etabs-mcp fake as a real process through ServerManager with the
+standard launcher and the shared launch inspector, the way the CSI workflow tests start their fake.
+On machines without /proc these tests fail; the lead runs them on Linux.
 The adapter imports are inside the tests so a missing module fails the test.
 """
 
 from __future__ import annotations
 
-import contextlib
 import json
 import re
-import subprocess
 import sys
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
-from typing import IO, Any
+from typing import Any
 
 import anyio
 import pytest
@@ -23,13 +22,9 @@ from eng_contract.kinds import NEUTRAL_KINDS
 
 from eng_harness.servers import CallEffect, ServerManager, ServersConfig
 from eng_harness.servers._config import BuildPin, RoleConfig, ServerConfig
-from eng_harness.servers._launcher import (
-    LaunchedProcess,
-    LaunchError,
-    LaunchSpec,
-    ProcessLauncher,
-)
-from eng_harness.servers._procinfo import ProcessIdentity
+from eng_harness.servers._guard import ProcessGuard
+
+from .test_csi_session_ops import ETABS_EXE, LaunchInspector
 
 _FAKE = Path(__file__).resolve().parents[2] / "fakes" / "etabs_mcp" / "server.py"
 _START_REVISION = 7
@@ -43,74 +38,6 @@ KINDS = (
     "model.load_set/1",
     "model.joint_restraints/1",
 )
-
-
-class _DirectProcess:
-    """A Popen-backed launched process: pipes without the /proc inspector (this machine has none)."""
-
-    def __init__(self, popen: subprocess.Popen[bytes], stderr: IO[bytes]) -> None:
-        """Hold `popen` and its already-open pipes."""
-        self._popen = popen
-        self.pid: int = popen.pid
-        self.started_at: str = "test"
-        assert popen.stdin is not None
-        assert popen.stdout is not None
-        self.stdin: IO[bytes] = popen.stdin
-        self.stdout: IO[bytes] = popen.stdout
-        self._stderr = stderr
-
-    def wait(self, timeout: float | None) -> int | None:
-        """Return the exit code, or None while the process still runs after `timeout` seconds."""
-        try:
-            return self._popen.wait(timeout)
-        except subprocess.TimeoutExpired:
-            return None
-
-    def terminate_job(self) -> None:
-        """End the process; idempotent."""
-        if self._popen.returncode is None:
-            with contextlib.suppress(OSError):
-                self._popen.terminate()
-
-    def job_members(self) -> list[ProcessIdentity]:
-        """No job tracking outside the launched process itself."""
-        return []
-
-    def close(self) -> None:
-        """Close the pipes and reap the process, ending it when it ignores the closed stdin."""
-        for stream in (self._popen.stdin, self._popen.stdout, self._stderr):
-            if stream is not None:
-                with contextlib.suppress(OSError, ValueError):
-                    stream.close()
-        try:
-            self._popen.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            with contextlib.suppress(OSError):
-                self._popen.kill()
-
-
-class _DirectLauncher(ProcessLauncher):
-    """A `ProcessLauncher` over bare Popen: the harness session without the /proc inspector."""
-
-    def start(self, spec: LaunchSpec) -> LaunchedProcess:
-        """Start `spec` with unbuffered pipes; raise `LaunchError` when it cannot be started."""
-        spec.stderr_path.parent.mkdir(parents=True, exist_ok=True)
-        stderr = spec.stderr_path.open("ab")
-        try:
-            popen = subprocess.Popen(  # noqa: S603  # B-693 test only: argv comes from the test's own config
-                list(spec.argv),
-                env=dict(spec.env),
-                cwd=spec.cwd,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=stderr,
-                bufsize=0,
-                start_new_session=True,
-            )
-        except OSError as exc:
-            stderr.close()
-            raise LaunchError(f"cannot start {spec.argv[0]}: {exc}") from exc
-        return _DirectProcess(popen, stderr)
 
 
 def _etabs_config(tmp_path: Path, control: Path, seed: Mapping[str, Any]) -> ServersConfig:
@@ -143,10 +70,16 @@ def _etabs_config(tmp_path: Path, control: Path, seed: Mapping[str, Any]) -> Ser
 
 
 def _run(tmp_path: Path, config: ServersConfig, body: Callable[[ServerManager], Awaitable[None]]) -> None:
-    """Run `body` with the manager started on a scratch run folder."""
+    """Run `body` with the manager started on a scratch run folder.
+
+    The standard launcher with the shared launch inspector, as in the CSI workflow tests; the seed
+    lives at the control path `_etabs_config` writes. Needs /proc, so this fails on Windows.
+    """
 
     async def scenario() -> None:
-        async with ServerManager(config, tmp_path / "run", launcher=_DirectLauncher()) as manager:
+        run_dir = tmp_path / "run"
+        guard = ProcessGuard(LaunchInspector(tmp_path / "control.json"), run_dir, host_exes=[ETABS_EXE])
+        async with ServerManager(config, run_dir, helpers=guard) as manager:
             await body(manager)
 
     anyio.run(scenario)
