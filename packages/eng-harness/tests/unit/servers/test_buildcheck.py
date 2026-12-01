@@ -298,12 +298,12 @@ def _etabs_seen(want: BuildExpectation) -> Observed:
 def _etabs_pin() -> BuildPin:
     """A normalized etabs-mcp pin (the config copies the commit and version onto the shared fields)."""
     pin = BuildPin(
-        etabs_mcp_commit="faa20c88dc3214b8bdac5ef141521ce492dfc1c2",
+        server_commit="faa20c88dc3214b8bdac5ef141521ce492dfc1c2",
         uv_lock_sha256="5" * 64,
         version="0.1.0",
     )
     assert pin.exe_sha256 is None  # a Python server pins no executable
-    return pin.model_copy(update={"sasaah_commit": pin.etabs_mcp_commit, "server_info_version": pin.version})
+    return pin.model_copy(update={"sasaah_commit": pin.server_commit, "server_info_version": pin.version})
 
 
 def test_etabs_mcp_build_check_skips_the_missing_executable() -> None:
@@ -337,7 +337,7 @@ def test_etabs_mcp_build_check_pin_mismatches() -> None:
     assert "serverinfo" in wrong_version.reason.lower()
     wrong_commit = check_build(
         "etabs_mcp",
-        _etabs_pin().model_copy(update={"etabs_mcp_commit": OTHER_COMMIT, "sasaah_commit": OTHER_COMMIT}),
+        _etabs_pin().model_copy(update={"server_commit": OTHER_COMMIT, "sasaah_commit": OTHER_COMMIT}),
         want,
         seen,
         product="ETABS",

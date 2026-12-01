@@ -594,7 +594,7 @@ def _etabs(
 ) -> str:
     """A `[servers.etabs_mcp]` section of spec 0016 section 4.2 (plan 0016 T1)."""
     pin = build or (
-        f'build = {{ etabs_mcp_commit = "{_ETABS_COMMIT}", '
+        f'build = {{ server_commit = "{_ETABS_COMMIT}", '
         f'uv_lock_sha256 = "{_ETABS_LOCK}", version = "{_ETABS_VERSION}" }}'
     )
     return f"""
@@ -617,7 +617,7 @@ def test_etabs_mcp_server_section(tmp_path: Path) -> None:
     assert (server.adapter, server.product, server.host_key) == ("etabs-mcp", "ETABS", "etabs")
     assert server.command == "/opt/etabs-mcp/etabs-mcp"
     assert server.args == ("serve", "--toolsets", "core,read")
-    assert (server.build.etabs_mcp_commit, server.build.uv_lock_sha256, server.build.version) == (
+    assert (server.build.server_commit, server.build.uv_lock_sha256, server.build.version) == (
         _ETABS_COMMIT,
         _ETABS_LOCK,
         _ETABS_VERSION,
@@ -669,7 +669,7 @@ _ETABS_FORBIDDEN = [
     (
         _etabs(
             build=f'build = {{ sasaah_commit = "{COMMIT}", exe_sha256 = "{SHA}", '
-            f'etabs_mcp_commit = "{_ETABS_COMMIT}", uv_lock_sha256 = "{_ETABS_LOCK}", '
+            f'server_commit = "{_ETABS_COMMIT}", uv_lock_sha256 = "{_ETABS_LOCK}", '
             f'version = "{_ETABS_VERSION}" }}'
         ),
         "servers.etabs_mcp",
@@ -677,7 +677,7 @@ _ETABS_FORBIDDEN = [
     ),
     (
         _etabs(
-            build=f'build = {{ etabs_mcp_commit = "{_ETABS_COMMIT}", uv_lock_sha256 = "{_ETABS_LOCK}", '
+            build=f'build = {{ server_commit = "{_ETABS_COMMIT}", uv_lock_sha256 = "{_ETABS_LOCK}", '
             f'version = "{_ETABS_VERSION}", exe_sha256 = "{SHA}" }}'
         ),
         "servers.etabs_mcp",
@@ -685,7 +685,7 @@ _ETABS_FORBIDDEN = [
     ),
     (
         _etabs(
-            build=f'build = {{ etabs_mcp_commit = "{_ETABS_COMMIT}", uv_lock_sha256 = "{_ETABS_LOCK}", '
+            build=f'build = {{ server_commit = "{_ETABS_COMMIT}", uv_lock_sha256 = "{_ETABS_LOCK}", '
             f'version = "{_ETABS_VERSION}", server_info_version = "0.1.0" }}'
         ),
         "servers.etabs_mcp",
@@ -693,7 +693,7 @@ _ETABS_FORBIDDEN = [
     ),
     (
         _etabs(
-            build=f'build = {{ etabs_mcp_commit = "{_ETABS_COMMIT}", uv_lock_sha256 = "{_ETABS_LOCK}", '
+            build=f'build = {{ server_commit = "{_ETABS_COMMIT}", uv_lock_sha256 = "{_ETABS_LOCK}", '
             f'version = "{_ETABS_VERSION}", addin_paths = ["/a.dll"], addin_sha256 = ["{SHA}"] }}'
         ),
         "servers.etabs_mcp",
@@ -702,15 +702,15 @@ _ETABS_FORBIDDEN = [
     (
         _etabs(build=f'build = {{ uv_lock_sha256 = "{_ETABS_LOCK}", version = "{_ETABS_VERSION}" }}'),
         "servers.etabs_mcp",
-        "etabs_mcp_commit",
+        "server_commit",
     ),
     (
-        _etabs(build=f'build = {{ etabs_mcp_commit = "{_ETABS_COMMIT}", version = "{_ETABS_VERSION}" }}'),
+        _etabs(build=f'build = {{ server_commit = "{_ETABS_COMMIT}", version = "{_ETABS_VERSION}" }}'),
         "servers.etabs_mcp",
         "uv_lock_sha256",
     ),
     (
-        _etabs(build=f'build = {{ etabs_mcp_commit = "{_ETABS_COMMIT}", uv_lock_sha256 = "{_ETABS_LOCK}" }}'),
+        _etabs(build=f'build = {{ server_commit = "{_ETABS_COMMIT}", uv_lock_sha256 = "{_ETABS_LOCK}" }}'),
         "servers.etabs_mcp",
         "version",
     ),
@@ -723,10 +723,10 @@ _ETABS_FORBIDDEN = [
     (
         _minimal().replace(
             f'exe_sha256 = "{SHA}"',
-            f'exe_sha256 = "{SHA}", etabs_mcp_commit = "{_ETABS_COMMIT}"',
+            f'exe_sha256 = "{SHA}", server_commit = "{_ETABS_COMMIT}"',
         ),
         "servers.csi",
-        "etabs_mcp_commit",
+        "server_commit",
     ),
     (
         _minimal().replace(
@@ -837,8 +837,7 @@ def _safe(
 ) -> str:
     """A `[servers.safe]` section of spec 0017 section 4.1 (plan 0017 T1)."""
     pin = build or (
-        f'build = {{ server_commit = "{_SAFE_COMMIT}", '
-        f'uv_lock_sha256 = "{_SAFE_LOCK}", version = "{_SAFE_VERSION}" }}'
+        f'build = {{ server_commit = "{_SAFE_COMMIT}", uv_lock_sha256 = "{_SAFE_LOCK}", version = "{_SAFE_VERSION}" }}'
     )
     return f"""
 [servers.safe]
@@ -874,9 +873,8 @@ def test_safe_mcp_server_section(tmp_path: Path) -> None:
     assert server.roles["main"].call_timeout_s == 10
     assert server.client_grace_s == 5
     assert load_servers_config(_write(tmp_path, _safe(extra='product = "SAFE"'))).servers["safe"].product == "SAFE"
-    assert (
-        load_servers_config(_write(tmp_path, _safe() + SAFE_PROGRAM)).host_program("SAFE").executables
-        == ("SAFE.exe",)
+    assert load_servers_config(_write(tmp_path, _safe() + SAFE_PROGRAM)).host_program("SAFE").executables == (
+        "SAFE.exe",
     )
 
 
