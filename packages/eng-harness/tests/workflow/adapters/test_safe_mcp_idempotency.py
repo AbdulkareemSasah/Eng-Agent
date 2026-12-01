@@ -51,25 +51,36 @@ def test_op_id_conflict(tmp_path: Path, control: Path) -> None:
         source.write_bytes(b"model-v1")
         async with manager:
             working = await session.working_copy(source, tmp_path / "run" / "copies", clock.now())
-            saved = await session.save(working.instance)
-            first_op = next(call for call in case.safe_calls(control) if call["tool"] == "safe_save_model")
-            assert first_op["op_id"]  # the ledger op_id went through on the write
+            saved = await session.save()
+            calls = case.safe_calls(control)
+            open_op = next(call for call in calls if call["tool"] == "safe_open_model")["op_id"]
+            save_op = next(call for call in calls if call["tool"] == "safe_save_model")["op_id"]
+            assert open_op  # the ledger op_id went through on every write
+            assert save_op
             assert saved["saved_to"] == str(working.path)
 
             # The same op_id with different inputs is CONFLICT naming the repeated op_id.
+            (tmp_path / "other.FDB").write_bytes(b"other-v1")  # existing, so the refusal is the op_id, not the path
             refused = await manager.call(
-                "safe", "main", "safe_save_model", {"op_id": first_op["op_id"]}, CallEffect.WRITE
+                "safe", "main", "safe_open_model", {"op_id": open_op, "path": str(tmp_path / "other.FDB")},
+                CallEffect.WRITE,
             )
             error = _error(refused)
-            assert error["code"] == "CONFLICT" and error["op_id"] == first_op["op_id"]
+            assert error["code"] == "CONFLICT"
+            assert error["op_id"] == open_op
 
             # The same op_id with the same inputs replays the first result without a new write.
             replayed = await manager.call(
-                "safe", "main", "safe_save_model", {"op_id": first_op["op_id"], "confirm": True}, CallEffect.WRITE
+                "safe", "main", "safe_open_model", {"op_id": open_op, "path": str(working.path)}, CallEffect.WRITE
             )
             assert not replayed.is_error
             again = case.safe_body(replayed)
-            assert again["summary"]["saved_to"] == str(working.path)
+            assert again["summary"]["opened_path"] == str(working.path)
             assert any(w["code"] == "HOST_WARNING" for w in again["warnings"])  # the replay mark
+            replayed_save = await manager.call(
+                "safe", "main", "safe_save_model", {"op_id": save_op, "confirm": True}, CallEffect.WRITE
+            )
+            assert not replayed_save.is_error
+            assert case.safe_body(replayed_save)["summary"]["saved_to"] == str(working.path)
 
     anyio.run(body)

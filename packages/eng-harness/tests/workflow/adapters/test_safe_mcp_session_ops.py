@@ -77,7 +77,7 @@ def test_working_copy_fdb(tmp_path: Path, control: Path) -> None:
             assert working.path.suffix == ".FDB"
             assert working.path.read_bytes() == source.read_bytes()
             assert working.instance.pid == FIRST_PID
-            assert working.instance.program == "SAFE"
+            assert working.instance.exe_name == "SAFE.exe"
             assert working.instance.visible is False
             assert working.units == "kN_m_C"  # the fake's present units, recorded at open
             assert working.server_model_id != ""  # the server's own id, evidence only (ADR-0032 stays authoritative)

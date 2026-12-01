@@ -232,7 +232,9 @@ class SafeMcpSession:
         dest = _copied(source, folder, self._ids)
         opened = await self.open_model(dest, None, observed_at)
         status = await self._call("safe_get_model_status", {}, CallEffect.READ)
-        return WorkingCopy(dest, opened, _required_str(status, "present_units"), _required_str(status, "model_id"))
+        units = _required_str(status, "present_units", self._ids)
+        model_id = _required_str(status, "model_id", self._ids)
+        return WorkingCopy(dest, opened, units, model_id)
 
     async def restore(
         self, copy_path: Path, saved_sha256: str, instance: OpenedInstance | None, observed_at: Timestamp
@@ -270,7 +272,7 @@ class SafeMcpSession:
         body = reply_body(result)
         if not isinstance(body, dict):
             raise ContractError(
-                ErrorCode.INTERNAL, f"{tool} gave no usable reply", host_method=tool,
+                ErrorCode.INTERNAL, f"{tool} gave no usable reply",
                 incident_id=self._ids.new_ulid(),
             )  # fmt: skip
         return body
@@ -287,7 +289,7 @@ def _section(body: Mapping[str, Any], *, tool: str, name: str, ids: IdSource) ->
     section = body.get(name)
     if not isinstance(section, dict):
         raise ContractError(
-            ErrorCode.INTERNAL, f"{tool} gave no usable {name}", host_method=tool,
+            ErrorCode.INTERNAL, f"{tool} gave no usable {name}",
             incident_id=ids.new_ulid(),
         )  # fmt: skip
     return section
@@ -304,12 +306,12 @@ def _bound_pid(info: Mapping[str, Any]) -> int:
     return pid
 
 
-def _required_str(data: Mapping[str, Any], field: str) -> str:
+def _required_str(data: Mapping[str, Any], field: str, ids: IdSource) -> str:
     """The non-empty string `field` of a status reply; `INTERNAL` when the reply carries none."""
     value = data.get(field)
     if not isinstance(value, str) or not value:
         raise ContractError(
-            ErrorCode.INTERNAL, f"safe_get_model_status gave no usable {field}", host_method="safe_get_model_status"
+            ErrorCode.INTERNAL, f"safe_get_model_status gave no usable {field}", incident_id=ids.new_ulid()
         )
     return value
 

@@ -44,7 +44,8 @@ def test_second_process_locked(tmp_path: Path, control: Path) -> None:
         second, manager2 = _session("second", tmp_path / "run-2", control, b"second")
         async with manager1:
             opened = await first.launch(clock.now())
-            assert opened.program == "SAFE" and opened.visible is False
+            assert opened.exe_name == "SAFE.exe"
+            assert opened.visible is False
             async with manager2:
                 with pytest.raises(ContractError) as refused:
                     await second.launch(clock.now())
