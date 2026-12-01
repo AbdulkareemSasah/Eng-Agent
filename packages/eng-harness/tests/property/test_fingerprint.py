@@ -393,3 +393,65 @@ def test_etabs_order_independent_and_edit_sensitive(
     else:
         changed[kind] = {"rows": []}
     assert fingerprint(changed, more) != base
+
+
+SAFE_MCP_HOST_KINDS = (
+    "stories",
+    "grids",
+    "joints",
+    "frames",
+    "frame_details",
+    "areas",
+    "area_details",
+    "area_sections",
+    "materials",
+    "springs",
+    "patterns",
+    "cases",
+    "combos",
+    "assigned",
+    "status",
+)
+SAFE_MCP_EDITS = ("value", "name", "coordinate", "add_row", "drop_row", "count", "empty")
+
+
+@st.composite
+def safe_mcp_host_reads(draw: st.DrawFn) -> tuple[dict[str, Any], dict[str, int]]:
+    """SAFE host sections (spec 0017 section 4.4) and object counts of one synthetic read."""
+    rows = st.lists(_host_row(), min_size=1, max_size=4, unique_by=lambda row: row["name"])
+    sections = {kind: {"rows": draw(rows)} for kind in SAFE_MCP_HOST_KINDS}
+    return sections, draw(st.dictionaries(_label, st.integers(0, 2000), min_size=1, max_size=4))
+
+
+@settings(derandomize=True, max_examples=100, deadline=None)
+@given(safe_mcp_host_reads(), st.sampled_from(SAFE_MCP_EDITS), st.data())
+def test_safe_mcp_order_independent_and_edit_sensitive(
+    read: tuple[dict[str, Any], dict[str, int]], edit: str, data: st.DataObject
+) -> None:
+    """AC9: the safe-mcp fingerprint ignores row and key order and changes with each section 4.4 edit kind."""
+    from eng_harness.adapters.safe_mcp._state import fingerprint
+
+    sections, counts = read
+    base = fingerprint(sections, counts)
+    assert len(base) == 64
+    assert fingerprint(_mixed(data, sections), _mixed(data, counts)) == base
+
+    changed, more = copy.deepcopy(sections), dict(counts)
+    kind = data.draw(st.sampled_from(SAFE_MCP_HOST_KINDS))
+    rows = changed[kind]["rows"]
+    row = rows[data.draw(st.integers(0, len(rows) - 1))]
+    if edit == "value":
+        row["value"] = data.draw(_coord.filter(lambda v: v != row["value"]))
+    elif edit == "name":
+        row["name"] += "x"
+    elif edit == "coordinate":
+        row["point"][data.draw(st.integers(0, 2))] += 1.0
+    elif edit == "add_row":
+        rows.append({"name": "new", "value": 0.0, "point": [0.0, 0.0, 0.0], "items": []})
+    elif edit == "drop_row":
+        rows.remove(row)
+    elif edit == "count":
+        more[data.draw(st.sampled_from(sorted(more)))] += 1
+    else:
+        changed[kind] = {"rows": []}
+    assert fingerprint(changed, more) != base

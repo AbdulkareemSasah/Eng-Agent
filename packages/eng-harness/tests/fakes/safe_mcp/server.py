@@ -7,7 +7,11 @@ safe-mcp envelope shape: a success envelope (``ok``, ``kind``, ``summary``, ``da
 ``model_revision``) as both ``structuredContent`` and one JSON text block, and ``isError`` with the
 failure envelope on failure. The in-memory model holds the open state, the file path, ``model_id``,
 ``model_revision``, the present units, unit verification, the derived-from lineage and the op
-journal. The core and file tools carry no engineering quantities, so values are stored as given.
+journal, plus the footing-model state the plan 0017 T5 reads serve (grids, joints, frames, areas
+with details, sections, materials, springs, patterns, cases, combinations and point loads). The
+core and file tools carry no engineering quantities, so values are stored as given. The reads are
+served but not listed (``tools/list`` stays the pinned core+file surface until the allowlist pins
+them): the T5 dispatch checks their documented arguments the same way.
 
 Second bind: the first process holds ``<control-dir>/safe-mcp-fake.lock`` with its pid; a second
 process whose owner pid is still alive answers every call with ``HOST_LOCKED``. Faults come from the
@@ -17,20 +21,26 @@ JSON control file named by the environment variable ``SAFE_MCP_FAKE_CONTROL``::
 
 A fault fires once and is removed from the file. Faults: ``timeout_before_apply``,
 ``timeout_after_apply``, ``crash_during_call``, ``units_left_changed`` (with optional ``units``),
-``conflict_on_save`` (the next save reports the externally changed file). The ``attached`` flag
+``conflict_on_save`` (the next save reports the externally changed file), ``partial_page`` (the
+next read of the aimed list tool answers ``complete: false``). The ``attached`` flag
 marks the instance as attached (never launched by this server), so a file write that replaces the
-model is refused with ``host_owned``. The fake never touches the host program and imports no
-``safe-mcp`` code: every reply shape above is written fresh from the documented replies. Documented
-deviations from the live server: ``safe_open_model`` requires a ``.FDB`` suffix and an existing
-file (the live server refuses ``.f2k``/``.$sf`` explicitly and opens through the host); the fake
-reports its own fixed version ``0.1.0`` for the pinned commit; ``capabilities`` is empty (the live
-server reports its version profile); model ids are ``mdl_fakeNNNN`` (the live server stamps
-``mdl_<ULID>``); physical-range bounds from the input schemas are not re-checked (the documented
-semantic rules are).
+model is refused with ``host_owned``. The ``seed`` object may carry ``model`` with any state
+section replaced whole (stories, grids, joints, frames, frame_details, areas, area_details,
+area_sections, materials, springs, patterns, cases, combos, assigned). The fake never touches the
+host program and imports no ``safe-mcp`` code: every reply shape above is written fresh from the
+documented replies. Documented deviations from the live server: ``safe_open_model`` requires a
+``.FDB`` suffix and an existing file (the live server refuses ``.f2k``/``.$sf`` explicitly and
+opens through the host); the fake reports its own fixed version ``0.1.0`` for the pinned commit;
+``capabilities`` is empty (the live server reports its version profile); model ids are
+``mdl_fakeNNNN`` (the live server stamps ``mdl_<ULID>``); physical-range bounds from the input
+schemas are not re-checked (the documented semantic rules are); provenance reports the live
+``com`` adapter value (the double stands in for the live server, so the harness offline-stub
+refusal of spec 0017 AC13 does not fire on it; that path is unit-tested).
 """
 
 import asyncio
 import contextlib
+import copy
 import hashlib
 import json
 import os
@@ -77,6 +87,310 @@ KINDS: dict[str, str] = {
     "safe_save_model_as": "safe.file_write/1",
     "safe_close_model": "safe.file_write/1",
     "safe_export_model": "safe.file_write/1",
+}
+
+# Documented output kinds per served-but-unlisted read tool (plan 0017 T5; the kinds of the
+# server's read data payloads). These tools answer `tools/call` but stay out of `tools/list`
+# until the allowlist pins them.
+READ_KINDS: dict[str, str] = {
+    "safe_list_stories": "safe.stories/1",
+    "safe_list_grids": "safe.grids/1",
+    "safe_list_joints": "safe.joints/1",
+    "safe_list_frames": "safe.frames/1",
+    "safe_get_frame_details": "safe.frame_details/1",
+    "safe_list_areas": "safe.areas/1",
+    "safe_get_area_details": "safe.area_details/1",
+    "safe_list_area_sections": "safe.area_sections/1",
+    "safe_list_materials": "safe.materials/1",
+    "safe_list_spring_properties": "safe.spring_properties/1",
+    "safe_list_load_patterns": "safe.load_patterns/1",
+    "safe_list_load_cases": "safe.load_cases/1",
+    "safe_list_load_combinations": "safe.load_combinations/1",
+    "safe_get_assigned_loads": "safe.assigned_loads/1",
+}
+KINDS.update(READ_KINDS)
+
+# Documented input shapes of the served-but-unlisted reads (written fresh from the server's
+# documented inputs: every list pages with `offset` and `limit`; assigned loads filter by
+# `object_type` with optional `name` and `load_pattern`; details take optional `names`).
+_PAGED_INPUT: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "offset": {"type": "integer", "minimum": 0},
+        "limit": {"type": "integer", "minimum": 1},
+    },
+    "additionalProperties": False,
+}
+READ_SCHEMAS: dict[str, dict[str, Any]] = {
+    "safe_list_stories": _PAGED_INPUT,
+    "safe_list_grids": _PAGED_INPUT,
+    "safe_list_joints": _PAGED_INPUT,
+    "safe_list_frames": _PAGED_INPUT,
+    "safe_list_areas": _PAGED_INPUT,
+    "safe_list_area_sections": _PAGED_INPUT,
+    "safe_list_materials": _PAGED_INPUT,
+    "safe_list_spring_properties": _PAGED_INPUT,
+    "safe_list_load_patterns": _PAGED_INPUT,
+    "safe_list_load_cases": _PAGED_INPUT,
+    "safe_list_load_combinations": _PAGED_INPUT,
+    "safe_get_frame_details": {
+        "type": "object",
+        "properties": {"names": {"type": "array", "items": {"type": "string"}}},
+        "additionalProperties": False,
+    },
+    "safe_get_area_details": {
+        "type": "object",
+        "properties": {"names": {"type": "array", "items": {"type": "string"}}},
+        "additionalProperties": False,
+    },
+    "safe_get_assigned_loads": {
+        "type": "object",
+        "properties": {
+            "object_type": {"type": "string", "enum": ["point", "frame", "area"]},
+            "name": {"type": "string"},
+            "load_pattern": {"type": "string"},
+            "offset": {"type": "integer", "minimum": 0},
+            "limit": {"type": "integer", "minimum": 1},
+        },
+        "required": ["object_type"],
+        "additionalProperties": False,
+    },
+}
+
+# The footing-model state the T5 reads serve (boundary units mm, MPa, kN/m3; written fresh from
+# the documented reply shapes). The `seed.model` control key replaces any section whole.
+DEFAULT_MODEL: dict[str, Any] = {
+    "stories": [],
+    "grids": [
+        {
+            "name": "G1",
+            "type": "Cartesian",
+            "origin_x_mm": 0.0,
+            "origin_y_mm": 0.0,
+            "rotation_deg": 0.0,
+            "x_lines": [
+                {"id": "GX1", "ordinate_mm": 0.0, "visible": True, "bubble_loc": "End"},
+                {"id": "GX2", "ordinate_mm": 6000.0, "visible": True, "bubble_loc": "End"},
+            ],
+            "y_lines": [
+                {"id": "GY1", "ordinate_mm": 0.0, "visible": True, "bubble_loc": "End"},
+                {"id": "GY2", "ordinate_mm": 6000.0, "visible": True, "bubble_loc": "End"},
+            ],
+        }
+    ],
+    "joints": [
+        {
+            "name": name,
+            "label": name,
+            "story": "Base",
+            "x_mm": x,
+            "y_mm": y,
+            "z_mm": 0.0,
+            "restraint": {"ux": False, "uy": False, "uz": False, "rx": False, "ry": False, "rz": False},
+            "spring": None,
+        }
+        for name, x, y in (("P1", 0.0, 0.0), ("P2", 6000.0, 0.0), ("P3", 6000.0, 6000.0), ("P4", 0.0, 6000.0))
+    ],
+    "frames": [
+        {
+            "name": "F1",
+            "label": "F1",
+            "story": "Base",
+            "point1": "P1",
+            "point2": "P2",
+            "section": "GB300",
+            "design_orientation": "Beam",
+        }
+    ],
+    "frame_details": [
+        {
+            "name": "F1",
+            "label": "F1",
+            "story": "Base",
+            "point1": {"point": "P1", "x_mm": 0.0, "y_mm": 0.0, "z_mm": 0.0},
+            "point2": {"point": "P2", "x_mm": 6000.0, "y_mm": 0.0, "z_mm": 0.0},
+            "length_mm": 6000.0,
+            "section": "GB300",
+            "section_shape": "Rectangular",
+            "material": "A992",
+            "local_angle_deg": 0.0,
+            "local_advanced": False,
+            "cardinal_point": 8,
+            "offsets_i_mm": [0.0, 0.0, 0.0],
+            "offsets_j_mm": [0.0, 0.0, 0.0],
+            "releases_i": [False] * 6,
+            "releases_j": [False] * 6,
+            "design_orientation": "Beam",
+        }
+    ],
+    "areas": [
+        {
+            "name": "A1",
+            "label": "F1",
+            "story": "Base",
+            "points": ["P1", "P2", "P3", "P4"],
+            "section": "S250",
+            "is_opening": False,
+        }
+    ],
+    "area_details": [
+        {
+            "name": "A1",
+            "label": "F1",
+            "story": "Base",
+            "points": ["P1", "P2", "P3", "P4"],
+            "vertices": [
+                {"point": "P1", "x_mm": 0.0, "y_mm": 0.0, "z_mm": 0.0},
+                {"point": "P2", "x_mm": 6000.0, "y_mm": 0.0, "z_mm": 0.0},
+                {"point": "P3", "x_mm": 6000.0, "y_mm": 6000.0, "z_mm": 0.0},
+                {"point": "P4", "x_mm": 0.0, "y_mm": 6000.0, "z_mm": 0.0},
+            ],
+            "section": "S250",
+            "is_opening": False,
+            "local_angle_deg": 0.0,
+            "local_advanced": False,
+            "spring": "SOIL",
+            "modifiers_ratio": [1.0] * 6,
+        }
+    ],
+    "area_sections": [
+        {
+            "name": "S250",
+            "section_type": "Slab",
+            "slab_type": "Slab",
+            "shell_type": "ShellThin",
+            "material": "C30",
+            "thickness_mm": 250.0,
+        },
+        {
+            "name": "W250",
+            "section_type": "Wall",
+            "slab_type": "Wall",
+            "shell_type": "ShellThin",
+            "material": "C30",
+            "thickness_mm": 250.0,
+        },
+        {
+            "name": "D200",
+            "section_type": "Deck",
+            "slab_type": "Deck",
+            "shell_type": "ShellThin",
+            "material": "C30",
+            "thickness_mm": 200.0,
+        },
+        {
+            "name": "X1",
+            "section_type": "Unknown",
+            "slab_type": "SlabType9",
+            "shell_type": "ShellThin",
+            "material": "C30",
+            "thickness_mm": 100.0,
+        },
+    ],
+    "materials": [
+        {
+            "name": "C30",
+            "material_type": "Concrete",
+            "e_modulus_MPa": 30000.0,
+            "poisson_ratio": 0.2,
+            "shear_modulus_MPa": 12500.0,
+            "unit_weight_kN_m3": 24.0,
+            "thermal_coeff": 1e-5,
+        },
+        {
+            "name": "A992",
+            "material_type": "Steel",
+            "e_modulus_MPa": 200000.0,
+            "poisson_ratio": 0.3,
+            "shear_modulus_MPa": 76923.0,
+            "unit_weight_kN_m3": 77.0,
+            "thermal_coeff": 1.2e-5,
+        },
+        {
+            "name": "ALU1",
+            "material_type": "Aluminum",
+            "e_modulus_MPa": 70000.0,
+            "poisson_ratio": 0.33,
+            "shear_modulus_MPa": 26000.0,
+            "unit_weight_kN_m3": 27.0,
+            "thermal_coeff": 2.3e-5,
+        },
+        {
+            "name": "S420",
+            "material_type": "Rebar",
+            "e_modulus_MPa": 0.0,
+            "poisson_ratio": 0.0,
+            "shear_modulus_MPa": 0.0,
+            "unit_weight_kN_m3": 77.0,
+            "thermal_coeff": 0.0,
+        },
+    ],
+    "springs": [
+        {
+            "name": "SOIL",
+            "kind": "area",
+            "nonlinearity": "compression_only",
+            "area_stiffness_kN_m3": [2000.0, 2000.0, 20000.0],
+            "line_stiffness_kPa": None,
+            "point_translation_stiffness_kN_m": None,
+            "point_rotation_stiffness_kNm": None,
+        },
+        {
+            "name": "LN1",
+            "kind": "line",
+            "nonlinearity": "linear",
+            "area_stiffness_kN_m3": None,
+            "line_stiffness_kPa": [500.0, 500.0, 2500.0],
+            "point_translation_stiffness_kN_m": None,
+            "point_rotation_stiffness_kNm": None,
+        },
+        {
+            "name": "PT1",
+            "kind": "point",
+            "nonlinearity": "linear",
+            "area_stiffness_kN_m3": None,
+            "line_stiffness_kPa": None,
+            "point_translation_stiffness_kN_m": [1000.0, 1000.0, 5000.0],
+            "point_rotation_stiffness_kNm": [200.0, 200.0, 100.0],
+        },
+    ],
+    "patterns": [
+        {"name": "Dead", "pattern_type": "Dead", "self_weight_ratio": 0.0},
+        {"name": "Live", "pattern_type": "Live", "self_weight_ratio": 0.0},
+    ],
+    "cases": [{"name": "CASE1", "case_type": "LinearStatic", "sub_type": 1, "design_type": 1, "auto": False}],
+    "combos": [
+        {
+            "name": "COMB1",
+            "combo_type": 1,
+            "combo_type_name": "Envelope",
+            "components": [{"kind": "case", "name": "CASE1", "factor": 1.0}],
+        }
+    ],
+    "assigned": [
+        {
+            "object_type": "point",
+            "object_name": "P1",
+            "load_pattern": "Dead",
+            "load_type": "Force",
+            "direction": 10,
+            "direction_name": "Gravity",
+            "csys": "Global",
+            "fx_kN": 10.0,
+            "fy_kN": 20.0,
+            "fz_kN": -150.0,
+            "mx_kNm": 1.0,
+            "my_kNm": 2.0,
+            "mz_kNm": 3.0,
+            "val1_kN_m": None,
+            "val2_kN_m": None,
+            "value_kPa": None,
+            "start_distance_ratio": None,
+            "end_distance_ratio": None,
+            "start_distance_mm": None,
+            "end_distance_mm": None,
+        }
+    ],
 }
 
 # Every file tool carries an op_id through the write pipeline (op log and idempotency, spec 0017
@@ -254,6 +568,10 @@ class State:
         self.disk_mtime_ns: int | None = seed.get("disk_mtime_ns")
         self._id_counter = int(seed.get("id_counter", 1))
         self.journal: dict[str, Any] = seed.get("journal", {})
+        model_seed = seed.get("model")
+        self.model: dict[str, Any] = copy.deepcopy(DEFAULT_MODEL)
+        if isinstance(model_seed, dict):
+            self.model.update(model_seed)
         saved = control.get("model")
         if self.persist and isinstance(saved, dict):
             self._load_snapshot(saved)
@@ -327,7 +645,7 @@ def _provenance(tool: str) -> dict[str, Any]:
         "tool": f"safe-mcp/{tool}",
         "tool_version": SERVER_VERSION,
         "host": host,
-        "adapter": "fake",
+        "adapter": "com",
         "started_at": STARTED_AT,
         "duration_ms": 0,
     }
@@ -354,7 +672,7 @@ def _success(
 
 def _check_args(tool: str, args: dict[str, Any]) -> None:
     """Reject unknown or missing top-level arguments (extra is forbidden, like the server)."""
-    schema = TOOLS[tool]["input_schema"]
+    schema = TOOLS[tool]["input_schema"] if tool in TOOLS else READ_SCHEMAS[tool]
     properties: dict[str, Any] = schema.get("properties", {})
     unknown = sorted(name for name in args if name not in properties)
     if unknown:
@@ -633,7 +951,7 @@ def _server_info(args: dict[str, Any]) -> dict[str, Any]:
         "server_version": SERVER_VERSION,
         "enabled_toolsets": list(TOOLSETS),
         "connected": True,
-        "adapter": "fake",
+        "adapter": "com",
         "host": {
             "program": PROGRAM,
             "version": VERSION,
@@ -651,7 +969,7 @@ def _server_info(args: dict[str, Any]) -> dict[str, Any]:
         {
             "server_version": SERVER_VERSION,
             "connected": True,
-            "adapter": "fake",
+            "adapter": "com",
             "program_version": VERSION,
             "enabled_toolsets": list(TOOLSETS),
             "running_instances_count": 1,
@@ -1178,6 +1496,102 @@ def _leave_units_changed(fault: dict[str, Any] | None) -> None:
     STATE.units_verified = False
 
 
+def _validate_paging(args: dict[str, Any]) -> tuple[int, int]:
+    """The `offset` and `limit` of a read, mirroring the server's page validation."""
+    offset = args.get("offset", 0)
+    limit = args.get("limit", 200)
+    if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
+        raise FakeError(
+            "OUT_OF_RANGE",
+            f"offset must be >= 0 (got {offset!r}).",
+            retryable=False,
+            field="offset",
+            received=offset,
+        )
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+        raise FakeError(
+            "OUT_OF_RANGE",
+            f"limit must be >= 1 (got {limit!r}).",
+            retryable=False,
+            field="limit",
+            received=limit,
+        )
+    if limit > 5000:
+        raise FakeError(
+            "LIMIT_EXCEEDED",
+            f"limit {limit} exceeds maximum page size of 5000.",
+            retryable=False,
+            field="limit",
+            expected=5000,
+            received=limit,
+            hint="Use offset and limit <= 5000 to page through results.",
+        )
+    return offset, limit
+
+
+def _paged_list(name: str, args: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, Any]:
+    """One page of a state list with the server's `truncated` summary; reads need an open model."""
+    _require_open()
+    offset, limit = _validate_paging(args)
+    total = len(items)
+    sliced = items[offset : offset + limit]
+    summary = {
+        "count": len(sliced),
+        "offset": offset,
+        "limit": limit,
+        "total": total,
+        "truncated": (offset + len(sliced)) < total,
+    }
+    if STATE.pop_fault(name, {"partial_page"}):
+        return _success(name, summary, {"items": sliced}, complete=False)
+    return _success(name, summary, {"items": sliced})
+
+
+def _read_list(name: str, key: str, args: dict[str, Any]) -> dict[str, Any]:
+    """Serve one state section of the in-memory model, paged."""
+    return _paged_list(name, args, list(STATE.model.get(key, [])))
+
+
+def _read_details(name: str, key: str, args: dict[str, Any]) -> dict[str, Any]:
+    """Serve the detail rows of `names` (all rows when `names` is absent)."""
+    _require_open()
+    names = args.get("names")
+    wanted = set(names) if isinstance(names, list) else None
+    items = [row for row in STATE.model.get(key, []) if wanted is None or row.get("name") in wanted]
+    return _success(name, {"count": len(items)}, {"items": items})
+
+
+def _read_assigned(args: dict[str, Any]) -> dict[str, Any]:
+    """Serve the assigned loads of one object category, filtered and paged."""
+    _require_open()
+    rows = [
+        row
+        for row in STATE.model.get("assigned", [])
+        if row.get("object_type") == args["object_type"]
+        and (args.get("name") is None or row.get("object_name") == args["name"])
+        and (args.get("load_pattern") is None or row.get("load_pattern") == args["load_pattern"])
+    ]
+    return _paged_list("safe_get_assigned_loads", args, rows)
+
+
+_READ_HANDLERS: dict[str, tuple[str, str]] = {
+    "safe_list_stories": ("list", "stories"),
+    "safe_list_grids": ("list", "grids"),
+    "safe_list_joints": ("list", "joints"),
+    "safe_list_frames": ("list", "frames"),
+    "safe_get_frame_details": ("details", "frame_details"),
+    "safe_list_areas": ("list", "areas"),
+    "safe_get_area_details": ("details", "area_details"),
+    "safe_list_area_sections": ("list", "area_sections"),
+    "safe_list_materials": ("list", "materials"),
+    "safe_list_spring_properties": ("list", "springs"),
+    "safe_list_load_patterns": ("list", "patterns"),
+    "safe_list_load_cases": ("list", "cases"),
+    "safe_list_load_combinations": ("list", "combos"),
+}
+"""Served-but-unlisted read tool to (handler kind, model section)."""
+
+
 def _dispatch(name: str, args: dict[str, Any]) -> dict[str, Any]:
     """Run one tool against the in-memory model."""
     if name == "safe_get_server_info":
@@ -1200,6 +1614,13 @@ def _dispatch(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return _close_model(args)
     if name == "safe_export_model":
         return _export_model(args)
+    if name == "safe_get_assigned_loads":
+        return _read_assigned(args)
+    if name in _READ_HANDLERS:
+        kind, key = _READ_HANDLERS[name]
+        if kind == "details":
+            return _read_details(name, key, args)
+        return _read_list(name, key, args)
     raise AssertionError(f"allowlisted tool {name} has no fake handler")
 
 
@@ -1210,7 +1631,7 @@ def _call(name: str, args: dict[str, Any]) -> dict[str, Any]:
             f"SAFE instance (PID {PID}) is already locked by a live safe-mcp server.",
             hint="Stop the other safe-mcp server or bind to a different SAFE instance.",
         )
-    if name not in TOOLS:
+    if name not in TOOLS and name not in READ_SCHEMAS:
         raise FakeError("INVALID_ARGUMENT", f"Unknown tool: {name}.")
     _check_args(name, args)
     if STATE.pop_fault(name, {"crash_during_call"}):
