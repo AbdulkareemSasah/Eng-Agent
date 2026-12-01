@@ -7,10 +7,22 @@ over the served tools' input schemas from that listing (`sap2000-mcp --list-tool
 with the v1 toolsets `core,read,file,define,edit,loads,analysis,results,host_design,tables`). A live
 `tools/list` (L0) that differs stops the run before any write (spec 0018 section 4.9); recompute the
 fingerprint the same way when the set changes.
+
+Plan 0018 T2 (spec 0018 AC23) adds the synthetic fake below: `tests/fakes/sap2000_mcp/` answers in the
+documented `sap.*` reply shape, and `schemas.json` is the same documented input schemas the pinned
+fingerprint was computed from, so the fake's tool list stays equal to the generated reference.
 """
+
+import json
+from pathlib import Path
+from typing import Any
 
 # The pinned sap2000-mcp repository commit (server 0.1.0; `sap2000-mcp --version`).
 _PINNED_COMMIT = "09f4038b76bdbabe1b0ce1e1a00a7a94ad568b53"
+
+PACKAGE_ROOT = Path(__file__).resolve().parents[2]
+FAKE = PACKAGE_ROOT / "tests" / "fakes" / "sap2000_mcp"
+SCHEMAS = FAKE / "schemas.json"
 # `tool_list_fingerprint` over the served tools' input schemas at the pinned commit.
 _PINNED_FINGERPRINT = "d6ffe4bc717513fe15eb53edc5e0283af1c5cc0f9b023505c2732bf264bc2d3f"
 
@@ -106,3 +118,28 @@ def test_fingerprint_from_tool_reference() -> None:
     )
     assert expectation.tool_names == _SERVED
     assert all(name.startswith("sap_") for name in expectation.tool_names)
+
+
+def _documented() -> dict[str, Any]:
+    """The documented schemas at the pinned commit (plan 0018 T2; the reference `schemas.json`)."""
+    assert SCHEMAS.is_file(), "the T2 fake ships its documented schemas at tests/fakes/sap2000_mcp/schemas.json"
+    raw = json.loads(SCHEMAS.read_text(encoding="utf-8"))
+    assert isinstance(raw, dict)
+    return raw
+
+
+def test_fake_schemas_match_reference() -> None:
+    """AC23: the fake's tool list equals the documented schemas for every allowlisted tool.
+
+    The documented copy carries the pinned commit, serves exactly the allowlisted
+    tool names, and its tool-list fingerprint equals the pinned one.
+    """
+    from eng_harness.adapters.sap2000_mcp import sap2000_mcp_allowlist
+    from eng_harness.servers._buildcheck import tool_list_fingerprint
+
+    documented = _documented()
+    allowlist = sap2000_mcp_allowlist()
+    assert documented["sap2000_mcp_commit"] == allowlist.sasaah_commit
+    schemas = {tool["name"]: tool["input_schema"] for tool in documented["tools"]}
+    assert set(schemas) == set(allowlist.tool_names)
+    assert tool_list_fingerprint(schemas) == allowlist.tool_fingerprint
