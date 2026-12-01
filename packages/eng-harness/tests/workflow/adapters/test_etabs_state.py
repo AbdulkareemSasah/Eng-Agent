@@ -22,7 +22,7 @@ from eng_contract.errors import ContractError, ErrorCode
 from eng_contract.kinds import NEUTRAL_KINDS
 
 from eng_harness.servers import CallEffect, ServerManager, ServersConfig
-from eng_harness.servers._config import ServerConfig
+from eng_harness.servers._config import BuildPin, RoleConfig, ServerConfig
 from eng_harness.servers._launcher import (
     LaunchError,
     LaunchSpec,
@@ -113,29 +113,32 @@ class _DirectLauncher(ProcessLauncher):
 
 
 def _etabs_config(tmp_path: Path, control: Path, seed: Mapping[str, Any]) -> ServersConfig:
-    """A ServersConfig with one etabs-mcp server running the synthetic fake on `seed` (no build pin read)."""
+    """A ServersConfig with one etabs-mcp server running the synthetic fake.
+
+    Built with `model_construct`, skipping section validation: the build pin is plan 0016 T1's business
+    and its key name changes under plan 0017 T1, so these reader tests name no pin key (the T4 task rule).
+    """
     control.write_text(json.dumps({"faults": [], "seed": dict(seed)}), encoding="utf-8")
-    section = ServerConfig.model_validate(
-        {
-            "adapter": "etabs-mcp",
-            "command": sys.executable,
-            "args": [
-                str(_FAKE),
-                "serve",
-                "--toolsets",
-                "core,read,results,file,define,edit,loads,analysis,tables,host_design",
-            ],
-            "env": {"ETABS_MCP_FAKE_CONTROL": str(control)},
-            "client_grace_s": 5,
-            "max_restarts_per_run": 1,
-            "shutdown_grace_s": 5,
-            "build": {},
-            "host_key": "etabs",
-            "audit_log": False,
-            "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 30}},
-        }
+    section = ServerConfig.model_construct(
+        adapter="etabs-mcp",
+        command=sys.executable,
+        args=[
+            str(_FAKE),
+            "serve",
+            "--toolsets",
+            "core,read,results,file,define,edit,loads,analysis,tables,host_design",
+        ],
+        env={"ETABS_MCP_FAKE_CONTROL": str(control)},
+        client_grace_s=5,
+        max_restarts_per_run=1,
+        shutdown_grace_s=5,
+        build=BuildPin(),
+        host_key="etabs",
+        audit_log=False,
+        roles={"main": RoleConfig.model_validate({"classes": ["session", "call", "long"], "call_timeout_s": 30})},
     )
-    return ServersConfig(servers={"etabs_mcp": section})
+    # `model_construct` again: revalidating the section would demand the T1 build pin (see above).
+    return ServersConfig.model_construct(servers={"etabs_mcp": section})
 
 
 def _run(tmp_path: Path, config: ServersConfig, body: Callable[[ServerManager], Awaitable[None]]) -> None:
@@ -518,11 +521,14 @@ def test_kinds_and_fingerprint(tmp_path: Path) -> None:
                 "op_id": "op-state-1",
                 "items": [
                     {
+                        # Full strength fields: a steel row without fy/fu is an R-1 omission and stays out (AC12).
                         "name": "NEW",
                         "material_type": "Steel",
                         "e_MPa": 210000.0,
                         "poisson_ratio": 0.3,
                         "unit_weight_kN_m3": 78.5,
+                        "fy_MPa": 355.0,
+                        "fu_MPa": 490.0,
                     }
                 ],
             },
@@ -548,7 +554,20 @@ def test_status_identity_and_revision(tmp_path: Path) -> None:
         "has_results": True,
         "analysis_current": True,
         "units": "kN_m_C",
-        "units_verified": False,
+        # Verified: every write needs it, and the revision bump below writes twice.
+        "units_verified": True,
+        # One positive-height story: the reader maps every list, and the default Base story has height zero.
+        "stories": [
+            {
+                "name": "S1",
+                "elevation_mm": 0.0,
+                "height_mm": 3500.0,
+                "is_master": True,
+                "similar_to": "",
+                "splice_above": False,
+                "splice_height_mm": 0.0,
+            }
+        ],
     }
     config = _etabs_config(tmp_path, control, seed)
 
@@ -559,11 +578,14 @@ def test_status_identity_and_revision(tmp_path: Path) -> None:
         assert first.status.dirty is True
         assert first.status.locked is True
         assert first.status.analysis_current is True
-        assert first.status.units_verified is False
+        assert first.status.units_verified is True
         assert first.status.units == "kN_m_C"
         assert first.status.file_name == "rev.EDB"
         assert first.status.program_version == "22.0.0"
 
+        # The model is locked: unlock first (the only unlock path), then define.
+        # Each write bumps the server counter by one, so the revision grows by two.
+        await _raw(manager, "etabs_delete_analysis_results", {"op_id": "op-status-0", "confirm": True})
         await _raw(
             manager,
             "etabs_define_materials",
@@ -576,13 +598,32 @@ def test_status_identity_and_revision(tmp_path: Path) -> None:
                         "e_MPa": 210000.0,
                         "poisson_ratio": 0.3,
                         "unit_weight_kN_m3": 78.5,
+                        "fy_MPa": 355.0,
+                        "fu_MPa": 490.0,
                     }
                 ],
             },
         )
         second = await _read(manager)
         assert second.status.model_id == "mdl_0007"
-        assert second.status.model_revision == first.status.model_revision + 1
+        assert second.status.model_revision == first.status.model_revision + 2
+        assert second.status.locked is False
+        assert second.status.analysis_current is False
+
+    _run(tmp_path, config, body)
+
+
+def test_status_unverified_units(tmp_path: Path) -> None:
+    """AC9: the status reports an unverified unit state as read, with no write attempted."""
+    control = tmp_path / "control.json"
+    seed = _seed_kinds()
+    seed["units_verified"] = False
+    config = _etabs_config(tmp_path, control, seed)
+
+    async def body(manager: ServerManager) -> None:
+        first = await _read(manager)
+        assert first.status.units_verified is False
+        assert first.status.units == "kN_m_C"
 
     _run(tmp_path, config, body)
 
@@ -796,6 +837,9 @@ def test_paging_reads_to_the_end(tmp_path: Path) -> None:
         "model_revision": 0,
         "units": "kN_m_C",
         "units_verified": True,
+        # No frames or areas: the defaults name joints this seed replaces, and empty lists skip the detail reads.
+        "frames": [],
+        "areas": [],
         "stories": [
             {
                 "name": "S1",

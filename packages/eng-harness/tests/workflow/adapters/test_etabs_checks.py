@@ -211,6 +211,15 @@ def test_check_analysis_subject_is_the_model() -> None:
     assert [(issue.subject.kind, issue.subject.id) for issue in issues] == [(SubjectKind.MODEL, "2")]
 
 
+def test_parse_rejects_malformed_envelope() -> None:
+    """A success reply with a non-object summary is UNEXPECTED_REPLY, never a bare error."""
+    from eng_harness.adapters.etabs_mcp._replies import parse_etabs_reply
+
+    with pytest.raises(ContractError) as caught:
+        parse_etabs_reply(_dump({**_body("FRAME_ZERO_LENGTH"), "summary": ["errors"]}))
+    assert caught.value.detail.code is ErrorCode.HOST_ERROR
+
+
 def test_check_rejects_bad_rows() -> None:
     """An unknown severity or subject kind, a miscounted summary, or a missing issues list is UNEXPECTED_REPLY."""
     from eng_harness.adapters.etabs_mcp._checks import check_issues
