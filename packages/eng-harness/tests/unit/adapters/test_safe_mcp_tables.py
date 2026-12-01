@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from eng_contract.errors import ContractError, ErrorCode
 from eng_contract.issues import Severity
-from eng_contract.kinds.model import AreaSectionKind, MaterialType, Materials, Sections
+from eng_contract.kinds.model import AreaSectionKind, Materials, MaterialType, Sections
 from eng_contract.verdicts import SubjectKind
 
 from eng_harness._kinds import SafeSoilSupports
@@ -118,9 +118,7 @@ def test_sections_and_materials() -> None:
     assert by_name["D200"].kind is AreaSectionKind.DECK
     assert by_name["S250"].thickness_mm == pytest.approx(250.0)  # boundary mm carried as mm
     assert by_name["S250"].material == "C30"
-    assert [(issue.code, issue.subject.id) for issue in section_issues] == [
-        ("SECTION_TYPE_NOT_MAPPED", "X1")
-    ]
+    assert [(issue.code, issue.subject.id) for issue in section_issues] == [("SECTION_TYPE_NOT_MAPPED", "X1")]
     assert all(issue.severity is Severity.INFO for issue in section_issues)
     assert all(issue.subject.kind is SubjectKind.SECTION for issue in section_issues)
 
@@ -160,6 +158,20 @@ def test_sections_and_materials() -> None:
         )
     with pytest.raises(ContractError):
         materials_from_rows([{"name": "C30", "material_type": 5}])  # not a type name
+    for bad in (True, "250.0", float("inf")):  # bools, strings and non-finite are not quantities
+        with pytest.raises(ContractError):
+            sections_from_rows(
+                [
+                    {
+                        "name": "S250",
+                        "section_type": "Slab",
+                        "slab_type": "Slab",
+                        "shell_type": "ShellThin",
+                        "material": "C30",
+                        "thickness_mm": bad,
+                    }
+                ]
+            )
 
 
 def _spring_rows() -> list[dict[str, Any]]:
@@ -236,19 +248,20 @@ def test_soil_supports() -> None:
     assert caught.value.detail.code is ErrorCode.HOST_ERROR
     assert caught.value.detail.host_code == "UNEXPECTED_REPLY"
     assert caught.value.detail.host_method == "safe_get_area_details"
-    with pytest.raises(ContractError):
-        soil_supports_from_rows(
-            [
-                {
-                    "name": "SOIL",
-                    "kind": "area",
-                    "nonlinearity": "compression_only",
-                    "area_stiffness_kN_m3": None,
-                    "line_stiffness_kPa": None,
-                    "point_translation_stiffness_kN_m": None,
-                    "point_rotation_stiffness_kNm": None,
-                }
-            ],
-            _area_rows(),
-            _area_detail_rows(),
-        )
+    for bad in (None, [2000.0, 20000.0]):  # the host stiffness is always a triple, never absent
+        with pytest.raises(ContractError):
+            soil_supports_from_rows(
+                [
+                    {
+                        "name": "SOIL",
+                        "kind": "area",
+                        "nonlinearity": "compression_only",
+                        "area_stiffness_kN_m3": bad,
+                        "line_stiffness_kPa": None,
+                        "point_translation_stiffness_kN_m": None,
+                        "point_rotation_stiffness_kNm": None,
+                    }
+                ],
+                _area_rows(),
+                _area_detail_rows(),
+            )
