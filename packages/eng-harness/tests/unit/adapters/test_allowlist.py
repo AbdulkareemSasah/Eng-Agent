@@ -1254,7 +1254,9 @@ def _sap2000_mcp_coverage(status_prefix: str) -> frozenset[str]:
 
     found: set[str] = set()
     for line in _SAP2000_MCP_SPEC.read_text(encoding="utf-8").splitlines():
-        if not line.startswith("| `sap_"):
+        if not line.startswith("| `sap_") and not line.startswith("| `plans` toolset ("):
+            # Serve rows name each tool first; the plans row names the toolset first and the tools in
+            # parentheses (spec 0018 section 4.3). The view row names no tool, so it stays uncovered here.
             continue
         parts = [part.strip() for part in line.strip("|").split("|")]
         tools_cell, status = parts[0], parts[1].lower()

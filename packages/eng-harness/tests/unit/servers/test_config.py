@@ -1199,12 +1199,13 @@ def test_sap2000_mcp_server_section(tmp_path: Path) -> None:
         "SAP2000.exe",
     )
     # The design toolset is served (spec 0018 section 4.3): host_design is allowed on the section and in args.
-    assert "host_design" in load_servers_config(_write(tmp_path, _sap2000(extra='toolsets = ["host_design"]'))).servers[
-        "sap2000"
-    ].toolsets
-    assert "host_design" in ",".join(
-        load_servers_config(_write(tmp_path, _sap2000())).servers["sap2000"].args
+    assert (
+        "host_design"
+        in load_servers_config(_write(tmp_path, _sap2000(extra='toolsets = ["host_design"]')))
+        .servers["sap2000"]
+        .toolsets
     )
+    assert "host_design" in ",".join(load_servers_config(_write(tmp_path, _sap2000())).servers["sap2000"].args)
 
 
 def test_sap2000_mcp_single_topology_required(tmp_path: Path) -> None:
