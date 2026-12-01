@@ -72,4 +72,5 @@ def test_etabs_fake_not_shipped(tmp_path: Path) -> None:
     assert (fake / "server.py").is_file()
     assert (fake / "schemas.json").is_file()
     names = _built_wheel_names(tmp_path)
-    assert not [n for n in names if {"tests", "fakes", "etabs_mcp"} & set(n.split("/"))]
+    # All three components: the shipped adapter package also names etabs_mcp.
+    assert not [n for n in names if {"tests", "fakes", "etabs_mcp"} <= set(n.split("/"))]

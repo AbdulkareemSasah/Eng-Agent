@@ -1,0 +1,7772 @@
+{
+ "etabs_mcp_commit": "faa20c88dc3214b8bdac5ef141521ce492dfc1c2",
+ "source": "docs/tools.md and the tool registry input schemas at the pinned commit (plan 0016 section 4.9; verified against the live tools/list fingerprint)",
+ "tools": [
+  {
+   "name": "etabs_assign_area_insertion_points",
+   "input_schema": {
+    "$defs": {
+     "AssignAreaInsertionPointItem": {
+      "additionalProperties": false,
+      "description": "Assign area insertion point / offsets (table-backed: Area Assignments - Insertion Point).",
+      "properties": {
+       "cardinal_point": {
+        "default": "Middle",
+        "description": "Area cardinal point.",
+        "enum": [
+         "Top",
+         "Middle",
+         "Bottom",
+         "1",
+         "2",
+         "3",
+         "4",
+         "5",
+         "6",
+         "7",
+         "8",
+         "9",
+         "10",
+         "11"
+        ],
+        "title": "Cardinal Point",
+        "type": "string"
+       },
+       "coord_sys": {
+        "default": "Local",
+        "description": "Offset coordinate system.",
+        "title": "Coord Sys",
+        "type": "string"
+       },
+       "label_ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/LabelRef"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit {label, story} reference."
+       },
+       "name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Unique object name.",
+        "title": "Name"
+       },
+       "offset1_mm": {
+        "default": 0.0,
+        "description": "Off1 [mm]",
+        "maximum": 50000.0,
+        "minimum": -50000.0,
+        "physical_max": 50000.0,
+        "physical_min": -50000.0,
+        "title": "Offset1 Mm",
+        "type": "number",
+        "unit": "mm"
+       },
+       "offset2_mm": {
+        "default": 0.0,
+        "description": "Off2 [mm]",
+        "maximum": 50000.0,
+        "minimum": -50000.0,
+        "physical_max": 50000.0,
+        "physical_min": -50000.0,
+        "title": "Offset2 Mm",
+        "type": "number",
+        "unit": "mm"
+       },
+       "offset3_mm": {
+        "default": 0.0,
+        "description": "Off3 [mm]",
+        "maximum": 50000.0,
+        "minimum": -50000.0,
+        "physical_max": 50000.0,
+        "physical_min": -50000.0,
+        "title": "Offset3 Mm",
+        "type": "number",
+        "unit": "mm"
+       },
+       "transform": {
+        "default": true,
+        "description": "Transform stiffness for offsets.",
+        "title": "Transform",
+        "type": "boolean"
+       }
+      },
+      "title": "AssignAreaInsertionPointItem",
+      "type": "object"
+     },
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_assign_area_insertion_points.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Area insertion point items.",
+      "items": {
+       "$ref": "#/$defs/AssignAreaInsertionPointItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "AssignAreaInsertionPointsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_assign_area_loads",
+   "input_schema": {
+    "$defs": {
+     "AssignAreaLoadItem": {
+      "additionalProperties": false,
+      "description": "One uniform area load assignment (default direction gravity = API code 10).",
+      "properties": {
+       "csys": {
+        "default": "Global",
+        "description": "Coordinate system.",
+        "title": "Csys",
+        "type": "string"
+       },
+       "direction": {
+        "$ref": "#/$defs/LoadDirectionEnum",
+        "default": "gravity",
+        "description": "Explicit direction enum (default gravity = API code 10)."
+       },
+       "label_ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/LabelRef"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit {label, story} ref."
+       },
+       "load_pattern": {
+        "description": "Load pattern name.",
+        "minLength": 1,
+        "title": "Load Pattern",
+        "type": "string"
+       },
+       "name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Unique area name.",
+        "title": "Name"
+       },
+       "q_kPa": {
+        "description": "Uniform area pressure (|q_kPa| <= 1000 kPa) [kPa]",
+        "maximum": 1000.0,
+        "minimum": -1000.0,
+        "physical_max": 1000.0,
+        "physical_min": -1000.0,
+        "title": "Q Kpa",
+        "type": "number",
+        "unit": "kPa"
+       },
+       "replace": {
+        "default": true,
+        "description": "Replace existing loads in pattern.",
+        "title": "Replace",
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "load_pattern",
+       "q_kPa"
+      ],
+      "title": "AssignAreaLoadItem",
+      "type": "object"
+     },
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     },
+     "LoadDirectionEnum": {
+      "description": "Explicit load direction enum (maps to CSI API codes 1..11; never raw ints).",
+      "enum": [
+       "local_1",
+       "local_2",
+       "local_3",
+       "global_x",
+       "global_y",
+       "global_z",
+       "projected_x",
+       "projected_y",
+       "projected_z",
+       "gravity",
+       "projected_gravity"
+      ],
+      "title": "LoadDirectionEnum",
+      "type": "string"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_assign_area_loads.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Area load items.",
+      "items": {
+       "$ref": "#/$defs/AssignAreaLoadItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "AssignAreaLoadsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_assign_area_modifiers",
+   "input_schema": {
+    "$defs": {
+     "AssignAreaModifiersItem": {
+      "additionalProperties": false,
+      "description": "Assign 10 area stiffness/mass/weight modifiers.",
+      "properties": {
+       "f11_ratio": {
+        "default": 1.0,
+        "description": "f11 mod [ratio]",
+        "exclusiveMinimum": 0.0,
+        "maximum": 1000.0,
+        "physical_gt": 0.0,
+        "physical_max": 1000.0,
+        "title": "F11 Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "f12_ratio": {
+        "default": 1.0,
+        "description": "f12 mod [ratio]",
+        "exclusiveMinimum": 0.0,
+        "maximum": 1000.0,
+        "physical_gt": 0.0,
+        "physical_max": 1000.0,
+        "title": "F12 Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "f22_ratio": {
+        "default": 1.0,
+        "description": "f22 mod [ratio]",
+        "exclusiveMinimum": 0.0,
+        "maximum": 1000.0,
+        "physical_gt": 0.0,
+        "physical_max": 1000.0,
+        "title": "F22 Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "label_ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/LabelRef"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit {label, story} reference."
+       },
+       "m11_ratio": {
+        "default": 1.0,
+        "description": "m11 mod [ratio]",
+        "exclusiveMinimum": 0.0,
+        "maximum": 1000.0,
+        "physical_gt": 0.0,
+        "physical_max": 1000.0,
+        "title": "M11 Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "m12_ratio": {
+        "default": 1.0,
+        "description": "m12 mod [ratio]",
+        "exclusiveMinimum": 0.0,
+        "maximum": 1000.0,
+        "physical_gt": 0.0,
+        "physical_max": 1000.0,
+        "title": "M12 Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "m22_ratio": {
+        "default": 1.0,
+        "description": "m22 mod [ratio]",
+        "exclusiveMinimum": 0.0,
+        "maximum": 1000.0,
+        "physical_gt": 0.0,
+        "physical_max": 1000.0,
+        "title": "M22 Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "mass_ratio": {
+        "default": 1.0,
+        "description": "Mass mod [ratio]",
+        "maximum": 1000.0,
+        "minimum": 0.0,
+        "physical_max": 1000.0,
+        "physical_min": 0.0,
+        "title": "Mass Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Unique object name.",
+        "title": "Name"
+       },
+       "v13_ratio": {
+        "default": 1.0,
+        "description": "v13 mod [ratio]",
+        "exclusiveMinimum": 0.0,
+        "maximum": 1000.0,
+        "physical_gt": 0.0,
+        "physical_max": 1000.0,
+        "title": "V13 Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "v23_ratio": {
+        "default": 1.0,
+        "description": "v23 mod [ratio]",
+        "exclusiveMinimum": 0.0,
+        "maximum": 1000.0,
+        "physical_gt": 0.0,
+        "physical_max": 1000.0,
+        "title": "V23 Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "weight_ratio": {
+        "default": 1.0,
+        "description": "Weight mod [ratio]",
+        "maximum": 1000.0,
+        "minimum": 0.0,
+        "physical_max": 1000.0,
+        "physical_min": 0.0,
+        "title": "Weight Ratio",
+        "type": "number",
+        "unit": "ratio"
+       }
+      },
+      "title": "AssignAreaModifiersItem",
+      "type": "object"
+     },
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_assign_area_modifiers.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Area modifier items.",
+      "items": {
+       "$ref": "#/$defs/AssignAreaModifiersItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "AssignAreaModifiersInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_assign_area_sections",
+   "input_schema": {
+    "$defs": {
+     "AssignAreaSectionItem": {
+      "additionalProperties": false,
+      "description": "Assign a section property to an area.",
+      "properties": {
+       "label_ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/LabelRef"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit {label, story} reference."
+       },
+       "name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Unique object name.",
+        "title": "Name"
+       },
+       "section": {
+        "description": "Area section name.",
+        "minLength": 1,
+        "title": "Section",
+        "type": "string"
+       }
+      },
+      "required": [
+       "section"
+      ],
+      "title": "AssignAreaSectionItem",
+      "type": "object"
+     },
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_assign_area_sections.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Area section items.",
+      "items": {
+       "$ref": "#/$defs/AssignAreaSectionItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "AssignAreaSectionsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_assign_diaphragms",
+   "input_schema": {
+    "$defs": {
+     "AssignDiaphragmItem": {
+      "additionalProperties": false,
+      "description": "Assign a diaphragm to a point or area object.",
+      "properties": {
+       "diaphragm": {
+        "description": "Diaphragm name (or 'None').",
+        "minLength": 1,
+        "title": "Diaphragm",
+        "type": "string"
+       },
+       "label_ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/LabelRef"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit {label, story} reference."
+       },
+       "name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Unique object name.",
+        "title": "Name"
+       },
+       "object_type": {
+        "description": "Object category.",
+        "enum": [
+         "point",
+         "area"
+        ],
+        "title": "Object Type",
+        "type": "string"
+       }
+      },
+      "required": [
+       "object_type",
+       "diaphragm"
+      ],
+      "title": "AssignDiaphragmItem",
+      "type": "object"
+     },
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_assign_diaphragms.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Diaphragm items.",
+      "items": {
+       "$ref": "#/$defs/AssignDiaphragmItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "AssignDiaphragmsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_assign_frame_end_offsets",
+   "input_schema": {
+    "$defs": {
+     "AssignFrameEndOffsetsItem": {
+      "additionalProperties": false,
+      "description": "Assign frame end length offsets with explicit `auto_offset`.",
+      "properties": {
+       "auto_offset": {
+        "description": "Explicitly pass AutoOffset (true=automatic from connectivity, false=user).",
+        "title": "Auto Offset",
+        "type": "boolean"
+       },
+       "label_ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/LabelRef"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit {label, story} reference."
+       },
+       "length1_mm": {
+        "default": 0.0,
+        "description": "Rigid offset length at I-end [mm]",
+        "maximum": 50000.0,
+        "minimum": 0.0,
+        "physical_max": 50000.0,
+        "physical_min": 0.0,
+        "title": "Length1 Mm",
+        "type": "number",
+        "unit": "mm"
+       },
+       "length2_mm": {
+        "default": 0.0,
+        "description": "Rigid offset length at J-end [mm]",
+        "maximum": 50000.0,
+        "minimum": 0.0,
+        "physical_max": 50000.0,
+        "physical_min": 0.0,
+        "title": "Length2 Mm",
+        "type": "number",
+        "unit": "mm"
+       },
+       "name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Unique object name.",
+        "title": "Name"
+       },
+       "rz": {
+        "default": 0.5,
+        "description": "Rigid-zone factor [ratio]",
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "physical_max": 1.0,
+        "physical_min": 0.0,
+        "title": "Rz",
+        "type": "number",
+        "unit": "ratio"
+       }
+      },
+      "required": [
+       "auto_offset"
+      ],
+      "title": "AssignFrameEndOffsetsItem",
+      "type": "object"
+     },
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_assign_frame_end_offsets.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "End offset items.",
+      "items": {
+       "$ref": "#/$defs/AssignFrameEndOffsetsItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "AssignFrameEndOffsetsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_assign_frame_insertion_points",
+   "input_schema": {
+    "$defs": {
+     "AssignFrameInsertionPointItem": {
+      "additionalProperties": false,
+      "description": "Assign frame cardinal point and end offsets.",
+      "properties": {
+       "cardinal_point": {
+        "description": "Cardinal point code 1..11.",
+        "maximum": 11,
+        "minimum": 1,
+        "title": "Cardinal Point",
+        "type": "integer"
+       },
+       "csys": {
+        "default": "Local",
+        "description": "Offset coordinate system.",
+        "title": "Csys",
+        "type": "string"
+       },
+       "label_ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/LabelRef"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit {label, story} reference."
+       },
+       "mirror2": {
+        "default": false,
+        "description": "Mirror about local 2 axis.",
+        "title": "Mirror2",
+        "type": "boolean"
+       },
+       "name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Unique object name.",
+        "title": "Name"
+       },
+       "offset1_mm": {
+        "default": [
+         0.0,
+         0.0,
+         0.0
+        ],
+        "description": "I-end offset [x,y,z] in mm.",
+        "maxItems": 3,
+        "minItems": 3,
+        "prefixItems": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "number"
+         },
+         {
+          "type": "number"
+         }
+        ],
+        "title": "Offset1 Mm",
+        "type": "array"
+       },
+       "offset2_mm": {
+        "default": [
+         0.0,
+         0.0,
+         0.0
+        ],
+        "description": "J-end offset [x,y,z] in mm.",
+        "maxItems": 3,
+        "minItems": 3,
+        "prefixItems": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "number"
+         },
+         {
+          "type": "number"
+         }
+        ],
+        "title": "Offset2 Mm",
+        "type": "array"
+       },
+       "stiff_transform": {
+        "default": true,
+        "description": "Transform stiffness for offsets.",
+        "title": "Stiff Transform",
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "cardinal_point"
+      ],
+      "title": "AssignFrameInsertionPointItem",
+      "type": "object"
+     },
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_assign_frame_insertion_points.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Insertion point items.",
+      "items": {
+       "$ref": "#/$defs/AssignFrameInsertionPointItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "AssignFrameInsertionPointsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_assign_frame_loads",
+   "input_schema": {
+    "$defs": {
+     "AssignFrameLoadItem": {
+      "additionalProperties": false,
+      "description": "One distributed or point frame load assignment (closes H-G2).",
+      "properties": {
+       "csys": {
+        "default": "Global",
+        "description": "Coordinate system.",
+        "title": "Csys",
+        "type": "string"
+       },
+       "direction": {
+        "$ref": "#/$defs/LoadDirectionEnum",
+        "default": "gravity",
+        "description": "Explicit direction enum (default gravity)."
+       },
+       "dist1_mm": {
+        "anyOf": [
+         {
+          "maximum": 1000000.0,
+          "minimum": 0.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Absolute distance 1 [mm]",
+        "physical_max": 1000000.0,
+        "physical_min": 0.0,
+        "title": "Dist1 Mm",
+        "unit": "mm"
+       },
+       "dist1_ratio": {
+        "default": 0.0,
+        "description": "Start relative distance [ratio]",
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "physical_max": 1.0,
+        "physical_min": 0.0,
+        "title": "Dist1 Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "dist2_mm": {
+        "anyOf": [
+         {
+          "maximum": 1000000.0,
+          "minimum": 0.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Absolute distance 2 [mm]",
+        "physical_max": 1000000.0,
+        "physical_min": 0.0,
+        "title": "Dist2 Mm",
+        "unit": "mm"
+       },
+       "dist2_ratio": {
+        "default": 1.0,
+        "description": "End relative distance [ratio]",
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "physical_max": 1.0,
+        "physical_min": 0.0,
+        "title": "Dist2 Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "distance_mode": {
+        "default": "relative",
+        "description": "Use relative ratios [0..1] or absolute mm distances.",
+        "enum": [
+         "relative",
+         "absolute"
+        ],
+        "title": "Distance Mode",
+        "type": "string"
+       },
+       "kind": {
+        "description": "Distributed or point load.",
+        "enum": [
+         "distributed",
+         "point"
+        ],
+        "title": "Kind",
+        "type": "string"
+       },
+       "label_ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/LabelRef"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit {label, story} ref."
+       },
+       "load_pattern": {
+        "description": "Load pattern name.",
+        "minLength": 1,
+        "title": "Load Pattern",
+        "type": "string"
+       },
+       "load_type": {
+        "default": "force",
+        "description": "Force or moment.",
+        "enum": [
+         "force",
+         "moment"
+        ],
+        "title": "Load Type",
+        "type": "string"
+       },
+       "m_kNm": {
+        "anyOf": [
+         {
+          "maximum": 1000000000.0,
+          "minimum": -1000000000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Point moment magnitude [kNm]",
+        "physical_max": 1000000000.0,
+        "physical_min": -1000000000.0,
+        "title": "M Knm",
+        "unit": "kNm"
+       },
+       "name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Unique frame name.",
+        "title": "Name"
+       },
+       "p_kN": {
+        "anyOf": [
+         {
+          "maximum": 100000000.0,
+          "minimum": -100000000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Point force magnitude [kN]",
+        "physical_max": 100000000.0,
+        "physical_min": -100000000.0,
+        "title": "P Kn",
+        "unit": "kN"
+       },
+       "replace": {
+        "default": true,
+        "description": "Replace existing loads in pattern.",
+        "title": "Replace",
+        "type": "boolean"
+       },
+       "w1_kN_m": {
+        "anyOf": [
+         {
+          "maximum": 1000000.0,
+          "minimum": -1000000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Distributed force start [kN_m]",
+        "physical_max": 1000000.0,
+        "physical_min": -1000000.0,
+        "title": "W1 Kn M",
+        "unit": "kN_m"
+       },
+       "w2_kN_m": {
+        "anyOf": [
+         {
+          "maximum": 1000000.0,
+          "minimum": -1000000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Distributed force end [kN_m]",
+        "physical_max": 1000000.0,
+        "physical_min": -1000000.0,
+        "title": "W2 Kn M",
+        "unit": "kN_m"
+       }
+      },
+      "required": [
+       "load_pattern",
+       "kind"
+      ],
+      "title": "AssignFrameLoadItem",
+      "type": "object"
+     },
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     },
+     "LoadDirectionEnum": {
+      "description": "Explicit load direction enum (maps to CSI API codes 1..11; never raw ints).",
+      "enum": [
+       "local_1",
+       "local_2",
+       "local_3",
+       "global_x",
+       "global_y",
+       "global_z",
+       "projected_x",
+       "projected_y",
+       "projected_z",
+       "gravity",
+       "projected_gravity"
+      ],
+      "title": "LoadDirectionEnum",
+      "type": "string"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_assign_frame_loads.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Frame load items.",
+      "items": {
+       "$ref": "#/$defs/AssignFrameLoadItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "AssignFrameLoadsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_assign_frame_local_axes",
+   "input_schema": {
+    "$defs": {
+     "AssignFrameLocalAxesItem": {
+      "additionalProperties": false,
+      "description": "Assign local-axis rotation angle to a frame.",
+      "properties": {
+       "angle_deg": {
+        "description": "Local axis angle [deg]",
+        "maximum": 360.0,
+        "minimum": -360.0,
+        "physical_max": 360.0,
+        "physical_min": -360.0,
+        "title": "Angle Deg",
+        "type": "number",
+        "unit": "deg"
+       },
+       "label_ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/LabelRef"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit {label, story} reference."
+       },
+       "name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Unique object name.",
+        "title": "Name"
+       }
+      },
+      "required": [
+       "angle_deg"
+      ],
+      "title": "AssignFrameLocalAxesItem",
+      "type": "object"
+     },
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_assign_frame_local_axes.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Frame axis items.",
+      "items": {
+       "$ref": "#/$defs/AssignFrameLocalAxesItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "AssignFrameLocalAxesInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_assign_frame_modifiers",
+   "input_schema": {
+    "$defs": {
+     "AssignFrameModifiersItem": {
+      "additionalProperties": false,
+      "description": "Assign 8 frame stiffness/mass/weight modifiers.",
+      "properties": {
+       "area_ratio": {
+        "default": 1.0,
+        "description": "Area mod [ratio]",
+        "exclusiveMinimum": 0.0,
+        "maximum": 1000.0,
+        "physical_gt": 0.0,
+        "physical_max": 1000.0,
+        "title": "Area Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "i22_ratio": {
+        "default": 1.0,
+        "description": "I22 mod [ratio]",
+        "exclusiveMinimum": 0.0,
+        "maximum": 1000.0,
+        "physical_gt": 0.0,
+        "physical_max": 1000.0,
+        "title": "I22 Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "i33_ratio": {
+        "default": 1.0,
+        "description": "I33 mod [ratio]",
+        "exclusiveMinimum": 0.0,
+        "maximum": 1000.0,
+        "physical_gt": 0.0,
+        "physical_max": 1000.0,
+        "title": "I33 Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "label_ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/LabelRef"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit {label, story} reference."
+       },
+       "mass_ratio": {
+        "default": 1.0,
+        "description": "Mass mod [ratio]",
+        "maximum": 1000.0,
+        "minimum": 0.0,
+        "physical_max": 1000.0,
+        "physical_min": 0.0,
+        "title": "Mass Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Unique object name.",
+        "title": "Name"
+       },
+       "shear2_ratio": {
+        "default": 1.0,
+        "description": "As2 mod [ratio]",
+        "exclusiveMinimum": 0.0,
+        "maximum": 1000.0,
+        "physical_gt": 0.0,
+        "physical_max": 1000.0,
+        "title": "Shear2 Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "shear3_ratio": {
+        "default": 1.0,
+        "description": "As3 mod [ratio]",
+        "exclusiveMinimum": 0.0,
+        "maximum": 1000.0,
+        "physical_gt": 0.0,
+        "physical_max": 1000.0,
+        "title": "Shear3 Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "torsion_ratio": {
+        "default": 1.0,
+        "description": "J mod [ratio]",
+        "exclusiveMinimum": 0.0,
+        "maximum": 1000.0,
+        "physical_gt": 0.0,
+        "physical_max": 1000.0,
+        "title": "Torsion Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "weight_ratio": {
+        "default": 1.0,
+        "description": "Weight mod [ratio]",
+        "maximum": 1000.0,
+        "minimum": 0.0,
+        "physical_max": 1000.0,
+        "physical_min": 0.0,
+        "title": "Weight Ratio",
+        "type": "number",
+        "unit": "ratio"
+       }
+      },
+      "title": "AssignFrameModifiersItem",
+      "type": "object"
+     },
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_assign_frame_modifiers.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Modifier items.",
+      "items": {
+       "$ref": "#/$defs/AssignFrameModifiersItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "AssignFrameModifiersInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_assign_frame_releases",
+   "input_schema": {
+    "$defs": {
+     "AssignFrameReleasesItem": {
+      "additionalProperties": false,
+      "description": "Assign end releases `[U1, U2, U3, R1, R2, R3]` at I and J ends.",
+      "properties": {
+       "end_value": {
+        "default": [
+         0.0,
+         0.0,
+         0.0,
+         0.0,
+         0.0,
+         0.0
+        ],
+        "description": "Partial fixity springs at J-end.",
+        "maxItems": 6,
+        "minItems": 6,
+        "prefixItems": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "number"
+         },
+         {
+          "type": "number"
+         },
+         {
+          "type": "number"
+         },
+         {
+          "type": "number"
+         },
+         {
+          "type": "number"
+         }
+        ],
+        "title": "End Value",
+        "type": "array"
+       },
+       "label_ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/LabelRef"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit {label, story} reference."
+       },
+       "name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Unique object name.",
+        "title": "Name"
+       },
+       "releases_i": {
+        "description": "6 release booleans at I-end.",
+        "maxItems": 6,
+        "minItems": 6,
+        "prefixItems": [
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "boolean"
+         }
+        ],
+        "title": "Releases I",
+        "type": "array"
+       },
+       "releases_j": {
+        "description": "6 release booleans at J-end.",
+        "maxItems": 6,
+        "minItems": 6,
+        "prefixItems": [
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "boolean"
+         }
+        ],
+        "title": "Releases J",
+        "type": "array"
+       },
+       "start_value": {
+        "default": [
+         0.0,
+         0.0,
+         0.0,
+         0.0,
+         0.0,
+         0.0
+        ],
+        "description": "Partial fixity springs at I-end.",
+        "maxItems": 6,
+        "minItems": 6,
+        "prefixItems": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "number"
+         },
+         {
+          "type": "number"
+         },
+         {
+          "type": "number"
+         },
+         {
+          "type": "number"
+         },
+         {
+          "type": "number"
+         }
+        ],
+        "title": "Start Value",
+        "type": "array"
+       }
+      },
+      "required": [
+       "releases_i",
+       "releases_j"
+      ],
+      "title": "AssignFrameReleasesItem",
+      "type": "object"
+     },
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_assign_frame_releases.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Frame release items.",
+      "items": {
+       "$ref": "#/$defs/AssignFrameReleasesItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "AssignFrameReleasesInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_assign_frame_sections",
+   "input_schema": {
+    "$defs": {
+     "AssignFrameSectionItem": {
+      "additionalProperties": false,
+      "description": "Assign a section property to a frame.",
+      "properties": {
+       "label_ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/LabelRef"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit {label, story} reference."
+       },
+       "name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Unique object name.",
+        "title": "Name"
+       },
+       "section": {
+        "description": "Frame section name.",
+        "minLength": 1,
+        "title": "Section",
+        "type": "string"
+       }
+      },
+      "required": [
+       "section"
+      ],
+      "title": "AssignFrameSectionItem",
+      "type": "object"
+     },
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_assign_frame_sections.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Frame assignments.",
+      "items": {
+       "$ref": "#/$defs/AssignFrameSectionItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "AssignFrameSectionsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_assign_groups",
+   "input_schema": {
+    "$defs": {
+     "AssignGroupItem": {
+      "additionalProperties": false,
+      "description": "Add or remove an object from a named group.",
+      "properties": {
+       "group": {
+        "description": "Group name.",
+        "minLength": 1,
+        "title": "Group",
+        "type": "string"
+       },
+       "label_ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/LabelRef"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit {label, story} reference."
+       },
+       "name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Unique object name.",
+        "title": "Name"
+       },
+       "object_type": {
+        "description": "Object category.",
+        "enum": [
+         "point",
+         "frame",
+         "area",
+         "link"
+        ],
+        "title": "Object Type",
+        "type": "string"
+       },
+       "remove": {
+        "default": false,
+        "description": "Remove from group if true.",
+        "title": "Remove",
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "object_type",
+       "group"
+      ],
+      "title": "AssignGroupItem",
+      "type": "object"
+     },
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_assign_groups.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Group assignment items.",
+      "items": {
+       "$ref": "#/$defs/AssignGroupItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "AssignGroupsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_assign_joint_loads",
+   "input_schema": {
+    "$defs": {
+     "AssignJointLoadItem": {
+      "additionalProperties": false,
+      "description": "One joint force/moment load assignment.",
+      "properties": {
+       "csys": {
+        "default": "Global",
+        "description": "Coordinate system.",
+        "title": "Csys",
+        "type": "string"
+       },
+       "fx_kN": {
+        "default": 0.0,
+        "description": "Force X [kN]",
+        "maximum": 100000000.0,
+        "minimum": -100000000.0,
+        "physical_max": 100000000.0,
+        "physical_min": -100000000.0,
+        "title": "Fx Kn",
+        "type": "number",
+        "unit": "kN"
+       },
+       "fy_kN": {
+        "default": 0.0,
+        "description": "Force Y [kN]",
+        "maximum": 100000000.0,
+        "minimum": -100000000.0,
+        "physical_max": 100000000.0,
+        "physical_min": -100000000.0,
+        "title": "Fy Kn",
+        "type": "number",
+        "unit": "kN"
+       },
+       "fz_kN": {
+        "default": 0.0,
+        "description": "Force Z [kN]",
+        "maximum": 100000000.0,
+        "minimum": -100000000.0,
+        "physical_max": 100000000.0,
+        "physical_min": -100000000.0,
+        "title": "Fz Kn",
+        "type": "number",
+        "unit": "kN"
+       },
+       "label_ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/LabelRef"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit {label, story} ref."
+       },
+       "load_pattern": {
+        "description": "Load pattern name.",
+        "minLength": 1,
+        "title": "Load Pattern",
+        "type": "string"
+       },
+       "mx_kNm": {
+        "default": 0.0,
+        "description": "Moment X [kNm]",
+        "maximum": 1000000000.0,
+        "minimum": -1000000000.0,
+        "physical_max": 1000000000.0,
+        "physical_min": -1000000000.0,
+        "title": "Mx Knm",
+        "type": "number",
+        "unit": "kNm"
+       },
+       "my_kNm": {
+        "default": 0.0,
+        "description": "Moment Y [kNm]",
+        "maximum": 1000000000.0,
+        "minimum": -1000000000.0,
+        "physical_max": 1000000000.0,
+        "physical_min": -1000000000.0,
+        "title": "My Knm",
+        "type": "number",
+        "unit": "kNm"
+       },
+       "mz_kNm": {
+        "default": 0.0,
+        "description": "Moment Z [kNm]",
+        "maximum": 1000000000.0,
+        "minimum": -1000000000.0,
+        "physical_max": 1000000000.0,
+        "physical_min": -1000000000.0,
+        "title": "Mz Knm",
+        "type": "number",
+        "unit": "kNm"
+       },
+       "name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Unique joint name.",
+        "title": "Name"
+       },
+       "replace": {
+        "default": true,
+        "description": "Replace existing loads in pattern.",
+        "title": "Replace",
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "load_pattern"
+      ],
+      "title": "AssignJointLoadItem",
+      "type": "object"
+     },
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_assign_joint_loads.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Joint load items.",
+      "items": {
+       "$ref": "#/$defs/AssignJointLoadItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "AssignJointLoadsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_assign_pier_labels",
+   "input_schema": {
+    "$defs": {
+     "AssignPierLabelItem": {
+      "additionalProperties": false,
+      "description": "Assign a pier label to an area or frame object.",
+      "properties": {
+       "label_ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/LabelRef"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit {label, story} reference."
+       },
+       "name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Unique object name.",
+        "title": "Name"
+       },
+       "object_type": {
+        "default": "area",
+        "description": "Object category.",
+        "enum": [
+         "area",
+         "frame"
+        ],
+        "title": "Object Type",
+        "type": "string"
+       },
+       "pier": {
+        "description": "Pier label name (or 'None').",
+        "minLength": 1,
+        "title": "Pier",
+        "type": "string"
+       }
+      },
+      "required": [
+       "pier"
+      ],
+      "title": "AssignPierLabelItem",
+      "type": "object"
+     },
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_assign_pier_labels.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Pier label items.",
+      "items": {
+       "$ref": "#/$defs/AssignPierLabelItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "AssignPierLabelsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_assign_restraints",
+   "input_schema": {
+    "$defs": {
+     "AssignRestraintItem": {
+      "additionalProperties": false,
+      "description": "Assign 6 DOF restraints to a joint (explicit values or preset).",
+      "properties": {
+       "label_ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/LabelRef"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit {label, story} reference."
+       },
+       "name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Unique object name.",
+        "title": "Name"
+       },
+       "preset": {
+        "anyOf": [
+         {
+          "enum": [
+           "fixed",
+           "pinned",
+           "roller",
+           "free"
+          ],
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Optional restraint preset.",
+        "title": "Preset"
+       },
+       "values": {
+        "anyOf": [
+         {
+          "maxItems": 6,
+          "minItems": 6,
+          "prefixItems": [
+           {
+            "type": "boolean"
+           },
+           {
+            "type": "boolean"
+           },
+           {
+            "type": "boolean"
+           },
+           {
+            "type": "boolean"
+           },
+           {
+            "type": "boolean"
+           },
+           {
+            "type": "boolean"
+           }
+          ],
+          "type": "array"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit [UX, UY, UZ, RX, RY, RZ] booleans.",
+        "title": "Values"
+       }
+      },
+      "title": "AssignRestraintItem",
+      "type": "object"
+     },
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_assign_restraints.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Joint restraint items.",
+      "items": {
+       "$ref": "#/$defs/AssignRestraintItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "AssignRestraintsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_assign_spandrel_labels",
+   "input_schema": {
+    "$defs": {
+     "AssignSpandrelLabelItem": {
+      "additionalProperties": false,
+      "description": "Assign a spandrel label to an area or frame object.",
+      "properties": {
+       "label_ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/LabelRef"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit {label, story} reference."
+       },
+       "name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Unique object name.",
+        "title": "Name"
+       },
+       "object_type": {
+        "default": "area",
+        "description": "Object category.",
+        "enum": [
+         "area",
+         "frame"
+        ],
+        "title": "Object Type",
+        "type": "string"
+       },
+       "spandrel": {
+        "description": "Spandrel label name (or 'None').",
+        "minLength": 1,
+        "title": "Spandrel",
+        "type": "string"
+       }
+      },
+      "required": [
+       "spandrel"
+      ],
+      "title": "AssignSpandrelLabelItem",
+      "type": "object"
+     },
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_assign_spandrel_labels.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Spandrel label items.",
+      "items": {
+       "$ref": "#/$defs/AssignSpandrelLabelItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "AssignSpandrelLabelsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_check_model",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_check_model.",
+    "properties": {
+     "joint_tolerance_mm": {
+      "default": 1.0,
+      "description": "Distance tolerance for duplicate joints and zero-length frames [mm]",
+      "maximum": 10000.0,
+      "minimum": 0.0,
+      "physical_max": 10000.0,
+      "physical_min": 0.0,
+      "title": "Joint Tolerance Mm",
+      "type": "number",
+      "unit": "mm"
+     },
+     "near_miss_tolerance_mm": {
+      "default": 50.0,
+      "description": "Distance tolerance for near-miss frame endpoints [mm]",
+      "maximum": 10000.0,
+      "minimum": 0.0,
+      "physical_max": 10000.0,
+      "physical_min": 0.0,
+      "title": "Near Miss Tolerance Mm",
+      "type": "number",
+      "unit": "mm"
+     }
+    },
+    "title": "CheckModelInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_define_area_sections",
+   "input_schema": {
+    "$defs": {
+     "AreaSectionDefItem": {
+      "additionalProperties": false,
+      "description": "One slab, wall, or deck area section definition.",
+      "properties": {
+       "material": {
+        "description": "Material name.",
+        "minLength": 1,
+        "title": "Material",
+        "type": "string"
+       },
+       "name": {
+        "description": "Area section name.",
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
+       },
+       "one_way_load": {
+        "anyOf": [
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Enable one-way load distribution along local axis 1.",
+        "title": "One Way Load"
+       },
+       "rib_depth_mm": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 20000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Ribbed/waffle overall depth [mm]",
+        "physical_gt": 0.0,
+        "physical_max": 20000.0,
+        "title": "Rib Depth Mm",
+        "unit": "mm"
+       },
+       "rib_spacing1_mm": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 50000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Rib spacing along local 1 [mm]",
+        "physical_gt": 0.0,
+        "physical_max": 50000.0,
+        "title": "Rib Spacing1 Mm",
+        "unit": "mm"
+       },
+       "rib_spacing2_mm": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 50000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Rib spacing along local 2 [mm]",
+        "physical_gt": 0.0,
+        "physical_max": 50000.0,
+        "title": "Rib Spacing2 Mm",
+        "unit": "mm"
+       },
+       "rib_width_bot_mm": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 10000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Rib width at bottom [mm]",
+        "physical_gt": 0.0,
+        "physical_max": 10000.0,
+        "title": "Rib Width Bot Mm",
+        "unit": "mm"
+       },
+       "rib_width_top_mm": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 10000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Rib width at top [mm]",
+        "physical_gt": 0.0,
+        "physical_max": 10000.0,
+        "title": "Rib Width Top Mm",
+        "unit": "mm"
+       },
+       "section_kind": {
+        "description": "Area section kind.",
+        "enum": [
+         "Slab",
+         "Wall",
+         "Deck"
+        ],
+        "title": "Section Kind",
+        "type": "string"
+       },
+       "shell_type": {
+        "default": "ShellThin",
+        "description": "Shell formulation.",
+        "enum": [
+         "ShellThin",
+         "ShellThick",
+         "Membrane"
+        ],
+        "title": "Shell Type",
+        "type": "string"
+       },
+       "slab_type": {
+        "default": "Slab",
+        "description": "Slab property subtype.",
+        "enum": [
+         "Slab",
+         "Drop",
+         "Ribbed",
+         "Waffle",
+         "Mat",
+         "Footing"
+        ],
+        "title": "Slab Type",
+        "type": "string"
+       },
+       "thickness_mm": {
+        "description": "Slab/wall thickness [mm]",
+        "exclusiveMinimum": 0.0,
+        "maximum": 20000.0,
+        "physical_gt": 0.0,
+        "physical_max": 20000.0,
+        "title": "Thickness Mm",
+        "type": "number",
+        "unit": "mm"
+       },
+       "wall_type": {
+        "default": "Specified",
+        "description": "Wall property subtype.",
+        "enum": [
+         "Specified",
+         "AutoSelect"
+        ],
+        "title": "Wall Type",
+        "type": "string"
+       }
+      },
+      "required": [
+       "name",
+       "section_kind",
+       "material",
+       "thickness_mm"
+      ],
+      "title": "AreaSectionDefItem",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_define_area_sections.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Area sections to define.",
+      "items": {
+       "$ref": "#/$defs/AreaSectionDefItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "DefineAreaSectionsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_define_auto_seismic",
+   "input_schema": {
+    "$defs": {
+     "AutoSeismicDefItem": {
+      "additionalProperties": false,
+      "description": "Full-row auto seismic pattern definition (table-backed; avoids partial-row corruption).",
+      "properties": {
+       "bot_story": {
+        "default": "Base",
+        "description": "Bottom story name.",
+        "title": "Bot Story",
+        "type": "string"
+       },
+       "c_coeff": {
+        "default": 0.1,
+        "description": "User seismic coeff C.",
+        "maximum": 5.0,
+        "minimum": 0.0,
+        "title": "C Coeff",
+        "type": "number"
+       },
+       "cd": {
+        "default": 4.5,
+        "description": "Deflection amplification Cd.",
+        "exclusiveMinimum": 0.0,
+        "maximum": 30.0,
+        "title": "Cd",
+        "type": "number"
+       },
+       "code": {
+        "default": "ASCE 7-16",
+        "description": "Auto seismic code table key suffix.",
+        "enum": [
+         "ASCE 7-16",
+         "Eurocode8 2004",
+         "User Coefficient"
+        ],
+        "title": "Code",
+        "type": "string"
+       },
+       "ct_and_x": {
+        "default": "0.02; 0.75",
+        "description": "ASCE 7 Ct and x pair.",
+        "title": "Ct And X",
+        "type": "string"
+       },
+       "ecc_ratio": {
+        "default": 0.05,
+        "description": "Accidental eccentricity ratio [ratio]",
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "physical_max": 1.0,
+        "physical_min": 0.0,
+        "title": "Ecc Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "extra_fields": {
+        "additionalProperties": {
+         "type": "string"
+        },
+        "description": "Additional code-specific table columns.",
+        "title": "Extra Fields",
+        "type": "object"
+       },
+       "ie": {
+        "default": 1.0,
+        "description": "Importance factor Ie.",
+        "exclusiveMinimum": 0.0,
+        "maximum": 5.0,
+        "title": "Ie",
+        "type": "number"
+       },
+       "k_exp": {
+        "default": 1.0,
+        "description": "User seismic exponent k.",
+        "maximum": 3.0,
+        "minimum": 0.5,
+        "title": "K Exp",
+        "type": "number"
+       },
+       "name": {
+        "description": "Existing Seismic load pattern name.",
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
+       },
+       "omega0": {
+        "default": 3.0,
+        "description": "Overstrength factor Omega0.",
+        "exclusiveMinimum": 0.0,
+        "maximum": 10.0,
+        "title": "Omega0",
+        "type": "number"
+       },
+       "over_diaph": {
+        "default": "",
+        "description": "Eccentricity overwrite diaphragm.",
+        "title": "Over Diaph",
+        "type": "string"
+       },
+       "over_ecc_mm": {
+        "default": 0.0,
+        "description": "Eccentricity overwrite length [mm]",
+        "maximum": 100000.0,
+        "minimum": 0.0,
+        "physical_max": 100000.0,
+        "physical_min": 0.0,
+        "title": "Over Ecc Mm",
+        "type": "number",
+        "unit": "mm"
+       },
+       "over_story": {
+        "default": "",
+        "description": "Eccentricity overwrite story.",
+        "title": "Over Story",
+        "type": "string"
+       },
+       "period_type": {
+        "default": "Approximate",
+        "description": "Period calculation method.",
+        "enum": [
+         "Approximate",
+         "Program Calculated",
+         "User Defined"
+        ],
+        "title": "Period Type",
+        "type": "string"
+       },
+       "r": {
+        "default": 5.0,
+        "description": "Response modification factor R.",
+        "exclusiveMinimum": 0.0,
+        "maximum": 30.0,
+        "title": "R",
+        "type": "number"
+       },
+       "s1": {
+        "default": 0.4,
+        "description": "1-sec period S1 (ASCE 7).",
+        "maximum": 10.0,
+        "minimum": 0.0,
+        "title": "S1",
+        "type": "number"
+       },
+       "site_class": {
+        "default": "D",
+        "description": "Site class.",
+        "enum": [
+         "A",
+         "B",
+         "C",
+         "D",
+         "E",
+         "F"
+        ],
+        "title": "Site Class",
+        "type": "string"
+       },
+       "ss": {
+        "default": 1.0,
+        "description": "Short-period Ss (ASCE 7).",
+        "maximum": 10.0,
+        "minimum": 0.0,
+        "title": "Ss",
+        "type": "number"
+       },
+       "tl_s": {
+        "default": 8.0,
+        "description": "Transition period TL [s]",
+        "maximum": 60.0,
+        "minimum": 0.0,
+        "physical_max": 60.0,
+        "physical_min": 0.0,
+        "title": "Tl S",
+        "type": "number",
+        "unit": "s"
+       },
+       "top_story": {
+        "default": "",
+        "description": "Top story name (blank = program top).",
+        "title": "Top Story",
+        "type": "string"
+       },
+       "user_t_s": {
+        "default": 0.5,
+        "description": "User period [s]",
+        "maximum": 60.0,
+        "minimum": 0.0,
+        "physical_max": 60.0,
+        "physical_min": 0.0,
+        "title": "User T S",
+        "type": "number",
+        "unit": "s"
+       },
+       "x_dir": {
+        "default": true,
+        "description": "Include X direction.",
+        "title": "X Dir",
+        "type": "boolean"
+       },
+       "x_dir_minus_e": {
+        "default": false,
+        "description": "Include X - eccentricity.",
+        "title": "X Dir Minus E",
+        "type": "boolean"
+       },
+       "x_dir_plus_e": {
+        "default": false,
+        "description": "Include X + eccentricity.",
+        "title": "X Dir Plus E",
+        "type": "boolean"
+       },
+       "y_dir": {
+        "default": false,
+        "description": "Include Y direction.",
+        "title": "Y Dir",
+        "type": "boolean"
+       },
+       "y_dir_minus_e": {
+        "default": false,
+        "description": "Include Y - eccentricity.",
+        "title": "Y Dir Minus E",
+        "type": "boolean"
+       },
+       "y_dir_plus_e": {
+        "default": false,
+        "description": "Include Y + eccentricity.",
+        "title": "Y Dir Plus E",
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "title": "AutoSeismicDefItem",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_define_auto_seismic.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Full auto-seismic rows to write.",
+      "items": {
+       "$ref": "#/$defs/AutoSeismicDefItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "DefineAutoSeismicInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_define_auto_wind",
+   "input_schema": {
+    "$defs": {
+     "AutoWindDefItem": {
+      "additionalProperties": false,
+      "description": "Auto wind pattern definition (table-backed).",
+      "properties": {
+       "angle_deg": {
+        "default": 0.0,
+        "description": "Wind angle [deg]",
+        "maximum": 360.0,
+        "minimum": -360.0,
+        "physical_max": 360.0,
+        "physical_min": -360.0,
+        "title": "Angle Deg",
+        "type": "number",
+        "unit": "deg"
+       },
+       "bot_story": {
+        "default": "Base",
+        "description": "Bottom story name.",
+        "title": "Bot Story",
+        "type": "string"
+       },
+       "code": {
+        "default": "ASCE 7-16",
+        "description": "Auto wind code table key suffix.",
+        "enum": [
+         "ASCE 7-16",
+         "Eurocode1 2005",
+         "User Loads"
+        ],
+        "title": "Code",
+        "type": "string"
+       },
+       "exposure": {
+        "default": "Diaphragms",
+        "description": "Wind exposure source.",
+        "enum": [
+         "Diaphragms",
+         "Shells",
+         "FrameObjects"
+        ],
+        "title": "Exposure",
+        "type": "string"
+       },
+       "exposure_type": {
+        "default": "C",
+        "description": "Exposure category.",
+        "enum": [
+         "B",
+         "C",
+         "D"
+        ],
+        "title": "Exposure Type",
+        "type": "string"
+       },
+       "extra_fields": {
+        "additionalProperties": {
+         "type": "string"
+        },
+        "description": "Additional code-specific table columns.",
+        "title": "Extra Fields",
+        "type": "object"
+       },
+       "gust_factor": {
+        "default": 0.85,
+        "description": "Gust factor G.",
+        "exclusiveMinimum": 0.0,
+        "maximum": 5.0,
+        "title": "Gust Factor",
+        "type": "number"
+       },
+       "kd": {
+        "default": 0.85,
+        "description": "Directionality factor Kd.",
+        "exclusiveMinimum": 0.0,
+        "maximum": 2.0,
+        "title": "Kd",
+        "type": "number"
+       },
+       "kzt": {
+        "default": 1.0,
+        "description": "Topographic factor Kzt.",
+        "exclusiveMinimum": 0.0,
+        "maximum": 10.0,
+        "title": "Kzt",
+        "type": "number"
+       },
+       "name": {
+        "description": "Existing Wind load pattern name.",
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
+       },
+       "top_story": {
+        "default": "",
+        "description": "Top story name.",
+        "title": "Top Story",
+        "type": "string"
+       },
+       "wind_speed_mph": {
+        "default": 110.0,
+        "description": "Wind speed [mph].",
+        "exclusiveMinimum": 0.0,
+        "maximum": 400.0,
+        "title": "Wind Speed Mph",
+        "type": "number"
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "title": "AutoWindDefItem",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_define_auto_wind.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Auto-wind rows to write.",
+      "items": {
+       "$ref": "#/$defs/AutoWindDefItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "DefineAutoWindInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_define_frame_section_reinforcement",
+   "input_schema": {
+    "$defs": {
+     "FrameSectionReinforcementItem": {
+      "additionalProperties": false,
+      "description": "Concrete beam or column reinforcement definition (table-backed).",
+      "properties": {
+       "bar_size_conf": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Confinement bar size.",
+        "title": "Bar Size Conf"
+       },
+       "bar_size_corn": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Corner bar size.",
+        "title": "Bar Size Corn"
+       },
+       "bar_size_long": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Longitudinal bar size.",
+        "title": "Bar Size Long"
+       },
+       "bot_cover_mm": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 5000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Beam bottom cover [mm]",
+        "physical_gt": 0.0,
+        "physical_max": 5000.0,
+        "title": "Bot Cover Mm",
+        "unit": "mm"
+       },
+       "bot_i_area_mm2": {
+        "anyOf": [
+         {
+          "maximum": 1000000.0,
+          "minimum": 0.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Beam bottom I-end area [mm2]",
+        "physical_max": 1000000.0,
+        "physical_min": 0.0,
+        "title": "Bot I Area Mm2",
+        "unit": "mm2"
+       },
+       "bot_j_area_mm2": {
+        "anyOf": [
+         {
+          "maximum": 1000000.0,
+          "minimum": 0.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Beam bottom J-end area [mm2]",
+        "physical_max": 1000000.0,
+        "physical_min": 0.0,
+        "title": "Bot J Area Mm2",
+        "unit": "mm2"
+       },
+       "cover_mm": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 5000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Column clear tie cover [mm]",
+        "physical_gt": 0.0,
+        "physical_max": 5000.0,
+        "title": "Cover Mm",
+        "unit": "mm"
+       },
+       "design_type": {
+        "description": "Reinforcement design role.",
+        "enum": [
+         "beam",
+         "column"
+        ],
+        "title": "Design Type",
+        "type": "string"
+       },
+       "is_designed": {
+        "anyOf": [
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "True to design, False to check.",
+        "title": "Is Designed"
+       },
+       "is_spiral": {
+        "anyOf": [
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Circular spiral ties.",
+        "title": "Is Spiral"
+       },
+       "num_bars_2dir": {
+        "anyOf": [
+         {
+          "maximum": 100,
+          "minimum": 2,
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Bars along 2-dir.",
+        "title": "Num Bars 2Dir"
+       },
+       "num_bars_3dir": {
+        "anyOf": [
+         {
+          "maximum": 100,
+          "minimum": 2,
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Bars along 3-dir.",
+        "title": "Num Bars 3Dir"
+       },
+       "num_bars_circ": {
+        "anyOf": [
+         {
+          "maximum": 200,
+          "minimum": 4,
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Circular bar count.",
+        "title": "Num Bars Circ"
+       },
+       "rebar_mat_conf": {
+        "anyOf": [
+         {
+          "minLength": 1,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Confinement rebar.",
+        "title": "Rebar Mat Conf"
+       },
+       "rebar_mat_long": {
+        "anyOf": [
+         {
+          "minLength": 1,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Longitudinal rebar.",
+        "title": "Rebar Mat Long"
+       },
+       "reinf_config": {
+        "anyOf": [
+         {
+          "enum": [
+           "Rectangular",
+           "Circular"
+          ],
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Column rebar configuration.",
+        "title": "Reinf Config"
+       },
+       "section_name": {
+        "description": "Existing frame section name.",
+        "minLength": 1,
+        "title": "Section Name",
+        "type": "string"
+       },
+       "spacing_conf_mm": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 5000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Tie spacing [mm]",
+        "physical_gt": 0.0,
+        "physical_max": 5000.0,
+        "title": "Spacing Conf Mm",
+        "unit": "mm"
+       },
+       "top_cover_mm": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 5000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Beam top cover [mm]",
+        "physical_gt": 0.0,
+        "physical_max": 5000.0,
+        "title": "Top Cover Mm",
+        "unit": "mm"
+       },
+       "top_i_area_mm2": {
+        "anyOf": [
+         {
+          "maximum": 1000000.0,
+          "minimum": 0.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Beam top I-end area [mm2]",
+        "physical_max": 1000000.0,
+        "physical_min": 0.0,
+        "title": "Top I Area Mm2",
+        "unit": "mm2"
+       },
+       "top_j_area_mm2": {
+        "anyOf": [
+         {
+          "maximum": 1000000.0,
+          "minimum": 0.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Beam top J-end area [mm2]",
+        "physical_max": 1000000.0,
+        "physical_min": 0.0,
+        "title": "Top J Area Mm2",
+        "unit": "mm2"
+       }
+      },
+      "required": [
+       "section_name",
+       "design_type"
+      ],
+      "title": "FrameSectionReinforcementItem",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_define_frame_section_reinforcement.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Reinforcement specs.",
+      "items": {
+       "$ref": "#/$defs/FrameSectionReinforcementItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "DefineFrameSectionReinforcementInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_define_frame_sections",
+   "input_schema": {
+    "$defs": {
+     "FrameSectionDefItem": {
+      "additionalProperties": false,
+      "description": "One frame section property definition.",
+      "properties": {
+       "b_bot_mm": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 50000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Bottom flange width (I-section) [mm]",
+        "physical_gt": 0.0,
+        "physical_max": 50000.0,
+        "title": "B Bot Mm",
+        "unit": "mm"
+       },
+       "b_mm": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 50000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Width / flange width [mm]",
+        "physical_gt": 0.0,
+        "physical_max": 50000.0,
+        "title": "B Mm",
+        "unit": "mm"
+       },
+       "d_mm": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 50000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Depth / outer height [mm]",
+        "physical_gt": 0.0,
+        "physical_max": 50000.0,
+        "title": "D Mm",
+        "unit": "mm"
+       },
+       "diameter_mm": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 50000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Circle / pipe outer diameter [mm]",
+        "physical_gt": 0.0,
+        "physical_max": 50000.0,
+        "title": "Diameter Mm",
+        "unit": "mm"
+       },
+       "fillet_radius_mm": {
+        "anyOf": [
+         {
+          "maximum": 5000.0,
+          "minimum": 0.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Fillet radius [mm]",
+        "physical_max": 5000.0,
+        "physical_min": 0.0,
+        "title": "Fillet Radius Mm",
+        "unit": "mm"
+       },
+       "material": {
+        "description": "Material name.",
+        "minLength": 1,
+        "title": "Material",
+        "type": "string"
+       },
+       "name": {
+        "description": "Frame section name.",
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
+       },
+       "shape": {
+        "description": "Frame section shape.",
+        "enum": [
+         "Rectangular",
+         "Circle",
+         "I",
+         "Box",
+         "Pipe",
+         "Channel",
+         "Angle",
+         "Tee"
+        ],
+        "title": "Shape",
+        "type": "string"
+       },
+       "tf_bot_mm": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 10000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Bottom flange thickness (I-section) [mm]",
+        "physical_gt": 0.0,
+        "physical_max": 10000.0,
+        "title": "Tf Bot Mm",
+        "unit": "mm"
+       },
+       "tf_mm": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 10000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Flange thickness [mm]",
+        "physical_gt": 0.0,
+        "physical_max": 10000.0,
+        "title": "Tf Mm",
+        "unit": "mm"
+       },
+       "tw_mm": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 10000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Web thickness [mm]",
+        "physical_gt": 0.0,
+        "physical_max": 10000.0,
+        "title": "Tw Mm",
+        "unit": "mm"
+       },
+       "wall_thickness_mm": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 10000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Pipe wall thickness [mm]",
+        "physical_gt": 0.0,
+        "physical_max": 10000.0,
+        "title": "Wall Thickness Mm",
+        "unit": "mm"
+       }
+      },
+      "required": [
+       "name",
+       "shape",
+       "material"
+      ],
+      "title": "FrameSectionDefItem",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_define_frame_sections.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Frame sections to define.",
+      "items": {
+       "$ref": "#/$defs/FrameSectionDefItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "DefineFrameSectionsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_define_load_combinations",
+   "input_schema": {
+    "$defs": {
+     "ComboComponentDef": {
+      "additionalProperties": false,
+      "description": "One case or combo component inside a load combination.",
+      "properties": {
+       "factor": {
+        "default": 1.0,
+        "description": "Scale factor.",
+        "maximum": 1000000.0,
+        "minimum": -1000000.0,
+        "title": "Factor",
+        "type": "number"
+       },
+       "kind": {
+        "default": "case",
+        "description": "Target kind.",
+        "enum": [
+         "case",
+         "combo"
+        ],
+        "title": "Kind",
+        "type": "string"
+       },
+       "name": {
+        "description": "Load case or combo name.",
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "title": "ComboComponentDef",
+      "type": "object"
+     },
+     "LoadCombinationTypeEnum": {
+      "description": "Full CSI ETABS load combination type enumeration (closes H-G3).",
+      "enum": [
+       "linear_add",
+       "envelope",
+       "absolute_add",
+       "srss",
+       "range_add"
+      ],
+      "title": "LoadCombinationTypeEnum",
+      "type": "string"
+     },
+     "LoadComboDefItem": {
+      "additionalProperties": false,
+      "description": "One load combination definition.",
+      "properties": {
+       "combo_type": {
+        "$ref": "#/$defs/LoadCombinationTypeEnum",
+        "default": "linear_add",
+        "description": "Full CSI combination type."
+       },
+       "components": {
+        "description": "Included load cases/combos.",
+        "items": {
+         "$ref": "#/$defs/ComboComponentDef"
+        },
+        "minItems": 1,
+        "title": "Components",
+        "type": "array"
+       },
+       "name": {
+        "description": "Load combination name.",
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
+       },
+       "replace": {
+        "default": true,
+        "description": "Replace existing combo with same name.",
+        "title": "Replace",
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "name",
+       "components"
+      ],
+      "title": "LoadComboDefItem",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_define_load_combinations.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Combinations to define.",
+      "items": {
+       "$ref": "#/$defs/LoadComboDefItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "DefineLoadCombinationsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_define_load_patterns",
+   "input_schema": {
+    "$defs": {
+     "LoadPatternDefItem": {
+      "additionalProperties": false,
+      "description": "One load pattern to create or update.",
+      "properties": {
+       "add_analysis_case": {
+        "default": true,
+        "description": "Create corresponding linear static analysis case on add.",
+        "title": "Add Analysis Case",
+        "type": "boolean"
+       },
+       "name": {
+        "description": "Load pattern name.",
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
+       },
+       "pattern_type": {
+        "$ref": "#/$defs/LoadPatternTypeEnum",
+        "description": "Full CSI load pattern type."
+       },
+       "self_weight_ratio": {
+        "default": 0.0,
+        "description": "Self-weight multiplier [ratio]",
+        "maximum": 10.0,
+        "minimum": 0.0,
+        "physical_max": 10.0,
+        "physical_min": 0.0,
+        "title": "Self Weight Ratio",
+        "type": "number",
+        "unit": "ratio"
+       }
+      },
+      "required": [
+       "name",
+       "pattern_type"
+      ],
+      "title": "LoadPatternDefItem",
+      "type": "object"
+     },
+     "LoadPatternTypeEnum": {
+      "description": "Full CSI ETABS 22 load pattern type enumeration (closes H-G3).",
+      "enum": [
+       "dead",
+       "super_dead",
+       "live",
+       "reducible_live",
+       "seismic",
+       "seismic_drift",
+       "wind",
+       "snow",
+       "other",
+       "temperature",
+       "roof_live",
+       "notional",
+       "pattern_live",
+       "prestress_transfer",
+       "prestress_final",
+       "construction",
+       "pattern_live_auto"
+      ],
+      "title": "LoadPatternTypeEnum",
+      "type": "string"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_define_load_patterns.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Load patterns to create or update.",
+      "items": {
+       "$ref": "#/$defs/LoadPatternDefItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "DefineLoadPatternsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_define_mass_source",
+   "input_schema": {
+    "$defs": {
+     "MassSourceDefItem": {
+      "additionalProperties": false,
+      "description": "One mass source definition (table-backed: Mass Source Definition).",
+      "properties": {
+       "include_lateral": {
+        "default": true,
+        "description": "Include lateral mass.",
+        "title": "Include Lateral",
+        "type": "boolean"
+       },
+       "include_vertical": {
+        "default": false,
+        "description": "Include vertical mass.",
+        "title": "Include Vertical",
+        "type": "boolean"
+       },
+       "is_default": {
+        "default": true,
+        "description": "Default mass source.",
+        "title": "Is Default",
+        "type": "boolean"
+       },
+       "load_patterns": {
+        "description": "Pattern multipliers when source_loads=true.",
+        "items": {
+         "$ref": "#/$defs/MassSourcePatternItem"
+        },
+        "title": "Load Patterns",
+        "type": "array"
+       },
+       "lump_at_stories": {
+        "default": true,
+        "description": "Lump mass at story levels.",
+        "title": "Lump At Stories",
+        "type": "boolean"
+       },
+       "move_mass": {
+        "default": false,
+        "description": "Move mass centroid.",
+        "title": "Move Mass",
+        "type": "boolean"
+       },
+       "name": {
+        "description": "Mass source name.",
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
+       },
+       "ratio_x": {
+        "default": 0.0,
+        "description": "Centroid X shift ratio [ratio]",
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "physical_max": 1.0,
+        "physical_min": -1.0,
+        "title": "Ratio X",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "ratio_y": {
+        "default": 0.0,
+        "description": "Centroid Y shift ratio [ratio]",
+        "maximum": 1.0,
+        "minimum": -1.0,
+        "physical_max": 1.0,
+        "physical_min": -1.0,
+        "title": "Ratio Y",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "source_added": {
+        "default": true,
+        "description": "Include additional mass.",
+        "title": "Source Added",
+        "type": "boolean"
+       },
+       "source_loads": {
+        "default": false,
+        "description": "Include specified load patterns.",
+        "title": "Source Loads",
+        "type": "boolean"
+       },
+       "source_self": {
+        "default": true,
+        "description": "Include element self mass.",
+        "title": "Source Self",
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "title": "MassSourceDefItem",
+      "type": "object"
+     },
+     "MassSourcePatternItem": {
+      "additionalProperties": false,
+      "description": "One load pattern contribution in a mass source.",
+      "properties": {
+       "multiplier": {
+        "description": "Mass multiplier.",
+        "maximum": 100.0,
+        "minimum": 0.0,
+        "title": "Multiplier",
+        "type": "number"
+       },
+       "pattern": {
+        "description": "Load pattern name.",
+        "minLength": 1,
+        "title": "Pattern",
+        "type": "string"
+       }
+      },
+      "required": [
+       "pattern",
+       "multiplier"
+      ],
+      "title": "MassSourcePatternItem",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_define_mass_source.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Mass sources to define.",
+      "items": {
+       "$ref": "#/$defs/MassSourceDefItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "DefineMassSourceInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_define_materials",
+   "input_schema": {
+    "$defs": {
+     "MaterialDefItem": {
+      "additionalProperties": false,
+      "description": "One structural material definition.\n\nN-1: every engineering value is explicit. `e_MPa`, `poisson_ratio`,\n`unit_weight_kN_m3`, and `thermal_expansion` are always required; the\nremaining design parameters are required per `material_type` (Concrete:\n`fc_MPa` + `is_lightweight` + `fcs_factor` + stress-strain data; Steel and\nRebar: `fy_MPa` + `fu_MPa` + expected strengths + stress-strain data).\nAnything missing is rejected with INVALID_ARGUMENT naming the field \u2014 the\ntool never invents Fu, expected strengths, curve parameters, or factors.",
+      "properties": {
+       "e_MPa": {
+        "description": "Elastic modulus [MPa]",
+        "exclusiveMinimum": 0.0,
+        "maximum": 2000000.0,
+        "physical_gt": 0.0,
+        "physical_max": 2000000.0,
+        "title": "E Mpa",
+        "type": "number",
+        "unit": "MPa"
+       },
+       "efu_MPa": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 3000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Expected tensile strength (SetOSteel/SetORebar EFu) [MPa]",
+        "physical_gt": 0.0,
+        "physical_max": 3000.0,
+        "title": "Efu Mpa",
+        "unit": "MPa"
+       },
+       "efy_MPa": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 3000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Expected yield strength (SetOSteel/SetORebar EFy) [MPa]",
+        "physical_gt": 0.0,
+        "physical_max": 3000.0,
+        "title": "Efy Mpa",
+        "unit": "MPa"
+       },
+       "fc_MPa": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 500.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Concrete compressive strength [MPa]",
+        "physical_gt": 0.0,
+        "physical_max": 500.0,
+        "title": "Fc Mpa",
+        "unit": "MPa"
+       },
+       "fcs_factor": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 10.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Concrete strength increase factor (SetOConcrete FcsFactor).",
+        "title": "Fcs Factor"
+       },
+       "friction_angle_deg": {
+        "anyOf": [
+         {
+          "maximum": 90.0,
+          "minimum": 0.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Concrete friction angle (SetOConcrete FrictionAngle). [deg]",
+        "physical_max": 90.0,
+        "physical_min": 0.0,
+        "title": "Friction Angle Deg",
+        "unit": "deg"
+       },
+       "fu_MPa": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 3000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Ultimate tensile strength [MPa]",
+        "physical_gt": 0.0,
+        "physical_max": 3000.0,
+        "title": "Fu Mpa",
+        "unit": "MPa"
+       },
+       "fy_MPa": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 3000.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Yield strength [MPa]",
+        "physical_gt": 0.0,
+        "physical_max": 3000.0,
+        "title": "Fy Mpa",
+        "unit": "MPa"
+       },
+       "is_lightweight": {
+        "anyOf": [
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Lightweight concrete flag (SetOConcrete IsLightweight).",
+        "title": "Is Lightweight"
+       },
+       "material_type": {
+        "description": "CSI material category.",
+        "enum": [
+         "Concrete",
+         "Steel",
+         "Rebar",
+         "Tendon",
+         "Aluminum",
+         "ColdFormed",
+         "Other"
+        ],
+        "title": "Material Type",
+        "type": "string"
+       },
+       "name": {
+        "description": "Material name.",
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
+       },
+       "poisson_ratio": {
+        "description": "Poisson ratio [ratio]",
+        "exclusiveMaximum": 0.5,
+        "minimum": 0.0,
+        "physical_lt": 0.5,
+        "physical_min": 0.0,
+        "title": "Poisson Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "ss_type": {
+        "anyOf": [
+         {
+          "minLength": 1,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Stress-strain curve name (SetOConcrete/SetOSteel/SetORebar SSType): one of eMatTypeSS in specs/host_signatures/22.toml (user, parametric_simple, parametric_park, parametric_mander; CSI API help numbering, unverified live). Raw integers rejected.",
+        "title": "Ss Type"
+       },
+       "sshys_type": {
+        "anyOf": [
+         {
+          "minLength": 1,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Stress-strain hysteresis name (SetOConcrete/SetOSteel/SetORebar SSHysType): one of eMatTypeHysteresis in specs/host_signatures/22.toml (elastic, kinematic, takeda, pivot, concrete, brb_hardening, degrading, isotropic; CSI API help numbering, unverified live). Raw integers rejected.",
+        "title": "Sshys Type"
+       },
+       "strain_at_fc_ratio": {
+        "anyOf": [
+         {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Concrete strain at fc (SetOConcrete StrainAtFc). [ratio]",
+        "physical_max": 1.0,
+        "physical_min": 0.0,
+        "title": "Strain At Fc Ratio",
+        "unit": "ratio"
+       },
+       "strain_at_max_stress_ratio": {
+        "anyOf": [
+         {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Steel strain at maximum stress (SetOSteel StrainAtMaxStress). [ratio]",
+        "physical_max": 1.0,
+        "physical_min": 0.0,
+        "title": "Strain At Max Stress Ratio",
+        "unit": "ratio"
+       },
+       "strain_hardening_ratio": {
+        "anyOf": [
+         {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Strain at onset of hardening (SetOSteel/SetORebar StrainAtHardening). [ratio]",
+        "physical_max": 1.0,
+        "physical_min": 0.0,
+        "title": "Strain Hardening Ratio",
+        "unit": "ratio"
+       },
+       "strain_rupture_ratio": {
+        "anyOf": [
+         {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Steel rupture strain (SetOSteel StrainAtRupture). [ratio]",
+        "physical_max": 1.0,
+        "physical_min": 0.0,
+        "title": "Strain Rupture Ratio",
+        "unit": "ratio"
+       },
+       "strain_ultimate_ratio": {
+        "anyOf": [
+         {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Ultimate strain (SetOConcrete/SetORebar StrainUltimate). [ratio]",
+        "physical_max": 1.0,
+        "physical_min": 0.0,
+        "title": "Strain Ultimate Ratio",
+        "unit": "ratio"
+       },
+       "thermal_expansion": {
+        "anyOf": [
+         {
+          "maximum": 0.001,
+          "minimum": 0.0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Coefficient of thermal expansion, per degC of the host temperature unit (PropMaterial.SetMPIsotropic A). No default is assumed.",
+        "title": "Thermal Expansion"
+       },
+       "unit_weight_kN_m3": {
+        "description": "Unit weight [kN_m3]",
+        "maximum": 500.0,
+        "minimum": 0.0,
+        "physical_max": 500.0,
+        "physical_min": 0.0,
+        "title": "Unit Weight Kn M3",
+        "type": "number",
+        "unit": "kN_m3"
+       },
+       "use_caltrans_ss_defaults": {
+        "anyOf": [
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Rebar Caltrans stress-strain defaults (SetORebar UseCaltransSSDefaults).",
+        "title": "Use Caltrans Ss Defaults"
+       }
+      },
+      "required": [
+       "name",
+       "material_type",
+       "e_MPa",
+       "poisson_ratio",
+       "unit_weight_kN_m3"
+      ],
+      "title": "MaterialDefItem",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_define_materials.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Materials to define.",
+      "items": {
+       "$ref": "#/$defs/MaterialDefItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "DefineMaterialsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_delete_analysis_results",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_delete_analysis_results.",
+    "properties": {
+     "all_cases": {
+      "default": true,
+      "description": "Delete results for all cases.",
+      "title": "All Cases",
+      "type": "boolean"
+     },
+     "case": {
+      "default": "",
+      "description": "Specific case name when all_cases=false.",
+      "title": "Case",
+      "type": "string"
+     },
+     "confirm": {
+      "default": false,
+      "description": "Explicit confirmation required to delete results and unlock.",
+      "title": "Confirm",
+      "type": "boolean"
+     },
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "op_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional idempotency key.",
+      "title": "Op Id"
+     }
+    },
+    "title": "DeleteAnalysisResultsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_delete_definitions",
+   "input_schema": {
+    "$defs": {
+     "DeleteDefItem": {
+      "additionalProperties": false,
+      "description": "One named definition to delete.",
+      "properties": {
+       "kind": {
+        "description": "Definition category.",
+        "enum": [
+         "material",
+         "frame_section",
+         "area_section",
+         "tendon_section",
+         "link_property",
+         "spring_property",
+         "load_pattern",
+         "load_case",
+         "load_combination",
+         "response_spectrum",
+         "diaphragm",
+         "group",
+         "pier_label",
+         "spandrel_label"
+        ],
+        "title": "Kind",
+        "type": "string"
+       },
+       "name": {
+        "description": "Definition name to delete.",
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
+       }
+      },
+      "required": [
+       "kind",
+       "name"
+      ],
+      "title": "DeleteDefItem",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_delete_definitions (destructive).",
+    "properties": {
+     "confirm": {
+      "default": false,
+      "description": "Explicit confirmation required to delete.",
+      "title": "Confirm",
+      "type": "boolean"
+     },
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Definitions to delete.",
+      "items": {
+       "$ref": "#/$defs/DeleteDefItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "DeleteDefinitionsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_delete_loads",
+   "input_schema": {
+    "$defs": {
+     "DeleteLoadItem": {
+      "additionalProperties": false,
+      "description": "One load assignment deletion specification.",
+      "properties": {
+       "label_ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/LabelRef"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit {label, story} ref."
+       },
+       "load_kind": {
+        "default": "all",
+        "description": "Specific load kind to delete.",
+        "enum": [
+         "all",
+         "force",
+         "distributed",
+         "point",
+         "uniform"
+        ],
+        "title": "Load Kind",
+        "type": "string"
+       },
+       "load_pattern": {
+        "description": "Load pattern whose loads are deleted.",
+        "minLength": 1,
+        "title": "Load Pattern",
+        "type": "string"
+       },
+       "name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Unique object name.",
+        "title": "Name"
+       },
+       "object_type": {
+        "description": "Target object category.",
+        "enum": [
+         "point",
+         "frame",
+         "area",
+         "tendon"
+        ],
+        "title": "Object Type",
+        "type": "string"
+       }
+      },
+      "required": [
+       "object_type",
+       "load_pattern"
+      ],
+      "title": "DeleteLoadItem",
+      "type": "object"
+     },
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_delete_loads (destructive).",
+    "properties": {
+     "confirm": {
+      "default": false,
+      "description": "Explicit confirmation required to delete.",
+      "title": "Confirm",
+      "type": "boolean"
+     },
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Load deletions.",
+      "items": {
+       "$ref": "#/$defs/DeleteLoadItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "DeleteLoadsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_delete_objects",
+   "input_schema": {
+    "$defs": {
+     "DeleteObjectItem": {
+      "additionalProperties": false,
+      "description": "One structural object to delete.",
+      "properties": {
+       "label_ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/LabelRef"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit {label, story} reference."
+       },
+       "name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Unique object name.",
+        "title": "Name"
+       },
+       "object_type": {
+        "description": "Object category.",
+        "enum": [
+         "point",
+         "frame",
+         "area",
+         "link",
+         "tendon"
+        ],
+        "title": "Object Type",
+        "type": "string"
+       }
+      },
+      "required": [
+       "object_type"
+      ],
+      "title": "DeleteObjectItem",
+      "type": "object"
+     },
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_delete_objects (destructive).",
+    "properties": {
+     "confirm": {
+      "default": false,
+      "description": "Explicit confirmation required to delete.",
+      "title": "Confirm",
+      "type": "boolean"
+     },
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Objects to delete.",
+      "items": {
+       "$ref": "#/$defs/DeleteObjectItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "DeleteObjectsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_get_analysis_status",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_get_analysis_status.",
+    "properties": {},
+    "title": "GetAnalysisStatusInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_get_area_details",
+   "input_schema": {
+    "$defs": {
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_get_area_details.",
+    "properties": {
+     "labels": {
+      "description": "Explicit {label, story} area references.",
+      "items": {
+       "$ref": "#/$defs/LabelRef"
+      },
+      "title": "Labels",
+      "type": "array"
+     },
+     "names": {
+      "description": "Unique area names.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Names",
+      "type": "array"
+     }
+    },
+    "title": "GetAreaDetailsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_get_area_forces",
+   "input_schema": {
+    "$defs": {
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_get_area_forces (uses AreaForceShell / AreaJointForceShell).",
+    "properties": {
+     "area_label": {
+      "anyOf": [
+       {
+        "$ref": "#/$defs/LabelRef"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional {label, story} area reference."
+     },
+     "cases": {
+      "description": "Load case names to read. At least one of cases/combos is required.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Cases",
+      "type": "array"
+     },
+     "combos": {
+      "description": "Load combination names to read. At least one of cases/combos is required.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Combos",
+      "type": "array"
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "mode": {
+      "default": "shell",
+      "description": "Shell resultants (AreaForceShell) or joint forces (AreaJointForceShell).",
+      "enum": [
+       "shell",
+       "joint"
+      ],
+      "title": "Mode",
+      "type": "string"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional unique area name filter.",
+      "title": "Name"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     }
+    },
+    "title": "AreaForceInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_get_assigned_loads",
+   "input_schema": {
+    "$defs": {
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_get_assigned_loads.",
+    "properties": {
+     "label_ref": {
+      "anyOf": [
+       {
+        "$ref": "#/$defs/LabelRef"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional {label, story} reference."
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "load_pattern": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional load pattern filter.",
+      "title": "Load Pattern"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional unique object name.",
+      "title": "Name"
+     },
+     "object_type": {
+      "description": "Target object category.",
+      "enum": [
+       "point",
+       "frame",
+       "area"
+      ],
+      "title": "Object Type",
+      "type": "string"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "object_type"
+    ],
+    "title": "GetAssignedLoadsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_get_base_reactions",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Base input for analysis result tools with explicit case/combo selection & paging.\n\nAt least one of ``cases``/``combos`` is required by every results tool\nexcept ``etabs_get_modal_results``: live ETABS 22.7.0 answers the\n``Results.*`` calls with code 1 when no output case is selected (L-039).",
+    "properties": {
+     "cases": {
+      "description": "Load case names to read. At least one of cases/combos is required.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Cases",
+      "type": "array"
+     },
+     "combos": {
+      "description": "Load combination names to read. At least one of cases/combos is required.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Combos",
+      "type": "array"
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     }
+    },
+    "title": "ResultCasesInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_get_design_results",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_get_design_results.",
+    "properties": {
+     "combo": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional governing combination filter.",
+      "title": "Combo"
+     },
+     "frame": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional frame name filter.",
+      "title": "Frame"
+     },
+     "kind": {
+      "description": "Design result kind.",
+      "enum": [
+       "steel",
+       "concrete"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
+     "section": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional section name filter.",
+      "title": "Section"
+     }
+    },
+    "required": [
+     "kind"
+    ],
+    "title": "DesignResultsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_get_frame_details",
+   "input_schema": {
+    "$defs": {
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_get_frame_details.",
+    "properties": {
+     "labels": {
+      "description": "Explicit {label, story} frame references.",
+      "items": {
+       "$ref": "#/$defs/LabelRef"
+      },
+      "title": "Labels",
+      "type": "array"
+     },
+     "names": {
+      "description": "Unique frame names.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Names",
+      "type": "array"
+     }
+    },
+    "title": "GetFrameDetailsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_get_frame_forces",
+   "input_schema": {
+    "$defs": {
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for frame-scoped result tools.",
+    "properties": {
+     "cases": {
+      "description": "Load case names to read. At least one of cases/combos is required.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Cases",
+      "type": "array"
+     },
+     "combos": {
+      "description": "Load combination names to read. At least one of cases/combos is required.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Combos",
+      "type": "array"
+     },
+     "frame_label": {
+      "anyOf": [
+       {
+        "$ref": "#/$defs/LabelRef"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional {label, story} frame reference."
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional unique frame name filter.",
+      "title": "Name"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     }
+    },
+    "title": "NamedFrameResultInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_get_frame_joint_forces",
+   "input_schema": {
+    "$defs": {
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_get_frame_joint_forces.",
+    "properties": {
+     "cases": {
+      "description": "Load case names to read. At least one of cases/combos is required.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Cases",
+      "type": "array"
+     },
+     "combos": {
+      "description": "Load combination names to read. At least one of cases/combos is required.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Combos",
+      "type": "array"
+     },
+     "frame_label": {
+      "anyOf": [
+       {
+        "$ref": "#/$defs/LabelRef"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional {label, story} frame reference."
+     },
+     "joint": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional unique joint filter.",
+      "title": "Joint"
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional unique frame name filter.",
+      "title": "Name"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     }
+    },
+    "title": "FrameJointForceInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_get_joint_displacements",
+   "input_schema": {
+    "$defs": {
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for joint-scoped result tools.",
+    "properties": {
+     "cases": {
+      "description": "Load case names to read. At least one of cases/combos is required.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Cases",
+      "type": "array"
+     },
+     "combos": {
+      "description": "Load combination names to read. At least one of cases/combos is required.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Combos",
+      "type": "array"
+     },
+     "joint_label": {
+      "anyOf": [
+       {
+        "$ref": "#/$defs/LabelRef"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional {label, story} joint reference."
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional unique joint name filter.",
+      "title": "Name"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     }
+    },
+    "title": "NamedJointResultInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_get_joint_reactions",
+   "input_schema": {
+    "$defs": {
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for joint-scoped result tools.",
+    "properties": {
+     "cases": {
+      "description": "Load case names to read. At least one of cases/combos is required.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Cases",
+      "type": "array"
+     },
+     "combos": {
+      "description": "Load combination names to read. At least one of cases/combos is required.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Combos",
+      "type": "array"
+     },
+     "joint_label": {
+      "anyOf": [
+       {
+        "$ref": "#/$defs/LabelRef"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional {label, story} joint reference."
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional unique joint name filter.",
+      "title": "Name"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     }
+    },
+    "title": "NamedJointResultInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_get_link_forces",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_get_link_forces.",
+    "properties": {
+     "cases": {
+      "description": "Load case names to read. At least one of cases/combos is required.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Cases",
+      "type": "array"
+     },
+     "combos": {
+      "description": "Load combination names to read. At least one of cases/combos is required.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Combos",
+      "type": "array"
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional unique link name filter.",
+      "title": "Name"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     }
+    },
+    "title": "LinkForceInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_get_modal_results",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_get_modal_results.",
+    "properties": {
+     "cases": {
+      "description": "Modal load case names.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Cases",
+      "type": "array"
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     }
+    },
+    "title": "ModalResultsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_get_model_status",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "No parameters.",
+    "properties": {},
+    "title": "EmptyInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_get_pier_forces",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_get_pier_forces.",
+    "properties": {
+     "cases": {
+      "description": "Load case names to read. At least one of cases/combos is required.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Cases",
+      "type": "array"
+     },
+     "combos": {
+      "description": "Load combination names to read. At least one of cases/combos is required.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Combos",
+      "type": "array"
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
+     "pier": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional pier label filter.",
+      "title": "Pier"
+     },
+     "story": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional story filter.",
+      "title": "Story"
+     }
+    },
+    "title": "PierForceInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_get_server_info",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "No parameters.",
+    "properties": {},
+    "title": "EmptyInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_get_shear_wall_design_results",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_get_shear_wall_design_results.",
+    "properties": {
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional wall/pier name filter.",
+      "title": "Name"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
+     "pier": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional pier label filter.",
+      "title": "Pier"
+     },
+     "story": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional story filter.",
+      "title": "Story"
+     }
+    },
+    "title": "ShearWallDesignResultsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_get_slab_design_results",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_get_slab_design_results.",
+    "properties": {
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional strip/element name filter.",
+      "title": "Name"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
+     "story": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional story filter.",
+      "title": "Story"
+     },
+     "strip": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional design strip filter.",
+      "title": "Strip"
+     }
+    },
+    "title": "SlabDesignResultsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_get_spandrel_forces",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_get_spandrel_forces.",
+    "properties": {
+     "cases": {
+      "description": "Load case names to read. At least one of cases/combos is required.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Cases",
+      "type": "array"
+     },
+     "combos": {
+      "description": "Load combination names to read. At least one of cases/combos is required.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Combos",
+      "type": "array"
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
+     "spandrel": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional spandrel label filter.",
+      "title": "Spandrel"
+     },
+     "story": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional story filter.",
+      "title": "Story"
+     }
+    },
+    "title": "SpandrelForceInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_get_story_drifts",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_get_story_drifts.",
+    "properties": {
+     "cases": {
+      "description": "Load case names to read. At least one of cases/combos is required.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Cases",
+      "type": "array"
+     },
+     "combos": {
+      "description": "Load combination names to read. At least one of cases/combos is required.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Combos",
+      "type": "array"
+     },
+     "direction": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional direction filter (X/Y).",
+      "title": "Direction"
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
+     "story": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional story filter.",
+      "title": "Story"
+     }
+    },
+    "title": "StoryDriftInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_get_story_forces",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_get_story_forces.",
+    "properties": {
+     "cases": {
+      "description": "Load case names to read. At least one of cases/combos is required.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Cases",
+      "type": "array"
+     },
+     "combos": {
+      "description": "Load combination names to read. At least one of cases/combos is required.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Combos",
+      "type": "array"
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "location": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional Top/Bottom filter.",
+      "title": "Location"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
+     "story": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional story filter.",
+      "title": "Story"
+     }
+    },
+    "title": "StoryForceInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_get_table_fields",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_get_table_fields.",
+    "properties": {
+     "table": {
+      "description": "Exact ETABS database table key.",
+      "minLength": 1,
+      "title": "Table",
+      "type": "string"
+     }
+    },
+    "required": [
+     "table"
+    ],
+    "title": "GetTableFieldsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_list_area_sections",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_list_area_sections.",
+    "properties": {
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "material": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by material name.",
+      "title": "Material"
+     },
+     "name_prefix": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by section name prefix.",
+      "title": "Name Prefix"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
+     "section_type": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by Slab/Wall/Deck.",
+      "title": "Section Type"
+     }
+    },
+    "title": "ListAreaSectionsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_list_areas",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_list_areas.",
+    "properties": {
+     "design_orientation": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by design orientation (Floor/Wall/Ramp/Other).",
+      "title": "Design Orientation"
+     },
+     "group": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by group name.",
+      "title": "Group"
+     },
+     "label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by area label.",
+      "title": "Label"
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "name_prefix": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by unique name prefix.",
+      "title": "Name Prefix"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
+     "section": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by assigned area section.",
+      "title": "Section"
+     },
+     "story": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by story name.",
+      "title": "Story"
+     }
+    },
+    "title": "ListAreasInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_list_design_combinations",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_list_design_combinations.",
+    "properties": {
+     "kind": {
+      "description": "Design kind.",
+      "enum": [
+       "steel",
+       "concrete"
+      ],
+      "title": "Kind",
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind"
+    ],
+    "title": "DesignCombinationListInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_list_frame_sections",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_list_frame_sections.",
+    "properties": {
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "material": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by material name.",
+      "title": "Material"
+     },
+     "name_prefix": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by section name prefix.",
+      "title": "Name Prefix"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
+     "section_type": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by section shape/type.",
+      "title": "Section Type"
+     }
+    },
+    "title": "ListFrameSectionsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_list_frames",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_list_frames.",
+    "properties": {
+     "design_orientation": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by design orientation (Beam/Column/Brace/Other).",
+      "title": "Design Orientation"
+     },
+     "group": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by group name.",
+      "title": "Group"
+     },
+     "label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by frame label.",
+      "title": "Label"
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "name_prefix": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by unique name prefix.",
+      "title": "Name Prefix"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
+     "section": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by assigned frame section.",
+      "title": "Section"
+     },
+     "story": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by story name.",
+      "title": "Story"
+     }
+    },
+    "title": "ListFramesInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_list_grids",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_list_grids.",
+    "properties": {
+     "grid_type": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by grid type (e.g. Cartesian).",
+      "title": "Grid Type"
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "name_prefix": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by grid system name prefix.",
+      "title": "Name Prefix"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     }
+    },
+    "title": "ListGridsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_list_joints",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_list_joints.",
+    "properties": {
+     "group": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by group name.",
+      "title": "Group"
+     },
+     "label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by point label.",
+      "title": "Label"
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "name_prefix": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by unique name prefix.",
+      "title": "Name Prefix"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
+     "restrained_only": {
+      "default": false,
+      "description": "Return only restrained joints.",
+      "title": "Restrained Only",
+      "type": "boolean"
+     },
+     "story": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by story name.",
+      "title": "Story"
+     }
+    },
+    "title": "ListJointsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_list_load_cases",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_list_load_cases.",
+    "properties": {
+     "case_type": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by load case type.",
+      "title": "Case Type"
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "name_prefix": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by case name prefix.",
+      "title": "Name Prefix"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     }
+    },
+    "title": "ListLoadCasesInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_list_load_combinations",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_list_load_combinations.",
+    "properties": {
+     "combo_type": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by combination type.",
+      "title": "Combo Type"
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "name_prefix": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by combo name prefix.",
+      "title": "Name Prefix"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     }
+    },
+    "title": "ListLoadCombinationsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_list_load_patterns",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_list_load_patterns.",
+    "properties": {
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "name_prefix": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by pattern name prefix.",
+      "title": "Name Prefix"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
+     "pattern_type": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by pattern type.",
+      "title": "Pattern Type"
+     }
+    },
+    "title": "ListLoadPatternsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_list_materials",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_list_materials.",
+    "properties": {
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "material_type": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by material type.",
+      "title": "Material Type"
+     },
+     "name_prefix": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by material name prefix.",
+      "title": "Name Prefix"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     }
+    },
+    "title": "ListMaterialsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_list_stories",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_list_stories.",
+    "properties": {
+     "is_master": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by master-story flag.",
+      "title": "Is Master"
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "name_prefix": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by story name prefix.",
+      "title": "Name Prefix"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     }
+    },
+    "title": "ListStoriesInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_list_tables",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_list_tables.",
+    "properties": {
+     "importable_only": {
+      "default": false,
+      "description": "Return only importable tables.",
+      "title": "Importable Only",
+      "type": "boolean"
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "name_prefix": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Filter by table key prefix.",
+      "title": "Name Prefix"
+     },
+     "non_empty_only": {
+      "default": false,
+      "description": "Return only non-empty tables.",
+      "title": "Non Empty Only",
+      "type": "boolean"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     }
+    },
+    "title": "ListTablesInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_move_objects",
+   "input_schema": {
+    "$defs": {
+     "LabelRef": {
+      "additionalProperties": false,
+      "description": "Explicit `(label, story)` reference converted via `GetNameFromLabel`.",
+      "properties": {
+       "label": {
+        "description": "Display label (not unique name).",
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+       },
+       "story": {
+        "description": "Story name containing the object.",
+        "minLength": 1,
+        "title": "Story",
+        "type": "string"
+       }
+      },
+      "required": [
+       "label",
+       "story"
+      ],
+      "title": "LabelRef",
+      "type": "object"
+     },
+     "MoveObjectItem": {
+      "additionalProperties": false,
+      "description": "One object translation `(dx_mm, dy_mm, dz_mm)`.",
+      "properties": {
+       "dx_mm": {
+        "default": 0.0,
+        "description": "Delta X [mm]",
+        "maximum": 10000000.0,
+        "minimum": -10000000.0,
+        "physical_max": 10000000.0,
+        "physical_min": -10000000.0,
+        "title": "Dx Mm",
+        "type": "number",
+        "unit": "mm"
+       },
+       "dy_mm": {
+        "default": 0.0,
+        "description": "Delta Y [mm]",
+        "maximum": 10000000.0,
+        "minimum": -10000000.0,
+        "physical_max": 10000000.0,
+        "physical_min": -10000000.0,
+        "title": "Dy Mm",
+        "type": "number",
+        "unit": "mm"
+       },
+       "dz_mm": {
+        "default": 0.0,
+        "description": "Delta Z [mm]",
+        "maximum": 1000000.0,
+        "minimum": -1000000.0,
+        "physical_max": 1000000.0,
+        "physical_min": -1000000.0,
+        "title": "Dz Mm",
+        "type": "number",
+        "unit": "mm"
+       },
+       "label_ref": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/LabelRef"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit {label, story} reference."
+       },
+       "name": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Unique object name.",
+        "title": "Name"
+       },
+       "object_type": {
+        "description": "Object category.",
+        "enum": [
+         "point",
+         "frame",
+         "area"
+        ],
+        "title": "Object Type",
+        "type": "string"
+       }
+      },
+      "required": [
+       "object_type"
+      ],
+      "title": "MoveObjectItem",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false,
+    "description": "Input for etabs_move_objects.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "items": {
+      "description": "Objects to move.",
+      "items": {
+       "$ref": "#/$defs/MoveObjectItem"
+      },
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "items"
+    ],
+    "title": "MoveObjectsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_open_model",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_open_model.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "op_id": {
+      "anyOf": [
+       {
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional idempotency key; the server mints one when omitted.",
+      "title": "Op Id"
+     },
+     "path": {
+      "description": "Path to an existing model file: .EDB database or .e2k/.$et text import. Text imports stay untitled (no .EDB path) until saved.",
+      "minLength": 1,
+      "title": "Path",
+      "type": "string"
+     },
+     "save_as": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional .EDB path saved right after the import; use it for .e2k/.$et so the model has a saved path immediately (else call etabs_save_model_as next).",
+      "title": "Save As"
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "title": "OpenModelInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_read_table",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_read_table.",
+    "properties": {
+     "cases": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Load cases to select for result table display (restored after).",
+      "title": "Cases"
+     },
+     "combos": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Load combinations to select for result table display (restored after).",
+      "title": "Combos"
+     },
+     "fields": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional field keys to project.",
+      "title": "Fields"
+     },
+     "group": {
+      "default": "",
+      "description": "Optional ETABS group filter.",
+      "title": "Group",
+      "type": "string"
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
+     "row_filter": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "type": "string"
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Exact column=value row filter.",
+      "title": "Row Filter"
+     },
+     "table": {
+      "description": "Exact ETABS database table key.",
+      "minLength": 1,
+      "title": "Table",
+      "type": "string"
+     }
+    },
+    "required": [
+     "table"
+    ],
+    "title": "ReadTableInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_reconcile_operation",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_reconcile_operation.",
+    "properties": {
+     "op_id": {
+      "description": "Caller-generated operation id to reconcile.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id"
+    ],
+    "title": "ReconcileInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_run_analysis",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_run_analysis.",
+    "properties": {
+     "cases": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional subset of load cases to run (default runs all cases).",
+      "title": "Cases"
+     },
+     "confirm_save": {
+      "default": false,
+      "description": "Required true (no default true): running ETABS analysis saves the model file on disk.",
+      "title": "Confirm Save",
+      "type": "boolean"
+     },
+     "dry_run": {
+      "default": false,
+      "description": "Validate preconditions without running.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "op_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional idempotency key.",
+      "title": "Op Id"
+     },
+     "wait": {
+      "default": true,
+      "description": "Wait for completion (true) or start and return immediately (false).",
+      "title": "Wait",
+      "type": "boolean"
+     }
+    },
+    "title": "RunAnalysisInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_run_design",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_run_design.",
+    "properties": {
+     "dry_run": {
+      "default": false,
+      "description": "Validate preconditions without running.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "kind": {
+      "description": "Design kind to run.",
+      "enum": [
+       "steel",
+       "concrete",
+       "shear_wall",
+       "composite_beam",
+       "composite_column",
+       "slab"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "op_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional idempotency key.",
+      "title": "Op Id"
+     },
+     "wait": {
+      "default": true,
+      "description": "Wait for completion (true) or start and return immediately (false).",
+      "title": "Wait",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "kind"
+    ],
+    "title": "RunDesignInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_save_model",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_save_model.",
+    "properties": {
+     "confirm": {
+      "default": false,
+      "description": "Required explicit confirmation when overwriting the saved file on disk.",
+      "title": "Confirm",
+      "type": "boolean"
+     },
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "op_id": {
+      "description": "Caller-generated idempotency key.",
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id"
+    ],
+    "title": "SaveModelInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_save_model_as",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_save_model_as.",
+    "properties": {
+     "confirm": {
+      "default": false,
+      "description": "Required explicit confirmation when overwriting an existing file.",
+      "title": "Confirm",
+      "type": "boolean"
+     },
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "op_id": {
+      "anyOf": [
+       {
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional idempotency key; the server mints one when omitted.",
+      "title": "Op Id"
+     },
+     "path": {
+      "description": "Destination .EDB file path.",
+      "minLength": 1,
+      "title": "Path",
+      "type": "string"
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "title": "SaveModelAsInput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "etabs_set_run_cases",
+   "input_schema": {
+    "additionalProperties": false,
+    "description": "Input for etabs_set_run_cases.",
+    "properties": {
+     "all_cases": {
+      "default": false,
+      "description": "Apply `run` to all load cases.",
+      "title": "All Cases",
+      "type": "boolean"
+     },
+     "cases": {
+      "description": "Case names to toggle.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Cases",
+      "type": "array"
+     },
+     "dry_run": {
+      "default": false,
+      "description": "Validate and plan without mutating host.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "op_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional idempotency key.",
+      "title": "Op Id"
+     },
+     "run": {
+      "default": true,
+      "description": "Whether selected cases should run.",
+      "title": "Run",
+      "type": "boolean"
+     }
+    },
+    "title": "SetRunCasesInput",
+    "type": "object"
+   }
+  }
+ ]
+}

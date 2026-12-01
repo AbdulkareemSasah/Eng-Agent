@@ -11,7 +11,9 @@ SCHEMAS = FAKE / "schemas.json"
 
 def _documented() -> dict[str, Any]:
     """The documented schemas at the pinned commit (plan 0016 section 4.9, reviewed data)."""
-    return json.loads(SCHEMAS.read_text(encoding="utf-8"))
+    raw = json.loads(SCHEMAS.read_text(encoding="utf-8"))
+    assert isinstance(raw, dict)
+    return raw
 
 
 def test_fake_schemas_match_documented() -> None:
