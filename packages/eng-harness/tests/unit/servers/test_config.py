@@ -809,3 +809,318 @@ def test_sap2000_server_section(tmp_path: Path) -> None:
     assert etabs.command == safe_server.command == sap_server.command
     assert (etabs.roles["main"].call_timeout_s, sap_server.roles["main"].call_timeout_s) == (10, 88)
     assert config.host_program("SAP2000").executables == ("SAP2000.exe",)
+
+
+_SAFE_COMMIT = "9" * 40
+_SAFE_LOCK = "8" * 64
+_SAFE_VERSION = "0.1.0"
+
+
+def _safe_roles() -> str:
+    return """
+[servers.safe.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 10
+"""
+
+
+def _safe(
+    *,
+    args: str = (
+        '"run", "--project", "/opt/safe-mcp", "--no-sync", "--locked", '
+        '"safe-mcp", "--host-mode", "launch", "--toolsets", "core,read,file", '
+        '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"'
+    ),
+    extra: str = "",
+    roles: str | None = None,
+    build: str | None = None,
+) -> str:
+    """A `[servers.safe]` section of spec 0017 section 4.1 (plan 0017 T1)."""
+    pin = build or (
+        f'build = {{ server_commit = "{_SAFE_COMMIT}", '
+        f'uv_lock_sha256 = "{_SAFE_LOCK}", version = "{_SAFE_VERSION}" }}'
+    )
+    return f"""
+[servers.safe]
+adapter = "safe-mcp"
+command = "/opt/uv"
+args = [{args}]
+client_grace_s = 5
+{pin}
+host_key = "safe"
+audit_log = false
+{extra}
+{roles if roles is not None else _safe_roles()}
+"""
+
+
+def test_safe_mcp_server_section(tmp_path: Path) -> None:
+    """AC1: the safe-mcp section holds the adapter, the build pin, the flags and one role (product SAFE)."""
+    server = load_servers_config(_write(tmp_path, _safe() + SAFE_PROGRAM)).servers["safe"]
+    assert (server.adapter, server.product, server.host_key) == ("safe-mcp", "SAFE", "safe")
+    assert server.command == "/opt/uv"
+    assert server.args[:4] == ("run", "--project", "/opt/safe-mcp", "--no-sync")
+    assert (server.build.server_commit, server.build.uv_lock_sha256, server.build.version) == (
+        _SAFE_COMMIT,
+        _SAFE_LOCK,
+        _SAFE_VERSION,
+    )
+    # The shared machinery (build check, doctor) reads the normalized commit and version.
+    assert (server.build.sasaah_commit, server.build.server_info_version) == (_SAFE_COMMIT, _SAFE_VERSION)
+    assert server.build.exe_sha256 is None  # a Python server pins no executable (spec 0017 section 4.1)
+    assert server.audit_log is False
+    assert tuple(server.roles) == ("main",)
+    assert server.roles["main"].classes == ("session", "call", "long")
+    assert server.roles["main"].call_timeout_s == 10
+    assert server.client_grace_s == 5
+    assert load_servers_config(_write(tmp_path, _safe(extra='product = "SAFE"'))).servers["safe"].product == "SAFE"
+    assert (
+        load_servers_config(_write(tmp_path, _safe() + SAFE_PROGRAM)).host_program("SAFE").executables
+        == ("SAFE.exe",)
+    )
+
+
+_SAFE_FORBIDDEN = [
+    (
+        _safe(
+            roles="""
+[servers.safe.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 10
+[servers.safe.roles.long]
+classes = ["long"]
+call_timeout_s = 20
+"""
+        ),
+        "servers.safe.roles",
+        "single",
+    ),
+    (
+        _safe(
+            roles="""
+[servers.safe.roles.main]
+classes = ["session", "call"]
+call_timeout_s = 10
+"""
+        ),
+        "servers.safe.roles",
+        "long",
+    ),
+    (_safe(extra='toolsets = ["core", "plans"]'), "servers.safe.toolsets", "plans"),
+    (_safe(extra='toolsets = ["view"]'), "servers.safe.toolsets", "view"),
+    (_safe(extra='toolsets = ["HOST_DESIGN"]'), "servers.safe.toolsets", "HOST_DESIGN"),
+    (
+        _safe(args='"safe-mcp", "--host-mode", "launch", "--timeout-fast", "10", "--timeout-normal", "60"'),
+        "servers.safe.args",
+        "--toolsets",
+    ),
+    (
+        _safe(
+            args='"safe-mcp", "--host-mode", "launch", "--toolsets", "core,plans", '
+            '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"'
+        ),
+        "servers.safe.args",
+        "plans",
+    ),
+    (
+        _safe(
+            args='"safe-mcp", "--host-mode", "launch", "--toolsets=core,view", '
+            '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"'
+        ),
+        "servers.safe.args",
+        "view",
+    ),
+    (
+        _safe(
+            args='"safe-mcp", "--host-mode", "launch", "--toolsets", "core,host_design", '
+            '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"'
+        ),
+        "servers.safe.args",
+        "host_design",
+    ),
+    (
+        _safe(
+            args='"safe-mcp", "--toolsets", "core,read,file", '
+            '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"'
+        ),
+        "servers.safe.args",
+        "--host-mode",
+    ),
+    (
+        _safe(
+            args='"safe-mcp", "--host-mode", "attach", "--toolsets", "core,read,file", '
+            '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"'
+        ),
+        "servers.safe.args",
+        "--host-mode",
+    ),
+    (
+        _safe(
+            args='"safe-mcp", "--host-mode=fake", "--toolsets", "core,read,file", '
+            '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"'
+        ),
+        "servers.safe.args",
+        "--host-mode",
+    ),
+    (
+        _safe(
+            args='"safe-mcp", "--host-mode", "launch", "--toolsets", "core,read,file", '
+            '"--timeout-normal", "60", "--timeout-long", "7200"'
+        ),
+        "servers.safe.args",
+        "--timeout-fast",
+    ),
+    (
+        _safe(
+            args='"safe-mcp", "--host-mode", "launch", "--toolsets", "core,read,file", '
+            '"--timeout-fast", "10", "--timeout-long", "7200"'
+        ),
+        "servers.safe.args",
+        "--timeout-normal",
+    ),
+    (
+        _safe(
+            args='"safe-mcp", "--host-mode", "launch", "--toolsets", "core,read,file", '
+            '"--timeout-fast", "10", "--timeout-normal", "60"'
+        ),
+        "servers.safe.args",
+        "--timeout-long",
+    ),
+    (
+        _safe(
+            args='"safe-mcp", "--host-mode", "launch", "--toolsets", "core,read,file", '
+            '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200", '
+            '"--allow-replace-model"'
+        ),
+        "servers.safe.args",
+        "--allow-replace-model",
+    ),
+    (
+        _safe(
+            args='"safe-mcp", "--host-mode", "launch", "--toolsets", "core,read,file", '
+            '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200", '
+            '"--keep-host-on-exit"'
+        ),
+        "servers.safe.args",
+        "--keep-host-on-exit",
+    ),
+    (
+        _safe(
+            args='"safe-mcp", "--host-mode", "launch", "--toolsets", "core,read,file", '
+            '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200", "--no-backup"'
+        ),
+        "servers.safe.args",
+        "--no-backup",
+    ),
+    (
+        _safe(
+            args='"safe-mcp", "--host-mode", "launch", "--host-instance", "4242", '
+            '"--toolsets", "core,read,file", '
+            '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"'
+        ),
+        "servers.safe.args",
+        "--host-instance",
+    ),
+    (
+        _safe().replace("audit_log = false", "audit_log = true"),
+        "servers.safe.audit_log",
+        "audit_log",
+    ),
+    (_safe(extra='product = "ETABS"'), "servers.safe.product", "ETABS"),
+    (
+        _safe(build=f'build = {{ uv_lock_sha256 = "{_SAFE_LOCK}", version = "{_SAFE_VERSION}" }}'),
+        "servers.safe",
+        "server_commit",
+    ),
+    (
+        _safe(build=f'build = {{ server_commit = "{_SAFE_COMMIT}", version = "{_SAFE_VERSION}" }}'),
+        "servers.safe",
+        "uv_lock_sha256",
+    ),
+    (
+        _safe(build=f'build = {{ server_commit = "{_SAFE_COMMIT}", uv_lock_sha256 = "{_SAFE_LOCK}" }}'),
+        "servers.safe",
+        "version",
+    ),
+    (
+        _safe(
+            build=f'build = {{ server_commit = "{_SAFE_COMMIT}", uv_lock_sha256 = "{_SAFE_LOCK}", '
+            f'version = "{_SAFE_VERSION}", sasaah_commit = "{COMMIT}" }}'
+        ),
+        "servers.safe",
+        "sasaah_commit",
+    ),
+    (
+        _safe(
+            build=f'build = {{ server_commit = "{_SAFE_COMMIT}", uv_lock_sha256 = "{_SAFE_LOCK}", '
+            f'version = "{_SAFE_VERSION}", exe_sha256 = "{SHA}" }}'
+        ),
+        "servers.safe",
+        "exe_sha256",
+    ),
+    (
+        _safe(
+            build=f'build = {{ server_commit = "{_SAFE_COMMIT}", uv_lock_sha256 = "{_SAFE_LOCK}", '
+            f'version = "{_SAFE_VERSION}", server_info_version = "0.1.0" }}'
+        ),
+        "servers.safe",
+        "server_info_version",
+    ),
+    (
+        _safe(
+            build=f'build = {{ server_commit = "{_SAFE_COMMIT}", uv_lock_sha256 = "{_SAFE_LOCK}", '
+            f'version = "{_SAFE_VERSION}", addin_paths = ["/a.dll"], addin_sha256 = ["{SHA}"] }}'
+        ),
+        "servers.safe",
+        "add-in",
+    ),
+    (
+        _minimal().replace(
+            f'exe_sha256 = "{SHA}"',
+            f'exe_sha256 = "{SHA}", server_commit = "{_SAFE_COMMIT}"',
+        ),
+        "servers.csi",
+        "server_commit",
+    ),
+    (
+        _minimal().replace(
+            f'exe_sha256 = "{SHA}"',
+            f'exe_sha256 = "{SHA}", uv_lock_sha256 = "{_SAFE_LOCK}"',
+        ),
+        "servers.csi",
+        "uv_lock_sha256",
+    ),
+    (
+        _minimal().replace(
+            f'exe_sha256 = "{SHA}"',
+            f'exe_sha256 = "{SHA}", version = "{_SAFE_VERSION}"',
+        ),
+        "servers.csi",
+        "version",
+    ),
+    (
+        _safe(extra='env = { ENG_TOOLSETS = "core" }'),
+        "servers.safe.env",
+        "ENG_TOOLSETS",
+    ),
+    (
+        _safe(extra='env = { eng_allow_replace_model = "1" }'),
+        "servers.safe.env",
+        "ENG_ALLOW_REPLACE_MODEL",
+    ),
+    (
+        _safe(extra='env = { SAFE_MCP_FAKE_HOST = "1" }'),
+        "servers.safe.env",
+        "SAFE_MCP_FAKE_HOST",
+    ),
+]
+
+
+def test_safe_mcp_section_rules(tmp_path: Path) -> None:
+    """AC1: a second role, a wrong class set, a refused toolset, a missing or refused flag, an audit log,
+    a wrong product, a missing or foreign pin field, a standalone pin field on a CSI section, or an
+    option-alias env name is a ConfigError naming the key."""
+    for text, key, match in _SAFE_FORBIDDEN:
+        with pytest.raises(ConfigError, match=match) as caught:
+            load_servers_config(_write(tmp_path, text))
+        assert caught.value.key == key
