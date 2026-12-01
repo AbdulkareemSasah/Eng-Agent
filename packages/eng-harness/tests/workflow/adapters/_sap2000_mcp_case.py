@@ -72,6 +72,22 @@ def make_sap2000_config(tmp_path: Path, control: Path, *, call_timeout_s: int = 
     )
 
 
+def section_dict(section: Any) -> dict[str, Any]:
+    """The section as raw data for one single validation.
+
+    A validated section carries the normalized pin aliases (`sasaah_commit`,
+    `server_info_version`, derived from `server_commit`/`version` by
+    `ServerConfig._standalone_build`); a second validation refuses the aliases,
+    so they are dropped here and re-derived on the next pass.
+    """
+    data: dict[str, Any] = section.model_dump(mode="json", exclude_none=True)
+    build = data.get("build")
+    if isinstance(build, dict):
+        build.pop("sasaah_commit", None)
+        build.pop("server_info_version", None)
+    return data
+
+
 class SapLaunchInspector:
     """Processes the fake has bound, read from its call record; `terminate` removes a matching one."""
 

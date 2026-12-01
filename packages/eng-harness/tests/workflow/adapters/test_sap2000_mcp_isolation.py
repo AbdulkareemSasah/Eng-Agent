@@ -37,7 +37,11 @@ def test_epochs_independent(tmp_path: Path, control: Path) -> None:
     safe_control.write_text(json.dumps({"faults": [], "seed": {}}))
     sap_section = case.make_sap2000_config(tmp_path, control).servers["sap2000"]
     safe_section = safe_case.make_safe_config(tmp_path, safe_control).servers["safe"]
-    config = ServersConfig(servers={"sap2000": sap_section, "safe": safe_section})
+    # Validated once from plain data: passing the sections back into a new `ServersConfig`
+    # would re-validate them and refuse the adapter's own build-pin fields.
+    config = ServersConfig.model_validate(
+        {"servers": {"sap2000": case.section_dict(sap_section), "safe": case.section_dict(safe_section)}}
+    )
     locks = HostLocks(
         tmp_path / "locks", run_id="b701-iso", engine=ProcessIdentity(os.getpid(), "t0", "python"), clock=clock
     )
@@ -49,11 +53,17 @@ def test_epochs_independent(tmp_path: Path, control: Path) -> None:
         safe_guard = ProcessGuard(safe_inspector, tmp_path / "run-safe", host_exes=[safe_case.SAFE_EXE])
         manager = ServerManager(config, tmp_path / "run")
         sap = SapMcpSession(
-            sessions=manager, guard=sap_guard, inspector=sap_inspector, locks=locks,
+            sessions=manager,
+            guard=sap_guard,
+            inspector=sap_inspector,
+            locks=locks,
             ids=SeededIdSource(b"sap-iso", clock),
         )
         safe = SafeMcpSession(
-            sessions=manager, guard=safe_guard, inspector=safe_inspector, locks=locks,
+            sessions=manager,
+            guard=safe_guard,
+            inspector=safe_inspector,
+            locks=locks,
             ids=SeededIdSource(b"safe-iso", clock),
         )
         async with manager:
@@ -74,7 +84,8 @@ def test_epochs_independent(tmp_path: Path, control: Path) -> None:
 
             revived = await manager.call("sap2000", "main", "sap_get_server_info", {}, CallEffect.READ)
             assert not revived.is_error  # the next call restarts only the lost role
-            assert manager.session_epoch("sap2000") == sap_epoch_0 + 1
+            # The loss (+1) and the restart (+1) both raise the epoch; the other server stays at its own.
+            assert manager.session_epoch("sap2000") == sap_epoch_0 + 2
             assert manager.session_epoch("safe") == safe_epoch_0
             assert manager.role_session("sap2000", "main") > sap_role_0
             assert manager.role_session("safe", "main") == safe_role_0
