@@ -4,8 +4,10 @@ The reader runs the real engine path (the real `ServerManager` against the fake
 server process) and maps every state list to its neutral kind. The adapter import
 is at the top so a missing module fails the test. One test reads the default
 footing model twice (equal fingerprints), a seeded variant (different
-fingerprint, skipped rows left out with info issues), and two seeded broken
-variants (unexpected replies); a second test arms the partial-page fault.
+fingerprint, skipped rows left out with info issues), and broken variants
+(unexpected replies, a closed model, a malformed load); a second test arms the
+partial-page fault. Error assertions run inside the manager block: an error
+raised through the manager exit arrives grouped by the task group.
 """
 
 import json
@@ -36,9 +38,21 @@ def _seeded_control(tmp_path: Path, name: str, model: dict[str, Any]) -> Path:
 
 
 async def _read_on(
-    tmp_path: Path, run: str, control: Path, clock: FixedClock, ids: SeededIdSource, *, open_model: bool = True
+    tmp_path: Path,
+    run: str,
+    control: Path,
+    clock: FixedClock,
+    ids: SeededIdSource,
+    *,
+    open_model: bool = True,
+    expect_error: bool = False,
 ) -> Any:
-    """Open a model copy on the fake behind `control` and return the state read."""
+    """Open a model copy on the fake behind `control` and return the state read.
+
+    With `expect_error`, assert the read raises inside the manager block and return
+    the `ExceptionInfo`: an error raised through the manager exit arrives grouped
+    by the task group, so the test must catch it before the exit.
+    """
     config = case.make_safe_config(tmp_path, control)
     manager = ServerManager(config, tmp_path / run)
     async with manager:
@@ -57,7 +71,11 @@ async def _read_on(
             result = await manager.call("safe", "main", tool, arguments, effect)
             return result.model_dump(by_alias=True, mode="json")
 
-        return await SafeStateReader(call=call, ids=ids).read()
+        if not expect_error:
+            return await SafeStateReader(call=call, ids=ids).read()
+        with pytest.raises(ContractError) as refused:
+            await SafeStateReader(call=call, ids=ids).read()
+        return refused
 
 
 def test_kinds_and_fingerprint(tmp_path: Path, control: Path) -> None:
@@ -223,52 +241,61 @@ def test_kinds_and_fingerprint(tmp_path: Path, control: Path) -> None:
             ("COMBINATION_NOT_MAPPED", "WEIRD"),
         }
 
-        with pytest.raises(ContractError) as missing:
-            await _read_on(
-                tmp_path, "run4", _seeded_control(tmp_path, "control3.json", {"area_details": []}), clock, ids
-            )
+        missing = await _read_on(
+            tmp_path,
+            "run4",
+            _seeded_control(tmp_path, "control3.json", {"area_details": []}),
+            clock,
+            ids,
+            expect_error=True,
+        )
         assert missing.value.detail.code is ErrorCode.HOST_ERROR
         assert missing.value.detail.host_code == "UNEXPECTED_REPLY"
         assert missing.value.detail.host_method == "safe_get_area_details"
 
-        with pytest.raises(ContractError) as closed:
-            await _read_on(
-                tmp_path, "run6", _seeded_control(tmp_path, "control5.json", {}), clock, ids, open_model=False
-            )
+        closed = await _read_on(
+            tmp_path,
+            "run6",
+            _seeded_control(tmp_path, "control5.json", {}),
+            clock,
+            ids,
+            open_model=False,
+            expect_error=True,
+        )
         assert closed.value.detail.code is ErrorCode.PRECONDITION_FAILED
         assert closed.value.detail.precondition is not None
         assert closed.value.detail.precondition.value == "model_open"
 
-        with pytest.raises(ContractError) as non_number:
-            await _read_on(
+        non_number = await _read_on(
+            tmp_path,
+            "run5",
+            _seeded_control(
                 tmp_path,
-                "run5",
-                _seeded_control(
-                    tmp_path,
-                    "control4.json",
-                    {
-                        "assigned": [
-                            {
-                                "object_type": "point",
-                                "object_name": "P1",
-                                "load_pattern": "Dead",
-                                "load_type": "Force",
-                                "direction": 10,
-                                "direction_name": "Gravity",
-                                "csys": "Global",
-                                "fx_kN": 10.0,
-                                "fy_kN": 20.0,
-                                "fz_kN": None,
-                                "mx_kNm": 1.0,
-                                "my_kNm": 2.0,
-                                "mz_kNm": 3.0,
-                            }
-                        ]
-                    },
-                ),
-                clock,
-                ids,
-            )
+                "control4.json",
+                {
+                    "assigned": [
+                        {
+                            "object_type": "point",
+                            "object_name": "P1",
+                            "load_pattern": "Dead",
+                            "load_type": "Force",
+                            "direction": 10,
+                            "direction_name": "Gravity",
+                            "csys": "Global",
+                            "fx_kN": 10.0,
+                            "fy_kN": 20.0,
+                            "fz_kN": None,
+                            "mx_kNm": 1.0,
+                            "my_kNm": 2.0,
+                            "mz_kNm": 3.0,
+                        }
+                    ]
+                },
+            ),
+            clock,
+            ids,
+            expect_error=True,
+        )
         assert non_number.value.detail.code is ErrorCode.HOST_ERROR
         assert non_number.value.detail.host_code == "UNEXPECTED_REPLY"
         assert non_number.value.detail.host_method == "safe_get_assigned_loads"
@@ -283,8 +310,7 @@ def test_partial_raises(tmp_path: Path, control: Path) -> None:
     case.arm_fault(control, "partial_page", "safe_list_joints")
 
     async def body() -> None:
-        with pytest.raises(ContractError) as refused:
-            await _read_on(tmp_path, "run", control, clock, ids)
+        refused = await _read_on(tmp_path, "run", control, clock, ids, expect_error=True)
         assert refused.value.detail.code is ErrorCode.LIMIT_EXCEEDED
         assert refused.value.detail.received == 4  # the joints page arrived but is incomplete
 
