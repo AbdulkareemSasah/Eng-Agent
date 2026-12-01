@@ -572,6 +572,194 @@ def test_idea_env_keys_refused(tmp_path: Path, name: str) -> None:
 
 SAP2000_PROGRAM = '\n[host_programs.sap2000]\nexecutables = ["SAP2000.exe"]\n'
 
+_ETABS_COMMIT = "e" * 40
+_ETABS_LOCK = "f" * 64
+_ETABS_VERSION = "0.1.0"
+
+
+def _etabs_roles() -> str:
+    return """
+[servers.etabs_mcp.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 10
+"""
+
+
+def _etabs(
+    *,
+    args: str = '"serve", "--toolsets", "core,read"',
+    extra: str = "",
+    roles: str | None = None,
+    build: str | None = None,
+) -> str:
+    """A `[servers.etabs_mcp]` section of spec 0016 section 4.2 (plan 0016 T1)."""
+    pin = build or (
+        f'build = {{ etabs_mcp_commit = "{_ETABS_COMMIT}", '
+        f'uv_lock_sha256 = "{_ETABS_LOCK}", version = "{_ETABS_VERSION}" }}'
+    )
+    return f"""
+[servers.etabs_mcp]
+adapter = "etabs-mcp"
+command = "/opt/etabs-mcp/etabs-mcp"
+args = [{args}]
+client_grace_s = 5
+{pin}
+host_key = "etabs"
+audit_log = false
+{extra}
+{roles if roles is not None else _etabs_roles()}
+"""
+
+
+def test_etabs_mcp_server_section(tmp_path: Path) -> None:
+    """AC1: the etabs-mcp section holds the adapter, the build pin, the flags and one role (product ETABS)."""
+    server = load_servers_config(_write(tmp_path, _etabs())).servers["etabs_mcp"]
+    assert (server.adapter, server.product, server.host_key) == ("etabs-mcp", "ETABS", "etabs")
+    assert server.command == "/opt/etabs-mcp/etabs-mcp"
+    assert server.args == ("serve", "--toolsets", "core,read")
+    assert (server.build.etabs_mcp_commit, server.build.uv_lock_sha256, server.build.version) == (
+        _ETABS_COMMIT,
+        _ETABS_LOCK,
+        _ETABS_VERSION,
+    )
+    # The shared machinery (build check, doctor) reads the normalized commit and version.
+    assert (server.build.sasaah_commit, server.build.server_info_version) == (_ETABS_COMMIT, _ETABS_VERSION)
+    assert server.audit_log is False
+    assert tuple(server.roles) == ("main",)
+    assert server.roles["main"].classes == ("session", "call", "long")
+    assert load_servers_config(_write(tmp_path, _etabs(extra='product = "ETABS"'))).servers[
+        "etabs_mcp"
+    ].product == ("ETABS")
+    # Attach is the server default: --host-instance without --host-mode attaches by pid.
+    attached = load_servers_config(
+        _write(tmp_path, _etabs(args='"serve", "--toolsets", "core,read", "--host-instance", "4242"'))
+    ).servers["etabs_mcp"]
+    assert attached.args[-1] == "4242"
+
+
+_ETABS_FORBIDDEN = [
+    (_etabs(extra='toolsets = ["core", "plans"]'), "servers.etabs_mcp.toolsets", "plans"),
+    (_etabs(args='"serve", "--toolsets", "core,read,plans"'), "servers.etabs_mcp.args", "plans"),
+    (_etabs(args='"serve", "--toolsets=core,plans"'), "servers.etabs_mcp.args", "plans"),
+    (_etabs(args='"serve", "--host-mode", "launch"'), "servers.etabs_mcp.args", "--toolsets"),
+    (_etabs(extra="audit_log = true"), "servers.etabs_mcp.audit_log", "audit_log"),
+    (
+        _etabs(args='"serve", "--toolsets", "core,read", "--host-mode", "launch", "--host-instance", "4242"'),
+        "servers.etabs_mcp.args",
+        "--host-instance",
+    ),
+    (
+        _etabs(
+            build=f'build = {{ sasaah_commit = "{COMMIT}", exe_sha256 = "{SHA}", '
+            f'etabs_mcp_commit = "{_ETABS_COMMIT}", uv_lock_sha256 = "{_ETABS_LOCK}", '
+            f'version = "{_ETABS_VERSION}" }}'
+        ),
+        "servers.etabs_mcp",
+        "sasaah_commit",
+    ),
+    (
+        _etabs(
+            build=f'build = {{ etabs_mcp_commit = "{_ETABS_COMMIT}", uv_lock_sha256 = "{_ETABS_LOCK}", '
+            f'version = "{_ETABS_VERSION}", exe_sha256 = "{SHA}" }}'
+        ),
+        "servers.etabs_mcp",
+        "exe_sha256",
+    ),
+    (
+        _etabs(
+            build=f'build = {{ etabs_mcp_commit = "{_ETABS_COMMIT}", uv_lock_sha256 = "{_ETABS_LOCK}", '
+            f'version = "{_ETABS_VERSION}", server_info_version = "0.1.0" }}'
+        ),
+        "servers.etabs_mcp",
+        "server_info_version",
+    ),
+    (
+        _etabs(
+            build=f'build = {{ etabs_mcp_commit = "{_ETABS_COMMIT}", uv_lock_sha256 = "{_ETABS_LOCK}", '
+            f'version = "{_ETABS_VERSION}", addin_paths = ["/a.dll"] }}'
+        ),
+        "servers.etabs_mcp",
+        "addin",
+    ),
+    (
+        _etabs(build=f'build = {{ uv_lock_sha256 = "{_ETABS_LOCK}", version = "{_ETABS_VERSION}" }}'),
+        "servers.etabs_mcp",
+        "etabs_mcp_commit",
+    ),
+    (
+        _etabs(build=f'build = {{ etabs_mcp_commit = "{_ETABS_COMMIT}", version = "{_ETABS_VERSION}" }}'),
+        "servers.etabs_mcp",
+        "uv_lock_sha256",
+    ),
+    (
+        _etabs(
+            build=f'build = {{ etabs_mcp_commit = "{_ETABS_COMMIT}", uv_lock_sha256 = "{_ETABS_LOCK}" }}'
+        ),
+        "servers.etabs_mcp",
+        "version",
+    ),
+    (
+        _etabs(args='"serve", "--toolsets", "core,read", "--allow-replace-model"'),
+        "servers.etabs_mcp.args",
+        "--allow-replace-model",
+    ),
+    (_etabs(extra='product = "SAFE"'), "servers.etabs_mcp.product", "SAFE"),
+    (
+        _minimal().replace(
+            f'exe_sha256 = "{SHA}"',
+            f'exe_sha256 = "{SHA}", etabs_mcp_commit = "{_ETABS_COMMIT}"',
+        ),
+        "servers.csi",
+        "etabs_mcp_commit",
+    ),
+    (
+        _minimal().replace(
+            f'exe_sha256 = "{SHA}"',
+            f'exe_sha256 = "{SHA}", version = "{_ETABS_VERSION}"',
+        ),
+        "servers.csi",
+        "version",
+    ),
+]
+
+
+def test_etabs_mcp_forbidden_options(tmp_path: Path) -> None:
+    """AC1: a plans toolset, a missing --toolsets flag, an audit log, a launch host-instance, a
+    missing or foreign pin field, a replace-model flag, or etabs pin fields on a CSI section is a
+    ConfigError naming the key."""
+    for text, key, match in _ETABS_FORBIDDEN:
+        with pytest.raises(ConfigError, match=match) as caught:
+            load_servers_config(_write(tmp_path, text))
+        assert caught.value.key == key
+
+
+def test_etabs_mcp_single_topology(tmp_path: Path) -> None:
+    """AC3: etabs-mcp binds one instance per process, so a second role is refused, as is a role
+    that does not serve the session, call and long classes."""
+    two = _etabs(
+        roles="""
+[servers.etabs_mcp.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 10
+[servers.etabs_mcp.roles.long]
+classes = ["long"]
+call_timeout_s = 20
+"""
+    )
+    with pytest.raises(ConfigError, match="single") as caught:
+        load_servers_config(_write(tmp_path, two))
+    assert caught.value.key == "servers.etabs_mcp.roles"
+    narrow = _etabs(
+        roles="""
+[servers.etabs_mcp.roles.main]
+classes = ["session", "call"]
+call_timeout_s = 10
+"""
+    )
+    with pytest.raises(ConfigError, match="long") as caught:
+        load_servers_config(_write(tmp_path, narrow))
+    assert caught.value.key == "servers.etabs_mcp.roles"
+
 
 def test_sap2000_server_section(tmp_path: Path) -> None:
     """AC1: `[servers.csi_sap2000]` runs the same executable with its own product, host key, roles and timeouts."""

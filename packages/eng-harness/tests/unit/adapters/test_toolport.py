@@ -367,3 +367,76 @@ def test_wiring_is_checked_when_the_port_is_built(
     Rig(run_dir, store, ids, clock, allowlist=with_long)  # the long role serves it
     with pytest.raises(ValueError, match="csi_long_read"):  # no role serves the class
         Rig(run_dir, store, ids, clock, allowlist=with_long, config=_config(long_role=False))
+
+
+class EtabsStubArgs(ParamModel):
+    """A stub canonical model for the etabs entries: the T4 to T6 argument models land later (plan 0016 T1)."""
+
+    model: str
+
+
+def _etabs_stub_reader(reply: Mapping[str, Any], binding: Binding) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A stub reader for the etabs entries: the T4 and T6 readers land later (plan 0016 T1)."""
+    return {"value": dict(reply)}, {}
+
+
+def _etabs_port(
+    run_dir: Path, store: ResultStore, ids: SeededIdSource, clock: Any
+) -> tuple[AdapterToolPort, FakeCaller]:
+    """An AdapterToolPort over the packaged etabs-mcp allowlist with stub models and readers."""
+    from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
+
+    allowlist = etabs_mcp_allowlist()
+    ledger = WriteLedger(run_dir)
+    caller = FakeCaller(ledger)
+    binder = FakeBinder(Binding(target=TARGET, units_system="kN_m_C", host=HOST, pre_image_ref=PRE_IMAGE))
+    models = {tool.args_model: EtabsStubArgs for tool in allowlist.tools}
+    readers = {tool.name: _etabs_stub_reader for tool in allowlist.tools}
+    config = ServersConfig.model_validate(
+        {
+            "servers": {
+                "etabs_mcp": {
+                    "adapter": "etabs-mcp",
+                    "command": os.path.abspath(os.sep + "opt"),
+                    "args": ["serve", "--toolsets", "core,read"],
+                    "client_grace_s": 5,
+                    "build": {
+                        "etabs_mcp_commit": "e" * 40,
+                        "uv_lock_sha256": "f" * 64,
+                        "version": "0.1.0",
+                    },
+                    "host_key": "etabs",
+                    "audit_log": False,
+                    "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 10}},
+                }
+            },
+        }
+    )
+    port = AdapterToolPort(
+        allowlist=allowlist,
+        config=config,
+        server="etabs_mcp",
+        caller=caller,
+        binder=binder,
+        store=store,
+        ledger=ledger,
+        clock=clock,
+        ids=ids,
+        check=CHECK,
+        arg_models=models,
+        readers=readers,
+    )
+    return port, caller
+
+
+def test_etabs_not_allowlisted(run_dir: Path, store: ResultStore, ids: SeededIdSource, clock: Any) -> None:
+    """AC7: an etabs_* tool outside the allowlist (and any CSI tool) is INVALID_ARGUMENT, and nothing is sent."""
+    port, caller = _etabs_port(run_dir, store, ids, clock)
+    for name in ("etabs_run_script", "etabs_nothing", "csi_list_frames"):
+        with pytest.raises(ContractError) as described:
+            asyncio.run(port.describe(name))
+        assert described.value.detail.code is ErrorCode.INVALID_ARGUMENT
+        with pytest.raises(ContractError) as called:
+            asyncio.run(port.call(name, {"model": "main"}, op_id="op-1", model="main"))
+        assert called.value.detail.code is ErrorCode.INVALID_ARGUMENT
+    assert caller.calls == []
