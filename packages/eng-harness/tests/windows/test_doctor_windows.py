@@ -252,6 +252,143 @@ def test_etabs_mcp_integrity_level(tmp_path: Path) -> None:
     assert all(not call.startswith("Set") for call in medium.calls)
 
 
+def _generic_report(
+    doctor: Any, tmp_path: Path, tokens: Any, running: list[ProcessIdentity], facts: Any, install: str
+) -> Any:
+    """The doctor report over a generic-mcp section (plan 0022 T5; spec 0022 AC11)."""
+    from io import StringIO
+
+    from eng_harness.adapters.generic_mcp import load_profile
+
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    exe = tmp_path / "test-mcp"
+    exe.write_bytes(b"server")
+    config = tmp_path / "harness.toml"
+    profile = load_profile(
+        (Path(__file__).resolve().parents[1] / "fakes" / "generic_mcp" / "profile.toml").read_text(encoding="utf-8"),
+        "profile.toml",
+    )
+    config.write_text(
+        "\n".join(
+            [
+                "[servers.draw]",
+                'adapter = "generic-mcp"',
+                f"command = {json.dumps(str(exe))}",
+                'args = ["serve", "--toolsets", "core,read"]',
+                "client_grace_s = 5",
+                "max_restarts_per_run = 1",
+                "shutdown_grace_s = 5",
+                'build = { version = "0.1.0" }',
+                'host_key = "test"',
+                'profile = "test_fake"',
+                "",
+                "[servers.draw.roles.main]",
+                'classes = ["session", "call", "long"]',
+                "call_timeout_s = 30",
+                "",
+                "[host_programs.test]",
+                'executables = ["test.exe"]',
+                f"install_dirs = [{json.dumps(install)}]",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    deps = doctor.DoctorDeps(
+        env={"ENG_WORKSPACE": str(tmp_path / "ws")},
+        which=lambda name: "/usr/bin/uv" if name == "uv" else None,
+        uv_version=lambda: "uv 0.9.0",
+        implementation="CPython",
+        version=(3, 14),
+        location=FakeLocationProbe(),
+        programs=_Dirs(),
+        roles=facts,
+        allowlist_for=lambda _adapter: profile,
+        inspector=_Procs(running),
+        tokens=tokens,
+        home=tmp_path / "home",
+        windows=True,
+    )
+    buf = StringIO()
+    doctor.run(config, json_output=True, show_paths=False, out=buf, deps=deps)
+    return doctor.DoctorReport.model_validate_json(buf.getvalue())
+
+
+def _generic_facts(doctor: Any, status: dict[str, Any] | None, error: str | None = None) -> Any:
+    """Fake live facts for the generic-mcp role: the fake's server-info shape, or an inspection error."""
+    schemas = {
+        tool["name"]: tool["input_schema"]
+        for tool in json.loads(
+            (Path(__file__).resolve().parents[1] / "fakes" / "generic_mcp" / "schemas.json").read_text(encoding="utf-8")
+        )["tools"]
+    }
+
+    class _Facts:
+        def inspect(self, config: Any, run_dir: Path) -> dict[Any, Any]:
+            return {("draw", "main"): doctor.RoleFacts(schemas, status, error)}
+
+    return _Facts()
+
+
+def test_generic_mcp_integrity_level(tmp_path: Path) -> None:
+    """AC11 on Windows: the generic rows pass and a host token that cannot be read is skip. Nothing is changed."""
+    import eng_harness.doctor as doctor
+
+    host = ProcessIdentity(pid=42, started_at="100", exe_name="test.exe")
+    install = str(tmp_path / "test")
+    status = {
+        "ok": True,
+        "kind": "test.server_info/1",
+        "summary": {"toolsets_count": 4, "version": "0.1.0"},
+        "data": {
+            "capabilities": {"dwg_conversion": False, "reconcile": True, "sessions": True},
+            "server": "test-mcp",
+            "toolsets": ["convert", "core", "edit", "read"],
+            "version": "0.1.0",
+        },
+        "complete": True,
+        "warnings": [],
+        "provenance": {"tool": "test-mcp/test_get_server_info", "tool_version": "0.1.0"},
+    }
+    medium = _Tokens(MEDIUM, {42: MEDIUM})
+    report = _generic_report(doctor, tmp_path / "medium", medium, [host], _generic_facts(doctor, status), install)
+    by_name = {item.name: item for item in report.checks}
+    assert by_name["server executable draw"].status == "ok"
+    assert by_name["generic-mcp pinned build draw"].status == "ok"
+    assert by_name["test_get_server_info draw"].status == "ok"
+    assert "0.1.0" in by_name["test_get_server_info draw"].detail
+    assert by_name["tool-list fingerprint draw/main"].status == "ok"
+    assert "matches the profile" in by_name["tool-list fingerprint draw/main"].detail
+    assert by_name["installed host programs"].status == "ok"
+    levels = [item for item in report.checks if item.name.startswith("integrity level")]
+    assert [(item.name, item.status) for item in levels] == [
+        ("integrity level", "ok"),
+        ("integrity level test.exe", "ok"),
+    ]
+
+    unreadable = _generic_report(
+        doctor, tmp_path / "skip", _Tokens(MEDIUM, {42: None}), [host], _generic_facts(doctor, status), install
+    )
+    skipped = [item for item in unreadable.checks if item.name.startswith("integrity level")]
+    assert [(item.name, item.status) for item in skipped] == [
+        ("integrity level", "ok"),
+        ("integrity level test.exe", "skip"),
+    ]
+    assert "cannot be read" in skipped[1].detail
+
+    refused = _generic_report(
+        doctor,
+        tmp_path / "refused",
+        _Tokens(MEDIUM, {42: MEDIUM}),
+        [host],
+        _generic_facts(doctor, None, "the role was not inspected"),
+        install,
+    )
+    failed = {item.name: item for item in refused.checks}
+    assert failed["test_get_server_info draw"].status == "fail"
+    assert all(not call.startswith("Set") for call in medium.calls)
+
+
 def test_integrity_level(tmp_path: Path) -> None:
     """Warn when the process is not medium; a host token that cannot be read is skip. Nothing is changed."""
     import eng_harness.doctor as doctor

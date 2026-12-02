@@ -10,7 +10,13 @@ import pytest
 from mcp import types
 
 from eng_harness.servers import BuildPin
-from eng_harness.servers._buildcheck import BuildExpectation, Observed, check_build, tool_list_fingerprint
+from eng_harness.servers._buildcheck import (
+    BuildExpectation,
+    GenericExpectation,
+    Observed,
+    check_build,
+    tool_list_fingerprint,
+)
 
 COMMIT = "a" * 40
 OTHER_COMMIT = "c" * 40
@@ -584,3 +590,61 @@ op_id_param = "op_id"
         assert failed.ok is False
         assert failed.reason is not None
         assert keyword in failed.reason.lower()
+
+
+def _generic_want() -> GenericExpectation:
+    """A version-only pin over the profiled tools (the third-party pin variant of spec 0022 AC11)."""
+    return GenericExpectation(
+        server_commit=None,
+        version="1.0",
+        tool_fingerprint=tool_list_fingerprint(_GENERIC_SCHEMAS),
+        tool_names=frozenset(_GENERIC_SCHEMAS),
+    )
+
+
+@pytest.mark.parametrize(
+    ("what", "keyword"),
+    [
+        ("info_version", "serverinfo"),
+        ("info_missing", "serverinfo"),
+        ("missing_tool", "test_check_model"),
+        ("run_script", "csi_run_script"),
+        ("idea_hatch", "idea_run_script"),
+        ("revit_code", "revit_send_code_to_revit"),
+        ("object_add", "csi_object_add"),
+        ("fingerprint", "fingerprint"),
+    ],
+)
+def test_generic_each_mismatch(what: str, keyword: str) -> None:
+    """AC11: any version, tool-list or fingerprint mismatch fails the generic check with the reason."""
+    from eng_harness.servers._buildcheck import check_generic_build
+
+    want = _generic_want()
+    match what:
+        case "info_version":
+            seen = _generic_seen(server_info=types.Implementation(name="test-mcp", version="9.9"))
+        case "info_missing":
+            seen = _generic_seen(server_info=None)
+        case "missing_tool":
+            seen = replace(_generic_seen(), tools={"test_add_entities": _GENERIC_SCHEMAS["test_add_entities"]})
+        case "run_script" | "idea_hatch" | "object_add" | "revit_code":
+            name = {
+                "run_script": "csi_run_script",
+                "idea_hatch": "idea_run_script",
+                "object_add": "csi_object_add",
+                "revit_code": "revit_send_code_to_revit",
+            }[what]
+            seen = _generic_seen({name: {"type": "object"}})
+        case "fingerprint":
+            seen = _generic_seen(
+                {
+                    "test_add_entities": {
+                        "type": "object",
+                        "properties": {"x": {"type": "string"}},
+                    }
+                }
+            )
+    check = check_generic_build("dxf_mcp", want, seen)
+    assert check.ok is False
+    assert check.reason is not None
+    assert keyword in check.reason.lower()
