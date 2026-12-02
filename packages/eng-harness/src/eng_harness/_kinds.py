@@ -275,6 +275,16 @@ class SafeAnalysisMessages(BaseModel):
     messages: list[SafeAnalysisMessage]
 
 
+class EtabsAnalysisMessages(BaseModel):
+    """`harness.etabs_analysis_messages/1`: the host's analysis-messages table rows as read (spec 0016 §4.10)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    table: Name
+    columns: list[str]
+    rows: list[list[JsonValue]]
+
+
 HARNESS_KINDS = NEUTRAL_KINDS.extend(
     {
         "harness.journal_blob/1": Value,
@@ -289,6 +299,7 @@ HARNESS_KINDS = NEUTRAL_KINDS.extend(
         "harness.base_reactions/1": BaseReactions,  # plan 0008 T7; spec 0008 section 4.6, AC23 (B-585)
         "harness.safe_analysis_status/1": SafeAnalysisStatus,  # plan 0017 T8; spec 0017 section 4.6, AC21
         "harness.safe_analysis_messages/1": SafeAnalysisMessages,  # plan 0017 T8; spec 0017 section 4.6, AC19
+        "harness.etabs_analysis_messages/1": EtabsAnalysisMessages,  # plan 0016 T10; spec 0016 §4.10, AC23
     }
 ).extend(CALC_KINDS | FOOTING_KINDS | EDIT_CYCLE_KINDS | CSI_KINDS | COLUMN_DESIGN_KINDS | REVIT_KINDS)
 """Neutral, harness, calc, footing, edit-cycle, CSI, column and Revit kinds (0011 §4.5)."""
