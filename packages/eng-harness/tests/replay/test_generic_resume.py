@@ -73,8 +73,9 @@ def test_crash_matrix(
             op = "op-cut-1"
             args = _cut_args(cut, drawing_id, op)
             _arm(control, "crash_during_call", cut)
+            # The cut goes through the spy so the never-resent proof below sees every write.
             with pytest.raises(ToolFailed) as lost:
-                await manager.call("test", "main", cut, args, CallEffect.WRITE)
+                await rig.caller.call("test", "main", cut, args, CallEffect.WRITE)
             assert lost.value.detail.code is ErrorCode.TIMEOUT_UNKNOWN_OUTCOME
             # The role restarts on the next call against the persisted snapshot; the cut crashed
             # before dispatch, so its reconcile answers never-applied.
@@ -83,7 +84,7 @@ def test_crash_matrix(
             assert found.outcome == "not_applied"
             report = cast(dict[str, Any], rig.store.payload(found.evidence[0].ref)["value"])
             assert "no journal entry for op_id 'op-cut-1'" in report["reason"]
-            resent = await manager.call("test", "main", cut, args, CallEffect.WRITE)
+            resent = await rig.caller.call("test", "main", cut, args, CallEffect.WRITE)
             assert resent.is_error is False
             again = await rig.port.reconcile(cut, args, op)
             assert again.outcome == "applied"

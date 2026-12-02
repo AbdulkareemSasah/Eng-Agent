@@ -139,7 +139,7 @@ def test_reconcile_unknown_op_id_not_applied(
 _VARIANT = """\
 adapter = "generic-mcp"
 server = "test-mcp"
-fingerprint = "ab0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab"
+fingerprint = "abababababababababababababababababababababababababababababababab"
 fingerprint_source = "synthetic"
 
 [build]
@@ -156,6 +156,12 @@ name = "test_add_entities"
 kind = "write"
 timeout_class = "normal"
 effect = "write"
+
+[[tool]]
+name = "test_list_entities"
+kind = "read"
+timeout_class = "normal"
+effect = "read"
 """
 
 
