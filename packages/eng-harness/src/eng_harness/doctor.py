@@ -300,6 +300,9 @@ def _collect(config: ServersConfig, deps: DoctorDeps, show: bool, extra: Sequenc
     missed, statuses = RoleFacts({}, None, "the role was not inspected"), []
     revit_providers: list[CheckProvider] = []
     for name, server in config.servers.items():
+        looked_up = deps.allowlist_for(server.adapter)
+        # A profile is only meaningful on its own adapter; anywhere else the section has no allowlist.
+        allow = None if isinstance(looked_up, GenericProfile) else looked_up
         shown, path, title = _shown(server.command, show), Path(server.command), f"server executable {name}"
         if server.adapter == _SAP2000_ADAPTER:
             # Spec 0018 section 4.10: the command exists; there is no exe hash, so no digest
@@ -316,7 +319,6 @@ def _collect(config: ServersConfig, deps: DoctorDeps, show: bool, extra: Sequenc
             digest, pin = hashlib.sha256(path.read_bytes()).hexdigest(), server.build.exe_sha256
             state = "matches" if digest == pin else "differs from"
             rows.append(_row(title, "ok" if digest == pin else "fail", f"{shown} SHA-256 {digest} {state} {pin}"))
-        allow = deps.allowlist_for(server.adapter)
         if server.adapter == _REVIT_ADAPTER:
             # AC32: Revit checks are a CheckProvider; CSI fingerprint/flags do not apply.
             revit_providers.append(RevitChecks(name, server, facts, show))
@@ -340,8 +342,7 @@ def _collect(config: ServersConfig, deps: DoctorDeps, show: bool, extra: Sequenc
             # serves every class on its one role); the profile comes from the injected lookup in tests
             # and from the packaged profiles in production.
             role_name = next(iter(server.roles))
-            seen = deps.allowlist_for(server.adapter)
-            profile = seen if isinstance(seen, GenericProfile) else _doctor_profile(server.profile)
+            profile = looked_up if isinstance(looked_up, GenericProfile) else _doctor_profile(server.profile)
             rows.extend(_generic_checks(name, role_name, server, facts.get((name, role_name)) or missed, profile))
             continue
         for role in server.roles:
@@ -383,8 +384,8 @@ def _collect(config: ServersConfig, deps: DoctorDeps, show: bool, extra: Sequenc
     found: dict[str, str] = {}
     for server in config.servers.values():
         # A reviewed profile serves every tool it declares, so only an allowlist names unreleased tools.
-        if isinstance(allow := deps.allowlist_for(server.adapter), Allowlist):
-            found.update(allow.unreleased_tools())
+        if isinstance(packaged := deps.allowlist_for(server.adapter), Allowlist):
+            found.update(packaged.unreleased_tools())
     found.update(config.unreleased_tools())
     released = ", ".join(f"{name} ({record})" for name, record in sorted(found.items()))
     rows.append(_row("unreleased tools", "warn" if found else "ok", released or "none"))
@@ -575,9 +576,9 @@ def _doctor_profile(name: str | None) -> GenericProfile | None:
         return None
     try:
         text = (
-            resources.files("eng_harness.adapters.generic_mcp").joinpath(f"profiles/{name}.toml").read_text(
-                encoding="utf-8"
-            )
+            resources.files("eng_harness.adapters.generic_mcp")
+            .joinpath(f"profiles/{name}.toml")
+            .read_text(encoding="utf-8")
         )
     except OSError:
         return None
