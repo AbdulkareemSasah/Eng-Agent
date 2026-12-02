@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict
 
 from eng_harness.adapters import Allowlist
 from eng_harness.adapters.csi import csi_allowlist
+from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
 from eng_harness.adapters.idea import idea_allowlist
 from eng_harness.adapters.idea._replies import parse_status as parse_idea_status
 from eng_harness.errors import ToolFailed
@@ -41,6 +42,8 @@ _REVIT_ADAPTER = "sasaah-revit-mcp"  # spec 0011 section 4.2
 _REVIT_STATUS_TOOL = "revit_connection_status"  # S-12 inventory; build check (plan 0011 T4)
 _IDEA_ADAPTER = "sasaah-idea-mcp"  # spec 0014 §4.2
 _IDEA_STATUS_TOOL = "idea_status"
+_ETABS_ADAPTER = "etabs-mcp"  # spec 0016 section 4.2
+_ETABS_STATUS_TOOL = "etabs_get_server_info"  # the build check status tool (plan 0016 T3)
 # Spec 0011 section 4.4: bridge-destructive MCP names (kind destructive).
 _REVIT_DESTRUCTIVE = frozenset(
     {
@@ -248,7 +251,11 @@ def default_deps() -> DoctorDeps:
 
 
 def _doctor_allowlist(adapter: str) -> Allowlist | None:
-    load = {"sasaah-csi-mcp": csi_allowlist, _IDEA_ADAPTER: idea_allowlist}.get(adapter)
+    load = {
+        "sasaah-csi-mcp": csi_allowlist,
+        _IDEA_ADAPTER: idea_allowlist,
+        _ETABS_ADAPTER: etabs_mcp_allowlist,
+    }.get(adapter)
     return load() if load is not None else None
 
 
@@ -280,6 +287,11 @@ def _collect(config: ServersConfig, deps: DoctorDeps, show: bool, extra: Sequenc
         shown, path, title = _shown(server.command, show), Path(server.command), f"server executable {name}"
         if not path.is_file():
             rows.append(_row(title, "fail", f"{shown} is missing"))
+        elif server.build.exe_sha256 is None:
+            # A standalone server pins no executable hash (ADR-0037): the entry point only has
+            # to exist; the adapter's own rows check the pinned version instead (spec 0016 AC19).
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            rows.append(_row(title, "ok", f"{shown} SHA-256 {digest}; no executable hash pinned"))
         else:
             digest, pin = hashlib.sha256(path.read_bytes()).hexdigest(), server.build.exe_sha256
             state = "matches" if digest == pin else "differs from"
@@ -291,6 +303,12 @@ def _collect(config: ServersConfig, deps: DoctorDeps, show: bool, extra: Sequenc
             continue
         if server.adapter == _IDEA_ADAPTER:
             rows.extend(_idea_checks(name, server, facts.get((name, "main")) or missed, allow))
+            continue
+        if server.adapter == _ETABS_ADAPTER:
+            # AC19: the etabs-mcp rows replace the CSI fingerprint and flags (the single topology
+            # serves every class on its one role).
+            role = next(iter(server.roles))
+            rows.extend(_etabs_checks(name, role, server, facts.get((name, role)) or missed, allow))
             continue
         for role in server.roles:
             hit = facts.get((name, role)) or missed
@@ -409,6 +427,49 @@ def _idea_checks(name: str, server: ServerConfig, facts: RoleFacts, allowlist: A
     return [*rows, _row(f"IDEA route {name}", "ok" if ready else "fail", detail)]
 
 
+def _etabs_checks(
+    name: str, role: str, server: ServerConfig, facts: RoleFacts, allowlist: Allowlist | None
+) -> list[Check]:
+    """ETABS doctor rows (plan 0016 T7; spec 0016 AC19): pin, live version, tool-list fingerprint.
+
+    The CSI `read_only`/`script_enabled` flags have no twin on etabs-mcp, so the generic fingerprint
+    row cannot apply: these rows check the pinned server commit, the live server version against the
+    pin, and the live tool list against the allowlist instead.
+    """
+    commit, expected = server.build.sasaah_commit, allowlist.sasaah_commit if allowlist is not None else None
+    build = f"server commit {commit}"
+    if commit != expected:
+        build += f", expected {expected}" if expected else ", no allowlist is packaged for this adapter"
+    rows = [_row(f"ETABS pinned build {name}", "ok" if commit == expected else "fail", build)]
+    status_name = f"{_ETABS_STATUS_TOOL} {name}"
+    if facts.error is not None or facts.status is None:
+        return [*rows, _row(status_name, "fail", facts.error or f"{_ETABS_STATUS_TOOL} gave no JSON object")]
+    version = facts.status.get("version")
+    want = server.build.server_info_version
+    if not isinstance(version, str) or not version:
+        return [*rows, _row(status_name, "fail", f"{_ETABS_STATUS_TOOL} version is missing")]
+    if version != want:
+        return [*rows, _row(status_name, "fail", f"version {version} is not the pinned {want}")]
+    host = facts.status.get("host")
+    fields = host if isinstance(host, dict) else {}
+    program, running, mode = (str(fields.get(key, "?")) for key in ("program", "version", "mode"))
+    rows.append(_row(status_name, "ok", f"version {version}; host {program} {running} (mode {mode})"))
+    if allowlist is None:
+        return [*rows, _row(f"tool-list fingerprint {name}/{role}", "fail", "no allowlist is packaged")]
+    missing = sorted(allowlist.tool_names - facts.tools.keys())
+    if missing:
+        return [
+            *rows,
+            _row(
+                f"tool-list fingerprint {name}/{role}", "fail", f"allowlisted tool {', '.join(missing)} is not listed"
+            ),
+        ]
+    seen = {tool: schema for tool, schema in facts.tools.items() if tool in allowlist.tool_names}
+    if tool_list_fingerprint(seen) != allowlist.tool_fingerprint:
+        return [*rows, _row(f"tool-list fingerprint {name}/{role}", "fail", "differs from the allowlist")]
+    return [*rows, _row(f"tool-list fingerprint {name}/{role}", "ok", "matches the allowlist")]
+
+
 def _level(name: str, rid: int | None, *, host: bool) -> Check:
     if rid is None:
         detail = "token cannot be read" if host else "the process token cannot be read"
@@ -487,7 +548,11 @@ async def _one(manager: ServerManager, server: str, role: str, *, status_tool: s
 
 
 async def _gather(config: ServersConfig, run_dir: Path, launcher: ProcessLauncher) -> dict[tuple[str, str], RoleFacts]:
-    status_tools = {_REVIT_ADAPTER: _REVIT_STATUS_TOOL, _IDEA_ADAPTER: _IDEA_STATUS_TOOL}
+    status_tools = {
+        _REVIT_ADAPTER: _REVIT_STATUS_TOOL,
+        _IDEA_ADAPTER: _IDEA_STATUS_TOOL,
+        _ETABS_ADAPTER: _ETABS_STATUS_TOOL,
+    }
     pairs = [
         (name, role, status_tools.get(server.adapter, _CSI_STATUS_TOOL))
         for name, server in config.servers.items()
@@ -521,7 +586,6 @@ def _windows_rid(pid: int | None) -> int | None:
         advapi.GetSidSubAuthorityCount.restype, advapi.GetSidSubAuthority.restype = POINTER(c_ubyte), POINTER(c_uint32)
         count = advapi.GetSidSubAuthorityCount(sid).contents.value
         return int(advapi.GetSidSubAuthority(sid, count - 1).contents.value) if count else None
-    return None
 
 
 # fmt: off
