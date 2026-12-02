@@ -629,6 +629,232 @@ def test_revit_checks(tmp_path: Path) -> None:
     assert "fail | add-in hashes revit |" in bad_addin
 
 
+def _write_etabs(
+    path: Path,
+    command: str,
+    install: str,
+    *,
+    commit: str,
+    version: str,
+    lock: str = "1" * 64,
+    host_key: str = "etabs",
+) -> None:
+    """Minimal `[servers.etabs_mcp]` section (spec 0016 section 4.2)."""
+    path.write_text(
+        "\n".join(
+            [
+                "[servers.etabs_mcp]",
+                'adapter = "etabs-mcp"',
+                f"command = {json.dumps(command)}",
+                'args = ["serve", "--toolsets", "core,read"]',
+                "client_grace_s = 5",
+                "max_restarts_per_run = 1",
+                "shutdown_grace_s = 5",
+                f'build = {{ server_commit = "{commit}", uv_lock_sha256 = "{lock}", version = "{version}" }}',
+                f'host_key = "{host_key}"',
+                "audit_log = false",
+                "",
+                "[servers.etabs_mcp.roles.main]",
+                'classes = ["session", "call", "long"]',
+                "call_timeout_s = 30",
+                "",
+                "[host_programs.etabs]",
+                'executables = ["ETABS.exe"]',
+                f"install_dirs = [{json.dumps(install)}]",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+
+def _etabs_schemas() -> dict[str, Any]:
+    """The live input schemas of the synthetic fake (its tool list is generated from them)."""
+    documented = json.loads(
+        (Path(__file__).resolve().parents[1] / "fakes" / "etabs_mcp" / "schemas.json").read_text(encoding="utf-8")
+    )
+    return {tool["name"]: tool["input_schema"] for tool in documented["tools"]}
+
+
+def _etabs_status() -> dict[str, Any]:
+    """A server-info reply in the fake's shape (only what the doctor rows read)."""
+    return {
+        "server": "etabs-mcp",
+        "version": "0.1.0",
+        "enabled_toolsets": ["core", "read"],
+        "host": {"connected": True, "program": "ETABS", "version": "22.0.0", "mode": "launch", "pid": 4242},
+    }
+
+
+def test_etabs_mcp_checks_and_output(tmp_path: Path) -> None:
+    """AC19: the public doctor reports the etabs entry point, pin, live fingerprint and install probe."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
+
+    allow = etabs_mcp_allowlist()
+    exe = tmp_path / "etabs-mcp"
+    exe.write_bytes(b"server-bytes")
+    install = tmp_path / "ETABS"
+    install.mkdir()
+    home = tmp_path / "home"
+    schemas = _etabs_schemas()
+    status = _etabs_status()
+    facts = {("etabs_mcp", "main"): doctor.RoleFacts(schemas, status, None)}
+    config = tmp_path / "harness.toml"
+    _write_etabs(config, str(exe), str(install), commit=allow.sasaah_commit, version="0.1.0")
+    deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles(facts),
+        allowlist_for=lambda _adapter: allow,
+        inspector=_Procs({}),
+    )
+    code, table = _run(doctor, config, deps, json_output=False, show_paths=False)
+    assert code == 0
+    lines = [line.split(" | ", 2) for line in table.splitlines()]
+    assert [item[1] for item in lines] == [
+        "uv and Python",
+        "server executable etabs_mcp",
+        "ETABS pinned build etabs_mcp",
+        "etabs_get_server_info etabs_mcp",
+        "tool-list fingerprint etabs_mcp/main",
+        "installed host programs",
+        "integrity level",
+        "workspace",
+        "timeouts",
+        "lock directory",
+        "unreleased tools",
+    ]
+    assert [item[0] for item in lines] == ["ok"] * 6 + ["skip", "ok", "warn", "ok", "ok"]
+    by_name = {name: (row_status, detail) for row_status, name, detail in lines}
+    assert allow.sasaah_commit[:12] in by_name["ETABS pinned build etabs_mcp"][1]
+    assert "0.1.0" in by_name["etabs_get_server_info etabs_mcp"][1]
+    assert "ETABS 22.0.0" in by_name["etabs_get_server_info etabs_mcp"][1]
+    assert "matches the allowlist" in by_name["tool-list fingerprint etabs_mcp/main"][1]
+    assert "etabs" in by_name["installed host programs"][1]
+    assert "present" in by_name["installed host programs"][1]
+    assert "single topology" in by_name["timeouts"][1]
+    assert str(exe) not in table
+    assert exe.name in table
+    assert str(install) not in table
+    code, text = _run(doctor, config, deps, json_output=True, show_paths=False)
+    report = doctor.DoctorReport.model_validate_json(text)
+    assert code == 0
+    assert [(item.name, item.status) for item in report.checks] == [(name, state) for state, name, _ in lines]
+    code, shown = _run(doctor, config, deps, json_output=True, show_paths=True)
+    shown_report = doctor.DoctorReport.model_validate_json(shown)
+    shown_by_name = {item.name: item.detail for item in shown_report.checks}
+    assert str(exe) in shown_by_name["server executable etabs_mcp"]
+    assert str(install) in shown_by_name["installed host programs"]
+
+    _write_etabs(config, str(exe), str(install), commit="b" * 40, version="0.1.0")
+    code, bad_commit = _run(doctor, config, deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "fail | ETABS pinned build etabs_mcp |" in bad_commit
+    assert "expected" in bad_commit
+
+    _write_etabs(config, str(exe), str(install), commit=allow.sasaah_commit, version="9.9.9")
+    code, bad_version = _run(doctor, config, deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "fail | etabs_get_server_info etabs_mcp |" in bad_version
+    assert "9.9.9" in bad_version
+    _write_etabs(config, str(exe), str(install), commit=allow.sasaah_commit, version="0.1.0")
+
+    down = dict(status, version="9.9.8")
+    down_deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles(
+            {
+                ("etabs_mcp", "main"): doctor.RoleFacts(
+                    schemas,
+                    down,
+                    None,
+                )
+            }
+        ),
+        allowlist_for=lambda _adapter: allow,
+        inspector=_Procs({}),
+    )
+    code, live_version = _run(doctor, config, down_deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "fail | etabs_get_server_info etabs_mcp |" in live_version
+    assert "9.9.8" in live_version
+
+    error_deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles({("etabs_mcp", "main"): doctor.RoleFacts(schemas, None, "the role was not inspected")}),
+        allowlist_for=lambda _adapter: allow,
+        inspector=_Procs({}),
+    )
+    code, errored = _run(doctor, config, error_deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "fail | etabs_get_server_info etabs_mcp |" in errored
+
+    missing_version = {key: value for key, value in status.items() if key != "version"}
+    missing_deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles({("etabs_mcp", "main"): doctor.RoleFacts(schemas, missing_version, None)}),
+        allowlist_for=lambda _adapter: allow,
+        inspector=_Procs({}),
+    )
+    code, no_version = _run(doctor, config, missing_deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "version is missing" in no_version
+
+    short = {name: schema for name, schema in schemas.items() if name != "etabs_open_model"}
+    short_deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles({("etabs_mcp", "main"): doctor.RoleFacts(short, status, None)}),
+        allowlist_for=lambda _adapter: allow,
+        inspector=_Procs({}),
+    )
+    code, missing_tool = _run(doctor, config, short_deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "fail | tool-list fingerprint etabs_mcp/main |" in missing_tool
+    assert "etabs_open_model" in missing_tool
+
+    tampered = dict(schemas, etabs_open_model={"type": "object", "properties": {"other": {}}})
+    tampered_deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles({("etabs_mcp", "main"): doctor.RoleFacts(tampered, status, None)}),
+        allowlist_for=lambda _adapter: allow,
+        inspector=_Procs({}),
+    )
+    code, differs = _run(doctor, config, tampered_deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "differs from the allowlist" in differs
+
+    _write_etabs(config, str(tmp_path / "missing-server"), str(install), commit=allow.sasaah_commit, version="0.1.0")
+    code, gone = _run(doctor, config, deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "missing" in gone
+    _write_etabs(config, str(exe), str(install), commit=allow.sasaah_commit, version="0.1.0")
+
+    none_deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles(facts),
+        allowlist_for=lambda _adapter: None,
+        inspector=_Procs({}),
+    )
+    _write_etabs(config, str(exe), str(install), commit=allow.sasaah_commit, version="0.1.0")
+    code, no_allowlist = _run(doctor, config, none_deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "no allowlist is packaged for this adapter" in no_allowlist
+
+
 @pytest.mark.parametrize(("route", "requirement"), [("native", "hidden calculator"), ("rest", "service")])
 def test_idea_section(tmp_path: Path, route: str, requirement: str) -> None:
     """Spec 0014 AC22: the public doctor reports IDEA build, status, route and shared read timeout."""
