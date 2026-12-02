@@ -84,3 +84,14 @@ def test_sap2000_fake_not_shipped(tmp_path: Path) -> None:
     names = _built_wheel_names(tmp_path)
     # All three components: the shipped adapter package also names sap2000_mcp.
     assert not [n for n in names if {"tests", "fakes", "sap2000_mcp"} <= set(n.split("/"))]
+
+
+def test_generic_fake_not_shipped(tmp_path: Path) -> None:
+    """AC14 (plan 0022 T2): the synthetic generic-mcp fake under tests/ is never part of the built wheel."""
+    fake = PACKAGE_ROOT / "tests" / "fakes" / "generic_mcp"
+    assert (fake / "server.py").is_file()
+    assert (fake / "schemas.json").is_file()
+    assert (fake / "profile.toml").is_file()
+    names = _built_wheel_names(tmp_path)
+    # All three components: the shipped adapter package also names generic_mcp.
+    assert not [n for n in names if {"tests", "fakes", "generic_mcp"} <= set(n.split("/"))]
