@@ -315,6 +315,21 @@ tasks:
       - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_toolport.py::test_session_analysis_results_served"
     covers: [AC27]
     depends_on: [T6, T7, T8, T13]  # T6 builders; T7 read-back/reconcile; T8 analysis and result readers; T13 owns _tools.py with the composed local
+  - id: T15
+    # Amendment (B-736, documents only): the safe-mcp dispatch branch of build_ports. The four B-736 wiring
+    # tasks share adapters/__init__.py and land in plan order 0016, 0018, 0017, 0022.
+    title: Wire the safe-mcp host port and SafeToolPort into build_ports
+    files:
+      - "packages/eng-harness/src/eng_harness/adapters/__init__.py"  # the safe-mcp dispatch branch beside the CSI and IDEA branches; run-specific host-port glue lives beside the dispatch (the _RevitRunHostPort precedent)
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_build_ports.py"  # new: dispatch over the SAFE fake
+    max_changed_lines: 150
+    max_sessions: 2
+    tests_first:
+      - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_build_ports.py::test_safe_section_wires_host_and_tool_ports"
+      - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_build_ports.py::test_composed_read_served_through_build_ports"
+    covers: [AC28]
+    depends_on: [T3, T5, T6, T7, T8, T13, T14]  # T3 session operations with the T5 state reader for the host side; T6 to T8 builders, read-back, reconcile and result readers; T13 the composed local; T14 SafeToolPort; external: plan 0018 T11 (sap2000 wiring) lands first
 ---
 
 # Implementation plan: SAFE through `safe-mcp`
@@ -332,13 +347,16 @@ runs the analysis and reads results. T9 closes the loop end to end with recordin
 matrix. T10 retires the old SAFE path after the owner's live check passes (lead recommendation).
 T11 is blocked on the server's `host_design` toolset. T13 serves the composed SAFE model-state read that plan 0010
 T11 calls through `ctx.tool`, and T14 serves the stage's writes, save, analysis and result reads through a new
-`SafeToolPort` (amendment B-735).
+`SafeToolPort` (amendment B-735). T15 wires the `safe-mcp` dispatch in `build_ports` over the merged session, state
+reader, builders, reconcile, analysis and result readers and the T14 `SafeToolPort`, after the plan 0018 wiring task
+(amendment B-736).
 
 Every task is test-first: its first commit is `test:` with the tests in `tests_first`, failing on
 `build/v1` ([process/05](../../../../design/process/05-testing-and-verification.md) §9). Each task
 adds a `CHANGELOG.md` line. Tasks that share a source file are serialized by `depends_on`:
 `_allowlist.toml` (T1, T3, T4, T5, T6, T7, T8, T11, T14; each task adds only its own entries and T1 owns the
-header), `adapters/__init__.py` (T1 only), `_gaps.py` (T3, T11), `_kinds.py` (T4, T8, T11),
+header), `adapters/__init__.py` (T1 for the selection, T15 for the safe-mcp dispatch branch; lands after the plan
+0018 wiring task), `_gaps.py` (T3, T11), `_kinds.py` (T4, T8, T11),
 `tests/fakes/safe_mcp/server.py` (T2, then each task extends it only with the shapes its own tests
 need), `test_safe_mcp_gaps.py` (T3, T11: T11 replaces the G1 cases because the accepted behavior
 changes, a spec change, not a test changed to pass), `test_mutation_scope.py` (T12 with its siblings).
@@ -432,6 +450,15 @@ per call) and `safe_define_load_combinations` with the T7 read-back and reconcil
 `safe_get_base_reactions`, and the T13 composed read as adapter-local. The allowlist gains one entry per served tool
 with the fingerprint re-pinned, and `test_core_and_file_entries` is extended with the new entries. Fake-host
 workflow tests drive the port through `ctx.tool` against the safe-mcp fake.
+
+**T15 CLI wiring** (spec §3.8, AC28; amendment B-736). The `safe-mcp` dispatch branch in `build_ports`, beside
+the CSI and IDEA branches: a server section with `adapter = "safe-mcp"` gets the run host port over the merged T3
+session operations with the T5 state reader and the T14 `SafeToolPort` over the merged T6 builders, T7 read-back
+and reconcile and T8 analysis and result readers with the T13 composed read, with the same `ServerManager`,
+`ServerCheck` and lock shape as the CSI and IDEA branches; the single-server rule and the allowlist fingerprint
+check stay as T1 fixed them. The run-specific host-port glue lives beside the dispatch (the `_RevitRunHostPort`
+precedent in `adapters/__init__.py`). The `tests_first` pair fails at the merge base, because the dispatch guard
+raises `ConfigError` for the adapter. Exact files are in the tasks list above.
 
 ## 3. Dependencies
 

@@ -186,6 +186,16 @@ run by the real engine with the real `ToolPort` and `HostPort` of this spec agai
   `::test_synthetic_matches_recordings`,
   `tests/contract/test_sap2000_mcp_allowlist.py::test_fake_schemas_match_reference`.
 
+### 3.7 CLI wiring through `build_ports` **[changed: B-736]**
+
+- AC24. Given a `harness.toml` with one `[servers.<name>]` section (`adapter = "sap2000-mcp"`, the §4.1 shape),
+  when `build_ports` runs, then the returned tool port is the `SapToolPort` over the merged T5 builders with the
+  T5 typed read-back and reconcile, and the host port is the run host port over the merged T3 session operations
+  with the T4 state reader; a `sap_*` tool outside the served set still gives `INVALID_ARGUMENT` with nothing sent
+  (AC2 holds through `build_ports`). Tests:
+  `tests/workflow/adapters/test_sap2000_mcp_build_ports.py::test_sap2000_section_wires_host_and_tool_ports`,
+  `::test_write_tool_served_through_build_ports`.
+
 ## 4. Design
 
 ### 4.1 Server configuration

@@ -141,6 +141,21 @@ tasks:
       - "packages/eng-harness/tests/contract/test_cli_allowlist.py::test_dxf_prep_entries_retired"
     covers: []
     depends_on: [T5, T6]
+  - id: T8
+    # Amendment (B-736, documents only): the generic-mcp dispatch branch of build_ports. The four B-736 wiring
+    # tasks share adapters/__init__.py and land in plan order 0016, 0018, 0017, 0022, so this task is last.
+    title: Wire the generic-mcp profile-driven port into build_ports
+    files:
+      - "packages/eng-harness/src/eng_harness/adapters/__init__.py"  # the generic-mcp dispatch branch beside the CSI and IDEA branches
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/tests/workflow/adapters/test_generic_build_ports.py"  # new: dispatch over the generic fake
+    max_changed_lines: 150
+    max_sessions: 2
+    tests_first:
+      - "packages/eng-harness/tests/workflow/adapters/test_generic_build_ports.py::test_generic_section_wires_profiled_port"
+      - "packages/eng-harness/tests/workflow/adapters/test_generic_build_ports.py::test_unprofiled_tool_refused_through_build_ports"
+    covers: [AC15]
+    depends_on: [T1, T3, T4]  # T1 profile loader and section; T3 GenericToolPort; T4 reconcile and read-back; external: plan 0017 T15 (safe wiring) lands first
 ---
 
 # Implementation plan: generic MCP adapter and the dxf-mcp profile
@@ -165,7 +180,8 @@ T16 and the drawing-routing half of T19b on the recorded replies and retires the
 Every task is test-first: its first commit is `test:` with the tests in `tests_first`, failing on `build/v1`
 (process/05 §9). Each task adds a `CHANGELOG.md` line. No public module is added (everything is internal), so
 `[tool.eng-gate] public_modules` gains only the internal-module entries in the 0008/0012 pattern. Tasks that
-share a source file are serialized by `depends_on`: `pyproject.toml` (T1, T3, T4),
+share a source file are serialized by `depends_on`: `adapters/__init__.py` (T1 for the adapter selection,
+T8 for the generic-mcp dispatch branch; lands after the plan 0017 wiring task), `pyproject.toml` (T1, T3, T4),
 `adapters/generic_mcp/_toolport.py` (T3 for the port, T4 for reconcile and read-back only),
 `test_profile.py` (T1, T6), `test_session.py` (T5). No task of this plan edits plan 0021: the supersede
 comments on T1 to T7 name the replaced work, and the un-replaced halves (`etabs-model/build`, other
@@ -224,6 +240,13 @@ because the accepted behavior changes (a spec change, never a test changed to pa
 loses its `dxf-prep` entries while `etabs-model/build` stays for the later DXF-to-ETABS workflow. If the live
 check shows that a gap cannot close, this task records that instead and the gap stays.
 
+**T8 CLI wiring** (spec §3.7, AC15; amendment B-736). The `generic-mcp` dispatch branch in `build_ports`, beside
+the CSI and IDEA branches: a server section with `adapter = "generic-mcp"` loads its reviewed profile through the
+T1 loader and gets the `GenericToolPort` over the merged T3 port with the T4 reconcile and read-back, with the same
+`ServerManager`, `ServerCheck` and lock shape as the CSI and IDEA branches; the single-server rule and the
+profile fingerprint check stay as T1 fixed them. The `tests_first` pair fails at the merge base, because the
+dispatch guard raises `ConfigError` for the adapter. Exact files are in the tasks list above.
+
 ## 3. Dependencies
 
 - Runtime: none new (`mcp`, `eng-contract`, `pydantic` as in plan 0002); the Q1 validator (`jsonschema`) is a
@@ -235,6 +258,9 @@ check shows that a gap cannot close, this task records that instead and the gap 
   `drawing_open` and `units_confirmed` (spec §4.6) are an external track: until they land, the interim mapping
   of §4.6 holds.
 - First live run: T1 to T6 run converter-free (fake only) and are off no live path; T7 is the owner's session.
+- Ordering (amendment B-736): T8 wires the `generic-mcp` dispatch in `build_ports` after T1, T3 and T4 and after
+  the plan 0017 wiring task T15; the four B-736 wiring tasks share `adapters/__init__.py` and land in plan order
+  0016, 0018, 0017, 0022.
 - Owner decisions that do not block T1 to T6: Q1 to Q7 of the spec (the recommendations are implemented).
 
 ## 4. Verification

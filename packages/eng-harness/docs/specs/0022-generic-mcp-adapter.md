@@ -148,6 +148,16 @@ block run by the real engine with the real generic `ToolPort` against the synthe
   `tests/contract/test_generic_profile.py::test_fake_schemas_match_profile`,
   `tests/unit/test_package_contents.py::test_generic_fake_not_shipped`.
 
+### 3.7 CLI wiring through `build_ports` **[changed: B-736]**
+
+- AC15. Given a `harness.toml` with one `[servers.<name>]` section (`adapter = "generic-mcp"`, the §4.3 shape
+  naming a reviewed profile), when `build_ports` runs, then the returned tool port is the `GenericToolPort` over
+  the loaded profile with the T4 reconcile and read-back: a profiled tool describes and calls through it (AC3 to
+  AC7 hold through `build_ports`), and a tool outside the profile still gives `INVALID_ARGUMENT` with nothing sent.
+  Tests:
+  `tests/workflow/adapters/test_generic_build_ports.py::test_generic_section_wires_profiled_port`,
+  `::test_unprofiled_tool_refused_through_build_ports`.
+
 ## 4. Design
 
 ### 4.1 Package layout
