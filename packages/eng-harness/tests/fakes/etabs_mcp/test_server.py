@@ -310,7 +310,9 @@ def test_not_supported_frame_shape(rpc: Rpc, model_file: Path) -> None:
     error, body = rpc.call(
         "etabs_define_area_sections",
         op_id="as1",
-        items=[{"name": "D1", "type": "Deck", "material": "C30", "thickness_mm": 100.0, "shell_type": "ShellThin"}],
+        items=[
+            {"name": "D1", "section_kind": "Deck", "material": "C30", "thickness_mm": 100.0, "shell_type": "ShellThin"}
+        ],
     )
     assert error
     assert body["error"]["code"] == "NOT_SUPPORTED_BY_VERSION"
