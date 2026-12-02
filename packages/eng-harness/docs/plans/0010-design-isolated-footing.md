@@ -274,6 +274,7 @@ tasks:
     files:
       - "packages/eng-harness/pyproject.toml"  # public_modules entry for eng_harness.workflows, eng_harness.workflows.isolated_footing (amendment B-356); structural-codes-sbc304-2018 dependency (B-418)
       - "uv.lock"   # workspace root lock file: the sbc304-2018 dependency (B-418)
+      - "packages/structural-codes/sbc304-2018/pyproject.toml"  # public_modules = ["sbc304_2018"] for the imports gate IM002, as in aci318-14 (amendment B-734)
       - "packages/eng-harness/CHANGELOG.md"
       - "packages/eng-harness/src/eng_harness/_calc/_code_packs.py"  # B-418: the SBC ids from check_id_for join the route's allowlist here
       - "packages/eng-harness/tests/unit/calcs/test_code_pack_route.py"  # B-418: allowlist cases for the SBC ids
