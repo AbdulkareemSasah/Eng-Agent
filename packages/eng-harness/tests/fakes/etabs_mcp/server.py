@@ -2627,11 +2627,11 @@ def _define_area_sections(args: dict[str, Any]) -> dict[str, Any]:
     op_id = str(args["op_id"])
     items = list(args.get("items", []))
     for item in items:
-        if str(item.get("type", "")) not in ("Slab", "Wall"):
+        if str(item.get("section_kind", "")) not in ("Slab", "Wall"):
             raise FakeError(
                 "NOT_SUPPORTED_BY_VERSION",
-                f"Area section type {item.get('type')!r} has no verified setter yet (V-04/V-16).",
-                hint="Use type='Slab' or 'Wall' until V-04/V-16 is verified.",
+                f"Area section type {item.get('section_kind')!r} has no verified setter yet (V-04/V-16).",
+                hint="Use section_kind='Slab' or 'Wall' until V-04/V-16 is verified.",
             )
     planned = [
         {"kind": "area_section", "name": str(it.get("name", "")), "index": i, "action": "create"}
@@ -2642,7 +2642,7 @@ def _define_area_sections(args: dict[str, Any]) -> dict[str, Any]:
         for item in items:
             row = {
                 "name": str(item["name"]),
-                "type": str(item["type"]),
+                "type": str(item["section_kind"]),
                 "material": str(item.get("material", "")),
                 "thickness": from_b(float(item.get("thickness_mm", 0.0)), "mm"),
                 "shell_type": str(item.get("shell_type", "")),
@@ -3414,8 +3414,9 @@ def _delete_loads(args: dict[str, Any]) -> dict[str, Any]:
     items = list(args.get("items", []))
     planned = []
     for i, item in enumerate(items):
-        label = str(item.get("name") or "")
-        planned.append({"kind": "load", "name": f"{item['object_type']}/{label}", "index": i, "action": "delete"})
+        # The object the loads are deleted from (the real server plans the object, action modify).
+        label = str(item.get("name") or item.get("label_ref", ""))
+        planned.append({"kind": str(item["object_type"]), "name": label, "index": i, "action": "modify"})
 
     def _apply() -> list[dict[str, Any]]:
         deleted = []
