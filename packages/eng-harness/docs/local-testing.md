@@ -98,6 +98,40 @@ Plan 0012 (SAP2000 adapter; listed by T7, spec §12). Nothing here runs in CI. O
 55. L8. `csi_frame_details` and `csi_export_joint` on the COM path (the evidence is for bridge targets), `csi_add_frame_by_coord` naming, section requirement and units, `csi_set_point_load` semantics (AC11, SP-5).
 56. L9. Record mode on a SAP2000 copy: record-mode scenario, owner review and commit of recordings, and subsequent contract-test verification against the real server (AC19; amendment B-573).
 
+Plan 0017 (safe-mcp adapter; listed by T9, spec 0017 §12). Nothing here runs in CI. On a copy of a footing
+model, SAFE 22, with the `safe-mcp` server at the pinned commit; only the synthetic fake has run these:
+57. L0. The pin the adapter is tested with: the exact `safe-mcp` commit and `uv.lock` hash, the
+`safe-mcp --version` string, and the owner's acceptance of explicit `--include-unverified` operation until
+acceptance records exist (Q1, G9).
+58. L1. `--host-mode launch` hidden: the pid the reply names, the SAFE parent process, survival after the
+server job closes, and session close exiting the launched instance. L2. `safe_open_model` and
+`safe_save_model` / `safe_save_model_as` on a `.FDB`: the `saved_to` path, the hash change after a save,
+the files a SAFE model keeps next to it, whether results survive a save, `CONFLICT` on a changed file;
+copy hash equality; what `companion_globs` must list. L3. `safe_create_model` on a copy folder (the
+supported SG-1 sequence).
+59. L4. The live `tools/list` fingerprint of the allowlisted set, `safe_get_server_info` (running
+instances, capabilities, `HOST_WARNING` state), and the server version string. L5. The reply fields of
+every mapped tool in spec 0017 §4.3 and §4.4 (state lists, assigned loads, soil pressures with `ks`,
+`u3`, `spring`, reactions with centroid, analysis status codes), recorded.
+60. L6. Soil-pressure paging and filters (group, footing area) on a model of about 30 footings; whether
+Max/Min rows of envelope and multi-step cases stay key-unique under the (`area`, `joint`, `case`,
+`step_type`) rule. L7. Sign of `u3_mm` and pressure; sign and moment reference of base and joint reactions
+(the formula is fixed, only the sign reading is confirmed). L8. `safe_assign_joint_loads`: batch replace
+semantics, zero-row clearing, `x_dim_mm` / `y_dim_mm` write and read-back, units handling, and the
+assigned-loads read-back (SG-7, SG-8).
+61. L9. `safe_list_stories`, `safe_list_grids`, `safe_list_frames` on a footing model (empty vs absent).
+L10. `safe_run_analysis`: duration for a footing model (sizes the `--timeout-long` `args` value), the save
+the tool performs, `locked` afterwards, `safe_delete_analysis_results`, the proof-of-end question (G8).
+L11. `model_path_ascii`: an Arabic-path copy refused before any call; the warning on a non-ASCII sibling
+path.
+62. L12. A server `timeout` during a write and during an analysis, units-guard restore and verify,
+`safe_reconcile_operation` for each outcome, and `HOST_WEDGED` until the stuck call returns. L13.
+`close_started` on a hidden and on a visible launched instance; the `left_open.json` entry. L14. Record
+mode on a SAFE copy (`uv run python acceptance/scripts/record_safe_mcp.py --config harness.toml --model
+<copy.FDB> [--analysis --cases <names> --combos <names>]`); the owner's review of the recordings before
+commit. L15. Two engines, one instance: the harness lock refuses the second; two server processes, one
+instance: the server refuses with `HOST_LOCKED` (AC5).
+
 ## Revit (plan 0011 T15, spec 0011 §12, spike S-05)
 
 Plan 0011 (Revit adapter, T15, spec §12). The owner runs spike S-05 in an attended session on a copy of a structural model with columns, framing, levels and grids. CI uses synthetic Revit processes.
