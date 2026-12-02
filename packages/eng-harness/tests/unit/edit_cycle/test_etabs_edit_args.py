@@ -23,65 +23,96 @@ def _row(item_id: str, kind: str, targets: list[str], values: list[dict[str, str
 def test_etabs_edit_names_and_args() -> None:
     """AC26: each item kind selects the §4.6 `etabs_*` tool with etabs-shaped arguments on the
     etabs column, and the `csi_*` tool with CSI-shaped arguments on the CSI column."""
+    from eng_contract.refs import Ref
+
     from eng_harness.workflows.model_edit_cycle._change_set import (
+        AreaLoadInput,
         AreaSection,
         AreaUniformLoad,
         ChangeSetDraft,
+        ComboCase,
+        ComboTerm,
         FrameSection,
         FrameUniformLoad,
         JointRestraints,
+        LengthInput,
+        LineLoadInput,
         LoadCombinationDelete,
         LoadCombinationSet,
         LoadPatternAdd,
+        RatioInput,
         WallSection,
     )
     from eng_harness.workflows.model_edit_cycle._cycle import _item_calls
 
+    def _refs(node: object) -> object:
+        """Plain `{"$ref": ...}` dicts as `Ref`, matching what the dispatch splices in."""
+        if isinstance(node, dict):
+            if set(node) == {"$ref"}:
+                return Ref.model_validate(node)
+            return {key: _refs(value) for key, value in node.items()}
+        if isinstance(node, list):
+            return [_refs(value) for value in node]
+        return node
+
     items = ChangeSetDraft(
         items=[
-            FrameSection(id="a1", frames=["F1"], section="B30x60"),
-            AreaSection(id="a2", areas=["A1"], section="S20"),
+            FrameSection(kind="frame_section", id="a1", frames=["F1"], section="B30x60"),
+            AreaSection(kind="area_section", id="a2", areas=["A1"], section="S20"),
             WallSection(
+                kind="wall_section",
                 id="a3",
                 name="W1",
                 material="C30",
-                thickness={"source": "input", "value": 250.0, "unit": "mm"},
+                thickness=LengthInput(source="input", value=250.0, unit="mm"),
                 shell_type="ShellThin",
             ),
             FrameUniformLoad(
+                kind="frame_uniform_load",
                 id="a4",
                 frames=["F1"],
                 pattern="Dead",
                 direction="gravity",
-                w={"source": "input", "value": 20.0, "unit": "kN/m"},
+                w=LineLoadInput(source="input", value=20.0, unit="kN/m"),
             ),
             AreaUniformLoad(
+                kind="area_uniform_load",
                 id="a5",
                 areas=["A1"],
                 pattern="Dead",
                 direction="gravity",
-                q={"source": "input", "value": 5.0, "unit": "kPa"},
+                q=AreaLoadInput(source="input", value=5.0, unit="kPa"),
             ),
             LoadPatternAdd(
+                kind="load_pattern_add",
                 id="a6",
                 name="P1",
                 type="dead",
-                self_weight={"source": "input", "value": 1.0, "unit": "1"},
+                self_weight=RatioInput(source="input", value=1.0, unit="1"),
             ),
             LoadCombinationSet(
+                kind="load_combination_set",
                 id="a7",
                 name="C1",
                 type="linear_add",
                 items=[
-                    {
-                        "case": {"case": "Dead", "case_type": "load_case", "step": None},
-                        "scale": {"source": "input", "value": 1.0, "unit": "1"},
-                    }
+                    ComboTerm(
+                        case=ComboCase(case="Dead", case_type="load_case", step=None),
+                        scale=RatioInput(source="input", value=1.0, unit="1"),
+                    )
                 ],
             ),
-            LoadCombinationDelete(id="a8", name="C1"),
+            LoadCombinationDelete(kind="load_combination_delete", id="a8", name="C1"),
             JointRestraints(
-                id="a9", joints=["J1"], ux=True, uy=True, uz=True, rx=False, ry=False, rz=False
+                kind="joint_restraints",
+                id="a9",
+                joints=["J1"],
+                ux=True,
+                uy=True,
+                uz=True,
+                rx=False,
+                ry=False,
+                rz=False,
             ),
         ]
     ).items
@@ -101,7 +132,13 @@ def test_etabs_edit_names_and_args() -> None:
         ("csi_assign_area_section", {"model": MODEL, "section": "S20", "area": "A1"}),
         (
             "csi_define_wall_section",
-            {"model": MODEL, "name": "W1", "material": "C30", "shell_type": "ShellThin"},
+            {
+                "model": MODEL,
+                "name": "W1",
+                "material": "C30",
+                "shell_type": "ShellThin",
+                "thickness_mm": {"$ref": "res_01KCC000000000000000000061#/value/thickness_mm"},
+            },
         ),
         (
             "csi_set_frame_load_distributed",
@@ -233,6 +270,25 @@ def test_etabs_edit_names_and_args() -> None:
         ),
     ]
     for item, row, (csi_tool, csi_args) in zip(items, rows, csi, strict=True):
-        assert _item_calls(MODEL, item, row, "sasaah-csi-mcp") == [(csi_tool, csi_args)]
+        assert _item_calls(MODEL, item, row, "sasaah-csi-mcp") == [(csi_tool, _refs(csi_args))]
     for item, row, (etabs_tool, etabs_args) in zip(items, rows, etabs, strict=True):
-        assert _item_calls(MODEL, item, row, "etabs-mcp") == [(etabs_tool, etabs_args)]
+        assert _item_calls(MODEL, item, row, "etabs-mcp") == [(etabs_tool, _refs(etabs_args))]
+
+
+def test_unknown_adapter_and_kind_raise() -> None:
+    """A wiring error, never a silent CSI fall-back: an unknown adapter or item kind is `KeyError`."""
+    from types import SimpleNamespace
+
+    import pytest
+
+    from eng_harness.workflows.model_edit_cycle._cycle import _etabs_item_args, _item_calls
+
+    item = SimpleNamespace(kind="frame_section")
+    row = {"item_id": "a1", "kind": "frame_section", "targets": ["F1"], "values": []}
+    with pytest.raises(KeyError):
+        _item_calls(MODEL, item, row, "no-such-adapter")
+    with pytest.raises(KeyError):
+        _item_calls(MODEL, item, row, "etabs-mcp"[:5])
+    unknown = SimpleNamespace(kind="no-such-kind", model_dump=lambda mode="json": {})
+    with pytest.raises(KeyError):
+        _etabs_item_args(MODEL, unknown, row, None)

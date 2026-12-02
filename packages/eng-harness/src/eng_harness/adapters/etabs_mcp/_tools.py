@@ -14,10 +14,16 @@ EG-1 gap until the live check settles it. Units: canonical in, the server's own 
 (the two match, so values pass through unchanged). Errors: `INVALID_ARGUMENT` for a tool outside the
 served set; `NOT_SUPPORTED_BY_VERSION` is never retried or re-expressed. The adapter-local composed reads of
 `_read_state_tool` are served beside the port (the CSI `_local` pattern in `adapters/csi/_tools.py`).
+The two session operations are served beside the port too (spec 0016 §4.11, the CSI `SESSION_TOOLS`
+pattern): the port-served `etabs_save_model` delegates to the T3 HostPort save and the port-served
+revision open (`etabs_open_model` with a `revision`) delegates to the HostPort restore of the step 7
+snapshot, so the T11 mapped names keep going through `ctx.tool` unchanged. Snapshots live in the
+port for the run; a revision no save of this run made is `NOT_FOUND`.
 """
 
 import math
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
+from pathlib import Path
 from typing import Any, Literal, NoReturn, Protocol, cast
 
 from eng_contract.canonical import payload_sha256
@@ -53,7 +59,7 @@ from eng_harness.adapters.etabs_mcp._read_state_tool import READ_TOOLS, ModelArg
 from eng_harness.adapters.etabs_mcp._reconcile import EtabsReconciler
 from eng_harness.adapters.etabs_mcp._replies import data_of
 from eng_harness.errors import NotImplementedGap, ToolFailed
-from eng_harness.ports import Reconciliation, ServerCheck
+from eng_harness.ports import HostInstance, Reconciliation, SavedModel, ServerCheck
 from eng_harness.servers import CallEffect, ServersConfig
 
 __all__ = [
@@ -63,6 +69,7 @@ __all__ = [
     "READ_BUILDERS",
     "RESULT_READERS",
     "RESULT_TOOLS",
+    "SESSION_TOOLS",
     "EtabsToolPort",
     "ResultReader",
     "tool_allowlist",
@@ -555,12 +562,36 @@ LOCAL_TOOLS = (  # adapter-local (spec 0016 §4.10): not in the server's tool li
     _local("etabs_read_analysis_messages", "ModelArgs"),
 )
 
+SESSION_TOOLS = frozenset({"etabs_save_model", "etabs_open_model"})  # allowlisted; the cycle's save and restore
+
+
+class SaveModelArgs(ParamModel):
+    """Port-served `etabs_save_model`: the open file in place, and with `as_new_revision` a snapshot
+    of it under the recorded revision (the CSI `SaveModelArgs` pattern, spec 0016 §4.11)."""
+
+    model: str
+    as_new_revision: bool = False
+
+
+class OpenModelArgs(ParamModel):
+    """Port-served `etabs_open_model` as the cycle's revision open: `revision` is the base name of a
+    snapshot of this run (the CSI `OpenRevisionArgs` pattern, spec 0016 §4.11)."""
+
+    model: str
+    revision: str
+
+
+SESSION_MODELS: dict[str, type[ParamModel]] = {  # by the allowlist's `args_model`
+    "SaveModelArgs": SaveModelArgs,
+    "OpenModelArgs": OpenModelArgs,
+}
+
 
 def tool_allowlist() -> Allowlist:
-    """The packaged etabs-mcp allowlist reduced to the edit, analysis, result and design tools, plus the
-    adapter-local composed reads."""
+    """The packaged etabs-mcp allowlist reduced to the edit, analysis, result and design tools, the
+    session operations of `SESSION_TOOLS`, plus the adapter-local composed reads."""
     full = etabs_mcp_allowlist()
-    kept = EDIT_TOOLS | RESULT_TOOLS | {tool.name for tool in LOCAL_TOOLS}
+    kept = EDIT_TOOLS | RESULT_TOOLS | SESSION_TOOLS | {tool.name for tool in LOCAL_TOOLS}
     return full.model_copy(update={"tools": (*(tool for tool in full.tools if tool.name in kept), *LOCAL_TOOLS)})
 
 
@@ -594,9 +625,14 @@ class EtabsToolPort(AdapterToolPort):
     def __init__(
         self, *, binder: ModelBinder, config: ServersConfig, server: str, caller: HostCaller,
         store: ResultStore, ledger: WriteLedger, clock: Clock, ids: IdSource, check: ServerCheck,
-        errors: EtabsErrorMapper, reconciler: EtabsReconciler | None = None, **wiring: Any,
+        errors: EtabsErrorMapper, reconciler: EtabsReconciler | None = None,
+        saver: Callable[[str], Awaitable[SavedModel]] | None = None,
+        restorer: Callable[[str, SavedModel], Awaitable[HostInstance]] | None = None,
+        **wiring: Any,
     ) -> None:  # fmt: skip
         self._mapper = errors
+        self._saver, self._restorer = saver, restorer
+        self._snapshots: dict[str, SavedModel] = {}
         # The readers take the validated call as a third argument (defaulted, so the base
         # two-argument protocol still applies); the cast bridges the invariant dict value type.
         readers = cast("dict[str, Reader]", RESULT_READERS)
@@ -604,11 +640,15 @@ class EtabsToolPort(AdapterToolPort):
             allowlist=_served(tool_allowlist(), config, server), config=config, server=server, caller=caller,
             binder=binder,
             store=store, ledger=ledger, clock=clock, ids=ids, check=check,
-            arg_models={**EDIT_MODELS, **ANALYSIS_MODELS},
+            arg_models={**EDIT_MODELS, **ANALYSIS_MODELS, **SESSION_MODELS},
             builders={**EDIT_BUILDERS, **ANALYSIS_BUILDERS}, readers=readers,
             health=HostHealth(), errors=errors, reconciler=reconciler,
             **wiring,
         )  # fmt: skip
+
+    def supports_reconcile(self, tool: str) -> bool:
+        """As `AdapterToolPort.supports_reconcile`; false for saves and restores (the engineer decides)."""
+        return tool not in SESSION_TOOLS and super().supports_reconcile(tool)
 
     async def call(self, tool: str, args: _Obj, *, op_id: str, model: str | None) -> Envelope:
         """As `AdapterToolPort.call`; `NOT_SUPPORTED_BY_VERSION` is surfaced, never retried.
@@ -618,11 +658,92 @@ class EtabsToolPort(AdapterToolPort):
         """
         try:
             descriptor = self._find(tool)
+            if tool == "etabs_save_model":
+                return await self._save_model(descriptor, args, op_id, model)
+            if tool == "etabs_open_model":
+                return await self._open_revision(descriptor, args, op_id, model)
             if tool in READ_TOOLS:
                 return await self._read_parts(descriptor, args, model)
             return await self._call(descriptor, args, op_id, model)
         except (ContractError, ToolFailed) as error:
             return make_failure(error.detail)
+
+    @staticmethod
+    def _resolve_model_key(raw: object, model: str | None) -> str:
+        arg_key = raw if isinstance(raw, str) else None
+        if arg_key is not None and model is not None and arg_key != model:
+            raise ContractError(
+                ErrorCode.INVALID_ARGUMENT,
+                f"model {model!r} does not match args model {arg_key!r}",
+                field="model",
+            )
+        resolved = arg_key if arg_key is not None else model
+        if resolved is None:
+            raise ContractError(ErrorCode.INVALID_ARGUMENT, "missing model key", field="model")
+        return resolved
+
+    def _wired_saver(self) -> Callable[[str], Awaitable[SavedModel]]:
+        """The HostPort save this run delegates the port-served save to; `INTERNAL` when unwired."""
+        if self._saver is None:
+            raise ContractError(
+                ErrorCode.INTERNAL, "etabs_save_model has no host wiring", incident_id=self._ids.new_ulid()
+            )
+        return self._saver
+
+    def _wired_restorer(self) -> Callable[[str, SavedModel], Awaitable[HostInstance]]:
+        """The HostPort restore this run delegates the port-served revision open to."""
+        if self._restorer is None:
+            raise ContractError(
+                ErrorCode.INTERNAL, "etabs_open_model has no host wiring", incident_id=self._ids.new_ulid()
+            )
+        return self._restorer
+
+    async def _save_model(self, descriptor: ToolDescriptor, args: _Obj, op_id: str, model: str | None) -> Envelope:
+        """Port-served `etabs_save_model`: the HostPort save, and with `as_new_revision` a snapshot
+        of it under the recorded revision (the CSI `_new_revision` pattern, spec 0016 §4.11)."""
+        del op_id  # the session operation carries no ledger op: the HostPort save mints its own op_id
+        saver = self._wired_saver()
+        validated = validate_call(SaveModelArgs, args, source=self._store, current_revision=self._binder.revision)
+        key = self._resolve_model_key(validated.model.model, model)
+        started, began = self._clock.now(), self._clock.now_ms()
+        binding = await self._binder.binding(self._config.servers[self._server].host_key, key, descriptor)
+        saved = await saver(key)
+        summary: dict[str, JsonValue] = {}
+        if validated.model.as_new_revision:
+            name = f"{Path(saved.file_name).stem}.rev{len(self._snapshots) + 1:03d}"
+            self._snapshots[name] = saved
+            summary = {"saved_file": {"name": name, "sha256": saved.file_sha256}}
+        return make_envelope(
+            self._store, tool=f"{self._allowlist.adapter}/{descriptor.name}",
+            kind="harness.run_output/1", payload={"value": {"model": key, "file": saved.file_name}},
+            summary=summary, reply={}, check=self._check, host=binding.host, inputs=validated.inputs,
+            started_at=started, duration_ms=self._clock.now_ms() - began,
+        )  # fmt: skip
+
+    async def _open_revision(self, descriptor: ToolDescriptor, args: _Obj, op_id: str, model: str | None) -> Envelope:
+        """Port-served revision open: the HostPort restore of the step 7 snapshot `revision`."""
+        del op_id  # as for the save: the HostPort restore mints its own op_id
+        restorer = self._wired_restorer()
+        validated = validate_call(OpenModelArgs, args, source=self._store, current_revision=self._binder.revision)
+        key = self._resolve_model_key(validated.model.model, model)
+        try:
+            saved = self._snapshots[validated.model.revision]
+        except KeyError:
+            raise ContractError(
+                ErrorCode.NOT_FOUND,
+                f"no snapshot {validated.model.revision!r} in this run",
+                received=validated.model.revision,
+            ) from None
+        started, began = self._clock.now(), self._clock.now_ms()
+        binding = await self._binder.binding(self._config.servers[self._server].host_key, key, descriptor)
+        await restorer(key, saved)
+        return make_envelope(
+            self._store, tool=f"{self._allowlist.adapter}/{descriptor.name}",
+            kind="harness.run_output/1", payload={"value": {"model": key, "file": saved.file_name}},
+            summary={"saved_file": {"name": validated.model.revision, "sha256": saved.file_sha256}},
+            reply={}, check=self._check, host=binding.host, inputs=validated.inputs,
+            started_at=started, duration_ms=self._clock.now_ms() - began,
+        )  # fmt: skip
 
     async def _call(self, descriptor: ToolDescriptor, args: _Obj, op_id: str, model: str | None) -> Envelope:
         if descriptor.effect == "read":
@@ -784,6 +905,8 @@ class EtabsToolPort(AdapterToolPort):
             ContractError: `INVALID_ARGUMENT` for a tool outside the edit set or without a reconciler,
                 the validation errors of `args`, and any host failure other than a timeout.
         """
+        if tool in SESSION_TOOLS:
+            raise ContractError(ErrorCode.INVALID_ARGUMENT, f"{tool} has no reconciler", field="tool")
         descriptor, reconciler = self._find(tool), self._reconciler
         if not isinstance(reconciler, EtabsReconciler):
             raise ContractError(ErrorCode.INVALID_ARGUMENT, f"{tool} has no reconciler", field="tool")
