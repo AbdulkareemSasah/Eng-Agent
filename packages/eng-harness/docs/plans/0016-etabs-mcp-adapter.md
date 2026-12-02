@@ -136,13 +136,14 @@ tasks:
       - "packages/eng-harness/CHANGELOG.md"
       - "packages/eng-harness/docs/local-testing.md"
       - "packages/eng-harness/acceptance/scripts/record_etabs_mcp.py"
+      - "packages/eng-harness/src/eng_harness/doctor.py"  # etabs-mcp doctor rows for AC19 (amendment B-713)
       - "packages/eng-harness/tests/contract/test_etabs_recordings.py"
       - "packages/eng-harness/tests/workflow/test_etabs_cycle.py"
       - "packages/eng-harness/tests/replay/test_etabs_resume.py"
       - "packages/eng-harness/tests/unit/test_doctor.py"
       - "packages/eng-harness/tests/windows/test_doctor_windows.py"
       - "packages/eng-harness/tests/unit/servers/test_record.py"
-    max_changed_lines: 150
+    max_changed_lines: 250
     max_sessions: 3
     tests_first:
       - "packages/eng-harness/tests/contract/test_etabs_recordings.py::test_adapter_on_recordings"
