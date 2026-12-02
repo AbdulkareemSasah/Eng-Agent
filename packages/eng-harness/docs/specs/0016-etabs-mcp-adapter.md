@@ -209,6 +209,17 @@ real engine with the real `ToolPort` and `HostPort` of this spec against the syn
   `tests/unit/edit_cycle/test_tool_names.py::test_etabs_names`,
   `tests/workflow/edit_cycle/test_etabs_cycle.py::test_read_state_through_etabs_tools`.
 
+### 3.11 Edit-cycle edits, save and restore **[added: B-731]**
+
+- AC26. Given a run that addresses a `.EDB` model through the `etabs-mcp` server section, when the edit cycle
+  applies an accepted change set, saves (steps 7 and 10) or restores (D-2 `restore_previous`), then every per-item
+  edit calls its §4.6 `etabs_*` tool with etabs-shaped arguments, the save reaches the HostPort save through the
+  port-served `etabs_save_model`, and the restore reaches the HostPort restore through the port-served revision
+  open; no `csi_*` name is called and no call answers `INVALID_ARGUMENT`. Tests:
+  `tests/unit/edit_cycle/test_etabs_edit_args.py::test_etabs_edit_names_and_args`,
+  `tests/workflow/edit_cycle/test_etabs_cycle.py::test_edits_through_etabs_tools`,
+  `tests/workflow/edit_cycle/test_etabs_cycle.py::test_save_and_restore_through_port`.
+
 ## 4. Design
 
 ### 4.1 Package layout
@@ -456,7 +467,36 @@ Errors (`ContractError`): `LIMIT_EXCEEDED` for a list or table read cut at the p
 never`; no entry carries a `target`.
 
 How the edit cycle reaches ETABS through these tools is open question Q9. The CSI ETABS retirement (T9, AC21)
-waits for the cycle task T11.
+waits for the cycle tasks T11 and T12 (§4.11).
+
+### 4.11 Edit-cycle edits, save and restore on `etabs-mcp` **[changed: B-731]**
+
+Plan task T11 (Q9, AC25) gives the cycle an adapter-keyed tool-name map, but two gaps stay open on an ETABS run.
+First, the map's `save_model` (`etabs_save_model`) and `open_revision` (`etabs_open_model`) entries resolve as names,
+yet `EtabsToolPort` does not serve them: session operations live on `HostPort` (T3, `_session_ops.py`), and the port
+answers `INVALID_ARGUMENT` for a tool outside its served set. The cycle cannot take a HostPort path instead: block
+code reaches hosts only through `ctx.tool` (the cycle uses `ctx.tool` for every host call and `ctx` exposes no host
+to blocks, spec 0001 §4.1.2), so no HostPort path exists in the cycle to reuse. Second, the per-item edit dispatch
+(`_TOOLS` in `_cycle.py`) stays CSI-only: each change-set item kind names a `csi_*` tool with CSI-shaped arguments
+(`_item_args`: the model key, one target field and the item fields as they are), while the T5 edit tools take
+etabs-shaped canonical arguments (placements lists, full-row enums and unit-suffixed fields in `_edits.py`, with no
+`target`: the server binds its instance at startup, §4.6).
+
+The route mirrors what the CSI side already does. Save and restore stay on the T11 mapped names and keep going
+through `ctx.tool`: `EtabsToolPort` serves the two session operations beside the port (the CSI `SESSION_TOOLS` and
+adapter-local `csi_open_revision` pattern in `adapters/csi/_tools.py`), with the port-served `etabs_save_model`
+delegating to the HostPort save (`confirm: true`, `CONFLICT` on an externally changed file, the results-survival
+flag journaled, §4.4) and the port-served revision open delegating to the HostPort restore of the step 7 snapshot.
+Edits extend the T11 adapter-keyed dispatch from names to arguments: each change-set item kind selects, by the run's
+server section adapter, the §4.6 `etabs_*` tool with etabs-shaped canonical arguments built in the cycle from the
+same resolved references (plain data matching the T5 canonical models; block code imports no adapter, spec 0001
+§4.1.2), while the CSI column is unchanged. A direction or shape the server answers with
+`NOT_SUPPORTED_BY_VERSION` is never retried or re-expressed (AC13 carries over).
+
+Why this route and not the alternatives: a bare name entry in the map cannot carry the edits, because the call must
+name a served tool with that tool's own argument model, so the etabs column needs both the T5 name and the T5 shape.
+Calling HostPort from the cycle is not available: `ctx` exposes no host to block code, and adding one would break
+the ports boundary the CSI path keeps.
 
 ## 5. Inputs and outputs
 
@@ -522,6 +562,7 @@ Everything of 0002 §6 applies. Additions:
 | AC14 (crash), AC15 | Replay (crash matrix at each write step) | `tests/replay/` |
 | AC22, AC23, AC24 | Fake-host workflow (real engine, real fake-server process) | `tests/workflow/adapters/test_etabs_read_state.py` |
 | AC25 | Unit (the name map) and fake-host workflow (the read path) | `tests/unit/edit_cycle/`, `tests/workflow/edit_cycle/` |
+| AC26 **[added: B-731]** | Unit (the adapter-keyed edit dispatch) and fake-host workflow (edit, save and restore path) | `tests/unit/edit_cycle/`, `tests/workflow/edit_cycle/` |
 
 No golden engineering tests: the adapter computes no engineering value (conversions are the contract's). Coverage
 floors 85% line and 75% branch (process/05 §2); mutation testing on the new `_errors.py`, `_reconcile.py`,
@@ -553,7 +594,7 @@ snapshots (plan task T1).
 | EG-4 | `model_path_ascii`: proven for another product, unproven on ETABS (V-25) | Owner | The adapter honors the server's refusal; whether models must avoid non-ASCII paths is settled by the local check |
 | A1 | **[added]** `adapters/etabs_mcp/` modules; `[servers.<key>].adapter = "etabs-mcp"`; build pin `{ server_commit, uv_lock_sha256, version }` **[changed: B-691]**; `single` topology; harness kinds reused unchanged (`model.*`, `forces.*`, `harness.csi_model_status/1` carried as the status kind); no `target` parameter on any call | Owner | Accept with this spec |
 | C1 | Conflict: 0002 C1 chose synchronous analysis; `etabs_run_analysis` also offers `wait: false` with polling | Owner | This spec follows 0002 (synchronous, `wait: true`); `wait: false` with status polling is a later amendment with its own proof-of-end argument |
-| Q9 | **[added: B-727]** The edit cycle (`workflows/model_edit_cycle/_cycle.py`) calls `csi_*` tool names directly: `csi_read_model_state` (steps 3, 4, 9 and 13), `csi_save_model` (steps 7 and 10), `csi_open_revision` (D-2 `restore_previous`), `csi_run_analysis` (step 11), `csi_design_run` (step 12), `csi_read_analysis_messages`, `csi_results_story_drifts` and `csi_design_results` (step 13). Once plan task T9 retires the CSI ETABS entries, the cycle has no ETABS path | Owner | Writer's recommendation: a product-neutral tool-name map in the cycle, keyed by the run's server section adapter, mapping each logical step to its tool name (the `csi_*` names on the CSI column; the §4.10 composed reads and the allowlisted `etabs_*` session, analysis and result tools on the `etabs-mcp` column). The cycle keeps calling `ctx.tool` with the mapped name, so block code still imports no adapter (spec 0001 §4.1.2) and no new port method is needed; the alternative (the cycle reading the tool names from the adapter) adds a port method for what is fixed data. On the `etabs-mcp` column step 13 reads its combinations from `model.load_set/1` (no name-lists kind is stored). The CSI ETABS retirement (T9, AC21) waits for the map's task T11 |
+| Q9 | **[added: B-727]** The edit cycle (`workflows/model_edit_cycle/_cycle.py`) calls `csi_*` tool names directly: `csi_read_model_state` (steps 3, 4, 9 and 13), `csi_save_model` (steps 7 and 10), `csi_open_revision` (D-2 `restore_previous`), `csi_run_analysis` (step 11), `csi_design_run` (step 12), `csi_read_analysis_messages`, `csi_results_story_drifts` and `csi_design_results` (step 13). Once plan task T9 retires the CSI ETABS entries, the cycle has no ETABS path | Owner | Writer's recommendation: a product-neutral tool-name map in the cycle, keyed by the run's server section adapter, mapping each logical step to its tool name (the `csi_*` names on the CSI column; the §4.10 composed reads and the allowlisted `etabs_*` session, analysis and result tools on the `etabs-mcp` column). The cycle keeps calling `ctx.tool` with the mapped name, so block code still imports no adapter (spec 0001 §4.1.2) and no new port method is needed; the alternative (the cycle reading the tool names from the adapter) adds a port method for what is fixed data. On the `etabs-mcp` column step 13 reads its combinations from `model.load_set/1` (no name-lists kind is stored). The CSI ETABS retirement (T9, AC21) waits for the map's task T11 and the edit/save/restore task T12 (§4.11, B-731) |
 
 ## 12. Needs local test
 
