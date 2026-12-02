@@ -330,6 +330,11 @@ def build_ports(
     }
     loaded: dict[str, Allowlist] = {}
     for name, section in config.servers.items():
+        if section.adapter == "generic-mcp":
+            # No allowlist: the profile is the reviewed data (spec 0022 section 4.1). The T3 port loads it for
+            # the dispatch below; until then a generic-mcp section stops at the dispatch guard like the
+            # standalone adapters did in their T1 tasks.
+            continue
         if section.adapter not in loaders:
             raise ConfigError(f"servers.{name}.adapter", "this adapter is not implemented")
         allowlist = loaders[section.adapter](section.route)
@@ -338,6 +343,8 @@ def build_ports(
         raise ConfigError("servers", "CSI port wiring requires one server section")
     name, section = next(iter(config.servers.items()))
     if section.adapter not in ("sasaah-csi-mcp", "sasaah-revit-mcp", idea_adapter):
+        # Selection is by the section's adapter value; a generic-mcp section stops here until the T3 port
+        # wires the profile-driven dispatch below this selection.
         raise ConfigError(f"servers.{name}.adapter", "this adapter is not implemented")
     is_revit = section.adapter == "sasaah-revit-mcp"
     product = section.product  # the server's product profile (spec 0002 4.6, spec 0008 4.1)

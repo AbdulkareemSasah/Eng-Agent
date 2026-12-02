@@ -53,6 +53,21 @@ class BuildExpectation:
 
 
 @dataclass(frozen=True)
+class GenericExpectation:
+    """What a generic profile pins about its server (spec 0022 sections 4.2, 4.3).
+
+    `server_commit` is the owner commit; a third-party pin carries no commit (`None`). `version` is the pinned
+    `serverInfo` version in both variants. There is no executable pin (a Python server has none) and no status-tool
+    flag check (each profiled server reports status its own way).
+    """
+
+    server_commit: str | None  # the owner commit; None for a third-party pin, which has no commit
+    version: str  # the pinned serverInfo version, owner or third-party
+    tool_fingerprint: str  # over the profiled tools
+    tool_names: frozenset[str]  # every profiled tool
+
+
+@dataclass(frozen=True)
 class Observed:
     """Facts read off a started server; `tools` is name to schema, `status` is the status-tool reply."""
 
@@ -146,6 +161,35 @@ def check_build(
         server=server,
         build=build,
         min_build=minimum,
+        fingerprint=fingerprint,
+        expected_fingerprint=want.tool_fingerprint,
+        ok=reason is None,
+        reason=reason,
+    )
+
+
+def check_generic_build(server: str, want: GenericExpectation, seen: Observed) -> ServerCheck:
+    """Compare a started generic-mcp server with its profile pin (spec 0022 AC11, section 4.3 rule 4).
+
+    A Python server pins no executable and a third-party server pins no commit: only the reported `serverInfo`
+    version, the listed profiled tools and the tool-list fingerprint are checked, before any call. A mismatch
+    stops the run. The result is `ok`, or not `ok` with the first reason.
+    """
+    fingerprint = tool_list_fingerprint({n: s for n, s in seen.tools.items() if n in want.tool_names})
+    version = seen.server_info.version if seen.server_info else None
+    missing = sorted(want.tool_names - seen.tools.keys())
+    hatch = sorted(n for n in seen.tools if _HATCH.fullmatch(n) or n in _REVIT_CODE_TOOLS)
+    failures = [
+        (version != want.version, "serverInfo version is not the pinned one"),
+        (bool(missing), f"profiled tool {', '.join(missing)} is not listed"),
+        (bool(hatch), f"{', '.join(hatch)} is listed: the start options failed"),
+        (fingerprint != want.tool_fingerprint, "tool-list fingerprint differs from the profile's"),
+    ]
+    reason = next((why for failed, why in failures if failed), None)
+    return ServerCheck(
+        server=server,
+        build=f"{(want.server_commit or '')[:12]}+{seen.exe_sha256[:12]}",
+        min_build="",
         fingerprint=fingerprint,
         expected_fingerprint=want.tool_fingerprint,
         ok=reason is None,
