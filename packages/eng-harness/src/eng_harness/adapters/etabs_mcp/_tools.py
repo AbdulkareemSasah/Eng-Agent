@@ -12,7 +12,8 @@ their neutral kinds with canonical units while every other read stores the host 
 results stay raw with `source: host`, never a verdict; the concrete design-combination list stays the
 EG-1 gap until the live check settles it. Units: canonical in, the server's own boundary units out
 (the two match, so values pass through unchanged). Errors: `INVALID_ARGUMENT` for a tool outside the
-served set; `NOT_SUPPORTED_BY_VERSION` is never retried or re-expressed.
+served set; `NOT_SUPPORTED_BY_VERSION` is never retried or re-expressed. The adapter-local composed reads of
+`_read_state_tool` are served beside the port (the CSI `_local` pattern in `adapters/csi/_tools.py`).
 """
 
 import math
@@ -48,6 +49,7 @@ from eng_harness.adapters._toolport import (
 from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
 from eng_harness.adapters.etabs_mcp._edits import EDIT_BUILDERS, EDIT_MODELS, LabelRef
 from eng_harness.adapters.etabs_mcp._errors import EtabsErrorMapper, parse_etabs_error_reply
+from eng_harness.adapters.etabs_mcp._read_state_tool import READ_TOOLS, ModelArgs
 from eng_harness.adapters.etabs_mcp._reconcile import EtabsReconciler
 from eng_harness.adapters.etabs_mcp._replies import data_of
 from eng_harness.errors import NotImplementedGap, ToolFailed
@@ -322,6 +324,7 @@ ANALYSIS_MODELS: dict[str, type[ParamModel]] = {  # by the allowlist's `args_mod
     "ListTablesArgs": ListTablesArgs,
     "GetTableFieldsArgs": GetTableFieldsArgs,
     "ReadTableArgs": ReadTableArgs,
+    "ModelArgs": ModelArgs,
 }
 
 
@@ -539,11 +542,26 @@ RESULT_READERS: dict[str, ResultReader] = {
 }  # the tabled neutral kinds; every other read stores the host reply raw
 
 
+def _local(name: str, args_model: str) -> ToolDescriptor:
+    return ToolDescriptor(
+        name=name, kind="read", timeout_class="call", effect="read",
+        action="plain", args_model=args_model, units="none", confirm="never",
+        products=("ETABS",),
+    )  # fmt: skip
+
+
+LOCAL_TOOLS = (  # adapter-local (spec 0016 §4.10): not in the server's tool list, so not in the allowlist file
+    _local("etabs_read_model_state", "ModelArgs"),
+    _local("etabs_read_analysis_messages", "ModelArgs"),
+)
+
+
 def tool_allowlist() -> Allowlist:
-    """The packaged etabs-mcp allowlist reduced to the edit, analysis, result and design tools."""
+    """The packaged etabs-mcp allowlist reduced to the edit, analysis, result and design tools, plus the
+    adapter-local composed reads."""
     full = etabs_mcp_allowlist()
-    kept = EDIT_TOOLS | RESULT_TOOLS
-    return full.model_copy(update={"tools": tuple(tool for tool in full.tools if tool.name in kept)})
+    kept = EDIT_TOOLS | RESULT_TOOLS | {tool.name for tool in LOCAL_TOOLS}
+    return full.model_copy(update={"tools": (*(tool for tool in full.tools if tool.name in kept), *LOCAL_TOOLS)})
 
 
 def _served(allowlist: Allowlist, config: ServersConfig, server: str) -> Allowlist:
@@ -599,7 +617,10 @@ class EtabsToolPort(AdapterToolPort):
             ContractError: `INVALID_ARGUMENT` for a tool outside the served set.
         """
         try:
-            return await self._call(self._find(tool), args, op_id, model)
+            descriptor = self._find(tool)
+            if tool in READ_TOOLS:
+                return await self._read_parts(descriptor, args, model)
+            return await self._call(descriptor, args, op_id, model)
         except (ContractError, ToolFailed) as error:
             return make_failure(error.detail)
 
@@ -694,12 +715,11 @@ class EtabsToolPort(AdapterToolPort):
         """The contract error of a host failure reply."""
         return self._mapper.map(failure, effect=CallEffect.WRITE, tool=descriptor.name, op_id=op_id)
 
-    async def _read(self, tool: str, arguments: dict[str, Any], effect: CallEffect) -> dict[str, Any]:
-        """A read on the role that serves the `call` class, with the etabs failure envelope unwrapped.
+    async def _read_dump(self, tool: str, arguments: dict[str, Any], effect: CallEffect) -> dict[str, Any]:
+        """A read on the role that serves the `call` class, as its dumped result.
 
-        The shared read parses the top-level code the Sasaah replies carry; the etabs-mcp failure
-        envelope nests it under `error`, so without this override every host failure (for example the
-        `NOT_FOUND` of a reconcile on an op_id the server never journaled) maps to `INTERNAL`.
+        Etabs failures are mapped (the envelope nests the code under `error`, which the shared read
+        cannot see); the composed reads parse the success body themselves through the T4 reader.
         """
         section = self._config.servers[self._server]
         role = next(name for name, item in section.roles.items() if "call" in item.classes)
@@ -710,7 +730,35 @@ class EtabsToolPort(AdapterToolPort):
         dumped = result.model_dump(by_alias=True, mode="json")
         if (failure := parse_etabs_error_reply(dumped)) is not None:
             raise _raised(self._mapper.map(failure, effect=effect, tool=tool, op_id=""))
-        return parse_reply(dumped)
+        return dumped
+
+    async def _read(self, tool: str, arguments: dict[str, Any], effect: CallEffect) -> dict[str, Any]:
+        """A read on the role that serves the `call` class, with the etabs failure envelope unwrapped.
+
+        The shared read parses the top-level code the Sasaah replies carry; the etabs-mcp failure
+        envelope nests it under `error`, so without this override every host failure (for example the
+        `NOT_FOUND` of a reconcile on an op_id the server never journaled) maps to `INTERNAL`.
+        """
+        return parse_reply(await self._read_dump(tool, arguments, effect))
+
+    async def _read_parts(self, descriptor: ToolDescriptor, args: _Obj, model: str | None) -> Envelope:
+        """An adapter-local read: each part stored as its own result, the last one answers (`_read_state_tool`)."""
+        section = self._config.servers[self._server]
+        self._health.check(section.host_key)  # a wedged host gets nothing until the engine has reconciled
+        started, began = self._clock.now(), self._clock.now_ms()
+        validated = validate_call(ModelArgs, args, source=self._store, current_revision=self._binder.revision)
+        binding = await self._binder.binding(section.host_key, model, descriptor)
+        *others, (_, kind, payload) = await READ_TOOLS[descriptor.name](self._read_dump)
+
+        def put(kind: str, payload: dict[str, JsonValue], summary: dict[str, JsonValue]) -> SuccessEnvelope:
+            return make_envelope(
+                self._store, tool=f"{self._allowlist.adapter}/{descriptor.name}", kind=kind, payload=payload,
+                summary=summary, reply={}, check=self._check, host=binding.host, inputs=validated.inputs,
+                started_at=started, duration_ms=self._clock.now_ms() - began,
+            )  # fmt: skip
+
+        refs: dict[str, JsonValue] = {key: put(part, body, {}).result_id for key, part, body in others}
+        return put(kind, payload, refs)
 
     def _stored_dry_run(
         self,
