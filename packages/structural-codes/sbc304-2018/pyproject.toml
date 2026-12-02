@@ -48,6 +48,7 @@ markers = [
 profile = "codes"
 layer = 3
 import_names = ["sbc304_2018"]
+public_modules = ["sbc304_2018"]
 check_modules = ["src/sbc304_2018/**/*.py"]
 coverage_line = 95
 coverage_branch = 90

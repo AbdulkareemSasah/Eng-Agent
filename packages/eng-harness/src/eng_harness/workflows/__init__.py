@@ -5,11 +5,14 @@ The submodule name `model_edit_cycle` stays the package (not the workflow callab
 `from eng_harness.workflows import model_edit_cycle` keeps working.
 """
 
+import eng_harness.workflows.isolated_footing as _footing
 import eng_harness.workflows.model_edit_cycle as _edit
 
 __all__ = ["SHIPPED"]
 
 SHIPPED = (
+    _footing.design_isolated_footing,
+    _footing.isolated_footing_design,
     _edit.model_edit_cycle,
     _edit.read_state,
     _edit.obtain_change_set,
