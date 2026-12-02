@@ -44,3 +44,4 @@ An accepted ADR is never edited except to change its status; a new decision supe
 | [0035](0035-no-changed-line-limit.md) | No changed-line limit per task; `max_changed_lines` is an estimate, file scope still enforced | Accepted; amended by ADR-0036 |
 | [0036](0036-collateral-test-edits-and-session-estimate.md) | Test files and the changelog may be collateral edits; `max_sessions` is an estimate | Accepted |
 | [0037](0037-host-programs-on-standalone-servers.md) | Host programs are driven through the owner's standalone MCP servers (ETABS, SAFE, SAP2000, Revit, IDEA StatiCa, DXF); amends ADR-0024 | Proposed |
+| [0038](0038-generic-mcp-adapter.md) | One generic MCP adapter for owner and third-party servers via server profiles; CSI keeps dedicated adapters; amends ADR-0037 | Proposed |
