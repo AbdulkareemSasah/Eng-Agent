@@ -146,6 +146,22 @@ Plan 0016 (ETABS adapter; listed by T7, spec §12). Nothing here runs in CI. On 
 11. L11. `eng-harness doctor` on the owner's machine, including the entry-point pin and the single-topology warning.
 12. L12. `ENG_HOST_ADAPTER=fake` over MCP on the owner's machine (Windows only): the fake serves the adapter's workflow tests end to end without ETABS.
 
+Plan 0018 (sap2000-mcp adapter; spec §12). Nothing here runs in CI. On a copy of a frame model, SAP2000 26:
+60. L0. `sap2000-mcp --list-tools --include-unverified` (and `--json`): the served set and every served tool's harness class against spec 0018 §4.3; the fingerprint against the allowlist header.
+61. L1. Server start with the spec 0018 §4.1 flags, hidden launch, the pid from `sap_get_server_info`, survival after unrelated calls, stop-on-server-exit, and the exit of the launched instance (AC6, AC8).
+62. L2. `sap_open_model` and `sap_save_model` on `.SDB`: hash change, backup behavior, copy equality (AC6).
+63. L3. Replies of every `serve` list tool: `name` with `label`, paging, suffix set, and that no story tool is listed (AC9, AC10).
+64. L4. Save-as lineage and `model_id`/`model_revision` across rename and save-as cycles: whether the harness-side identity store can retire (ADR-0032).
+65. L5. `sap_create_model` blank: no default sections, then `define_*` and use (Q4, SP-1).
+66. L6. `dry_run`, `op_id` replay (same inputs return the first result) and `CONFLICT` (same `op_id`, different inputs); `sap_reconcile_operation` outcomes after a killed call (AC13 to AC15).
+67. L7. `sap_run_analysis` with `wait` true and false: duration (sizes the `long` timeout), lock state after, and the `sap_set_run_cases` selection semantics (AC17, SP-6).
+68. L8. Sign, axes and station semantics of reactions and frame forces; case/combo selection and its restoration (AC18).
+69. L9. `sap_run_design` for steel and concrete and the shape of `sap_get_design_results` per member type (AC19, SP-3, Q6).
+70. L10. `sap_list_tables`, `sap_get_table_fields`, `sap_read_table` keys for the readers (loads, restraints, definitions); the owner commits the recorded keys (AC20, SP-4).
+71. L11. `sap_check_model` findings on a known-good and a known-broken copy (AC21).
+72. L12. `sap_assign_frame_local_axes` and `sap_get_frame_details`: what orientation information truly exists (SP-5).
+73. L13. Record mode on a SAP2000 copy (`uv run python acceptance/scripts/record_sap2000_mcp.py --config harness.toml --model <copy.SDB>`): scenario, owner review and commit of recordings, and contract-test verification against the real server (AC23).
+
 ## Revit (plan 0011 T15, spec 0011 §12, spike S-05)
 
 Plan 0011 (Revit adapter, T15, spec §12). The owner runs spike S-05 in an attended session on a copy of a structural model with columns, framing, levels and grids. CI uses synthetic Revit processes.
