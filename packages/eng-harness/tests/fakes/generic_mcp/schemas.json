@@ -1,0 +1,298 @@
+{
+ "source": "Hand-written input schemas of the 8 test-profile tools (plan 0022 T2): the toolset, timeout class, output kind and annotations each tool is served with.",
+ "test_profile": "profile.toml",
+ "tools": [
+  {
+   "annotations": {
+    "destructive_hint": false,
+    "idempotent_hint": true,
+    "open_world_hint": false,
+    "read_only_hint": true
+   },
+   "description": "Return the fake server version, toolsets and capability flags.",
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "name": "test_get_server_info",
+   "output_kind": "test.server_info/1",
+   "timeout_class": "fast",
+   "toolset": "core"
+  },
+  {
+   "annotations": {
+    "destructive_hint": false,
+    "idempotent_hint": true,
+    "open_world_hint": false,
+    "read_only_hint": true
+   },
+   "description": "Open a drawing path and return its session identifier; a second open of the same path reuses it.",
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "drawing_units": {
+      "enum": [
+       "cm",
+       "ft",
+       "in",
+       "m",
+       "mm"
+      ],
+      "type": "string"
+     },
+     "path": {
+      "maxLength": 1024,
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "type": "object"
+   },
+   "name": "test_open_drawing",
+   "output_kind": "test.drawing/1",
+   "timeout_class": "normal",
+   "toolset": "read"
+  },
+  {
+   "annotations": {
+    "destructive_hint": false,
+    "idempotent_hint": true,
+    "open_world_hint": false,
+    "read_only_hint": true
+   },
+   "description": "Close an open drawing session and release its handle.",
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "drawing_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "drawing_id"
+    ],
+    "type": "object"
+   },
+   "name": "test_close_drawing",
+   "output_kind": "test.drawing/1",
+   "timeout_class": "normal",
+   "toolset": "read"
+  },
+  {
+   "annotations": {
+    "destructive_hint": false,
+    "idempotent_hint": true,
+    "open_world_hint": false,
+    "read_only_hint": true
+   },
+   "description": "List entity handles of an open drawing with paging to the end.",
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "drawing_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+     },
+     "limit": {
+      "default": 200,
+      "maximum": 5000,
+      "minimum": 1,
+      "type": "integer"
+     },
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "type": "integer"
+     }
+    },
+    "required": [
+     "drawing_id"
+    ],
+    "type": "object"
+   },
+   "name": "test_list_entities",
+   "output_kind": "test.entities/1",
+   "timeout_class": "normal",
+   "toolset": "read"
+  },
+  {
+   "annotations": {
+    "destructive_hint": false,
+    "idempotent_hint": true,
+    "open_world_hint": false,
+    "read_only_hint": true
+   },
+   "description": "Check an open drawing for integrity issues without modifying it.",
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "drawing_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+     },
+     "limit": {
+      "default": 200,
+      "maximum": 5000,
+      "minimum": 1,
+      "type": "integer"
+     },
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "type": "integer"
+     },
+     "only_new": {
+      "default": false,
+      "type": "boolean"
+     },
+     "tolerance_mm": {
+      "default": 1.0,
+      "exclusiveMinimum": 0.0,
+      "maximum": 1000.0,
+      "type": "number"
+     }
+    },
+    "required": [
+     "drawing_id"
+    ],
+    "type": "object"
+   },
+   "name": "test_check_model",
+   "output_kind": "test.model_check/1",
+   "timeout_class": "normal",
+   "toolset": "core"
+  },
+  {
+   "annotations": {
+    "destructive_hint": false,
+    "idempotent_hint": true,
+    "open_world_hint": false,
+    "read_only_hint": false
+   },
+   "description": "Add entities to an open drawing with op_id idempotency.",
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "confirm": {
+      "type": "boolean"
+     },
+     "drawing_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "items": {
+      "items": {
+       "type": "object"
+      },
+      "maxItems": 5000,
+      "minItems": 1,
+      "type": "array"
+     },
+     "op_id": {
+      "maxLength": 200,
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "drawing_id",
+     "items",
+     "op_id"
+    ],
+    "type": "object"
+   },
+   "name": "test_add_entities",
+   "output_kind": "test.edit_change/1",
+   "timeout_class": "normal",
+   "toolset": "edit"
+  },
+  {
+   "annotations": {
+    "destructive_hint": false,
+    "idempotent_hint": true,
+    "open_world_hint": false,
+    "read_only_hint": false
+   },
+   "description": "Import a drawing file; the dwg direction has no converter and is unsupported.",
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "confirm": {
+      "type": "boolean"
+     },
+     "op_id": {
+      "maxLength": 200,
+      "minLength": 1,
+      "type": "string"
+     },
+     "path": {
+      "maxLength": 1024,
+      "minLength": 1,
+      "type": "string"
+     },
+     "source_format": {
+      "enum": [
+       "dwg",
+       "dxf"
+      ],
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id",
+     "path",
+     "source_format"
+    ],
+    "type": "object"
+   },
+   "name": "test_import_drawing",
+   "output_kind": "test.drawing/1",
+   "timeout_class": "long",
+   "toolset": "convert"
+  },
+  {
+   "annotations": {
+    "destructive_hint": false,
+    "idempotent_hint": true,
+    "open_world_hint": false,
+    "read_only_hint": true
+   },
+   "description": "Reconcile a write operation by op_id against the operation journal.",
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "drawing_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+     },
+     "op_id": {
+      "maxLength": 200,
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "op_id"
+    ],
+    "type": "object"
+   },
+   "name": "test_reconcile_operation",
+   "output_kind": "test.reconcile_operation/1",
+   "timeout_class": "fast",
+   "toolset": "core"
+  }
+ ]
+}
