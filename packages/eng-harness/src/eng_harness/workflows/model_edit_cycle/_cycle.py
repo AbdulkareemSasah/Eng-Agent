@@ -60,7 +60,6 @@ __all__ = [
 
 _SECTIONS = ("stories", "frames", "areas", "loads", "restraints")
 """The read-set fields of the step 3 read that the difference report and the read-back check compare."""
-_KEYS = (*_SECTIONS, "names")
 _NO_FINDINGS = (False, False, False, False)
 _REVISION = "revision"
 """The id of the step 6 preview item that stands for the step 7 revision save (spec 0007 4.5 step 6)."""
@@ -77,6 +76,44 @@ _TOOLS = {
 }
 """Spec 0007 4.3.1: the tool of each item kind, the argument that names one target (empty: the item names its
 object), and the item fields passed as they are. Values are added from the check's resolved references."""
+
+_CSI_ADAPTER = "sasaah-csi-mcp"
+"""The server section adapter the cycle ran on before plan 0016 T11 (spec 0002)."""
+_ETABS_MCP_ADAPTER = "etabs-mcp"
+"""The server section adapter of an ETABS run (spec 0016 §4.2)."""
+_TOOL_NAMES = {
+    _CSI_ADAPTER: {
+        "read_model_state": "csi_read_model_state",
+        "save_model": "csi_save_model",
+        "open_revision": "csi_open_revision",
+        "run_analysis": "csi_run_analysis",
+        "design_run": "csi_design_run",
+        "read_analysis_messages": "csi_read_analysis_messages",
+        "results_story_drifts": "csi_results_story_drifts",
+        "design_results": "csi_design_results",
+    },
+    _ETABS_MCP_ADAPTER: {
+        "read_model_state": "etabs_read_model_state",
+        "save_model": "etabs_save_model",
+        "open_revision": "etabs_open_model",
+        "run_analysis": "etabs_run_analysis",
+        "design_run": "etabs_run_design",
+        "read_analysis_messages": "etabs_read_analysis_messages",
+        "results_story_drifts": "etabs_get_story_drifts",
+        "design_results": "etabs_get_design_results",
+    },
+}
+"""The host tool of each logical step by server section adapter (spec 0016 Q9, AC25).
+
+Product-neutral data keyed by adapter-name strings, so block code imports no adapter (spec
+0001 §4.1.2). The per-item edit tools of `_TOOLS` stay CSI-only: their argument shapes are
+CSI-shaped, so bridging them is later work.
+"""
+
+
+def _tool_name(adapter: str, step: str) -> str:
+    """The host tool of `step` on the run's server section `adapter`; `KeyError` for an unknown one."""
+    return _TOOL_NAMES[adapter][step]
 
 
 class _M(BaseModel):
@@ -119,10 +156,12 @@ class StateRefs(_M):
 
 
 class ReadInput(_M):
-    """The model key and the read `R[k-1]` the difference report starts from (none in cycle 1)."""
+    """The model key, the read `R[k-1]` the difference report starts from (none in cycle 1), and the run's
+    server section adapter (CSI unless the run addresses a `.EDB` model through `etabs-mcp`)."""
 
     model: str
     previous: StateRefs | None
+    adapter: str = _CSI_ADAPTER
 
 
 class ReadOutput(_M):
@@ -149,12 +188,14 @@ class ChangeSetInput(_M):
 
 
 class ApplyInput(_M):
-    """The model state, diff and either a checked set or a reference to check before approval."""
+    """The model state, diff, either a checked set or a reference to check before approval, and the run's
+    server section adapter (CSI unless the run addresses a `.EDB` model through `etabs-mcp`)."""
 
     model: str
     state: StateRefs
     diff: Ref
     change_set: ChangeSetOutput | Ref | None
+    adapter: str = _CSI_ADAPTER
 
 
 class ApplyOutput(_M):
@@ -169,11 +210,13 @@ class ApplyOutput(_M):
 
 
 class CycleInput(_M):
-    """The model key, the read `R[k-1]` and whether a change set is asked (false after `hand_edit`)."""
+    """The model key, the read `R[k-1]`, whether a change set is asked (false after `hand_edit`), and the
+    run's server section adapter (CSI unless the run addresses a `.EDB` model through `etabs-mcp`)."""
 
     model: str
     previous: StateRefs | None
     ask: bool
+    adapter: str = _CSI_ADAPTER
 
 
 class CycleOutput(_M):
@@ -198,7 +241,8 @@ class DesignRun(StrEnum):
 
 
 class SummarizeInput(_M):
-    """What steps 11 to 15 need: the key, `R[k]`, the difference report, the read-back and prior design summaries."""
+    """What steps 11 to 15 need: the key, `R[k]`, the difference report, the read-back, prior design summaries,
+    and the run's server section adapter (CSI unless the run addresses a `.EDB` model through `etabs-mcp`)."""
 
     model: str
     state: StateRefs
@@ -206,6 +250,7 @@ class SummarizeInput(_M):
     readback: Ref | None
     previous_designs: tuple[tuple[str, Ref], ...] = ()
     engineer_turn: bool = True
+    adapter: str = _CSI_ADAPTER
 
 
 class SummarizeOutput(_M):
@@ -226,8 +271,16 @@ async def _data(ctx: Any, ref: Ref, pointer: str) -> Any:
     return (await ctx.read(ref, pointer)).data
 
 
-def _state(read: Any) -> StateRefs:
-    return StateRefs(status=read.ref, **{key: _ref(read.summary[key]) for key in _KEYS})
+def _state(read: Any, adapter: str) -> StateRefs:
+    """The state references of one model-state read; on etabs-mcp runs `names` is the loads result.
+
+    The etabs-mcp composed read stores no name-lists kind (spec 0016 §4.10), so the loads result
+    carries discovery there (step 13 reads its combinations); the change-set check refuses its kind
+    until the edit path lands on etabs-mcp.
+    """
+    summary = read.summary
+    names = summary["loads"] if adapter == _ETABS_MCP_ADAPTER else summary["names"]
+    return StateRefs(status=read.ref, **{key: _ref(summary[key]) for key in _SECTIONS}, names=_ref(names))
 
 
 def _sides(prefix: str, refs: StateRefs) -> dict[str, Ref]:
@@ -235,10 +288,11 @@ def _sides(prefix: str, refs: StateRefs) -> dict[str, Ref]:
     return {f"{prefix}_{name}": getattr(refs, name) for name in _SECTIONS}
 
 
-@block(name="read_state", version=4)
+@block(name="read_state", version=5)
 async def read_state(ctx: Any, inp: ReadInput) -> ReadOutput:
     """Steps 3 and 4: read the model, then the differences from `R[k-1]` (from itself in cycle 1)."""
-    state = _state(await ctx.tool("csi_read_model_state", {"model": inp.model}))
+    read = await ctx.tool(_tool_name(inp.adapter, "read_model_state"), {"model": inp.model})
+    state = _state(read, inp.adapter)
     before = state if inp.previous is None else inp.previous
     diff = await ctx.calc(
         "harness.model_diff",
@@ -247,7 +301,7 @@ async def read_state(ctx: Any, inp: ReadInput) -> ReadOutput:
     return ReadOutput(state=state, diff=diff.ref)
 
 
-@block(name="obtain_change_set", version=4)
+@block(name="obtain_change_set", version=5)
 async def obtain_change_set(ctx: Any, inp: ChangeSetInput) -> ChangeSetOutput:
     """Step 5: ask for the change set and check it; a check that fails asks again, up to `attempts.change_set`."""
     title = "Change set"
@@ -355,46 +409,47 @@ async def _write(ctx: Any, inp: ApplyInput, change: ChangeSetOutput, resolved: l
                 await ctx.tool(tool, _item_args(inp.model, item, by_id[item.id], target), under=approval, item=item.id)
 
 
-async def _save(ctx: Any, model: str, approval: Any) -> Any:
+async def _save(ctx: Any, model: str, approval: Any, adapter: str) -> Any:
     """Step 7: save the model in place and as a new revision snapshot, the first write under the approval."""
+    name = _tool_name(adapter, "save_model")
     args = {"model": model, "as_new_revision": True}
     if approval is None:
-        return await ctx.tool("csi_save_model", args)
-    return await ctx.tool("csi_save_model", args, under=approval, item=_REVISION)
+        return await ctx.tool(name, args)
+    return await ctx.tool(name, args, under=approval, item=_REVISION)
 
 
-async def _snapshot(ctx: Any, saved: Any) -> dict[str, Any]:
+async def _snapshot(ctx: Any, saved: Any, tool: str) -> dict[str, Any]:
     """Step 7's snapshot (`saved_file`, spec 0007 4.5.1). A result without it escalates (AC44): no snapshot is guessed
     or re-taken, since a second save risks `ApprovalVoid` and a second write."""
     file = saved.summary.get("saved_file")
     if not isinstance(file, dict):
-        await ctx.escalate("the snapshot of step 7 is missing: csi_save_model returned no saved_file", ())
+        await ctx.escalate(f"the snapshot of step 7 is missing: {tool} returned no saved_file", ())
     return cast("dict[str, Any]", file)  # reached only with a dict: escalate stops the block
 
 
-async def _after(ctx: Any, model: str, done: ApplyOutput) -> ApplyOutput:
+async def _after(ctx: Any, model: str, done: ApplyOutput, adapter: str) -> ApplyOutput:
     """Act on the D-2 choice: `continue` saves (step 10), `restore_previous` reopens this cycle's snapshot (spec
     0007 4.5.1), `stop_cycle` leaves the model as it is."""
     if done.route is Route.RESTORED:
-        await ctx.tool("csi_open_revision", {"model": model, "revision": done.snapshot})
+        await ctx.tool(_tool_name(adapter, "open_revision"), {"model": model, "revision": done.snapshot})
     if done.route is Route.DONE:
-        await ctx.tool("csi_save_model", {"model": model})  # step 10
+        await ctx.tool(_tool_name(adapter, "save_model"), {"model": model})  # step 10
     return done
 
 
 async def _record(ctx: Any, inp: ApplyInput) -> ApplyOutput:
     """An empty change set (after `hand_edit`): the engineer's changes are saved as a revision, nothing is written."""
-    saved = await _save(ctx, inp.model, None)
-    file = await _snapshot(ctx, saved)
+    saved = await _save(ctx, inp.model, None, inp.adapter)
+    file = await _snapshot(ctx, saved, _tool_name(inp.adapter, "save_model"))
     snapshot = str(file["name"])
     done = ApplyOutput(
         route=Route.DONE, state=None, effects=None, readback=None, snapshot=snapshot,
         snapshot_sha256=str(file["sha256"]),
     )  # fmt: skip
-    return await _after(ctx, inp.model, done)
+    return await _after(ctx, inp.model, done, inp.adapter)
 
 
-@block(name="apply_change_set", version=4)
+@block(name="apply_change_set", version=5)
 async def apply_change_set(ctx: Any, inp: ApplyInput) -> ApplyOutput:
     """Steps 6 to 10 of one cycle; an empty change set only records the engineer's changes as a revision."""
     change = inp.change_set
@@ -416,7 +471,8 @@ async def apply_change_set(ctx: Any, inp: ApplyInput) -> ApplyOutput:
     resolved = await _data(ctx, change.check, "/resolved")
     # Re-read before step 6 (spec 0007 4.5.1, AC13 second clause): a hand edit while the change set was open
     # must start the next approval-void iteration, not appear as unexpected at step 9.
-    fresh = _state(await ctx.tool("csi_read_model_state", {"model": inp.model}))
+    read = await ctx.tool(_tool_name(inp.adapter, "read_model_state"), {"model": inp.model})
+    fresh = _state(read, inp.adapter)
     reread = await ctx.calc(
         "harness.model_diff",
         {**_sides("before", inp.state), **_sides("after", fresh), "basis": ctx.basis.record_ref()},
@@ -439,10 +495,10 @@ async def apply_change_set(ctx: Any, inp: ApplyInput) -> ApplyOutput:
     )
     effects: Ref = expected.ref
     try:
-        saved = await _save(ctx, inp.model, approval)
+        saved = await _save(ctx, inp.model, approval, inp.adapter)
     except ApprovalVoid:  # before the first write: back to step 3 (spec 0007 4.5.1)
         return ApplyOutput(route=Route.VOID, state=None, effects=effects, readback=None, snapshot=None)
-    file = await _snapshot(ctx, saved)
+    file = await _snapshot(ctx, saved, _tool_name(inp.adapter, "save_model"))
     snapshot = str(file["name"])
     done = ApplyOutput(
         route=Route.DONE, state=None, effects=effects, readback=None, snapshot=snapshot,
@@ -454,14 +510,15 @@ async def apply_change_set(ctx: Any, inp: ApplyInput) -> ApplyOutput:
         route = await _decide(
             ctx, VerdictStatus.NEEDS_ENGINEER, _NO_FINDINGS, ReadbackReason.MODEL_CHANGED_DURING_APPLY, (effects,)
         )
-        return await _after(ctx, inp.model, done.model_copy(update={"route": route}))
+        return await _after(ctx, inp.model, done.model_copy(update={"route": route}), inp.adapter)
     try:
-        after = _state(await ctx.tool("csi_read_model_state", {"model": inp.model}))
+        reread = await ctx.tool(_tool_name(inp.adapter, "read_model_state"), {"model": inp.model})
+        after = _state(reread, inp.adapter)
     except ModelIntegrityError:  # the check before the read is not clean: D-2, no escalation (spec 4.6, Q14, B-544)
         route = await _decide(
             ctx, VerdictStatus.NEEDS_ENGINEER, _NO_FINDINGS, ReadbackReason.CHECK_MODEL_FAILED, (effects,)
         )
-        return await _after(ctx, inp.model, done.model_copy(update={"route": route}))
+        return await _after(ctx, inp.model, done.model_copy(update={"route": route}), inp.adapter)
     readback = await ctx.calc(
         "harness.readback_check",
         {"effects": effects, **_sides("before", inp.state), **_sides("after", after), "basis": ctx.basis.record_ref()},
@@ -470,17 +527,20 @@ async def apply_change_set(ctx: Any, inp: ApplyInput) -> ApplyOutput:
     status = VerdictStatus(await _data(ctx, readback.ref, "/status"))
     route = await _decide(ctx, status, found, ReadbackReason.READBACK, (readback.ref, effects))
     return await _after(
-        ctx, inp.model, done.model_copy(update={"route": route, "state": after, "readback": readback.ref})
+        ctx,
+        inp.model,
+        done.model_copy(update={"route": route, "state": after, "readback": readback.ref}),
+        inp.adapter,
     )
 
 
-@block(name="edit_cycle_once", version=4)
+@block(name="edit_cycle_once", version=5)
 async def edit_cycle_once(ctx: Any, inp: CycleInput) -> CycleOutput:
     """Steps 3 to 10 of one cycle, again from step 3 after a voided approval or a restore (D-5, spec 0007 4.5.1)."""
     kept: ChangeSetOutput | None = None
     before = inp.previous  # R[k-1]; in cycle 1 the first read, so that a return to step 3 reports the edit (R[0])
     async for _ in ctx.attempts(ctx.basis.count("attempts.approval_void")):
-        read = await ctx.block(read_state, ReadInput(model=inp.model, previous=before))
+        read = await ctx.block(read_state, ReadInput(model=inp.model, previous=before, adapter=inp.adapter))
         before = read.state if before is None else before
         # v1 exit for a locked model (spec 0007 4.5, AC15, amendment B-543): skip steps 5 to 14.
         if await _data(ctx, read.state.status, "/locked"):
@@ -491,7 +551,8 @@ async def edit_cycle_once(ctx: Any, inp: CycleInput) -> CycleOutput:
         if inp.ask:
             kept = await ctx.block(obtain_change_set, ChangeSetInput(state=read.state, diff=read.diff, kept=kept))
         applied = await ctx.block(
-            apply_change_set, ApplyInput(model=inp.model, state=read.state, diff=read.diff, change_set=kept)
+            apply_change_set,
+            ApplyInput(model=inp.model, state=read.state, diff=read.diff, change_set=kept, adapter=inp.adapter),
         )
         if applied.route not in (Route.VOID, Route.RESTORED):
             break
@@ -524,22 +585,25 @@ def _worse(left: VerdictStatus, right: VerdictStatus) -> VerdictStatus:
     return left if _WORST.index(left) <= _WORST.index(right) else right
 
 
-@block(name="run_and_summarize", version=4)
+@block(name="run_and_summarize", version=5)
 async def run_and_summarize(ctx: Any, inp: SummarizeInput) -> SummarizeOutput:
     """Run steps 11 to 14 and optionally step 15 (spec 0007 4.5, 4.6 and spec 0013 Q18)."""
-    await ctx.tool("csi_run_analysis", {"model": inp.model})  # step 11
+    await ctx.tool(_tool_name(inp.adapter, "run_analysis"), {"model": inp.model})  # step 11
     kinds = _kinds(ctx.basis.choice("design.run", DesignRun))
     for kind in kinds:  # step 12
-        await ctx.tool("csi_design_run", {"model": inp.model, "kind": kind})
-    combos = list(await _data(ctx, inp.state.names, "/combinations"))
+        await ctx.tool(_tool_name(inp.adapter, "design_run"), {"model": inp.model, "kind": kind})
+    if inp.adapter == _ETABS_MCP_ADAPTER:  # no name-lists kind is stored on etabs-mcp runs (spec 0016 §4.10)
+        combos = [row["name"] for row in await _data(ctx, inp.state.loads, "/combinations")]
+    else:
+        combos = list(await _data(ctx, inp.state.names, "/combinations"))
     parts = await ctx.parallel(  # step 13
-        ctx.tool("csi_read_analysis_messages", {"model": inp.model}),
-        ctx.tool("csi_results_story_drifts", {"model": inp.model, "cases": [], "combos": combos}),
-        *[ctx.tool("csi_design_results", {"model": inp.model, "kind": kind}) for kind in kinds],
-        ctx.tool("csi_read_model_state", {"model": inp.model}),
+        ctx.tool(_tool_name(inp.adapter, "read_analysis_messages"), {"model": inp.model}),
+        ctx.tool(_tool_name(inp.adapter, "results_story_drifts"), {"model": inp.model, "cases": [], "combos": combos}),
+        *[ctx.tool(_tool_name(inp.adapter, "design_results"), {"model": inp.model, "kind": kind}) for kind in kinds],
+        ctx.tool(_tool_name(inp.adapter, "read_model_state"), {"model": inp.model}),
     )
     messages, drifts, *design_rows, framed = parts
-    frames = _state(framed)
+    frames = _state(framed, inp.adapter)
     analysis = await ctx.calc(
         "harness.analysis_summary",
         {"messages": messages.ref, "drifts": drifts.ref, "basis": ctx.basis.record_ref()},
