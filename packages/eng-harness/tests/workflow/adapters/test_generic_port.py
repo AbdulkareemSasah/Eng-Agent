@@ -317,7 +317,7 @@ def test_write_journaled_before_send(
             assert row["args_sha256"] == payload_sha256(sent_args)
             assert row["target"] == {"product": "test-mcp", "pid": 4242}
             assert row["pre_image_ref"] is None
-            assert sorted(row) == ["args_sha256", "op_id", "pre_image_ref", "sent_at", "tool", "target"]
+            assert sorted(row) == ["args_sha256", "op_id", "pre_image_ref", "sent_at", "target", "tool"]
             assert row["sent_at"] >= envelope.provenance.started_at
 
     anyio.run(body)
