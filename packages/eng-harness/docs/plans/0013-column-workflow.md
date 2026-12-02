@@ -443,6 +443,9 @@ tasks:
     # model.materials/1 in the ETABS run is open (spec Q22).
     # Amendment (B-649 with B-648; OQ-Q107, OQ-Q108): the ETABS run of T11 also waits for plan 0002 T25 (sections and materials, spec 0013 Q22).
     # Amendment (B-698, documents only; plan 0016 T8, ADR-0037): that ETABS run now waits for plan 0016 T4 (etabs-mcp reader: sections and typed materials) instead of plan 0002 T25 (superseded).
+    # Amendment (B-727, documents only): block code reads through ctx.tool (spec 0001 4.1.2), so the ETABS run waits
+    # for plan 0016 T10 (etabs_read_model_state serving model.sections/1 and model.materials/1) rather than T4 alone
+    # (T10 depends on T4).
     depends_on: [T3, T4, T6, T9, T10, T10b]
   - id: T12
     title: Workflow column_design part 2 - proposals, rounding and match, decisions, apply, design record (steps 11 to 14)
