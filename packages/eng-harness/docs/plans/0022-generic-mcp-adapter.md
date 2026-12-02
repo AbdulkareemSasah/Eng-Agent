@@ -50,6 +50,8 @@ tasks:
     files:
       - "packages/eng-harness/pyproject.toml"  # public_modules entry for eng_harness.adapters.generic_mcp
       - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/docs/adr/0006-jsonschema.md"  # the Q1 validator dependency ADR (amendment B-721)
+      - "uv.lock"  # the direct jsonschema requirement (amendment B-721)
       - "packages/eng-harness/src/eng_harness/adapters/generic_mcp/_toolport.py"
       - "packages/eng-harness/tests/unit/adapters/test_generic_toolport.py"
       - "packages/eng-harness/tests/workflow/adapters/test_generic_port.py"
