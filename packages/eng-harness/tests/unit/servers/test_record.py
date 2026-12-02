@@ -656,7 +656,8 @@ async def _record_generic_session(server: Any, control: Path, out: Path, run_dir
     from mcp.client.stdio import get_default_environment
 
     from eng_harness.servers import Recording, RecordMode
-    from eng_harness.servers._launcher import JobPolicy, LaunchSpec, PosixLauncher
+    from eng_harness.servers._launcher import JobPolicy, LaunchSpec
+    from eng_harness.servers._platform import platform_inspector, platform_launcher
     from eng_harness.servers._transport import ProcessTransport
 
     profile = _generic_profile()
@@ -677,7 +678,7 @@ async def _record_generic_session(server: Any, control: Path, out: Path, run_dir
         user="jdoe",
         home=_GENERIC_HOME,
     )
-    transport = RecordMode(ProcessTransport(PosixLauncher().start(spec), grace_s=5), recording)
+    transport = RecordMode(ProcessTransport(platform_launcher(platform_inspector()).start(spec), grace_s=5), recording)
     async with Client(transport, mode=server.mcp_mode, cache=None, read_timeout_seconds=None) as client:
         await client.list_tools()
         await client.call_tool("test_get_server_info", {})
@@ -687,8 +688,12 @@ async def _record_generic_session(server: Any, control: Path, out: Path, run_dir
         await client.call_tool("test_check_model", {"drawing_id": drawing_id, "tolerance_mm": 1.0})
         await client.call_tool(
             "test_add_entities",
-            {"drawing_id": drawing_id, "items": [{"entity_type": "LINE", "x_mm": 1.0}], "op_id": "op-add-1",
-             "confirm": True},
+            {
+                "drawing_id": drawing_id,
+                "items": [{"entity_type": "LINE", "x_mm": 1.0}],
+                "op_id": "op-add-1",
+                "confirm": True,
+            },
         )
         await client.call_tool("test_check_model", {"drawing_id": drawing_id})
         await client.call_tool("test_reconcile_operation", {"op_id": "op-add-1"})
@@ -720,38 +725,39 @@ def test_generic_sanitized_and_manifest(tmp_path: Path) -> None:
     assert verify_manifest(folder) == []
     names = [p.name for p in _files(folder)]
     assert names == [
-        "001-tools-list.json",
-        "002-test_get_server_info.json",
-        "003-test_open_drawing.json",
-        "004-test_list_entities.json",
-        "005-test_check_model.json",
-        "006-test_add_entities.json",
-        "007-test_check_model.json",
-        "008-test_reconcile_operation.json",
-        "009-test_import_drawing.json",
+        "001-initialize.json",
+        "002-tools-list.json",
+        "003-test_get_server_info.json",
+        "004-test_open_drawing.json",
+        "005-test_list_entities.json",
+        "006-test_check_model.json",
+        "007-test_add_entities.json",
+        "008-test_check_model.json",
+        "009-test_reconcile_operation.json",
         "010-test_import_drawing.json",
-        "011-test_close_drawing.json",
+        "011-test_import_drawing.json",
         "012-test_close_drawing.json",
+        "013-test_close_drawing.json",
     ]
     for path in _files(folder):
         text = path.read_text(encoding="utf-8")
         for leak in ("jdoe", "Acme", "Tower", "Clients", str(tmp_path)):
             assert leak not in text, (path.name, leak)
-    opened = json.loads((folder / names[2]).read_text(encoding="utf-8"))
+    opened = json.loads((folder / names[3]).read_text(encoding="utf-8"))
     assert opened["request"] == {
         "name": "test_open_drawing",
         "arguments": {"path": "<path>/<file-1>.dxf", "drawing_units": "mm"},
     }
-    assert (opened["seq"], opened["method"], opened["tool"]) == (3, "tools/call", "test_open_drawing")
-    refused = json.loads((folder / names[9]).read_text(encoding="utf-8"))
+    assert (opened["seq"], opened["method"], opened["tool"]) == (4, "tools/call", "test_open_drawing")
+    refused = json.loads((folder / names[10]).read_text(encoding="utf-8"))
     assert refused["request"]["arguments"] == {
-        "path": "<path>/<file-3>.dwg",
+        "path": "<path>/<file-1>.dwg",
         "source_format": "dwg",
         "op_id": "op-dwg-1",
         "confirm": True,
     }
     assert refused["reply"]["isError"] is True
-    assert _body(folder / names[9])["error"]["code"] == "NOT_SUPPORTED_BY_VERSION"
+    assert _body(folder / names[10])["error"]["code"] == "NOT_SUPPORTED_BY_VERSION"
 
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     assert set(manifest) == {"adapter", "build", "harness_version", "tool_fingerprint", "files"}
@@ -769,7 +775,7 @@ def test_generic_sanitized_and_manifest(tmp_path: Path) -> None:
     assert manifest["tool_fingerprint"] == profile.fingerprint
 
     mapping = json.loads((run / "recording-names.json").read_text(encoding="utf-8"))  # kept in the run folder only
-    assert mapping == {"plan.dxf": "<file-1>.dxf", "plan2.dxf": "<file-2>.dxf", "plan.dwg": "<file-3>.dwg"}
+    assert mapping == {"plan.dxf": "<file-1>.dxf", "plan2.dxf": "<file-2>.dxf", "plan.dwg": "<file-1>.dwg"}
 
 
 def test_recording_without_title_rule_keeps_table_titles(tmp_path: Path) -> None:

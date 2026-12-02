@@ -31,7 +31,8 @@ from eng_harness.adapters.generic_mcp._toolport import GenericToolPort
 from eng_harness.ports import Reconciliation, ServerCheck
 from eng_harness.servers import CallEffect, Recording, RecordMode, ServersConfig, verify_manifest
 from eng_harness.servers._buildcheck import tool_list_fingerprint
-from eng_harness.servers._launcher import JobPolicy, LaunchSpec, PosixLauncher
+from eng_harness.servers._launcher import JobPolicy, LaunchSpec
+from eng_harness.servers._platform import platform_inspector, platform_launcher
 from eng_harness.servers._transport import ProcessTransport
 
 _ADAPTER = "generic-mcp"
@@ -84,7 +85,6 @@ async def _record_session(server: Any, control: Path, out: Path, run_dir: Path) 
     """Record the scripted session on the fake through record mode; returns the recording folder."""
     profile = _profile()
     folder = out / f"{_ADAPTER}-0.1.0"
-    role_name, role = next(iter(server.roles.items()))
     spec = LaunchSpec(
         argv=(sys.executable, str(_FAKE / "server.py")),
         env={**get_default_environment(), "GENERIC_MCP_FAKE_CONTROL": str(control)},
@@ -101,7 +101,7 @@ async def _record_session(server: Any, control: Path, out: Path, run_dir: Path) 
         user="jdoe",
         home=_HOME,
     )
-    transport = RecordMode(ProcessTransport(PosixLauncher().start(spec), grace_s=5), recording)
+    transport = RecordMode(ProcessTransport(platform_launcher(platform_inspector()).start(spec), grace_s=5), recording)
     async with Client(transport, mode=server.mcp_mode, cache=None, read_timeout_seconds=None) as client:
         await client.list_tools()
         await client.call_tool("test_get_server_info", {})
@@ -171,6 +171,23 @@ def _body(result: dict[str, Any]) -> Any:
     return json.loads(blocks[0]["text"])
 
 
+async def _replay_call(port: GenericToolPort, exchange: Any) -> Any:
+    """Replay one recorded call through the port with the recorded op_id."""
+    op_id = exchange.arguments.get("op_id", "recorded")
+    assert isinstance(op_id, str)
+    return await port.call(exchange.tool, exchange.arguments, op_id=op_id, model=None, approved=True)
+
+
+async def _replay_readback(port: GenericToolPort, add_arguments: dict[str, Any]) -> Any:
+    """Replay the second recorded check as the write's read-back."""
+    return await port.read_back("test_add_entities", add_arguments)
+
+
+async def _replay_reconcile(port: GenericToolPort, add_arguments: dict[str, Any]) -> Any:
+    """Replay the recorded reconcile through the port."""
+    return await port.reconcile("test_add_entities", add_arguments, add_arguments["op_id"])
+
+
 def _port(host: RecordedHost, run_dir: Path, store: Any, ids: SeededIdSource, clock: Any) -> GenericToolPort:
     """The generic ToolPort over the recording (the fake answers nothing at replay time)."""
     profile = _profile()
@@ -223,7 +240,8 @@ def test_adapter_on_recordings(
 
     profile = _profile()
     assert recording.manifest["adapter"] == _ADAPTER
-    schemas = {name: schema for name, schema in recording.tool_schemas.items() if name in profile.tool_names}
+    profiled = {tool.name for tool in profile.tools}
+    schemas = {name: schema for name, schema in recording.tool_schemas.items() if name in profiled}
     assert tool_list_fingerprint(schemas) == recording.manifest["tool_fingerprint"]
     assert recording.manifest["tool_fingerprint"] == profile.fingerprint
     assert [exchange.tool for exchange in recording.calls] == [
@@ -243,8 +261,7 @@ def test_adapter_on_recordings(
     run_dir.mkdir()
     port = _port(recording, run_dir, store, ids, clock)
     mapper = GenericErrorMapper(ids)
-    tools = {exchange.tool for exchange in recording.calls}
-    assert tools == {tool.name for tool in profile.tools}
+    assert {exchange.tool for exchange in recording.calls} == profiled
     seen_checks = 0
     add_arguments: dict[str, Any] = {}
     for exchange in recording.calls:
@@ -256,11 +273,7 @@ def test_adapter_on_recordings(
             assert reply.code == "NOT_SUPPORTED_BY_VERSION", label
             detail = mapper.map(reply, effect=CallEffect.READ, tool=exchange.tool, op_id="recorded")
             assert detail.code is ErrorCode.NOT_SUPPORTED_BY_VERSION, label
-
-            async def failed_call() -> Any:
-                return await port.call(exchange.tool, exchange.arguments, op_id="recorded", model=None, approved=True)
-
-            failed = anyio.run(failed_call)
+            failed = anyio.run(_replay_call, port, exchange)
             assert isinstance(failed, FailureEnvelope), label
             assert failed.error.code is ErrorCode.HOST_ERROR, label
             assert failed.error.host_code == "NOT_SUPPORTED_BY_VERSION", label
@@ -276,29 +289,17 @@ def test_adapter_on_recordings(
         if exchange.tool == "test_check_model":
             seen_checks += 1
             if seen_checks == 2:
-
-                async def backed() -> Any:
-                    return await port.read_back("test_add_entities", add_arguments)
-
-                read = anyio.run(backed)
+                read = anyio.run(_replay_readback, port, add_arguments)
                 assert isinstance(read, SuccessEnvelope), label
                 stored = store.payload(read.result_id)
                 assert stored["value"]["data"]["issues"] == [], label
                 assert read.summary == {}, label
                 continue
         if exchange.tool == "test_reconcile_operation":
-
-            async def settled() -> Any:
-                return await port.reconcile("test_add_entities", add_arguments, _OP_ADD)
-
-            found = anyio.run(settled)
+            found = anyio.run(_replay_reconcile, port, add_arguments)
             assert isinstance(found, Reconciliation), label
             assert found.outcome == "applied", label
             continue
-
-        async def sent() -> Any:
-            return await port.call(exchange.tool, exchange.arguments, op_id="recorded", model=None, approved=True)
-
-        envelope = anyio.run(sent)
+        envelope = anyio.run(_replay_call, port, exchange)
         assert isinstance(envelope, SuccessEnvelope), label
     assert recording.unused() == []

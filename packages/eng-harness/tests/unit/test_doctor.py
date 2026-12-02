@@ -1271,7 +1271,8 @@ def test_generic_mcp_checks_and_output(tmp_path: Path) -> None:
 
     bare = {key: value for key, value in status.items() if key != "data"}
     code, no_caps_at_all = run_with(bare, schemas)
-    assert code == 0
+    assert code == 1
+    assert "fail | test_get_server_info draw |" in no_caps_at_all
     assert "warn | converters draw |" in no_caps_at_all
 
     short = {name: schema for name, schema in schemas.items() if name != "test_open_drawing"}
@@ -1336,8 +1337,8 @@ server = "test-mcp"
 fingerprint = "{profile.fingerprint}"
 fingerprint_source = "recording"
 [build]
-server_commit = "{'a' * 40}"
-uv_lock_sha256 = "{'b' * 64}"
+server_commit = "{"a" * 40}"
+uv_lock_sha256 = "{"b" * 64}"
 version = "0.1.0"
 {tools}
 """,
@@ -1356,7 +1357,7 @@ def test_generic_status_tool_mapping() -> None:
     writes_only = load_profile(
         """adapter = "generic-mcp"
 server = "test-mcp"
-fingerprint = "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+fingerprint = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 fingerprint_source = "synthetic"
 [build]
 version = "0.1.0"

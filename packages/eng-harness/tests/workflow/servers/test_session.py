@@ -1111,15 +1111,20 @@ def test_generic_build_mismatch_stops_run(tmp_path: Path) -> None:
     wrong = replace(profile.build_expectation(), tool_fingerprint="0" * 64)
 
     async def body() -> None:
-        async with ServerManager(config, run_dir) as manager:
+        launcher = platform_launcher(platform_inspector())
+        async with ServerManager(config, run_dir, launcher=launcher) as manager:
             listed = await manager.list_tools("test", "main")
+            info = manager.server_info("test", "main")
+            assert info is not None
+            # The live handshake version is the SDK's, not the profile's: pin it, break only the fingerprint.
+            want = replace(wrong, version=info.version)
             seen = Observed(
                 exe_sha256=hashlib.sha256(Path(sys.executable).read_bytes()).hexdigest(),
-                server_info=manager.server_info("test", "main"),
+                server_info=info,
                 tools={tool.name: tool.input_schema for tool in listed},
                 status={},
             )
-            check = check_generic_build("test", wrong, seen)
+            check = check_generic_build("test", want, seen)
             assert check.ok is False
             assert check.reason is not None
             assert "fingerprint" in check.reason
