@@ -392,6 +392,12 @@ file hashes, the adapter, the build string, the recorded `tools/list` fingerprin
 scripts live in `acceptance/scripts/` (owner only). When a recording exists for a build, the allowlist header's
 `fingerprint_source` becomes `recording` and its fingerprint the recorded one.
 
+The 0011 §4.13 title rule (a JSON string under the key `title` is a document title) does not apply to sap2000-mcp
+recordings **[changed: B-722]**: SAP2000 has no document titles, and the `title` and `key` fields of `sap_list_tables`
+and the table-field replies are program vocabulary (for example a database table name) that the contract tests must
+read back verbatim. The recording is opened with the title rule switched off; paths, file and model names and the user
+are still sanitized as in 0002 §4.8.1. The switch is per recording and defaults to on, so Revit recordings are unchanged.
+
 ### 4.10 Doctor rows
 
 `eng-harness doctor` keeps the rows of 0002 §4.9 with SAP2000 substitutions: the server command exists and is

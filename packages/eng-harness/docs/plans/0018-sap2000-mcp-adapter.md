@@ -133,6 +133,10 @@ tasks:
       - "packages/eng-harness/CHANGELOG.md"
       - "packages/eng-harness/docs/local-testing.md"
       - "packages/eng-harness/acceptance/scripts/sap2000_mcp_*.py"
+      - "packages/eng-harness/acceptance/scripts/record_sap2000_mcp.py"  # record script, named as for etabs and safe (amendment B-722)
+      - "packages/eng-harness/src/eng_harness/servers/_record.py"  # per-recording title-rule switch, spec 0018 §4.9 (amendment B-722)
+      - "packages/eng-harness/tests/unit/servers/test_record.py"  # amendment B-722
+      - "packages/eng-harness/tests/unit/test_doctor.py"  # the sap2000-mcp doctor rows (amendment B-722)
       - "packages/eng-harness/src/eng_harness/adapters/sap2000_mcp/_tables.py"
       - "packages/eng-harness/src/eng_harness/doctor.py"
       - "packages/eng-harness/tests/workflow/adapters/test_sap2000_mcp_tables.py"
