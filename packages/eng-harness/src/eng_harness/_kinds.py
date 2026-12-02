@@ -140,6 +140,8 @@ class SafeSoilPressureRow(BaseModel):
     """One row of `harness.safe_soil_pressures/1` (spec 0008 section 4.6, AC22).
 
     Wire name `pressure_kPa` is fixed by the spec; the Python attribute stays snake_case so N815 needs no new noqa.
+    The 0017 reader carries the server evidence (`spring`, `ks_kN_m3`, `u3_mm`,
+    `nonlinearity`) and leaves `element` and `case_type` null (spec 0017 section 4.6).
     """
 
     model_config = ConfigDict(
@@ -157,6 +159,10 @@ class SafeSoilPressureRow(BaseModel):
     step_type: str | None = None
     case_type: str | None = None
     pressure_kpa: Annotated[float, Field(allow_inf_nan=False, alias="pressure_kPa")]
+    spring: Name | None = None
+    ks_kn_m3: Annotated[float | None, Field(allow_inf_nan=False, alias="ks_kN_m3")] = None
+    u3_mm: Annotated[float | None, Field(allow_inf_nan=False)] = None
+    nonlinearity: str | None = None
 
 
 class SafeSoilPressureSummary(BaseModel):
@@ -214,12 +220,59 @@ class BaseReactionRow(BaseModel):
 
 
 class BaseReactions(BaseModel):
-    """`harness.base_reactions/1` (spec 0008 section 4.6, AC23; plan 0008 T7 / amendment B-585)."""
+    """`harness.base_reactions/1` (spec 0008 section 4.6, AC23; plan 0008 T7 / amendment B-585).
+
+    The 0017 reader carries the host centroid as evidence (spec 0017 section 4.6).
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
     moment_reference: Literal["host_unconfirmed/1"]
+    centroid_x_mm: float | None = None
+    centroid_y_mm: float | None = None
     rows: list[BaseReactionRow]
+
+
+class SafeAnalysisCase(BaseModel):
+    """One per-case row of `harness.safe_analysis_status/1` (spec 0017 section 4.6, AC21).
+
+    The code stays raw (1 to 4, never decoded into a verdict); the label is the host text.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    case: Name
+    status_code: int
+    status_label: str = Field(min_length=1)
+
+
+class SafeAnalysisStatus(BaseModel):
+    """`harness.safe_analysis_status/1` (spec 0017 section 4.6, AC21)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    locked: bool
+    analysis_current: bool
+    all_finished: bool
+    cases: list[SafeAnalysisCase]
+
+
+class SafeAnalysisMessage(BaseModel):
+    """One raw host message of `harness.safe_analysis_messages/1` (spec 0017 section 4.6)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    severity: str = Field(min_length=1)
+    message: str = Field(min_length=1)
+    source: str = Field(min_length=1)
+
+
+class SafeAnalysisMessages(BaseModel):
+    """`harness.safe_analysis_messages/1`: raw host output, never a verdict (spec 0017 section 4.6)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    messages: list[SafeAnalysisMessage]
 
 
 HARNESS_KINDS = NEUTRAL_KINDS.extend(
@@ -234,6 +287,8 @@ HARNESS_KINDS = NEUTRAL_KINDS.extend(
         "harness.joint_loads/1": JointLoads,  # plan 0008 T5; spec 0008 section 4.3, 4.4, AC9
         "harness.safe_soil_pressures/1": SafeSoilPressures,  # plan 0008 T7; spec 0008 section 4.6, AC22
         "harness.base_reactions/1": BaseReactions,  # plan 0008 T7; spec 0008 section 4.6, AC23 (B-585)
+        "harness.safe_analysis_status/1": SafeAnalysisStatus,  # plan 0017 T8; spec 0017 section 4.6, AC21
+        "harness.safe_analysis_messages/1": SafeAnalysisMessages,  # plan 0017 T8; spec 0017 section 4.6, AC19
     }
 ).extend(CALC_KINDS | FOOTING_KINDS | EDIT_CYCLE_KINDS | CSI_KINDS | COLUMN_DESIGN_KINDS | REVIT_KINDS)
 """Neutral, harness, calc, footing, edit-cycle, CSI, column and Revit kinds (0011 §4.5)."""

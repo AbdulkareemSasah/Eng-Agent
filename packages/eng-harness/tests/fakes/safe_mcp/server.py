@@ -12,7 +12,10 @@ with details, sections, materials, springs, patterns, cases, combinations and po
 core and file tools carry no engineering quantities, so values are stored as given. The reads
 (T5) and the loads and define writes (T6) are served but not listed (``tools/list`` stays the
 pinned core+file surface until the allowlist pins them): the dispatch checks their documented
-input shapes the same way.
+input shapes the same way. The analysis run, status and messages and the soil-pressure, base
+and joint reaction reads (T8) are served the same way: an explicit case list is required, pages
+join only when every page is ``complete``, soil pressures compute ``pressure_kPa`` from the
+seeded ``ks`` and ``u3`` by the server formula, and the run locks the model with current results.
 
 Second bind: the first process holds ``<control-dir>/safe-mcp-fake.lock`` with its pid; a second
 process whose owner pid is still alive answers every call with ``HOST_LOCKED``. Faults come from the
@@ -125,6 +128,18 @@ WRITE_KINDS: dict[str, str] = {
     "safe_define_load_combinations": "safe.define_write/1",
 }
 KINDS.update(WRITE_KINDS)
+
+# Documented output kinds of the served-but-unlisted analysis and results tools (plan 0017
+# T8; the kinds of the server's analysis and results payloads).
+RESULT_KINDS: dict[str, str] = {
+    "safe_run_analysis": "safe.analysis_run/1",
+    "safe_get_analysis_status": "safe.analysis_status/1",
+    "safe_get_analysis_messages": "safe.analysis_messages/1",
+    "safe_get_soil_pressures": "safe.soil_pressures/1",
+    "safe_get_base_reactions": "safe.base_reactions/1",
+    "safe_get_joint_reactions": "safe.joint_reactions/1",
+}
+KINDS.update(RESULT_KINDS)
 
 # Documented input shapes of the served-but-unlisted reads (written fresh from the server's
 # documented inputs: every list pages with `offset` and `limit`; assigned loads filter by
@@ -279,6 +294,52 @@ WRITE_SCHEMAS: dict[str, dict[str, Any]] = {
             },
         },
         "required": ["op_id", "items"],
+        "additionalProperties": False,
+    },
+    "safe_run_analysis": {
+        "type": "object",
+        "properties": {
+            "op_id": {"type": "string", "minLength": 1, "maxLength": 200},
+            "wait": {"type": "boolean"},
+        },
+        "additionalProperties": False,
+    },
+}
+
+_CASE_LIST_INPUT: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "load_cases": {"type": "array", "items": {"type": "string"}},
+        "load_combinations": {"type": "array", "items": {"type": "string"}},
+        "offset": {"type": "integer", "minimum": 0},
+        "limit": {"type": "integer", "minimum": 1},
+    },
+    "additionalProperties": False,
+}
+"""Documented input shapes of the served-but-unlisted analysis status and results reads (plan
+0017 T8; written fresh from the server's documented inputs: every read takes the explicit
+case lists with paging, plus the documented filters)."""
+
+RESULT_SCHEMAS: dict[str, dict[str, Any]] = {
+    "safe_get_analysis_status": {"type": "object", "properties": {}, "additionalProperties": False},
+    "safe_get_analysis_messages": {"type": "object", "properties": {}, "additionalProperties": False},
+    "safe_get_base_reactions": dict(_CASE_LIST_INPUT),
+    "safe_get_soil_pressures": {
+        "type": "object",
+        "properties": {
+            **_CASE_LIST_INPUT["properties"],
+            "area": {"type": "string"},
+            "group": {"type": "string"},
+        },
+        "additionalProperties": False,
+    },
+    "safe_get_joint_reactions": {
+        "type": "object",
+        "properties": {
+            **_CASE_LIST_INPUT["properties"],
+            "joint": {"type": "string"},
+            "group": {"type": "string"},
+        },
         "additionalProperties": False,
     },
 }
@@ -517,6 +578,15 @@ DEFAULT_MODEL: dict[str, Any] = {
             "end_distance_mm": None,
         }
     ],
+    "soil_pressures": [],
+    "base_reactions": {
+        "centroid_x_mm": 0.0,
+        "centroid_y_mm": 0.0,
+        "centroid_z_mm": 0.0,
+        "items": [],
+    },
+    "joint_reactions": {"items": []},
+    "groups": [],
 }
 
 # Every file, loads and define tool carries an op_id through the write pipeline (op log and
@@ -532,6 +602,7 @@ WRITE_TOOLS = frozenset(
         "safe_assign_joint_loads",
         "safe_define_load_patterns",
         "safe_define_load_combinations",
+        "safe_run_analysis",
     }
 )
 
@@ -694,6 +765,10 @@ class State:
         self.model_revision = int(seed.get("model_revision", 0))
         self.derived_from: str | None = seed.get("derived_from")
         self.dirty = bool(seed.get("dirty", False))
+        self.locked = bool(seed.get("locked", False))
+        self.analysis_current = bool(seed.get("analysis_current", False))
+        self.analysis_cases: list[dict[str, Any]] = list(seed.get("analysis_cases", []))
+        self.analysis_messages: list[dict[str, Any]] = list(seed.get("analysis_messages", []))
         self.disk_mtime_ns: int | None = seed.get("disk_mtime_ns")
         self._id_counter = int(seed.get("id_counter", 1))
         self.journal: dict[str, Any] = seed.get("journal", {})
@@ -735,6 +810,10 @@ class State:
             "model_revision": self.model_revision,
             "derived_from": self.derived_from,
             "dirty": self.dirty,
+            "locked": self.locked,
+            "analysis_current": self.analysis_current,
+            "analysis_cases": self.analysis_cases,
+            "analysis_messages": self.analysis_messages,
             "disk_mtime_ns": self.disk_mtime_ns,
             "id_counter": self._id_counter,
             "journal": self.journal,
@@ -805,6 +884,8 @@ def _check_args(tool: str, args: dict[str, Any]) -> None:
         schema = TOOLS[tool]["input_schema"]
     elif tool in READ_SCHEMAS:
         schema = READ_SCHEMAS[tool]
+    elif tool in RESULT_SCHEMAS:
+        schema = RESULT_SCHEMAS[tool]
     else:
         schema = WRITE_SCHEMAS[tool]
     properties: dict[str, Any] = schema.get("properties", {})
@@ -855,6 +936,27 @@ def _require_verified() -> None:
             "Model present units are unverified and must be confirmed before writing.",
             precondition="units_verified",
             hint="Confirm the present units in SAFE and verify them explicitly.",
+        )
+
+
+_LOCKED_REFUSED = frozenset(
+    {
+        "safe_assign_joint_loads",
+        "safe_define_load_patterns",
+        "safe_define_load_combinations",
+    }
+)
+"""Model edits the server refuses on a locked model (the write pipeline `require_unlocked`)."""
+
+
+def _require_unlocked(tool: str) -> None:
+    """Raise PRECONDITION_FAILED (model_unlocked) for an edit on a locked model."""
+    if STATE.locked and tool in _LOCKED_REFUSED:
+        raise FakeError(
+            "PRECONDITION_FAILED",
+            f"{tool} requires an unlocked model; delete the analysis results first.",
+            precondition="model_unlocked",
+            hint="Call safe_delete_analysis_results with confirm=true to unlock.",
         )
 
 
@@ -1048,6 +1150,7 @@ def _execute_write(
             _require_saved()
         if needs_owned:
             _require_owned(tool)
+        _require_unlocked(tool)
         _require_verified()
         created, modified, deleted = dry_items
         change_set = _change_set(created, modified, deleted, dry_run=True)
@@ -1061,6 +1164,7 @@ def _execute_write(
         _require_saved()
     if needs_owned:
         _require_owned(tool)
+    _require_unlocked(tool)
     _require_verified()
     _journal_begin(op_id, tool, inputs, planned)
     try:
@@ -1138,8 +1242,8 @@ def _model_status(args: dict[str, Any]) -> dict[str, Any]:
             "model_path": STATE.model_path,
             "model_revision": STATE.model_revision,
             "model_saved": STATE.model_path is not None and not STATE.dirty,
-            "locked": False,
-            "analysis_current": False,
+            "locked": STATE.locked,
+            "analysis_current": STATE.analysis_current,
             "dirty": STATE.dirty,
             "units_verified": STATE.units_verified,
             "present_units": STATE.present_units,
@@ -2093,6 +2197,243 @@ def _define_load_combinations(args: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+_STATUS_LABELS = {1: "Not Run", 2: "Could Not Start", 3: "Not Finished", 4: "Finished"}
+"""Documented per-case analysis status labels (the server's `safe_get_analysis_status` text)."""
+
+
+def _run_analysis(args: dict[str, Any]) -> dict[str, Any]:
+    """Run the analysis with `wait`, locking the model with current results.
+
+    A model with no saved path is refused with `model_saved`, a non-ASCII path with
+    `model_path_ascii` (the documented `safe_run_analysis` preconditions). A repeated
+    `op_id` with the same inputs replays the stored result, with different inputs it is
+    `CONFLICT` (the oplog rule of the other writes).
+    """
+    _require_open()
+    _require_saved()
+    path = str(STATE.model_path or "")
+    if any(ord(char) > 127 for char in path):
+        raise FakeError(
+            "PRECONDITION_FAILED",
+            f"Model path {path!r} is not ASCII; save to an ASCII path first.",
+            precondition="model_path_ascii",
+            field="path",
+            received=path,
+            hint="Save the model under an ASCII path (spec 0017 L11).",
+        )
+    _require_verified()
+    op_id = str(args.get("op_id") or f"run_{STATE.mint_id()}")
+    _check_op_id(op_id)
+    wait = bool(args.get("wait", True))
+    inputs = _canon_inputs({"op_id": op_id, "wait": wait})
+    replayed = _journal_check(op_id, "safe_run_analysis", inputs)
+    if replayed is not None:
+        return replayed
+    planned = [{"kind": "analysis", "name": "run", "index": 0, "action": "run"}]
+    _journal_begin(op_id, "safe_run_analysis", inputs, planned)
+    STATE.model_revision += 1
+    if wait:
+        STATE.locked = True
+        STATE.analysis_current = True
+        case_names = [str(row.get("name")) for row in STATE.model.get("cases", [])]
+        combo_names = [str(row.get("name")) for row in STATE.model.get("combos", [])]
+        STATE.analysis_cases = [
+            {"case": name, "status_code": 4, "status_label": _STATUS_LABELS[4]} for name in (*case_names, *combo_names)
+        ]
+    data = {
+        "started": True,
+        "completed": wait,
+        "saved_to": STATE.model_path,
+        "locked": STATE.locked,
+        "analysis_current": STATE.analysis_current,
+        "cases": list(STATE.analysis_cases),
+    }
+    env = _success(
+        "safe_run_analysis",
+        {
+            "op_id": op_id,
+            "saved_to": STATE.model_path,
+            "locked": STATE.locked,
+            "analysis_current": STATE.analysis_current,
+        },
+        data,
+    )
+    _journal_complete(op_id, result=env)
+    return env
+
+
+def _analysis_status(args: dict[str, Any]) -> dict[str, Any]:
+    """The raw per-case status codes with the lock and currency flags."""
+    del args
+    _require_open()
+    finished = all(item.get("status_code") == 4 for item in STATE.analysis_cases)
+    return _success(
+        "safe_get_analysis_status",
+        {
+            "locked": STATE.locked,
+            "analysis_current": STATE.analysis_current,
+            "all_finished": finished,
+            "case_count": len(STATE.analysis_cases),
+        },
+        {
+            "locked": STATE.locked,
+            "analysis_current": STATE.analysis_current,
+            "all_finished": finished,
+            "cases": list(STATE.analysis_cases),
+        },
+    )
+
+
+def _analysis_messages(args: dict[str, Any]) -> dict[str, Any]:
+    """The raw host messages of the last analysis run."""
+    del args
+    _require_open()
+    return _success(
+        "safe_get_analysis_messages",
+        {"count": len(STATE.analysis_messages)},
+        {"messages": list(STATE.analysis_messages)},
+    )
+
+
+def _results_selection(args: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """The stripped explicit case lists; `INVALID_ARGUMENT` when both are empty.
+
+    A name the model never defined is `NOT_FOUND` (the server validates the selection
+    against its load cases and combinations first).
+    """
+    cases = list(dict.fromkeys(str(name).strip() for name in (args.get("load_cases") or []) if str(name).strip()))
+    combos = list(
+        dict.fromkeys(str(name).strip() for name in (args.get("load_combinations") or []) if str(name).strip())
+    )
+    if not cases and not combos:
+        raise FakeError(
+            "INVALID_ARGUMENT",
+            "At least one load case or load combination must be specified explicitly.",
+            field="load_cases",
+            hint="Provide load_cases and/or load_combinations "
+            "(inspect with safe_list_load_cases / safe_list_load_combinations).",
+        )
+    known_cases = {str(row.get("name")) for row in STATE.model.get("cases", [])}
+    missing_cases = [name for name in cases if name not in known_cases]
+    if missing_cases:
+        raise FakeError(
+            "NOT_FOUND",
+            f"Unknown load case(s): {', '.join(missing_cases)}.",
+            field="load_cases",
+            received=missing_cases,
+            hint="Call safe_list_load_cases to inspect defined load cases.",
+        )
+    known_combos = {str(row.get("name")) for row in STATE.model.get("combos", [])}
+    missing_combos = [name for name in combos if name not in known_combos]
+    if missing_combos:
+        raise FakeError(
+            "NOT_FOUND",
+            f"Unknown load combination(s): {', '.join(missing_combos)}.",
+            field="load_combinations",
+            received=missing_combos,
+            hint="Call safe_list_load_combinations to inspect defined load combinations.",
+        )
+    return cases, combos
+
+
+def _resolve_group(args: dict[str, Any]) -> tuple[set[str], set[str]] | None:
+    """The `(points, areas)` of the requested group, or `None` with no group filter."""
+    name = args.get("group")
+    if name is None:
+        return None
+    for group in STATE.model.get("groups", []):
+        if group.get("name") == name:
+            return set(group.get("points", [])), set(group.get("areas", []))
+    raise FakeError(
+        "NOT_FOUND",
+        f"Group {name!r} was not found in the active model.",
+        field="group",
+        received=name,
+        hint="Call safe_list_groups to inspect defined group names.",
+    )
+
+
+def _soil_pressures(args: dict[str, Any]) -> dict[str, Any]:
+    """Soil pressures for the selected cases, computing `pressure_kPa` from `ks` and `u3`."""
+    _require_open()
+    cases, combos = _results_selection(args)
+    wanted = set(cases) | set(combos)
+    members = _resolve_group(args)
+    area = args.get("area")
+    rows = []
+    for row in STATE.model.get("soil_pressures", []):
+        if row.get("load_case") not in wanted:
+            continue
+        if area is not None and row.get("area") != area:
+            continue
+        if members is not None and row.get("area") not in members[1] and row.get("joint") not in members[0]:
+            continue
+        rows.append({**row, "pressure_kPa": -float(row["ks_kN_m3"]) * (float(row["u3_mm"]) / 1000.0)})
+    return _paged_list("safe_get_soil_pressures", args, rows)
+
+
+def _base_reactions(args: dict[str, Any]) -> dict[str, Any]:
+    """Base reactions for the selected cases with the host centroid."""
+    _require_open()
+    cases, combos = _results_selection(args)
+    wanted = set(cases) | set(combos)
+    stored = STATE.model.get("base_reactions", {})
+    offset, limit = _validate_paging(args)
+    items = [row for row in stored.get("items", []) if row.get("load_case") in wanted]
+    total = len(items)
+    sliced = items[offset : offset + limit]
+    summary = {
+        "count": len(sliced),
+        "offset": offset,
+        "limit": limit,
+        "total": total,
+        "truncated": (offset + len(sliced)) < total,
+        "load_cases": cases,
+        "load_combinations": combos,
+    }
+    if STATE.pop_fault("safe_get_base_reactions", {"partial_page"}):
+        return _success(
+            "safe_get_base_reactions",
+            summary,
+            {
+                "centroid_x_mm": stored.get("centroid_x_mm", 0.0),
+                "centroid_y_mm": stored.get("centroid_y_mm", 0.0),
+                "centroid_z_mm": stored.get("centroid_z_mm", 0.0),
+                "items": sliced,
+            },
+            complete=False,
+        )
+    return _success(
+        "safe_get_base_reactions",
+        summary,
+        {
+            "centroid_x_mm": stored.get("centroid_x_mm", 0.0),
+            "centroid_y_mm": stored.get("centroid_y_mm", 0.0),
+            "centroid_z_mm": stored.get("centroid_z_mm", 0.0),
+            "items": sliced,
+        },
+    )
+
+
+def _joint_reactions(args: dict[str, Any]) -> dict[str, Any]:
+    """Joint reactions for the selected cases, with the joint and group filters."""
+    _require_open()
+    cases, combos = _results_selection(args)
+    wanted = set(cases) | set(combos)
+    members = _resolve_group(args)
+    joint = args.get("joint")
+    rows = []
+    for row in STATE.model.get("joint_reactions", {}).get("items", []):
+        if row.get("load_case") not in wanted:
+            continue
+        if joint is not None and row.get("joint") != joint:
+            continue
+        if members is not None and row.get("joint") not in members[0]:
+            continue
+        rows.append(row)
+    return _paged_list("safe_get_joint_reactions", args, rows)
+
+
 _READ_HANDLERS: dict[str, tuple[str, str]] = {
     "safe_list_stories": ("list", "stories"),
     "safe_list_grids": ("list", "grids"),
@@ -2135,6 +2476,18 @@ def _dispatch(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return _export_model(args)
     if name == "safe_get_assigned_loads":
         return _read_assigned(args)
+    if name == "safe_run_analysis":
+        return _run_analysis(args)
+    if name == "safe_get_analysis_status":
+        return _analysis_status(args)
+    if name == "safe_get_analysis_messages":
+        return _analysis_messages(args)
+    if name == "safe_get_soil_pressures":
+        return _soil_pressures(args)
+    if name == "safe_get_base_reactions":
+        return _base_reactions(args)
+    if name == "safe_get_joint_reactions":
+        return _joint_reactions(args)
     if name == "safe_assign_joint_loads":
         return _assign_joint_loads(args)
     if name == "safe_define_load_patterns":
@@ -2156,7 +2509,7 @@ def _call(name: str, args: dict[str, Any]) -> dict[str, Any]:
             f"SAFE instance (PID {PID}) is already locked by a live safe-mcp server.",
             hint="Stop the other safe-mcp server or bind to a different SAFE instance.",
         )
-    if name not in TOOLS and name not in READ_SCHEMAS and name not in WRITE_SCHEMAS:
+    if name not in TOOLS and name not in READ_SCHEMAS and name not in WRITE_SCHEMAS and name not in RESULT_SCHEMAS:
         raise FakeError("INVALID_ARGUMENT", f"Unknown tool: {name}.")
     _check_args(name, args)
     if STATE.pop_fault(name, {"crash_during_call"}):
