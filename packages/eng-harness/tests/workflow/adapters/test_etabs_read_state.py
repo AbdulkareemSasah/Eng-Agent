@@ -134,7 +134,7 @@ def test_model_state_parts_and_kinds(
         assert frame_sections["B30x60"]["shape"] == {"type": "rectangular", "b_mm": 300.0, "h_mm": 600.0}
         materials = {row["name"]: row for row in rig.store.payload(str(answer.summary["materials"]))["materials"]}
         assert materials["C30"]["fc_MPa"] == 30.0
-        assert rig.store.payload(str(answer.summary["status"])) == {
+        assert answer.data == {
             "units": "kN_m_C",
             "locked": False,
             "object_counts": {
