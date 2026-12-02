@@ -2,13 +2,15 @@
 
 The real engine runs a test workflow calling the real `read_state` block with the etabs-mcp
 adapter over the synthetic fake as a real process; every host tool the run calls is an `etabs_*`
-name and the composed read stores the eight neutral kinds plus the host status. Needs /proc,
-so this fails on Windows; the lead runs it on Linux. All adapter and block imports are inside
-the test, so a missing module fails the test and not the collection.
+name and the composed read stores the eight neutral kinds plus the host status. The run opens
+the .EDB first (attach mode, then `open_original`): the engine binds the model before its
+first tool step. All adapter and block imports are inside the test, so a missing module fails
+the test and not the collection.
 """
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -43,24 +45,35 @@ def test_read_state_through_etabs_tools(tmp_path: Path) -> None:
     from eng_harness.journal import _events as ev
     from eng_harness.rules import edit_cycle as edit_rules
     from eng_harness.servers import ServerManager
-    from eng_harness.servers._guard import ProcessGuard
     from eng_harness.servers._hostlock import HostLocks
+    from eng_harness.servers._platform import platform_inspector, platform_launcher
     from eng_harness.servers._procinfo import ProcessIdentity
     from eng_harness.workflows import model_edit_cycle
     from eng_harness.workflows.model_edit_cycle import BASIS_FIELDS
     from eng_harness.workflows.model_edit_cycle._cycle import _TOOL_NAMES
-    from workflow.adapters.test_csi_session_ops import ETABS_EXE, LaunchInspector
     from workflow.adapters.test_etabs_analysis import _port
     from workflow.adapters.test_etabs_edits import _Binder
-    from workflow.adapters.test_etabs_state import _etabs_config, _seed_kinds
+    from workflow.adapters.test_etabs_session_ops import FAKE_HOST_PID, EtabsInspector, _etabs_config
+    from workflow.adapters.test_etabs_state import _seed_kinds
 
     from .conftest import _warm_coverage_multiline_maps, build_stand
 
     _warm_coverage_multiline_maps(Path(model_edit_cycle.__file__).resolve().parent, Path(edit_rules.__file__).resolve())
     stand = build_stand(tmp_path)
     control = tmp_path / "etabs-control.json"
-    config = _etabs_config(tmp_path, control, _seed_kinds())
-    inspector = LaunchInspector(control)
+    seed = _seed_kinds()
+    seed["model_open"] = False  # attach + open: the harness itself opens the model below
+    control.write_text(json.dumps({"faults": [], "attached": True, "seed": seed}), encoding="utf-8")
+    config = _etabs_config(
+        control,
+        "--toolsets",
+        "core,read,results,file,define,edit,loads,analysis,tables,host_design",
+        "--host-mode",
+        "attach",
+        "--host-instance",
+        str(FAKE_HOST_PID),
+    )
+    inspector = EtabsInspector()
     engine_identity = ProcessIdentity(os.getpid(), "t0", "python")
 
     @workflow(
@@ -80,8 +93,8 @@ def test_read_state_through_etabs_tools(tmp_path: Path) -> None:
         return out
 
     async def scenario() -> None:
-        guard = ProcessGuard(inspector, stand.run_dir, host_exes=[ETABS_EXE])
-        async with ServerManager(config, stand.run_dir, helpers=guard) as manager:
+        launcher = platform_launcher(platform_inspector())
+        async with ServerManager(config, stand.run_dir, launcher=launcher) as manager:
             tool_port = _port(_Binder(), config, manager, stand.store, stand.run_dir, stand.clock, stand.ids)
             host_port = EtabsHostPort(
                 identity=IdentityStore(
@@ -103,6 +116,14 @@ def test_read_state_through_etabs_tools(tmp_path: Path) -> None:
                 files={stand.original.name: stand.original},
                 config=config.servers["etabs_mcp"],
             )
+            # The engine binds the model before its first tool step (engine 4.6 #10), so the run
+            # opens it first: attach to the fake instance, then open the .EDB (spec 0016 §§4.3, 4.4).
+            inspector.seed(FAKE_HOST_PID, "t1")
+            await host_port.ensure_launched()
+            await host_port.open_original(stand.original.name)
+            # The open persists adapter state into the run dir, which engine.start refuses to reuse
+            # (AC70): move the run to a fresh id. The binding lives in the port, not the dir.
+            stand.run_id = f"run_{stand.ids.new_ulid()}"
             ports = SimpleNamespace(tool_port=tool_port, host_port=host_port)
             engine = stand.engine(ports, run)
             outcome = await engine.start(stand.request(workflow="etabs_cycle_test"))
