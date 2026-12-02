@@ -101,9 +101,7 @@ class _Recorder:
         self.manager = manager
         self.sent: list[tuple[str, str, dict[str, Any]]] = []
 
-    async def call(
-        self, server: str, role: str, tool: str, arguments: Any, effect: CallEffect
-    ) -> Any:
+    async def call(self, server: str, role: str, tool: str, arguments: Any, effect: CallEffect) -> Any:
         self.sent.append((role, tool, dict(arguments)))
         return await self.manager.call(server, role, tool, arguments, effect)
 
@@ -192,30 +190,36 @@ def test_model_state_parts_and_kinds(
             assert isinstance(ref, str)
             assert store.get(ref).kind == kind, key
         assert store.get(answer.result_id).complete
-        grids = store.payload(str(answer.summary["grids"]))
+        grids: Any = store.payload(str(answer.summary["grids"]))
         assert [system["name"] for system in grids["systems"]] == ["G1"]
         assert len(grids["systems"][0]["lines"]) == 4
-        points = store.payload(str(answer.summary["points"]))
+        points: Any = store.payload(str(answer.summary["points"]))
         assert [point["name"] for point in points["points"]] == ["P1", "P2", "P3", "P4"]
-        assert (points["points"][0]["x_mm"], points["points"][0]["y_mm"], points["points"][0]["z_mm"]) == (0.0, 0.0, 0.0)
-        frames = {row["id"]: row for row in store.payload(str(answer.summary["frames"]))["frames"]}
+        assert (points["points"][0]["x_mm"], points["points"][0]["y_mm"], points["points"][0]["z_mm"]) == (
+            0.0,
+            0.0,
+            0.0,
+        )
+        frames_payload: Any = store.payload(str(answer.summary["frames"]))
+        frames: Any = {row["id"]: row for row in frames_payload["frames"]}
         assert [(name, frames[name]["kind"]) for name in sorted(frames)] == [("F1", "other")]
         assert frames["F1"]["section"] == "GB300"
-        areas = {row["id"]: row for row in store.payload(str(answer.summary["areas"]))["areas"]}
+        areas_payload: Any = store.payload(str(answer.summary["areas"]))
+        areas: Any = {row["id"]: row for row in areas_payload["areas"]}
         assert [(name, areas[name]["kind"]) for name in sorted(areas)] == [("A1", "slab")]
         assert areas["A1"]["section"] == "S250"
-        sections = store.payload(str(answer.summary["sections"]))
+        sections: Any = store.payload(str(answer.summary["sections"]))
         assert {row["name"] for row in sections["area_sections"]} == {"S250", "W250", "D200"}
-        materials = store.payload(str(answer.summary["materials"]))
+        materials: Any = store.payload(str(answer.summary["materials"]))
         assert [row["name"] for row in materials["materials"]] == ["A992", "ALU1"]
-        loads = store.payload(str(answer.summary["loads"]))
+        loads: Any = store.payload(str(answer.summary["loads"]))
         assert [pattern["name"] for pattern in loads["patterns"]] == ["Dead", "Live"]
         assert [(combo["name"], combo["type"]) for combo in loads["combinations"]] == [("COMB1", "envelope")]
         assert loads["combinations"][0]["items"][0]["case"]["case"] == "CASE1"
-        joint_loads = store.payload(str(answer.summary["joint_loads"]))
+        joint_loads: Any = store.payload(str(answer.summary["joint_loads"]))
         assert [(row["joint"], row["pattern"]) for row in joint_loads["loads"]] == [("P1", "Dead")]
         assert (joint_loads["loads"][0]["fx_kn"], joint_loads["loads"][0]["fz_kn"]) == (10.0, -150.0)
-        supports = store.payload(str(answer.summary["soil_supports"]))
+        supports: Any = store.payload(str(answer.summary["soil_supports"]))
         assert [prop["name"] for prop in supports["properties"]] == ["SOIL"]
         assert [(row["area"], row["property"]) for row in supports["assignments"]] == [("A1", "SOIL")]
         assert answer.data == STATUS
