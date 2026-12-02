@@ -22,7 +22,10 @@ JSON control file named by the environment variable ``SAFE_MCP_FAKE_CONTROL``::
 
 A fault fires once and is removed from the file. Faults: ``timeout_before_apply``,
 ``timeout_after_apply``, ``crash_during_call``, ``units_left_changed`` (with optional ``units``),
-``conflict_on_save`` (the next save reports the externally changed file), ``partial_page`` (the
+``conflict_on_save`` (the next save reports the externally changed file), ``reconcile_partial``
+(the next ``safe_reconcile_operation`` on a completed entry answers ``partial`` for read-back
+testing), ``check_issues`` (the next ``safe_check_model`` answers the armed ``issues`` rows),
+``partial_page`` (the
 next read of the aimed list tool answers ``complete: false``). The ``attached`` flag
 marks the instance as attached (never launched by this server), so a file write that replaces the
 model is refused with ``host_owned``. The ``seed`` object may carry ``model`` with any state
@@ -1162,6 +1165,18 @@ def _check_model(args: dict[str, Any]) -> dict[str, Any]:
     """The model-check shape; the fake holds no areas or frames, so the model is clean."""
     del args
     _require_open()
+    armed = STATE.pop_fault("safe_check_model", {"check_issues"})
+    if armed is not None:
+        rows = armed.get("issues", [])
+        tally = {"errors": 0, "warnings": 0, "infos": 0}
+        for row in rows:
+            if isinstance(row, dict) and row.get("severity") in tally:
+                tally[row["severity"]] += 1
+        return _success(
+            "safe_check_model",
+            {**tally, "clean": tally["errors"] == 0},
+            {"issues": rows},
+        )
     data: dict[str, Any] = {"issues": []}
     return _success(
         "safe_check_model",
@@ -1191,6 +1206,10 @@ def _reconcile(args: dict[str, Any]) -> dict[str, Any]:
     else:
         status, present, missing = "not_applied", [], names
         evidence = [f"{name}: missing from host" for name in names]
+    forced = STATE.pop_fault("safe_reconcile_operation", {"reconcile_partial"})
+    if forced is not None and names and status == "applied":
+        status, present, missing = "partial", names[:-1], names[-1:]
+        evidence.append("reconcile_partial fault: the applied answer is reported as partial for read-back testing.")
     entry["needs_reconcile"] = False
     return _success(
         "safe_reconcile_operation",
