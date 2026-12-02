@@ -39,6 +39,13 @@ this spec keeps the house style and structure of spec 0008 instead. The contract
 engine ports are in [spec 0001](0001-engine.md) ("engine §n"). Everything here that needs SAFE "needs
 local test" (§12). Details the architecture leaves open are marked **[added]** and listed in §11.
 
+**Amendment B-735.** The footing cross-check (spec 0010 §4.9) calls its SAFE tools through `ctx.tool`, which needs a
+`safe-mcp` tool port: plan task T14 adds `SafeToolPort`, serving the allowlisted writes, the session save, the analysis
+and the result reads of §4.3 over the merged T6 to T8 modules, plus the T13 composed read as adapter-local. The
+allowlist gains one entry per served tool with the fingerprint re-pinned, so plan T1's exact-set test
+`test_core_and_file_entries` is extended by T14 (a spec change to the served set). New acceptance criterion AC27 (§3.7)
+covers the serving.
+
 ## 1. Problem
 
 The footing workflow (the second workflow, [10](../../../../design/docs/architecture/10-structural-codes.md) §9,
@@ -240,6 +247,17 @@ real engine with the real `ToolPort` and `HostPort` against the fake.
   shapes equal the server's `outputSchema`s. Tests:
   `tests/contract/test_safe_mcp_recordings.py::test_adapter_on_recordings`,
   `::test_fake_matches_recordings`.
+
+### 3.7 ToolPort serving through `ctx.tool` **[added: B-735]**
+
+- AC27. Given a run addressing a `.FDB` model through the `safe-mcp` server section, when block code calls the
+  footing stage's tools through `ctx.tool`, then `SafeToolPort` serves the allowlisted writes
+  (`safe_assign_joint_loads` with the T6 `op_id` pass-through and batching, `safe_define_load_combinations`, each with
+  the T7 read-back and reconcile), the session save (`safe_save_model`), the analysis (`safe_run_analysis` on the long
+  class, `safe_get_analysis_status`) and the result reads (`safe_get_soil_pressures`, `safe_get_base_reactions`),
+  reusing the merged T6 to T8 modules with no reimplementation, and serves the T13 composed read as adapter-local.
+  Tests: `tests/workflow/adapters/test_safe_mcp_toolport.py::test_write_tools_served`,
+  `::test_session_analysis_results_served`.
 
 ## 4. Design
 
@@ -599,6 +617,16 @@ The CSI adapter path for SAFE (`products/_safe*.py`, `_safe_tables.toml`, the SA
 is refused, and the 0008 suite keeps covering ETABS and SAP2000. No workflow spec changes: every kind
 name of 0008 stays valid on the new path; the two payload notes of §4.6 (`field_map_status` pinned to
 `"reference"`, `ZERO_LOAD_CLEARED`) are the only semantic deltas, and both are additive to the kinds.
+
+### 4.11 ToolPort serving (`SafeToolPort`) **[added: B-735]**
+
+`SafeToolPort` serves the §4.3 tools the footing cross-check calls through `ctx.tool`, in the pattern of
+`EtabsToolPort` (`adapters/etabs_mcp/_tools.py`: the arg models, the builders and the readers): writes run with the
+T6 ledger `op_id` and the T7 read-back and reconcile; `safe_run_analysis` runs on the long class after the engine's
+save; result reads join pages only when every page is `complete`. The merged `_edits.py`, `_checks.py`,
+`_reconcile.py`, `_analysis.py` and `_results.py` are reused, never reimplemented. The allowlist gains one entry per
+served tool and the fingerprint is re-pinned; plan T1's exact-set test `test_core_and_file_entries` is extended by
+plan task T14 with the new entries.
 
 ## 5. Inputs and outputs
 
