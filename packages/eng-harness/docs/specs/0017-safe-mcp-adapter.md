@@ -259,6 +259,17 @@ real engine with the real `ToolPort` and `HostPort` against the fake.
   Tests: `tests/workflow/adapters/test_safe_mcp_toolport.py::test_write_tools_served`,
   `::test_session_analysis_results_served`.
 
+### 3.8 CLI wiring through `build_ports` **[changed: B-736]**
+
+- AC28. Given a `harness.toml` with one `[servers.<name>]` section (`adapter = "safe-mcp"`, the §4.1 shape),
+  when `build_ports` runs, then the returned tool port is the `SafeToolPort` over the merged T6 builders with the
+  T7 read-back and reconcile and the T8 analysis and result readers, serving the T13 composed read beside them,
+  and the host port is the run host port over the merged T3 session operations with the T5 state reader; a `safe_*`
+  tool outside the served set still gives `INVALID_ARGUMENT` with nothing sent (AC3 holds through `build_ports`).
+  Tests:
+  `tests/workflow/adapters/test_safe_mcp_build_ports.py::test_safe_section_wires_host_and_tool_ports`,
+  `::test_composed_read_served_through_build_ports`.
+
 ## 4. Design
 
 ### 4.1 Server configuration, start, and build check

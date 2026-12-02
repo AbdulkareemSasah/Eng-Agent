@@ -227,6 +227,21 @@ tasks:
       - "packages/eng-harness/tests/workflow/edit_cycle/test_etabs_cycle.py::test_save_and_restore_through_port"
     covers: [AC26]
     depends_on: [T11]
+  - id: T13
+    # Amendment (B-736, documents only): the etabs-mcp dispatch branch of build_ports. The four B-736 wiring
+    # tasks share adapters/__init__.py and land in plan order 0016, 0018, 0017, 0022, so this task is first.
+    title: Wire the etabs-mcp host port and tool port into build_ports
+    files:
+      - "packages/eng-harness/src/eng_harness/adapters/__init__.py"  # the etabs-mcp dispatch branch beside the CSI and IDEA branches
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_build_ports.py"  # new: dispatch over the synthetic fake
+    max_changed_lines: 150
+    max_sessions: 2
+    tests_first:
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_build_ports.py::test_etabs_section_wires_host_and_tool_ports"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_build_ports.py::test_composed_read_served_through_build_ports"
+    covers: [AC27]
+    depends_on: [T3, T5, T6, T10]  # T3 EtabsHostPort; T5 and T6 EtabsToolPort builders and readers; T10 the composed reads
 ---
 
 # Implementation plan: ETABS through etabs-mcp
@@ -253,7 +268,9 @@ ETABS path.
 Every task is test-first: its first commit is `test:` with the tests in `tests_first`, failing on `build/v1`
 (process/05 §9). Each task adds a `CHANGELOG.md` line. No public module is added (everything is internal), so
 `[tool.eng-gate] public_modules` gains only the internal-module entries in the 0008/0012 pattern. Tasks that share a
-source file are serialized by `depends_on`: `_allowlist.toml` (T1; T9 for the retirement only),
+source file are serialized by `depends_on`: `adapters/__init__.py` (T1 for the adapter selection, T13 for the
+etabs-mcp dispatch branch; the four B-736 wiring tasks of plans 0016, 0018, 0017 and 0022 share it and land in that
+order), `_allowlist.toml` (T1; T9 for the retirement only),
 `adapters/etabs_mcp/_tools.py` (T5 for the edit builders, T6 for the result readers only, T10 for the
 composed-read serving),
 `tests/contract/test_etabs_allowlist.py` (T1, T2), `test_session.py` and `test_guard.py` (T3).
@@ -337,6 +354,13 @@ the T5 canonical models; the CSI column is unchanged). The two session operation
 beside the port (the CSI `SESSION_TOOLS` pattern), delegating to the T3 HostPort save and restore, so the T11
 mapped names work through `ctx.tool` unchanged. Exact files are in the tasks list above.
 
+**T13 CLI wiring** (spec §3.12, AC27; amendment B-736). The `etabs-mcp` dispatch branch in `build_ports`, beside
+the CSI and IDEA branches: a server section with `adapter = "etabs-mcp"` gets the `EtabsHostPort` over the merged
+T3 session operations and the `EtabsToolPort` over the merged T5 builders and T6 readers with the T10 composed
+reads, with the same `ServerManager`, `ServerCheck` and lock shape as the CSI and IDEA branches; the single-server
+rule and the allowlist fingerprint check stay as T1 fixed them. The `tests_first` pair fails at the merge base,
+because the dispatch guard raises `ConfigError` for the adapter. Exact files are in the tasks list above.
+
 ## 3. Dependencies
 
 - Runtime: none new (`mcp`, `eng-contract`, `pydantic` as in plan 0002). Development: none new (spec Q4: the committed
@@ -348,6 +372,9 @@ mapped names work through `ctx.tool` unchanged. Exact files are in the tasks lis
 - First live run: T1 to T7 run ETABS-free (fake only) and are off no live path; T9 is the owner's session.
 - Ordering (amendments B-727, B-731): T10 runs after T4 (the reader) and T6 (the table read it composes); T11 runs after
   T10; T12 runs after T11; T9 runs after T12 (the cycle's ETABS path, edits with it).
+- Ordering (amendment B-736): T13 wires the `etabs-mcp` dispatch in `build_ports` after T3, T5, T6 and T10; it is
+  first of the four B-736 wiring tasks, which share `adapters/__init__.py` and land in plan order 0016, 0018, 0017,
+  0022.
 - Owner decisions that do not block T1 to T7: Q1 to Q8 of the spec (the recommendations are implemented).
 
 ## 4. Verification

@@ -204,6 +204,21 @@ tasks:
       - "packages/eng-harness/tests/unit/adapters/test_allowlist.py::test_no_sap2000_product_entries"
     covers: []
     depends_on: [T9]
+  - id: T11
+    # Amendment (B-736, documents only): the sap2000-mcp dispatch branch of build_ports. The four B-736 wiring
+    # tasks share adapters/__init__.py and land in plan order 0016, 0018, 0017, 0022.
+    title: Wire the sap2000-mcp host port and tool port into build_ports
+    files:
+      - "packages/eng-harness/src/eng_harness/adapters/__init__.py"  # the sap2000-mcp dispatch branch beside the CSI and IDEA branches; run-specific host-port glue lives beside the dispatch (the _RevitRunHostPort precedent)
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/tests/workflow/adapters/test_sap2000_mcp_build_ports.py"  # new: dispatch over the synthetic fake
+    max_changed_lines: 150
+    max_sessions: 2
+    tests_first:
+      - "packages/eng-harness/tests/workflow/adapters/test_sap2000_mcp_build_ports.py::test_sap2000_section_wires_host_and_tool_ports"
+      - "packages/eng-harness/tests/workflow/adapters/test_sap2000_mcp_build_ports.py::test_write_tool_served_through_build_ports"
+    covers: [AC24]
+    depends_on: [T3, T4, T5]  # T3 session operations with the T4 state reader for the host side; T5 SapToolPort; external: plan 0016 T13 (etabs wiring) lands first
 ---
 
 # Implementation plan: SAP2000 through sap2000-mcp (B-682)
@@ -234,10 +249,21 @@ doctor rows and the local-testing part. T8 runs the end-to-end block and the cra
 no repeated write). T9 is owner-run: L0–L13, recorded table keys, committed recordings, and the fingerprint source
 flip to `recording`. T10 removes the 0012 SAP2000 product once T9 passes, and only then.
 
+**T11 CLI wiring** (spec §3.7, AC24; amendment B-736). The `sap2000-mcp` dispatch branch in `build_ports`,
+beside the CSI and IDEA branches: a server section with `adapter = "sap2000-mcp"` gets the run host port over
+the merged T3 session operations with the T4 state reader and the `SapToolPort` over the merged T5 builders,
+with the same `ServerManager`, `ServerCheck` and lock shape as the CSI and IDEA branches; the `single`-topology
+rule and the allowlist fingerprint check stay as T1 fixed them. The run-specific host-port glue lives beside the
+dispatch (the `_RevitRunHostPort` precedent in `adapters/__init__.py`). The `tests_first` pair fails at the merge
+base, because the dispatch guard raises `ConfigError` for the adapter. Exact files are in the tasks list above.
+
 ## 3. Dependencies
 
 No new runtime or development dependency. The synthetic fake (route A) needs none; the deferred real-server
 fake-mode route (spec Q3) needs a package ADR first and is outside this plan.
+- Ordering (amendment B-736): T11 wires the `sap2000-mcp` dispatch in `build_ports` after T3, T4 and T5 and after
+  the plan 0016 wiring task T13; the four B-736 wiring tasks share `adapters/__init__.py` and land in plan order
+  0016, 0018, 0017, 0022.
 
 ## 4. Verification
 
