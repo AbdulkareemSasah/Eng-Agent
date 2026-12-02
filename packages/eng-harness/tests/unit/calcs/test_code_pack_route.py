@@ -647,3 +647,23 @@ def test_only_listed_checks(tmp_path: Path) -> None:
     failure = _failure(rig.port.run(outside, {"items": []}))
     assert failure.error.code is ErrorCode.NOT_FOUND
     assert rig.store.puts == 0
+
+
+def test_pack_prefixed_id(tmp_path: Path) -> None:
+    """Q33: the route resolves `<pack>:<base>` to the registry id; any other prefix is NOT_FOUND."""
+    from sbc304_2018 import check_id_for
+
+    from eng_harness._calc._code_packs import SBC_CHECK_IDS
+
+    rig = ColumnRig(tmp_path)
+    base = COLUMN_CHECK_IDS[0]
+    assert rig.route.describe(f"aci318_14:{base}").id == base
+    assert rig.route.describe(base).id == base
+    footing = FOOTING_CHECK_IDS[0]
+    resolved = check_id_for(footing)
+    assert resolved in SBC_CHECK_IDS
+    assert rig.route.describe(f"sbc304_2018:{footing}").id == resolved
+    for bad in ("other_pack:" + base, "sbc304_2018:no.such.check"):
+        with pytest.raises(ContractError) as refused:
+            rig.route.describe(bad)
+        assert refused.value.detail.code is ErrorCode.NOT_FOUND
