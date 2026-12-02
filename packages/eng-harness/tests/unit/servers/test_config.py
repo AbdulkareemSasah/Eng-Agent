@@ -1234,3 +1234,146 @@ call_timeout_s = 10
     with pytest.raises(ConfigError, match="long") as caught:
         load_servers_config(_write(tmp_path, narrow))
     assert caught.value.key == "servers.sap2000.roles"
+
+
+_GENERIC_COMMIT = "d" * 40
+_GENERIC_LOCK = "e" * 64
+_GENERIC_VERSION = "0.2.0"
+
+
+def _generic_roles() -> str:
+    return """
+[servers.dxf_mcp.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 10
+"""
+
+
+def _generic(
+    *,
+    args: str = '"serve", "--toolsets", "core,read", "--dwg-backend", "auto"',
+    extra: str = "",
+    roles: str | None = None,
+    build: str | None = None,
+    profile: str | None = "dxf_mcp",
+) -> str:
+    """A `[servers.dxf_mcp]` section of spec 0022 section 4.3 (plan 0022 T1)."""
+    pin = build or (
+        f'build = {{ server_commit = "{_GENERIC_COMMIT}", '
+        f'uv_lock_sha256 = "{_GENERIC_LOCK}", version = "{_GENERIC_VERSION}" }}'
+    )
+    profile_line = f'profile = "{profile}"' if profile is not None else ""
+    return f"""
+[servers.dxf_mcp]
+adapter = "generic-mcp"
+{profile_line}
+command = "/opt/dxf-mcp/dxf-mcp"
+args = [{args}]
+client_grace_s = 5
+{pin}
+host_key = "dxf"
+{extra}
+{roles if roles is not None else _generic_roles()}
+"""
+
+
+def test_generic_mcp_server_section(tmp_path: Path) -> None:
+    """AC1: the generic-mcp section holds the adapter, the profile, the owner pin variant and one role."""
+    server = load_servers_config(_write(tmp_path, _generic())).servers["dxf_mcp"]
+    assert (server.adapter, server.profile, server.host_key) == ("generic-mcp", "dxf_mcp", "dxf")
+    assert server.product == ""  # the profile names the server; a generic section names no product
+    assert server.command == "/opt/dxf-mcp/dxf-mcp"
+    assert (server.build.server_commit, server.build.uv_lock_sha256, server.build.version) == (
+        _GENERIC_COMMIT,
+        _GENERIC_LOCK,
+        _GENERIC_VERSION,
+    )
+    # The shared machinery (build check, doctor) reads the normalized commit and version.
+    assert (server.build.sasaah_commit, server.build.server_info_version) == (_GENERIC_COMMIT, _GENERIC_VERSION)
+    assert server.build.exe_sha256 is None  # a Python server pins no executable (spec 0022 section 4.3)
+    assert tuple(server.roles) == ("main",)
+    assert server.roles["main"].classes == ("session", "call", "long")
+    # The third-party pin variant carries the reported version only, with no owner commit.
+    third_party = load_servers_config(
+        _write(tmp_path, _generic(build=f'build = {{ version = "{_GENERIC_VERSION}" }}'))
+    ).servers["dxf_mcp"]
+    assert (third_party.build.version, third_party.build.server_commit, third_party.build.sasaah_commit) == (
+        _GENERIC_VERSION,
+        None,
+        None,
+    )
+    assert third_party.build.server_info_version == _GENERIC_VERSION
+    refused = [
+        (_generic(profile=None), "servers.dxf_mcp.profile"),
+        (_generic(profile=""), "servers.dxf_mcp.profile"),
+        (_generic(profile="DxF-Mcp"), "servers.dxf_mcp.profile"),
+        (_generic(extra='product = "DXF"'), "servers.dxf_mcp.product"),
+        (
+            _generic(
+                roles="""
+[servers.dxf_mcp.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 10
+[servers.dxf_mcp.roles.long]
+classes = ["long"]
+call_timeout_s = 20
+"""
+            ),
+            "servers.dxf_mcp.roles",
+        ),
+        (
+            _generic(
+                roles="""
+[servers.dxf_mcp.roles.main]
+classes = ["session", "call"]
+call_timeout_s = 10
+"""
+            ),
+            "servers.dxf_mcp.roles",
+        ),
+        (_generic(extra='toolsets = ["core", "plans"]'), "servers.dxf_mcp.toolsets"),
+        (
+            _generic(args='"serve", "--toolsets", "core,plans", "--dwg-backend", "auto"'),
+            "servers.dxf_mcp.args",
+        ),
+        (
+            _generic(build=f'build = {{ server_commit = "{_GENERIC_COMMIT}", version = "{_GENERIC_VERSION}" }}'),
+            "servers.dxf_mcp",
+        ),
+        (
+            _generic(build=f'build = {{ version = "{_GENERIC_VERSION}", sasaah_commit = "{COMMIT}" }}'),
+            "servers.dxf_mcp",
+        ),
+        (
+            _generic(
+                build=f'build = {{ server_commit = "{_GENERIC_COMMIT}", uv_lock_sha256 = "{_GENERIC_LOCK}", '
+                f'version = "{_GENERIC_VERSION}", exe_sha256 = "{SHA}" }}'
+            ),
+            "servers.dxf_mcp",
+        ),
+        (_generic(build="build = {}"), "servers.dxf_mcp"),
+    ]
+    for text, key in refused:
+        with pytest.raises(ConfigError) as caught:
+            load_servers_config(_write(tmp_path, text))
+        assert caught.value.key == key, text
+    # `profile` is refused on the other adapters.
+    with pytest.raises(ConfigError) as caught:
+        load_servers_config(_write(tmp_path, _minimal(extra='profile = "dxf_mcp"')))
+    assert caught.value.key == "servers.csi.profile"
+
+
+def test_generic_mcp_profile_messages(tmp_path: Path) -> None:
+    """The profile refusals name the rule: a missing stem, and an ill-formed one."""
+    with pytest.raises(ConfigError, match="required") as caught:
+        load_servers_config(_write(tmp_path, _generic(profile=None)))
+    assert caught.value.key == "servers.dxf_mcp.profile"
+    with pytest.raises(ConfigError, match="file stem") as caught:
+        load_servers_config(_write(tmp_path, _generic(profile="DxF-Mcp")))
+    assert caught.value.key == "servers.dxf_mcp.profile"
+
+
+def test_generic_mcp_without_toolsets_flag(tmp_path: Path) -> None:
+    """A generic section need not carry --toolsets; only a plans entry is refused."""
+    server = load_servers_config(_write(tmp_path, _generic(args='"serve", "--dwg-backend", "auto"'))).servers["dxf_mcp"]
+    assert server.adapter == "generic-mcp"

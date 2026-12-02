@@ -5,6 +5,7 @@ Spec 0006 owns where the file is found and its `[engine]` section; this module r
 """
 
 import ipaddress
+import re
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -23,6 +24,7 @@ _SAFE_ADAPTER = "safe-mcp"  # spec 0017 section 4.1
 _SAFE_PRODUCT = "SAFE"  # the one product the safe-mcp server drives (spec 0017 section 4.1)
 _SAP2000_ADAPTER = "sap2000-mcp"  # spec 0018 section 4.1
 _SAP2000_PRODUCT = "SAP2000"  # the one product the sap2000-mcp server drives (spec 0018 section 4.1)
+_GENERIC_ADAPTER = "generic-mcp"  # spec 0022 section 4.2: one adapter for every non-CSI server
 _IDEA_ADAPTER = "sasaah-idea-mcp"  # spec 0014 section 4.2
 _IDEA_ROUTES = ("native", "rest")
 _IDEA_ARG = "--disable-script"  # the one argument the section may carry; the adapter adds the rest from the keys
@@ -208,7 +210,10 @@ class ServerConfig(_Model):
     build: BuildPin
     host_key: str
     pipe_name: str | None = Field(default=None, validate_default=True)
+    # The reviewed server profile (spec 0022 section 4.3): required for generic-mcp, refused for other adapters.
+    profile: str | None = Field(default=None, validate_default=True)
     # The host product (spec 0008 4.1): required for CSI; defaults to IDEA or Revit for their adapters.
+    # A generic-mcp section names no product (the profile names the server).
     product: str = Field(default="", validate_default=True)
     mcp_mode: str = "legacy"  # spec section 11 Q3
     # spec 0002 section 4.2 rule 5; a non-boolean is a ConfigError; validated when absent too (the IDEA rule below)
@@ -239,6 +244,19 @@ class ServerConfig(_Model):
     def _command_absolute(cls, value: str) -> str:
         return _absolute(value)
 
+    @field_validator("profile")
+    @classmethod
+    def _profile_generic(cls, value: str | None, info: ValidationInfo) -> str | None:
+        if info.data.get("adapter") == _GENERIC_ADAPTER:
+            if not value:
+                raise ValueError("profile is required for generic-mcp (profiles/<name>.toml)")
+            if re.fullmatch(r"[a-z][a-z0-9_]*", value) is None:
+                raise ValueError("profile must be a file stem (profiles/<name>.toml)")
+            return value
+        if value is not None:
+            raise ValueError("profile is only for generic-mcp")
+        return value
+
     @field_validator("pipe_name")
     @classmethod
     def _pipe_name_revit(cls, value: str | None, info: ValidationInfo) -> str | None:
@@ -250,6 +268,10 @@ class ServerConfig(_Model):
     @classmethod
     def _product_known(cls, value: str, info: ValidationInfo) -> str:
         adapter = info.data.get("adapter")
+        if adapter == _GENERIC_ADAPTER:
+            if value:
+                raise ValueError(f"product is refused for {_GENERIC_ADAPTER} (the profile names the server)")
+            return ""
         if adapter == _IDEA_ADAPTER:
             if value and value != "IDEA":
                 raise ValueError(f"unknown product {value!r} for {_IDEA_ADAPTER}; omit product or use 'IDEA'")
@@ -345,6 +367,10 @@ class ServerConfig(_Model):
             for flag in _SAP2000_TIMEOUT_FLAGS:
                 if not _flag_present(value, flag):
                     raise ValueError(f"args must contain {flag} (no server default ever governs a run)")
+        if adapter == _GENERIC_ADAPTER:
+            toolsets = _flag_value(value, "--toolsets")
+            if toolsets is not None and "plans" in {item.strip().lower() for item in toolsets.split(",")}:
+                raise ValueError("args must not enable the plans toolset (sequencing lives in the harness engine)")
         return value
 
     @field_validator("env")
@@ -388,6 +414,8 @@ class ServerConfig(_Model):
         for name in value:
             if any(marker in name.lower() for marker in _ESCAPE_MARKERS):
                 raise ValueError(f"toolset {name} includes an escape hatch")
+        if info.data.get("adapter") == _GENERIC_ADAPTER and any(name.lower() == "plans" for name in value):
+            raise ValueError(f"toolset plans is forbidden for {_GENERIC_ADAPTER} (sequencing lives in the engine)")
         if info.data.get("adapter") == _REVIT_ADAPTER and value:
             raise ValueError("toolsets is forbidden for Revit (the allowlist is the filter)")
         if info.data.get("adapter") == _ETABS_ADAPTER and any(name.lower() == "plans" for name in value):
@@ -446,6 +474,14 @@ class ServerConfig(_Model):
             if set(value["main"].classes) != {"session", "call", "long"}:
                 raise ValueError(
                     f"{_SAP2000_ADAPTER} needs the single topology: "
+                    "the main role serves the session, call and long classes"
+                )
+        if adapter == _GENERIC_ADAPTER:
+            if tuple(value) != ("main",):
+                raise ValueError(f"{_GENERIC_ADAPTER} needs the single topology: exactly one role, named main")
+            if set(value["main"].classes) != {"session", "call", "long"}:
+                raise ValueError(
+                    f"{_GENERIC_ADAPTER} needs the single topology: "
                     "the main role serves the session, call and long classes"
                 )
         if adapter == _REVIT_ADAPTER:
@@ -512,14 +548,17 @@ class ServerConfig(_Model):
         An `etabs-mcp`, `safe-mcp` or `sap2000-mcp` section names `server_commit`, `uv_lock_sha256` and
         `version`, never the Sasaah or add-in fields; other adapters name `sasaah_commit` and `exe_sha256`,
         never the standalone fields. The server commit and version are normalized onto the shared fields
-        the build check and doctor read.
+        the build check and doctor read. A `generic-mcp` section names the owner triple or the version alone
+        (spec 0022 section 4.3 rule 4; `_generic_build`).
         """
+        if self.adapter == _GENERIC_ADAPTER:
+            return self._generic_build()
         build = self.build
         if self.adapter not in _STANDALONE_ADAPTERS:
             if build.server_commit is not None or build.uv_lock_sha256 is not None or build.version is not None:
                 raise ValueError(
                     "build.server_commit, build.uv_lock_sha256 and build.version "
-                    "are only for etabs-mcp, safe-mcp and sap2000-mcp"
+                    "are only for etabs-mcp, safe-mcp, sap2000-mcp and generic-mcp"
                 )
             if build.sasaah_commit is None:
                 raise ValueError("build.sasaah_commit is required")
@@ -539,6 +578,52 @@ class ServerConfig(_Model):
             raise ValueError(
                 "build.sasaah_commit, build.exe_sha256, build.server_info_version and build add-ins "
                 f"are refused for {self.adapter}"
+            )
+        return self.model_copy(
+            update={
+                "build": build.model_copy(
+                    update={"sasaah_commit": build.server_commit, "server_info_version": build.version}
+                )
+            }
+        )
+
+    def _generic_build(self) -> Self:
+        """The generic-mcp build pin (spec 0022 section 4.3 rule 4): the owner triple, or the version alone.
+
+        An owner server pins `server_commit`, `uv_lock_sha256` and `version` (a Python server has no executable
+        hash, ADR-0037); a third-party server pins only the reported `serverInfo` version beside the profile's
+        fingerprint, with no owner commit. The commit and version are normalized onto the shared fields the
+        build check and doctor read.
+        """
+        build = self.build
+        if build.version is None:
+            raise ValueError("build.version is required for generic-mcp")
+        if build.server_commit is None and build.uv_lock_sha256 is None:
+            if (
+                build.sasaah_commit is not None
+                or build.exe_sha256 is not None
+                or build.server_info_version is not None
+                or build.addin_paths
+                or build.addin_sha256
+            ):
+                raise ValueError(
+                    "build.sasaah_commit, build.exe_sha256, build.server_info_version and build add-ins "
+                    "are refused for a third-party generic-mcp pin"
+                )
+            return self.model_copy(update={"build": build.model_copy(update={"server_info_version": build.version})})
+        missing = [name for name in ("server_commit", "uv_lock_sha256") if getattr(build, name) is None]
+        if missing:
+            raise ValueError(f"build fields required for generic-mcp: {', '.join(missing)}")
+        if (
+            build.sasaah_commit is not None
+            or build.exe_sha256 is not None
+            or build.server_info_version is not None
+            or build.addin_paths
+            or build.addin_sha256
+        ):
+            raise ValueError(
+                "build.sasaah_commit, build.exe_sha256, build.server_info_version and build add-ins "
+                "are refused for generic-mcp"
             )
         return self.model_copy(
             update={

@@ -473,3 +473,114 @@ def test_idea_status_flags() -> None:
     assert failed_hatch.ok is False
     assert failed_hatch.reason is not None
     assert "idea_run_script" in failed_hatch.reason
+
+
+_GENERIC_SCHEMAS: dict[str, Any] = {
+    "test_check_model": {
+        "type": "object",
+        "title": "Check",
+        "description": "Checks the model.",
+        "properties": {
+            "tolerance_mm": {"type": "number", "title": "Tolerance", "minimum": 0},
+        },
+    },
+    "test_add_entities": {"type": "object", "properties": {}, "additionalProperties": False},
+}
+# What the spec defines, written out by hand: tools sorted by name, `description` and `title` members that hold a
+# string removed except the members of a `properties` object, canonical JSON (RFC 8785), SHA-256.
+_GENERIC_HAND_WRITTEN = (
+    '[{"input_schema":{"additionalProperties":false,"properties":{},"type":"object"},"name":"test_add_entities"},'
+    '{"input_schema":{"properties":{"tolerance_mm":{"minimum":0,"type":"number"}},"type":"object"},'
+    '"name":"test_check_model"}]'
+)
+
+
+def _generic_seen(extra: dict[str, Any] | None = None, **changes: Any) -> Observed:
+    base = Observed(
+        exe_sha256=EXE,
+        server_info=types.Implementation(name="test-mcp", version="1.0"),
+        tools={**copy.deepcopy(_GENERIC_SCHEMAS), **(extra or {})},
+        status={},
+    )
+    return replace(base, **changes)
+
+
+def test_generic_fingerprint_definition() -> None:
+    """AC11: the generic pin is the owner commit or the third-party version-only pin, and its tool-list
+    fingerprint covers exactly the profiled tools."""
+    from eng_harness.adapters.generic_mcp._profile import load_profile
+    from eng_harness.servers._buildcheck import GenericExpectation, check_generic_build
+
+    fingerprint = tool_list_fingerprint(_GENERIC_SCHEMAS)
+    assert fingerprint == hashlib.sha256(_GENERIC_HAND_WRITTEN.encode()).hexdigest()
+    profile = load_profile(
+        f"""adapter = "generic-mcp"
+server = "test-mcp"
+fingerprint = "{fingerprint}"
+fingerprint_source = "recording"
+[build]
+server_commit = "{COMMIT}"
+uv_lock_sha256 = "{EXE}"
+version = "1.0"
+[[tool]]
+name = "test_check_model"
+kind = "read"
+timeout_class = "fast"
+effect = "read"
+[[tool]]
+name = "test_add_entities"
+kind = "write"
+timeout_class = "normal"
+effect = "write"
+op_id_param = "op_id"
+""",
+        "test.toml",
+    )
+    want = profile.build_expectation()
+    assert isinstance(want, GenericExpectation)
+    assert (want.server_commit, want.version, want.tool_fingerprint, want.tool_names) == (
+        COMMIT,
+        "1.0",
+        fingerprint,
+        frozenset(_GENERIC_SCHEMAS),
+    )
+    check = check_generic_build("dxf_mcp", want, _generic_seen())
+    assert (check.ok, check.reason) == (True, None)
+    assert check.server == "dxf_mcp"
+    assert check.build == f"{COMMIT[:12]}+{EXE[:12]}"
+    assert check.min_build == ""
+    assert check.fingerprint == check.expected_fingerprint == fingerprint
+    # A tool outside the profile never moves its fingerprint.
+    grown = check_generic_build("dxf_mcp", want, _generic_seen({"test_unprofiled": {"type": "object"}}))
+    assert (grown.ok, grown.reason) == (True, None)
+    # The third-party pin carries no commit; the build string keeps the entry-point hash half only.
+    third_party = replace(want, server_commit=None, version="2.0")
+    third_seen = _generic_seen(server_info=types.Implementation(name="test-mcp", version="2.0"))
+    third = check_generic_build("dxf_mcp", third_party, third_seen)
+    assert (third.ok, third.reason) == (True, None)
+    assert third.build == f"+{EXE[:12]}"
+    mismatches = [
+        (_generic_seen(server_info=types.Implementation(name="test-mcp", version="9.9")), "serverinfo"),
+        (_generic_seen(server_info=None), "serverinfo"),
+        (
+            replace(_generic_seen(), tools={"test_check_model": _GENERIC_SCHEMAS["test_check_model"]}),
+            "test_add_entities",
+        ),
+        (_generic_seen({"csi_run_script": {"type": "object"}}), "csi_run_script"),
+        (
+            _generic_seen(
+                {
+                    "test_add_entities": {
+                        "type": "object",
+                        "properties": {"x": {"type": "string"}},
+                    }
+                }
+            ),
+            "fingerprint",
+        ),
+    ]
+    for seen, keyword in mismatches:
+        failed = check_generic_build("dxf_mcp", want, seen)
+        assert failed.ok is False
+        assert failed.reason is not None
+        assert keyword in failed.reason.lower()
