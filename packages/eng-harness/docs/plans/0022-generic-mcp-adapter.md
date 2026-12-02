@@ -15,6 +15,7 @@ tasks:
       - "packages/eng-harness/src/eng_harness/servers/_config.py"  # adapter generic-mcp, profile key, pin variants
       - "packages/eng-harness/src/eng_harness/servers/_buildcheck.py"  # third-party pin without a commit
       - "packages/eng-harness/src/eng_harness/adapters/__init__.py"  # build_ports selects the adapter by the section's adapter value
+      - "packages/eng-harness/src/eng_harness/adapters/generic_mcp/__init__.py"  # amendment B-724: the new package
       - "packages/eng-harness/src/eng_harness/adapters/generic_mcp/_profile.py"
       - "packages/eng-harness/tests/unit/adapters/test_profile.py"
       - "packages/eng-harness/tests/unit/servers/test_config.py"
