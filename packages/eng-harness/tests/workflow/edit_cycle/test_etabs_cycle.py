@@ -19,7 +19,7 @@ from typing import Any
 import anyio
 
 from eng_harness.workflows.model_edit_cycle import EditCycleInput
-from eng_harness.workflows.model_edit_cycle._cycle import ReadInput, ReadOutput, read_state
+from eng_harness.workflows.model_edit_cycle._cycle import ApplyOutput, ReadInput, ReadOutput, read_state
 
 PARTS = {  # summary key: stored kind of `etabs_read_model_state` (spec 0016 §4.10)
     "stories": "model.stories/1",
@@ -160,12 +160,100 @@ def _etabs_stand(tmp_path: Path) -> Any:
 
     stand = build_stand(tmp_path)
     seed = _seed_kinds()
-    seed["model_open"] = False  # attach + open: the harness itself opens the model below
-    stand.control.write_text(json.dumps({"faults": [], "attached": True, "seed": seed}), encoding="utf-8")
+    seed["model_open"] = False  # launch + open: the harness launches the instance and opens the model below
+    stand.control.write_text(json.dumps({"faults": [], "attached": False, "seed": seed}), encoding="utf-8")
     return stand
 
 
-def _wired_port(stand: Any, manager: Any, config: Any, host_port: Any) -> Any:
+def _check_reader(identity: Any, ids: Any, call: Any, store: Any, clock: Any) -> Any:
+    """The T3 protocol reader with the T4 check mapping (the T7 `_CycleReader` pattern): the engine
+    runs `check_model` after a save, and the default reader refuses it."""
+    from eng_harness.adapters.etabs_mcp._session_ops import _StatusModelReader
+
+    class _Reader(_StatusModelReader):
+        def __init__(self) -> None:
+            super().__init__(identity, ids)
+            self._call, self._store, self._clock = call, store, clock
+
+        async def check_model(self, model_key: str, path: Any, status: Any) -> Any:
+            from eng_contract.envelope import HostInfo, Provenance, make_success
+            from eng_contract.kinds.issues import ModelCheck
+
+            from eng_harness.adapters.etabs_mcp._checks import check_issues
+            from eng_harness.servers import CallEffect
+
+            dumped = await self._call("etabs_check_model", {}, CallEffect.READ)
+            summary, issues = check_issues(dumped)
+            resolved = self._identity.resolve(path)
+            host = HostInfo(program="ETABS", version="", model_id=resolved.model_id, model_revision=resolved.revision)
+            started, began = self._clock.now(), self._clock.now_ms()
+            record = self._store.put(
+                "issues.model_check/1",
+                ModelCheck(summary=summary, issues=issues).model_dump(mode="json"),
+                Provenance(
+                    tool="harness/check_model",
+                    tool_version="1",
+                    host=host,
+                    inputs={},
+                    started_at=started,
+                    duration_ms=self._clock.now_ms() - began,
+                ),
+            )
+            return make_success(record, summary.model_dump(mode="json"), [])
+
+    return _Reader()
+
+
+def _host_call(manager: Any, ids: Any) -> Any:
+    """The state reader's session side: the raw reply dump with the etabs failure envelope raised."""
+
+    async def call(tool_name: str, arguments: Any, effect: Any) -> Any:
+        from eng_harness.adapters.etabs_mcp._errors import EtabsErrorMapper, parse_etabs_error_reply
+        from eng_harness.adapters.etabs_mcp._tools import _raised
+        from eng_harness.errors import ToolFailed
+
+        try:
+            result = await manager.call("etabs_mcp", "main", tool_name, arguments, effect)
+        except ToolFailed as error:
+            raise _raised(error.detail) from error
+        dumped = result.model_dump(mode="json", by_alias=True, exclude_none=True)
+        if (failure := parse_etabs_error_reply(dumped)) is not None:
+            raise _raised(EtabsErrorMapper(ids).map(failure, effect=effect, tool=tool_name, op_id=""))
+        return dumped
+
+    return call
+
+
+def _live_binder(identity: Any, host_port: Any, default: str) -> Any:
+    """The bound instance with the harness identity's live model id and revision (a fixed stub
+    revision breaks the resume host-state check: the journal would name a revision the host never
+    had). The file comes from the host port, so working copies resolve too."""
+    from eng_contract.envelope import HostInfo
+
+    from eng_harness.adapters._args import HostTarget
+    from eng_harness.adapters._toolport import Binding
+
+    class _LiveBinder:
+        async def binding(self, host_key: str, model: str | None, descriptor: Any) -> Any:
+            resolved = identity.resolve(host_port.model_files(model or default)[0])
+            return Binding(
+                target=HostTarget(product="ETABS", pid=4242),
+                host=HostInfo(
+                    program="ETABS",
+                    version="22.0.0",
+                    model_id=resolved.model_id,
+                    model_revision=resolved.revision,
+                ),
+                owned=True,
+            )
+
+        def revision(self, model_id: str) -> Any:
+            return None
+
+    return _LiveBinder()
+
+
+def _wired_port(stand: Any, manager: Any, config: Any, host_port: Any, binder: Any) -> Any:
     """The real `EtabsToolPort` with the session saves and revision opens delegated to the real
     host port, recording this run's snapshots beside the run (imports fail the test, not collection)."""
     from functools import partial
@@ -175,11 +263,11 @@ def _wired_port(stand: Any, manager: Any, config: Any, host_port: Any) -> Any:
     from eng_harness.adapters.etabs_mcp._reconcile import EtabsReconciler
     from eng_harness.adapters.etabs_mcp._tools import EtabsToolPort
     from eng_harness.ports import ServerCheck
-    from workflow.adapters.test_etabs_edits import _Binder, _Recorder
+    from workflow.adapters.test_etabs_edits import _Recorder
 
     recorder = _Recorder(manager)
     return EtabsToolPort(
-        binder=_Binder(),
+        binder=binder,
         config=config,
         server="etabs_mcp",
         caller=recorder,
@@ -214,10 +302,10 @@ def test_edits_through_etabs_tools(tmp_path: Path) -> None:
     from eng_contract.store import ModelStateStore
 
     from eng_harness.adapters._identity import IdentityStore
-    from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort
+    from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort, etabs_build_expectation
     from eng_harness.block import workflow
-    from eng_harness.engine import RunStatus
-    from eng_harness.ports import ApprovalRequest
+    from eng_harness.engine import PermissionMode, RunStatus
+    from eng_harness.ports import ApprovalRequest, InputRequest
     from eng_harness.rules import edit_cycle as edit_rules
     from eng_harness.servers import ServerManager
     from eng_harness.servers._hostlock import HostLocks
@@ -228,10 +316,8 @@ def test_edits_through_etabs_tools(tmp_path: Path) -> None:
     from eng_harness.workflows.model_edit_cycle._change_set import ChangeSetDraft
     from eng_harness.workflows.model_edit_cycle._cycle import (
         ApplyInput,
-        ApplyOutput,
         ChangeSetOutput,
         ReadInput,
-        _state,
         apply_change_set,
         read_state,
     )
@@ -241,14 +327,15 @@ def test_edits_through_etabs_tools(tmp_path: Path) -> None:
 
     _warm_coverage_multiline_maps(Path(model_edit_cycle.__file__).resolve().parent, Path(edit_rules.__file__).resolve())
     stand = _etabs_stand(tmp_path)
+    server_ws = tmp_path / "srvws"
     config = _etabs_config(
         stand.control,
         "--toolsets",
         "core,read,results,file,define,edit,loads,analysis,tables,host_design",
         "--host-mode",
-        "attach",
-        "--host-instance",
-        str(FAKE_HOST_PID),
+        "launch",
+        "--workspace",
+        str(server_ws),
     )
     inspector = EtabsInspector()
     engine_identity = ProcessIdentity(os.getpid(), "t0", "python")
@@ -301,14 +388,13 @@ def test_edits_through_etabs_tools(tmp_path: Path) -> None:
     )
     async def run(ctx: Any, inp: EditCycleInput) -> ApplyOutput:
         read = await ctx.block(read_state, ReadInput(model=inp.model.name, previous=None, adapter="etabs-mcp"))
-        state = _state(read, "etabs-mcp")
         check = await ctx.calc(
             "harness.change_set_check",
             {
                 "change_set": answered_ref,
-                "frames": state.frames,
-                "areas": state.areas,
-                "restraints": state.restraints,
+                "frames": read.state.frames,
+                "areas": read.state.areas,
+                "restraints": read.state.restraints,
                 "names": names_ref,
                 "diff": read.diff,
                 "basis": ctx.basis.record_ref(),
@@ -317,19 +403,25 @@ def test_edits_through_etabs_tools(tmp_path: Path) -> None:
         kept = ChangeSetOutput(answered=answered_ref, draft=draft, check=check.ref)
         applied: ApplyOutput = await ctx.block(
             apply_change_set,
-            ApplyInput(model=inp.model.name, state=state, diff=read.diff, change_set=kept, adapter="etabs-mcp"),
+            ApplyInput(model=inp.model.name, state=read.state, diff=read.diff, change_set=kept, adapter="etabs-mcp"),
         )
         return applied
 
     async def scenario() -> None:
-        launcher = platform_launcher(platform_inspector())
-        async with ServerManager(config, stand.run_dir, launcher=launcher) as manager:
+        from workflow.adapters.test_etabs_session_ops import _server_pid, _StartSpy, _write_record
+
+        server_ws = tmp_path / "srvws"
+        launcher = _StartSpy(platform_launcher(platform_inspector()))
+        async with ServerManager(
+            config, stand.run_dir, launcher=launcher, check={"etabs_mcp": etabs_build_expectation()}
+        ) as manager:
+            identity = IdentityStore(
+                workspace=stand.workspace,
+                states=ModelStateStore(stand.workspace, stand.clock),
+                ids=stand.ids,
+            )
             host_port = EtabsHostPort(
-                identity=IdentityStore(
-                    workspace=stand.workspace,
-                    states=ModelStateStore(stand.workspace, stand.clock),
-                    ids=stand.ids,
-                ),
+                identity=identity,
                 sessions=manager,
                 inspector=inspector,
                 locks=HostLocks(
@@ -343,23 +435,39 @@ def test_edits_through_etabs_tools(tmp_path: Path) -> None:
                 run_dir=stand.run_dir,
                 files={stand.original.name: stand.original},
                 config=config.servers["etabs_mcp"],
+                reader=_check_reader(identity, stand.ids, _host_call(manager, stand.ids), stand.store, stand.clock),
             )
+            # Launch mode: the run drives its own instance, so the engine's working copy, the
+            # in-place saves and the revision restore each open freely (attach mode refuses a
+            # second open with `host_owned`, spec 0016 §4.8).
+            _write_record(server_ws, await _server_pid(manager, launcher))
             inspector.seed(FAKE_HOST_PID, "t1")
             await host_port.ensure_launched()
             await host_port.open_original(stand.original.name)
-            tool_port = _wired_port(stand, manager, config, host_port)
+            tool_port = _wired_port(
+                stand,
+                manager,
+                config,
+                host_port,
+                _live_binder(identity, host_port, stand.original.name),
+            )
             stand.run_id = f"run_{stand.ids.new_ulid()}"
             ports = SimpleNamespace(tool_port=tool_port, host_port=host_port)
             engine = stand.engine(ports, run)
-            outcome = await engine.start(stand.request(workflow="etabs_cycle_edits_test"))
-            for _ in range(6):
+            outcome = await engine.start(
+                stand.request(workflow="etabs_cycle_edits_test", mode=PermissionMode.AUTONOMOUS_LOGGED)
+            )
+            for _ in range(8):
                 if outcome.status is RunStatus.COMPLETED:
                     break
                 assert outcome.status is RunStatus.PAUSED, outcome
                 [pending] = outcome.pending
                 shown = stand.shown(pending)
-                assert isinstance(shown, ApprovalRequest), shown
-                stand.approvals.script(shown.request_id, stand.approve(shown))
+                if isinstance(shown, ApprovalRequest):
+                    stand.approvals.script(shown.request_id, stand.approve(shown))
+                else:
+                    assert isinstance(shown, InputRequest), shown
+                    stand.inputs.script(shown.request_id, stand.choose(shown, "continue"))
                 outcome = await engine.resume(outcome.run_id)
             assert outcome.status is RunStatus.COMPLETED, outcome
             assert outcome.output is not None
@@ -392,9 +500,9 @@ def test_save_and_restore_through_port(tmp_path: Path) -> None:
     from eng_contract.store import ModelStateStore
 
     from eng_harness.adapters._identity import IdentityStore
-    from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort
+    from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort, etabs_build_expectation
     from eng_harness.block import workflow
-    from eng_harness.engine import RunStatus
+    from eng_harness.engine import PermissionMode, RunStatus
     from eng_harness.ports import ApprovalRequest, InputRequest
     from eng_harness.rules import edit_cycle as edit_rules
     from eng_harness.servers import ServerManager
@@ -406,11 +514,9 @@ def test_save_and_restore_through_port(tmp_path: Path) -> None:
     from eng_harness.workflows.model_edit_cycle._change_set import ChangeSetDraft
     from eng_harness.workflows.model_edit_cycle._cycle import (
         ApplyInput,
-        ApplyOutput,
         ChangeSetOutput,
         ReadInput,
         Route,
-        _state,
         apply_change_set,
         read_state,
     )
@@ -420,14 +526,15 @@ def test_save_and_restore_through_port(tmp_path: Path) -> None:
 
     _warm_coverage_multiline_maps(Path(model_edit_cycle.__file__).resolve().parent, Path(edit_rules.__file__).resolve())
     stand = _etabs_stand(tmp_path)
+    server_ws = tmp_path / "srvws"
     config = _etabs_config(
         stand.control,
         "--toolsets",
         "core,read,results,file,define,edit,loads,analysis,tables,host_design",
         "--host-mode",
-        "attach",
-        "--host-instance",
-        str(FAKE_HOST_PID),
+        "launch",
+        "--workspace",
+        str(server_ws),
     )
     inspector = EtabsInspector()
     engine_identity = ProcessIdentity(os.getpid(), "t0", "python")
@@ -480,14 +587,13 @@ def test_save_and_restore_through_port(tmp_path: Path) -> None:
     )
     async def run(ctx: Any, inp: EditCycleInput) -> ApplyOutput:
         read = await ctx.block(read_state, ReadInput(model=inp.model.name, previous=None, adapter="etabs-mcp"))
-        state = _state(read, "etabs-mcp")
         check = await ctx.calc(
             "harness.change_set_check",
             {
                 "change_set": answered_ref,
-                "frames": state.frames,
-                "areas": state.areas,
-                "restraints": state.restraints,
+                "frames": read.state.frames,
+                "areas": read.state.areas,
+                "restraints": read.state.restraints,
                 "names": names_ref,
                 "diff": read.diff,
                 "basis": ctx.basis.record_ref(),
@@ -496,19 +602,25 @@ def test_save_and_restore_through_port(tmp_path: Path) -> None:
         kept = ChangeSetOutput(answered=answered_ref, draft=draft, check=check.ref)
         applied: ApplyOutput = await ctx.block(
             apply_change_set,
-            ApplyInput(model=inp.model.name, state=state, diff=read.diff, change_set=kept, adapter="etabs-mcp"),
+            ApplyInput(model=inp.model.name, state=read.state, diff=read.diff, change_set=kept, adapter="etabs-mcp"),
         )
         return applied
 
     async def scenario() -> None:
-        launcher = platform_launcher(platform_inspector())
-        async with ServerManager(config, stand.run_dir, launcher=launcher) as manager:
+        from workflow.adapters.test_etabs_session_ops import _server_pid, _StartSpy, _write_record
+
+        server_ws = tmp_path / "srvws"
+        launcher = _StartSpy(platform_launcher(platform_inspector()))
+        async with ServerManager(
+            config, stand.run_dir, launcher=launcher, check={"etabs_mcp": etabs_build_expectation()}
+        ) as manager:
+            identity = IdentityStore(
+                workspace=stand.workspace,
+                states=ModelStateStore(stand.workspace, stand.clock),
+                ids=stand.ids,
+            )
             host_port = EtabsHostPort(
-                identity=IdentityStore(
-                    workspace=stand.workspace,
-                    states=ModelStateStore(stand.workspace, stand.clock),
-                    ids=stand.ids,
-                ),
+                identity=identity,
                 sessions=manager,
                 inspector=inspector,
                 locks=HostLocks(
@@ -522,24 +634,42 @@ def test_save_and_restore_through_port(tmp_path: Path) -> None:
                 run_dir=stand.run_dir,
                 files={stand.original.name: stand.original},
                 config=config.servers["etabs_mcp"],
+                reader=_check_reader(identity, stand.ids, _host_call(manager, stand.ids), stand.store, stand.clock),
             )
+            # Launch mode: the run drives its own instance, so the in-place saves and the
+            # revision restore each open freely (attach mode refuses a second open with
+            # `host_owned`, spec 0016 §4.8).
+            _write_record(server_ws, await _server_pid(manager, launcher))
             inspector.seed(FAKE_HOST_PID, "t1")
             await host_port.ensure_launched()
             await host_port.open_original(stand.original.name)
-            tool_port = _wired_port(stand, manager, config, host_port)
+            tool_port = _wired_port(
+                stand,
+                manager,
+                config,
+                host_port,
+                _live_binder(identity, host_port, stand.original.name),
+            )
             inner = tool_port.call
             changed: list[bool] = []
 
             async def after_write(tool: str, *args: Any, **kwargs: Any) -> Any:
-                """The engineer's hand edit after the accepted write: F1 takes another section."""
+                """The engineer's hand edit after the accepted write: F1 takes another section.
+
+                Straight at the fake, like the CSI hand edit of the fake's control file: it
+                bypasses the port, so no model key is needed and nothing is journaled.
+                """
+                from eng_harness.servers import CallEffect
+
                 result = await inner(tool, *args, **kwargs)
                 if tool == "etabs_assign_frame_sections" and not changed:
                     changed.append(True)
-                    await inner(
+                    await manager.call(
+                        "etabs_mcp",
+                        "main",
                         "etabs_assign_frame_sections",
-                        {"model": stand.original.name, "name": "F1", "section": "W310"},
-                        op_id=stand.ids.new_ulid(),
-                        model=stand.original.name,
+                        {"items": [{"name": "F1", "section": "W310"}], "op_id": stand.ids.new_ulid()},
+                        CallEffect.WRITE,
                     )
                 return result
 
@@ -547,7 +677,9 @@ def test_save_and_restore_through_port(tmp_path: Path) -> None:
             stand.run_id = f"run_{stand.ids.new_ulid()}"
             ports = SimpleNamespace(tool_port=tool_port, host_port=host_port)
             engine = stand.engine(ports, run)
-            outcome = await engine.start(stand.request(workflow="etabs_cycle_save_restore_test"))
+            outcome = await engine.start(
+                stand.request(workflow="etabs_cycle_save_restore_test", mode=PermissionMode.AUTONOMOUS_LOGGED)
+            )
             for _ in range(8):
                 if outcome.status is RunStatus.COMPLETED:
                     break

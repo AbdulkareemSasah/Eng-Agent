@@ -706,8 +706,10 @@ class EtabsToolPort(AdapterToolPort):
         validated = validate_call(SaveModelArgs, args, source=self._store, current_revision=self._binder.revision)
         key = self._resolve_model_key(validated.model.model, model)
         started, began = self._clock.now(), self._clock.now_ms()
-        binding = await self._binder.binding(self._config.servers[self._server].host_key, key, descriptor)
         saved = await saver(key)
+        # Bound after the save: the envelope's provenance reports the saved revision, which is
+        # what the engine journals and the resume host-state check compares against (spec 4.5.4).
+        binding = await self._binder.binding(self._config.servers[self._server].host_key, key, descriptor)
         summary: dict[str, JsonValue] = {}
         if validated.model.as_new_revision:
             name = f"{Path(saved.file_name).stem}.rev{len(self._snapshots) + 1:03d}"
