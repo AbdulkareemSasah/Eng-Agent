@@ -145,11 +145,11 @@ tasks:
       - "packages/eng-harness/tests/unit/servers/test_record.py"
     max_changed_lines: 250
     max_sessions: 3
+    # Amendment B-723: the cycle and crash-matrix tests exercise T5 and T6, merged before T7, so they pass at the
+    # merge base (TF004); they stay in T7's files as ordinary tests, outside tests_first.
     tests_first:
       - "packages/eng-harness/tests/contract/test_etabs_recordings.py::test_adapter_on_recordings"
       - "packages/eng-harness/tests/contract/test_etabs_recordings.py::test_synthetic_matches_recordings"
-      - "packages/eng-harness/tests/workflow/test_etabs_cycle.py::test_cycle_steps"
-      - "packages/eng-harness/tests/replay/test_etabs_resume.py::test_crash_matrix"
       - "packages/eng-harness/tests/unit/test_doctor.py::test_etabs_mcp_checks_and_output"
       - "packages/eng-harness/tests/unit/servers/test_record.py::test_etabs_sanitized_and_manifest"
     covers: [AC17, AC19]
