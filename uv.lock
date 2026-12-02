@@ -411,6 +411,7 @@ dependencies = [
     { name = "anyio" },
     { name = "eng-contract" },
     { name = "httpx2" },
+    { name = "jsonschema" },
     { name = "keyring" },
     { name = "mcp" },
     { name = "pydantic" },
@@ -424,6 +425,7 @@ dependencies = [
 dev = [
     { name = "hypothesis" },
     { name = "pytest" },
+    { name = "types-jsonschema" },
 ]
 
 [package.metadata]
@@ -431,6 +433,7 @@ requires-dist = [
     { name = "anyio", specifier = ">=4.16,<5" },
     { name = "eng-contract", editable = "packages/eng-contract" },
     { name = "httpx2", specifier = ">=2.16,<3" },
+    { name = "jsonschema", specifier = ">=4.26,<5" },
     { name = "keyring", specifier = ">=25.7,<26" },
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "pydantic", specifier = ">=2.14,<3" },
@@ -444,6 +447,7 @@ requires-dist = [
 dev = [
     { name = "hypothesis", specifier = ">=6.170.14" },
     { name = "pytest", specifier = ">=9.2.0" },
+    { name = "types-jsonschema", specifier = ">=4.26.0.20261006" },
 ]
 
 [[package]]
