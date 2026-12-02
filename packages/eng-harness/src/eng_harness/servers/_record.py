@@ -57,12 +57,14 @@ class Sanitizer:
     extension) becomes `<model-N>` or `<file-N>` and keeps its extension; the same base name is the same placeholder
     wherever it appears, also without its extension. A JSON string under the key `title` becomes `<title-N>`, or the
     matching model placeholder when the title equals a model stem already seen (spec 0011 section 4.13). Sanitizing a
-    sanitized value changes nothing.
+    sanitized value changes nothing. With `sanitize_titles` off the title rule is skipped and `title` values pass
+    through `text` like any other string (spec 0018 section 4.9: table titles are program vocabulary).
     """
 
-    def __init__(self, run_dir: Path | str, *, user: str, home: str) -> None:
+    def __init__(self, run_dir: Path | str, *, user: str, home: str, sanitize_titles: bool = True) -> None:
         """`run_dir` is the run folder; `user` and `home` are the names to remove."""
         self._run, self._home = _slash(str(run_dir)), _slash(home)
+        self._sanitize_titles = sanitize_titles
         self._users = re.compile(rf"(?<![\w<])({re.escape(user)})(?![\w>])", re.IGNORECASE) if user else None
         self._index: dict[str, str] = {}  # base name (case folded) -> placeholder
         self._titles: dict[str, str] = {}  # title (case folded) -> placeholder
@@ -122,7 +124,9 @@ class Sanitizer:
 
     def _walk(self, value: JsonValue, key: str | None) -> JsonValue:
         if isinstance(value, str):
-            return self._title(value) if key == "title" else self.text(value)
+            if key == "title" and self._sanitize_titles:
+                return self._title(value)
+            return self.text(value)
         if isinstance(value, list):
             return [self._walk(item, None) for item in value]
         if isinstance(value, dict):
@@ -143,12 +147,14 @@ class Recording:
     def __init__(
         self, directory: Path, run_dir: Path, *, adapter: str, build: str,
         tool_names: frozenset[str] | None = None, user: str | None = None, home: str | None = None,
+        sanitize_titles: bool = True,
     ) -> None:  # fmt: skip
         """`tool_names` selects the tools of the fingerprint; `user` and `home` default to the environment's."""
         self._directory, self._run_dir, self._adapter, self._build = directory, run_dir, adapter, build
         self._tool_names = tool_names
         self._user = getpass.getuser() if user is None else user
         self._home = str(Path.home()) if home is None else home
+        self._sanitize_titles = sanitize_titles
         self._raw: list[_Raw] = []
 
     def add(
@@ -202,7 +208,7 @@ class Recording:
 
     def finish(self) -> Path:
         """Write the files and the manifest; the name mapping goes to the run folder. Returns the manifest path."""
-        sanitizer = Sanitizer(self._run_dir, user=self._user, home=self._home)
+        sanitizer = Sanitizer(self._run_dir, user=self._user, home=self._home, sanitize_titles=self._sanitize_titles)
         for number, raw in enumerate(self._raw, 1):  # a first pass registers every name, so that an earlier quote of
             self._clean(sanitizer, raw, number)  # a name that appears later in the session is replaced as well
         self._directory.mkdir(parents=True, exist_ok=True)

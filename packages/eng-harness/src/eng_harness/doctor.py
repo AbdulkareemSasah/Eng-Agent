@@ -25,6 +25,7 @@ from eng_harness.adapters.csi import csi_allowlist
 from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
 from eng_harness.adapters.idea import idea_allowlist
 from eng_harness.adapters.idea._replies import parse_status as parse_idea_status
+from eng_harness.adapters.sap2000_mcp import sap2000_mcp_allowlist
 from eng_harness.errors import ToolFailed
 from eng_harness.servers import CallEffect, ServerManager, ServersConfig, load_servers_config
 from eng_harness.servers._buildcheck import tool_list_fingerprint
@@ -44,6 +45,8 @@ _IDEA_ADAPTER = "sasaah-idea-mcp"  # spec 0014 §4.2
 _IDEA_STATUS_TOOL = "idea_status"
 _ETABS_ADAPTER = "etabs-mcp"  # spec 0016 section 4.2
 _ETABS_STATUS_TOOL = "etabs_get_server_info"  # the build check status tool (plan 0016 T3)
+_SAP2000_ADAPTER = "sap2000-mcp"  # spec 0018 section 4.1
+_SAP2000_STATUS_TOOL = "sap_get_server_info"  # the session-start status tool (spec 0018 section 4.3)
 # Spec 0011 section 4.4: bridge-destructive MCP names (kind destructive).
 _REVIT_DESTRUCTIVE = frozenset(
     {
@@ -255,6 +258,7 @@ def _doctor_allowlist(adapter: str) -> Allowlist | None:
         "sasaah-csi-mcp": csi_allowlist,
         _IDEA_ADAPTER: idea_allowlist,
         _ETABS_ADAPTER: etabs_mcp_allowlist,
+        _SAP2000_ADAPTER: sap2000_mcp_allowlist,
     }.get(adapter)
     return load() if load is not None else None
 
@@ -272,6 +276,15 @@ def _row(name: str, status: str, detail: str) -> Check:
     return Check(name=name, status=status, detail=detail)
 
 
+def _standalone_command(title: str, shown: str, path: Path, which: Callable[[str], str | None]) -> Check:
+    """The command row of a standalone server: an existing file or a name on `PATH` is `ok`."""
+    if path.is_file():
+        return _row(title, "ok", f"{shown} exists")
+    if which(str(path)) is not None:
+        return _row(title, "ok", f"{shown} is on PATH")
+    return _row(title, "fail", f"{shown} is missing")
+
+
 def _collect(config: ServersConfig, deps: DoctorDeps, show: bool, extra: Sequence[CheckProvider]) -> DoctorReport:
     with tempfile.TemporaryDirectory(prefix="eng-doctor-") as folder:
         facts = deps.roles.inspect(config, Path(folder)) if config.servers else {}
@@ -285,7 +298,11 @@ def _collect(config: ServersConfig, deps: DoctorDeps, show: bool, extra: Sequenc
     revit_providers: list[CheckProvider] = []
     for name, server in config.servers.items():
         shown, path, title = _shown(server.command, show), Path(server.command), f"server executable {name}"
-        if not path.is_file():
+        if server.adapter == _SAP2000_ADAPTER:
+            # Spec 0018 section 4.10: the command exists; there is no exe hash, so no digest
+            # is compared (the build row pins the commit instead).
+            rows.append(_standalone_command(title, shown, path, deps.which))
+        elif not path.is_file():
             rows.append(_row(title, "fail", f"{shown} is missing"))
         elif server.build.exe_sha256 is None:
             # A standalone server pins no executable hash (ADR-0037): the entry point only has
@@ -309,6 +326,11 @@ def _collect(config: ServersConfig, deps: DoctorDeps, show: bool, extra: Sequenc
             # serves every class on its one role).
             role = next(iter(server.roles))
             rows.extend(_etabs_checks(name, role, server, facts.get((name, role)) or missed, allow))
+            continue
+        if server.adapter == _SAP2000_ADAPTER:
+            # AC20: the standalone pin, server-info and fingerprint rows on the single role.
+            role_name = next(iter(server.roles))
+            rows.extend(_sap2000_checks(name, role_name, server, facts.get((name, role_name)) or missed, allow))
             continue
         for role in server.roles:
             hit = facts.get((name, role)) or missed
@@ -470,6 +492,70 @@ def _etabs_checks(
     return [*rows, _row(f"tool-list fingerprint {name}/{role}", "ok", "matches the allowlist")]
 
 
+def _sap2000_checks(
+    name: str, role: str, server: ServerConfig, facts: RoleFacts, allowlist: Allowlist | None
+) -> list[Check]:
+    """sap2000-mcp build, status and fingerprint diagnostics (spec 0018 section 4.10)."""
+    commit = server.build.server_commit
+    expected = allowlist.sasaah_commit if allowlist is not None else None
+    lock = server.build.uv_lock_sha256
+    build = f"commit {commit}, version {server.build.version}, uv_lock {lock[:12] if lock else lock}"
+    if commit != expected:
+        build += f", expected {expected}" if expected else ", no allowlist is packaged for this adapter"
+    rows = [_row(f"sap2000-mcp pinned build {name}", "ok" if commit == expected else "fail", build)]
+    rows.append(_sap2000_status(name, server, facts))
+    rows.append(_sap2000_fingerprint(name, role, facts, allowlist))
+    return rows
+
+
+def _sap2000_status(name: str, server: ServerConfig, facts: RoleFacts) -> Check:
+    """The `sap_get_server_info` row: connected, launch mode, pinned version, no plans or view toolset."""
+    title = f"{_SAP2000_STATUS_TOOL} {name}"
+    if facts.error is not None or facts.status is None:
+        return _row(title, "fail", facts.error or f"{_SAP2000_STATUS_TOOL} gave no JSON object")
+    status = facts.status
+    data = status.get("data")
+    if not isinstance(data, dict) or status.get("ok") is not True:
+        return _row(title, "fail", "the reply is not a success envelope")
+    toolsets = data.get("enabled_toolsets")
+    forbidden = sorted({"plans", "view"} & set(toolsets)) if isinstance(toolsets, list) else []
+    problems = [
+        detail
+        for seen, detail in (
+            (data.get("server_name") == "sap2000-mcp", f"server_name={data.get('server_name')}"),
+            (data.get("connected") is True, f"connected={data.get('connected')}"),
+            (data.get("host_mode") == "launch", f"host_mode={data.get('host_mode')}"),
+            (data.get("server_version") == server.build.version, f"server_version={data.get('server_version')}"),
+            (not forbidden, f"forbidden toolsets enabled: {', '.join(forbidden)}"),
+        )
+        if not seen
+    ]
+    if problems:
+        return _row(title, "fail", "; ".join(problems))
+    return _row(
+        title,
+        "ok",
+        f"server_version={data.get('server_version')} host_mode=launch connected; "
+        f"toolsets {', '.join(sorted(toolsets)) if isinstance(toolsets, list) else toolsets}",
+    )
+
+
+def _sap2000_fingerprint(name: str, role: str, facts: RoleFacts, allowlist: Allowlist | None) -> Check:
+    """The live `tools/list` fingerprint against the allowlist (no read_only flags on this server)."""
+    title = f"tool-list fingerprint {name}/{role}"
+    if allowlist is None:
+        return _row(title, "fail", "no allowlist is packaged for this adapter")
+    if facts.error and not facts.tools:
+        return _row(title, "fail", facts.error)
+    missing = sorted(allowlist.tool_names - facts.tools.keys())
+    if missing:
+        return _row(title, "fail", f"allowlisted tool {', '.join(missing)} is not listed")
+    seen = {tool: schema for tool, schema in facts.tools.items() if tool in allowlist.tool_names}
+    if tool_list_fingerprint(seen) != allowlist.tool_fingerprint:
+        return _row(title, "fail", "differs from the allowlist")
+    return _row(title, "ok", "matches the allowlist")
+
+
 def _level(name: str, rid: int | None, *, host: bool) -> Check:
     if rid is None:
         detail = "token cannot be read" if host else "the process token cannot be read"
@@ -552,6 +638,7 @@ async def _gather(config: ServersConfig, run_dir: Path, launcher: ProcessLaunche
         _REVIT_ADAPTER: _REVIT_STATUS_TOOL,
         _IDEA_ADAPTER: _IDEA_STATUS_TOOL,
         _ETABS_ADAPTER: _ETABS_STATUS_TOOL,
+        _SAP2000_ADAPTER: _SAP2000_STATUS_TOOL,
     }
     pairs = [
         (name, role, status_tools.get(server.adapter, _CSI_STATUS_TOOL))

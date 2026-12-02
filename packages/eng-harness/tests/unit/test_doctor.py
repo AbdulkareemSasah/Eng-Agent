@@ -894,3 +894,167 @@ call_timeout_s = 90
     for fact in (allow.sasaah_commit[:12], sha, "24.1", "reachable", "read_only", "script_enabled"):
         assert fact.lower() in report.lower(), report
     assert any(row.startswith("warn |") and "120" in row and "90" in row and "read" in row for row in rows), report
+
+
+def _write_sap2000_mcp(path: Path, command: str, commit: str, lock: str, version: str, install: str) -> None:
+    """Minimal `[servers.sap2000]` section (spec 0018 section 4.1)."""
+    args = [
+        "--host-mode",
+        "launch",
+        "--toolsets",
+        "core,read,tables",
+        "--timeout-fast",
+        "5",
+        "--timeout-normal",
+        "30",
+        "--timeout-long",
+        "60",
+    ]
+    path.write_text(
+        "\n".join(
+            [
+                "[servers.sap2000]",
+                'adapter = "sap2000-mcp"',
+                f"command = {json.dumps(command)}",
+                f"args = {json.dumps(args)}",
+                "audit_log = false",
+                "client_grace_s = 5",
+                "shutdown_grace_s = 1",
+                (f'build = {{ server_commit = "{commit}", uv_lock_sha256 = "{lock}", version = "{version}" }}'),
+                'host_key = "sap2000"',
+                'product = "SAP2000"',
+                "",
+                "[servers.sap2000.roles.main]",
+                'classes = ["session", "call", "long"]',
+                "call_timeout_s = 30",
+                "",
+                "[host_programs.sap2000]",
+                'executables = ["SAP2000.exe"]',
+                f"install_dirs = [{json.dumps(install)}]",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+
+def _sap2000_status_envelope(
+    version: str = "0.1.0",
+    *,
+    host_mode: str = "launch",
+    connected: bool = True,
+    server_name: str = "sap2000-mcp",
+    toolsets: list[str] | None = None,
+) -> dict[str, Any]:
+    """A `sap_get_server_info` success envelope with the T7 toolsets."""
+    return {
+        "ok": True,
+        "kind": "sap.server_info/1",
+        "summary": {"server_version": version, "connected": connected},
+        "data": {
+            "server_name": server_name,
+            "server_version": version,
+            "enabled_toolsets": (
+                toolsets
+                if toolsets is not None
+                else ["core", "read", "results", "file", "define", "edit", "loads", "analysis", "tables", "host_design"]
+            ),
+            "host_mode": host_mode,
+            "connected": connected,
+            "host_version": "26.0.0",
+            "adapter": "com",
+        },
+        "complete": True,
+        "warnings": [],
+        "provenance": {"tool": "sap2000-mcp/test", "host": {"program": "SAP2000", "pid": 4242}},
+    }
+
+
+def test_sap2000_mcp_checks_and_output(tmp_path: Path) -> None:
+    """AC20: the sap2000-mcp doctor rows for the pinned build, server info and tool-list fingerprint."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.sap2000_mcp import sap2000_mcp_allowlist
+
+    allow = sap2000_mcp_allowlist()
+    exe = tmp_path / "sap2000-mcp"
+    exe.write_bytes(b"synthetic sap2000-mcp server")
+    install = tmp_path / "SAP2000"
+    install.mkdir()
+    home = tmp_path / "home"
+    lock_dir = home / ".local" / "state" / "eng" / "locks"
+    lock_dir.mkdir(parents=True)
+    config = tmp_path / "harness.toml"
+    fake = Path(__file__).resolve().parents[1] / "fakes" / "sap2000_mcp" / "schemas.json"
+    schemas = {tool["name"]: tool["input_schema"] for tool in json.loads(fake.read_text(encoding="utf-8"))["tools"]}
+    _write_sap2000_mcp(config, str(exe), allow.sasaah_commit, "8" * 64, "0.1.0", str(install))
+
+    def run_with(
+        status: dict[str, Any] | None, tools: Mapping[str, Any], *, error: str | None = None
+    ) -> tuple[int, str]:
+        facts = {("sap2000", "main"): doctor.RoleFacts(dict(tools), status, error)}
+        deps = _deps(
+            doctor,
+            home,
+            programs=_Dirs({str(install)}),
+            roles=_Roles(facts),
+            allowlist_for=lambda _adapter: allow,
+            inspector=_Procs({}),
+        )
+        return _run(doctor, config, deps, json_output=False, show_paths=False)
+
+    code, table = run_with(_sap2000_status_envelope(), schemas)
+    assert code == 0
+    rows = [line.split(" | ") for line in table.splitlines()]
+    names = [row[1] for row in rows]
+    assert "sap2000-mcp pinned build sap2000" in names
+    assert "sap_get_server_info sap2000" in names
+    assert "tool-list fingerprint sap2000/main" in names
+    assert "single topology" in table
+    assert "matches the allowlist" in table
+
+    _write_sap2000_mcp(config, str(exe), "0" * 40, "8" * 64, "0.1.0", str(install))
+    code, bad_commit = run_with(_sap2000_status_envelope(), schemas)
+    assert code == 1
+    assert "fail | sap2000-mcp pinned build sap2000 |" in bad_commit
+    _write_sap2000_mcp(config, str(exe), allow.sasaah_commit, "8" * 64, "0.1.0", str(install))
+
+    code, refused = run_with(None, schemas, error="the role was not inspected")
+    assert code == 1
+    assert "fail | sap_get_server_info sap2000 | the role was not inspected" in refused
+    assert "ok | tool-list fingerprint sap2000/main | matches the allowlist" in refused
+
+    code, failed = run_with(None, {}, error="the role was not inspected")
+    assert code == 1
+    assert "fail | tool-list fingerprint sap2000/main | the role was not inspected" in failed
+
+    for envelope, detail in (
+        (_sap2000_status_envelope(connected=False), "connected=False"),
+        (_sap2000_status_envelope(host_mode="attach"), "host_mode=attach"),
+        (_sap2000_status_envelope(version="9.9.9"), "server_version=9.9.9"),
+        (_sap2000_status_envelope(server_name="other-mcp"), "server_name=other-mcp"),
+        (
+            _sap2000_status_envelope(toolsets=["core", "read", "plans", "view"]),
+            "forbidden toolsets enabled: plans, view",
+        ),
+    ):
+        code, broken = run_with(envelope, schemas)
+        assert code == 1, detail
+        assert "fail | sap_get_server_info sap2000 | " in broken, detail
+        assert detail in broken, detail
+
+    kept = {name: schemas[name] for name in allow.tool_names if name != "sap_read_table"}
+    code, missing = run_with(_sap2000_status_envelope(), kept)
+    assert code == 1
+    assert "fail | tool-list fingerprint sap2000/main | allowlisted tool sap_read_table is not listed" in missing
+
+    other = dict(schemas)
+    other["sap_list_tables"] = {"type": "object", "properties": {"offset": {"type": "integer"}}}
+    code, differs = run_with(_sap2000_status_envelope(), other)
+    assert code == 1
+    assert "fail | tool-list fingerprint sap2000/main | differs from the allowlist" in differs
+
+    gone = tmp_path / "missing-server"
+    _write_sap2000_mcp(config, str(gone), allow.sasaah_commit, "8" * 64, "0.1.0", str(install))
+    code, gone_table = run_with(_sap2000_status_envelope(), schemas)
+    assert code == 1
+    assert "fail | server executable sap2000 |" in gone_table

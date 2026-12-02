@@ -598,3 +598,49 @@ def test_etabs_record_script_usage(tmp_path: Path) -> None:
     with pytest.raises(SystemExit) as stopped:
         _etabs_script().main(["--config", str(_etabs_config(tmp_path, control)), "--model", str(tmp_path / "gone.EDB")])
     assert stopped.value.code == 2
+
+
+def test_recording_without_title_rule_keeps_table_titles(tmp_path: Path) -> None:
+    """AC20: with the title rule off, table vocabulary records verbatim while paths still sanitize."""
+    run, out = tmp_path / "run", tmp_path / "recordings" / "sap2000-mcp-build1"
+    run.mkdir()
+    tool_names = ("sap_get_server_info", "sap_list_tables", "sap_read_table")
+    tools: list[dict[str, Any]] = [{"name": n, "inputSchema": SCHEMA} for n in tool_names]
+    recording = Recording(
+        out,
+        run,
+        adapter="sap2000-mcp",
+        build="0123456789ab+fedcba987654",
+        tool_names=frozenset(tool_names),
+        user="jdoe",
+        home=HOME,
+        sanitize_titles=False,
+    )
+    house = f"{HOME}/Clients/Acme Tower/Tower-A.SDB"
+    recording.add("tools/list", None, result={"tools": tools})
+    recording.add(
+        "tools/call",
+        {"name": "sap_list_tables", "arguments": {}},
+        result=_text({"items": [{"key": "Joint Coordinates", "title": "Joint Coordinates"}]}),
+    )
+    recording.add(
+        "tools/call",
+        {"name": "sap_read_table", "arguments": {"table_key": "Joint Coordinates", "path": house}},
+        result=_text({"table_key": "Joint Coordinates", "items": [{"Joint": "J1"}], "path": house}),
+    )
+    assert recording.finish() == out / "manifest.json"
+    names = [p.name for p in _files(out)]
+    assert names == ["001-tools-list.json", "002-sap_list_tables.json", "003-sap_read_table.json"]
+    catalog = _body(out / names[1])
+    assert catalog == {"items": [{"key": "Joint Coordinates", "title": "Joint Coordinates"}]}
+    read = json.loads((out / names[2]).read_text(encoding="utf-8"))
+    assert read["request"] == {
+        "name": "sap_read_table",
+        "arguments": {"table_key": "Joint Coordinates", "path": "<path>/<model-1>.SDB"},
+    }
+    assert _body(out / names[2]) == {
+        "table_key": "Joint Coordinates",
+        "items": [{"Joint": "J1"}],
+        "path": "<path>/<model-1>.SDB",
+    }
+    assert verify_manifest(out) == []
