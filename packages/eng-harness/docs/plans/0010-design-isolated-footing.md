@@ -267,6 +267,9 @@ tasks:
     # FootingOutput.closures (Q35). The line budget is not changed here: the writer reports NEEDS_PLAN_AMENDMENT if it is exceeded.
     # Amendment (B-698, documents only; plan 0016 T8, ADR-0037): ETABS is read through etabs-mcp, so step 5 waits for
     # plan 0016 T4 (EtabsStateReader: frame kind, joints, sections, typed materials), not plan 0002 T25 (superseded).
+    # Amendment (B-727, documents only): step 5 reads through ctx.tool, which block code reaches only through
+    # adapter-local composed tools (spec 0001 4.1.2), so the wait moves to plan 0016 T10 (etabs_read_model_state
+    # serving model.frame_placements/1 and model.sections/1); T10 depends on T4.
     title: Workflow isolated_footing_design (definition, basis fields, steps 1 to 13, review, code packs)
     files:
       - "packages/eng-harness/pyproject.toml"  # public_modules entry for eng_harness.workflows, eng_harness.workflows.isolated_footing (amendment B-356); structural-codes-sbc304-2018 dependency (B-418)
@@ -305,7 +308,7 @@ tasks:
       - "packages/eng-harness/tests/workflow/footing/test_workflow.py::test_review_reject_skips_sign_off"
       - "packages/eng-harness/tests/workflow/footing/test_workflow.py::test_closures_in_output"
     covers: [AC1, AC2, AC5, AC21, AC22, AC23, AC29, AC30, AC36]
-    depends_on: [T8, T7b]  # external: plan 0016 T4 (etabs-mcp reader: frame kind, joints, sections; amendment B-698, was plan 0002 T25)
+    depends_on: [T8, T7b]  # external: plan 0016 T10 (composed etabs reads for ctx.tool; amendment B-727, was T4 by B-698, was plan 0002 T25)
   - id: T10
     # Amendment (B-585, documents only): T10 registers its §4.9 result kind harness.reactions_to_joint_loads/1 in
     # kinds/footing.py (a T1 file: only that new kind, plus the contract test and fixture); kinds/footing.py is in

@@ -176,7 +176,40 @@ tasks:
     tests_first:
       - "packages/eng-harness/tests/contract/test_csi_allowlist.py::test_etabs_entries_retired"
     covers: [AC21]
-    depends_on: [T7, T8]
+    depends_on: [T7, T8, T11]  # T11: the cycle's ETABS path (spec Q9); the CSI ETABS entries retire only once the cycle no longer calls csi_* on an ETABS run (amendment B-727)
+  - id: T10
+    title: Composed reads etabs_read_model_state and etabs_read_analysis_messages through EtabsToolPort
+    files:
+      - "packages/eng-harness/src/eng_harness/adapters/etabs_mcp/_read_state_tool.py"  # new: the two composed reads over the T4 reader and etabs_read_table (spec 4.10)
+      - "packages/eng-harness/src/eng_harness/adapters/etabs_mcp/_tools.py"  # serve the two tools as adapter-local (the CSI _local pattern); T5 owns the edit builders, T6 the result readers
+      - "packages/eng-harness/src/eng_harness/_kinds.py"  # register harness.etabs_analysis_messages/1 (rows as read); the store needs the entry
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_read_state.py"  # new: parts, messages and errors against the synthetic fake
+      - "packages/eng-harness/pyproject.toml"  # R1 entry for the new module (the CSI read-state tool is R1: silent wrong-state risk)
+    max_changed_lines: 300
+    max_sessions: 3
+    tests_first:
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_read_state.py::test_model_state_parts_and_kinds"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_read_state.py::test_analysis_messages_stored"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_read_state.py::test_truncated_and_missing_rows"
+    covers: [AC22, AC23, AC24]
+    depends_on: [T4, T6]
+  - id: T11
+    title: Edit cycle on etabs-mcp through the adapter-keyed tool-name map (spec Q9)
+    files:
+      - "packages/eng-harness/src/eng_harness/workflows/model_edit_cycle/_cycle.py"  # the map and every csi_* call site through it; block versions move with the edit
+      - "packages/eng-harness/src/eng_harness/blocks.lock.json"  # regenerated entries of the changed blocks (spec 0001 4.2)
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/tests/unit/edit_cycle/test_tool_names.py"  # new: the map resolves every name the cycle calls on both adapter columns
+      - "packages/eng-harness/tests/workflow/edit_cycle/test_etabs_cycle.py"  # new: read_state on a .EDB run through the etabs-mcp names against the synthetic fake
+    max_changed_lines: 200
+    max_sessions: 2
+    tests_first:
+      - "packages/eng-harness/tests/unit/edit_cycle/test_tool_names.py::test_etabs_names"
+      - "packages/eng-harness/tests/unit/edit_cycle/test_tool_names.py::test_csi_names_unchanged"
+      - "packages/eng-harness/tests/workflow/edit_cycle/test_etabs_cycle.py::test_read_state_through_etabs_tools"
+    covers: [AC25]
+    depends_on: [T10]
 ---
 
 # Implementation plan: ETABS through etabs-mcp
@@ -193,13 +226,17 @@ with frame details and typed materials, the fingerprint and the check_model code
 `op_id` pass-through, read-back and reconciliation through the server's report. T6 runs the analysis and reads
 results. T7 closes the loop end to end with recordings and the crash matrix. T8 is documents-only and moves the plan
 0010 and 0013 waits from 0002 T25 to this plan's T4. T9 is the owner's live check, which closes H-G11, H-G12 and
-S12-G8 on the recorded replies and retires the CSI ETABS profile.
+S12-G8 on the recorded replies and retires the CSI ETABS profile. T10 serves the T4 reader and the analysis
+messages to `ctx.tool` as adapter-local composed reads (amendment B-727; plan 0010 T9 and plan 0013 T11 wait for
+it, since block code cannot import the reader directly). T11 maps the edit cycle's `csi_*` calls onto the
+`etabs-mcp` names; T9 waits for it, since the retirement must not strand the cycle without an ETABS path.
 
 Every task is test-first: its first commit is `test:` with the tests in `tests_first`, failing on `build/v1`
 (process/05 §9). Each task adds a `CHANGELOG.md` line. No public module is added (everything is internal), so
 `[tool.eng-gate] public_modules` gains only the internal-module entries in the 0008/0012 pattern. Tasks that share a
 source file are serialized by `depends_on`: `_allowlist.toml` (T1; T9 for the retirement only),
-`adapters/etabs_mcp/_tools.py` (T5 for the edit builders, T6 for the result readers only),
+`adapters/etabs_mcp/_tools.py` (T5 for the edit builders, T6 for the result readers only, T10 for the
+composed-read serving),
 `tests/contract/test_etabs_allowlist.py` (T1, T2), `test_session.py` and `test_guard.py` (T3).
 
 Reuse (spec §2): everything in plan 0002; the `etabs-mcp` documentation and the generated `docs/tools.md` at the
@@ -256,7 +293,22 @@ prefers to do this in a follow-up amendment, T8 is dropped and T9 depends on T7 
 recordings. Then: the reply spellings are pinned in the mapping (H-G11, H-G12, S12-G8 close for ETABS on the recorded
 evidence), the gap tests they replace are updated because the accepted behavior changes (a spec change, never a test
 changed to pass), and the CSI allowlist loses its ETABS entries with the ETABS fingerprint re-pinned (AC21). If the
-live check shows that a gap cannot close, this task records that instead and the gap stays.
+live check shows that a gap cannot close, this task records that instead and the gap stays. T9 also waits for T11
+(amendment B-727): the entries retire only once the edit cycle reaches ETABS through `etabs-mcp`.
+
+**T10 Composed reads** (spec §4.10, AC22 to AC24; amendment B-727). The two adapter-local tools over the T4 reader
+(state) and `etabs_read_table` (messages): the eight neutral kinds plus the status kind as the parts of the first,
+the rows-as-read messages kind of the second; `LIMIT_EXCEEDED`, `UNEXPECTED_REPLY` and the reader's own errors;
+served by `EtabsToolPort` beside the port like the CSI `_local` entries. The `_kinds.py` registration the store
+needs and the R1 entry for the new module join this task.
+
+**T11 Edit cycle on etabs-mcp** (spec Q9, AC25; amendment B-727). The adapter-keyed tool-name map for every `csi_*`
+name `_cycle.py` calls (`csi_read_model_state`, `csi_save_model`, `csi_open_revision`, `csi_run_analysis`,
+`csi_design_run`, `csi_read_analysis_messages`, `csi_results_story_drifts`, `csi_design_results`), with the
+`etabs-mcp` column from T10 (reads), T5 (edits) and T6 (analysis and results) and the §4.4 session operations (save,
+restore by open); `_cycle.py` calls `ctx.tool` with the mapped name selected by the run's server section adapter.
+The map is data keyed by adapter-name strings, so block code still imports no adapter. On the `etabs-mcp` column
+step 13 reads its combinations from `model.load_set/1` (no name-lists kind is stored).
 
 ## 3. Dependencies
 
@@ -267,6 +319,8 @@ live check shows that a gap cannot close, this task records that instead and the
   for plan 0002 T19a where the real engine runs (T3, T7). The `eng-contract` minors for `model_path_ascii` and
   `host_visible` (spec Q6) are an external track: until they land, the interim mapping of §4.8 holds.
 - First live run: T1 to T7 run ETABS-free (fake only) and are off no live path; T9 is the owner's session.
+- Ordering (amendment B-727): T10 runs after T4 (the reader) and T6 (the table read it composes); T11 runs after
+  T10; T9 runs after T11 (the cycle's ETABS path).
 - Owner decisions that do not block T1 to T7: Q1 to Q8 of the spec (the recommendations are implemented).
 
 ## 4. Verification

@@ -186,6 +186,29 @@ real engine with the real `ToolPort` and `HostPort` of this spec against the syn
   leave the CSI allowlist data (the ETABS fingerprint is re-pinned without them) and the 0002 suite still passes for
   SAFE and SAP2000. Test: `tests/contract/test_csi_allowlist.py::test_etabs_entries_retired`.
 
+### 3.10 Composed reads and the edit cycle **[added: B-727]**
+
+- AC22. Given an ETABS model in the synthetic fake, when `etabs_read_model_state` runs through `ctx.tool`, then it
+  stores each of the eight neutral kinds of §4.5 (`model.stories/1`, `model.grid_system/1`,
+  `model.frame_placements/1`, `model.area_placements/1`, `model.sections/1` with frame `dims_mm`, area
+  `thickness_mm` and material, `model.materials/1` typed per material kind, `model.load_set/1`,
+  `model.joint_restraints/1`) and the model status (`harness.csi_model_status/1`, A1), each as its own result, with
+  the references in the summary; every list is read to the end at the server maximum, so no truncation rule applies
+  (Q2). Test: `tests/workflow/adapters/test_etabs_read_state.py::test_model_state_parts_and_kinds`.
+- AC23. Given the synthetic fake, when `etabs_read_analysis_messages` runs through `ctx.tool`, then the host's
+  analysis-messages table, read read-only through `etabs_read_table`, is stored as
+  `harness.etabs_analysis_messages/1`, rows as read. Test:
+  `tests/workflow/adapters/test_etabs_read_state.py::test_analysis_messages_stored`.
+- AC24. Given a list or table read the server cuts at the page cap, when a composed read runs, then it gives
+  `LIMIT_EXCEEDED`; a reply without its rows gives `HOST_ERROR` (`UNEXPECTED_REPLY`); a value the host never
+  returned stays omitted with an `info` issue (§4.5, R-1). Test:
+  `tests/workflow/adapters/test_etabs_read_state.py::test_truncated_and_missing_rows`.
+- AC25. Given a run that addresses a `.EDB` model through the `etabs-mcp` server section, when the edit cycle
+  reads, writes, analyses or summarizes, then every host tool it calls is the §4.10 name map's `etabs-mcp` entry for
+  that step, and no `csi_*` name is called on that run. Tests:
+  `tests/unit/edit_cycle/test_tool_names.py::test_etabs_names`,
+  `tests/workflow/edit_cycle/test_etabs_cycle.py::test_read_state_through_etabs_tools`.
+
 ## 4. Design
 
 ### 4.1 Package layout
@@ -395,6 +418,46 @@ synthetic fixture per operation; the fake-fidelity test compares the two and a m
 `ENG_HOST_ADAPTER=fake` against the real server is the owner's Windows-local route only (`serve` fails fast on other
 systems); it is a local check (§12), never a CI layer.
 
+### 4.10 Adapter-local composed reads **[changed: B-727]**
+
+Block code may not import adapters (spec 0001 §4.1.2), so workflows reach the model state through adapter-local
+composed tools served by the tool port, in parity with spec 0007 §4.10. `EtabsToolPort` serves two such tools, defined
+beside the port (the CSI `_local` pattern in `adapters/csi/_tools.py`), not in the allowlist file, since no new
+server tool is called:
+
+- `etabs_read_model_state` (effect `read`): runs the §4.5 reader and stores each part as its own result; the last
+  part answers and its summary holds the references of the others by key (the CSI `_read_state_tool` pattern):
+
+| Part (summary key) | Stored kind |
+|---|---|
+| `stories` | `model.stories/1` |
+| `grids` | `model.grid_system/1` |
+| `frames` | `model.frame_placements/1` |
+| `areas` | `model.area_placements/1` |
+| `sections` | `model.sections/1` |
+| `materials` | `model.materials/1` |
+| `loads` | `model.load_set/1` |
+| `restraints` | `model.joint_restraints/1` |
+| `status` | `harness.csi_model_status/1` (A1) |
+
+Unlike the CSI read, every neutral kind the T4 reader produces is stored, including `model.sections/1` and the
+typed `model.materials/1`, which ETABS can read (the CSI S12-G8 gap does not apply); `model.load_set/1` serves case
+discovery directly, so no name-lists kind is stored. The read takes the model key only (no `target`: the server
+binds its instance at startup) and pages every list to the end at the server maximum (Q2).
+
+- `etabs_read_analysis_messages` (effect `read`): reads the host's analysis-messages table read-only through
+  `etabs_read_table` and stores the rows as read under `harness.etabs_analysis_messages/1` (a new
+  adapter-namespaced kind with the rows-as-read shape of the CSI kind, registered in `_kinds.py` by plan task T10).
+  The exact table name is pinned by the §12 live check.
+
+Errors (`ContractError`): `LIMIT_EXCEEDED` for a list or table read cut at the page cap; `HOST_ERROR`
+(`UNEXPECTED_REPLY`) for a reply without its rows; the reader's own errors (§4.5, AC12). Each descriptor carries kind
+`read`, timeout class `call`, effect `read`, action `plain`, the model-key argument model, units `none` and `confirm:
+never`; no entry carries a `target`.
+
+How the edit cycle reaches ETABS through these tools is open question Q9. The CSI ETABS retirement (T9, AC21)
+waits for the cycle task T11.
+
 ## 5. Inputs and outputs
 
 | Name | Type | Unit | Bounds | Ref-capable | Source |
@@ -421,6 +484,7 @@ Everything of 0002 §6 applies. Additions:
 | Unsupported shape, older ETABS, unverified tool | `NOT_SUPPORTED_BY_VERSION` | `host_method` |
 | Gap EG-1 to EG-4 | `NotImplementedGap` (`NOT_IMPLEMENTED`) | gap id |
 | Reply without its rows | `HOST_ERROR` (`UNEXPECTED_REPLY`) | `host_method` |
+| A list or table read cut at the page cap (the §4.10 composed reads) | `LIMIT_EXCEEDED` | tool |
 | Pinned build changed | `ServerCheck.ok` false → engine `SERVER_CHECK_FAILED` | `reason` |
 
 ## 7. Non-goals
@@ -456,16 +520,20 @@ Everything of 0002 §6 applies. Additions:
 | AC4 to AC6, AC8 to AC16, AC20 | Fake-host workflow (real engine, real fake-server process) | `tests/workflow/` |
 | AC11 (fingerprint) | Property (Hypothesis, derandomized in CI) | `tests/property/` |
 | AC14 (crash), AC15 | Replay (crash matrix at each write step) | `tests/replay/` |
+| AC22, AC23, AC24 | Fake-host workflow (real engine, real fake-server process) | `tests/workflow/adapters/test_etabs_read_state.py` |
+| AC25 | Unit (the name map) and fake-host workflow (the read path) | `tests/unit/edit_cycle/`, `tests/workflow/edit_cycle/` |
 
 No golden engineering tests: the adapter computes no engineering value (conversions are the contract's). Coverage
-floors 85% line and 75% branch (process/05 §2); mutation testing on the new `_errors.py`, `_reconcile.py` and the
-`_args.py`-equivalent mapping (R1).
+floors 85% line and 75% branch (process/05 §2); mutation testing on the new `_errors.py`, `_reconcile.py`,
+`_read_state_tool.py` and the `_args.py`-equivalent mapping (R1).
 
 ## 10. Version impact
 
 Part of `eng-harness` 0.1.0. A new allowlist data file and its fingerprint are versioned with the package; a new
-`etabs-mcp` pin is a new header (and recordings) in a minor release. The `precondition` values `model_path_ascii`
-and `host_visible` need additive `eng-contract` minors with regenerated JSON Schema snapshots (plan task T1).
+`etabs-mcp` pin is a new header (and recordings) in a minor release. The new kind
+`harness.etabs_analysis_messages/1` (§4.10) starts at version 1 with its T10 registration. The `precondition`
+values `model_path_ascii` and `host_visible` need additive `eng-contract` minors with regenerated JSON Schema
+snapshots (plan task T1).
 
 ## 11. Open questions, gaps and additions
 
@@ -485,6 +553,7 @@ and `host_visible` need additive `eng-contract` minors with regenerated JSON Sch
 | EG-4 | `model_path_ascii`: proven for another product, unproven on ETABS (V-25) | Owner | The adapter honors the server's refusal; whether models must avoid non-ASCII paths is settled by the local check |
 | A1 | **[added]** `adapters/etabs_mcp/` modules; `[servers.<key>].adapter = "etabs-mcp"`; build pin `{ server_commit, uv_lock_sha256, version }` **[changed: B-691]**; `single` topology; harness kinds reused unchanged (`model.*`, `forces.*`, `harness.csi_model_status/1` carried as the status kind); no `target` parameter on any call | Owner | Accept with this spec |
 | C1 | Conflict: 0002 C1 chose synchronous analysis; `etabs_run_analysis` also offers `wait: false` with polling | Owner | This spec follows 0002 (synchronous, `wait: true`); `wait: false` with status polling is a later amendment with its own proof-of-end argument |
+| Q9 | **[added: B-727]** The edit cycle (`workflows/model_edit_cycle/_cycle.py`) calls `csi_*` tool names directly: `csi_read_model_state` (steps 3, 4, 9 and 13), `csi_save_model` (steps 7 and 10), `csi_open_revision` (D-2 `restore_previous`), `csi_run_analysis` (step 11), `csi_design_run` (step 12), `csi_read_analysis_messages`, `csi_results_story_drifts` and `csi_design_results` (step 13). Once plan task T9 retires the CSI ETABS entries, the cycle has no ETABS path | Owner | Writer's recommendation: a product-neutral tool-name map in the cycle, keyed by the run's server section adapter, mapping each logical step to its tool name (the `csi_*` names on the CSI column; the §4.10 composed reads and the allowlisted `etabs_*` session, analysis and result tools on the `etabs-mcp` column). The cycle keeps calling `ctx.tool` with the mapped name, so block code still imports no adapter (spec 0001 §4.1.2) and no new port method is needed; the alternative (the cycle reading the tool names from the adapter) adds a port method for what is fixed data. On the `etabs-mcp` column step 13 reads its combinations from `model.load_set/1` (no name-lists kind is stored). The CSI ETABS retirement (T9, AC21) waits for the map's task T11 |
 
 ## 12. Needs local test
 
@@ -513,3 +582,5 @@ ETABS 22:
 - L11. `eng-harness doctor` on the owner's machine, including the entry-point pin and the single-topology warning.
 - L12. `ENG_HOST_ADAPTER=fake` over MCP on the owner's machine (Windows only): the fake serves the adapter's
   workflow tests end to end without ETABS.
+- L13. The composed reads on a real analysed model: `etabs_read_model_state` stores the same parts as the fake run,
+  and the analysis-messages table name behind `etabs_read_analysis_messages`, recorded.
