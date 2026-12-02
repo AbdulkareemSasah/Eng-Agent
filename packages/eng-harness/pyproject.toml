@@ -15,6 +15,7 @@ dependencies = [
     "httpx2>=2.16,<3",
     "keyring>=25.7,<26",
     "pydantic-ai-slim[openai]==2.65.0",
+    "structural-codes-sbc304-2018",
     "jsonschema>=4.26,<5",
 ]
 
@@ -34,6 +35,7 @@ eng-harness = "eng_harness.cli:main"
 eng-contract = { workspace = true }
 structural-codes-core = { workspace = true }
 structural-codes-aci318-14 = { workspace = true }
+structural-codes-sbc304-2018 = { workspace = true }
 
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]

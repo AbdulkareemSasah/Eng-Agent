@@ -14,7 +14,7 @@ from importlib import import_module
 from pathlib import Path
 from typing import Any, cast
 
-from eng_contract.envelope import Provenance
+from eng_contract.envelope import Provenance, make_success
 from eng_contract.ids import FixedClock, SeededIdSource
 from eng_contract.refs import Ref
 from eng_contract.store import LocationClass, ResultStore, Workspace
@@ -50,12 +50,41 @@ from eng_harness.engine import (
 )
 from eng_harness.journal import Event, JournalReader
 from eng_harness.journal import _events as ev
-from eng_harness.ports import InputAnswer, InputRequest, RunClass
+from eng_harness.ports import (
+    ApprovalAnswer,
+    ApprovalRequest,
+    HostInstance,
+    InputAnswer,
+    InputRequest,
+    RunClass,
+    ToolInfo,
+)
 
 BY = "engineer:test"
 SOURCE = "engineer:test@2026-01-01T00:00:00.000Z"
 ENTERED_AT = "2026-01-01T00:00:00.000Z"
 CHECK_IDS = {base: base for base in FOOTING_CHECK_IDS}
+
+ETABS_TOOLS = (
+    ToolInfo(name="etabs_get_analysis_status", effect="read", action="plain", host_key="etabs", model_param="model"),
+    ToolInfo(name="etabs_read_model_state", effect="read", action="plain", host_key="etabs", model_param="model"),
+    ToolInfo(name="etabs_get_joint_reactions", effect="read", action="plain", host_key="etabs", model_param="model"),
+)
+"""The ETABS reads the footing workflow calls (plan 0010 T9): the analysis guard, the composed state and the reactions.
+
+Effects, actions and model parameters mirror the served `EtabsToolPort` descriptors (plan 0016 T10)."""
+
+# Synthetic engineer basis for the workflow runs (spec 0010 4.7): T8 BASIS_VALUES plus the workflow-only paths.
+WORKFLOW_BASIS: dict[str, tuple[JsonValue, str | None]] = {
+    "design.code_pack": ("aci318_14", None),
+    "seismic.design_category": ("a", None),
+    "seismic.special_system": ("no", None),
+    "compare.angle_deg": (1.0, "deg"),
+    "compare.length_mm": (50.0, "mm"),
+    "checks.equilibrium_relative_tolerance_ratio": (0.01, "1"),
+    "safe.cross_check": ("off", None),
+    "attempts.cases": (2, None),
+}
 
 
 class Empty(BaseModel):
@@ -134,6 +163,8 @@ class Stand:
     labels: list[LabelStore] = field(default_factory=list)
     model: FakeDecisionProvider | None = None
     run_schedule: bool = False
+    extra_allowed: tuple[str, ...] = ()
+    hosts: list[FakeHost] = field(default_factory=list)
 
     @property
     def early_refs(self) -> dict[str, dict[str, str]]:
@@ -214,7 +245,7 @@ class Stand:
             run_class=RunClass.TRIAL,
             clock=self.clock,
             ids=self.ids,
-            allowed=frozenset(FOOTING_CHECK_IDS),
+            allowed=frozenset(FOOTING_CHECK_IDS) | frozenset(self.extra_allowed),
         )
         calc = HarnessCalcPort(
             REGISTRY,
@@ -246,7 +277,9 @@ class Stand:
             max_concurrent_decisions=EngineSettings().max_concurrent_decisions,
             **providers,
         )
-        host = FakeHost((), self.ids, self.clock)
+        if not self.hosts:
+            self.hosts.append(FakeHost(ETABS_TOOLS, self.ids, self.clock))
+        host = self.hosts[-1]
         bound = EnginePorts(
             tool=host,
             host=host,
@@ -304,6 +337,12 @@ class Stand:
     def give(self, request: InputRequest, values: Mapping[str, JsonValue]) -> InputAnswer:
         return InputAnswer(
             request_id=request.request_id, shown_sha256=request.fields_schema_sha256, values=dict(values), by=BY
+        )
+
+    def approve(self, request: ApprovalRequest) -> ApprovalAnswer:
+        """The engineer's approval of the whole set."""
+        return ApprovalAnswer(
+            request_id=request.request_id, shown_sha256=request.shown_sha256, decision="approve", by=BY
         )
 
     def choose(self, request: InputRequest, option: str) -> InputAnswer:
@@ -480,3 +519,249 @@ def reactions_payload(*rows: dict[str, JsonValue]) -> dict[str, JsonValue]:
 def shadow_model(*choices: str) -> FakeDecisionProvider:
     """A fake decision provider that suggests the given options (shadow only; engineer still decides)."""
     return FakeDecisionProvider(choices=[ChoiceAnswer(choice=c, confidence=0.9) for c in choices])
+
+
+# --- T9 helpers (plan 0010 T9): scripted ETABS answers over the in-process fake host ---
+#
+# The FakeHost stores nothing itself: every payload the workflow reads is pre-stored here under the
+# kind the production `EtabsToolPort` stores (neutral for the state parts and the reactions, the raw
+# reply body under `value` for the analysis status), and each scripted answer carries its record id.
+
+_STATE_KINDS = (
+    ("stories", "model.stories/1"),
+    ("grids", "model.grid_system/1"),
+    ("frames", "model.frame_placements/1"),
+    ("areas", "model.area_placements/1"),
+    ("sections", "model.sections/1"),
+    ("materials", "model.materials/1"),
+    ("loads", "model.load_set/1"),
+    ("restraints", "model.joint_restraints/1"),
+)
+STATUS_KIND = "harness.csi_model_status/1"
+REACTIONS_KIND = "forces.joint_reactions/1"
+
+
+def _test_producer(stand: Stand) -> Provenance:
+    """Provenance of a record the test stores for a scripted tool answer."""
+    return Provenance(tool="test/footing", tool_version="1", inputs={}, started_at=stand.clock.now(), duration_ms=0)
+
+
+def store_part(stand: Stand, kind: str, payload: dict[str, Any]) -> str:
+    """Store `payload` as `kind` and return its result id."""
+    result_id = stand.store.put(kind, payload, _test_producer(stand)).result_id
+    assert isinstance(result_id, str)
+    return result_id
+
+
+def script_tool(stand: Stand, tool: str, record_id: str, summary: dict[str, JsonValue]) -> str:
+    """Script the next answer of `tool` as the stored record with `summary`; return its id."""
+    stand.hosts[-1].script(tool, make_success(stand.store.get(record_id), summary))
+    return record_id
+
+
+def state_parts(columns: Sequence[tuple[str, str, float, float, float, float]], cases: Sequence[str]) -> dict[str, Any]:
+    """Neutral state parts for synthetic columns `(column, joint, cx_mm, cy_mm, x_mm, y_mm)` and load `cases`.
+
+    Every frame is a column whose lower joint is its support joint with a rectangular section; the load
+    set holds one dead pattern per case and no combinations. All values are synthetic test inputs.
+    """
+    frames = [
+        {
+            "id": column,
+            "kind": "column",
+            "section": f"{column}-rect",
+            "i_joint": joint,
+            "j_joint": f"{joint}T",
+            "i": {"x_mm": x, "y_mm": y, "z_mm": 0.0},
+            "j": {"x_mm": x, "y_mm": y, "z_mm": 3000.0},
+            "story": "S1",
+            "rotation_deg": 0.0,
+        }
+        for column, joint, _cx, _cy, x, y in columns
+    ]
+    sections = {
+        "frame_sections": [
+            {"name": f"{column}-rect", "material": "C30", "shape": {"type": "rectangular", "b_mm": cx, "h_mm": cy}}
+            for column, _joint, cx, cy, _x, _y in columns
+        ],
+        "area_sections": [],
+    }
+    loads: dict[str, Any] = {
+        "patterns": [{"name": case, "type": "dead", "self_weight_ratio": 0.0} for case in cases],
+        "combinations": [],
+        "frame_loads": [],
+        "area_loads": [],
+    }
+    return {
+        "stories": {
+            "base_elevation_mm": 0.0,
+            "stories": [
+                {
+                    "name": "S1",
+                    "elevation_mm": 3000.0,
+                    "height_mm": 3000.0,
+                    "master_story": True,
+                    "similar_to": None,
+                }
+            ],
+        },
+        "grids": {"systems": []},
+        "frames": {"frames": frames},
+        "areas": {"areas": []},
+        "sections": sections,
+        "materials": {"materials": []},
+        "loads": loads,
+        "restraints": {"joints": []},
+    }
+
+
+def script_state(
+    stand: Stand,
+    model_name: str,
+    parts: Mapping[str, Any],
+    *,
+    analysed: bool = True,
+    cases: Sequence[str] = (),
+) -> dict[str, JsonValue]:
+    """Script the analysis guard and the composed state read; return the part result ids by key."""
+    refs = cast(dict[str, JsonValue], {key: store_part(stand, kind, parts[key]) for key, kind in _STATE_KINDS})
+    status = store_part(
+        stand,
+        STATUS_KIND,
+        {
+            "units": "kN_m_C",
+            "locked": False,
+            "object_counts": {"stories": 1, "joints": len(parts["frames"]["frames"]), "frames": 2},
+            "program_version": "22.0.0",
+            "file_name": model_name,
+        },
+    )
+    script_tool(stand, "etabs_read_model_state", status, refs)
+    guard = store_part(
+        stand,
+        "harness.run_output/1",
+        {
+            "value": {
+                "ok": True,
+                "summary": {"truncated": False},
+                "data": {
+                    "running": False,
+                    "has_results": analysed,
+                    "locked": False,
+                    "cases": [{"case": case} for case in cases],
+                },
+            }
+        },
+    )
+    script_tool(stand, "etabs_get_analysis_status", guard, {})
+    return refs
+
+
+def etabs_stand(
+    root: Path,
+    *,
+    columns: Sequence[tuple[str, str, float, float, float, float]] = (("C1", "J1", 400.0, 400.0, 0.0, 0.0),),
+    service_cases: Sequence[str] = ("S1",),
+    factored_cases: Sequence[str] = ("U1",),
+    basis: Mapping[str, tuple[JsonValue, str | None]] | None = None,
+    analysed: bool = True,
+    service_joints: Sequence[str] | None = None,
+) -> tuple[Stand, Path]:
+    """A footing stand whose ETABS answers are scripted: one column per entry with reactions for every case.
+
+    Returns the stand and the model file. Service reactions carry the T8 synthetic load and moment, factored
+    reactions the concentric load; the load set holds one pattern per named case. `service_joints` names the
+    joints that get service-case rows (all by default); a joint without any service row closes `NO_SERVICE_LOAD`.
+    """
+    cases = (*service_cases, *factored_cases)
+    joints = service_joints if service_joints is not None else [joint for _, joint, _, _, _, _ in columns]
+
+    def rows() -> Any:
+        return reactions_payload(
+            *(
+                reaction
+                for _, joint, _cx, _cy, _x, _y in columns
+                for reaction in (
+                    *(reaction_row(joint, case, fz=576.0, my=50.0) for case in service_cases if joint in joints),
+                    *(reaction_row(joint, case, fz=800.0) for case in factored_cases),
+                )
+            )
+        )
+
+    stand = build_stand(
+        root,
+        subjects=subjects_payload(
+            *(
+                subject(f"F{i}", joint, column, cx_mm=cx, cy_mm=cy)
+                for i, (column, joint, cx, cy, _x, _y) in enumerate(columns, 1)
+            )
+        ),
+        reactions=rows(),
+        service_cases=service_cases,
+        factored_cases=factored_cases,
+        basis={**WORKFLOW_BASIS, **(basis or {})},
+    )
+    stand.engine(stand.flow()[0], stand.flow()[1])
+    model = root / "tower.EDB"
+    model.write_bytes(b"synthetic ETABS model")
+    stand.hosts[-1].add_model(
+        model.name, HostInstance(instance_id="etabs-1", pid=4242, process_started_at=stand.clock.now(), program="ETABS")
+    )
+    script_state(stand, model.name, state_parts(columns, cases), analysed=analysed, cases=cases)
+    script_tool(stand, "etabs_get_joint_reactions", store_part(stand, REACTIONS_KIND, rows()), {})
+    return stand, model
+
+
+async def run_flow(
+    stand: Stand,
+    flow: BlockDef[Any, Any],
+    model: Path,
+    *,
+    mode: PermissionMode = PermissionMode.WORK_ON_COPY,
+    responder: Callable[[Stand, InputRequest | ApprovalRequest], InputAnswer | ApprovalAnswer | None] | None = None,
+    limit: int = 16,
+) -> RunOutcome:
+    """Run the shipped `flow` on `model` and answer every pause until it ends; return the outcome as-is."""
+    engine = stand.engine(flow)
+    outcome = await engine.start(
+        RunRequest(
+            workflow=flow.name,
+            input={"model": str(model)},
+            basis_ref=stand.basis_ref,
+            run_class=RunClass.TRIAL,
+            mode=mode,
+            run_id=stand.run_id,
+        )
+    )
+    for _ in range(limit):
+        if outcome.status is not RunStatus.PAUSED:
+            return outcome
+        assert responder is not None, f"nothing answers {outcome.pending}"
+        request_id = outcome.pending[0]
+        candidates: list[InputRequest | ApprovalRequest] = [*stand.approvals.presented, *stand.inputs.presented]
+        shown = next((request for request in candidates if request.request_id == request_id), None)
+        assert shown is not None, request_id
+        answered = responder(stand, shown)
+        assert answered is not None, f"nothing to answer {shown!r}"
+        if isinstance(shown, ApprovalRequest):
+            assert isinstance(answered, ApprovalAnswer)
+            stand.approvals.script(shown.request_id, answered)
+        else:
+            assert isinstance(answered, InputAnswer)
+            stand.inputs.script(shown.request_id, answered)
+        outcome = await engine.resume(outcome.run_id)
+    raise AssertionError(f"the run did not end: {outcome}")
+
+
+def play_flow(
+    stand: Stand,
+    flow: BlockDef[Any, Any],
+    model: Path,
+    *,
+    mode: PermissionMode = PermissionMode.WORK_ON_COPY,
+    responder: Callable[[Stand, InputRequest | ApprovalRequest], InputAnswer | ApprovalAnswer | None],
+) -> RunOutcome:
+    """Run the shipped `flow` to completion, answering every pause with `responder`."""
+    outcome = asyncio.run(run_flow(stand, flow, model, mode=mode, responder=responder))
+    assert outcome.status is RunStatus.COMPLETED, outcome
+    return outcome

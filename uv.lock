@@ -419,6 +419,7 @@ dependencies = [
     { name = "ruamel-yaml" },
     { name = "structural-codes-aci318-14" },
     { name = "structural-codes-core" },
+    { name = "structural-codes-sbc304-2018" },
 ]
 
 [package.dev-dependencies]
@@ -441,6 +442,7 @@ requires-dist = [
     { name = "ruamel-yaml", specifier = ">=0.19,<0.20" },
     { name = "structural-codes-aci318-14", editable = "packages/structural-codes/aci318-14" },
     { name = "structural-codes-core", editable = "packages/structural-codes/core" },
+    { name = "structural-codes-sbc304-2018", editable = "packages/structural-codes/sbc304-2018" },
 ]
 
 [package.metadata.requires-dev]
