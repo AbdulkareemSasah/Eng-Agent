@@ -26,7 +26,7 @@ from eng_harness.report._sections import render_sections
 
 from .conftest import Stand, etabs_stand, play_flow
 from .test_block import capped_basis, initial, singleton
-from .test_workflow import CASES_ANSWER, accept_all, flow, mixed_respond, schedule_rows
+from .test_workflow import accept_all, flow, mixed_respond, schedule_rows
 
 _TITLES = ("Footing schedule", "Footing closures", "Calculation notes")
 
@@ -80,6 +80,22 @@ def journals(tmp_path: Path) -> list[tuple[str, Stand, list[Event]]]:
     return found
 
 
+def screens(events: list[Event]) -> tuple[list[ev.InputRequested], list[ev.DecisionMade], int]:
+    """The input requests, the decisions and the approval count of one journal, by payload type."""
+    asked: list[ev.InputRequested] = []
+    decided: list[ev.DecisionMade] = []
+    approvals = 0
+    for event in events:
+        payload = event.payload
+        if isinstance(payload, ev.InputRequested):
+            asked.append(payload)
+        elif isinstance(payload, ev.DecisionMade):
+            decided.append(payload)
+        elif isinstance(payload, ev.ApprovalRequested):
+            approvals += 1
+    return asked, decided, approvals
+
+
 def test_value_sources_and_prompts(tmp_path: Path) -> None:
     """AC31 (F2, F4): no unsourced engineering value; at most one engineer screen per round."""
     params = engineering_params()
@@ -87,36 +103,23 @@ def test_value_sources_and_prompts(tmp_path: Path) -> None:
         assert [step.name for step in stand.steps("tool") if step.effect == "write"] == [], name
         with closing(JournalReader(stand.workspace.root / "runs" / stand.run_id)) as reader:
             assert audit_value_sources(reader, stand.store, params) == [], name
-        decided = [event.payload for event in events if isinstance(event.payload, ev.DecisionMade)]
-        asked = [event for event in events if isinstance(event.payload, ev.InputRequested)]
-        assert {event.payload.kind for event in asked} <= {"block", "engine.decision"}, name
-        strategy_requests = {
-            event.payload.request_id
-            for event in asked
-            if event.payload.kind == "engine.decision"
-            and any(
-                item.point == "footing_fix_strategy" and item.request_id == event.payload.request_id
-                for item in decided
-                if isinstance(item, ev.DecisionMade)
-            )
-        }
-        per_round: dict[Any, int] = {}
-        for event in asked:
-            if event.payload.request_id in strategy_requests:
+        asked, decided, approvals = screens(events)
+        assert {request.kind for request in asked} <= {"block", "engine.decision"}, name
+        strategy = {item.request_id for item in decided if item.point == "footing_fix_strategy"}
+        per_round: dict[int | None, int] = {}
+        for event in events:
+            payload = event.payload
+            if isinstance(payload, ev.InputRequested) and payload.request_id in strategy:
                 per_round[event.attempt] = per_round.get(event.attempt, 0) + 1
         assert all(count <= 1 for count in per_round.values()), (name, per_round)
-        assert sum(1 for item in decided if isinstance(item, ev.DecisionMade) and item.point == "footing_review") == (
-            1 if name.startswith("flow-") else 0
-        ), name
-        assert sum(isinstance(event.payload, ev.ApprovalRequested) for event in events) <= 1, name
-        engineer_asks = sum(
-            1 for item in decided if isinstance(item, ev.DecisionMade) and str(item.choice) == "ask_engineer"
-        )
+        assert sum(item.point == "footing_review" for item in decided) == (1 if name.startswith("flow-") else 0), name
+        assert approvals <= 1, name
+        engineer_asks = sum(str(item.choice) == "ask_engineer" for item in decided)
         assert (
-            sum(event.payload.kind == "block" and "Dimensions for footing" in event.payload.title for event in asked)
+            sum(request.kind == "block" and "Dimensions for footing" in request.title for request in asked)
             == engineer_asks
         ), name
-        assert sum(event.payload.kind == "block" and "Footing cases" in event.payload.title for event in asked) <= (
+        assert sum(request.kind == "block" and "Footing cases" in request.title for request in asked) <= (
             int(stand.number("attempts.cases")) if name.startswith("flow-") else 0
         ), name
     _report_lists_schedule_and_notes(tmp_path)

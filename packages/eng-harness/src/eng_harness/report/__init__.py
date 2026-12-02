@@ -2,7 +2,8 @@
 
 from eng_harness.report._document import build_report
 from eng_harness.report._edit_cycle import edit_cycle_timings
-from eng_harness.report._footing import footing_notes, register as _register_footing
+from eng_harness.report._footing import footing_notes
+from eng_harness.report._footing import register as _register_footing
 from eng_harness.report._lineage import ReleaseMarks, ReportError, ResultMark, unreleased_dependencies
 from eng_harness.report._write import write_cycle_timings, write_report
 

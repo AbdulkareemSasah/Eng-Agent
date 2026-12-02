@@ -8,7 +8,7 @@ names a check the discovered registry does not hold.
 """
 
 from collections.abc import Iterable, Mapping
-from typing import Any
+from typing import Any, TypeGuard
 
 from eng_contract.kinds.verdicts import VerdictSet
 from eng_contract.refs import parse_ref
@@ -175,9 +175,9 @@ def _subjects(payload: dict[str, JsonValue], result_id: str, book: SourceBook) -
     return nodes
 
 
-def _is_footing_output(value: JsonValue) -> bool:
+def _is_footing_output(value: JsonValue) -> TypeGuard[dict[str, JsonValue]]:
     """Whether a `harness.run_output/1` value is a footing workflow output (spec 0010 Q35)."""
-    return isinstance(value, dict) and _FOOTING_OUTPUT_KEYS <= value.keys()
+    return isinstance(value, dict) and value.keys() >= _FOOTING_OUTPUT_KEYS
 
 
 def _note_href(verdict_id: str) -> Href:
@@ -202,24 +202,25 @@ def _run_output(payload: dict[str, JsonValue], result_id: str, book: SourceBook)
     value = payload.get("value")
     if not _is_footing_output(value):
         return _render_generic(payload, result_id, book)
-    assert isinstance(value, dict)
     page = _page(book)
     closed = [
         el(
             Tag.TR,
-            page.bdi(item.get("id")),
+            page.bdi(_text(item.get("id"))),
             page.cite(item.get("status"), result_id, f"/value/closures/{index}/status"),
             page.cite(item.get("reason"), result_id, f"/value/closures/{index}/reason"),
         )
         for index, item in enumerate(_rows(value, "closures"))
     ]
+    verdict_sets = value.get("verdict_sets")
+    entries = verdict_sets if isinstance(verdict_sets, list) else []
     notes = [
         el(
             Tag.TR,
             page.cite(entry, result_id, f"/value/verdict_sets/{index}"),
             el(Tag.TD, el(Tag.A, Text(f"Calculation note {_verdict_id(entry)}"), href=_note_href(_verdict_id(entry)))),
         )
-        for index, entry in enumerate(value.get("verdict_sets") if isinstance(value.get("verdict_sets"), list) else [])
+        for index, entry in enumerate(entries)
     ]
     return [
         el(Tag.H3, Text("Footing closures")),
@@ -245,7 +246,7 @@ def footing_notes(store: ResultStore, result_ids: Iterable[str]) -> dict[str, st
 
 def _dims(payload: dict[str, JsonValue], result_id: str, book: SourceBook) -> list[Node]:
     """The plan-size rows with their origin and flags (spec 0010 4.4.2)."""
-    dims_fields = _DESIGN_FIELDS[:4] + ("source", "plan_at_max", "depth_at_max", "spacing_at_min", "status", "reason")
+    dims_fields = (*_DESIGN_FIELDS[:4], "source", "plan_at_max", "depth_at_max", "spacing_at_min", "status", "reason")
     return _footings_table(payload, result_id, book, "footings", dims_fields)
 
 

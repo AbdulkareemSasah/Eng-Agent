@@ -1,10 +1,10 @@
 """Footing report sections and marks (spec 0010 AC29).
 
-The fixture plays the shipped footing workflow over two synthetic columns: the first
-enlarges to a pass, the second is combined with its neighbour after its checks, and the
-engineer rejects the review, so the run ends unsigned with the schedule, the closures and
-every verdict set in the journal. All basis, reaction and load values are synthetic test
-inputs from the T8/T9 stands; every number the report shows comes from the store, and
+The fixture plays the shipped footing workflow over two synthetic columns: the engineer
+enlarges the first and combines the second after its checks, and rejects the review, so
+the run ends unsigned with the schedule, the closures and every verdict set in the
+journal. All basis, reaction and load values are synthetic test inputs from the T8/T9
+stands; every number the report shows comes from the store, and
 every note from the pack's own computation over those inputs. Golden files live under
 `tests/data/golden/report/`: `footing-results.html` (the Results summary) and one
 `footing-note-<n>.html` per verdict set, the six round-1 families in block order (bearing,
@@ -20,6 +20,9 @@ from pathlib import Path
 from typing import Any, cast
 
 from golden.test_report import section
+from workflow.footing.conftest import Stand, etabs_stand, play_flow
+from workflow.footing.test_block import capped_basis
+from workflow.footing.test_workflow import CASES_ANSWER, flow
 
 from eng_harness import __version__
 from eng_harness.engine import RunStatus
@@ -27,9 +30,6 @@ from eng_harness.journal import JournalReader
 from eng_harness.ports import ApprovalRequest, InputRequest
 from eng_harness.report import ReleaseMarks, build_report, footing_notes
 from eng_harness.report._model import ReportModel, fold_report
-from workflow.footing.conftest import Stand, etabs_stand, play_flow
-from workflow.footing.test_block import capped_basis
-from workflow.footing.test_workflow import CASES_ANSWER, flow
 
 GOLDEN = Path(__file__).resolve().parents[2] / "data" / "golden" / "report"
 
