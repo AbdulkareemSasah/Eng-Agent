@@ -112,11 +112,11 @@ HOST_UNITS = frozenset(
     }
 )
 
-# Restraint presets to six booleans (the server's documented mapping).
+# Restraint presets to six booleans (the server's documented RestraintPreset mapping).
 RESTRAINT_PRESETS: dict[str, tuple[bool, ...]] = {
     "fixed": (True, True, True, True, True, True),
     "pinned": (True, True, True, False, False, False),
-    "roller": (False, False, True, False, False, False),
+    "roller_z": (False, False, True, False, False, False),
     "free": (False, False, False, False, False, False),
 }
 # Frame load direction names to host direction codes (the server's documented mapping).
@@ -1058,16 +1058,40 @@ def _resolve_joint(ref: Any, *, host_method: str) -> str:
     )
 
 
-# Stable type numbers the fake reports in list rows (the SAP2000 API numbering).
+# Stable type numbers the fake reports in list rows (the SAP2000 API numbering,
+# service/define.py LoadPatternType: super_dead and reduce_live carry underscores).
 _PATTERN_TYPE_NUM = {
     "dead": 1,
-    "superdead": 2,
+    "super_dead": 2,
     "live": 3,
-    "reducelive": 4,
+    "reduce_live": 4,
     "quake": 5,
     "wind": 6,
     "snow": 7,
     "other": 8,
+    "move": 9,
+    "temperature": 10,
+    "roof_live": 11,
+    "notional": 12,
+    "pattern_live": 13,
+    "wave": 14,
+    "braking": 15,
+    "centrifugal": 16,
+    "friction": 17,
+    "ice": 18,
+    "wind_on_live": 19,
+    "horizontal_earth_pressure": 20,
+    "vertical_earth_pressure": 21,
+    "earth_surcharge": 22,
+    "temperature_gradient": 26,
+    "settlement": 27,
+    "shrinkage": 28,
+    "creep": 29,
+    "water_load_pressure": 30,
+    "prestress": 34,
+    "construction": 39,
+    "quake_drift": 61,
+    "quake_vertical_only": 62,
 }
 _CASE_TYPE_NUM = {
     "linear_static": 1,
@@ -3218,12 +3242,12 @@ def _load_values(kind: str, load_kind: str, item: dict[str, Any]) -> dict[str, A
     """The boundary values the server stores for one load item (documented mapping)."""
     if kind == "joint":
         return {
-            "f1": item["f1_kN"],
-            "f2": item["f2_kN"],
-            "f3": item["f3_kN"],
-            "m1": item["m1_kNm"],
-            "m2": item["m2_kNm"],
-            "m3": item["m3_kNm"],
+            "f1": item.get("f1_kN", 0.0),
+            "f2": item.get("f2_kN", 0.0),
+            "f3": item.get("f3_kN", 0.0),
+            "m1": item.get("m1_kNm", 0.0),
+            "m2": item.get("m2_kNm", 0.0),
+            "m3": item.get("m3_kNm", 0.0),
         }
     if kind == "frame":
         direction = _direction_code(_FRAME_DIRECTIONS, "frame", item.get("direction"))
@@ -3264,9 +3288,13 @@ def _load_values(kind: str, load_kind: str, item: dict[str, Any]) -> dict[str, A
 
 
 def _load_item_value_keys(kind: str, load_kind: str) -> tuple[str, ...]:
-    """Required value fields of one load item, for the missing-field check."""
+    """Required value fields of one load item, for the missing-field check.
+
+    Joint components default to zero on the server (kinds/loads.py `JointForceSpec`),
+    so no joint field is required.
+    """
     if kind == "joint":
-        return ("f1_kN", "f2_kN", "f3_kN", "m1_kNm", "m2_kNm", "m3_kNm")
+        return ()
     if kind == "frame":
         if load_kind == "point":
             return ("value_kN",)
@@ -4303,7 +4331,9 @@ def _call(name: str, args: dict[str, Any]) -> dict[str, Any]:
         env = _dispatch(name, args)
         _leave_units_changed(STATE.pop_fault(name, {"units_left_changed"}))
         return env
-    after = STATE.pop_fault(name, {"timeout_after_apply"})
+    # A dry_run never mutates, so losing its reply has no effect: the fault stays
+    # armed for the apply (the server journals nothing for a dry_run).
+    after = None if args.get("dry_run") else STATE.pop_fault(name, {"timeout_after_apply"})
     env = _dispatch(name, args)
     if after is not None:
         op_id = str(args.get("op_id", ""))
