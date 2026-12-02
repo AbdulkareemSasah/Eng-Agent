@@ -439,3 +439,162 @@ def test_revit_title_matches_model_stem() -> None:
         "title": "<model-1>",
         "path": "<path>/<model-1>.rvt",
     }
+
+
+_ETABS_FAKE = Path(__file__).resolve().parents[2] / "fakes" / "etabs_mcp" / "server.py"
+
+
+def _etabs_script() -> Any:
+    """The owner's etabs-mcp record script, loaded by path (it is not a package module)."""
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[3] / "acceptance" / "scripts" / "record_etabs_mcp.py"
+    assert path.is_file(), "the etabs-mcp record-mode scenario is missing"
+    spec = importlib.util.spec_from_file_location("record_etabs_mcp", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _etabs_config(tmp_path: Path, control: Path) -> Path:
+    """A `harness.toml` whose etabs-mcp server is the synthetic fake, pinned to the allowlist's commit."""
+    import sys
+
+    from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
+
+    quoted = json.dumps
+    allow_commit = etabs_mcp_allowlist().sasaah_commit
+    text = (
+        '\n[servers.etabs_mcp]\nadapter = "etabs-mcp"\n'
+        f"command = {quoted(sys.executable)}\n"
+        "args = ["
+        f"{quoted(str(_ETABS_FAKE))}, "
+        '"serve", "--toolsets", "core,read,results,file,define,edit,loads,analysis,tables,host_design"]\n'
+        f"env = {{ ETABS_MCP_FAKE_CONTROL = {quoted(str(control))} }}\n"
+        "client_grace_s = 5\nmax_restarts_per_run = 1\nshutdown_grace_s = 5\n"
+        f"build = {{ server_commit = {quoted(allow_commit)}, "
+        f'uv_lock_sha256 = {quoted("1" * 64)}, version = "0.1.0" }}\n'
+        'host_key = "etabs"\naudit_log = false\n'
+        '[servers.etabs_mcp.roles.main]\nclasses = ["session", "call", "long"]\ncall_timeout_s = 30\n'
+        '[host_programs.etabs]\nexecutables = ["ETABS.exe"]\ninstall_dirs = []\n'
+    )
+    path = tmp_path / "harness.toml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _etabs_seed(model: Path) -> dict[str, Any]:
+    """The scripted session's model: the T4 reader seed the contract tests replay, already open on the copy."""
+    from workflow.adapters.test_etabs_state import _seed_kinds
+
+    seed = dict(_seed_kinds())
+    seed["model_path"] = str(model)
+    return seed
+
+
+def _etabs_run(tmp_path: Path) -> Path:
+    """Record the owner's etabs scenario on the synthetic fake; returns the committed recording folder."""
+    from fakes.recorded._checks import committed_recordings
+
+    copies = tmp_path / "Copies" / "Acme Tower"
+    copies.mkdir(parents=True)
+    model = copies / "Tower-A.EDB"
+    model.write_bytes(b"")
+    control = tmp_path / "control.json"
+    control.write_text(json.dumps({"faults": [], "seed": _etabs_seed(model)}), encoding="utf-8")
+    out, run_dir = tmp_path / "recordings", tmp_path / "run"
+    code = _etabs_script().main(
+        [
+            "--config",
+            str(_etabs_config(tmp_path, control)),
+            "--model",
+            str(model),
+            "--out",
+            str(out),
+            "--run-dir",
+            str(run_dir),
+            "--analysis",
+        ]
+    )
+    assert code == 0
+    [folder] = committed_recordings(out)
+    return folder
+
+
+def test_etabs_sanitized_and_manifest(tmp_path: Path) -> None:
+    """AC17: the etabs record script writes a sanitized recording with a manifest that verifies."""
+    from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
+    from eng_harness.servers._buildcheck import tool_list_fingerprint
+
+    folder = _etabs_run(tmp_path)
+    assert folder.name.startswith("etabs-mcp-")
+    assert verify_manifest(folder) == []
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["adapter"] == "etabs-mcp"
+    assert manifest["tool_fingerprint"] == etabs_mcp_allowlist().tool_fingerprint
+    listed = {
+        tool["name"]: tool["inputSchema"]
+        for entry in sorted(folder.glob("[0-9]*.json"))
+        if (entry_data := json.loads(entry.read_text(encoding="utf-8"))).get("method") == "tools/list"
+        for tool in entry_data["reply"]["tools"]
+    }
+    assert manifest["tool_fingerprint"] == tool_list_fingerprint(
+        {name: schema for name, schema in listed.items() if name in etabs_mcp_allowlist().tool_names}
+    )
+    names = sorted(path.name for path in folder.glob("[0-9]*.json"))
+    assert any(name.endswith("-etabs_get_server_info.json") for name in names)
+    assert any(name.endswith("-etabs_open_model.json") for name in names)
+    assert names.index(next(name for name in names if name.endswith("-etabs_get_server_info.json"))) < names.index(
+        next(name for name in names if name.endswith("-etabs_open_model.json"))
+    )
+    opened = next(
+        json.loads(path.read_text(encoding="utf-8"))
+        for path in sorted(folder.glob("[0-9]*.json"))
+        if path.name.endswith("-etabs_open_model.json")
+    )
+    assert opened["request"] == {"name": "etabs_open_model", "arguments": {"path": "<path>/<model-1>.EDB"}}
+    assert opened["reply"]["isError"] is not True
+    for path in folder.glob("[0-9]*.json"):
+        text = path.read_text(encoding="utf-8")
+        for leak in ("Acme", "Tower", str(tmp_path)):
+            assert leak not in text, (path.name, leak)
+    mapping = json.loads((tmp_path / "run" / "recording-names.json").read_text(encoding="utf-8"))
+    assert mapping == {"Tower-A.EDB": "<model-1>.EDB"}
+
+
+def test_etabs_record_script_reports_a_refusal(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A refused step ends the script with exit code 1, and the recording is written all the same."""
+    from fakes.recorded._checks import committed_recordings
+
+    copies = tmp_path / "Copies" / "Acme Tower"
+    copies.mkdir(parents=True)
+    model = copies / "Tower-A.EDB"
+    model.write_bytes(b"")
+    control = tmp_path / "control.json"
+    control.write_text(
+        json.dumps(
+            {
+                "faults": [{"fault": "timeout_before_apply", "tool": "etabs_check_model"}],
+                "seed": _etabs_seed(model),
+            }
+        )
+    )
+    out = tmp_path / "recordings"
+    code = _etabs_script().main(
+        ["--config", str(_etabs_config(tmp_path, control)), "--model", str(model), "--out", str(out), "--analysis"]
+    )
+    assert code == 1
+    assert "refused: etabs_check_model" in capsys.readouterr().err
+    [folder] = committed_recordings(out)
+    assert verify_manifest(folder) == []
+
+
+def test_etabs_record_script_usage(tmp_path: Path) -> None:
+    """A missing model copy is a usage error (exit code 2)."""
+    control = tmp_path / "control.json"
+    control.write_text(json.dumps({"faults": [], "seed": {}}))
+    with pytest.raises(SystemExit) as stopped:
+        _etabs_script().main(["--config", str(_etabs_config(tmp_path, control)), "--model", str(tmp_path / "gone.EDB")])
+    assert stopped.value.code == 2

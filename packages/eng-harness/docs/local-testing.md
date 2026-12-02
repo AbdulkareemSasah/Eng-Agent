@@ -132,6 +132,20 @@ mode on a SAFE copy (`uv run python acceptance/scripts/record_safe_mcp.py --conf
 commit. L15. Two engines, one instance: the harness lock refuses the second; two server processes, one
 instance: the server refuses with `HOST_LOCKED` (AC5).
 
+Plan 0016 (ETABS adapter; listed by T7, spec §12). Nothing here runs in CI. On a copy of a real analysed model, ETABS 22:
+1. L1. `--host-mode launch` on the owner's machine: the launched pid, survival after the server job closes, and `ApplicationExit` at server close; `--host-mode attach --host-instance <pid>` to a running instance and that it is never closed.
+2. L2. `etabs_open_model` and `etabs_save_model` on a `.EDB`: `CONFLICT` on an externally changed file, the results-survival flag after a save, and `etabs_save_model_as` lineage (`derived_from`).
+3. L3. The live `tools/list` fingerprint of the enabled entry set and `get_server_info` (version, toolsets, adapter) against the allowlist's; the pinned commit and lock hash.
+4. L4. Reply fields of `etabs_get_frame_details` on a real analysed model (end point names against the joint names of `etabs_get_joint_reactions` rows, shape names, `dims` keys, local-angle sign and unit, design-orientation spellings), recorded; the material rows behind `etabs_list_materials`; area `thickness_mm` and material.
+5. L5. A server `timeout` during a write and during an analysis, the units afterwards, each reconciliation outcome of `etabs_reconcile_operation`, `locked` after a completed analysis, and `etabs_delete_analysis_results` under approval.
+6. L6. Fingerprint stability and the blind spots of the read set (the 0002 S-04 pattern on the new reads).
+7. L7. `etabs_run_design` (steel, concrete) and the design result readers: what runs, and whether `etabs_list_design_combinations` works on concrete (EG-1, V-18).
+8. L8. Non-ASCII model path at analysis (EG-4, V-25); backslash against forward-slash paths (V-19).
+9. L9. `close_started` on a launched hidden instance and on a visible one (Q3); the host-instance lock across two engine processes.
+10. L10. Record mode on a copy, and the owner's review of the recordings before commit.
+11. L11. `eng-harness doctor` on the owner's machine, including the entry-point pin and the single-topology warning.
+12. L12. `ENG_HOST_ADAPTER=fake` over MCP on the owner's machine (Windows only): the fake serves the adapter's workflow tests end to end without ETABS.
+
 ## Revit (plan 0011 T15, spec 0011 §12, spike S-05)
 
 Plan 0011 (Revit adapter, T15, spec §12). The owner runs spike S-05 in an attended session on a copy of a structural model with columns, framing, levels and grids. CI uses synthetic Revit processes.
