@@ -274,6 +274,62 @@ tasks:
       - "packages/eng-harness/tests/contract/test_mutation_scope.py::test_spec_0017_section_9_modules_in_r1"
     covers: []  # section 9 mutation scope is not an AC; this plan's covers style lists ACs only
     depends_on: [T6, T7]  # T6 _edits.py; T7 _reconcile.py; external: plan 0002 T24 (shared reconcile helpers in r1_modules, which the guard asserts)
+  - id: T13
+    # Amendment (B-735, documents only): the footing cross-check (plan 0010 T11, spec 0010 Q36) reads the SAFE model
+    # state through ctx.tool, but block code cannot import the T5 reader (spec 0001 §4.1.2); this task is the B-727
+    # mirror for safe-mcp. Plan 0010 T11 waits for it; serving the stage's writes and result reads through ctx.tool
+    # is plan task T14, which plan 0010 T11 also waits for (spec 0010 Q36).
+    title: Composed read safe_read_model_state through ctx.tool for the footing cross-check
+    files:
+      - "packages/eng-harness/src/eng_harness/adapters/safe_mcp/_read_state_tool.py"  # new: the composed read over the T5 state reader (§4.4 kinds as parts); LIMIT_EXCEEDED and UNEXPECTED_REPLY rules
+      - "packages/eng-harness/src/eng_harness/adapters/safe_mcp/_tools.py"  # new: SafeToolPort serving the composed read as adapter-local (the CSI _local pattern); T14 adds the allowlisted builders and readers
+      - "packages/eng-harness/tests/fakes/safe_mcp/server.py"  # extend only with the shapes its tests need
+      - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_read_state.py"  # new: parts, kinds and errors against the fake
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/pyproject.toml"  # R1 entry for the new module (a wrong-state read is R1, as the CSI read-state tool)
+    max_changed_lines: 300
+    max_sessions: 3
+    tests_first:
+      - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_read_state.py::test_model_state_parts_and_kinds"
+      - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_read_state.py::test_partial_raises"
+    covers: [AC9]  # serves the T5 state reader through ctx.tool; T5 covers the reader itself
+    depends_on: [T5]
+  - id: T14
+    # Amendment (B-735, documents only): SafeToolPort serving the footing stage's tools through ctx.tool
+    # (spec 0010 Q36, spec 0017 AC27, §4.11). T13 creates _tools.py with the composed local; this task adds the
+    # allowlisted builders and readers over the merged T6 to T8 modules (no reimplementation). The allowlist gains
+    # the served entries with the fingerprint re-pinned, and T1's test_core_and_file_entries is extended with them.
+    title: SafeToolPort serving writes, save, analysis and result reads through ctx.tool
+    files:
+      - "packages/eng-harness/src/eng_harness/adapters/safe_mcp/_tools.py"  # SafeToolPort over the T6 builders, T7 read-back/reconcile and T8 readers; serves the T13 local beside them (the CSI _local pattern)
+      - "packages/eng-harness/src/eng_harness/adapters/safe_mcp/_allowlist.toml"  # one entry per served tool; fingerprint re-pinned
+      - "packages/eng-harness/tests/fakes/safe_mcp/server.py"  # extend only with the shapes its tests need
+      - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_toolport.py"  # new: port serving through ctx.tool against the fake
+      - "packages/eng-harness/tests/unit/adapters/test_safe_mcp_allowlist.py"  # extend test_core_and_file_entries with the served tools (spec change, amendment B-735)
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/pyproject.toml"  # R1 entry for the port module (wrong-tool serving is R1, as the CSI tool port)
+    max_changed_lines: 300
+    max_sessions: 3
+    tests_first:
+      - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_toolport.py::test_write_tools_served"
+      - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_toolport.py::test_session_analysis_results_served"
+    covers: [AC27]
+    depends_on: [T6, T7, T8, T13]  # T6 builders; T7 read-back/reconcile; T8 analysis and result readers; T13 owns _tools.py with the composed local
+  - id: T15
+    # Amendment (B-736, documents only): the safe-mcp dispatch branch of build_ports. The four B-736 wiring
+    # tasks share adapters/__init__.py and land in plan order 0016, 0018, 0017, 0022.
+    title: Wire the safe-mcp host port and SafeToolPort into build_ports
+    files:
+      - "packages/eng-harness/src/eng_harness/adapters/__init__.py"  # the safe-mcp dispatch branch beside the CSI and IDEA branches; run-specific host-port glue lives beside the dispatch (the _RevitRunHostPort precedent)
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_build_ports.py"  # new: dispatch over the SAFE fake
+    max_changed_lines: 150
+    max_sessions: 2
+    tests_first:
+      - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_build_ports.py::test_safe_section_wires_host_and_tool_ports"
+      - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_build_ports.py::test_composed_read_served_through_build_ports"
+    covers: [AC28]
+    depends_on: [T3, T5, T6, T7, T8, T13, T14]  # T3 session operations with the T5 state reader for the host side; T6 to T8 builders, read-back, reconcile and result readers; T13 the composed local; T14 SafeToolPort; external: plan 0018 T11 (sap2000 wiring) lands first
 ---
 
 # Implementation plan: SAFE through `safe-mcp`
@@ -289,13 +345,18 @@ working copy, the gap registry). T4 and T5 read; T6 and T7 write with read-back,
 reconciliation, the part where a unit, sign or dimension error would reach an engineering result. T8
 runs the analysis and reads results. T9 closes the loop end to end with recordings and the crash
 matrix. T10 retires the old SAFE path after the owner's live check passes (lead recommendation).
-T11 is blocked on the server's `host_design` toolset.
+T11 is blocked on the server's `host_design` toolset. T13 serves the composed SAFE model-state read that plan 0010
+T11 calls through `ctx.tool`, and T14 serves the stage's writes, save, analysis and result reads through a new
+`SafeToolPort` (amendment B-735). T15 wires the `safe-mcp` dispatch in `build_ports` over the merged session, state
+reader, builders, reconcile, analysis and result readers and the T14 `SafeToolPort`, after the plan 0018 wiring task
+(amendment B-736).
 
 Every task is test-first: its first commit is `test:` with the tests in `tests_first`, failing on
 `build/v1` ([process/05](../../../../design/process/05-testing-and-verification.md) §9). Each task
 adds a `CHANGELOG.md` line. Tasks that share a source file are serialized by `depends_on`:
-`_allowlist.toml` (T1, T3, T4, T5, T6, T7, T8, T11; each task adds only its own entries and T1 owns the
-header), `adapters/__init__.py` (T1 only), `_gaps.py` (T3, T11), `_kinds.py` (T4, T8, T11),
+`_allowlist.toml` (T1, T3, T4, T5, T6, T7, T8, T11, T14; each task adds only its own entries and T1 owns the
+header), `adapters/__init__.py` (T1 for the selection, T15 for the safe-mcp dispatch branch; lands after the plan
+0018 wiring task), `_gaps.py` (T3, T11), `_kinds.py` (T4, T8, T11),
 `tests/fakes/safe_mcp/server.py` (T2, then each task extends it only with the shapes its own tests
 need), `test_safe_mcp_gaps.py` (T3, T11: T11 replaces the G1 cases because the accepted behavior
 changes, a spec change, not a test changed to pass), `test_mutation_scope.py` (T12 with its siblings).
@@ -373,6 +434,31 @@ section 9 paths as a literal tuple and asserts that each matches a glob of `r1_m
 `test_mutation_scope.py` and its shared helper; the others add only their own test function. No
 exclusions, pragmas or lowered thresholds; no module may be removed from `r1_modules` to pass MU001.
 The writer measures one module at a time as the task's front-matter comment states.
+
+**T13 Composed read** (spec 0010 Q36; the B-727 mirror for `safe-mcp`, amendment B-735). One adapter-local composed
+read, `safe_read_model_state`, over the T5 state reader: the §4.4 kinds (grids, joints, areas, frames, load set,
+assigned loads, soil supports, sections, materials) and the status as parts, each stored as its own result with the
+references in the summary; `LIMIT_EXCEEDED` on a page cut, `HOST_ERROR` (`UNEXPECTED_REPLY`) on a reply without its
+rows. Served through a new `SafeToolPort` as adapter-local (the CSI `_local` pattern); serving the allowlisted writes
+and result reads through the port is plan task T14, which plan 0010 T11 also waits for (spec 0010 Q36).
+
+**T14 ToolPort** (spec 0010 Q36, spec 0017 AC27 and §4.11, amendment B-735). `SafeToolPort` in the `EtabsToolPort`
+pattern over the merged T6 to T8 modules: the arg models, the edit builders, the read-back and reconcile, and the
+analysis and result readers, none reimplemented. It serves `safe_assign_joint_loads` (batched, one ledger `op_id`
+per call) and `safe_define_load_combinations` with the T7 read-back and reconcile, `safe_save_model`,
+`safe_run_analysis` on the long class with `safe_get_analysis_status`, `safe_get_soil_pressures` and
+`safe_get_base_reactions`, and the T13 composed read as adapter-local. The allowlist gains one entry per served tool
+with the fingerprint re-pinned, and `test_core_and_file_entries` is extended with the new entries. Fake-host
+workflow tests drive the port through `ctx.tool` against the safe-mcp fake.
+
+**T15 CLI wiring** (spec §3.8, AC28; amendment B-736). The `safe-mcp` dispatch branch in `build_ports`, beside
+the CSI and IDEA branches: a server section with `adapter = "safe-mcp"` gets the run host port over the merged T3
+session operations with the T5 state reader and the T14 `SafeToolPort` over the merged T6 builders, T7 read-back
+and reconcile and T8 analysis and result readers with the T13 composed read, with the same `ServerManager`,
+`ServerCheck` and lock shape as the CSI and IDEA branches; the single-server rule and the allowlist fingerprint
+check stay as T1 fixed them. The run-specific host-port glue lives beside the dispatch (the `_RevitRunHostPort`
+precedent in `adapters/__init__.py`). The `tests_first` pair fails at the merge base, because the dispatch guard
+raises `ConfigError` for the adapter. Exact files are in the tasks list above.
 
 ## 3. Dependencies
 

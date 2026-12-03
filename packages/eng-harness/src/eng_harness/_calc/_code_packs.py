@@ -33,6 +33,7 @@ from eng_contract.refs import RefRule, parse_ref, resolve_ref
 from eng_contract.store import ResultStore
 from eng_contract.verdicts import Subject
 from pydantic import JsonValue, ValidationError
+from sbc304_2018 import check_id_for
 from structural_codes import BatchItem, Mode, evaluate_batch
 from structural_codes.content_hash import content_hash
 from structural_codes.lifecycle import resolve_state
@@ -54,7 +55,10 @@ FOOTING_CHECK_IDS: Final = (
     "aci318_14.8_6_1_1.min_flexural_reinforcement",
     "aci318_14.25_4_2_3.development_length_bottom_bars",
 )
-"""The six ACI 318-14 footing checks (spec 0010 4.3); the SBC ids from `check_id_for` join them with plan 0010 T9."""
+"""The six ACI 318-14 footing checks (spec 0010 4.3)."""
+
+SBC_CHECK_IDS: Final[tuple[str, ...]] = tuple(check_id_for(base) for base in FOOTING_CHECK_IDS)
+"""The SBC 304-2018 overlay ids of the footing checks (spec 0010 4.3); they join the route's allowlist."""
 
 COLUMN_CHECK_IDS: Final = (
     "aci318_14.22_4_2_1.max_axial_strength",
@@ -64,7 +68,7 @@ COLUMN_CHECK_IDS: Final = (
 """The three column checks of spec 0013 4.5, which the route shares (spec 0010 C3)."""
 
 ALLOWED_CHECK_IDS: Final = frozenset(FOOTING_CHECK_IDS) | frozenset(COLUMN_CHECK_IDS)
-"""The fixed allowlist: any other id is `NOT_FOUND`."""
+"""The footing and column ids; the route's default allowlist adds the SBC ids (spec 0010 4.3)."""
 
 _LOG = logging.getLogger(__name__)
 _Obj = Mapping[str, JsonValue]
@@ -106,21 +110,35 @@ class CodePackRoute:
         run_class: RunClass,
         clock: Clock,
         ids: IdSource,
-        allowed: Collection[str] = ALLOWED_CHECK_IDS,
+        allowed: Collection[str] | None = None,
     ) -> None:
         """Hold the collaborators; `registry` is built once at engine construction, the run class does not change."""
         self._registry, self._store, self._max_items = registry, store, max_items
-        self._run_class, self._clock, self._ids, self._allowed = run_class, clock, ids, frozenset(allowed)
+        default = ALLOWED_CHECK_IDS | frozenset(SBC_CHECK_IDS)
+        self._run_class, self._clock, self._ids = run_class, clock, ids
+        self._allowed = frozenset(allowed) if allowed is not None else default
 
     @property
     def run_class(self) -> RunClass:
         """The run class given at construction."""
         return self._run_class
 
+    def _resolve(self, check_id: str) -> str:
+        """The registry id of a route id: `<pack>:<base>` resolved through the pack, a bare id unchanged (Q33)."""
+        head, sep, base = check_id.partition(":")
+        if not sep:
+            return check_id
+        if head == "aci318_14":
+            return base
+        if head == "sbc304_2018":
+            return check_id_for(base)
+        raise ContractError(ErrorCode.NOT_FOUND, "unknown calc", received=check_id[:200])
+
     def _find(self, check_id: str) -> tuple[Any, str, CalcStatus]:
-        if check_id not in self._allowed:
+        resolved = self._resolve(check_id)
+        if resolved not in self._allowed:
             raise ContractError(ErrorCode.NOT_FOUND, "unknown calc", received=check_id[:200])
-        check = self._registry.get(check_id)  # NOT_FOUND for an id the registry does not know
+        check = self._registry.get(resolved)  # NOT_FOUND for an id the registry does not know
         digest = content_hash(check)
         return check, digest, CalcStatus(resolve_state(check, self._registry, digest=digest))
 
@@ -152,7 +170,7 @@ class CodePackRoute:
             if (meta := prop.get("x-eng", {})).get("ref_capable")
         }
         return CalcInfo(
-            id=check_id,
+            id=self._resolve(check_id),
             version=check.meta.version,
             content_sha256=digest,
             status=status,
@@ -207,6 +225,7 @@ class CodePackRoute:
         return raw, inputs
 
     def _run(self, check_id: str, args: _Obj) -> SuccessEnvelope | FailureEnvelope:
+        resolved = self._resolve(check_id)
         check = self._find(check_id)[0]
         if (refusal := self.refusal(check_id)) is not None:
             raise CalcRefused(refusal[1], f"{check_id} is {refusal[0].value}", evidence=[check_id])
@@ -214,7 +233,7 @@ class CodePackRoute:
         raw, inputs = self._raw_items(args)
         mode: Mode = "production" if self._run_class is RunClass.PRODUCTION else "trial"
         evaluation = evaluate_batch(
-            check_id,
+            resolved,
             [_batch_item(k, item) for k, item in enumerate(raw)],
             mode=mode,
             registry=self._registry,
@@ -240,7 +259,7 @@ class CodePackRoute:
         )
         counts: dict[str, JsonValue] = {s.value: n for s, n in evaluation.payload.counts.items()}
         summary: dict[str, JsonValue] = {
-            "check_id": check_id,
+            "check_id": resolved,
             "items": len(raw),
             "counts": counts,
             "draft": evaluation.payload.draft,

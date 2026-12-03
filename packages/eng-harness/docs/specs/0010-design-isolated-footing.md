@@ -40,6 +40,8 @@ each round the layout, the check batches, the status and the resize read a recor
 open; a closed footing keeps its last result aside; no merged calc changes (§4.6, AC34, Q22). How block code stores
 that record and prepares the schedule inputs is decided by B-613 (Q23 to Q28).
 
+**Amendment B-735.** By ADR-0037 every host program is reached through the owner's standalone servers, so the SAFE cross-check of §4.9 reaches SAFE through `safe-mcp` (spec 0017, whose T1 to T9 are merged), not through the Sasaah CSI path. Each step of §4.9 names the `safe-mcp` tool or composed read that serves it through `ctx.tool`; where no equivalent is served through `ctx.tool` today, the step states the gap. The ETABS reads of the same workflow already moved the same way (amendments B-698 and B-727): step 5 calls `etabs_read_model_state`, served by plan 0016 T10 because block code reaches hosts only through `ctx.tool` (spec 0001 §4.1.2). The smallest honest fix for the SAFE steps is open question Q36: plan 0017 gains the composed-read task T13, and plan 0010 T11 waits for it.
+
 ## 1. Problem
 
 The footing workflow is the second workflow (10 §9, phase 2 of
@@ -75,7 +77,8 @@ values are synthetic and say so. Synthetic basis templates follow spec 0004 §4.
 ### 3.1 Definition and code rules
 
 - AC1. Given the workflow module, then `isolated_footing_design` is a `WorkflowDef` (version 1) whose `basis_fields`
-  are exactly §4.7, whose `min_server_builds` names the CSI adapter's pinned build, with `copy_on_open = True` (spec
+  are exactly §4.7, whose `min_server_builds` names the pinned builds of `etabs-mcp` and `safe-mcp` **[changed: B-735]**
+  (the ETABS side moved by amendments B-698 and B-727; the SAFE side moves here), with `copy_on_open = True` (spec
   0007 AC33) and an empty `always_ask`; `design_isolated_footing` (version 1) and `footing_safe_cross_check` (version 1)
   are blocks; all three are in `blocks.lock.json`. Test: `tests/unit/footing/test_definition.py::test_workflow_and_blocks`.
 - AC2. Given the workflow, block, point and rule modules, then they follow engine §4.1.2 and §4.3.4 (imports, no numeric
@@ -195,19 +198,23 @@ values are synthetic and say so. Synthetic basis templates follow spec 0004 §4.
   `tests/golden/footing/test_reactions_to_loads.py::test_golden_cases`.
 - AC25. `harness.safe_equilibrium`: golden cases (within and outside the tolerance; a self-weight pattern not compared).
   Test: `tests/golden/footing/test_equilibrium.py::test_golden_cases`.
-- AC26. Given `safe.cross_check = loads_and_analysis` and a prepared fake SAFE model, then the stage asks one change-set
-  approval, writes loads only with `csi_set_point_load` and missing combinations only with `csi_add_load_combo`, reads
-  the loads back, saves, analyses on the long role, reads soil pressures and reactions, and stores the equilibrium
-  result; a soil-pressure result with `field_map_status: candidate` produces no verdict and is marked "needs local
-  test"; `LIMIT_EXCEEDED` on soil pressures is reported and the stage continues. Test:
+- AC26. **[changed: B-735]** Given `safe.cross_check = loads_and_analysis` and a prepared fake SAFE model, then the stage asks one change-set
+  approval, writes loads only with `safe_assign_joint_loads` in batches of at most 500 rows (an all-zero row clears
+  that joint-pattern load with warning `ZERO_LOAD_CLEARED`) and missing combinations only with
+  `safe_define_load_combinations`, reads the loads back (`safe_get_assigned_loads`, `safe_get_area_details`,
+  `safe_check_model`), saves, analyses on the long role (`safe_run_analysis`, `safe_get_analysis_status`), reads soil
+  pressures (`safe_get_soil_pressures`) and base reactions (`safe_get_base_reactions`), and stores the equilibrium
+  result; soil pressures carry `field_map_status: "reference"` (the typed schema, so no candidate map can feed a
+  verdict); `LIMIT_EXCEEDED` on an incomplete page is reported and the stage continues. Test:
   `tests/workflow/footing/test_safe_stage.py::test_stage_steps`, `::test_candidate_pressure_no_verdict`,
   `::test_soil_pressure_limit_reported`.
 - AC27. Given `safe.cross_check = off` (or no `--safe-model`), then no SAFE server starts; given a basis without
   `compare.length_mm` or `checks.equilibrium_relative_tolerance_ratio` (required whatever `safe.cross_check` says, §4.7, Q19),
   then the basis does not freeze (spec 0004 AC23) and the run does not start. Test:
   `::test_stage_off_and_missing_fields`.
-- AC28. Given the tool names any step of this workflow can call, then they are a subset of the CSI allowlist and none is
-  an escape hatch (`csi_db_tables_apply`, `csi_run_script`, ...). Test:
+- AC28. **[changed: B-735]** Given the tool names the SAFE stage of this workflow can call, then they are a subset of the
+  `safe-mcp` allowlist (spec 0017 §4.3) and none is an escape hatch (no script, invoke, eval, or table-write tool is
+  served, spec 0017 AC3). Test:
   `tests/contract/test_footing_tools.py::test_tools_allowlisted`.
 
 ### 3.8 Outputs, approvals, replay
@@ -255,7 +262,8 @@ values are synthetic and say so. Synthetic basis templates follow spec 0004 §4.
 
 ### 4.2 Workflow, input, output, kinds
 
-`isolated_footing_design` (version 1): `basis_fields` §4.7, `min_server_builds = {"sasaah-csi-mcp": <pinned build>}`,
+`isolated_footing_design` (version 1): `basis_fields` §4.7, `min_server_builds = {"etabs-mcp": <pinned build>, "safe-mcp": <pinned build>}` **[changed: B-735]**
+(the ETABS side moved by amendments B-698 and B-727; the SAFE side moves here),
 `copy_on_open = True`, `always_ask = ()`.
 
 - Input `FootingInput`: `model` (a `ModelFile` as in the edit cycle and the CLI, amendment B-639 Q30; an `.EDB`; product by extension, SAFE AC2),
@@ -561,10 +569,10 @@ amendment B-484). All are required unless marked; units are those of `BasisField
 
 ### 4.8 The workflow steps
 
-WS §4 as ctx calls: 1, 2 engine (build check, `copy_on_open`). 3 `ctx.tool("csi_analysis_status")`; not finished →
+WS §4 as ctx calls: 1, 2 engine (build check, `copy_on_open`). 3 `ctx.tool("etabs_get_analysis_status")` **[changed: B-735]**; not finished →
 `ctx.escalate("not_analysed", ...)`. 4 `ctx.basis.choice` of the two seismic fields; a refused value →
 `ctx.escalate("seismic_out_of_scope", ...)`. 5 the model-state reader (placements with kind, end joints and rotation, sections; ETABS, spec 0002 §4.6.4, plan 0002 T25) and
-`csi_results_joint_reactions` (spec 0002 §4.6.1 step 13), then `harness.footing_subjects`. 6 `ctx.ask(FootingCases)`
+`etabs_get_joint_reactions` **[changed: B-735]** (spec 0002 §4.6.1 step 13), then `harness.footing_subjects`. 6 `ctx.ask(FootingCases)`
 (`service_cases`, `factored_cases`: lists of case names, and the early triple `L`, `h`, `s`, Q34) inside `ctx.attempts(ctx.basis.count("attempts.cases"))`, each
 name checked against the case names of the reaction rows (string equality, no engineering value). 7 to 12
 `ctx.block(design_isolated_footing, ...)`. 13 For subjects that have both rows, build the filtered subjects reference
@@ -575,30 +583,42 @@ qualify. 14 `ctx.block(footing_safe_cross_check, ...)` when on.
 15 `ctx.decide("footing_review", ...)` always asked (Q35). 16 report and sign-off (spec 0006), including the status and reason of early
 closures (Q35). A `.FDB` as `--input` is FG-2.
 
-### 4.9 SAFE cross-check `footing_safe_cross_check`
+### 4.9 SAFE cross-check `footing_safe_cross_check` **[changed: B-735]**
 
-Runs SAFE §4.2 steps 1 to 7 on a working copy of the engineer's prepared `.FDB`. It writes nothing that a check depends
-on, and no SAFE result changes a verdict.
+Runs spec 0017 §4.4 steps 1 to 7 on a working copy of the engineer's prepared `.FDB`. It writes nothing that a check depends
+on, and no SAFE result changes a verdict. Block code reaches hosts only through `ctx.tool` (spec 0001 §4.1.2), so each
+host step below names the `safe-mcp` tool or composed read that serves it through `ctx.tool`; where no equivalent is
+served through `ctx.tool` today, the step states the gap (open question Q36).
 
-1. Read the SAFE model state (points, load set; SAFE §4.4).
-2. `harness.reactions_to_joint_loads` v1 **[added]** (SAFE §4.2 names it): inputs the ETABS reactions, subjects, the
+1. Read the SAFE model state (points, load set; spec 0017 §4.4 step 3): the composed read `safe_read_model_state` (new;
+   no equivalent is served through `ctx.tool` today — gap, Q36; planned as plan 0017 T13). The substance is the merged
+   T5 state reader, which runs at HostCall level only.
+2. `harness.reactions_to_joint_loads` v1 **[added]** (spec 0017 §4.4 step 4 names it): inputs the ETABS reactions, subjects, the
    ETABS `model.load_set/1`, the SAFE points and load set, the engineer's cases, `basis` (`compare.length_mm`). M1 the
    transferred cases are the `load_pattern` or `load_case` items of the chosen combinations. M2 each subject joint is
    matched to the one SAFE point within `compare.length_mm` in plan; none gives `NEEDS_ENGINEER` (`UNMATCHED`), two or more
    `INVALID_ARGUMENT`. M3 loads are the negatives of the reactions (action and reaction, as BP §4.1). M4 a case without a
    SAFE pattern of the same name is `NEEDS_ENGINEER` (`PATTERN_MISSING`): the workflow never creates a pattern (it would
-   need a self-weight value). Output `harness.joint_loads/1` with null punching dimensions (SG-7), and the combinations
+   need a self-weight value). Output `harness.joint_loads/1` with null punching dimensions (spec 0017 §4.5 carries them on
+   the import call; 0008 SG-7 is closed), and the combinations
    to add (items and scales read from the ETABS model, source `model:`); a SAFE combination of the same name with other
    items is `NEEDS_ENGINEER`, never replaced.
-3. `ctx.approve` (change set: the loads and combinations), then the import and `csi_add_load_combo` `under=` it; the
-   adapter reads back (SAFE AC18).
-4. Save, `csi_run_analysis` (long role), `csi_analysis_status`.
-5. Soil pressures for the chosen service combinations (SAFE §4.6), base reactions.
+3. `ctx.approve` (change set: the loads and combinations), then the import and `safe_define_load_combinations` under it:
+   loads go out through `safe_assign_joint_loads` in batches of at most 500 rows in `(joint, pattern)` order with one
+   adapter `op_id` per call, missing combinations through `safe_define_load_combinations`; the adapter reads back
+   (`safe_get_assigned_loads`, `safe_get_area_details`, `safe_check_model`; spec 0017 AC17). These tools are allowlisted
+   (spec 0017 §4.3) but none is served through `ctx.tool` today — gap, Q36; planned as plan 0017 T14.
+4. Save (`safe_save_model` through the engine save), `safe_run_analysis` (long role), `safe_get_analysis_status`
+   (spec 0017 §4.6): not served through `ctx.tool` today — gap, Q36; planned as plan 0017 T14.
+5. Soil pressures for the chosen service combinations (`safe_get_soil_pressures` with an explicit case list) and base
+   reactions (`safe_get_base_reactions`; spec 0017 §4.6): not served through `ctx.tool` today — gap, Q36; planned as
+   plan 0017 T14.
 6. `harness.safe_equilibrium` v1 **[added]**: per transferred pattern without self weight in the SAFE load set,
    `| |R| − |A| | ≤ tol·|A|` with `A` the sum of applied `FZ` and `R` the base reaction `FZ` (magnitudes, because the
-   base-reaction sign is unconfirmed, SAFE Q6); `PASS` or `FAIL` per pattern; self-weight patterns `NOT_COMPARED`.
-7. Soil pressures go to the report as raw host values with `field_map_status`; a `candidate` map never feeds a verdict
-   (SAFE Q8). The SAFE footing areas keep the engineer's geometry, because the workflow cannot resize them (FG-3).
+   base-reaction sign is unconfirmed, spec 0017 §4.6); `PASS` or `FAIL` per pattern; self-weight patterns `NOT_COMPARED`.
+7. Soil pressures go to the report as raw host values with `field_map_status: "reference"` (the typed schema, so the
+   candidate-map guard of the CSI path has no counterpart here; spec 0017 §4.6, Q5). The SAFE footing areas keep the
+   engineer's geometry, because the workflow cannot resize them (FG-3).
 
 ## 5. Inputs and outputs
 
@@ -699,6 +719,7 @@ code-pack route (additive to engine §4.8).
 | Q33 | **[added: B-648]** Where `code_pack_check` lives (§4.3): block and workflow modules may not import a pack (engine §4.1.2, AC2), and calc modules may not either (spec 0003 §4.3, AC3), so neither a block helper nor a harness calc can call `check_id_for` (OQ-Q107) | Lead | Decided by the lead under the owner's instruction of 2026-11-29 (OQ-Q107): the route resolves it (§4.3 "Id resolution"), the one engine-side module that imports the packs; the workflow passes `<design.code_pack value>:<base id>`. Smallest: no new calc, kind or import rule; plan T9 adds the form to the route (it already adds the SBC ids there) |
 | Q34 | **[added: B-648]** The early engineer-triple ask (§4.6, B-635, OQ-Q97): the spec names no step, request or count for it | Lead | Decided by the lead under the owner's instruction of 2026-11-29 (OQ-Q107): step 6's one screen `FootingCases` also asks `L`, `h`, `s` (the `FootingDimensions` quantities of the block); no extra screen, so F4 holds; the case-question attempts re-ask the whole screen and validate only the case names; the block receives references to the three fields of the accepted answer and passes them unchanged (§4.6); no value is derived. Relies on §4.4.4, §4.6, AC22, AC31 |
 | Q35 | **[added: B-648]** Steps 15 and 16 and the early closures on `FootingOutput` are not defined beyond one line each (§4.8; WS §4 steps 15, 16) | Lead | Decided by the lead under the owner's instruction of 2026-11-29 (OQ-Q107): (1) `FootingOutput.closures` is the block's `closures` unchanged, so the report lists early closures with status and reason (AC29). (2) Step 15 is always asked (`require_engineer`); its state counts footings by status (final rows of subjects with both rows, and the closure statuses) as labels and holds the schedule reference when step 13 made one; `accept` goes to step 16, `reject` sets `accepted` and `signed` false and asks no sign-off (nothing is written to the model, so nothing is restored). (3) Step 16 after `accept` is the sign-off approval of spec 0007 §4.5 step 17: outputs as preview items, then one item `exc_<n>` per verdict that is neither `PASS` nor `NOT_APPLICABLE`, numbered over the block's `verdict_sets` in their order, every round included, the order the page uses (spec 0006 §4.4.6, B-544). Open for the owner: `reject` ends the run with no re-run |
+| Q36 | **[added: B-735]** The SAFE stage (§4.9) needs SAFE reads and writes through `ctx.tool`, but the `safe-mcp` adapter serves none today: no composed state read (the merged T5 state reader runs at HostCall level only), and the allowlisted load, read-back, analysis and result tools (spec 0017 §4.3) have no tool port serving them. Block code cannot import the adapter's readers directly (spec 0001 §4.1.2), the same situation as the ETABS reads before amendment B-727 | Owner, lead | Both are planned: plan 0017 T13 serves one composed read, `safe_read_model_state`, over the T5 reader through `ctx.tool` (the B-727 mirror, covering the stage's step 1), and plan 0017 T14 serves the stage's writes and result reads (import, read-back, analysis, soil pressures, base reactions) through a `safe-mcp` tool port (spec 0017 AC27, §4.11); plan 0010 T11 waits for both before it can merge. No CSI name is kept as a fallback: the CSI SAFE path retires under plan 0017 T10 |
 | FG-1 | Plan shapes other than square | — | `NotImplementedGap` |
 | FG-2 | SAFE as the source of column loads: SAFE models carry no column frames (SAFE §4.4); loads would come from `harness.joint_loads/1` with a sign change | Owner | After SAFE L5 and L8, a calc from joint loads with the punching dimensions as column sizes |
 | FG-3 | Footings cannot be resized in SAFE (SAFE SG-4); the cross-check uses the prepared geometry | Owner | Sasaah typed `csi_resize_area_rect` (SAFE Q5) |
@@ -719,7 +740,7 @@ Listed in `docs/local-testing.md` by the plan; no host program runs in CI.
 - L2. Column section axes and `rotation_deg` values on a real model (§4.4.1 S5).
 - L3. A full run on a copy of a real analysed model: the schedule against the engineer's own design (F1, F6), the read-only
   check (F3), timings (F7).
-- L4. The SAFE stage on a prepared copy: load import, replace semantics and punching dimensions (SAFE L8), analysis,
-  soil-pressure columns (SAFE L5, L6), base-reaction sign (SAFE L7), equilibrium.
+- L4. **[changed: B-735]** The SAFE stage on a prepared copy: load import, replace semantics and punching dimensions
+  (spec 0017 L8), analysis, soil-pressure columns (spec 0017 L5, L6), base-reaction sign (spec 0017 L7), equilibrium.
 - L5. The program comparisons PC-1 of the ACI plan §4 against SAFE.
 - L6. Decision-model suggestions with a real provider after spike S-07 (spec 0009 Q1).

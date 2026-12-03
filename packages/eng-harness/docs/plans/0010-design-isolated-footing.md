@@ -274,6 +274,7 @@ tasks:
     files:
       - "packages/eng-harness/pyproject.toml"  # public_modules entry for eng_harness.workflows, eng_harness.workflows.isolated_footing (amendment B-356); structural-codes-sbc304-2018 dependency (B-418)
       - "uv.lock"   # workspace root lock file: the sbc304-2018 dependency (B-418)
+      - "packages/structural-codes/sbc304-2018/pyproject.toml"  # public_modules = ["sbc304_2018"] for the imports gate IM002, as in aci318-14 (amendment B-734)
       - "packages/eng-harness/CHANGELOG.md"
       - "packages/eng-harness/src/eng_harness/_calc/_code_packs.py"  # B-418: the SBC ids from check_id_for join the route's allowlist here
       - "packages/eng-harness/tests/unit/calcs/test_code_pack_route.py"  # B-418: allowlist cases for the SBC ids
@@ -351,6 +352,13 @@ tasks:
     covers: [AC24, AC25]
     depends_on: [T3]  # external: plan 0008 T7 (F.T7) for harness.base_reactions/1 (amendment B-585); also plan 0008 T5 as in §3
   - id: T11
+    # Amendment (B-735, documents only): the SAFE stage reaches SAFE through safe-mcp (spec 0010 §4.9, Q36), not the
+    # Sasaah CSI path. The fake files switch from tests/fakes/sasaah_csi/** to tests/fakes/safe_mcp/** (the T11 writer
+    # extends the safe-mcp fake with a prepared SAFE model: points, load patterns, soil-pressure and base-reaction
+    # replies). The contract test checks the safe-mcp allowlist (spec 0017 §4.3), not the CSI allowlist. External wait:
+    # plan 0017 T6, T7, T8 (loads import, read-back, analysis and results), T13 (the composed safe_read_model_state
+    # through ctx.tool) and T14 (SafeToolPort serving the writes, save, analysis and result reads), replacing
+    # plan 0008 T6, T7 (spec 0010 Q36).
     title: Block footing_safe_cross_check and the allowlist contract test
     files:
       - "packages/eng-harness/pyproject.toml"  # public_modules entry for eng_harness.workflows, eng_harness.workflows.isolated_footing (amendment B-356)
@@ -361,7 +369,7 @@ tasks:
       - "packages/eng-harness/tests/workflow/footing/conftest.py"
       - "packages/eng-harness/tests/workflow/footing/test_safe_stage.py"
       - "packages/eng-harness/tests/contract/test_footing_tools.py"
-      - "packages/eng-harness/tests/fakes/sasaah_csi/**"
+      - "packages/eng-harness/tests/fakes/safe_mcp/**"
       - "packages/eng-harness/tests/data/footing/**"
     max_changed_lines: 300
     max_sessions: 3
@@ -372,7 +380,7 @@ tasks:
       - "packages/eng-harness/tests/workflow/footing/test_safe_stage.py::test_stage_off_and_missing_fields"
       - "packages/eng-harness/tests/contract/test_footing_tools.py::test_tools_allowlisted"
     covers: [AC26, AC27, AC28]
-    depends_on: [T9, T10]
+    depends_on: [T9, T10]  # external: plan 0017 T6, T7, T8, T13 and T14 (amendment B-735, was plan 0008 T6, T7)
   - id: T12
     title: Report sections (schedule, calculation notes), acceptance audits and the local-testing list
     files:
@@ -426,8 +434,9 @@ useful without it. T12 adds the report sections and the acceptance audits; T13 i
 Reuse (spec §2): plans 0001 to 0009 and the structural-codes packs; no code is copied from Sasaah or elsewhere (A12). The
 footing calcs do not reuse `harness.section_round`, whose single increment field does not fit plan and depth. Tests use
 the synthetic CSI fake (plan 0002 T4, SAFE mode from plan 0008 T2, in `tests/fakes/sasaah_csi/**`), extended in T8
-with joint-reaction replies for the footing scenarios and in T11 with a prepared SAFE model (points, load patterns,
-soil-pressure and base-reaction replies); both tasks list the fake's files, and the scenario data lives under
+with joint-reaction replies for the footing scenarios; T11 instead extends the harness-owned safe-mcp fake
+(plan 0017 T2, in `tests/fakes/safe_mcp/**`) with a prepared SAFE model (points, load patterns,
+soil-pressure and base-reaction replies; amendment B-735); both tasks list their fake's files, and the scenario data lives under
 `tests/data/footing/**`, the fake decision provider of plan 0009, scripted page answers, `FixedClock` and `SeededIdSource`.
 
 Every calc and rule ships `draft`; nothing is added to `approvals.yaml` (ADR-0028 §4). Every test value is synthetic and
@@ -550,8 +559,9 @@ registered host kinds from `eng_harness._kinds` and may only extend the allowed-
 `tests/rules/test_calc_modules.py` for those kind models (spec 0003 §4.3); it must not copy host kinds into
 `kinds/footing.py`.
 
-**T11 SAFE stage** (spec §4.9). The child block, its approval, the candidate-map rule, the soil-pressure limit, and the
-contract test that every tool the workflow can call is in the CSI allowlist and none is an escape hatch.
+**T11 SAFE stage** (spec §4.9; amendment B-735: the stage reaches SAFE through safe-mcp). The child block, its approval,
+the reference-pinned soil-pressure map (no candidate map on this path, spec 0017 §4.6), the soil-pressure limit, and the
+contract test that every tool the SAFE stage can call is in the safe-mcp allowlist and none is an escape hatch.
 
 **T12 Report and acceptance** (spec AC29, AC31, §12). Report sections (schedule when present, early closure statuses
 and reasons, one calculation note per verdict set
@@ -581,7 +591,7 @@ determinism. The non-test lines are at most a test-support helper.
 | T8 | plan 0001 T10, T14, T14b (ctx calls, decide, ask); plan 0005 T9 (`decide_many`); plan 0009 T5 is not needed (the fake provider is in plan 0005 T5); ACI T9 (registered pack) |
 | T9 | plan 0016 T4 (amendment B-698, was plan 0002 T25 by B-648); plan 0001 T16, T17; plan 0002 T11, T13, T19a (amendment B-475); plan 0004 T8 to T10; plan 0006 T10 (choice screens); plan 0007 T6 (`copy_on_open`, `basis_fields`); plan 0007 T9b (shipped-workflow registry in `workflows/__init__.py` and `block.discover()`, amendment B-417); SBC T1 (workspace member) and T3 (registration, `check_id_for`) |
 | T10 | plan 0008 T5 (`harness.joint_loads/1`, points); plan 0008 T7 (`harness.base_reactions/1`, amendment B-585) |
-| T11 | plan 0008 T6, T7 (load import, analysis, soil pressures, reactions) |
+| T11 | plan 0017 T6, T7, T8 (loads import, read-back, analysis and results), T13 (composed safe_read_model_state) and T14 (SafeToolPort; amendment B-735, was plan 0008 T6, T7) |
 | T12 | plan 0006 T11 to T13 (report); plan 0007 T10 (audits); SC T13 (calculation notes) |
 | T13 | plan 0001 T19 (crash-matrix worker) |
 
