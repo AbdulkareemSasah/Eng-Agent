@@ -30,6 +30,13 @@ _IDEA_ROUTES = ("native", "rest")
 _IDEA_ARG = "--disable-script"  # the one argument the section may carry; the adapter adds the rest from the keys
 # The three aliases of each server option (E/IdeaModels.cs:441-452): the adapter sets options by argument only.
 _IDEA_ENV_PREFIXES = ("SASAAH_IDEA_", "SASAH_IDEA_", "IDEA_")
+_IDEA_STATICA_ADAPTER = "idea-statica-mcp"  # spec 0020 section 4.2
+_IDEA_STATICA_PRODUCT = "IDEA"  # the one product the idea-statica-mcp server drives (spec 0020 section 4.2)
+_IDEA_STATICA_ROUTES = ("legacy21", "rest")  # `auto` is refused: a run names the backend it tested (spec 0020 4.2)
+# The three server timeouts travel in `args`, never as section keys, so no server default ever governs a run.
+_IDEA_STATICA_TIMEOUT_FLAGS = ("--timeout-fast", "--timeout-normal", "--timeout-long")
+_IDEA_STATICA_REFUSED_TOOLSETS = frozenset({"view"})  # not served (spec 0020 section 4.4, Q4)
+_IDEA_STATICA_ENV_PREFIXES = ("ENG_", "IDEA_")  # every option is passed by argument, never by environment
 _REVIT_ADAPTER = "sasaah-revit-mcp"  # spec 0011 section 4.2
 _REVIT_FORBIDDEN_ARGS = (
     "--enable-send-code",
@@ -111,6 +118,30 @@ def _flag_present(args: tuple[str, ...], flag: str) -> bool:
     return flag in args or any(arg.startswith(flag + "=") for arg in args)
 
 
+def _idea_statica_args(args: tuple[str, ...]) -> None:
+    """Refuse every argument but the three server timeouts, each with a whole number of seconds (spec 0020 4.2).
+
+    The launcher builds the toolsets, host mode, workspace and constants, so `args` may not carry them: the server
+    would ignore an unknown argument with only a warning.
+    """
+    index = 0
+    while index < len(args):
+        name, equals, inline = args[index].partition("=")
+        if name not in _IDEA_STATICA_TIMEOUT_FLAGS:
+            raise ValueError(
+                f"argument {name} is not permitted for {_IDEA_STATICA_ADAPTER}: only the --timeout-* flags "
+                "(the launcher builds the other options)"
+            )
+        if equals:
+            value, index = inline, index + 1
+        elif index + 1 < len(args) and not args[index + 1].startswith("--"):
+            value, index = args[index + 1], index + 2
+        else:
+            raise ValueError(f"argument {name} needs a value")
+        if not value.isdigit():
+            raise ValueError(f"argument {name} needs a whole number of seconds")
+
+
 class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -135,7 +166,12 @@ class ReleaseMarked(_Model):
         return self
 
 
-_STANDALONE_ADAPTERS = (_ETABS_ADAPTER, _SAFE_ADAPTER, _SAP2000_ADAPTER)  # one shared pin, no per-adapter commit field
+_STANDALONE_ADAPTERS = (
+    _ETABS_ADAPTER,
+    _SAFE_ADAPTER,
+    _SAP2000_ADAPTER,
+    _IDEA_STATICA_ADAPTER,
+)  # one shared pin, no per-adapter commit field
 # Flags a safe-mcp section must never carry in `args` (spec 0017 section 4.1: runs close what they started,
 # keep the server backup on, and never address an instance the run did not launch).
 _SAFE_FORBIDDEN_ARGS = ("--allow-replace-model", "--keep-host-on-exit", "--no-backup", "--host-instance")
@@ -222,6 +258,8 @@ class ServerConfig(_Model):
     roles: Mapping[str, RoleConfig] = Field(min_length=1)
     service_url: str | None = None  # spec 0014 section 4.2: IDEA only, loopback, passed as --service-url
     idea_dir: str | None = None  # spec 0014 section 4.2: IDEA only, absolute, passed as --idea-dir
+    # spec 0020 section 4.2: idea-statica-mcp only; an absolute install directory or a version, as --host-instance
+    host_instance: str | None = None
     # spec 0011 §4.8: `[servers.revit.parameters.<family>]` role map; other adapters must omit it
     parameters: Mapping[str, Mapping[str, Mapping[str, Any]]] = Field(default_factory=dict)
 
@@ -237,6 +275,8 @@ class ServerConfig(_Model):
                 return {**data, "product": _SAFE_PRODUCT}
             if data.get("adapter") == _SAP2000_ADAPTER:
                 return {**data, "product": _SAP2000_PRODUCT}
+            if data.get("adapter") == _IDEA_STATICA_ADAPTER:
+                return {**data, "product": _IDEA_STATICA_PRODUCT}
         return data
 
     @field_validator("command")
@@ -292,6 +332,10 @@ class ServerConfig(_Model):
             if value != _SAP2000_PRODUCT:
                 raise ValueError(f"unknown product {value!r} for {_SAP2000_ADAPTER}; omit product or use 'SAP2000'")
             return _SAP2000_PRODUCT
+        if adapter == _IDEA_STATICA_ADAPTER:
+            if value != _IDEA_STATICA_PRODUCT:
+                raise ValueError(f"unknown product {value!r} for {_IDEA_STATICA_ADAPTER}; omit product or use 'IDEA'")
+            return _IDEA_STATICA_PRODUCT
         if not value:
             raise ValueError("product is required")
         if value not in KNOWN_PRODUCTS:
@@ -367,6 +411,8 @@ class ServerConfig(_Model):
             for flag in _SAP2000_TIMEOUT_FLAGS:
                 if not _flag_present(value, flag):
                     raise ValueError(f"args must contain {flag} (no server default ever governs a run)")
+        if adapter == _IDEA_STATICA_ADAPTER:
+            _idea_statica_args(value)
         if adapter == _GENERIC_ADAPTER:
             toolsets = _flag_value(value, "--toolsets")
             if toolsets is not None and "plans" in {item.strip().lower() for item in toolsets.split(",")}:
@@ -402,6 +448,10 @@ class ServerConfig(_Model):
             for name in names:
                 if name.startswith("ENG_"):
                     raise ValueError(f"{name} is forbidden for {_SAP2000_ADAPTER} (an alias of a server option)")
+        if adapter == _IDEA_STATICA_ADAPTER:
+            for name in names:
+                if name.startswith(_IDEA_STATICA_ENV_PREFIXES):
+                    raise ValueError(f"{name} is forbidden for {_IDEA_STATICA_ADAPTER} (an alias of a server option)")
         if adapter == _REVIT_ADAPTER:
             for name in names:
                 if name.startswith("SASAAH_MCP_"):
@@ -416,6 +466,10 @@ class ServerConfig(_Model):
                 raise ValueError(f"toolset {name} includes an escape hatch")
         if info.data.get("adapter") == _GENERIC_ADAPTER and any(name.lower() == "plans" for name in value):
             raise ValueError(f"toolset plans is forbidden for {_GENERIC_ADAPTER} (sequencing lives in the engine)")
+        if info.data.get("adapter") == _IDEA_STATICA_ADAPTER:
+            for name in value:
+                if name.lower() in _IDEA_STATICA_REFUSED_TOOLSETS:
+                    raise ValueError(f"toolset {name} is forbidden for {_IDEA_STATICA_ADAPTER} (not served)")
         if info.data.get("adapter") == _REVIT_ADAPTER and value:
             raise ValueError("toolsets is forbidden for Revit (the allowlist is the filter)")
         if info.data.get("adapter") == _ETABS_ADAPTER and any(name.lower() == "plans" for name in value):
@@ -433,7 +487,13 @@ class ServerConfig(_Model):
     @field_validator("audit_log")
     @classmethod
     def _audit_log_unsupported(cls, value: bool, info: ValidationInfo) -> bool:
-        if value and info.data.get("adapter") in (_IDEA_ADAPTER, _ETABS_ADAPTER, _SAFE_ADAPTER, _SAP2000_ADAPTER):
+        if value and info.data.get("adapter") in (
+            _IDEA_ADAPTER,
+            _ETABS_ADAPTER,
+            _SAFE_ADAPTER,
+            _SAP2000_ADAPTER,
+            _IDEA_STATICA_ADAPTER,
+        ):
             raise ValueError(
                 f"audit_log must be false for {info.data.get('adapter')}: the server has no --audit-log option"
             )
@@ -444,6 +504,10 @@ class ServerConfig(_Model):
     def _idea_route(cls, value: str | None, info: ValidationInfo) -> str | None:
         if info.data.get("adapter") == _IDEA_ADAPTER and value not in _IDEA_ROUTES:
             raise ValueError(f"route must be one of {', '.join(_IDEA_ROUTES)} for {_IDEA_ADAPTER}")
+        if info.data.get("adapter") == _IDEA_STATICA_ADAPTER and value not in _IDEA_STATICA_ROUTES:
+            raise ValueError(
+                f"route must be one of {', '.join(_IDEA_STATICA_ROUTES)} for {_IDEA_STATICA_ADAPTER} (auto is refused)"
+            )
         return value
 
     @field_validator("roles")
@@ -484,6 +548,14 @@ class ServerConfig(_Model):
                     f"{_GENERIC_ADAPTER} needs the single topology: "
                     "the main role serves the session, call and long classes"
                 )
+        if adapter == _IDEA_STATICA_ADAPTER:
+            if tuple(value) != ("main",):
+                raise ValueError(f"{_IDEA_STATICA_ADAPTER} needs the single topology: exactly one role, named main")
+            if set(value["main"].classes) != {"session", "call", "long"}:
+                raise ValueError(
+                    f"{_IDEA_STATICA_ADAPTER} needs the single topology: "
+                    "the main role serves the session, call and long classes"
+                )
         if adapter == _REVIT_ADAPTER:
             if set(value) != {"read", "write"}:
                 raise ValueError("Revit requires read and write roles")
@@ -499,8 +571,10 @@ class ServerConfig(_Model):
     def _service_url_loopback(cls, value: str | None, info: ValidationInfo) -> str | None:
         if value is None:
             return None
-        if info.data.get("adapter") != _IDEA_ADAPTER:
-            raise ValueError(f"service_url is only for {_IDEA_ADAPTER}")
+        if info.data.get("adapter") == _IDEA_STATICA_ADAPTER and info.data.get("route") == "legacy21":
+            raise ValueError("service_url is refused for route legacy21 (the bridge has no REST service)")
+        if info.data.get("adapter") not in (_IDEA_ADAPTER, _IDEA_STATICA_ADAPTER):
+            raise ValueError(f"service_url is only for {_IDEA_ADAPTER} and {_IDEA_STATICA_ADAPTER}")
         return _loopback_url(value)
 
     @field_validator("idea_dir")
@@ -512,6 +586,19 @@ class ServerConfig(_Model):
             raise ValueError(f"idea_dir is only for {_IDEA_ADAPTER}")
         return _absolute(value)
 
+    @field_validator("host_instance")
+    @classmethod
+    def _host_instance_check(cls, value: str | None, info: ValidationInfo) -> str | None:
+        if value is None:
+            return None
+        if info.data.get("adapter") != _IDEA_STATICA_ADAPTER:
+            raise ValueError(f"host_instance is only for {_IDEA_STATICA_ADAPTER}")
+        if not value.strip():
+            raise ValueError("host_instance must be an install directory or a version")
+        if "/" in value or "\\" in value:  # a directory is absolute; a version is a bare number
+            return _absolute(value)
+        return value
+
     @model_validator(mode="after")
     def _idea_section(self) -> Self:
         if self.adapter != _IDEA_ADAPTER:
@@ -522,6 +609,24 @@ class ServerConfig(_Model):
             raise ValueError("service_url is required for route rest")
         if _IDEA_ARG not in self.args:
             raise ValueError(f"args must contain {_IDEA_ARG}")
+        return self
+
+    @model_validator(mode="after")
+    def _idea_statica_section(self) -> Self:
+        """The idea-statica-mcp rules of spec 0020 section 4.2: a route, the toolsets the launcher passes, and the three
+        server timeouts in `args` (the launcher builds every other option)."""
+        if self.adapter != _IDEA_STATICA_ADAPTER:
+            return self
+        if self.route is None:
+            routes = ", ".join(_IDEA_STATICA_ROUTES)
+            raise ValueError(f"route is required for {_IDEA_STATICA_ADAPTER}: one of {routes}")
+        if not self.toolsets:
+            raise ValueError(
+                f"toolsets is required for {_IDEA_STATICA_ADAPTER}: the launcher passes them as --toolsets"
+            )
+        for flag in _IDEA_STATICA_TIMEOUT_FLAGS:
+            if not _flag_present(self.args, flag):
+                raise ValueError(f"args must contain {flag} (no server default ever governs a run)")
         return self
 
     @model_validator(mode="after")
@@ -558,7 +663,7 @@ class ServerConfig(_Model):
             if build.server_commit is not None or build.uv_lock_sha256 is not None or build.version is not None:
                 raise ValueError(
                     "build.server_commit, build.uv_lock_sha256 and build.version "
-                    "are only for etabs-mcp, safe-mcp, sap2000-mcp and generic-mcp"
+                    "are only for etabs-mcp, safe-mcp, sap2000-mcp, idea-statica-mcp and generic-mcp"
                 )
             if build.sasaah_commit is None:
                 raise ValueError("build.sasaah_commit is required")
