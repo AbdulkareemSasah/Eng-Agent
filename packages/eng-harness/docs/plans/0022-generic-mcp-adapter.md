@@ -80,11 +80,12 @@ tasks:
       - "packages/eng-harness/tests/replay/test_generic_resume.py"
     max_changed_lines: 250
     max_sessions: 3
+    # Amendment B-742: test_no_readback_tool_uses_check_model passes at the merge base (TF004); it stays in
+    # T4's test file as a regression test, covered by the task's other tests, outside tests_first.
     tests_first:
       - "packages/eng-harness/tests/workflow/adapters/test_generic_reconcile.py::test_outcomes_per_tool"
       - "packages/eng-harness/tests/workflow/adapters/test_generic_reconcile.py::test_unknown_without_reconcile_support"
       - "packages/eng-harness/tests/workflow/adapters/test_generic_reconcile.py::test_read_back_after_write"
-      - "packages/eng-harness/tests/workflow/adapters/test_generic_reconcile.py::test_no_readback_tool_uses_check_model"
       - "packages/eng-harness/tests/unit/adapters/test_generic_errors.py::test_mapping_table"
       - "packages/eng-harness/tests/replay/test_generic_resume.py::test_crash_matrix"
     covers: [AC8, AC9, AC10]
