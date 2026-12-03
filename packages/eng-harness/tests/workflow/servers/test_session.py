@@ -627,6 +627,62 @@ def test_idea_launcher_receives_no_audit_log(tmp_path: Path, launcher: Recording
     assert not (tmp_path / "run" / "servers" / "idea-main-audit.jsonl").exists()
 
 
+def test_idea_statica_launcher_receives_argv(tmp_path: Path, launcher: RecordingLauncher) -> None:
+    """Plan 0020 T1 (spec 0020 section 4.2): the launcher starts idea-statica-mcp with the argv it builds from the
+    section: the toolsets, the route as host mode, the service URL and host instance, the timeouts from args, the run
+    folder and the launcher constants. A wrapper program stands in for the server executable (the paged double)."""
+    from eng_harness.servers import ServerConfig
+
+    wrapper = tmp_path / "idea-statica-mcp"
+    wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{_paged(tmp_path)}" "$@"\n')
+    wrapper.chmod(0o755)
+    section = ServerConfig.model_validate(
+        {
+            "adapter": "idea-statica-mcp",
+            "command": str(wrapper),
+            "args": ["--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"],
+            "route": "rest",
+            "service_url": "http://127.0.0.1:5000",
+            "host_instance": "24.1",
+            "toolsets": ["core", "file", "read", "edit", "link", "analysis", "results", "define"],
+            "audit_log": False,
+            "client_grace_s": 5,
+            "shutdown_grace_s": 5,
+            "build": {"server_commit": "a" * 40, "uv_lock_sha256": "b" * 64, "version": "0.1.0"},
+            "host_key": "idea",
+            "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 42}},
+        }
+    )
+
+    async def body(manager: ServerManager) -> None:
+        assert len(await manager.list_tools("idea", "main")) == 5
+
+    _run(tmp_path, ServersConfig(servers={"idea": section}), launcher, body)
+    expected = [
+        "--toolsets",
+        "core,file,read,edit,link,analysis,results,define",
+        "--host-mode",
+        "rest",
+        "--host-instance",
+        "24.1",
+        "--service-url",
+        "http://127.0.0.1:5000",
+        "--timeout-fast",
+        "10",
+        "--timeout-normal",
+        "60",
+        "--timeout-long",
+        "7200",
+        "--workspace",
+        str(tmp_path / "run"),
+        "--log-level",
+        "warning",
+        "--include-unverified",
+    ]
+    assert json.loads((tmp_path / "run" / "argv.json").read_text()) == expected
+    assert launcher.specs[0].argv == [str(wrapper), *expected]
+
+
 def test_safe_build_mismatch_stops_run(tmp_path: Path) -> None:
     """Spec 0008 AC4: a SAFE build/fingerprint mismatch stops the run before journaling or any model open."""
     from fakes.ports import FakeApprovalPort, FakeCalcPort, FakeInputPort

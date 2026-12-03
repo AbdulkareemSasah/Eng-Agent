@@ -572,6 +572,154 @@ def test_idea_env_keys_refused(tmp_path: Path, name: str) -> None:
 
 SAP2000_PROGRAM = '\n[host_programs.sap2000]\nexecutables = ["SAP2000.exe"]\n'
 
+# ---- Plan 0020 T1: the idea-statica-mcp section (spec 0020 section 4.2, AC1) ----
+_IDS_URL = "http://127.0.0.1:5000"
+_IDS_COMMIT, _IDS_LOCK = "c" * 40, "d" * 64
+_IDS_TOOLSETS = (
+    '["core", "file", "read", "edit", "link", "analysis", "results", "define"]'  # all but view (section 4.4)
+)
+_IDS_TIMEOUTS = '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"'
+_IDS_BUILD = f'build = {{ server_commit = "{_IDS_COMMIT}", uv_lock_sha256 = "{_IDS_LOCK}", version = "0.1.0" }}'
+_IDS_ROLE = '[servers.idea.roles.main]\nclasses = ["session", "call", "long"]\ncall_timeout_s = 10\n'
+_IDS_SECOND = _IDS_ROLE + '[servers.idea.roles.long]\nclasses = ["long"]\ncall_timeout_s = 20\n'
+_IDS_NARROW = '[servers.idea.roles.main]\nclasses = ["session", "call"]\ncall_timeout_s = 10\n'
+
+
+def _idea_statica(
+    *,
+    route: str | None = "legacy21",
+    args: str = _IDS_TIMEOUTS,
+    toolsets: str | None = _IDS_TOOLSETS,
+    audit: str = "audit_log = false",
+    build: str = _IDS_BUILD,
+    extra: str = "",
+    roles: str = _IDS_ROLE,
+) -> str:
+    """A `[servers.idea]` section of spec 0020 section 4.2 (plan 0020 T1); `extra` holds the section's own keys."""
+    keys = [] if route is None else [f'route = "{route}"']
+    if toolsets is not None:
+        keys.append(f"toolsets = {toolsets}")
+    body = "\n".join([*keys, audit, extra])
+    return f"""
+[servers.idea]
+adapter = "idea-statica-mcp"
+command = "/opt/idea-statica-mcp"
+args = [{args}]
+client_grace_s = 5
+{build}
+host_key = "idea"
+{body}
+{roles}
+"""
+
+
+def test_idea_statica_server_section(tmp_path: Path) -> None:
+    """AC1: the idea-statica-mcp section with one role `main`, a route, the toolsets, the timeouts and the pin loads."""
+    rest = _idea_statica(route="rest", extra=f'service_url = "{_IDS_URL}"\nhost_instance = "/opt/idea"')
+    server = load_servers_config(_write(tmp_path, rest)).servers["idea"]
+    assert (server.adapter, server.product, server.host_key) == ("idea-statica-mcp", "IDEA", "idea")
+    assert (server.route, server.service_url, server.host_instance) == ("rest", _IDS_URL, "/opt/idea")
+    assert server.toolsets == ("core", "file", "read", "edit", "link", "analysis", "results", "define")
+    assert server.args == ("--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200")
+    assert (server.build.server_commit, server.build.uv_lock_sha256, server.build.version) == (
+        _IDS_COMMIT,
+        _IDS_LOCK,
+        "0.1.0",
+    )
+    # The shared machinery (build check, doctor) reads the normalized commit and version (spec 0020 section 4.3).
+    assert (server.build.sasaah_commit, server.build.server_info_version) == (_IDS_COMMIT, "0.1.0")
+    assert server.build.exe_sha256 is None
+    assert server.audit_log is False
+    assert tuple(server.roles) == ("main",)
+    assert server.roles["main"].classes == ("session", "call", "long")
+    assert server.roles["main"].call_timeout_s == 10
+    legacy = load_servers_config(_write(tmp_path, _idea_statica(route="legacy21"))).servers["idea"]
+    assert (legacy.route, legacy.service_url, legacy.host_instance) == ("legacy21", None, None)
+    version = _idea_statica(extra='host_instance = "24.1"')
+    assert load_servers_config(_write(tmp_path, version)).servers["idea"].host_instance == "24.1"
+    windows = _idea_statica(extra='host_instance = "C:\\\\Program Files\\\\IDEA"')
+    assert load_servers_config(_write(tmp_path, windows)).servers["idea"].host_instance == "C:\\Program Files\\IDEA"
+
+
+@pytest.mark.parametrize(
+    ("text", "key"),
+    [
+        (_idea_statica(roles=_IDS_SECOND), r"servers\.idea\.roles"),
+        (_idea_statica(roles=_IDS_ROLE.replace("roles.main", "roles.other")), r"servers\.idea\.roles"),
+        (_idea_statica(roles=_IDS_NARROW), r"servers\.idea\.roles"),
+        (_idea_statica(args=f'{_IDS_TIMEOUTS}, "--read-only"'), r"servers\.idea\.args: .*--read-only"),
+        (
+            _idea_statica(args=f'{_IDS_TIMEOUTS}, "--include-unverified"'),
+            r"servers\.idea\.args: .*--include-unverified",
+        ),
+        (_idea_statica(args=f'{_IDS_TIMEOUTS}, "--view-model"'), r"servers\.idea\.args: .*--view-model"),
+        (_idea_statica(args=f'{_IDS_TIMEOUTS}, "--toolsets", "core"'), r"servers\.idea\.args: .*--toolsets"),
+        (_idea_statica(args=f'{_IDS_TIMEOUTS}, "--host-mode", "rest"'), r"servers\.idea\.args: .*--host-mode"),
+        (_idea_statica(args=f'{_IDS_TIMEOUTS}, "--workspace", "/tmp/x"'), r"servers\.idea\.args: .*--workspace"),
+        (_idea_statica(args=f'{_IDS_TIMEOUTS}, "--disable-script"'), r"servers\.idea\.args: .*--disable-script"),
+        (_idea_statica(args=f'{_IDS_TIMEOUTS}, "--audit-log"'), r"servers\.idea\.args: .*--audit-log"),
+        (_idea_statica(args='"--timeout-fast", "10", "--timeout-normal", "60"'), r"servers\.idea: args must contain"),
+        (_idea_statica(args=_IDS_TIMEOUTS.replace('"7200"', '"soon"')), r"servers\.idea\.args: .*--timeout-long"),
+        (_idea_statica(route=None), r"servers\.idea: route is required"),
+        (_idea_statica(route="auto"), r"servers\.idea\.route"),
+        (_idea_statica(route="native"), r"servers\.idea\.route"),
+        (_idea_statica(route="legacy21", extra=f'service_url = "{_IDS_URL}"'), r"servers\.idea\.service_url"),
+        (_idea_statica(toolsets=None), r"servers\.idea: toolsets is required"),
+        (_idea_statica(toolsets='["core", "view"]'), r"servers\.idea\.toolsets"),
+        (_idea_statica(audit=""), r"servers\.idea\.audit_log"),
+        (_idea_statica(audit="audit_log = true"), r"servers\.idea\.audit_log"),
+        (
+            _idea_statica(build=f'build = {{ sasaah_commit = "{_IDS_COMMIT}", exe_sha256 = "{_IDS_LOCK}" }}'),
+            r"servers\.idea: build fields required for idea-statica-mcp: server_commit, uv_lock_sha256, version",
+        ),
+        (
+            _idea_statica(build=f'build = {{ uv_lock_sha256 = "{_IDS_LOCK}", version = "0.1.0" }}'),
+            r"build fields required for idea-statica-mcp: server_commit$",
+        ),
+        (
+            _idea_statica(build=f'build = {{ server_commit = "{_IDS_COMMIT}", version = "0.1.0" }}'),
+            r"build fields required for idea-statica-mcp: uv_lock_sha256$",
+        ),
+        (
+            _idea_statica(build=f'build = {{ server_commit = "{_IDS_COMMIT}", uv_lock_sha256 = "{_IDS_LOCK}" }}'),
+            r"build fields required for idea-statica-mcp: version$",
+        ),
+        (_idea_statica(extra='idea_dir = "/opt/idea"'), r"servers\.idea\.idea_dir"),
+        (_idea_statica(extra='product = "ETABS"'), r"servers\.idea\.product"),
+        (_idea_statica(extra='host_instance = "relative/idea"'), r"servers\.idea\.host_instance"),
+    ],
+)
+def test_idea_statica_forbidden_options(tmp_path: Path, text: str, key: str) -> None:
+    """AC1: a second role, `--read-only` and other flags, a missing or `auto` route, a missing pin field and any
+    option the launcher builds are load errors naming the field."""
+    with pytest.raises(ConfigError, match=key):
+        load_servers_config(_write(tmp_path, text))
+
+
+@pytest.mark.parametrize("url", ["http://10.0.0.5:5000", "http://example.com:5000", "https://u:p@127.0.0.1:5000"])
+def test_idea_statica_service_url_loopback_only(tmp_path: Path, url: str) -> None:
+    """AC1: the service URL of a rest section is loopback-only and credential-free; a legacy21 section refuses it."""
+    for ok in (_IDS_URL, "http://localhost:5000", "http://[::1]:5000"):
+        good = _idea_statica(route="rest", extra=f'service_url = "{ok}"')
+        assert load_servers_config(_write(tmp_path, good)).servers["idea"].service_url == ok
+    with pytest.raises(ConfigError) as caught:
+        load_servers_config(_write(tmp_path, _idea_statica(route="rest", extra=f'service_url = "{url}"')))
+    assert caught.value.key == "servers.idea.service_url"
+    with pytest.raises(ConfigError) as refused:
+        load_servers_config(_write(tmp_path, _idea_statica(route="legacy21", extra=f'service_url = "{_IDS_URL}"')))
+    assert refused.value.key == "servers.idea.service_url"
+
+
+@pytest.mark.parametrize("name", ["ENG_TIMEOUT_FAST", "IDEA_HOST_INSTANCE", "eng_workspace", "idea_service_url"])
+def test_idea_statica_env_keys_refused(tmp_path: Path, name: str) -> None:
+    """AC1: an `ENG_*` or `IDEA_*` key in `env` is refused (the launcher sets options by argument only)."""
+    with pytest.raises(ConfigError, match=rf"servers\.idea\.env: .*{name.upper()}") as caught:
+        load_servers_config(_write(tmp_path, _idea_statica(extra=f'env = {{ {name} = "1" }}')))
+    assert caught.value.key == "servers.idea.env"
+    other = _idea_statica(extra='env = { ENGINE = "1", MY_ENG_X = "2", IDEAS = "3" }')
+    assert set(load_servers_config(_write(tmp_path, other)).servers["idea"].env) == {"ENGINE", "MY_ENG_X", "IDEAS"}
+
+
 _ETABS_COMMIT = "e" * 40
 _ETABS_LOCK = "f" * 64
 _ETABS_VERSION = "0.1.0"
