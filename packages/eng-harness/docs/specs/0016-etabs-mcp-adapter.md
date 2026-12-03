@@ -220,6 +220,16 @@ real engine with the real `ToolPort` and `HostPort` of this spec against the syn
   `tests/workflow/edit_cycle/test_etabs_cycle.py::test_edits_through_etabs_tools`,
   `tests/workflow/edit_cycle/test_etabs_cycle.py::test_save_and_restore_through_port`.
 
+### 3.12 CLI wiring through `build_ports` **[changed: B-736]**
+
+- AC27. Given a `harness.toml` with one `[servers.<name>]` section (`adapter = "etabs-mcp"`, the §4.2 shape),
+  when `build_ports` runs, then the returned tool port is the `EtabsToolPort` over the merged T5 builders and
+  T6 readers with the T10 composed reads, and the host port is the `EtabsHostPort` over the merged T3 session
+  operations; an `etabs_*` tool outside the allowlist still gives `INVALID_ARGUMENT` with nothing sent (AC7 holds
+  through `build_ports`). Tests:
+  `tests/workflow/adapters/test_etabs_build_ports.py::test_etabs_section_wires_host_and_tool_ports`,
+  `::test_composed_read_served_through_build_ports`.
+
 ## 4. Design
 
 ### 4.1 Package layout
