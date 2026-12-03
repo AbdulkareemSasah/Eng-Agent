@@ -218,7 +218,7 @@ def test_model_state_parts_and_kinds(
         assert loads["combinations"][0]["items"][0]["case"]["case"] == "CASE1"
         joint_loads: Any = store.payload(str(answer.summary["joint_loads"]))
         assert [(row["joint"], row["pattern"]) for row in joint_loads["loads"]] == [("P1", "Dead")]
-        assert (joint_loads["loads"][0]["fx_kn"], joint_loads["loads"][0]["fz_kn"]) == (10.0, -150.0)
+        assert (joint_loads["loads"][0]["FX_kN"], joint_loads["loads"][0]["FZ_kN"]) == (10.0, -150.0)
         supports: Any = store.payload(str(answer.summary["soil_supports"]))
         assert [prop["name"] for prop in supports["properties"]] == ["SOIL"]
         assert [(row["area"], row["property"]) for row in supports["assignments"]] == [("A1", "SOIL")]
