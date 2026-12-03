@@ -30,13 +30,9 @@ _TOOLS: dict[str, Any] = {
 
 def _git(path: Path, *args: str) -> str:
     """One git command in `path` with a fixed identity; the fixture commit is never signed."""
-    done = subprocess.run(
-        ["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", *args],
-        cwd=path,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    identity = ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"]
+    argv = ["git", *identity, *args]
+    done = subprocess.run(argv, cwd=path, check=True, capture_output=True, text=True)  # noqa: S603  # B-739: fixture git
     return done.stdout.strip()
 
 
@@ -58,7 +54,8 @@ def _section(checkout: str, commit: str, lock_sha: str) -> ServerConfig:
 [servers.revit]
 adapter = "revit-mcp"
 command = "/usr/bin/uv"
-args = ["run", "--project", "{checkout}", "revit-mcp", "serve", "--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "600"]
+args = ["run", "--project", "{checkout}", "revit-mcp", "serve",
+  "--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "600"]
 checkout = "{checkout}"
 toolsets = ["core", "read", "structure_read"]
 client_grace_s = 5
@@ -100,7 +97,7 @@ def _refused(check: ServerCheck) -> str:
 
 
 def test_build_check_reasons(tmp_path: Path) -> None:
-    """AC3: the build check reads HEAD, the uv.lock hash and the Revit year off the checkout and names the first cause."""
+    """AC3: the build check reads HEAD, the uv.lock hash and the Revit year, and names the first cause."""
     from eng_harness.servers._buildcheck import check_revit_mcp_build, observe_checkout
 
     checkout, commit = _checkout(tmp_path / "revit-mcp")
@@ -130,7 +127,9 @@ def test_build_check_reasons(tmp_path: Path) -> None:
     assert "revit_list_levels" in _refused(tool)
 
     moved = _section(checkout.as_posix(), "0" * 40, _LOCK_SHA)
-    head = check_revit_mcp_build("revit", moved.build, _expectation("0" * 40), _seen(), observe_checkout(checkout), year=2026)
+    head = check_revit_mcp_build(
+        "revit", moved.build, _expectation("0" * 40), _seen(), observe_checkout(checkout), year=2026
+    )
     assert "HEAD" in _refused(head)
 
     (checkout / "uv.lock").write_bytes(b"# edited after the pin\n")

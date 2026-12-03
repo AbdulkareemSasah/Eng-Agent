@@ -589,12 +589,15 @@ op_id_param = "op_id"
 _REVIT_MCP_COMMIT = "7" * 40
 _REVIT_MCP_LOCK = "6" * 64
 _REVIT_MCP_VERSION = "0.1.0"
-_REVIT_MCP_TOOLS: dict[str, Any] = {"revit_get_server_info": {"type": "object"}, "revit_list_levels": {"type": "object"}}
+_REVIT_MCP_TOOLS: dict[str, Any] = {
+    "revit_get_server_info": {"type": "object"},
+    "revit_list_levels": {"type": "object"},
+}
 
 
 def test_revit_mcp_pins() -> None:
     """AC3: the revit-mcp build check names the first cause of a mismatch (HEAD, the uv.lock hash, the server
-    version, the tool list, the fingerprint or the Revit year) and labels the build with the commit and the lock hash."""
+    version, the tool list, the fingerprint or the Revit year) and labels the build with the commit and lock hash."""
     from eng_harness.servers._buildcheck import CheckoutObserved, check_revit_mcp_build
 
     pin = BuildPin(server_commit=_REVIT_MCP_COMMIT, uv_lock_sha256=_REVIT_MCP_LOCK, version=_REVIT_MCP_VERSION)
