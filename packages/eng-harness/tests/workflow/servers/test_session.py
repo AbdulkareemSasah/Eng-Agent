@@ -631,33 +631,37 @@ def test_idea_statica_launcher_receives_argv(tmp_path: Path, launcher: Recording
     """Plan 0020 T1 (spec 0020 section 4.2): the launcher starts idea-statica-mcp with the argv it builds from the
     section: the toolsets, the route as host mode, the service URL and host instance, the timeouts from args, the run
     folder and the launcher constants. A wrapper program stands in for the server executable (the paged double)."""
-    from eng_harness.servers import ServerConfig
-
     wrapper = tmp_path / "idea-statica-mcp"
     wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{_paged(tmp_path)}" "$@"\n')
     wrapper.chmod(0o755)
-    section = ServerConfig.model_validate(
+    # The raw section is validated once, by ServersConfig, as the etabs-mcp and safe-mcp tests do: a normalized
+    # ServerConfig instance passed back in is validated again, and its standalone pin is then refused.
+    config = ServersConfig.model_validate(
         {
-            "adapter": "idea-statica-mcp",
-            "command": str(wrapper),
-            "args": ["--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"],
-            "route": "rest",
-            "service_url": "http://127.0.0.1:5000",
-            "host_instance": "24.1",
-            "toolsets": ["core", "file", "read", "edit", "link", "analysis", "results", "define"],
-            "audit_log": False,
-            "client_grace_s": 5,
-            "shutdown_grace_s": 5,
-            "build": {"server_commit": "a" * 40, "uv_lock_sha256": "b" * 64, "version": "0.1.0"},
-            "host_key": "idea",
-            "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 42}},
+            "servers": {
+                "idea": {
+                    "adapter": "idea-statica-mcp",
+                    "command": str(wrapper),
+                    "args": ["--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"],
+                    "route": "rest",
+                    "service_url": "http://127.0.0.1:5000",
+                    "host_instance": "24.1",
+                    "toolsets": ["core", "file", "read", "edit", "link", "analysis", "results", "define"],
+                    "audit_log": False,
+                    "client_grace_s": 5,
+                    "shutdown_grace_s": 5,
+                    "build": {"server_commit": "a" * 40, "uv_lock_sha256": "b" * 64, "version": "0.1.0"},
+                    "host_key": "idea",
+                    "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 42}},
+                }
+            }
         }
     )
 
     async def body(manager: ServerManager) -> None:
         assert len(await manager.list_tools("idea", "main")) == 5
 
-    _run(tmp_path, ServersConfig(servers={"idea": section}), launcher, body)
+    _run(tmp_path, config, launcher, body)
     expected = [
         "--toolsets",
         "core,file,read,edit,link,analysis,results,define",
