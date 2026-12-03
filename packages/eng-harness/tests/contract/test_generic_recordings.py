@@ -3,10 +3,11 @@
 The session runs against the synthetic fake as a real process through record mode (the
 recording proxy wrapping the harness transport, which is server-neutral), so every `tools/list`
 and `tools/call` request and reply is written and sanitized exactly as in 0002 section 4.8.1.
-Every recorded reply then runs through the generic port (error mapping, reply parsing, the
-declared read-back and reconcile tools) with no fake process behind it; a real recording whose
-reply field names differ from what the port reads fails here. No live recording exists yet, so
-only the synthetic case runs; no skip marker is added for the missing owner recording.
+Every recorded reply then runs through the generic port's call path (reply parsing and the
+`HOST_ERROR` of error replies) with no fake process behind it; a real recording whose reply field
+names differ from what the port reads fails here. The reconcile, read-back and error-table replays
+belong to the T4 settlement half (plan 0022 T4) and are not run here. No live recording exists yet,
+so only the synthetic case runs; no skip marker is added for the missing owner recording.
 """
 
 import json
@@ -25,11 +26,10 @@ from mcp.client.stdio import get_default_environment
 from eng_harness.adapters._args import HostTarget
 from eng_harness.adapters._envelope import parse_reply
 from eng_harness.adapters._ledger import WriteLedger
-from eng_harness.adapters.generic_mcp._errors import GenericErrorMapper, parse_generic_error_reply
 from eng_harness.adapters.generic_mcp._profile import load_profile
 from eng_harness.adapters.generic_mcp._toolport import GenericToolPort
-from eng_harness.ports import Reconciliation, ServerCheck
-from eng_harness.servers import CallEffect, Recording, RecordMode, ServersConfig, verify_manifest
+from eng_harness.ports import ServerCheck
+from eng_harness.servers import Recording, RecordMode, ServersConfig, verify_manifest
 from eng_harness.servers._buildcheck import tool_list_fingerprint
 from eng_harness.servers._launcher import JobPolicy, LaunchSpec
 from eng_harness.servers._platform import platform_inspector, platform_launcher
@@ -178,16 +178,6 @@ async def _replay_call(port: GenericToolPort, exchange: Any) -> Any:
     return await port.call(exchange.tool, exchange.arguments, op_id=op_id, model=None, approved=True)
 
 
-async def _replay_readback(port: GenericToolPort, add_arguments: dict[str, Any]) -> Any:
-    """Replay the second recorded check as the write's read-back."""
-    return await port.read_back("test_add_entities", add_arguments)
-
-
-async def _replay_reconcile(port: GenericToolPort, add_arguments: dict[str, Any]) -> Any:
-    """Replay the recorded reconcile through the port."""
-    return await port.reconcile("test_add_entities", add_arguments, add_arguments["op_id"])
-
-
 def _port(host: RecordedHost, run_dir: Path, store: Any, ids: SeededIdSource, clock: Any) -> GenericToolPort:
     """The generic ToolPort over the recording (the fake answers nothing at replay time)."""
     profile = _profile()
@@ -260,19 +250,11 @@ def test_adapter_on_recordings(
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     port = _port(recording, run_dir, store, ids, clock)
-    mapper = GenericErrorMapper(ids)
     assert {exchange.tool for exchange in recording.calls} == profiled
-    seen_checks = 0
-    add_arguments: dict[str, Any] = {}
     for exchange in recording.calls:
         label = f"{recording.directory.name}: {exchange.seq} {exchange.tool}"
         assert exchange.result is not None, (label, exchange.error)
         if exchange.result.get("isError"):
-            reply = parse_generic_error_reply(exchange.result)
-            assert reply is not None, label
-            assert reply.code == "NOT_SUPPORTED_BY_VERSION", label
-            detail = mapper.map(reply, effect=CallEffect.READ, tool=exchange.tool, op_id="recorded")
-            assert detail.code is ErrorCode.NOT_SUPPORTED_BY_VERSION, label
             failed = anyio.run(_replay_call, port, exchange)
             assert isinstance(failed, FailureEnvelope), label
             assert failed.error.code is ErrorCode.HOST_ERROR, label
@@ -285,21 +267,6 @@ def test_adapter_on_recordings(
             assert str(body["data"]["drawing_id"]).startswith("drw_"), label
         elif exchange.tool == "test_add_entities":
             assert body["data"]["change_set"]["handles"], label
-            add_arguments = dict(exchange.arguments)
-        if exchange.tool == "test_check_model":
-            seen_checks += 1
-            if seen_checks == 2:
-                read = anyio.run(_replay_readback, port, add_arguments)
-                assert isinstance(read, SuccessEnvelope), label
-                stored = store.payload(read.result_id)
-                assert stored["value"]["data"]["issues"] == [], label
-                assert read.summary == {}, label
-                continue
-        if exchange.tool == "test_reconcile_operation":
-            found = anyio.run(_replay_reconcile, port, add_arguments)
-            assert isinstance(found, Reconciliation), label
-            assert found.outcome == "applied", label
-            continue
         envelope = anyio.run(_replay_call, port, exchange)
         assert isinstance(envelope, SuccessEnvelope), label
     assert recording.unused() == []
