@@ -11,6 +11,7 @@ import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from importlib import resources
 from pathlib import Path, PureWindowsPath
 from typing import Any, Protocol, TextIO
 
@@ -23,6 +24,7 @@ from pydantic import BaseModel, ConfigDict
 from eng_harness.adapters import Allowlist
 from eng_harness.adapters.csi import csi_allowlist
 from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
+from eng_harness.adapters.generic_mcp._profile import GenericProfile, load_profile
 from eng_harness.adapters.idea import idea_allowlist
 from eng_harness.adapters.idea._replies import parse_status as parse_idea_status
 from eng_harness.adapters.sap2000_mcp import sap2000_mcp_allowlist
@@ -47,6 +49,7 @@ _ETABS_ADAPTER = "etabs-mcp"  # spec 0016 section 4.2
 _ETABS_STATUS_TOOL = "etabs_get_server_info"  # the build check status tool (plan 0016 T3)
 _SAP2000_ADAPTER = "sap2000-mcp"  # spec 0018 section 4.1
 _SAP2000_STATUS_TOOL = "sap_get_server_info"  # the session-start status tool (spec 0018 section 4.3)
+_GENERIC_ADAPTER = "generic-mcp"  # spec 0022 section 4.1: one adapter for every non-CSI server
 # Spec 0011 section 4.4: bridge-destructive MCP names (kind destructive).
 _REVIT_DESTRUCTIVE = frozenset(
     {
@@ -211,7 +214,7 @@ class DoctorDeps:
     location: LocationProbe
     programs: Any
     roles: Any
-    allowlist_for: Callable[[str], Allowlist | None]
+    allowlist_for: Callable[[str], Allowlist | GenericProfile | None]
     inspector: ProcessInspector
     tokens: Any | None
     home: Path
@@ -297,6 +300,9 @@ def _collect(config: ServersConfig, deps: DoctorDeps, show: bool, extra: Sequenc
     missed, statuses = RoleFacts({}, None, "the role was not inspected"), []
     revit_providers: list[CheckProvider] = []
     for name, server in config.servers.items():
+        looked_up = deps.allowlist_for(server.adapter)
+        # A profile is only meaningful on its own adapter; anywhere else the section has no allowlist.
+        allow = None if isinstance(looked_up, GenericProfile) else looked_up
         shown, path, title = _shown(server.command, show), Path(server.command), f"server executable {name}"
         if server.adapter == _SAP2000_ADAPTER:
             # Spec 0018 section 4.10: the command exists; there is no exe hash, so no digest
@@ -313,7 +319,6 @@ def _collect(config: ServersConfig, deps: DoctorDeps, show: bool, extra: Sequenc
             digest, pin = hashlib.sha256(path.read_bytes()).hexdigest(), server.build.exe_sha256
             state = "matches" if digest == pin else "differs from"
             rows.append(_row(title, "ok" if digest == pin else "fail", f"{shown} SHA-256 {digest} {state} {pin}"))
-        allow = deps.allowlist_for(server.adapter)
         if server.adapter == _REVIT_ADAPTER:
             # AC32: Revit checks are a CheckProvider; CSI fingerprint/flags do not apply.
             revit_providers.append(RevitChecks(name, server, facts, show))
@@ -331,6 +336,14 @@ def _collect(config: ServersConfig, deps: DoctorDeps, show: bool, extra: Sequenc
             # AC20: the standalone pin, server-info and fingerprint rows on the single role.
             role_name = next(iter(server.roles))
             rows.extend(_sap2000_checks(name, role_name, server, facts.get((name, role_name)) or missed, allow))
+            continue
+        if server.adapter == _GENERIC_ADAPTER:
+            # AC11: the profiled-server rows replace the CSI fingerprint and flags (the single topology
+            # serves every class on its one role); the profile comes from the injected lookup in tests
+            # and from the packaged profiles in production.
+            role_name = next(iter(server.roles))
+            profile = looked_up if isinstance(looked_up, GenericProfile) else _doctor_profile(server.profile)
+            rows.extend(_generic_checks(name, role_name, server, facts.get((name, role_name)) or missed, profile))
             continue
         for role in server.roles:
             hit = facts.get((name, role)) or missed
@@ -370,8 +383,9 @@ def _collect(config: ServersConfig, deps: DoctorDeps, show: bool, extra: Sequenc
     rows.append(_locks(config, deps))
     found: dict[str, str] = {}
     for server in config.servers.values():
-        if (allow := deps.allowlist_for(server.adapter)) is not None:
-            found.update(allow.unreleased_tools())
+        # A reviewed profile serves every tool it declares, so only an allowlist names unreleased tools.
+        if isinstance(packaged := deps.allowlist_for(server.adapter), Allowlist):
+            found.update(packaged.unreleased_tools())
     found.update(config.unreleased_tools())
     released = ", ".join(f"{name} ({record})" for name, record in sorted(found.items()))
     rows.append(_row("unreleased tools", "warn" if found else "ok", released or "none"))
@@ -556,6 +570,116 @@ def _sap2000_fingerprint(name: str, role: str, facts: RoleFacts, allowlist: Allo
     return _row(title, "ok", "matches the allowlist")
 
 
+def _doctor_profile(name: str | None) -> GenericProfile | None:
+    """The packaged generic-mcp profile `profiles/<name>.toml`; None when the section names none it ships."""
+    if not name:
+        return None
+    try:
+        text = (
+            resources.files("eng_harness.adapters.generic_mcp")
+            .joinpath(f"profiles/{name}.toml")
+            .read_text(encoding="utf-8")
+        )
+    except OSError:
+        return None
+    return load_profile(text, f"profiles/{name}.toml")
+
+
+def _generic_status_tool(profile: GenericProfile) -> str:
+    """The status tool of a profiled server: its first read-kind tool (the server-info read first)."""
+    for tool in profile.tools:
+        if tool.kind == "read":
+            return tool.name
+    return profile.tools[0].name
+
+
+def _generic_checks(
+    name: str, role: str, server: ServerConfig, facts: RoleFacts, profile: GenericProfile | None
+) -> list[Check]:
+    """Profiled-server doctor rows (plan 0022 T5; spec 0022 AC11): pin, live version, tool-list fingerprint.
+
+    The CSI `read_only`/`script_enabled` flags have no twin on a generic-mcp server: these rows check
+    the pinned profile build (the owner commit and lock beside the version, or the version alone for a
+    third-party pin), the live status reply's version against the pin, and the live tool list against
+    the profile instead.
+    """
+    if profile is None:
+        missed = "no profile is packaged for this adapter"
+        return [
+            _row(f"generic-mcp pinned build {name}", "fail", missed),
+            _row(f"server status {name}", "fail", missed),
+            _row(f"tool-list fingerprint {name}/{role}", "fail", missed),
+        ]
+    commit, want_commit = server.build.server_commit, profile.build.server_commit
+    lock, want_lock = server.build.uv_lock_sha256, profile.build.uv_lock_sha256
+    version, want_version = server.build.server_info_version, profile.build.version
+    problems = [
+        detail
+        for seen, detail in (
+            (commit == want_commit, f"commit {commit} is not the pinned {want_commit}"),
+            (lock == want_lock, f"uv_lock {lock} is not the pinned {want_lock}"),
+            (version == want_version, f"version {version} is not the pinned {want_version}"),
+        )
+        if not seen
+    ]
+    if want_commit is None:
+        build = f"version {version} (third-party pin: no owner commit)"
+    else:
+        short = lock[:12] if isinstance(lock, str) else lock
+        build = f"commit {commit}, version {version}, uv_lock {short}"
+    detail = build if not problems else f"{build}; {'; '.join(problems)}"
+    rows = [_row(f"generic-mcp pinned build {name}", "ok" if not problems else "fail", detail)]
+    rows.append(_generic_status_row(name, facts, profile))
+    rows.append(_generic_fingerprint_row(name, role, facts, profile))
+    rows.append(_generic_converters(name, facts.status))
+    return rows
+
+
+def _generic_status_row(name: str, facts: RoleFacts, profile: GenericProfile) -> Check:
+    """The live status reply's version against the pin (the profile's first read-kind tool reports it)."""
+    tool = _generic_status_tool(profile)
+    title = f"{tool} {name}"
+    if facts.error is not None or facts.status is None:
+        return _row(title, "fail", facts.error or f"{title} gave no JSON object")
+    data = facts.status.get("data")
+    if not isinstance(data, dict):
+        return _row(title, "fail", "the reply is not a success envelope")
+    version = data.get("version")
+    want = profile.build.version
+    if not isinstance(version, str) or not version:
+        return _row(title, "fail", f"{title} version is missing")
+    if version != want:
+        return _row(title, "fail", f"version {version} is not the pinned {want}")
+    return _row(title, "ok", f"version {version}; server {data.get('server', data.get('server_name'))}")
+
+
+def _generic_fingerprint_row(name: str, role: str, facts: RoleFacts, profile: GenericProfile) -> Check:
+    """The live `tools/list` fingerprint against the profile (no read_only flags on this path)."""
+    title = f"tool-list fingerprint {name}/{role}"
+    if facts.error and not facts.tools:
+        return _row(title, "fail", facts.error)
+    names = {tool.name for tool in profile.tools}
+    missing = sorted(names - facts.tools.keys())
+    if missing:
+        return _row(title, "fail", f"profiled tool {', '.join(missing)} is not listed")
+    seen = {tool: schema for tool, schema in facts.tools.items() if tool in names}
+    if tool_list_fingerprint(seen) != profile.fingerprint:
+        return _row(title, "fail", "differs from the profile")
+    return _row(title, "ok", "matches the profile")
+
+
+def _generic_converters(name: str, status: Mapping[str, Any] | None) -> Check:
+    """The converter probe (spec 0022 AC11): informational, a missing reply or map only warns."""
+    title = f"converters {name}"
+    data = status.get("data") if isinstance(status, dict) else None
+    capabilities = data.get("capabilities") if isinstance(data, dict) else None
+    if not isinstance(capabilities, dict):
+        if not isinstance(data, dict):
+            return _row(title, "warn", "no status reply to read converters from")
+        return _row(title, "warn", "the status reply names no converters (DXF needs none)")
+    return _row(title, "ok", "converters " + json.dumps(capabilities, sort_keys=True))
+
+
 def _level(name: str, rid: int | None, *, host: bool) -> Check:
     if rid is None:
         detail = "token cannot be read" if host else "the process token cannot be read"
@@ -633,6 +757,17 @@ async def _one(manager: ServerManager, server: str, role: str, *, status_tool: s
     return RoleFacts({tool.name: tool.input_schema for tool in listed}, status, None)
 
 
+async def _one_generic(manager: ServerManager, server: str, role: str, profile: GenericProfile | None) -> RoleFacts:
+    """Live facts of a generic-mcp role: the tool list, and the profile's status-tool reply (spec 0022 AC11)."""
+    if profile is None:
+        try:
+            listed = await manager.list_tools(server, role)
+        except ToolFailed as error:
+            return RoleFacts({}, None, error.detail.message)
+        return RoleFacts({tool.name: tool.input_schema for tool in listed}, None, None)
+    return await _one(manager, server, role, status_tool=_generic_status_tool(profile))
+
+
 async def _gather(config: ServersConfig, run_dir: Path, launcher: ProcessLauncher) -> dict[tuple[str, str], RoleFacts]:
     status_tools = {
         _REVIT_ADAPTER: _REVIT_STATUS_TOOL,
@@ -643,10 +778,20 @@ async def _gather(config: ServersConfig, run_dir: Path, launcher: ProcessLaunche
     pairs = [
         (name, role, status_tools.get(server.adapter, _CSI_STATUS_TOOL))
         for name, server in config.servers.items()
+        if server.adapter != _GENERIC_ADAPTER
+        for role in server.roles
+    ]
+    generic = [
+        (name, role, _doctor_profile(server.profile))
+        for name, server in config.servers.items()
+        if server.adapter == _GENERIC_ADAPTER
         for role in server.roles
     ]
     async with ServerManager(config, run_dir, launcher=launcher) as manager:
-        return {(name, role): await _one(manager, name, role, status_tool=tool) for name, role, tool in pairs}
+        found = {(name, role): await _one(manager, name, role, status_tool=tool) for name, role, tool in pairs}
+        for name, role, profile in generic:
+            found[(name, role)] = await _one_generic(manager, name, role, profile)
+        return found
 
 
 def _windows_rid(pid: int | None) -> int | None:
