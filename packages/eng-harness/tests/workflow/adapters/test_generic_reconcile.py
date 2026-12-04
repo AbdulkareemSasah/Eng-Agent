@@ -165,6 +165,72 @@ effect = "read"
 """
 
 
+def test_unknown_without_reconcile_support(
+    tmp_path: Path,
+    control: Path,
+    store: ResultStore,
+    run_dir: Path,
+    ids: SeededIdSource,
+    clock: FixedClock,
+) -> None:
+    """AC8: a profiled server without op_id or reconcile support gives unknown after a crash, never a resend."""
+
+    async def body() -> None:
+        config = _config(tmp_path, control)
+        manager = ServerManager(config, tmp_path / "run")
+        async with manager:
+            profile = load_profile(_VARIANT, "variant.toml")
+            ledger = WriteLedger(run_dir)
+            caller = _Recorder(manager, ledger)
+            port = GenericToolPort(
+                profile=profile,
+                schemas=_schemas(),
+                target=TARGET,
+                config=config,
+                server="test",
+                caller=caller,
+                store=store,
+                ledger=ledger,
+                clock=clock,
+                ids=ids,
+                check=CHECK,
+            )
+            assert port.supports_reconcile("test_add_entities") is False
+            assert port.supports_reconcile("test_nothing") is False
+            opened = await port.call("test_open_drawing", {"path": "plan.dxf"}, op_id="op-o", model=None)
+            assert isinstance(opened, SuccessEnvelope)
+            drawing_id = cast(dict[str, Any], store.payload(opened.result_id)["value"])["data"]["drawing_id"]
+            _arm(control, "crash_during_call", "test_add_entities")
+            op = "op-cut-1"
+            lost = await port.call(
+                "test_add_entities",
+                {"drawing_id": drawing_id, "items": [{"entity_type": "LINE"}], "op_id": op},
+                op_id=op,
+                model=None,
+                approved=True,
+            )
+            assert isinstance(lost, FailureEnvelope)
+            assert lost.error.code is ErrorCode.TIMEOUT_UNKNOWN_OUTCOME
+            assert lost.error.op_id == op
+            with pytest.raises(ContractError) as refused:
+                await port.reconcile(
+                    "test_add_entities", {"drawing_id": drawing_id, "items": [{"entity_type": "LINE"}]}, op
+                )
+            assert refused.value.detail.code is ErrorCode.INVALID_ARGUMENT
+            # Unknown by construction, escalated and never resent: only the open and the lost write went out.
+            assert [call[2] for call in caller.calls] == ["test_open_drawing", "test_add_entities"]
+            # Revive the role so the manager exits cleanly; the restart lost the session, which reads back as
+            # the drawing precondition (the port still carries the server's code on the call path).
+            revived = await port.call("test_list_entities", {"drawing_id": drawing_id}, op_id="op-r", model=None)
+            assert isinstance(revived, FailureEnvelope)
+            assert (revived.error.code, revived.error.host_code) == (
+                ErrorCode.HOST_ERROR,
+                "PRECONDITION_FAILED",
+            )
+
+    anyio.run(body)
+
+
 class _Recorder:
     """Record each host call like the sibling `SpyCaller`, for the variant-profile port of this file."""
 
@@ -239,6 +305,36 @@ def test_read_back_mismatch_is_an_error_issue(
             assert seen.summary == {"mismatch": "MODEL_CHANGED_OUTSIDE"}
             value = cast(dict[str, Any], rig.store.payload(seen.result_id)["value"])
             assert any(warning.get("code") == "MODEL_CHANGED_OUTSIDE" for warning in value["warnings"])
+
+    anyio.run(body)
+
+
+def test_no_readback_tool_uses_check_model(
+    tmp_path: Path,
+    control: Path,
+    store: ResultStore,
+    run_dir: Path,
+    ids: SeededIdSource,
+    clock: FixedClock,
+) -> None:
+    """AC9: with no declared read-back tool the port answers none; the read-back runs at the next check_model."""
+
+    async def body() -> None:
+        config = _config(tmp_path, control)
+        manager = ServerManager(config, tmp_path / "run")
+        async with manager:
+            rig = Rig(config, manager, store, run_dir, ids, clock)
+            await _open(rig)
+            assert await rig.port.read_back("test_list_entities", {"drawing_id": "drw_fake0001"}) is None
+            assert (
+                await rig.port.read_back(
+                    "test_import_drawing", {"path": "plan.dxf", "source_format": "dxf", "op_id": "op-rb-3"}
+                )
+                is None
+            )
+            assert rig.caller.calls == [
+                ("test", "main", "test_open_drawing", {"path": "plan.dxf", "drawing_units": "mm"}, CallEffect.READ)
+            ]
 
     anyio.run(body)
 
@@ -401,6 +497,21 @@ def test_reconcile_timeout_read_is_unknown(
         assert found.outcome == "unknown"
         report = cast(dict[str, Any], store.payload(found.evidence[0].ref)["value"])
         assert (report["status"], report["read_failed"]) == ("unknown", "TIMEOUT_UNKNOWN_OUTCOME")
+
+    anyio.run(body)
+
+
+def test_reconcile_invalid_arguments_send_nothing(
+    run_dir: Path, store: ResultStore, ids: SeededIdSource, clock: FixedClock
+) -> None:
+    """Arguments that violate the write schema fail `INVALID_ARGUMENT` before any reconcile read."""
+
+    async def body() -> None:
+        port, caller = _scripted(run_dir, store, ids, clock)
+        with pytest.raises(ContractError) as caught:
+            await port.reconcile("test_add_entities", {}, "op-1")
+        assert caught.value.detail.code is ErrorCode.INVALID_ARGUMENT
+        assert caller.calls == []
 
     anyio.run(body)
 
