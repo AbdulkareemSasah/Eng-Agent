@@ -438,18 +438,32 @@ def test_read_sends_no_confirm_even_when_approved(rig: Rig) -> None:
     assert "confirm" not in rig.caller.calls[-1][3]
 
 
-def test_port_surface_until_reconcile(rig: Rig) -> None:
-    """T3 serves describe, call and preview; reconcile refuses and read-back is empty until T4."""
-    assert rig.port.supports_reconcile("test_add_entities") is False
+def test_port_surface_with_reconcile(rig: Rig) -> None:
+    """T4 serves describe, call, preview, reconcile and read-back; unprofiled tools still refuse."""
+    from eng_harness.ports import Reconciliation
+
+    assert rig.port.supports_reconcile("test_add_entities") is True
+    assert rig.port.supports_reconcile("test_list_entities") is False
     assert rig.port.supports_reconcile("test_nothing") is False
     assert rig.port.unreleased_tools() == {}
-    with pytest.raises(ContractError) as refused:
-        asyncio.run(rig.port.reconcile("test_add_entities", {}, op_id="op-1"))
-    assert refused.value.detail.code is ErrorCode.INVALID_ARGUMENT
     with pytest.raises(ContractError) as unknown:
         asyncio.run(rig.port.reconcile("test_nothing", {}, op_id="op-1"))
     assert unknown.value.detail.code is ErrorCode.INVALID_ARGUMENT
-    assert asyncio.run(rig.port.read_back("test_add_entities", {})) is None
+    rig.caller.body = {"ok": True, "data": {"op_id": "op-1", "status": "applied"}}
+    found = asyncio.run(rig.port.reconcile("test_add_entities", {"drawing_id": "d1", "items": [{"x": 1}]}, "op-1"))
+    assert isinstance(found, Reconciliation)
+    assert found.outcome == "applied"
+    assert len(found.evidence) == 1
+    rig.caller.body = {"ok": True, "data": {"issues": []}, "warnings": []}
+    seen = asyncio.run(rig.port.read_back("test_add_entities", {"drawing_id": "d1", "items": [{"x": 1}]}))
+    assert isinstance(seen, SuccessEnvelope)
+    assert seen.summary == {}
+    assert (
+        asyncio.run(
+            rig.port.read_back("test_import_drawing", {"path": "plan.dxf", "source_format": "dxf", "op_id": "op-2"})
+        )
+        is None
+    )
     with pytest.raises(ContractError):
         asyncio.run(rig.port.read_back("test_nothing", {}))
     preview = asyncio.run(
