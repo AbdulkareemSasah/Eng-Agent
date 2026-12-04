@@ -7,6 +7,7 @@ Revit extensions (plan 0011 T4; spec 0011 section 4.3): code-toolset hatch names
 
 import hashlib
 import re
+import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -75,6 +76,15 @@ class Observed:
     server_info: types.Implementation | None
     tools: Mapping[str, Any]
     status: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class CheckoutObserved:
+    """Facts read off a revit-mcp checkout (spec 0019 section 4.3): HEAD, the uv.lock hash and the Revit years."""
+
+    head: str | None  # `git rev-parse HEAD`; None without a `.git` or when git cannot answer
+    lock_sha256: str | None  # SHA-256 of `uv.lock`; None when the file cannot be read
+    years: frozenset[str]  # the stems of `versions/*.toml`: the Revit years the checkout supports
 
 
 def _strip(node: Any, names: bool = False) -> Any:
@@ -166,6 +176,56 @@ def check_build(
         ok=reason is None,
         reason=reason,
     )
+
+
+def observe_checkout(checkout: Path) -> CheckoutObserved:
+    """Read a revit-mcp checkout: HEAD through git (only with a `.git`), the uv.lock hash and the supported years."""
+    head: str | None = None
+    if (checkout / ".git").exists():
+        argv = ["git", "-C", str(checkout), "rev-parse", "HEAD"]
+        try:
+            done = subprocess.run(argv, capture_output=True, text=True, check=True)  # noqa: S603  # B-739: read-only git
+        except OSError, subprocess.SubprocessError:
+            head = None
+        else:
+            head = done.stdout.strip()
+    try:
+        lock: str | None = hashlib.sha256((checkout / "uv.lock").read_bytes()).hexdigest()
+    except OSError:
+        lock = None
+    years = frozenset(item.stem for item in (checkout / "versions").glob("*.toml"))
+    return CheckoutObserved(head=head, lock_sha256=lock, years=years)
+
+
+def check_revit_mcp_build(
+    server: str,
+    pin: BuildPin,
+    want: BuildExpectation,
+    seen: Observed,
+    checkout: CheckoutObserved,
+    *,
+    year: int | None = None,
+) -> ServerCheck:
+    """Compare a started revit-mcp server and its checkout with the pin (spec 0019 section 4.3, AC3).
+
+    Items 1 and 2 read the checkout: HEAD equals the pinned commit and the uv.lock hash equals the pinned hash. The
+    shared checks of spec 0002 section 4.3.4 (serverInfo version, listed tools, fingerprint) follow. `year` is the
+    attached Revit year (known once a model is bound); its `versions/<year>.toml` must exist. The first cause is the
+    reason. `build` is "<commit[:12]>+<lock sha256[:12]>". No executable is checked: a Python server pins none
+    (ADR-0037).
+    """
+    base = check_build(server, pin, want, seen, product=want.product)
+    failures = [
+        (checkout.head is None, "the checkout has no .git, so its HEAD cannot be read (spec 0019 section 4.2 rule 5)"),
+        (checkout.head != pin.server_commit, "checkout HEAD differs from the pinned commit"),
+        (checkout.lock_sha256 != pin.uv_lock_sha256, "uv.lock SHA-256 differs from the pinned build or cannot be read"),
+    ]
+    reason = next((why for failed, why in failures if failed), base.reason)
+    if reason is None and year is not None and str(year) not in checkout.years:
+        supported = ", ".join(sorted(checkout.years)) or "none"
+        reason = f"no versions/{year}.toml in the checkout (supported Revit years: {supported})"
+    build = f"{(pin.server_commit or '')[:12]}+{(pin.uv_lock_sha256 or '')[:12]}"
+    return base.model_copy(update={"build": build, "ok": reason is None, "reason": reason})
 
 
 def check_generic_build(server: str, want: GenericExpectation, seen: Observed) -> ServerCheck:
