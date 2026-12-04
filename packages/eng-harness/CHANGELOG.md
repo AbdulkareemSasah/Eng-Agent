@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- B-746 (plan 0018 T11): the sap2000-mcp dispatch in `build_ports`: a server section gets the SAP2000 run host port over the merged session operations and state reader, plus the `SapToolPort` with its error mapper and reconciler (`adapters/__init__.py`).
 - B-743 (plan 0016 T13): the etabs-mcp dispatch in `build_ports`: a server section with `adapter = "etabs-mcp"` gets the `EtabsHostPort` over the T3 session operations and the `EtabsToolPort` over the T5 builders, the T6 readers and the T10 composed reads, with the etabs build check and a binder over the host port's public reads (`adapters/__init__.py`).
 - B-733 (plan 0016 T12): the edit-cycle edits, save and restore on etabs-mcp (spec 0016 §4.11): the adapter-keyed per-item edit dispatch in the cycle (each change-set item kind selects its §4.6 `etabs_*` tool with etabs-shaped canonical arguments built from the same resolved references; the CSI column is unchanged), the port-served `etabs_save_model` delegating to the T3 HostPort save with a step 7 snapshot and the port-served revision open delegating to the HostPort restore, and the five `_cycle.py` blocks at version 6.
 - B-737 (plan 0017 T13): the composed SAFE read `safe_read_model_state` over the T5 state reader (`adapters/safe_mcp/_read_state_tool.py`: the nine §4.4 kinds plus the host status as parts, each stored as its own result with the references in the answer summary), served adapter-local by the new `SafeToolPort` (`adapters/safe_mcp/_tools.py`) with `LIMIT_EXCEEDED` on a page cut; the new module joins `r1_modules`.

@@ -1,7 +1,8 @@
 """Adapters from the engine's ports to host tools: descriptors and allowlists (spec 0002 section 4.5)."""
 
+import hashlib
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Self
@@ -17,6 +18,7 @@ from eng_harness._kinds import HARNESS_KINDS
 from eng_harness.adapters._allowlist import Allowlist, AllowlistError, load_allowlist
 from eng_harness.adapters._args import HostTarget
 from eng_harness.adapters._descriptors import ToolDescriptor
+from eng_harness.adapters._envelope import make_envelope
 from eng_harness.adapters._hostport import AdapterHostPort
 from eng_harness.adapters._identity import IdentityStore
 from eng_harness.adapters._ledger import WriteLedger
@@ -37,16 +39,40 @@ from eng_harness.adapters.revit._session_ops import RevitHostPort
 from eng_harness.adapters.revit._toolport import _WRITE_RESULT, RevitToolPort
 from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
 from eng_harness.adapters.sap2000_mcp import sap2000_mcp_allowlist
+from eng_harness.adapters.sap2000_mcp._edits import SapToolPort
+from eng_harness.adapters.sap2000_mcp._errors import SapErrorMapper
+from eng_harness.adapters.sap2000_mcp._reconcile import SapReconciler
+from eng_harness.adapters.sap2000_mcp._session_ops import OpenedInstance, SapMcpSession, WorkingCopy
+from eng_harness.adapters.sap2000_mcp._state import SapMcpStateReader
 from eng_harness.basis import BasisInvalid, StoreBasisPort
 from eng_harness.ctx import Preview, PreviewItem
 from eng_harness.errors import JournalIntegrityError
 from eng_harness.journal import JournalReader
-from eng_harness.ports import HostInstance, HostPort, Reconciliation, ServerCheck, ToolInfo, ToolPort
-from eng_harness.servers import ConfigError, ServerManager, ServersConfig, platform_inspector, platform_launcher
-from eng_harness.servers._guard import ProcessGuard
+from eng_harness.ports import (
+    HostInstance,
+    HostLease,
+    HostModelState,
+    HostPort,
+    Reconciliation,
+    SavedModel,
+    ServerCheck,
+    ToolInfo,
+    ToolPort,
+    UnitsState,
+)
+from eng_harness.servers import (
+    CallEffect,
+    ConfigError,
+    ServerConfig,
+    ServerManager,
+    ServersConfig,
+    platform_inspector,
+    platform_launcher,
+)
+from eng_harness.servers._guard import ProcessGuard, StartedInstance
 from eng_harness.servers._hostlock import HostLocks, default_lock_dir
 from eng_harness.servers._launcher import ProcessLauncher
-from eng_harness.servers._procinfo import ProcessInspector
+from eng_harness.servers._procinfo import ProcessIdentity, ProcessInspector
 
 
 @dataclass(frozen=True)
@@ -303,6 +329,229 @@ class _EtabsBinder:
         return None if state is None else state.revision
 
 
+class SapRunHostPort:
+    """Run HostPort glue over the SAP session and state reader (spec 0018 AC24)."""
+
+    def __init__(
+        self,
+        *,
+        identity: IdentityStore,
+        states: ModelStateStore,
+        sessions: ServerManager,
+        inspector: ProcessInspector,
+        locks: HostLocks,
+        clock: Clock,
+        ids: IdSource,
+        run_dir: Path,
+        files: Mapping[str, Path],
+        server: str,
+        config: ServerConfig,
+        visible: bool,
+        store: ResultStore,
+        check: ServerCheck,
+    ) -> None:
+        self._identity, self._states, self._sessions, self._ids = identity, states, sessions, ids
+        self._clock, self._server, self._host_key, self._locks = clock, server, config.host_key, locks
+        self._store, self._check = store, check
+        self._files = {key: path.resolve() for key, path in files.items()}
+        self._opened: dict[str, WorkingCopy] = {}
+        self._bound: dict[str, OpenedInstance] = {}
+        self._session = SapMcpSession(
+            sessions=sessions,
+            guard=ProcessGuard(inspector, run_dir, host_exes=["SAP2000.exe"]),
+            inspector=inspector,
+            locks=locks,
+            ids=ids,
+            server=server,
+            visible=visible,
+        )
+
+        async def call(tool: str, arguments: dict[str, Any], effect: CallEffect) -> Mapping[str, Any]:
+            result = await sessions.call(server, "main", tool, arguments, effect)
+            return result.model_dump(by_alias=True, mode="json")
+
+        self._reader = SapMcpStateReader(call=call, ids=ids)
+
+    async def preflight(self, min_builds: Mapping[str, str]) -> list[ServerCheck]:
+        return await self._sessions.preflight(min_builds)
+
+    def session_epoch(self, host_key: str) -> int:
+        return self._sessions.session_epoch(host_key)
+
+    async def acquire(self, host_key: str) -> HostLease:
+        if host_key == self._host_key:
+            instances = {item.instance_id: item for item in self._bound.values()}
+            for instance in instances.values():
+                if self._session.alive(instance):
+                    self._locks.acquire(
+                        "SAP2000", ProcessIdentity(instance.pid, instance.started_at, instance.exe_name)
+                    )
+        return HostLease(host_key=host_key, lease_id=self._ids.new_ulid())
+
+    async def release(self, lease: HostLease) -> None:
+        self._locks.release_all()
+
+    async def working_copy(self, model_key: str, folder: Path) -> str:
+        source = self._files[model_key]
+        self._identity.resolve(source)
+        opened = await self._session.working_copy(source, folder, self._clock.now())
+        copy_key = f"{model_key}@copy"
+        self._bound[copy_key] = opened.instance
+        self._bound["__host__"] = opened.instance
+        self._opened[copy_key] = opened
+        self._files[copy_key] = opened.path
+        return f"{model_key}@copy"
+
+    async def ensure_launched(self) -> OpenedInstance:
+        instance = self._bound.get("__host__")
+        if instance is not None and self._session.owns(instance) and self._session.alive(instance):
+            return instance
+        instance = await self._session.launch(self._clock.now())
+        self._bound["__host__"] = instance
+        return instance
+
+    def owns(self, instance_id: str) -> bool:
+        return any(
+            item.instance_id == instance_id and self._session.owns(item) and self._session.alive(item)
+            for item in self._bound.values()
+        )
+
+    async def locate(self, model_key: str) -> HostInstance | None:
+        instance = self._bound.get(model_key)
+        return (
+            None
+            if instance is None or not self._session.alive(instance)
+            else HostInstance(
+                instance_id=instance.instance_id,
+                pid=instance.pid,
+                process_started_at=instance.started_at,
+                program="SAP2000",
+            )
+        )
+
+    async def model_state(self, model_key: str, instance_id: str) -> HostModelState:
+        instance = self._bound.get(model_key)
+        if instance is None or instance.instance_id != instance_id:
+            return HostModelState(loaded=False)
+        read = await self._reader.read()
+        resolution = self._identity.resolve(self._files[model_key])
+        return HostModelState(
+            loaded=True,
+            model_id=resolution.model_id,
+            revision=resolution.revision,
+            fingerprint=read.fingerprint,
+            file_sha256=hashlib.sha256(self._files[model_key].read_bytes()).hexdigest(),
+        )
+
+    async def check_model(self, model_key: str) -> Envelope:
+        if model_key not in self._bound:
+            raise ContractError(ErrorCode.PRECONDITION_FAILED, "not open", precondition=Precondition.model_open)
+        started = self._clock.now()
+        read = await self._reader.read()
+        payload = read.payloads["harness.model_check/1"].model_dump(mode="json")
+        return make_envelope(
+            self._store,
+            tool="sap2000-mcp/sap_check_model",
+            kind="harness.model_check/1",
+            payload=payload,
+            summary={},
+            reply={"ok": True},
+            check=self._check,
+            host=None,
+            inputs={},
+            started_at=started,
+            duration_ms=0,
+        )
+
+    async def save(self, model_key: str, role: str) -> SavedModel:
+        await self._session.save()
+        path = self._files[model_key]
+        read = await self._reader.read()
+        state = self._identity.record_save(self._identity.resolve(path).model_id, path, read.fingerprint)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        return SavedModel(
+            model_id=state.model_id,
+            revision=state.revision,
+            fingerprint=read.fingerprint,
+            file_sha256=digest,
+            file_name=path.name,
+        )
+
+    async def read_units(self, model_key: str, instance_id: str) -> UnitsState:
+        instance = self._bound.get(model_key)
+        loaded = instance is not None and instance.instance_id == instance_id
+        if not loaded:
+            return UnitsState(loaded=False, ok=True, present=None, expected="")
+        present = (await self._reader.read()).status.units
+        expected = self._opened[model_key].units
+        return UnitsState(loaded=True, ok=present == expected, present=present, expected=expected)
+
+    async def restore(self, model_key: str, saved: SavedModel) -> HostInstance:
+        instance = await self._session.restore(
+            self._files[model_key], saved.file_sha256, self._bound.get(model_key), self._clock.now()
+        )
+        self._bound[model_key] = instance
+        self._bound["__host__"] = instance
+        return HostInstance(
+            instance_id=instance.instance_id,
+            pid=instance.pid,
+            process_started_at=instance.started_at,
+            program="SAP2000",
+        )
+
+    def model_files(self, model_key: str) -> tuple[Path, ...]:
+        return (self._files[model_key],)
+
+    async def started_instances(self, host_key: str) -> list[HostInstance]:
+        if host_key != self._host_key:
+            return []
+        instances: dict[str, HostInstance] = {}
+        for key, opened in self._bound.items():
+            if self._session.owns(opened) and (instance := await self.locate(key)) is not None:
+                instances[instance.instance_id] = instance
+        return list(instances.values())
+
+    async def close_started(self, host_key: str, instances: Sequence[HostInstance]) -> None:
+
+        if host_key != self._host_key:
+            return
+        requested = {instance.instance_id for instance in instances}
+        opened = [item for item in self._bound.values() if item.instance_id in requested]
+        await self._session.close(
+            [
+                StartedInstance(pid=item.pid, started_at=item.started_at, program=item.exe_name, visible=item.visible)
+                for item in opened
+            ]
+        )
+
+
+class _SapBinder:
+    """Tool model binding over the run's SAP HostPort."""
+
+    def __init__(self, host: SapRunHostPort, states: ModelStateStore, host_key: str, product: str) -> None:
+        self._host, self._states, self._host_key, self._product = host, states, host_key, product
+
+    async def binding(self, host_key: str, model: str | None, descriptor: ToolDescriptor) -> Binding:
+        del descriptor
+        if host_key != self._host_key:
+            raise _not_open()
+        if model is not None:
+            held = await self._host.locate(model)
+            if held is None or held.pid is None:
+                raise _not_open()
+            target_pid = held.pid
+            owned = self._host.owns(held.instance_id)
+        else:
+            instance = await self._host.ensure_launched()
+            target_pid = instance.pid
+            owned = self._host.owns(instance.instance_id)
+        return Binding(target=HostTarget(product=self._product, pid=target_pid), owned=owned)
+
+    def revision(self, model_id: str) -> int | None:
+        state = self._states.get(model_id)
+        return None if state is None else state.revision
+
+
 def _cli_port(
     config: ServersConfig,
     workspace: Workspace,
@@ -386,13 +635,12 @@ def build_ports(
     if len(config.servers) != 1:
         raise ConfigError("servers", "CSI port wiring requires one server section")
     name, section = next(iter(config.servers.items()))
-    if section.adapter not in ("sasaah-csi-mcp", "sasaah-revit-mcp", idea_adapter, "etabs-mcp"):
-        # Selection is by the section's adapter value; a generic-mcp section stops here until the T3 port
-        # wires the profile-driven dispatch below this selection.
+    if section.adapter not in ("sasaah-csi-mcp", "sasaah-revit-mcp", idea_adapter, "etabs-mcp", "sap2000-mcp"):
+        # Selection is by the section's adapter value; generic profiles stop here until their dispatch is wired.
         raise ConfigError(f"servers.{name}.adapter", "this adapter is not implemented")
     is_revit = section.adapter == "sasaah-revit-mcp"
     product = section.product  # the server's product profile (spec 0002 4.6, spec 0008 4.1)
-    program = None if is_revit or section.adapter == idea_adapter else config.host_program(product)
+    program = None if is_revit or section.adapter in (idea_adapter, "sap2000-mcp") else config.host_program(product)
     inspector = inspector if inspector is not None else platform_inspector()
     launcher = launcher if launcher is not None else platform_launcher(inspector)
     cli = _cli_port(config, workspace, run_dir, clock, ids, launcher, inspector)
@@ -431,6 +679,10 @@ def build_ports(
         if section.adapter == "etabs-mcp":
             # The etabs-mcp build check reads `etabs_get_server_info`, not the CSI status tool (spec 0016 AC2).
             expectations[name] = etabs_build_expectation()
+        if section.adapter == "sap2000-mcp":
+            expectations[name] = _replace(
+                sap2000_mcp_allowlist().build_expectation(), status_tool="sap_get_server_info"
+            )
         servers = ServerManager(config, run_dir, launcher=launcher, helpers=guard, check=expectations)
     pin = section.build
     check = (checks or {}).get(name) or ServerCheck(
@@ -549,6 +801,40 @@ def build_ports(
             reconciler=EtabsReconciler(),
         )
         return AdapterPorts(etabs_tool, etabs_host, servers)
+    if section.adapter == "sap2000-mcp":
+        if cli is not None:
+            raise ConfigError("cli_tools", "sap2000-mcp port wiring does not serve command-line tools")
+        sap_host = SapRunHostPort(
+            identity=IdentityStore(workspace=workspace, states=states, ids=ids),
+            states=states,
+            sessions=servers,
+            inspector=inspector,
+            locks=locks,
+            clock=clock,
+            ids=ids,
+            run_dir=run_dir,
+            files=files or {},
+            server=name,
+            config=section,
+            visible=visible,
+            store=store,
+            check=check,
+        )
+        host_port: HostPort = sap_host
+        sap_tool = SapToolPort(
+            binder=_SapBinder(sap_host, states, section.host_key, product),
+            config=config,
+            server=name,
+            caller=servers,
+            store=store,
+            ledger=WriteLedger(run_dir),
+            clock=clock,
+            ids=ids,
+            check=check,
+            errors=SapErrorMapper(ids),
+            reconciler=SapReconciler(),
+        )
+        return AdapterPorts(sap_tool, host_port, servers)
     if program is None:
         raise ConfigError("host_programs", "CSI port wiring requires a host program")
     written, tolerance = WrittenItems(), _FrozenTolerance(run_dir, store)

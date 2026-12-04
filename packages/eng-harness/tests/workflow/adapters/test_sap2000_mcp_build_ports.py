@@ -28,7 +28,9 @@ def test_sap2000_section_wires_host_and_tool_ports(
         control = tmp_path / "control.json"
         control.write_text(json.dumps({"faults": [], "seed": {}}), encoding="utf-8")
         inspector = SapLaunchInspector(control)
-        inspector.running[os.getpid()] = platform_inspector().identity(os.getpid())
+        engine = platform_inspector().identity(os.getpid())
+        assert engine is not None
+        inspector.running[os.getpid()] = engine
         workspace = Workspace(root=tmp_path / "ws", classification=LocationClass.LOCAL)
         ports = build_ports(
             make_sap2000_config(tmp_path, control),
@@ -57,12 +59,13 @@ def test_write_tool_served_through_build_ports(
     ids: SeededIdSource,
 ) -> None:
     """AC24: a typed SAP2000 write reaches the synthetic server through the wired port."""
-    from eng_contract.errors import ContractError
 
     async def body() -> None:
         control.write_text(json.dumps({"faults": [], "seed": {}}), encoding="utf-8")
         inspector = SapLaunchInspector(control)
-        inspector.running[os.getpid()] = platform_inspector().identity(os.getpid())
+        engine = platform_inspector().identity(os.getpid())
+        assert engine is not None
+        inspector.running[os.getpid()] = engine
         workspace = Workspace(root=tmp_path / "ws", classification=LocationClass.LOCAL)
         ports = build_ports(
             make_sap2000_config(tmp_path, control),
@@ -78,7 +81,10 @@ def test_write_tool_served_through_build_ports(
         async with ports:
             answer = await ports.tool_port.call(
                 "sap_define_load_patterns",
-                {"patterns": [{"name": "DL", "pattern_type": "dead", "self_weight_multiplier": 1.0}]},
+                {
+                    "model": "model",
+                    "items": [{"name": "DL", "pattern_type": "dead", "self_weight_multiplier_ratio": 1.0}],
+                },
                 op_id=ids.new_ulid(),
                 model=None,
             )
