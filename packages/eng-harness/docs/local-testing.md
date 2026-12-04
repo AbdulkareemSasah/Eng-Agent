@@ -221,3 +221,11 @@ L5. An ETABS kill and a process kill at analysis, apply and promotion (A6).
 L6. Promotion when the original is open in the engineer's ETABS (file lock).
 L7. Whether `csi_model_info` reports `locked` true after an analysis, whether the step 7 save as a new revision clears it, and that a cycle on a locked model takes the v1 exit of spec 0007 4.5 (the engineer unlocks in ETABS by hand before `more_edits` or `hand_edit`).
 L8. `csi_launch` with `visible: true` shows the instance; the step 2 open of the original and the working copy happen in it, and the engineer can edit and save there.
+
+Plan 0010 T12 (isolated footing report; spec 0010 section 12 L1 to L6). Needs the owner's machine with ETABS (and SAFE 22 for L4); nothing here runs in CI:
+L1. Sign and axes of ETABS joint reactions for the footing statics (ACI plan section 4 "Reaction convention"); which joints report reactions.
+L2. Column section axes and `rotation_deg` values on a copy of a real model (spec 0010 4.4.1 S5): which of a rectangular column section's `b_mm` and `h_mm` lies along local axis 2 at rotation zero.
+L3. A full run on a copy of a real analysed model: the schedule against the engineer's own design of the same footings (F1, F6), the read-only check with the file hashes before and after (F3), and the journal timings against the benchmark (F7).
+L4. The SAFE stage on a prepared copy: load import with its replace semantics, analysis, the soil-pressure columns (SAFE L5, L6) and the punching dimensions (SAFE L8), the base-reaction sign (SAFE L7), and the equilibrium check.
+L5. The program comparisons PC-1 of the ACI plan section 4 against SAFE.
+L6. Decision-model suggestions with a real provider after spike S-07 (spec 0009 Q1).

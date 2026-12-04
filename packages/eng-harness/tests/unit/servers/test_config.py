@@ -572,6 +572,154 @@ def test_idea_env_keys_refused(tmp_path: Path, name: str) -> None:
 
 SAP2000_PROGRAM = '\n[host_programs.sap2000]\nexecutables = ["SAP2000.exe"]\n'
 
+# ---- Plan 0020 T1: the idea-statica-mcp section (spec 0020 section 4.2, AC1) ----
+_IDS_URL = "http://127.0.0.1:5000"
+_IDS_COMMIT, _IDS_LOCK = "c" * 40, "d" * 64
+_IDS_TOOLSETS = (
+    '["core", "file", "read", "edit", "link", "analysis", "results", "define"]'  # all but view (section 4.4)
+)
+_IDS_TIMEOUTS = '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"'
+_IDS_BUILD = f'build = {{ server_commit = "{_IDS_COMMIT}", uv_lock_sha256 = "{_IDS_LOCK}", version = "0.1.0" }}'
+_IDS_ROLE = '[servers.idea.roles.main]\nclasses = ["session", "call", "long"]\ncall_timeout_s = 10\n'
+_IDS_SECOND = _IDS_ROLE + '[servers.idea.roles.long]\nclasses = ["long"]\ncall_timeout_s = 20\n'
+_IDS_NARROW = '[servers.idea.roles.main]\nclasses = ["session", "call"]\ncall_timeout_s = 10\n'
+
+
+def _idea_statica(
+    *,
+    route: str | None = "legacy21",
+    args: str = _IDS_TIMEOUTS,
+    toolsets: str | None = _IDS_TOOLSETS,
+    audit: str = "audit_log = false",
+    build: str = _IDS_BUILD,
+    extra: str = "",
+    roles: str = _IDS_ROLE,
+) -> str:
+    """A `[servers.idea]` section of spec 0020 section 4.2 (plan 0020 T1); `extra` holds the section's own keys."""
+    keys = [] if route is None else [f'route = "{route}"']
+    if toolsets is not None:
+        keys.append(f"toolsets = {toolsets}")
+    body = "\n".join([*keys, audit, extra])
+    return f"""
+[servers.idea]
+adapter = "idea-statica-mcp"
+command = "/opt/idea-statica-mcp"
+args = [{args}]
+client_grace_s = 5
+{build}
+host_key = "idea"
+{body}
+{roles}
+"""
+
+
+def test_idea_statica_server_section(tmp_path: Path) -> None:
+    """AC1: the idea-statica-mcp section with one role `main`, a route, the toolsets, the timeouts and the pin loads."""
+    rest = _idea_statica(route="rest", extra=f'service_url = "{_IDS_URL}"\nhost_instance = "/opt/idea"')
+    server = load_servers_config(_write(tmp_path, rest)).servers["idea"]
+    assert (server.adapter, server.product, server.host_key) == ("idea-statica-mcp", "IDEA", "idea")
+    assert (server.route, server.service_url, server.host_instance) == ("rest", _IDS_URL, "/opt/idea")
+    assert server.toolsets == ("core", "file", "read", "edit", "link", "analysis", "results", "define")
+    assert server.args == ("--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200")
+    assert (server.build.server_commit, server.build.uv_lock_sha256, server.build.version) == (
+        _IDS_COMMIT,
+        _IDS_LOCK,
+        "0.1.0",
+    )
+    # The shared machinery (build check, doctor) reads the normalized commit and version (spec 0020 section 4.3).
+    assert (server.build.sasaah_commit, server.build.server_info_version) == (_IDS_COMMIT, "0.1.0")
+    assert server.build.exe_sha256 is None
+    assert server.audit_log is False
+    assert tuple(server.roles) == ("main",)
+    assert server.roles["main"].classes == ("session", "call", "long")
+    assert server.roles["main"].call_timeout_s == 10
+    legacy = load_servers_config(_write(tmp_path, _idea_statica(route="legacy21"))).servers["idea"]
+    assert (legacy.route, legacy.service_url, legacy.host_instance) == ("legacy21", None, None)
+    version = _idea_statica(extra='host_instance = "24.1"')
+    assert load_servers_config(_write(tmp_path, version)).servers["idea"].host_instance == "24.1"
+    windows = _idea_statica(extra='host_instance = "C:\\\\Program Files\\\\IDEA"')
+    assert load_servers_config(_write(tmp_path, windows)).servers["idea"].host_instance == "C:\\Program Files\\IDEA"
+
+
+@pytest.mark.parametrize(
+    ("text", "key"),
+    [
+        (_idea_statica(roles=_IDS_SECOND), r"servers\.idea\.roles"),
+        (_idea_statica(roles=_IDS_ROLE.replace("roles.main", "roles.other")), r"servers\.idea\.roles"),
+        (_idea_statica(roles=_IDS_NARROW), r"servers\.idea\.roles"),
+        (_idea_statica(args=f'{_IDS_TIMEOUTS}, "--read-only"'), r"servers\.idea\.args: .*--read-only"),
+        (
+            _idea_statica(args=f'{_IDS_TIMEOUTS}, "--include-unverified"'),
+            r"servers\.idea\.args: .*--include-unverified",
+        ),
+        (_idea_statica(args=f'{_IDS_TIMEOUTS}, "--view-model"'), r"servers\.idea\.args: .*--view-model"),
+        (_idea_statica(args=f'{_IDS_TIMEOUTS}, "--toolsets", "core"'), r"servers\.idea\.args: .*--toolsets"),
+        (_idea_statica(args=f'{_IDS_TIMEOUTS}, "--host-mode", "rest"'), r"servers\.idea\.args: .*--host-mode"),
+        (_idea_statica(args=f'{_IDS_TIMEOUTS}, "--workspace", "/tmp/x"'), r"servers\.idea\.args: .*--workspace"),
+        (_idea_statica(args=f'{_IDS_TIMEOUTS}, "--disable-script"'), r"servers\.idea\.args: .*--disable-script"),
+        (_idea_statica(args=f'{_IDS_TIMEOUTS}, "--audit-log"'), r"servers\.idea\.args: .*--audit-log"),
+        (_idea_statica(args='"--timeout-fast", "10", "--timeout-normal", "60"'), r"servers\.idea: args must contain"),
+        (_idea_statica(args=_IDS_TIMEOUTS.replace('"7200"', '"soon"')), r"servers\.idea\.args: .*--timeout-long"),
+        (_idea_statica(route=None), r"servers\.idea: route is required"),
+        (_idea_statica(route="auto"), r"servers\.idea\.route"),
+        (_idea_statica(route="native"), r"servers\.idea\.route"),
+        (_idea_statica(route="legacy21", extra=f'service_url = "{_IDS_URL}"'), r"servers\.idea\.service_url"),
+        (_idea_statica(toolsets=None), r"servers\.idea: toolsets is required"),
+        (_idea_statica(toolsets='["core", "view"]'), r"servers\.idea\.toolsets"),
+        (_idea_statica(audit=""), r"servers\.idea\.audit_log"),
+        (_idea_statica(audit="audit_log = true"), r"servers\.idea\.audit_log"),
+        (
+            _idea_statica(build=f'build = {{ sasaah_commit = "{_IDS_COMMIT}", exe_sha256 = "{_IDS_LOCK}" }}'),
+            r"servers\.idea: build fields required for idea-statica-mcp: server_commit, uv_lock_sha256, version",
+        ),
+        (
+            _idea_statica(build=f'build = {{ uv_lock_sha256 = "{_IDS_LOCK}", version = "0.1.0" }}'),
+            r"build fields required for idea-statica-mcp: server_commit$",
+        ),
+        (
+            _idea_statica(build=f'build = {{ server_commit = "{_IDS_COMMIT}", version = "0.1.0" }}'),
+            r"build fields required for idea-statica-mcp: uv_lock_sha256$",
+        ),
+        (
+            _idea_statica(build=f'build = {{ server_commit = "{_IDS_COMMIT}", uv_lock_sha256 = "{_IDS_LOCK}" }}'),
+            r"build fields required for idea-statica-mcp: version$",
+        ),
+        (_idea_statica(extra='idea_dir = "/opt/idea"'), r"servers\.idea\.idea_dir"),
+        (_idea_statica(extra='product = "ETABS"'), r"servers\.idea\.product"),
+        (_idea_statica(extra='host_instance = "relative/idea"'), r"servers\.idea\.host_instance"),
+    ],
+)
+def test_idea_statica_forbidden_options(tmp_path: Path, text: str, key: str) -> None:
+    """AC1: a second role, `--read-only` and other flags, a missing or `auto` route, a missing pin field and any
+    option the launcher builds are load errors naming the field."""
+    with pytest.raises(ConfigError, match=key):
+        load_servers_config(_write(tmp_path, text))
+
+
+@pytest.mark.parametrize("url", ["http://10.0.0.5:5000", "http://example.com:5000", "https://u:p@127.0.0.1:5000"])
+def test_idea_statica_service_url_loopback_only(tmp_path: Path, url: str) -> None:
+    """AC1: the service URL of a rest section is loopback-only and credential-free; a legacy21 section refuses it."""
+    for ok in (_IDS_URL, "http://localhost:5000", "http://[::1]:5000"):
+        good = _idea_statica(route="rest", extra=f'service_url = "{ok}"')
+        assert load_servers_config(_write(tmp_path, good)).servers["idea"].service_url == ok
+    with pytest.raises(ConfigError) as caught:
+        load_servers_config(_write(tmp_path, _idea_statica(route="rest", extra=f'service_url = "{url}"')))
+    assert caught.value.key == "servers.idea.service_url"
+    with pytest.raises(ConfigError) as refused:
+        load_servers_config(_write(tmp_path, _idea_statica(route="legacy21", extra=f'service_url = "{_IDS_URL}"')))
+    assert refused.value.key == "servers.idea.service_url"
+
+
+@pytest.mark.parametrize("name", ["ENG_TIMEOUT_FAST", "IDEA_HOST_INSTANCE", "eng_workspace", "idea_service_url"])
+def test_idea_statica_env_keys_refused(tmp_path: Path, name: str) -> None:
+    """AC1: an `ENG_*` or `IDEA_*` key in `env` is refused (the launcher sets options by argument only)."""
+    with pytest.raises(ConfigError, match=rf"servers\.idea\.env: .*{name.upper()}") as caught:
+        load_servers_config(_write(tmp_path, _idea_statica(extra=f'env = {{ {name} = "1" }}')))
+    assert caught.value.key == "servers.idea.env"
+    other = _idea_statica(extra='env = { ENGINE = "1", MY_ENG_X = "2", IDEAS = "3" }')
+    assert set(load_servers_config(_write(tmp_path, other)).servers["idea"].env) == {"ENGINE", "MY_ENG_X", "IDEAS"}
+
+
 _ETABS_COMMIT = "e" * 40
 _ETABS_LOCK = "f" * 64
 _ETABS_VERSION = "0.1.0"
@@ -1377,3 +1525,140 @@ def test_generic_mcp_without_toolsets_flag(tmp_path: Path) -> None:
     """A generic section need not carry --toolsets; only a plans entry is refused."""
     server = load_servers_config(_write(tmp_path, _generic(args='"serve", "--dwg-backend", "auto"'))).servers["dxf_mcp"]
     assert server.adapter == "generic-mcp"
+
+
+_REVIT_MCP_COMMIT = "7" * 40
+_REVIT_MCP_LOCK = "6" * 64
+_REVIT_MCP_VERSION = "0.1.0"
+_REVIT_MCP_ARGS = (
+    '"run", "--project", "/opt/revit-mcp", "revit-mcp", "serve", '
+    '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "600"'
+)
+_REVIT_MCP_ROLE = """
+[servers.revit.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 1200
+"""
+
+
+def _revit_mcp(
+    *,
+    args: str = _REVIT_MCP_ARGS,
+    toolsets: str = '["core", "read", "structure_read"]',
+    extra: str = "",
+    roles: str = _REVIT_MCP_ROLE,
+    build: str | None = None,
+) -> str:
+    """A `[servers.revit]` section of spec 0019 section 4.2 (plan 0019 T1)."""
+    pin = build or (
+        f'build = {{ server_commit = "{_REVIT_MCP_COMMIT}", '
+        f'uv_lock_sha256 = "{_REVIT_MCP_LOCK}", version = "{_REVIT_MCP_VERSION}" }}'
+    )
+    return f"""
+[servers.revit]
+adapter = "revit-mcp"
+command = "/usr/bin/uv"
+args = [{args}]
+checkout = "/opt/revit-mcp"
+toolsets = {toolsets}
+client_grace_s = 5
+{pin}
+host_key = "revit"
+audit_log = false
+{extra}
+{roles}
+"""
+
+
+def test_revit_mcp_server_section(tmp_path: Path) -> None:
+    """AC1: the revit-mcp section holds the adapter, the checkout, the build pin, the timeout flags and one role."""
+    server = load_servers_config(_write(tmp_path, _revit_mcp())).servers["revit"]
+    assert (server.adapter, server.product, server.host_key) == ("revit-mcp", "Revit", "revit")
+    assert (server.command, server.checkout) == ("/usr/bin/uv", "/opt/revit-mcp")
+    assert server.args[-6:] == ("--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "600")
+    assert server.toolsets == ("core", "read", "structure_read")
+    assert (server.build.server_commit, server.build.uv_lock_sha256, server.build.version) == (
+        _REVIT_MCP_COMMIT,
+        _REVIT_MCP_LOCK,
+        _REVIT_MCP_VERSION,
+    )
+    # The shared machinery (build check, doctor) reads the normalized commit and version; a Python server pins no exe.
+    assert (server.build.sasaah_commit, server.build.server_info_version) == (_REVIT_MCP_COMMIT, _REVIT_MCP_VERSION)
+    assert server.build.exe_sha256 is None
+    assert server.audit_log is False
+    assert tuple(server.roles) == ("main",)
+    assert server.roles["main"].classes == ("session", "call", "long")
+    assert server.roles["main"].call_timeout_s == 1200
+
+
+def test_revit_mcp_single_topology(tmp_path: Path) -> None:
+    """AC1: the server binds one Revit instance per process, so a second role is refused, as is a main role
+    that does not serve the session, call and long classes."""
+    two = _revit_mcp(
+        roles=_REVIT_MCP_ROLE + '\n[servers.revit.roles.long]\nclasses = ["long"]\ncall_timeout_s = 2000\n',
+    )
+    with pytest.raises(ConfigError, match="single") as caught:
+        load_servers_config(_write(tmp_path, two))
+    assert caught.value.key == "servers.revit.roles"
+    narrow = _revit_mcp(roles='\n[servers.revit.roles.main]\nclasses = ["session", "call"]\ncall_timeout_s = 1200\n')
+    with pytest.raises(ConfigError, match="long") as caught:
+        load_servers_config(_write(tmp_path, narrow))
+    assert caught.value.key == "servers.revit.roles"
+
+
+_REVIT_MCP_FORBIDDEN = [
+    (_revit_mcp(args=_REVIT_MCP_ARGS + ', "--call-timeout-sec", "5"'), "servers.revit.args", "--call-timeout-sec"),
+    (_revit_mcp(args=_REVIT_MCP_ARGS + ', "--audit-log", "/tmp/a.jsonl"'), "servers.revit.args", "--audit-log"),
+    (_revit_mcp().replace("audit_log = false", "audit_log = true"), "servers.revit.audit_log", "audit_log"),
+    (_revit_mcp(args=_REVIT_MCP_ARGS + ', "--include-unverified"'), "servers.revit.args", "--include-unverified"),
+    (_revit_mcp(args=_REVIT_MCP_ARGS + ', "--host-mode", "fake"'), "servers.revit.args", "--host-mode"),
+    (_revit_mcp(args=_REVIT_MCP_ARGS + ', "--toolsets", "core"'), "servers.revit.args", "--toolsets"),
+    (_revit_mcp(args=_REVIT_MCP_ARGS + ', "--host-instance", "4242"'), "servers.revit.args", "--host-instance"),
+    (
+        _revit_mcp(args=_REVIT_MCP_ARGS.replace(', "--timeout-long", "600"', "")),
+        "servers.revit.args",
+        "--timeout-long",
+    ),
+    (_revit_mcp(toolsets='["core", "plans"]'), "servers.revit.toolsets", "plans"),
+    (_revit_mcp(extra='env = { ENG_STATE_DIR = "/tmp/x" }'), "servers.revit.env", "ENG_"),
+    (_revit_mcp(extra='env = { REVIT_MCP_FAKE_HOST = "1" }'), "servers.revit.env", "REVIT_MCP_"),
+    (_revit_mcp().replace('checkout = "/opt/revit-mcp"\n', ""), "servers.revit.checkout", "checkout"),
+    (_revit_mcp().replace('"/opt/revit-mcp"', '"opt/revit-mcp"'), "servers.revit.checkout", "absolute"),
+    (_revit_mcp(extra='product = "ETABS"'), "servers.revit.product", "Revit"),
+    (
+        _revit_mcp(build=f'build = {{ uv_lock_sha256 = "{_REVIT_MCP_LOCK}", version = "{_REVIT_MCP_VERSION}" }}'),
+        "servers.revit",
+        "server_commit",
+    ),
+    (
+        _revit_mcp(build=f'build = {{ server_commit = "{_REVIT_MCP_COMMIT}", version = "{_REVIT_MCP_VERSION}" }}'),
+        "servers.revit",
+        "uv_lock_sha256",
+    ),
+    (
+        _revit_mcp(
+            build=f'build = {{ server_commit = "{_REVIT_MCP_COMMIT}", uv_lock_sha256 = "{_REVIT_MCP_LOCK}", '
+            f'version = "{_REVIT_MCP_VERSION}", exe_sha256 = "{SHA}" }}'
+        ),
+        "servers.revit",
+        "exe_sha256",
+    ),
+    (
+        _revit_mcp(
+            build=f'build = {{ sasaah_commit = "{COMMIT}", server_commit = "{_REVIT_MCP_COMMIT}", '
+            f'uv_lock_sha256 = "{_REVIT_MCP_LOCK}", version = "{_REVIT_MCP_VERSION}" }}'
+        ),
+        "servers.revit",
+        "sasaah_commit",
+    ),
+]
+
+
+def test_revit_mcp_forbidden_options(tmp_path: Path) -> None:
+    """AC1: an audit log, a call-timeout flag, an unverified tool, a host mode or instance in args, a missing
+    timeout flag, a plans toolset, an ENG_ or REVIT_MCP_ variable, a missing or foreign build field, and a
+    missing or relative checkout are ConfigErrors naming the key."""
+    for text, key, match in _REVIT_MCP_FORBIDDEN:
+        with pytest.raises(ConfigError, match=match) as caught:
+            load_servers_config(_write(tmp_path, text))
+        assert caught.value.key == key, text

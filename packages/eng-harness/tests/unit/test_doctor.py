@@ -1058,3 +1058,315 @@ def test_sap2000_mcp_checks_and_output(tmp_path: Path) -> None:
     code, gone_table = run_with(_sap2000_status_envelope(), schemas)
     assert code == 1
     assert "fail | server executable sap2000 |" in gone_table
+
+
+def _write_generic(
+    path: Path,
+    command: str,
+    install: str,
+    *,
+    version: str,
+    commit: str | None = None,
+    lock: str | None = None,
+) -> None:
+    """Minimal `[servers.draw]` section (spec 0022 section 4.3): the owner triple or the version alone."""
+    pin = f'version = "{version}"'
+    if commit is not None or lock is not None:
+        pin = f'server_commit = "{commit}", uv_lock_sha256 = "{lock}", version = "{version}"'
+    path.write_text(
+        "\n".join(
+            [
+                "[servers.draw]",
+                'adapter = "generic-mcp"',
+                f"command = {json.dumps(command)}",
+                'args = ["serve", "--toolsets", "core,read"]',
+                "client_grace_s = 5",
+                "max_restarts_per_run = 1",
+                "shutdown_grace_s = 5",
+                f"build = {{ {pin} }}",
+                'host_key = "test"',
+                'profile = "test_fake"',
+                "",
+                "[servers.draw.roles.main]",
+                'classes = ["session", "call", "long"]',
+                "call_timeout_s = 30",
+                "",
+                "[host_programs.test]",
+                'executables = ["test.exe"]',
+                f"install_dirs = [{json.dumps(install)}]",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+
+def _generic_profile() -> Any:
+    """The reviewed T2 test profile driving the synthetic fake."""
+    from eng_harness.adapters.generic_mcp import load_profile
+
+    fake = Path(__file__).resolve().parents[1] / "fakes" / "generic_mcp"
+    return load_profile((fake / "profile.toml").read_text(encoding="utf-8"), "profile.toml")
+
+
+def _generic_schemas() -> dict[str, Any]:
+    """The live input schemas of the synthetic fake (its tool list is generated from them)."""
+    documented = json.loads(
+        (Path(__file__).resolve().parents[1] / "fakes" / "generic_mcp" / "schemas.json").read_text(encoding="utf-8")
+    )
+    return {tool["name"]: tool["input_schema"] for tool in documented["tools"]}
+
+
+def _generic_status(version: str = "0.1.0", *, capabilities: dict[str, Any] | None = None) -> dict[str, Any]:
+    """A `test_get_server_info` success envelope in the fake's shape (only what the doctor rows read)."""
+    return {
+        "ok": True,
+        "kind": "test.server_info/1",
+        "summary": {"toolsets_count": 4, "version": version},
+        "data": {
+            "capabilities": (
+                {"dwg_conversion": False, "reconcile": True, "sessions": True} if capabilities is None else capabilities
+            ),
+            "server": "test-mcp",
+            "toolsets": ["convert", "core", "edit", "read"],
+            "version": version,
+        },
+        "complete": True,
+        "warnings": [],
+        "provenance": {"tool": "test-mcp/test_get_server_info", "tool_version": version},
+    }
+
+
+def test_generic_mcp_checks_and_output(tmp_path: Path) -> None:
+    """AC11: the public doctor reports the profiled entry point, pin, live version, fingerprint and converters."""
+    import eng_harness.doctor as doctor
+
+    profile = _generic_profile()
+    exe = tmp_path / "test-mcp"
+    exe.write_bytes(b"server-bytes")
+    install = tmp_path / "test"
+    install.mkdir()
+    home = tmp_path / "home"
+    schemas = _generic_schemas()
+    status = _generic_status()
+    config = tmp_path / "harness.toml"
+    _write_generic(config, str(exe), str(install), version="0.1.0")
+
+    def run_with(
+        reported: dict[str, Any] | None, tools: Mapping[str, Any], *, error: str | None = None
+    ) -> tuple[int, str]:
+        facts = {("draw", "main"): doctor.RoleFacts(dict(tools), reported, error)}
+        deps = _deps(
+            doctor,
+            home,
+            programs=_Dirs({str(install)}),
+            roles=_Roles(facts),
+            allowlist_for=lambda _adapter: profile,
+            inspector=_Procs({}),
+        )
+        return _run(doctor, config, deps, json_output=False, show_paths=False)
+
+    code, table = run_with(status, schemas)
+    assert code == 0
+    lines = [line.split(" | ", 2) for line in table.splitlines()]
+    assert [item[1] for item in lines] == [
+        "uv and Python",
+        "server executable draw",
+        "generic-mcp pinned build draw",
+        "test_get_server_info draw",
+        "tool-list fingerprint draw/main",
+        "converters draw",
+        "installed host programs",
+        "integrity level",
+        "workspace",
+        "timeouts",
+        "lock directory",
+        "unreleased tools",
+    ]
+    assert [item[0] for item in lines] == ["ok"] * 7 + ["skip", "ok", "warn", "ok", "ok"]
+    by_name = {name: (row_status, detail) for row_status, name, detail in lines}
+    assert "0.1.0" in by_name["generic-mcp pinned build draw"][1]
+    assert "third-party" in by_name["generic-mcp pinned build draw"][1]
+    assert "0.1.0" in by_name["test_get_server_info draw"][1]
+    assert "test-mcp" in by_name["test_get_server_info draw"][1]
+    assert "matches the profile" in by_name["tool-list fingerprint draw/main"][1]
+    assert "dwg_conversion" in by_name["converters draw"][1]
+    assert "test" in by_name["installed host programs"][1]
+    assert "present" in by_name["installed host programs"][1]
+    assert "single topology" in by_name["timeouts"][1]
+    assert str(exe) not in table
+    assert exe.name in table
+    assert str(install) not in table
+    code, text = _run(
+        doctor,
+        config,
+        _deps(
+            doctor,
+            home,
+            programs=_Dirs({str(install)}),
+            roles=_Roles({("draw", "main"): doctor.RoleFacts(schemas, status, None)}),
+            allowlist_for=lambda _adapter: profile,
+            inspector=_Procs({}),
+        ),
+        json_output=True,
+        show_paths=False,
+    )
+    report = doctor.DoctorReport.model_validate_json(text)
+    assert code == 0
+    assert [(item.name, item.status) for item in report.checks] == [(name, state) for state, name, _ in lines]
+
+    owner = _generic_owner_profile()
+    _write_generic(config, str(exe), str(install), version="0.2.0", commit="a" * 40, lock="b" * 64)
+    code, pinned = run_with(status, schemas)
+    assert code == 1
+    assert "fail | generic-mcp pinned build draw |" in pinned
+    _write_generic(config, str(exe), str(install), version="0.1.0", commit="a" * 40, lock="b" * 64)
+    deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles({("draw", "main"): doctor.RoleFacts(schemas, status, None)}),
+        allowlist_for=lambda _adapter: owner,
+        inspector=_Procs({}),
+    )
+    code, owned = _run(doctor, config, deps, json_output=False, show_paths=False)
+    assert code == 0
+    assert "commit aaaaaaaaaaaa" in owned
+
+    _write_generic(config, str(exe), str(install), version="9.9.9")
+    code, bad_version = run_with(status, schemas)
+    assert code == 1
+    assert "fail | generic-mcp pinned build draw |" in bad_version
+    assert "9.9.9" in bad_version
+    _write_generic(config, str(exe), str(install), version="0.1.0")
+
+    code, refused = run_with(None, schemas, error="the role was not inspected")
+    assert code == 1
+    assert "fail | test_get_server_info draw | the role was not inspected" in refused
+    assert "ok | tool-list fingerprint draw/main | matches the profile" in refused
+    assert "warn | converters draw |" in refused
+
+    code, failed = run_with(None, {}, error="the role was not inspected")
+    assert code == 1
+    assert "fail | tool-list fingerprint draw/main | the role was not inspected" in failed
+
+    down = dict(status, data={**status["data"], "version": "9.9.8"})
+    code, live_version = run_with(down, schemas)
+    assert code == 1
+    assert "fail | test_get_server_info draw |" in live_version
+    assert "9.9.8" in live_version
+
+    missing_version = dict(status, data={key: value for key, value in status["data"].items() if key != "version"})
+    code, no_version = run_with(missing_version, schemas)
+    assert code == 1
+    assert "version is missing" in no_version
+
+    code, no_data = run_with({"ok": True}, schemas)
+    assert code == 1
+    assert "fail | test_get_server_info draw |" in no_data
+
+    code, no_caps = run_with(_generic_status(capabilities={}), schemas)
+    assert code == 0
+    assert "ok | converters draw |" in no_caps
+
+    bare = {key: value for key, value in status.items() if key != "data"}
+    code, no_caps_at_all = run_with(bare, schemas)
+    assert code == 1
+    assert "fail | test_get_server_info draw |" in no_caps_at_all
+    assert "warn | converters draw |" in no_caps_at_all
+
+    short = {name: schema for name, schema in schemas.items() if name != "test_open_drawing"}
+    code, missing_tool = run_with(status, short)
+    assert code == 1
+    assert "fail | tool-list fingerprint draw/main |" in missing_tool
+    assert "test_open_drawing" in missing_tool
+
+    tampered = dict(schemas, test_open_drawing={"type": "object", "properties": {"other": {}}})
+    code, differs = run_with(status, tampered)
+    assert code == 1
+    assert "differs from the profile" in differs
+
+    _write_generic(config, str(tmp_path / "missing-server"), str(install), version="0.1.0")
+    code, gone = run_with(status, schemas)
+    assert code == 1
+    assert "fail | server executable draw |" in gone
+    _write_generic(config, str(exe), str(install), version="0.1.0")
+
+    none_deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles({("draw", "main"): doctor.RoleFacts(schemas, status, None)}),
+        allowlist_for=lambda _adapter: None,
+        inspector=_Procs({}),
+    )
+    code, no_profile = _run(doctor, config, none_deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "fail | generic-mcp pinned build draw | no profile is packaged for this adapter" in no_profile
+    assert "fail | server status draw | no profile is packaged for this adapter" in no_profile
+    assert "fail | tool-list fingerprint draw/main | no profile is packaged for this adapter" in no_profile
+
+
+def _generic_tool_entry(tool: Any) -> str:
+    """One `[[tool]]` entry round-tripping the reviewed entry (only declared fields are written)."""
+    lines = [
+        "[[tool]]",
+        f'name = "{tool.name}"',
+        f'kind = "{tool.kind}"',
+        f'timeout_class = "{tool.timeout_class}"',
+        f'effect = "{tool.effect}"',
+    ]
+    if tool.op_id_param is not None:
+        lines.append(f'op_id_param = "{tool.op_id_param}"')
+    if tool.reconcile_tool is not None:
+        lines.append(f'reconcile_tool = "{tool.reconcile_tool}"')
+    if tool.readback_tool is not None:
+        lines.append(f'readback_tool = "{tool.readback_tool}"')
+    return "\n".join(lines)
+
+
+def _generic_owner_profile() -> Any:
+    """A third-party test profile re-pinned as an owner build (the commit and lock beside the version)."""
+    from eng_harness.adapters.generic_mcp import load_profile
+
+    profile = _generic_profile()
+    tools = "\n".join(_generic_tool_entry(tool) for tool in profile.tools)
+    return load_profile(
+        f"""adapter = "generic-mcp"
+server = "test-mcp"
+fingerprint = "{profile.fingerprint}"
+fingerprint_source = "recording"
+[build]
+server_commit = "{"a" * 40}"
+uv_lock_sha256 = "{"b" * 64}"
+version = "0.1.0"
+{tools}
+""",
+        "owner.toml",
+    )
+
+
+def test_generic_status_tool_mapping() -> None:
+    """The doctor calls the profile's first read-kind tool for the status (spec 0022 AC11)."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.generic_mcp import load_profile
+
+    assert doctor._generic_status_tool(_generic_profile()) == "test_get_server_info"
+    assert doctor._doctor_profile(None) is None
+    assert doctor._doctor_profile("test_fake") is None
+    writes_only = load_profile(
+        """adapter = "generic-mcp"
+server = "test-mcp"
+fingerprint = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+fingerprint_source = "synthetic"
+[build]
+version = "0.1.0"
+[[tool]]
+name = "test_write_only"
+kind = "write"
+timeout_class = "normal"
+effect = "write"
+""",
+        "writes.toml",
+    )
+    assert doctor._generic_status_tool(writes_only) == "test_write_only"

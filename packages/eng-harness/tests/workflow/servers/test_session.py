@@ -627,6 +627,66 @@ def test_idea_launcher_receives_no_audit_log(tmp_path: Path, launcher: Recording
     assert not (tmp_path / "run" / "servers" / "idea-main-audit.jsonl").exists()
 
 
+def test_idea_statica_launcher_receives_argv(tmp_path: Path, launcher: RecordingLauncher) -> None:
+    """Plan 0020 T1 (spec 0020 section 4.2): the launcher starts idea-statica-mcp with the argv it builds from the
+    section: the toolsets, the route as host mode, the service URL and host instance, the timeouts from args, the run
+    folder and the launcher constants. A wrapper program stands in for the server executable (the paged double)."""
+    wrapper = tmp_path / "idea-statica-mcp"
+    wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{_paged(tmp_path)}" "$@"\n')
+    wrapper.chmod(0o755)
+    # The raw section is validated once, by ServersConfig, as the etabs-mcp and safe-mcp tests do: a normalized
+    # ServerConfig instance passed back in is validated again, and its standalone pin is then refused.
+    config = ServersConfig.model_validate(
+        {
+            "servers": {
+                "idea": {
+                    "adapter": "idea-statica-mcp",
+                    "command": str(wrapper),
+                    "args": ["--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"],
+                    "route": "rest",
+                    "service_url": "http://127.0.0.1:5000",
+                    "host_instance": "24.1",
+                    "toolsets": ["core", "file", "read", "edit", "link", "analysis", "results", "define"],
+                    "audit_log": False,
+                    "client_grace_s": 5,
+                    "shutdown_grace_s": 5,
+                    "build": {"server_commit": "a" * 40, "uv_lock_sha256": "b" * 64, "version": "0.1.0"},
+                    "host_key": "idea",
+                    "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 42}},
+                }
+            }
+        }
+    )
+
+    async def body(manager: ServerManager) -> None:
+        assert len(await manager.list_tools("idea", "main")) == 5
+
+    _run(tmp_path, config, launcher, body)
+    expected = [
+        "--toolsets",
+        "core,file,read,edit,link,analysis,results,define",
+        "--host-mode",
+        "rest",
+        "--host-instance",
+        "24.1",
+        "--service-url",
+        "http://127.0.0.1:5000",
+        "--timeout-fast",
+        "10",
+        "--timeout-normal",
+        "60",
+        "--timeout-long",
+        "7200",
+        "--workspace",
+        str(tmp_path / "run"),
+        "--log-level",
+        "warning",
+        "--include-unverified",
+    ]
+    assert json.loads((tmp_path / "run" / "argv.json").read_text()) == expected
+    assert launcher.specs[0].argv == [str(wrapper), *expected]
+
+
 def test_safe_build_mismatch_stops_run(tmp_path: Path) -> None:
     """Spec 0008 AC4: a SAFE build/fingerprint mismatch stops the run before journaling or any model open."""
     from fakes.ports import FakeApprovalPort, FakeCalcPort, FakeInputPort
@@ -1048,6 +1108,130 @@ def test_etabs_mcp_build_mismatch_stops_run(tmp_path: Path, etabs_fake_control: 
             assert "fingerprint" in refused.value.message
             calls = json.loads(etabs_fake_control.read_text()).get("calls", [])
             assert [call["tool"] for call in calls] == ["etabs_get_server_info"]
+
+    anyio.run(body)
+
+
+_GENERIC_FAKE = Path(__file__).resolve().parents[2] / "fakes" / "generic_mcp" / "server.py"
+
+
+def _generic_server_config(control: Path) -> ServersConfig:
+    """One generic-mcp server section over the synthetic fake (spec 0022 section 4.3)."""
+    return ServersConfig.model_validate(
+        {
+            "servers": {
+                "test": {
+                    "adapter": "generic-mcp",
+                    "command": sys.executable,
+                    "args": [str(_GENERIC_FAKE)],
+                    "env": {"GENERIC_MCP_FAKE_CONTROL": str(control)},
+                    "client_grace_s": 5,
+                    "max_restarts_per_run": 1,
+                    "shutdown_grace_s": 5,
+                    "build": {"version": "0.1.0"},
+                    "host_key": "test",
+                    "profile": "test_fake",
+                    "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 30}},
+                }
+            }
+        }
+    )
+
+
+class _FailedPreflight:
+    """A host port whose preflight returns one failed check (the engine stop of AC11)."""
+
+    def __init__(self, checks: list[Any]) -> None:
+        self._checks = checks
+
+    async def preflight(self, min_builds: Mapping[str, str]) -> list[Any]:
+        """Return the failed check without starting anything."""
+        del min_builds
+        return self._checks
+
+
+def test_generic_build_mismatch_stops_run(tmp_path: Path) -> None:
+    """AC11: a wrong generic-mcp pin stops the run through the engine's server check, before any write."""
+    import hashlib
+    from typing import cast
+
+    from eng_harness.adapters.generic_mcp import load_profile
+    from eng_harness.ports import HostPort
+    from eng_harness.servers._buildcheck import Observed, check_generic_build
+    from eng_harness.servers._session import reply_body
+
+    control = tmp_path / "control.json"
+    control.write_text(json.dumps({"faults": []}))
+    run_dir = tmp_path / "run"
+    config = _generic_server_config(control)
+    profile = load_profile(
+        (Path(__file__).resolve().parents[2] / "fakes" / "generic_mcp" / "profile.toml").read_text(encoding="utf-8"),
+        "profile.toml",
+    )
+    wrong = replace(profile.build_expectation(), tool_fingerprint="0" * 64)
+
+    async def body() -> None:
+        launcher = platform_launcher(platform_inspector())
+        async with ServerManager(config, run_dir, launcher=launcher) as manager:
+            listed = await manager.list_tools("test", "main")
+            info = manager.server_info("test", "main")
+            assert info is not None
+            # The live handshake version is the SDK's, not the profile's: pin it, break only the fingerprint.
+            want = replace(wrong, version=info.version)
+            seen = Observed(
+                exe_sha256=hashlib.sha256(Path(sys.executable).read_bytes()).hexdigest(),
+                server_info=info,
+                tools={tool.name: tool.input_schema for tool in listed},
+                status={},
+            )
+            check = check_generic_build("test", want, seen)
+            assert check.ok is False
+            assert check.reason is not None
+            assert "fingerprint" in check.reason
+            with pytest.raises(RunRefused) as refused:
+                await check_servers(cast(HostPort, _FailedPreflight([check])), {"test": "0" * 40})
+            assert refused.value.code is HarnessCode.SERVER_CHECK_FAILED
+            assert refused.value.evidence == ("test",)
+            assert "fingerprint" in refused.value.message
+            # No write happened before the stop: the opened drawing still holds the seed only.
+            opened = await manager.call(
+                "test", "main", "test_open_drawing", {"path": "plan.dxf", "drawing_units": "mm"}, CallEffect.READ
+            )
+            body_text = reply_body(opened)
+            assert body_text is not None
+            drawing_id = str(body_text["data"]["drawing_id"])
+            assert drawing_id.startswith("drw_")
+            listed_reply = await manager.call(
+                "test", "main", "test_list_entities", {"drawing_id": drawing_id}, CallEffect.READ
+            )
+            items = reply_body(listed_reply)
+            assert items is not None
+            assert items["data"]["items"] == [
+                {
+                    "entity_type": "LINE",
+                    "handle": "E1",
+                    "layer": "Walls",
+                    "length_mm": 6000.0,
+                    "x_mm": 0.0,
+                    "y_mm": 0.0,
+                },
+                {
+                    "entity_type": "LINE",
+                    "handle": "E2",
+                    "layer": "Walls",
+                    "length_mm": 5000.0,
+                    "x_mm": 6000.0,
+                    "y_mm": 0.0,
+                },
+                {
+                    "entity_type": "TEXT",
+                    "handle": "E3",
+                    "height_mm": 250.0,
+                    "layer": "Notes",
+                    "x_mm": 1000.0,
+                    "y_mm": 1000.0,
+                },
+            ]
 
     anyio.run(body)
 
