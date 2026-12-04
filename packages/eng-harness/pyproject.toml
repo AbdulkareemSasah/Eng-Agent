@@ -99,6 +99,7 @@ r1_modules = [
   "src/eng_harness/adapters/idea/_calculate.py",
   "src/eng_harness/adapters/idea/_reconcile.py",
   "src/eng_harness/adapters/etabs_mcp/_errors.py", "src/eng_harness/adapters/etabs_mcp/_read_state_tool.py",
+  "src/eng_harness/adapters/safe_mcp/_read_state_tool.py",
   "src/eng_harness/servers/_buildcheck.py", "src/eng_harness/servers/_hostlock.py", "src/eng_harness/servers/_guard.py",
   "src/eng_harness/adapters/csi/products/_safe_loads.py", "src/eng_harness/adapters/csi/_tables.py",
   "src/eng_harness/adapters/csi/products/_sap2000.py",
