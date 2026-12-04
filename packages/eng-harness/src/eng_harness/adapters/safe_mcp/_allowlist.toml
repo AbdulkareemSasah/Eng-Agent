@@ -1,0 +1,33 @@
+# Allowlist of the owner's safe-mcp server for SAFE (spec 0017 section 4.3), reviewed data: a change
+# of an entry is a reviewed data change. Pinned to the registry input schemas at the commit below, listed by
+# `safe-mcp --list-tools --include-unverified` with the v1 toolsets
+# (core,read,file,define,edit,loads,analysis,results,tables); the live tools/list needs a local test
+# (spec 0017 section 12 item L0). `sasaah_commit` holds the safe-mcp commit (the shared header names the pinned
+# server commit); `fingerprint_source` stays `s12-inventory` until a recording exists for the pin, when it becomes
+# `recording` (spec 0017 section 4.8). No entry carries a `target` parameter (the server binds one instance at
+# startup, spec 0017 section 4.2); the `plans` toolset is never enabled (spec 0017 section 4.1 rule). Every
+# quantity is an explicit unit-suffixed field converted by the adapter's builders and readers (spec 0017 sections
+# 4.5 to 4.7); no tool takes a `units` token and none follows present units, so every entry is `units = "none"`.
+# `confirm` mirrors the server's `confirm` parameter (on create, save and save_as; later tasks add the other
+# writes); analysis and design runs carry no `confirm` parameter (T6 and T8). `safe_create_model` opens a blank
+# model and `safe_close_model` replaces the model by blank untitled with no host exit (spec 0017 sections 4.3
+# and 4.4). T1 serves the core and file toolsets only; later tasks add their entries here.
+# `tool` is the array of the spec's [[tool]] entries, one inline table per line (tomllib reads TOML 1.0).
+adapter = "safe-mcp"
+sasaah_commit = "9fd287cba10718f2b159771a1d44533da87c0aa8"
+also_tested_commits = []
+# One pinned fingerprint for the served product; the v1 surface below (10 tools: core + file).
+fingerprint = { SAFE = "790a7e7d6c8cf886a08799525e2802a4db33129144f67d76fd1f8d74e4420e56" }
+fingerprint_source = "s12-inventory"
+tool = [
+  { name = "safe_get_server_info", kind = "session", timeout_class = "session", effect = "read", action = "plain", args_model = "ServerInfoArgs", units = "none", confirm = "never", products = ["SAFE"] },
+  { name = "safe_get_model_status", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetModelStatusArgs", units = "none", confirm = "never", products = ["SAFE"] },
+  { name = "safe_check_model", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "CheckModelArgs", units = "none", confirm = "never", products = ["SAFE"] },
+  { name = "safe_reconcile_operation", kind = "session", timeout_class = "call", effect = "read", action = "plain", args_model = "ReconcileOperationArgs", units = "none", confirm = "never", products = ["SAFE"] },
+  { name = "safe_create_model", kind = "session", timeout_class = "call", effect = "write", action = "open", args_model = "CreateModelArgs", units = "none", confirm = "approved", readback = "model_file", products = ["SAFE"] },
+  { name = "safe_open_model", kind = "session", timeout_class = "call", effect = "read", action = "open", args_model = "OpenModelArgs", units = "none", confirm = "never", products = ["SAFE"] },
+  { name = "safe_save_model", kind = "session", timeout_class = "call", effect = "write", action = "save", args_model = "SaveModelArgs", units = "none", confirm = "approved", readback = "model_file", products = ["SAFE"] },
+  { name = "safe_save_model_as", kind = "session", timeout_class = "call", effect = "write", action = "save", args_model = "SaveModelAsArgs", units = "none", confirm = "approved", readback = "model_file", products = ["SAFE"] },
+  { name = "safe_close_model", kind = "session", timeout_class = "call", effect = "read", action = "plain", args_model = "CloseModelArgs", units = "none", confirm = "never", products = ["SAFE"] },
+  { name = "safe_export_model", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ExportModelArgs", units = "none", confirm = "never", products = ["SAFE"] },
+]

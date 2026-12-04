@@ -1,0 +1,257 @@
+"""Build check of a Sasaah server (plan 0002 T6b; spec 0002 section 4.3.4, AC9, AC10).
+
+A mismatch is `ServerCheck(ok=False)` with the first reason, never an exception (the engine stops the run). No units.
+Revit extensions (plan 0011 T4; spec 0011 section 4.3): code-toolset hatch names, destructive-toolset reason,
+`revit_connection_status` ping and catalog version.
+"""
+
+import hashlib
+import re
+import subprocess
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from eng_contract.canonical import payload_sha256
+from mcp import types
+
+from eng_harness.ports import ServerCheck
+from eng_harness.servers._config import BuildPin
+
+# Hidden by the required start options; `csi_db_tables_apply` is always listed (S12-G7), tolerated, never callable.
+# IDEA: `idea_run_script` is hidden by `--disable-script` (spec 0014 section 4.3 item 4).
+_HATCH = re.compile(r"csi_(run_script|invoke|object_\w+)|idea_run_script")
+# Spec 0011 section 4.3 item 5: code toolset on when any of these MCP names is listed.
+_REVIT_CODE_TOOLS = frozenset(
+    {
+        "revit_send_code_to_revit",
+        "revit_compile_and_run",
+        "revit_dev_hot_run",
+        "revit_dev_hot_unload",
+        "revit_dev_hot_sessions",
+        "revit_run_baked_tool",
+        "revit_list_baked_tools",
+    }
+)
+_CSI_STATUS_TOOLS = frozenset({"csi_status", "idea_status"})
+_REVIT_STATUS_TOOL = "revit_connection_status"
+_DESTRUCTIVE_REASON = "destructive toolset disabled in Revit (`bridgeToolsets`)"
+
+
+@dataclass(frozen=True)
+class BuildExpectation:
+    """What an adapter allowlist pins about the server build (header of spec 4.5.1)."""
+
+    sasaah_commit: str
+    also_tested_commits: tuple[str, ...]
+    tool_fingerprint: str  # over the tools that list `product` (spec 0008 4.1)
+    tool_names: frozenset[str]  # every allowlisted tool of `product`, whatever its route
+    product: str  # the product the allowlist was loaded for
+    status_tool: str = "csi_status"  # status tool the build check calls (spec 0014 AC3: idea_status)
+    # Spec 0011 section 4.3 item 4: when missing tools equal this set, the reason names bridgeToolsets.
+    destructive_tools: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
+class GenericExpectation:
+    """What a generic profile pins about its server (spec 0022 sections 4.2, 4.3).
+
+    `server_commit` is the owner commit; a third-party pin carries no commit (`None`). `version` is the pinned
+    `serverInfo` version in both variants. There is no executable pin (a Python server has none) and no status-tool
+    flag check (each profiled server reports status its own way).
+    """
+
+    server_commit: str | None  # the owner commit; None for a third-party pin, which has no commit
+    version: str  # the pinned serverInfo version, owner or third-party
+    tool_fingerprint: str  # over the profiled tools
+    tool_names: frozenset[str]  # every profiled tool
+
+
+@dataclass(frozen=True)
+class Observed:
+    """Facts read off a started server; `tools` is name to schema, `status` is the status-tool reply."""
+
+    exe_sha256: str
+    server_info: types.Implementation | None
+    tools: Mapping[str, Any]
+    status: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class CheckoutObserved:
+    """Facts read off a revit-mcp checkout (spec 0019 section 4.3): HEAD, the uv.lock hash and the Revit years."""
+
+    head: str | None  # `git rev-parse HEAD`; None without a `.git` or when git cannot answer
+    lock_sha256: str | None  # SHA-256 of `uv.lock`; None when the file cannot be read
+    years: frozenset[str]  # the stems of `versions/*.toml`: the Revit years the checkout supports
+
+
+def _strip(node: Any, names: bool = False) -> Any:
+    """Drop `description` and `title` members holding a string; `names` marks a `properties` object."""
+    if isinstance(node, list):
+        return [_strip(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    return {
+        key: _strip(value, key == "properties" and not names)
+        for key, value in node.items()
+        if names or not (key in ("description", "title") and isinstance(value, str))
+    }
+
+
+def tool_list_fingerprint(schemas: Mapping[str, Any]) -> str:
+    """SHA-256 (hex) over the tools sorted by name, each with its description-free input schema (canonical JSON)."""
+    return payload_sha256([{"name": n, "input_schema": _strip(schemas[n])} for n in sorted(schemas)])
+
+
+def _missing_reason(missing: list[str], want: BuildExpectation) -> str:
+    """Reason for missing allowlisted tools; Revit destructive-only misses name bridgeToolsets (spec 0011 §4.3)."""
+    if want.destructive_tools and frozenset(missing) == want.destructive_tools:
+        return _DESTRUCTIVE_REASON
+    return f"allowlisted tool {', '.join(missing)} is not listed"
+
+
+def _status_failures(want: BuildExpectation, status: Mapping[str, Any]) -> list[tuple[bool, str]]:
+    """Status-tool checks: CSI/IDEA flags, or Revit ping_status and catalog_version (spec 0011 §4.3 item 6)."""
+    if want.status_tool in _CSI_STATUS_TOOLS:
+        flags = [f for f in ("read_only", "script_enabled") if status.get(f) is not False]
+        return [(bool(flags), f"{want.status_tool} {' and '.join(flags)} is not false")]
+    if want.status_tool == _REVIT_STATUS_TOOL:
+        catalog = status.get("catalog_version")
+        return [
+            (status.get("ping_status") != "ok", f"{want.status_tool} ping_status is not ok"),
+            (
+                not (isinstance(catalog, str) and catalog != ""),
+                f"{want.status_tool} catalog_version is missing",
+            ),
+        ]
+    return []
+
+
+def check_build(
+    server: str, pin: BuildPin, want: BuildExpectation, seen: Observed, minimum: str = "", *, product: str
+) -> ServerCheck:
+    """Compare a started server with the build its adapter was tested with (spec 4.3.4 items 1 to 5).
+
+    `minimum` is the workflow's minimum Sasaah commit ("" for none), met by the allowlist's or a tested commit.
+    `product` is the server's product: the expectation must have been loaded for it (a SAFE server is never checked
+    against the ETABS fingerprint). The result is `ok`, or not `ok` with the first reason.
+    """
+    fingerprint = tool_list_fingerprint({n: s for n, s in seen.tools.items() if n in want.tool_names})
+    version = seen.server_info.version if seen.server_info else None
+    missing = sorted(want.tool_names - seen.tools.keys())
+    hatch = sorted(n for n in seen.tools if _HATCH.fullmatch(n) or n in _REVIT_CODE_TOOLS)
+    tested = (want.sasaah_commit, *want.also_tested_commits)
+    try:
+        addin_hashes = tuple(hashlib.sha256(Path(path).read_bytes()).hexdigest() for path in pin.addin_paths)
+    except OSError:
+        addin_hashes = ()
+    failures = [
+        (addin_hashes != pin.addin_sha256, "add-in SHA-256 differs from the pinned build or cannot be read"),
+        (want.product != product, f"the allowlist is for {want.product}, the server's product is {product}"),
+        # A Python server pins no executable (spec 0016 section 4.2, ADR-0037): without a pin the hash never fails.
+        (
+            pin.exe_sha256 is not None and seen.exe_sha256 != pin.exe_sha256,
+            "executable SHA-256 differs from the pinned build",
+        ),
+        (pin.server_info_version not in (None, version), "serverInfo version is not the pinned one"),
+        (pin.sasaah_commit != want.sasaah_commit, "the pinned Sasaah commit is not the allowlist's commit"),
+        (bool(minimum) and minimum not in tested, "the workflow's minimum build was not tested with the allowlist"),
+        (bool(missing), _missing_reason(missing, want)),
+        (bool(hatch), f"{', '.join(hatch)} is listed: the start options failed"),
+        (fingerprint != want.tool_fingerprint, "tool-list fingerprint differs from the allowlist's"),
+        *_status_failures(want, seen.status),
+    ]
+    reason = next((why for failed, why in failures if failed), None)
+    # The etabs-mcp pin carries no executable (spec 0016 section 4.2, ADR-0037); the commit is normalized onto the
+    # shared field at config load, and only a caller that bypasses the config ever sees these empty.
+    build = f"{(pin.sasaah_commit or '')[:12]}+{seen.exe_sha256[:12]}"
+    return ServerCheck(
+        server=server,
+        build=build,
+        min_build=minimum,
+        fingerprint=fingerprint,
+        expected_fingerprint=want.tool_fingerprint,
+        ok=reason is None,
+        reason=reason,
+    )
+
+
+def observe_checkout(checkout: Path) -> CheckoutObserved:
+    """Read a revit-mcp checkout: HEAD through git (only with a `.git`), the uv.lock hash and the supported years."""
+    head: str | None = None
+    if (checkout / ".git").exists():
+        argv = ["git", "-C", str(checkout), "rev-parse", "HEAD"]
+        try:
+            done = subprocess.run(argv, capture_output=True, text=True, check=True)  # noqa: S603  # B-739: read-only git
+        except OSError, subprocess.SubprocessError:
+            head = None
+        else:
+            head = done.stdout.strip()
+    try:
+        lock: str | None = hashlib.sha256((checkout / "uv.lock").read_bytes()).hexdigest()
+    except OSError:
+        lock = None
+    years = frozenset(item.stem for item in (checkout / "versions").glob("*.toml"))
+    return CheckoutObserved(head=head, lock_sha256=lock, years=years)
+
+
+def check_revit_mcp_build(
+    server: str,
+    pin: BuildPin,
+    want: BuildExpectation,
+    seen: Observed,
+    checkout: CheckoutObserved,
+    *,
+    year: int | None = None,
+) -> ServerCheck:
+    """Compare a started revit-mcp server and its checkout with the pin (spec 0019 section 4.3, AC3).
+
+    Items 1 and 2 read the checkout: HEAD equals the pinned commit and the uv.lock hash equals the pinned hash. The
+    shared checks of spec 0002 section 4.3.4 (serverInfo version, listed tools, fingerprint) follow. `year` is the
+    attached Revit year (known once a model is bound); its `versions/<year>.toml` must exist. The first cause is the
+    reason. `build` is "<commit[:12]>+<lock sha256[:12]>". No executable is checked: a Python server pins none
+    (ADR-0037).
+    """
+    base = check_build(server, pin, want, seen, product=want.product)
+    failures = [
+        (checkout.head is None, "the checkout has no .git, so its HEAD cannot be read (spec 0019 section 4.2 rule 5)"),
+        (checkout.head != pin.server_commit, "checkout HEAD differs from the pinned commit"),
+        (checkout.lock_sha256 != pin.uv_lock_sha256, "uv.lock SHA-256 differs from the pinned build or cannot be read"),
+    ]
+    reason = next((why for failed, why in failures if failed), base.reason)
+    if reason is None and year is not None and str(year) not in checkout.years:
+        supported = ", ".join(sorted(checkout.years)) or "none"
+        reason = f"no versions/{year}.toml in the checkout (supported Revit years: {supported})"
+    build = f"{(pin.server_commit or '')[:12]}+{(pin.uv_lock_sha256 or '')[:12]}"
+    return base.model_copy(update={"build": build, "ok": reason is None, "reason": reason})
+
+
+def check_generic_build(server: str, want: GenericExpectation, seen: Observed) -> ServerCheck:
+    """Compare a started generic-mcp server with its profile pin (spec 0022 AC11, section 4.3 rule 4).
+
+    A Python server pins no executable and a third-party server pins no commit: only the reported `serverInfo`
+    version, the listed profiled tools and the tool-list fingerprint are checked, before any call. A mismatch
+    stops the run. The result is `ok`, or not `ok` with the first reason.
+    """
+    fingerprint = tool_list_fingerprint({n: s for n, s in seen.tools.items() if n in want.tool_names})
+    version = seen.server_info.version if seen.server_info else None
+    missing = sorted(want.tool_names - seen.tools.keys())
+    hatch = sorted(n for n in seen.tools if _HATCH.fullmatch(n) or n in _REVIT_CODE_TOOLS)
+    failures = [
+        (version != want.version, "serverInfo version is not the pinned one"),
+        (bool(missing), f"profiled tool {', '.join(missing)} is not listed"),
+        (bool(hatch), f"{', '.join(hatch)} is listed: the start options failed"),
+        (fingerprint != want.tool_fingerprint, "tool-list fingerprint differs from the profile's"),
+    ]
+    reason = next((why for failed, why in failures if failed), None)
+    return ServerCheck(
+        server=server,
+        build=f"{(want.server_commit or '')[:12]}+{seen.exe_sha256[:12]}",
+        min_build="",
+        fingerprint=fingerprint,
+        expected_fingerprint=want.tool_fingerprint,
+        ok=reason is None,
+        reason=reason,
+    )

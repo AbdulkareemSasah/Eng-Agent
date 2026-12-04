@@ -1,0 +1,1372 @@
+"""eng-harness doctor (plan 0002 T18; spec 0002 AC37, AC39, section 4.9)."""
+
+import hashlib
+import json
+import re
+import sys
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import pytest
+from eng_contract.store import FakeLocationProbe, LocationClass
+from fakes.sasaah_idea.server import DEFAULT_INSTALLED, DEFAULT_SERVICE, SCRIPT_TOOL, TOOLS
+
+from eng_harness.adapters import Allowlist
+from eng_harness.servers import ServersConfig
+from eng_harness.servers._buildcheck import tool_list_fingerprint
+from eng_harness.servers._procinfo import ProcessIdentity, ProcessInspector
+
+SCHEMA: dict[str, Any] = {"type": "object", "properties": {}}
+COMMIT = "a" * 40
+
+
+def _sha(path: Path) -> str:
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def _tool(name: str, **extra: object) -> dict[str, object]:
+    entry: dict[str, object] = {
+        "name": name,
+        "kind": "session",
+        "timeout_class": "session",
+        "effect": "read",
+        "action": "plain",
+        "args_model": "StatusArgs",
+        "units": "none",
+        "confirm": "never",
+        "products": ["ETABS"],
+    }
+    entry.update(extra)
+    return entry
+
+
+def _allowlist(entries: list[dict[str, object]], schemas: Mapping[str, Any]) -> Allowlist:
+    return Allowlist.model_validate(
+        {
+            "adapter": "sasaah-csi-mcp",
+            "sasaah_commit": COMMIT,
+            "fingerprint": {"ETABS": tool_list_fingerprint(schemas)},
+            "fingerprint_source": "s12-inventory",
+            "tool": entries,
+        }
+    )
+
+
+def _write(
+    path: Path,
+    command: str,
+    sha: str,
+    install: str,
+    roles: list[tuple[str, str, int]],
+    *,
+    args: list[str] | None = None,
+    cli: bool = False,
+) -> None:
+    blocks = [
+        "[servers.csi]",
+        'adapter = "sasaah-csi-mcp"',
+        f"command = {json.dumps(command)}",
+        f"args = {json.dumps(args if args is not None else ['--disable-script'])}",
+        "client_grace_s = 5",
+        "shutdown_grace_s = 1",
+        f'build = {{ sasaah_commit = "{COMMIT}", exe_sha256 = "{sha}" }}',
+        'host_key = "csi"',
+        'product = "ETABS"',
+        "",
+    ]
+    for name, classes, timeout in roles:
+        blocks += [f"[servers.csi.roles.{name}]", f"classes = [{classes}]", f"call_timeout_s = {timeout}", ""]
+    blocks += ["[host_programs.etabs]", 'executables = ["ETABS.exe"]', f"install_dirs = [{json.dumps(install)}]", ""]
+    if cli:
+        blocks += [
+            "[cli_tools.prep]",
+            'shell = "/bin/sh"',
+            'script = "/opt/prep.sh"',
+            "timeout_s = 15",
+            'release = "unreleased"',
+            'release_record = "docs/gaps/prep.md"',
+            "",
+        ]
+    path.write_text("\n".join(blocks), encoding="utf-8")
+
+
+class _Roles:
+    def __init__(self, facts: Mapping[tuple[str, str], Any]) -> None:
+        self._facts = facts
+
+    def inspect(self, config: ServersConfig, run_dir: Path) -> Mapping[tuple[str, str], Any]:
+        return self._facts
+
+
+class _Dirs:
+    def __init__(self, present: set[str]) -> None:
+        self.present = present
+
+    def exists(self, directory: str) -> bool:
+        return directory in self.present
+
+
+class _Procs(ProcessInspector):
+    def __init__(self, ids: Mapping[int, ProcessIdentity]) -> None:
+        self._ids = dict(ids)
+
+    def identity(self, pid: int) -> ProcessIdentity | None:
+        return self._ids.get(pid)
+
+    def alive(self, identity: ProcessIdentity) -> bool:
+        return self._ids.get(identity.pid) == identity
+
+    def children(self, pid: int) -> list[ProcessIdentity]:
+        return []
+
+    def snapshot(self, exe_names: list[str]) -> list[ProcessIdentity]:
+        return [item for item in self._ids.values() if item.exe_name in exe_names]
+
+    def terminate(self, identity: ProcessIdentity) -> bool:
+        return False
+
+
+def _deps(doctor: Any, home: Path, **overrides: Any) -> Any:
+    values: dict[str, Any] = {
+        "env": {"ENG_WORKSPACE": str(home / "ws")},
+        "which": lambda name: "/usr/bin/uv" if name == "uv" else None,
+        "uv_version": lambda: "uv 0.9.0",
+        "implementation": "CPython",
+        "version": (3, 14),
+        "location": FakeLocationProbe(),
+        "programs": _Dirs(set()),
+        "roles": _Roles({}),
+        "allowlist_for": lambda _adapter: None,
+        "inspector": _Procs({}),
+        "tokens": None,
+        "home": home,
+        "windows": False,
+    }
+    values.update(overrides)
+    return doctor.DoctorDeps(**values)
+
+
+def _run(
+    doctor: Any, path: Path, deps: Any, *, json_output: bool, show_paths: bool, extra: tuple[Any, ...] = ()
+) -> tuple[int, str]:
+    from io import StringIO
+
+    buf = StringIO()
+    code = doctor.run(path, json_output=json_output, show_paths=show_paths, extra_checks=extra, out=buf, deps=deps)
+    return code, buf.getvalue()
+
+
+def test_checks_and_output(tmp_path: Path) -> None:
+    """AC37: every check, table and JSON with base names, exit 0 without a failure and 1 with any."""
+    import eng_harness.doctor as doctor
+
+    exe = tmp_path / "sasaah-csi-mcp"
+    exe.write_bytes(b"server-bytes")
+    sha = _sha(exe)
+    install = tmp_path / "ETABS"
+    install.mkdir()
+    schemas = {"csi_status": SCHEMA}
+    allowlist = _allowlist([_tool("csi_status")], schemas)
+    status = {"read_only": False, "script_enabled": False, "products": ["ETABS 22"]}
+    facts = {
+        ("csi", "main"): doctor.RoleFacts(schemas, status, None),
+        ("csi", "long"): doctor.RoleFacts(schemas, status, None),
+    }
+    live = ProcessIdentity(pid=7, started_at="a:b", exe_name="ETABS.exe")
+    home = tmp_path / "home"
+    lock_dir = home / ".local" / "state" / "eng" / "locks"
+    lock_dir.mkdir(parents=True)
+    (lock_dir / "host-etabs-99-100.lock").write_text("stale", encoding="utf-8")
+    (lock_dir / "host-etabs-7-a_b.lock").write_text("live", encoding="utf-8")
+    config = tmp_path / "harness.toml"
+    _write(
+        config,
+        str(exe),
+        sha,
+        str(install),
+        [("main", '"session", "call"', 30), ("long", '"long"', 900)],
+    )
+    deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles(facts),
+        allowlist_for=lambda _adapter: allowlist,
+        inspector=_Procs({7: live}),
+    )
+    code, table = _run(doctor, config, deps, json_output=False, show_paths=False)
+    assert code == 0
+    lines = [line.split(" | ") for line in table.splitlines()]
+    assert [item[0] for item in lines] == ["ok"] * 5 + ["skip"] + ["ok"] * 4
+    assert [item[1] for item in lines] == [
+        "uv and Python",
+        "server executable csi",
+        "tool-list fingerprint csi/main",
+        "tool-list fingerprint csi/long",
+        "installed host programs",
+        "integrity level",
+        "workspace",
+        "timeouts",
+        "lock directory",
+        "unreleased tools",
+    ]
+    joined = "\n".join(item[2] for item in lines)
+    assert "uv 0.9.0" in joined
+    assert "CPython 3.14" in joined
+    assert "matches the allowlist" in joined
+    assert "read_only=False" in joined
+    assert "script_enabled=False" in joined
+    assert "ETABS 22" in joined
+    assert "local" in joined
+    assert "Sasaah default 120 s" in joined
+    assert "host-etabs-99-100.lock" in joined
+    assert "host-etabs-7-a_b.lock" not in joined
+    assert str(exe) not in table
+    assert exe.name in table
+    assert str(install) not in table
+    assert "single topology" not in table
+    code, text = _run(doctor, config, deps, json_output=True, show_paths=False)
+    report = doctor.DoctorReport.model_validate_json(text)
+    assert code == 0
+    assert [(c.name, c.status) for c in report.checks] == [(item[1], item[0]) for item in lines]
+    assert str(exe) not in text
+    code, shown = _run(doctor, config, deps, json_output=True, show_paths=True)
+    assert str(exe) in shown
+    assert str(install) in shown
+
+    _write(config, str(exe), "c" * 64, str(install), [("main", '"session", "call"', 30), ("long", '"long"', 900)])
+    code, bad = _run(doctor, config, deps, json_output=True, show_paths=False)
+    assert code == 1
+    assert "differs" in bad
+
+    missing = tmp_path / "missing-server"
+    _write(config, str(missing), sha, str(install), [("main", '"session", "call"', 30)])
+    code, gone = _run(doctor, config, deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "missing" in gone
+    assert "single topology" in gone
+    assert "30" in gone
+    assert "120" in gone
+
+    _write(
+        config, str(exe), sha, str(tmp_path / "absent"), [("main", '"session", "call"', 30), ("long", '"long"', 900)]
+    )
+    code, absent = _run(doctor, config, deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "missing" in absent
+
+    net = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles(facts),
+        allowlist_for=lambda _adapter: allowlist,
+        inspector=_Procs({}),
+        location=FakeLocationProbe(default=LocationClass.NETWORK),
+    )
+    _write(config, str(exe), sha, str(install), [("main", '"session", "call"', 30), ("long", '"long"', 900)])
+    code, network = _run(doctor, config, net, json_output=False, show_paths=False)
+    assert code == 1
+    assert "not local" in network
+
+    no_uv = _deps(
+        doctor,
+        home,
+        which=lambda _name: None,
+        programs=_Dirs({str(install)}),
+        roles=_Roles(facts),
+        allowlist_for=lambda _adapter: allowlist,
+        inspector=_Procs({}),
+    )
+    code, pathless = _run(doctor, config, no_uv, json_output=False, show_paths=False)
+    assert code == 1
+    assert "PATH" in pathless
+
+    other = _deps(
+        doctor,
+        home,
+        implementation="PyPy",
+        version=(3, 13),
+        programs=_Dirs({str(install)}),
+        roles=_Roles(facts),
+        allowlist_for=lambda _adapter: allowlist,
+        inspector=_Procs({}),
+    )
+    code, python = _run(doctor, config, other, json_output=False, show_paths=False)
+    assert code == 1
+    assert "CPython 3.14" in python
+
+    flagged = dict(facts)
+    flagged["csi", "main"] = doctor.RoleFacts(schemas, {"read_only": True, "script_enabled": False}, None)
+    flagged_deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles(flagged),
+        allowlist_for=lambda _adapter: allowlist,
+        inspector=_Procs({}),
+    )
+    code, flags = _run(doctor, config, flagged_deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "read_only is not false" in flags
+
+    blocked = tmp_path / "not-a-directory"
+    blocked.write_text("x", encoding="utf-8")
+    blocked_deps = _deps(
+        doctor,
+        blocked,
+        programs=_Dirs({str(install)}),
+        roles=_Roles(facts),
+        allowlist_for=lambda _adapter: allowlist,
+        inspector=_Procs({}),
+    )
+    code, locked = _run(doctor, config, blocked_deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "not writable" in locked
+
+    live_config = tmp_path / "live.toml"
+    fake = Path(__file__).resolve().parents[1] / "fakes" / "sasaah_csi" / "server.py"
+    _write(
+        live_config,
+        sys.executable,
+        _sha(Path(sys.executable)),
+        str(install),
+        [("main", '"session", "call"', 30)],
+        args=[str(fake), "--disable-script"],
+    )
+    live_deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=doctor.LiveRoles(),
+        allowlist_for=lambda _adapter: allowlist,
+        inspector=_Procs({}),
+    )
+    code, started = _run(doctor, live_config, live_deps, json_output=False, show_paths=False)
+    assert "read_only=False" in started
+    assert "script_enabled=False" in started
+    assert code == 1  # the one-tool allowlist fingerprint is not the fake's csi_status schema
+
+
+class _Warn:
+    name = "page"
+
+    def checks(self) -> tuple[Any, ...]:
+        import eng_harness.doctor as doctor
+
+        return (doctor.Check(name="page binding", status="warn", detail="127.0.0.1"),)
+
+
+class _Fail:
+    name = "calendar"
+
+    def checks(self) -> tuple[Any, ...]:
+        import eng_harness.doctor as doctor
+
+        return (doctor.Check(name="calendar", status="fail", detail="not gregorian"),)
+
+
+class _Boom:
+    name = "locale"
+
+    def checks(self) -> tuple[Any, ...]:
+        raise RuntimeError("boom")
+
+
+def test_extra_checks_and_unreleased_tools(tmp_path: Path) -> None:
+    """AC39: extra checks follow section 4.9, a failure exits 1, a raising provider is one fail; unreleased warns."""
+    import eng_harness.doctor as doctor
+
+    exe = tmp_path / "sasaah-csi-mcp"
+    exe.write_bytes(b"server-bytes")
+    install = tmp_path / "ETABS"
+    install.mkdir()
+    schemas = {"csi_status": SCHEMA, "csi_attach": SCHEMA}
+    entries = [
+        _tool("csi_status"),
+        _tool("csi_attach", release="unreleased", release_record="docs/gaps/attach.md"),
+    ]
+    allowlist = _allowlist(entries, schemas)
+    status = {"read_only": False, "script_enabled": False}
+    facts = {("csi", "main"): doctor.RoleFacts(schemas, status, None)}
+    config = tmp_path / "harness.toml"
+    _write(config, str(exe), _sha(exe), str(install), [("main", '"session"', 30)], cli=True)
+    home = tmp_path / "home"
+    deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles(facts),
+        allowlist_for=lambda _adapter: allowlist,
+        inspector=_Procs({}),
+    )
+    code, text = _run(doctor, config, deps, json_output=True, show_paths=False, extra=(_Warn(),))
+    report = doctor.DoctorReport.model_validate_json(text)
+    assert code == 0
+    names = [item.name for item in report.checks]
+    assert names[-1] == "page binding"
+    assert names.index("unreleased tools") < names.index("page binding")
+    released = next(item for item in report.checks if item.name == "unreleased tools")
+    assert released.status == "warn"
+    assert "csi_attach (docs/gaps/attach.md)" in released.detail
+    assert "prep (docs/gaps/prep.md)" in released.detail
+
+    code, failed = _run(doctor, config, deps, json_output=True, show_paths=False, extra=(_Fail(),))
+    assert code == 1
+    assert "not gregorian" in failed
+
+    code, blown = _run(doctor, config, deps, json_output=True, show_paths=False, extra=(_Boom(), _Warn()))
+    blown_report = doctor.DoctorReport.model_validate_json(blown)
+    assert code == 1
+    by_name = {item.name: item for item in blown_report.checks}
+    assert by_name["locale"].status == "fail"
+    assert by_name["locale"].detail == "RuntimeError"
+    assert by_name["page binding"].status == "warn"
+    assert blown_report.checks[-2].name == "locale"
+    assert blown_report.checks[-1].name == "page binding"
+
+
+def test_live_roles_use_platform_launcher(tmp_path: Path, monkeypatch: Any) -> None:
+    """AC49: the roles start through `platform_launcher` over the inspector the doctor reports with."""
+    import eng_harness.doctor as doctor
+
+    seen: list[object] = []
+    inspector = _Procs({})
+    sentinel = object()
+
+    class _Manager:
+        def __init__(self, config: object, run_dir: Path, *, launcher: object = None) -> None:
+            seen.append(launcher)
+            self.servers = config
+
+        async def __aenter__(self) -> _Manager:
+            return self
+
+        async def __aexit__(self, *exc: object) -> None:
+            return None
+
+    def launcher_of(given: object) -> object:
+        seen.append(given)
+        return sentinel
+
+    monkeypatch.setattr(doctor, "platform_launcher", launcher_of)
+    monkeypatch.setattr(doctor, "ServerManager", _Manager)
+    assert doctor.LiveRoles(inspector).inspect(ServersConfig(), tmp_path) == {}
+    assert seen == [inspector, sentinel]
+
+
+def test_no_config_file_and_environment(tmp_path: Path) -> None:
+    """AC49: `run(None, ...)` checks no server section; `env` replaces the environment of the dependencies."""
+    from io import StringIO
+
+    import eng_harness.doctor as doctor
+
+    home = tmp_path / "home"
+    blocked = tmp_path / "file"
+    blocked.write_text("not a folder", encoding="utf-8")
+    deps = _deps(doctor, home, env={"ENG_WORKSPACE": str(home / "ws"), "XDG_STATE_HOME": str(blocked)})
+    own = StringIO()
+    assert doctor.run(None, json_output=False, show_paths=False, out=own, deps=deps) == 1
+    assert "lock directory | " in own.getvalue()
+    assert "not writable" in own.getvalue()
+    given = StringIO()
+    env = {"ENG_WORKSPACE": str(home / "ws"), "XDG_STATE_HOME": str(tmp_path / "state")}
+    assert doctor.run(None, json_output=False, show_paths=False, out=given, deps=deps, env=env) == 0
+    rows = [line.split(" | ") for line in given.getvalue().splitlines()]
+    names = [row[1] for row in rows]
+    assert not any(name.startswith(("server executable", "tool-list fingerprint")) for name in names)
+    assert ["ok", "lock directory", "writable; no stale lock"] in rows
+    assert ["ok", "installed host programs", "none declared"] in rows
+
+
+def _write_revit(
+    path: Path,
+    command: str,
+    sha: str,
+    addin: str,
+    addin_sha: str,
+    pipe: str,
+    *,
+    write_timeout_s: int,
+    read_timeout_s: int = 90,
+) -> None:
+    """Minimal `[servers.revit]` section (spec 0011 section 4.2)."""
+    path.write_text(
+        "\n".join(
+            [
+                "[servers.revit]",
+                'adapter = "sasaah-revit-mcp"',
+                f"command = {json.dumps(command)}",
+                f"pipe_name = {json.dumps(pipe)}",
+                "client_grace_s = 5",
+                "shutdown_grace_s = 1",
+                (
+                    f'build = {{ sasaah_commit = "{COMMIT}", exe_sha256 = "{sha}", '
+                    f'addin_sha256 = ["{addin_sha}"], addin_paths = [{json.dumps(addin)}] }}'
+                ),
+                'host_key = "revit"',
+                "",
+                "[servers.revit.roles.read]",
+                'classes = ["session", "call"]',
+                f"call_timeout_s = {read_timeout_s}",
+                "",
+                "[servers.revit.roles.write]",
+                'classes = ["attended"]',
+                f"call_timeout_s = {write_timeout_s}",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_revit_checks(tmp_path: Path) -> None:
+    """AC32: Revit doctor rows for pipe/bridge, hashes, toolset, version, document, timeout warn; fail exits 1."""
+    import eng_harness.doctor as doctor
+
+    exe = tmp_path / "sasaah-revit-mcp"
+    exe.write_bytes(b"revit-server-bytes")
+    addin = tmp_path / "Sasaah.Agent.Revit.Bridge.dll"
+    addin.write_bytes(b"revit-addin-bytes")
+    sha, addin_sha = _sha(exe), _sha(addin)
+    pipe = r"\\.\pipe\sasaah.revit.bridge.v1"
+    # Spec 0011 section 4.4: bridge-destructive MCP names (kind destructive).
+    destructive = {
+        "revit_set_type_parameter_values",
+        "revit_set_element_parameter_values",
+        "revit_set_parameter_value_by_guid",
+        "revit_change_element_type",
+    }
+    schemas = dict.fromkeys(("revit_connection_status", "revit_ping", *destructive), SCHEMA)
+    status = {
+        "ping_status": "ok",
+        "catalog_version": "cat-1",
+        "pipe_name": pipe,
+        "revit_version": "2026",
+        "title": "Tower",
+        "path": r"C:\models\Tower.rvt",
+    }
+    facts = {
+        ("revit", "read"): doctor.RoleFacts({"revit_connection_status": SCHEMA}, status, None),
+        ("revit", "write"): doctor.RoleFacts(schemas, status, None),
+    }
+    home = tmp_path / "home"
+    config = tmp_path / "harness.toml"
+    _write_revit(config, str(exe), sha, str(addin), addin_sha, pipe, write_timeout_s=90)
+    deps = _deps(doctor, home, roles=_Roles(facts), inspector=_Procs({}))
+    code, table = _run(doctor, config, deps, json_output=False, show_paths=False)
+    assert code == 0
+    lines = [line.split(" | ", 2) for line in table.splitlines()]
+    by_name = {name: (row_status, detail) for row_status, name, detail in lines}
+    assert "pipe and bridge revit" in by_name
+    assert by_name["pipe and bridge revit"][0] == "ok"
+    assert "sasaah.revit.bridge.v1" in by_name["pipe and bridge revit"][1]
+    assert "ping_status=ok" in by_name["pipe and bridge revit"][1]
+    assert "add-in hashes revit" in by_name
+    assert by_name["add-in hashes revit"][0] == "ok"
+    assert "matches" in by_name["add-in hashes revit"][1]
+    assert "destructive toolset revit" in by_name
+    assert by_name["destructive toolset revit"][0] == "ok"
+    assert "Revit version revit" in by_name
+    assert "2026" in by_name["Revit version revit"][1]
+    assert "open document revit" in by_name
+    assert "Tower.rvt" in by_name["open document revit"][1]
+    assert "write call_timeout_s revit" in by_name
+    assert by_name["write call_timeout_s revit"][0] == "ok"
+    assert "60" in by_name["write call_timeout_s revit"][1]
+    assert by_name["server executable revit"][0] == "ok"
+    # No CSI fingerprint rows for Revit (spec 0011 AC32; CSI flags do not apply).
+    assert not any(name.startswith("tool-list fingerprint revit/") for name in by_name)
+
+    # Write timeout not greater than the add-in queue deadline (60 s, §4.2 rule 1) → warn, exit still 0.
+    _write_revit(config, str(exe), sha, str(addin), addin_sha, pipe, write_timeout_s=60)
+    code, warned = _run(doctor, config, deps, json_output=False, show_paths=False)
+    assert code == 0
+    warn_row = next(line for line in warned.splitlines() if "write call_timeout_s revit" in line)
+    assert warn_row.startswith("warn |")
+    assert "60" in warn_row
+
+    # Bridge down → fail and exit 1.
+    down = dict(status, ping_status="down")
+    down_facts = {
+        ("revit", "read"): doctor.RoleFacts({"revit_connection_status": SCHEMA}, down, None),
+        ("revit", "write"): doctor.RoleFacts(schemas, down, None),
+    }
+    _write_revit(config, str(exe), sha, str(addin), addin_sha, pipe, write_timeout_s=90)
+    code, failed = _run(
+        doctor,
+        config,
+        _deps(doctor, home, roles=_Roles(down_facts), inspector=_Procs({})),
+        json_output=False,
+        show_paths=False,
+    )
+    assert code == 1
+    assert "ping_status" in failed
+    assert "fail | pipe and bridge revit |" in failed
+
+    # Destructive toolset off (write tools missing) → fail naming bridgeToolsets.
+    off_facts = {
+        ("revit", "read"): doctor.RoleFacts({"revit_connection_status": SCHEMA}, status, None),
+        ("revit", "write"): doctor.RoleFacts({"revit_connection_status": SCHEMA}, status, None),
+    }
+    code, toolset = _run(
+        doctor,
+        config,
+        _deps(doctor, home, roles=_Roles(off_facts), inspector=_Procs({})),
+        json_output=False,
+        show_paths=False,
+    )
+    assert code == 1
+    assert "bridgeToolsets" in toolset
+    assert "fail | destructive toolset revit |" in toolset
+
+    # Add-in hash mismatch → fail.
+    _write_revit(config, str(exe), sha, str(addin), "b" * 64, pipe, write_timeout_s=90)
+    code, bad_addin = _run(doctor, config, deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "fail | add-in hashes revit |" in bad_addin
+
+
+def _write_etabs(
+    path: Path,
+    command: str,
+    install: str,
+    *,
+    commit: str,
+    version: str,
+    lock: str = "1" * 64,
+    host_key: str = "etabs",
+) -> None:
+    """Minimal `[servers.etabs_mcp]` section (spec 0016 section 4.2)."""
+    path.write_text(
+        "\n".join(
+            [
+                "[servers.etabs_mcp]",
+                'adapter = "etabs-mcp"',
+                f"command = {json.dumps(command)}",
+                'args = ["serve", "--toolsets", "core,read"]',
+                "client_grace_s = 5",
+                "max_restarts_per_run = 1",
+                "shutdown_grace_s = 5",
+                f'build = {{ server_commit = "{commit}", uv_lock_sha256 = "{lock}", version = "{version}" }}',
+                f'host_key = "{host_key}"',
+                "audit_log = false",
+                "",
+                "[servers.etabs_mcp.roles.main]",
+                'classes = ["session", "call", "long"]',
+                "call_timeout_s = 30",
+                "",
+                "[host_programs.etabs]",
+                'executables = ["ETABS.exe"]',
+                f"install_dirs = [{json.dumps(install)}]",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+
+def _etabs_schemas() -> dict[str, Any]:
+    """The live input schemas of the synthetic fake (its tool list is generated from them)."""
+    documented = json.loads(
+        (Path(__file__).resolve().parents[1] / "fakes" / "etabs_mcp" / "schemas.json").read_text(encoding="utf-8")
+    )
+    return {tool["name"]: tool["input_schema"] for tool in documented["tools"]}
+
+
+def _etabs_status() -> dict[str, Any]:
+    """A server-info reply in the fake's shape (only what the doctor rows read)."""
+    return {
+        "server": "etabs-mcp",
+        "version": "0.1.0",
+        "enabled_toolsets": ["core", "read"],
+        "host": {"connected": True, "program": "ETABS", "version": "22.0.0", "mode": "launch", "pid": 4242},
+    }
+
+
+def test_etabs_mcp_checks_and_output(tmp_path: Path) -> None:
+    """AC19: the public doctor reports the etabs entry point, pin, live fingerprint and install probe."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
+
+    allow = etabs_mcp_allowlist()
+    exe = tmp_path / "etabs-mcp"
+    exe.write_bytes(b"server-bytes")
+    install = tmp_path / "ETABS"
+    install.mkdir()
+    home = tmp_path / "home"
+    schemas = _etabs_schemas()
+    status = _etabs_status()
+    facts = {("etabs_mcp", "main"): doctor.RoleFacts(schemas, status, None)}
+    config = tmp_path / "harness.toml"
+    _write_etabs(config, str(exe), str(install), commit=allow.sasaah_commit, version="0.1.0")
+    deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles(facts),
+        allowlist_for=lambda _adapter: allow,
+        inspector=_Procs({}),
+    )
+    code, table = _run(doctor, config, deps, json_output=False, show_paths=False)
+    assert code == 0
+    lines = [line.split(" | ", 2) for line in table.splitlines()]
+    assert [item[1] for item in lines] == [
+        "uv and Python",
+        "server executable etabs_mcp",
+        "ETABS pinned build etabs_mcp",
+        "etabs_get_server_info etabs_mcp",
+        "tool-list fingerprint etabs_mcp/main",
+        "installed host programs",
+        "integrity level",
+        "workspace",
+        "timeouts",
+        "lock directory",
+        "unreleased tools",
+    ]
+    assert [item[0] for item in lines] == ["ok"] * 6 + ["skip", "ok", "warn", "ok", "ok"]
+    by_name = {name: (row_status, detail) for row_status, name, detail in lines}
+    assert allow.sasaah_commit[:12] in by_name["ETABS pinned build etabs_mcp"][1]
+    assert "0.1.0" in by_name["etabs_get_server_info etabs_mcp"][1]
+    assert "ETABS 22.0.0" in by_name["etabs_get_server_info etabs_mcp"][1]
+    assert "matches the allowlist" in by_name["tool-list fingerprint etabs_mcp/main"][1]
+    assert "etabs" in by_name["installed host programs"][1]
+    assert "present" in by_name["installed host programs"][1]
+    assert "single topology" in by_name["timeouts"][1]
+    assert str(exe) not in table
+    assert exe.name in table
+    assert str(install) not in table
+    code, text = _run(doctor, config, deps, json_output=True, show_paths=False)
+    report = doctor.DoctorReport.model_validate_json(text)
+    assert code == 0
+    assert [(item.name, item.status) for item in report.checks] == [(name, state) for state, name, _ in lines]
+    code, shown = _run(doctor, config, deps, json_output=True, show_paths=True)
+    shown_report = doctor.DoctorReport.model_validate_json(shown)
+    shown_by_name = {item.name: item.detail for item in shown_report.checks}
+    assert str(exe) in shown_by_name["server executable etabs_mcp"]
+    assert str(install) in shown_by_name["installed host programs"]
+
+    _write_etabs(config, str(exe), str(install), commit="b" * 40, version="0.1.0")
+    code, bad_commit = _run(doctor, config, deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "fail | ETABS pinned build etabs_mcp |" in bad_commit
+    assert "expected" in bad_commit
+
+    _write_etabs(config, str(exe), str(install), commit=allow.sasaah_commit, version="9.9.9")
+    code, bad_version = _run(doctor, config, deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "fail | etabs_get_server_info etabs_mcp |" in bad_version
+    assert "9.9.9" in bad_version
+    _write_etabs(config, str(exe), str(install), commit=allow.sasaah_commit, version="0.1.0")
+
+    down = dict(status, version="9.9.8")
+    down_deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles(
+            {
+                ("etabs_mcp", "main"): doctor.RoleFacts(
+                    schemas,
+                    down,
+                    None,
+                )
+            }
+        ),
+        allowlist_for=lambda _adapter: allow,
+        inspector=_Procs({}),
+    )
+    code, live_version = _run(doctor, config, down_deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "fail | etabs_get_server_info etabs_mcp |" in live_version
+    assert "9.9.8" in live_version
+
+    error_deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles({("etabs_mcp", "main"): doctor.RoleFacts(schemas, None, "the role was not inspected")}),
+        allowlist_for=lambda _adapter: allow,
+        inspector=_Procs({}),
+    )
+    code, errored = _run(doctor, config, error_deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "fail | etabs_get_server_info etabs_mcp |" in errored
+
+    missing_version = {key: value for key, value in status.items() if key != "version"}
+    missing_deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles({("etabs_mcp", "main"): doctor.RoleFacts(schemas, missing_version, None)}),
+        allowlist_for=lambda _adapter: allow,
+        inspector=_Procs({}),
+    )
+    code, no_version = _run(doctor, config, missing_deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "version is missing" in no_version
+
+    short = {name: schema for name, schema in schemas.items() if name != "etabs_open_model"}
+    short_deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles({("etabs_mcp", "main"): doctor.RoleFacts(short, status, None)}),
+        allowlist_for=lambda _adapter: allow,
+        inspector=_Procs({}),
+    )
+    code, missing_tool = _run(doctor, config, short_deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "fail | tool-list fingerprint etabs_mcp/main |" in missing_tool
+    assert "etabs_open_model" in missing_tool
+
+    tampered = dict(schemas, etabs_open_model={"type": "object", "properties": {"other": {}}})
+    tampered_deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles({("etabs_mcp", "main"): doctor.RoleFacts(tampered, status, None)}),
+        allowlist_for=lambda _adapter: allow,
+        inspector=_Procs({}),
+    )
+    code, differs = _run(doctor, config, tampered_deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "differs from the allowlist" in differs
+
+    _write_etabs(config, str(tmp_path / "missing-server"), str(install), commit=allow.sasaah_commit, version="0.1.0")
+    code, gone = _run(doctor, config, deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "missing" in gone
+    _write_etabs(config, str(exe), str(install), commit=allow.sasaah_commit, version="0.1.0")
+
+    none_deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles(facts),
+        allowlist_for=lambda _adapter: None,
+        inspector=_Procs({}),
+    )
+    _write_etabs(config, str(exe), str(install), commit=allow.sasaah_commit, version="0.1.0")
+    code, no_allowlist = _run(doctor, config, none_deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "no allowlist is packaged for this adapter" in no_allowlist
+
+
+@pytest.mark.parametrize(("route", "requirement"), [("native", "hidden calculator"), ("rest", "service")])
+def test_idea_section(tmp_path: Path, route: str, requirement: str) -> None:
+    """Spec 0014 AC22: the public doctor reports IDEA build, status, route and shared read timeout."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.idea import idea_allowlist
+
+    allow = idea_allowlist(route)
+    exe = tmp_path / "sasaah-idea-mcp"
+    exe.write_bytes(b"synthetic IDEA server")
+    sha = _sha(exe)
+    config = tmp_path / "harness.toml"
+    service_url = 'service_url = "http://127.0.0.1:9/"\n' if route == "rest" else ""
+    config.write_text(
+        f"""[servers.idea]
+adapter = "sasaah-idea-mcp"
+command = {json.dumps(str(exe))}
+args = ["--disable-script"]
+route = "{route}"
+audit_log = false
+host_key = "idea"
+client_grace_s = 2
+{service_url}build = {{ sasaah_commit = "{allow.sasaah_commit}", exe_sha256 = "{sha}" }}
+[servers.idea.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 90
+""",
+        encoding="utf-8",
+    )
+    status = {"installed": DEFAULT_INSTALLED, "service": DEFAULT_SERVICE, "read_only": False, "script_enabled": False}
+    schemas = {name: schema for name, schema in TOOLS.items() if name != SCRIPT_TOOL}
+    facts = {("idea", "main"): doctor.RoleFacts(schemas, status, None)}
+    deps = _deps(doctor, tmp_path, roles=_Roles(facts), allowlist_for=lambda adapter: allow)
+    _, report = _run(doctor, config, deps, json_output=False, show_paths=False)
+
+    rows = [line.lower() for line in report.splitlines()]
+    assert any(re.search(rf"\b{route}\b", row) and requirement in row for row in rows), report
+    for fact in (allow.sasaah_commit[:12], sha, "24.1", "reachable", "read_only", "script_enabled"):
+        assert fact.lower() in report.lower(), report
+    assert any(row.startswith("warn |") and "120" in row and "90" in row and "read" in row for row in rows), report
+
+
+def _write_sap2000_mcp(path: Path, command: str, commit: str, lock: str, version: str, install: str) -> None:
+    """Minimal `[servers.sap2000]` section (spec 0018 section 4.1)."""
+    args = [
+        "--host-mode",
+        "launch",
+        "--toolsets",
+        "core,read,tables",
+        "--timeout-fast",
+        "5",
+        "--timeout-normal",
+        "30",
+        "--timeout-long",
+        "60",
+    ]
+    path.write_text(
+        "\n".join(
+            [
+                "[servers.sap2000]",
+                'adapter = "sap2000-mcp"',
+                f"command = {json.dumps(command)}",
+                f"args = {json.dumps(args)}",
+                "audit_log = false",
+                "client_grace_s = 5",
+                "shutdown_grace_s = 1",
+                (f'build = {{ server_commit = "{commit}", uv_lock_sha256 = "{lock}", version = "{version}" }}'),
+                'host_key = "sap2000"',
+                'product = "SAP2000"',
+                "",
+                "[servers.sap2000.roles.main]",
+                'classes = ["session", "call", "long"]',
+                "call_timeout_s = 30",
+                "",
+                "[host_programs.sap2000]",
+                'executables = ["SAP2000.exe"]',
+                f"install_dirs = [{json.dumps(install)}]",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+
+def _sap2000_status_envelope(
+    version: str = "0.1.0",
+    *,
+    host_mode: str = "launch",
+    connected: bool = True,
+    server_name: str = "sap2000-mcp",
+    toolsets: list[str] | None = None,
+) -> dict[str, Any]:
+    """A `sap_get_server_info` success envelope with the T7 toolsets."""
+    return {
+        "ok": True,
+        "kind": "sap.server_info/1",
+        "summary": {"server_version": version, "connected": connected},
+        "data": {
+            "server_name": server_name,
+            "server_version": version,
+            "enabled_toolsets": (
+                toolsets
+                if toolsets is not None
+                else ["core", "read", "results", "file", "define", "edit", "loads", "analysis", "tables", "host_design"]
+            ),
+            "host_mode": host_mode,
+            "connected": connected,
+            "host_version": "26.0.0",
+            "adapter": "com",
+        },
+        "complete": True,
+        "warnings": [],
+        "provenance": {"tool": "sap2000-mcp/test", "host": {"program": "SAP2000", "pid": 4242}},
+    }
+
+
+def test_sap2000_mcp_checks_and_output(tmp_path: Path) -> None:
+    """AC20: the sap2000-mcp doctor rows for the pinned build, server info and tool-list fingerprint."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.sap2000_mcp import sap2000_mcp_allowlist
+
+    allow = sap2000_mcp_allowlist()
+    exe = tmp_path / "sap2000-mcp"
+    exe.write_bytes(b"synthetic sap2000-mcp server")
+    install = tmp_path / "SAP2000"
+    install.mkdir()
+    home = tmp_path / "home"
+    lock_dir = home / ".local" / "state" / "eng" / "locks"
+    lock_dir.mkdir(parents=True)
+    config = tmp_path / "harness.toml"
+    fake = Path(__file__).resolve().parents[1] / "fakes" / "sap2000_mcp" / "schemas.json"
+    schemas = {tool["name"]: tool["input_schema"] for tool in json.loads(fake.read_text(encoding="utf-8"))["tools"]}
+    _write_sap2000_mcp(config, str(exe), allow.sasaah_commit, "8" * 64, "0.1.0", str(install))
+
+    def run_with(
+        status: dict[str, Any] | None, tools: Mapping[str, Any], *, error: str | None = None
+    ) -> tuple[int, str]:
+        facts = {("sap2000", "main"): doctor.RoleFacts(dict(tools), status, error)}
+        deps = _deps(
+            doctor,
+            home,
+            programs=_Dirs({str(install)}),
+            roles=_Roles(facts),
+            allowlist_for=lambda _adapter: allow,
+            inspector=_Procs({}),
+        )
+        return _run(doctor, config, deps, json_output=False, show_paths=False)
+
+    code, table = run_with(_sap2000_status_envelope(), schemas)
+    assert code == 0
+    rows = [line.split(" | ") for line in table.splitlines()]
+    names = [row[1] for row in rows]
+    assert "sap2000-mcp pinned build sap2000" in names
+    assert "sap_get_server_info sap2000" in names
+    assert "tool-list fingerprint sap2000/main" in names
+    assert "single topology" in table
+    assert "matches the allowlist" in table
+
+    _write_sap2000_mcp(config, str(exe), "0" * 40, "8" * 64, "0.1.0", str(install))
+    code, bad_commit = run_with(_sap2000_status_envelope(), schemas)
+    assert code == 1
+    assert "fail | sap2000-mcp pinned build sap2000 |" in bad_commit
+    _write_sap2000_mcp(config, str(exe), allow.sasaah_commit, "8" * 64, "0.1.0", str(install))
+
+    code, refused = run_with(None, schemas, error="the role was not inspected")
+    assert code == 1
+    assert "fail | sap_get_server_info sap2000 | the role was not inspected" in refused
+    assert "ok | tool-list fingerprint sap2000/main | matches the allowlist" in refused
+
+    code, failed = run_with(None, {}, error="the role was not inspected")
+    assert code == 1
+    assert "fail | tool-list fingerprint sap2000/main | the role was not inspected" in failed
+
+    for envelope, detail in (
+        (_sap2000_status_envelope(connected=False), "connected=False"),
+        (_sap2000_status_envelope(host_mode="attach"), "host_mode=attach"),
+        (_sap2000_status_envelope(version="9.9.9"), "server_version=9.9.9"),
+        (_sap2000_status_envelope(server_name="other-mcp"), "server_name=other-mcp"),
+        (
+            _sap2000_status_envelope(toolsets=["core", "read", "plans", "view"]),
+            "forbidden toolsets enabled: plans, view",
+        ),
+    ):
+        code, broken = run_with(envelope, schemas)
+        assert code == 1, detail
+        assert "fail | sap_get_server_info sap2000 | " in broken, detail
+        assert detail in broken, detail
+
+    kept = {name: schemas[name] for name in allow.tool_names if name != "sap_read_table"}
+    code, missing = run_with(_sap2000_status_envelope(), kept)
+    assert code == 1
+    assert "fail | tool-list fingerprint sap2000/main | allowlisted tool sap_read_table is not listed" in missing
+
+    other = dict(schemas)
+    other["sap_list_tables"] = {"type": "object", "properties": {"offset": {"type": "integer"}}}
+    code, differs = run_with(_sap2000_status_envelope(), other)
+    assert code == 1
+    assert "fail | tool-list fingerprint sap2000/main | differs from the allowlist" in differs
+
+    gone = tmp_path / "missing-server"
+    _write_sap2000_mcp(config, str(gone), allow.sasaah_commit, "8" * 64, "0.1.0", str(install))
+    code, gone_table = run_with(_sap2000_status_envelope(), schemas)
+    assert code == 1
+    assert "fail | server executable sap2000 |" in gone_table
+
+
+def _write_generic(
+    path: Path,
+    command: str,
+    install: str,
+    *,
+    version: str,
+    commit: str | None = None,
+    lock: str | None = None,
+) -> None:
+    """Minimal `[servers.draw]` section (spec 0022 section 4.3): the owner triple or the version alone."""
+    pin = f'version = "{version}"'
+    if commit is not None or lock is not None:
+        pin = f'server_commit = "{commit}", uv_lock_sha256 = "{lock}", version = "{version}"'
+    path.write_text(
+        "\n".join(
+            [
+                "[servers.draw]",
+                'adapter = "generic-mcp"',
+                f"command = {json.dumps(command)}",
+                'args = ["serve", "--toolsets", "core,read"]',
+                "client_grace_s = 5",
+                "max_restarts_per_run = 1",
+                "shutdown_grace_s = 5",
+                f"build = {{ {pin} }}",
+                'host_key = "test"',
+                'profile = "test_fake"',
+                "",
+                "[servers.draw.roles.main]",
+                'classes = ["session", "call", "long"]',
+                "call_timeout_s = 30",
+                "",
+                "[host_programs.test]",
+                'executables = ["test.exe"]',
+                f"install_dirs = [{json.dumps(install)}]",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+
+def _generic_profile() -> Any:
+    """The reviewed T2 test profile driving the synthetic fake."""
+    from eng_harness.adapters.generic_mcp import load_profile
+
+    fake = Path(__file__).resolve().parents[1] / "fakes" / "generic_mcp"
+    return load_profile((fake / "profile.toml").read_text(encoding="utf-8"), "profile.toml")
+
+
+def _generic_schemas() -> dict[str, Any]:
+    """The live input schemas of the synthetic fake (its tool list is generated from them)."""
+    documented = json.loads(
+        (Path(__file__).resolve().parents[1] / "fakes" / "generic_mcp" / "schemas.json").read_text(encoding="utf-8")
+    )
+    return {tool["name"]: tool["input_schema"] for tool in documented["tools"]}
+
+
+def _generic_status(version: str = "0.1.0", *, capabilities: dict[str, Any] | None = None) -> dict[str, Any]:
+    """A `test_get_server_info` success envelope in the fake's shape (only what the doctor rows read)."""
+    return {
+        "ok": True,
+        "kind": "test.server_info/1",
+        "summary": {"toolsets_count": 4, "version": version},
+        "data": {
+            "capabilities": (
+                {"dwg_conversion": False, "reconcile": True, "sessions": True} if capabilities is None else capabilities
+            ),
+            "server": "test-mcp",
+            "toolsets": ["convert", "core", "edit", "read"],
+            "version": version,
+        },
+        "complete": True,
+        "warnings": [],
+        "provenance": {"tool": "test-mcp/test_get_server_info", "tool_version": version},
+    }
+
+
+def test_generic_mcp_checks_and_output(tmp_path: Path) -> None:
+    """AC11: the public doctor reports the profiled entry point, pin, live version, fingerprint and converters."""
+    import eng_harness.doctor as doctor
+
+    profile = _generic_profile()
+    exe = tmp_path / "test-mcp"
+    exe.write_bytes(b"server-bytes")
+    install = tmp_path / "test"
+    install.mkdir()
+    home = tmp_path / "home"
+    schemas = _generic_schemas()
+    status = _generic_status()
+    config = tmp_path / "harness.toml"
+    _write_generic(config, str(exe), str(install), version="0.1.0")
+
+    def run_with(
+        reported: dict[str, Any] | None, tools: Mapping[str, Any], *, error: str | None = None
+    ) -> tuple[int, str]:
+        facts = {("draw", "main"): doctor.RoleFacts(dict(tools), reported, error)}
+        deps = _deps(
+            doctor,
+            home,
+            programs=_Dirs({str(install)}),
+            roles=_Roles(facts),
+            allowlist_for=lambda _adapter: profile,
+            inspector=_Procs({}),
+        )
+        return _run(doctor, config, deps, json_output=False, show_paths=False)
+
+    code, table = run_with(status, schemas)
+    assert code == 0
+    lines = [line.split(" | ", 2) for line in table.splitlines()]
+    assert [item[1] for item in lines] == [
+        "uv and Python",
+        "server executable draw",
+        "generic-mcp pinned build draw",
+        "test_get_server_info draw",
+        "tool-list fingerprint draw/main",
+        "converters draw",
+        "installed host programs",
+        "integrity level",
+        "workspace",
+        "timeouts",
+        "lock directory",
+        "unreleased tools",
+    ]
+    assert [item[0] for item in lines] == ["ok"] * 7 + ["skip", "ok", "warn", "ok", "ok"]
+    by_name = {name: (row_status, detail) for row_status, name, detail in lines}
+    assert "0.1.0" in by_name["generic-mcp pinned build draw"][1]
+    assert "third-party" in by_name["generic-mcp pinned build draw"][1]
+    assert "0.1.0" in by_name["test_get_server_info draw"][1]
+    assert "test-mcp" in by_name["test_get_server_info draw"][1]
+    assert "matches the profile" in by_name["tool-list fingerprint draw/main"][1]
+    assert "dwg_conversion" in by_name["converters draw"][1]
+    assert "test" in by_name["installed host programs"][1]
+    assert "present" in by_name["installed host programs"][1]
+    assert "single topology" in by_name["timeouts"][1]
+    assert str(exe) not in table
+    assert exe.name in table
+    assert str(install) not in table
+    code, text = _run(
+        doctor,
+        config,
+        _deps(
+            doctor,
+            home,
+            programs=_Dirs({str(install)}),
+            roles=_Roles({("draw", "main"): doctor.RoleFacts(schemas, status, None)}),
+            allowlist_for=lambda _adapter: profile,
+            inspector=_Procs({}),
+        ),
+        json_output=True,
+        show_paths=False,
+    )
+    report = doctor.DoctorReport.model_validate_json(text)
+    assert code == 0
+    assert [(item.name, item.status) for item in report.checks] == [(name, state) for state, name, _ in lines]
+
+    owner = _generic_owner_profile()
+    _write_generic(config, str(exe), str(install), version="0.2.0", commit="a" * 40, lock="b" * 64)
+    code, pinned = run_with(status, schemas)
+    assert code == 1
+    assert "fail | generic-mcp pinned build draw |" in pinned
+    _write_generic(config, str(exe), str(install), version="0.1.0", commit="a" * 40, lock="b" * 64)
+    deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles({("draw", "main"): doctor.RoleFacts(schemas, status, None)}),
+        allowlist_for=lambda _adapter: owner,
+        inspector=_Procs({}),
+    )
+    code, owned = _run(doctor, config, deps, json_output=False, show_paths=False)
+    assert code == 0
+    assert "commit aaaaaaaaaaaa" in owned
+
+    _write_generic(config, str(exe), str(install), version="9.9.9")
+    code, bad_version = run_with(status, schemas)
+    assert code == 1
+    assert "fail | generic-mcp pinned build draw |" in bad_version
+    assert "9.9.9" in bad_version
+    _write_generic(config, str(exe), str(install), version="0.1.0")
+
+    code, refused = run_with(None, schemas, error="the role was not inspected")
+    assert code == 1
+    assert "fail | test_get_server_info draw | the role was not inspected" in refused
+    assert "ok | tool-list fingerprint draw/main | matches the profile" in refused
+    assert "warn | converters draw |" in refused
+
+    code, failed = run_with(None, {}, error="the role was not inspected")
+    assert code == 1
+    assert "fail | tool-list fingerprint draw/main | the role was not inspected" in failed
+
+    down = dict(status, data={**status["data"], "version": "9.9.8"})
+    code, live_version = run_with(down, schemas)
+    assert code == 1
+    assert "fail | test_get_server_info draw |" in live_version
+    assert "9.9.8" in live_version
+
+    missing_version = dict(status, data={key: value for key, value in status["data"].items() if key != "version"})
+    code, no_version = run_with(missing_version, schemas)
+    assert code == 1
+    assert "version is missing" in no_version
+
+    code, no_data = run_with({"ok": True}, schemas)
+    assert code == 1
+    assert "fail | test_get_server_info draw |" in no_data
+
+    code, no_caps = run_with(_generic_status(capabilities={}), schemas)
+    assert code == 0
+    assert "ok | converters draw |" in no_caps
+
+    bare = {key: value for key, value in status.items() if key != "data"}
+    code, no_caps_at_all = run_with(bare, schemas)
+    assert code == 1
+    assert "fail | test_get_server_info draw |" in no_caps_at_all
+    assert "warn | converters draw |" in no_caps_at_all
+
+    short = {name: schema for name, schema in schemas.items() if name != "test_open_drawing"}
+    code, missing_tool = run_with(status, short)
+    assert code == 1
+    assert "fail | tool-list fingerprint draw/main |" in missing_tool
+    assert "test_open_drawing" in missing_tool
+
+    tampered = dict(schemas, test_open_drawing={"type": "object", "properties": {"other": {}}})
+    code, differs = run_with(status, tampered)
+    assert code == 1
+    assert "differs from the profile" in differs
+
+    _write_generic(config, str(tmp_path / "missing-server"), str(install), version="0.1.0")
+    code, gone = run_with(status, schemas)
+    assert code == 1
+    assert "fail | server executable draw |" in gone
+    _write_generic(config, str(exe), str(install), version="0.1.0")
+
+    none_deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles({("draw", "main"): doctor.RoleFacts(schemas, status, None)}),
+        allowlist_for=lambda _adapter: None,
+        inspector=_Procs({}),
+    )
+    code, no_profile = _run(doctor, config, none_deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "fail | generic-mcp pinned build draw | no profile is packaged for this adapter" in no_profile
+    assert "fail | server status draw | no profile is packaged for this adapter" in no_profile
+    assert "fail | tool-list fingerprint draw/main | no profile is packaged for this adapter" in no_profile
+
+
+def _generic_tool_entry(tool: Any) -> str:
+    """One `[[tool]]` entry round-tripping the reviewed entry (only declared fields are written)."""
+    lines = [
+        "[[tool]]",
+        f'name = "{tool.name}"',
+        f'kind = "{tool.kind}"',
+        f'timeout_class = "{tool.timeout_class}"',
+        f'effect = "{tool.effect}"',
+    ]
+    if tool.op_id_param is not None:
+        lines.append(f'op_id_param = "{tool.op_id_param}"')
+    if tool.reconcile_tool is not None:
+        lines.append(f'reconcile_tool = "{tool.reconcile_tool}"')
+    if tool.readback_tool is not None:
+        lines.append(f'readback_tool = "{tool.readback_tool}"')
+    return "\n".join(lines)
+
+
+def _generic_owner_profile() -> Any:
+    """A third-party test profile re-pinned as an owner build (the commit and lock beside the version)."""
+    from eng_harness.adapters.generic_mcp import load_profile
+
+    profile = _generic_profile()
+    tools = "\n".join(_generic_tool_entry(tool) for tool in profile.tools)
+    return load_profile(
+        f"""adapter = "generic-mcp"
+server = "test-mcp"
+fingerprint = "{profile.fingerprint}"
+fingerprint_source = "recording"
+[build]
+server_commit = "{"a" * 40}"
+uv_lock_sha256 = "{"b" * 64}"
+version = "0.1.0"
+{tools}
+""",
+        "owner.toml",
+    )
+
+
+def test_generic_status_tool_mapping() -> None:
+    """The doctor calls the profile's first read-kind tool for the status (spec 0022 AC11)."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.generic_mcp import load_profile
+
+    assert doctor._generic_status_tool(_generic_profile()) == "test_get_server_info"
+    assert doctor._doctor_profile(None) is None
+    assert doctor._doctor_profile("test_fake") is None
+    writes_only = load_profile(
+        """adapter = "generic-mcp"
+server = "test-mcp"
+fingerprint = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+fingerprint_source = "synthetic"
+[build]
+version = "0.1.0"
+[[tool]]
+name = "test_write_only"
+kind = "write"
+timeout_class = "normal"
+effect = "write"
+""",
+        "writes.toml",
+    )
+    assert doctor._generic_status_tool(writes_only) == "test_write_only"

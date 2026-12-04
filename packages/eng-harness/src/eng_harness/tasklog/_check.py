@@ -1,0 +1,299 @@
+"""Task-log completeness checks TLC001 to TLC009 and warnings TLW001 to TLW003 (spec 0015 section 4.10, AC24, AC39).
+
+Purpose: `check_task_file` runs the task-level rules over one `records.jsonl` (chain and seq, the request, missing
+capabilities, closed tasks, STORY.md, the guard re-run, the number and encoding warnings and the open-task age),
+`check_session` runs TLC005 over the tasks opened since a date, and `close_refusals` gives the TLC002 and TLC004
+refusals that `close` applies to the records it is about to close. Checks are read-only and return `Finding`s; a
+finding names a rule, a task and a short reason, never the text of a record.
+Units: `seq` counts from `SEQ_MIN`; times are timezone-aware UTC datetimes.
+Errors: none raised for a failed check; an unreadable line is a TLC001 finding.
+Limit: the append-only comparison with the worktree's HEAD is not implemented here. `_worktree._git` returns text
+decoded with the locale encoding, so Arabic lines cannot be compared byte-exact on Windows.
+"""
+
+import datetime
+import hashlib
+import re
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from pydantic import TypeAdapter, ValidationError
+
+from eng_harness.tasklog._guard import GuardRefusalError, guard_record
+from eng_harness.tasklog._records import (
+    SEQ_MIN,
+    DidInstead,
+    Handoff,
+    NotFound,
+    OwnerWords,
+    Searched,
+    TaskClosed,
+    TaskOpened,
+    TaskRecord,
+    WithheldAfter,
+)
+from eng_harness.tasklog._render import render_story
+
+__all__ = ["Finding", "check_session", "check_task_file", "close_refusals", "task_files"]
+
+_LF = b"\n"
+"""Line terminator of the log files (spec 0015 4.2)."""
+_ZERO_SHA256 = "0" * 64
+"""`prev_sha256` of the first line of a file (spec 0015 4.3)."""
+_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+"""Format of the `at` field (spec 0015 4.3)."""
+_STORY_NAME = "STORY.md"
+"""The derived rendering next to `records.jsonl` (spec 0015 4.2, 4.9)."""
+_EN_SUFFIX = "_en"
+"""Suffix of the English free-text fields (spec 0015 4.3)."""
+_WITHHELD_MARKER = "<withheld:"
+"""Start of the marker that replaces a withheld span (spec 0015 4.4)."""
+_OPEN_WARNING_HOURS = 24
+"""Age in hours after which an open task is warned (TLW003, spec 0015 4.10)."""
+_OPEN_WARNING_AGE = datetime.timedelta(hours=_OPEN_WARNING_HOURS)
+"""The age after which TLW003 fires."""
+_QUESTION_RUN = "?" * 3
+"""A run of question marks, the sign of suspect encoding (TLW002, spec 0015 4.5.2)."""
+_ENGLISH = "en"
+"""The language whose owner words may legitimately be Latin text (TLW002)."""
+_EVIDENCE_REF = re.compile(r"#(\d+)")
+"""An evidence item that cites a record by its seq (spec 0015 4.3, TLC003)."""
+_EVIDENCE_CATEGORIES = frozenset({"no_workflow", "no_calc", "no_code_pack_check", "tool_not_on_allowlist"})
+"""Categories whose `not_found` must cite a `searched` record (TLC003)."""
+_NUMBER_IN_TEXT = re.compile(r"\b\d+(?:\.\d+)?\s?(?:%|[A-Za-z]+)|\b\d+\.\d+\b")
+"""A digit followed by a unit token, or a decimal number (TLW001, spec 0015 4.3 numbers rule)."""
+_RECORDS = TypeAdapter(TaskRecord)
+"""Validates task-record lines (spec 0015 4.3)."""
+
+
+@dataclass(frozen=True)
+class Finding:
+    """One check result: the rule code, the task folder and a reason that never repeats record text."""
+
+    code: str
+    task_id: str
+    detail: str
+
+    @property
+    def is_error(self) -> bool:
+        """True for TLC codes, False for TLW warnings."""
+        return self.code.startswith("TLC")
+
+
+def task_files(worktree: Path) -> list[Path]:
+    """Every `records.jsonl` of the log worktree, in path order (spec 0015 4.2)."""
+    return sorted((worktree / "tasklog" / "tasks").glob("*/*/*/records.jsonl"))
+
+
+def _lines(records_file: Path) -> list[bytes]:
+    """The non-empty lines of `records_file`; a missing file has none (spec 0015 4.2)."""
+    if not records_file.is_file():
+        return []
+    return [line for line in records_file.read_bytes().split(_LF) if line]
+
+
+def _parse(lines: Sequence[bytes]) -> list[TaskRecord] | None:
+    """The validated records, or `None` when one line is not a valid task record (TLC001)."""
+    try:
+        return [_RECORDS.validate_json(line) for line in lines]
+    except ValidationError:
+        return None
+
+
+def _sha(data: bytes) -> str:
+    """The SHA-256 of `data` as lowercase hex."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def _chain(task_id: str, lines: Sequence[bytes], records: Sequence[TaskRecord]) -> list[Finding]:
+    """TLC001 for seq and the hash chain; a line named by a later `withheld_after` may chain from its original hash."""
+    findings: list[Finding] = []
+    named = {record.target_seq: record for record in records if isinstance(record, WithheldAfter)}
+    accepted = {_ZERO_SHA256}
+    for index, (line, record) in enumerate(zip(lines, records, strict=True)):
+        seq = index + SEQ_MIN
+        if record.seq != seq:
+            findings.append(Finding("TLC001", task_id, f"seq {record.seq} where {seq} is expected"))
+        if record.prev_sha256 not in accepted:
+            findings.append(Finding("TLC001", task_id, f"seq {seq} does not chain from the line before"))
+        accepted = {_sha(line + _LF)}
+        if seq in named:
+            accepted.add(named[seq].line_sha256_before)
+    return findings
+
+
+def _field_text(dump: object, dotted: str) -> str | None:
+    """The string at the dotted `field` of a dumped record, or `None` when absent."""
+    node = dump
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return None
+        node = node[part]
+    return node if isinstance(node, str) else None
+
+
+def _withheld_findings(task_id: str, records: Sequence[TaskRecord]) -> list[Finding]:
+    """TLC001 for each `withheld_after`: its line must exist and hold the marker in the named field (spec 0015 4.4)."""
+    findings: list[Finding] = []
+    for record in records:
+        if not isinstance(record, WithheldAfter):
+            continue
+        index = record.target_seq - SEQ_MIN
+        if not 0 <= index < len(records):
+            findings.append(Finding("TLC001", task_id, f"withheld_after names missing seq {record.target_seq}"))
+            continue
+        text = _field_text(records[index].model_dump(mode="json"), record.field)
+        if text is None or _WITHHELD_MARKER not in text:
+            findings.append(Finding("TLC001", task_id, f"seq {record.target_seq} lacks its withheld marker"))
+    return findings
+
+
+def _story_findings(task_id: str, records_file: Path, records: Sequence[TaskRecord]) -> list[Finding]:
+    """TLC007: STORY.md equals the rendering of the records (spec 0015 4.9)."""
+    try:
+        rendered = render_story(records).encode("utf-8")
+    except ValueError:
+        return [Finding("TLC007", task_id, "STORY.md cannot be rendered from the records")]
+    story = records_file.parent / _STORY_NAME
+    if not story.is_file() or story.read_bytes() != rendered:
+        return [Finding("TLC007", task_id, "STORY.md is missing or differs from its rendering")]
+    return []
+
+
+def _opening(task_id: str, records: Sequence[TaskRecord]) -> list[Finding]:
+    """TLC002: `task_opened` first, then the owner's request (spec 0015 4.3)."""
+    if len(records) > SEQ_MIN and isinstance(records[0], TaskOpened):
+        second = records[1]
+        if isinstance(second, OwnerWords) and second.role == "request":
+            return []
+    return [Finding("TLC002", task_id, "task_opened must be followed by the owner's request")]
+
+
+def _searched_cites(task_id: str, records: Sequence[TaskRecord]) -> list[Finding]:
+    """TLC003: a no_workflow, no_calc, no_code_pack_check or tool_not_on_allowlist need cites a searched record."""
+    by_seq = {record.seq: record for record in records}
+    findings: list[Finding] = []
+    for record in records:
+        if not isinstance(record, NotFound) or record.category not in _EVIDENCE_CATEGORIES:
+            continue
+        cited = [
+            by_seq.get(int(match.group(1)))
+            for item in record.evidence
+            if (match := _EVIDENCE_REF.fullmatch(item)) is not None
+        ]
+        if not any(isinstance(target, Searched) for target in cited):
+            findings.append(Finding("TLC003", task_id, f"seq {record.seq} cites no searched record"))
+    return findings
+
+
+def _closing(task_id: str, records: Sequence[TaskRecord]) -> list[Finding]:
+    """TLC004: a closed task with a not_found has did_instead or a status other than DONE, and lists open_needs."""
+    closed = [record for record in records if isinstance(record, TaskClosed)]
+    needs = [record for record in records if isinstance(record, NotFound)]
+    if not closed or not needs:
+        return []
+    close = closed[-1]
+    findings: list[Finding] = []
+    if close.status == "DONE" and not any(isinstance(record, DidInstead) for record in records):
+        findings.append(Finding("TLC004", task_id, "DONE with a missing capability and no did_instead"))
+    unlisted = [need.need_id for need in needs if need.need_id not in close.open_needs]
+    if unlisted:
+        findings.append(Finding("TLC004", task_id, f"open_needs does not list {len(unlisted)} need(s)"))
+    return findings
+
+
+def _guard_findings(task_id: str, records: Sequence[TaskRecord]) -> list[Finding]:
+    """TLC009: the guard re-run over stored records refuses nothing and would withhold nothing new (spec 0015 4.4)."""
+    findings: list[Finding] = []
+    for record in records:
+        try:
+            guarded = guard_record(record)
+        except GuardRefusalError as err:
+            findings.append(Finding("TLC009", task_id, str(err)))
+            continue
+        if guarded != record:
+            findings.append(Finding("TLC009", task_id, f"seq {record.seq} holds a span that is not withheld"))
+    return findings
+
+
+def _en_texts(node: object) -> Iterator[tuple[str, str]]:
+    """Every `*_en` string of a dumped record, with its field name."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key.endswith(_EN_SUFFIX) and isinstance(value, str):
+                yield key, value
+            else:
+                yield from _en_texts(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _en_texts(item)
+
+
+def _text_warnings(task_id: str, records: Sequence[TaskRecord]) -> list[Finding]:
+    """TLW001 numbers in `*_en` fields and TLW002 suspect encoding in owner words (spec 0015 4.3, 4.5.2)."""
+    findings: list[Finding] = []
+    for record in records:
+        for field, text in _en_texts(record.model_dump(mode="json")):
+            if _NUMBER_IN_TEXT.search(text):
+                findings.append(Finding("TLW001", task_id, f"seq {record.seq} holds a number in {field}"))
+        if isinstance(record, OwnerWords) and record.lang != _ENGLISH and _QUESTION_RUN in record.text:
+            findings.append(Finding("TLW002", task_id, f"seq {record.seq} owner words may be lost to encoding"))
+    return findings
+
+
+def _open_age_findings(task_id: str, records: Sequence[TaskRecord], now: datetime.datetime) -> list[Finding]:
+    """TLW003: a task open for more than 24 hours (spec 0015 4.10)."""
+    if not records or not isinstance(records[0], TaskOpened):
+        return []
+    if any(isinstance(record, TaskClosed) for record in records):
+        return []
+    opened = datetime.datetime.strptime(records[0].at, _TIME_FORMAT).replace(tzinfo=datetime.UTC)
+    if now - opened > _OPEN_WARNING_AGE:
+        return [Finding("TLW003", task_id, f"open for more than {_OPEN_WARNING_HOURS} hours")]
+    return []
+
+
+def check_task_file(worktree: Path, records_file: Path, *, now: datetime.datetime) -> tuple[Finding, ...]:
+    """Run the task-level checks over one `records.jsonl` (spec 0015 4.10); `now` is the time of the check."""
+    task_id = records_file.parent.name
+    lines = _lines(records_file)
+    records = _parse(lines)
+    if records is None:
+        where = records_file.relative_to(worktree).as_posix()
+        return (Finding("TLC001", task_id, f"{where}: a line is not a valid task record"),)
+    findings = [
+        *_chain(task_id, lines, records),
+        *_withheld_findings(task_id, records),
+        *_story_findings(task_id, records_file, records),
+        *_opening(task_id, records),
+        *_searched_cites(task_id, records),
+        *_closing(task_id, records),
+        *_guard_findings(task_id, records),
+        *_text_warnings(task_id, records),
+        *_open_age_findings(task_id, records, now),
+    ]
+    return tuple(findings)
+
+
+def check_session(worktree: Path, since: str) -> tuple[Finding, ...]:
+    """TLC005: every task opened at or after `since` is closed or handed off (spec 0015 4.10)."""
+    findings: list[Finding] = []
+    for records_file in task_files(worktree):
+        task_id = records_file.parent.name
+        records = _parse(_lines(records_file))
+        if records is None:
+            findings.append(Finding("TLC001", task_id, "a line is not a valid task record"))
+            continue
+        if not records or not isinstance(records[0], TaskOpened) or records[0].at < since:
+            continue
+        if any(isinstance(record, TaskClosed | Handoff) for record in records):
+            continue
+        findings.append(Finding("TLC005", task_id, "opened in the session, neither closed nor handed off"))
+    return tuple(findings)
+
+
+def close_refusals(records: Sequence[TaskRecord]) -> tuple[Finding, ...]:
+    """The TLC002 and TLC004 findings that refuse `close` (spec 0015 AC39); `records` ends with the close record."""
+    task_id = records[0].task_id
+    return (*_opening(task_id, records), *_closing(task_id, records))

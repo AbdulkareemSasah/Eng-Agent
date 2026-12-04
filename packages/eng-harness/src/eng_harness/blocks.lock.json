@@ -1,0 +1,62 @@
+[
+  {
+    "name": "apply_change_set",
+    "version": 6,
+    "code_sha256": "e8f098c12f7d2cefba02fffd8cae30063251e8400d2368304694b32ffb97e242"
+  },
+  {
+    "name": "design_isolated_footing",
+    "version": 1,
+    "code_sha256": "a33ae275c725b8baba90956b732624def45ca39a332868840a5cca6e39113619"
+  },
+  {
+    "name": "edit_cycle_once",
+    "version": 6,
+    "code_sha256": "e8f098c12f7d2cefba02fffd8cae30063251e8400d2368304694b32ffb97e242"
+  },
+  {
+    "name": "engineer_turn_only",
+    "version": 2,
+    "code_sha256": "2d3f2c5c293a70052b924498cdac870bf627155397245317e57cdd40724ad810"
+  },
+  {
+    "name": "finish",
+    "version": 2,
+    "code_sha256": "186c2dcc6b2d032d787e78b546decefde37ba4cac314cdcb4da94fcb8d220f3e"
+  },
+  {
+    "name": "isolated_footing_design",
+    "version": 1,
+    "code_sha256": "20197607a0a38954bdc60787fe5687f1ae78c3ca1870e4d4bd43c1ef9ffddbc3"
+  },
+  {
+    "name": "model_edit_cycle",
+    "version": 3,
+    "code_sha256": "186c2dcc6b2d032d787e78b546decefde37ba4cac314cdcb4da94fcb8d220f3e"
+  },
+  {
+    "name": "obtain_change_set",
+    "version": 6,
+    "code_sha256": "e8f098c12f7d2cefba02fffd8cae30063251e8400d2368304694b32ffb97e242"
+  },
+  {
+    "name": "promote_revision",
+    "version": 2,
+    "code_sha256": "2d3f2c5c293a70052b924498cdac870bf627155397245317e57cdd40724ad810"
+  },
+  {
+    "name": "read_state",
+    "version": 6,
+    "code_sha256": "e8f098c12f7d2cefba02fffd8cae30063251e8400d2368304694b32ffb97e242"
+  },
+  {
+    "name": "run_and_summarize",
+    "version": 6,
+    "code_sha256": "e8f098c12f7d2cefba02fffd8cae30063251e8400d2368304694b32ffb97e242"
+  },
+  {
+    "name": "sign_off_run",
+    "version": 2,
+    "code_sha256": "2d3f2c5c293a70052b924498cdac870bf627155397245317e57cdd40724ad810"
+  }
+]

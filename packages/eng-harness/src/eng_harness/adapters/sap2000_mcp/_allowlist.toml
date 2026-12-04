@@ -1,0 +1,85 @@
+# Allowlist of the owner's sap2000-mcp server for SAP2000 (spec 0018 section 4.3), reviewed data: a change
+# of an entry is a reviewed data change. Pinned to the registry input schemas at the commit below, listed by
+# `sap2000-mcp --list-tools --include-unverified` with the v1 toolsets
+# (core,read,file,define,edit,loads,analysis,results,host_design,tables); the live tools/list needs a local test
+# (spec 0018 section 12 item L0). `sasaah_commit` holds the sap2000-mcp commit (the shared header names the pinned
+# server commit); `fingerprint_source` stays `s12-inventory` until a recording exists for the pin, when it becomes
+# `recording` (spec 0018 section 4.9). No entry carries a `target` parameter (the server binds one instance at
+# startup, spec 0018 section 4.2); the `plans` and `view` toolsets are never enabled (spec 0018 section 4.1 rule 3).
+# Every quantity is an explicit unit-suffixed field converted by the adapter's builders and readers (spec 0018 sections
+# 4.5 to 4.7); no tool takes a `units` token and none follows present units, so every entry is `units = "none"`.
+# `confirm` is `approved` on every write (server-side `confirm` where the tool takes one, harness approval everywhere
+# else) and `never` on reads; analysis and design runs are approved writes of the `long` class (T6). T1 serves the v1
+# surface below (63 tools); later tasks wire the readers and ports.
+# `tool` is the array of the spec's [[tool]] entries, one inline table per line (tomllib reads TOML 1.0).
+adapter = "sap2000-mcp"
+sasaah_commit = "09f4038b76bdbabe1b0ce1e1a00a7a94ad568b53"
+also_tested_commits = []
+# One pinned fingerprint for the served product; the v1 surface below (63 tools).
+fingerprint = { SAP2000 = "d6ffe4bc717513fe15eb53edc5e0283af1c5cc0f9b023505c2732bf264bc2d3f" }
+fingerprint_source = "s12-inventory"
+tool = [
+  { name = "sap_get_server_info", kind = "session", timeout_class = "session", effect = "read", action = "plain", args_model = "GetServerInfoInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_get_model_status", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetModelStatusInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_reconcile_operation", kind = "session", timeout_class = "call", effect = "read", action = "plain", args_model = "ReconcileOperationInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_check_model", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "CheckModelInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_create_model", kind = "session", timeout_class = "call", effect = "write", action = "open", args_model = "CreateModelInput", units = "none", confirm = "approved", readback = "model_file", products = ["SAP2000"] },
+  { name = "sap_open_model", kind = "session", timeout_class = "call", effect = "write", action = "open", args_model = "OpenModelInput", units = "none", confirm = "approved", readback = "model_file", products = ["SAP2000"] },
+  { name = "sap_save_model", kind = "write", timeout_class = "call", effect = "write", action = "save", args_model = "SaveModelInput", units = "none", confirm = "approved", readback = "model_file", products = ["SAP2000"] },
+  { name = "sap_save_model_as", kind = "write", timeout_class = "call", effect = "write", action = "save", args_model = "SaveModelAsInput", units = "none", confirm = "approved", readback = "model_file", products = ["SAP2000"] },
+  { name = "sap_close_model", kind = "session", timeout_class = "call", effect = "write", action = "plain", args_model = "CloseModelInput", units = "none", confirm = "approved", readback = "model_file", products = ["SAP2000"] },
+  { name = "sap_delete_analysis_results", kind = "write", timeout_class = "call", effect = "write", action = "unlock", args_model = "DeleteAnalysisResultsInput", units = "none", confirm = "approved", readback = "locked", products = ["SAP2000"] },
+  { name = "sap_list_joints", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListJointsInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_list_frames", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListFramesInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_list_areas", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListAreasInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_get_frame_details", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetFrameDetailsInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_get_area_details", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetAreaDetailsInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_get_joint_connectivity", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetJointConnectivityInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_get_assigned_loads", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetAssignedLoadsInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_get_selection", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetSelectionInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_list_materials", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListMaterialsInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_list_frame_sections", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListFrameSectionsInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_list_area_sections", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListAreaSectionsInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_list_load_patterns", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListLoadPatternsInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_list_load_cases", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListLoadCasesInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_list_load_combinations", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListLoadCombinationsInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_list_groups", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListGroupsInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_list_constraints", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListConstraintsInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_list_coordinate_systems", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListCoordinateSystemsInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_list_section_cuts", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListSectionCutsInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_define_materials", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "DefineMaterialsInput", units = "none", confirm = "approved", readback = "material", products = ["SAP2000"] },
+  { name = "sap_define_frame_sections", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "DefineFrameSectionsInput", units = "none", confirm = "approved", readback = "frame_section", products = ["SAP2000"] },
+  { name = "sap_define_area_sections", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "DefineAreaSectionsInput", units = "none", confirm = "approved", readback = "area_section", products = ["SAP2000"] },
+  { name = "sap_define_load_patterns", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "DefineLoadPatternsInput", units = "none", confirm = "approved", readback = "load_pattern", products = ["SAP2000"] },
+  { name = "sap_define_load_cases", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "DefineLoadCasesInput", units = "none", confirm = "approved", readback = "load_case", products = ["SAP2000"] },
+  { name = "sap_define_load_combinations", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "DefineLoadCombinationsInput", units = "none", confirm = "approved", readback = "load_combination", products = ["SAP2000"] },
+  { name = "sap_define_constraints", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "DefineConstraintsInput", units = "none", confirm = "approved", readback = "constraint", products = ["SAP2000"] },
+  { name = "sap_define_groups", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "DefineGroupsInput", units = "none", confirm = "approved", readback = "group", products = ["SAP2000"] },
+  { name = "sap_define_coordinate_systems", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "DefineCoordinateSystemsInput", units = "none", confirm = "approved", readback = "coordinate_system", products = ["SAP2000"] },
+  { name = "sap_define_mass_source", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "DefineMassSourceInput", units = "none", confirm = "approved", readback = "mass_source", products = ["SAP2000"] },
+  { name = "sap_define_functions", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "DefineFunctionsInput", units = "none", confirm = "approved", readback = "function", products = ["SAP2000"] },
+  { name = "sap_delete_definitions", kind = "write", timeout_class = "call", effect = "write", action = "delete", args_model = "DeleteDefinitionsInput", units = "none", confirm = "approved", readback = "definitions", products = ["SAP2000"] },
+  { name = "sap_add_frames", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AddFramesInput", units = "none", confirm = "approved", readback = "frame", products = ["SAP2000"] },
+  { name = "sap_add_areas", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AddAreasInput", units = "none", confirm = "approved", readback = "area", products = ["SAP2000"] },
+  { name = "sap_assign_frame_sections", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignFrameSectionsInput", units = "none", confirm = "approved", readback = "frame_section", products = ["SAP2000"] },
+  { name = "sap_assign_area_sections", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignAreaSectionsInput", units = "none", confirm = "approved", readback = "area_section", products = ["SAP2000"] },
+  { name = "sap_assign_restraints", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignRestraintsInput", units = "none", confirm = "approved", readback = "restraint", products = ["SAP2000"] },
+  { name = "sap_assign_joint_loads", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignJointLoadsInput", units = "none", confirm = "approved", readback = "joint_load", products = ["SAP2000"] },
+  { name = "sap_assign_frame_loads", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignFrameLoadsInput", units = "none", confirm = "approved", readback = "frame_load", products = ["SAP2000"] },
+  { name = "sap_assign_area_loads", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignAreaLoadsInput", units = "none", confirm = "approved", readback = "area_load", products = ["SAP2000"] },
+  { name = "sap_assign_frame_local_axes", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignFrameLocalAxesInput", units = "none", confirm = "approved", readback = "frame_axes", products = ["SAP2000"] },
+  { name = "sap_assign_area_local_axes", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignAreaLocalAxesInput", units = "none", confirm = "approved", readback = "area_axes", products = ["SAP2000"] },
+  { name = "sap_set_run_cases", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "SetRunCasesInput", units = "none", confirm = "approved", readback = "run_flags", products = ["SAP2000"] },
+  { name = "sap_run_analysis", kind = "analysis", timeout_class = "long", effect = "write", action = "analysis", args_model = "RunAnalysisInput", units = "none", confirm = "approved", readback = "analysis_status", products = ["SAP2000"] },
+  { name = "sap_get_analysis_status", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetAnalysisStatusInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_get_joint_reactions", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ResultInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_get_frame_forces", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ResultInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_get_base_reactions", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ResultInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_run_design", kind = "design", timeout_class = "long", effect = "write", action = "design", args_model = "RunDesignInput", units = "none", confirm = "approved", readback = "design_results", products = ["SAP2000"] },
+  { name = "sap_get_design_results", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetDesignResultsInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_list_design_combinations", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListDesignCombinationsInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_list_tables", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListTablesInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_get_table_fields", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetTableFieldsInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_read_table", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ReadTableInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_export_joint", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ExportJointInput", units = "none", confirm = "never", products = ["SAP2000"] },
+]

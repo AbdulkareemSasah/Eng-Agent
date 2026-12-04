@@ -1,0 +1,826 @@
+"""`eng-harness doctor` (plan 0002 T18; plan 0011 T14; spec 0002 section 4.9, AC37, AC39; spec 0011 AC32)."""
+
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from importlib import resources
+from pathlib import Path, PureWindowsPath
+from typing import Any, Protocol, TextIO
+
+import anyio
+from eng_contract.errors import ContractError
+from eng_contract.store import LocationProbe, default_location_probe, resolve_workspace
+from mcp import types
+from pydantic import BaseModel, ConfigDict
+
+from eng_harness.adapters import Allowlist
+from eng_harness.adapters.csi import csi_allowlist
+from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
+from eng_harness.adapters.generic_mcp._profile import GenericProfile, load_profile
+from eng_harness.adapters.idea import idea_allowlist
+from eng_harness.adapters.idea._replies import parse_status as parse_idea_status
+from eng_harness.adapters.sap2000_mcp import sap2000_mcp_allowlist
+from eng_harness.errors import ToolFailed
+from eng_harness.servers import CallEffect, ServerManager, ServersConfig, load_servers_config
+from eng_harness.servers._buildcheck import tool_list_fingerprint
+from eng_harness.servers._config import ServerConfig
+from eng_harness.servers._hostlock import default_lock_dir
+from eng_harness.servers._launcher import ProcessLauncher
+from eng_harness.servers._platform import platform_inspector, platform_launcher
+from eng_harness.servers._procinfo import ProcessIdentity, ProcessInspector
+
+# ADR-0028 §5; spec 0002 §4.2 (CsiServerConfig.cs:18); uv bound of cli/_opener.py; medium RID (winnt.h).
+_PY, _SASAAH_S, _UV_S, _MEDIUM = (3, 14), 120, 30, 0x2000
+# Spec 0011 §4.2 rule 1: add-in queue deadline (E/Runtime/MainThreadRequestQueue.cs:25).
+_ADDIN_QUEUE_DEADLINE_S = 60
+_REVIT_ADAPTER = "sasaah-revit-mcp"  # spec 0011 section 4.2
+_REVIT_STATUS_TOOL = "revit_connection_status"  # S-12 inventory; build check (plan 0011 T4)
+_IDEA_ADAPTER = "sasaah-idea-mcp"  # spec 0014 §4.2
+_IDEA_STATUS_TOOL = "idea_status"
+_ETABS_ADAPTER = "etabs-mcp"  # spec 0016 section 4.2
+_ETABS_STATUS_TOOL = "etabs_get_server_info"  # the build check status tool (plan 0016 T3)
+_SAP2000_ADAPTER = "sap2000-mcp"  # spec 0018 section 4.1
+_SAP2000_STATUS_TOOL = "sap_get_server_info"  # the session-start status tool (spec 0018 section 4.3)
+_GENERIC_ADAPTER = "generic-mcp"  # spec 0022 section 4.1: one adapter for every non-CSI server
+# Spec 0011 section 4.4: bridge-destructive MCP names (kind destructive).
+_REVIT_DESTRUCTIVE = frozenset(
+    {
+        "revit_set_type_parameter_values",
+        "revit_set_element_parameter_values",
+        "revit_set_parameter_value_by_guid",
+        "revit_change_element_type",
+    }
+)
+# Spec 0011 section 4.3 item 4 / build check reason when those tools are missing.
+_DESTRUCTIVE_REASON = "destructive toolset disabled in Revit (`bridgeToolsets`)"
+_LEVELS = {  # winnt.h SECURITY_MANDATORY_*_RID
+    0x0000: "untrusted", 0x1000: "low", 0x2000: "medium", 0x2100: "medium plus",
+    0x3000: "high", 0x4000: "system", 0x5000: "protected",
+}  # fmt: skip
+_UNSAFE = re.compile(r"[^A-Za-z0-9._-]")  # file-name rule of servers/_hostlock.py (spec 0002 §4.4.1)
+_FLAGS = ("read_only", "script_enabled")
+_IDEA_STATUS_FIELDS = ("installed", "service", *_FLAGS)
+_STATUS = frozenset({*_FLAGS, "instances", "current_target"})
+_CSI_STATUS_TOOL = "csi_status"
+
+
+class Check(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    name: str
+    status: str
+    detail: str
+
+
+class DoctorReport(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    checks: tuple[Check, ...]
+
+
+class CheckProvider(Protocol):
+    name: str
+
+    def checks(self) -> Sequence[Check]: ...
+
+
+class RevitChecks:
+    """Revit doctor rows (plan 0011 T14; spec 0011 AC32): pipe/bridge, hashes, toolset, version, document, timeout."""
+
+    name: str
+
+    def __init__(
+        self,
+        name: str,
+        server: ServerConfig,
+        facts: Mapping[tuple[str, str], RoleFacts],
+        show_paths: bool,
+    ) -> None:
+        self.name = name
+        self._server = server
+        self._facts = facts
+        self._show_paths = show_paths
+
+    def checks(self) -> Sequence[Check]:
+        write = self._facts.get((self.name, "write")) or RoleFacts({}, None, "the role was not inspected")
+        status = write.status if write.error is None else None
+        if status is None and write.error is None:
+            read = self._facts.get((self.name, "read"))
+            if read is not None and read.error is None:
+                status = read.status
+        return [
+            self._pipe_and_bridge(status, write.error),
+            self._addin_hashes(),
+            self._destructive_toolset(write),
+            self._revit_version(status, write.error),
+            self._open_document(status, write.error),
+            self._write_timeout(),
+        ]
+
+    def _pipe_and_bridge(self, status: Mapping[str, Any] | None, error: str | None) -> Check:
+        title = f"pipe and bridge {self.name}"
+        pipe = self._server.pipe_name or ""
+        if error:
+            return _row(title, "fail", error)
+        if status is None:
+            return _row(title, "fail", f"{_REVIT_STATUS_TOOL} gave no JSON object")
+        ping = status.get("ping_status")
+        detail = f"pipe_name={pipe}; ping_status={ping}"
+        return _row(title, "ok" if ping == "ok" else "fail", detail)
+
+    def _addin_hashes(self) -> Check:
+        title = f"add-in hashes {self.name}"
+        pin = self._server.build
+        try:
+            digests = tuple(hashlib.sha256(Path(path).read_bytes()).hexdigest() for path in pin.addin_paths)
+        except OSError:
+            digests = ()
+        if digests == pin.addin_sha256 and digests:
+            listed = "; ".join(
+                f"{_shown(path, self._show_paths)} SHA-256 {digest} matches {expected}"
+                for path, digest, expected in zip(pin.addin_paths, digests, pin.addin_sha256, strict=True)
+            )
+            return _row(title, "ok", listed)
+        return _row(title, "fail", "add-in SHA-256 differs from the pinned build or cannot be read")
+
+    def _destructive_toolset(self, write: RoleFacts) -> Check:
+        title = f"destructive toolset {self.name}"
+        if write.error:
+            return _row(title, "fail", write.error)
+        missing = sorted(_REVIT_DESTRUCTIVE - write.tools.keys())
+        if not missing:
+            return _row(title, "ok", "on; " + ", ".join(sorted(_REVIT_DESTRUCTIVE)))
+        if frozenset(missing) == _REVIT_DESTRUCTIVE:
+            return _row(title, "fail", _DESTRUCTIVE_REASON)
+        return _row(title, "fail", f"allowlisted tool {', '.join(missing)} is not listed")
+
+    def _revit_version(self, status: Mapping[str, Any] | None, error: str | None) -> Check:
+        title = f"Revit version {self.name}"
+        if error:
+            return _row(title, "fail", error)
+        if status is None:
+            return _row(title, "fail", f"{_REVIT_STATUS_TOOL} gave no JSON object")
+        version = status.get("revit_version")
+        if isinstance(version, str) and version:
+            return _row(title, "ok", f"revit_version={version}")
+        return _row(title, "fail", "revit_version is missing")
+
+    def _open_document(self, status: Mapping[str, Any] | None, error: str | None) -> Check:
+        title = f"open document {self.name}"
+        if error:
+            return _row(title, "fail", error)
+        if status is None:
+            return _row(title, "fail", f"{_REVIT_STATUS_TOOL} gave no JSON object")
+        path = status.get("path")
+        if isinstance(path, str) and path:
+            base = PureWindowsPath(path).name if "\\" in path else Path(path).name
+            return _row(title, "ok", f"base name {base}")
+        title_text = status.get("title")
+        if isinstance(title_text, str) and title_text:
+            return _row(title, "ok", f"base name {title_text}")
+        return _row(title, "ok", "no open document")
+
+    def _write_timeout(self) -> Check:
+        title = f"write call_timeout_s {self.name}"
+        role = self._server.roles.get("write")
+        if role is None:
+            return _row(title, "fail", "write role is missing")
+        value = role.call_timeout_s
+        detail = f"write call_timeout_s={value}; add-in queue deadline {_ADDIN_QUEUE_DEADLINE_S} s"
+        # Spec 0011 §4.2 rule 1 / AC32: warn when not greater than the deadline.
+        return _row(title, "ok" if value > _ADDIN_QUEUE_DEADLINE_S else "warn", detail)
+
+
+@dataclass(frozen=True)
+class RoleFacts:
+    tools: Mapping[str, Any]
+    status: Mapping[str, Any] | None
+    error: str | None
+
+
+@dataclass(frozen=True)
+class DoctorDeps:
+    env: Mapping[str, str]
+    which: Callable[[str], str | None]
+    uv_version: Callable[[], str | None]
+    implementation: str
+    version: tuple[int, int]
+    location: LocationProbe
+    programs: Any
+    roles: Any
+    allowlist_for: Callable[[str], Allowlist | GenericProfile | None]
+    inspector: ProcessInspector
+    tokens: Any | None
+    home: Path
+    windows: bool
+
+
+class LiveRoles:
+    def __init__(self, inspector: ProcessInspector | None = None) -> None:
+        self._inspector = inspector or platform_inspector()
+
+    def inspect(self, config: ServersConfig, run_dir: Path) -> Mapping[tuple[str, str], RoleFacts]:
+        return anyio.run(_gather, config, run_dir, platform_launcher(self._inspector))
+
+
+def _uv() -> str | None:
+    uv = shutil.which("uv")
+    if uv is None:
+        return None
+    try:
+        done = subprocess.run(  # noqa: S603  # B-137: absolute path from shutil.which, fixed arguments
+            [uv, "--version"], check=False, capture_output=True, text=True, timeout=_UV_S
+        )
+    except OSError, subprocess.SubprocessError:
+        return None
+    line = done.stdout.strip().splitlines()
+    return line[0] if done.returncode == 0 and line else None
+
+
+def default_deps() -> DoctorDeps:
+    inspector = platform_inspector()
+    return DoctorDeps(
+        env=os.environ, which=shutil.which, uv_version=_uv, implementation=platform.python_implementation(),
+        version=(sys.version_info[0], sys.version_info[1]), location=default_location_probe(),
+        programs=type("_Dir", (), {"exists": staticmethod(lambda d: Path(d).is_dir())})(),
+        roles=LiveRoles(inspector),
+        allowlist_for=_doctor_allowlist,
+        inspector=inspector, tokens=WindowsTokens() if os.name == "nt" else None,
+        home=Path.home(), windows=os.name == "nt",
+    )  # fmt: skip
+
+
+def _doctor_allowlist(adapter: str) -> Allowlist | None:
+    load = {
+        "sasaah-csi-mcp": csi_allowlist,
+        _IDEA_ADAPTER: idea_allowlist,
+        _ETABS_ADAPTER: etabs_mcp_allowlist,
+        _SAP2000_ADAPTER: sap2000_mcp_allowlist,
+    }.get(adapter)
+    return load() if load is not None else None
+
+
+def _shown(path: str, show: bool) -> str:
+    return path if show else PureWindowsPath(path).name if "\\" in path else Path(path).name
+
+
+def _prod(status: Mapping[str, Any]) -> str:
+    rest = {k: status[k] for k in sorted(status) if k not in _STATUS}
+    return "installed products " + json.dumps(rest, sort_keys=True, default=str)
+
+
+def _row(name: str, status: str, detail: str) -> Check:
+    return Check(name=name, status=status, detail=detail)
+
+
+def _standalone_command(title: str, shown: str, path: Path, which: Callable[[str], str | None]) -> Check:
+    """The command row of a standalone server: an existing file or a name on `PATH` is `ok`."""
+    if path.is_file():
+        return _row(title, "ok", f"{shown} exists")
+    if which(str(path)) is not None:
+        return _row(title, "ok", f"{shown} is on PATH")
+    return _row(title, "fail", f"{shown} is missing")
+
+
+def _collect(config: ServersConfig, deps: DoctorDeps, show: bool, extra: Sequence[CheckProvider]) -> DoctorReport:
+    with tempfile.TemporaryDirectory(prefix="eng-doctor-") as folder:
+        facts = deps.roles.inspect(config, Path(folder)) if config.servers else {}
+    version = deps.uv_version() if deps.which("uv") else None
+    right = deps.implementation == "CPython" and deps.version == _PY
+    base = f"{version or 'uv is not on PATH'}; {deps.implementation} {deps.version[0]}.{deps.version[1]}"
+    rows: list[Check] = [
+        _row("uv and Python", "ok" if version and right else "fail", base if right else base + "; need CPython 3.14")
+    ]
+    missed, statuses = RoleFacts({}, None, "the role was not inspected"), []
+    revit_providers: list[CheckProvider] = []
+    for name, server in config.servers.items():
+        looked_up = deps.allowlist_for(server.adapter)
+        # A profile is only meaningful on its own adapter; anywhere else the section has no allowlist.
+        allow = None if isinstance(looked_up, GenericProfile) else looked_up
+        shown, path, title = _shown(server.command, show), Path(server.command), f"server executable {name}"
+        if server.adapter == _SAP2000_ADAPTER:
+            # Spec 0018 section 4.10: the command exists; there is no exe hash, so no digest
+            # is compared (the build row pins the commit instead).
+            rows.append(_standalone_command(title, shown, path, deps.which))
+        elif not path.is_file():
+            rows.append(_row(title, "fail", f"{shown} is missing"))
+        elif server.build.exe_sha256 is None:
+            # A standalone server pins no executable hash (ADR-0037): the entry point only has
+            # to exist; the adapter's own rows check the pinned version instead (spec 0016 AC19).
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            rows.append(_row(title, "ok", f"{shown} SHA-256 {digest}; no executable hash pinned"))
+        else:
+            digest, pin = hashlib.sha256(path.read_bytes()).hexdigest(), server.build.exe_sha256
+            state = "matches" if digest == pin else "differs from"
+            rows.append(_row(title, "ok" if digest == pin else "fail", f"{shown} SHA-256 {digest} {state} {pin}"))
+        if server.adapter == _REVIT_ADAPTER:
+            # AC32: Revit checks are a CheckProvider; CSI fingerprint/flags do not apply.
+            revit_providers.append(RevitChecks(name, server, facts, show))
+            continue
+        if server.adapter == _IDEA_ADAPTER:
+            rows.extend(_idea_checks(name, server, facts.get((name, "main")) or missed, allow))
+            continue
+        if server.adapter == _ETABS_ADAPTER:
+            # AC19: the etabs-mcp rows replace the CSI fingerprint and flags (the single topology
+            # serves every class on its one role).
+            role = next(iter(server.roles))
+            rows.extend(_etabs_checks(name, role, server, facts.get((name, role)) or missed, allow))
+            continue
+        if server.adapter == _SAP2000_ADAPTER:
+            # AC20: the standalone pin, server-info and fingerprint rows on the single role.
+            role_name = next(iter(server.roles))
+            rows.extend(_sap2000_checks(name, role_name, server, facts.get((name, role_name)) or missed, allow))
+            continue
+        if server.adapter == _GENERIC_ADAPTER:
+            # AC11: the profiled-server rows replace the CSI fingerprint and flags (the single topology
+            # serves every class on its one role); the profile comes from the injected lookup in tests
+            # and from the packaged profiles in production.
+            role_name = next(iter(server.roles))
+            profile = looked_up if isinstance(looked_up, GenericProfile) else _doctor_profile(server.profile)
+            rows.extend(_generic_checks(name, role_name, server, facts.get((name, role_name)) or missed, profile))
+            continue
+        for role in server.roles:
+            hit = facts.get((name, role)) or missed
+            rows.append(_fingerprint(name, role, hit, allow))
+            if hit.status is not None:
+                statuses.append(hit.status)
+    parts, failed = [], False
+    for name, program in config.host_programs.items():
+        parts += [f"{name} no install_dirs"] if not program.install_dirs else []
+        for directory in program.install_dirs:
+            present = deps.programs.exists(directory)
+            failed = failed or not present
+            parts.append(f"{name} {_shown(directory, show)} {'present' if present else 'missing'}")
+    parts += ["none declared"] if not config.host_programs else []
+    parts += [_prod(s) for s in statuses]
+    rows.append(_row("installed host programs", "fail" if failed else "ok", "; ".join(parts)))
+    if not deps.windows or deps.tokens is None:
+        rows.append(_row("integrity level", "skip", "Windows only (architecture 16 section 6)"))
+    else:
+        names = [exe for program in config.host_programs.values() for exe in program.executables]
+        rows.append(_level("integrity level", deps.tokens.current(), host=False))
+        for item in deps.inspector.snapshot(names):
+            rows.append(_level(f"integrity level {item.exe_name}", deps.tokens.of_pid(item.pid), host=True))
+    try:
+        rows.append(_row("workspace", "ok", resolve_workspace(deps.env, deps.location).classification.value))
+    except ContractError as error:
+        rows.append(_row("workspace", "fail", str(error)))
+    single = any(len(server.roles) == 1 for server in config.servers.values())
+    bits = [f"{n}/{k} call_timeout_s={v.call_timeout_s}" for n, s in config.servers.items() for k, v in s.roles.items()]
+    bits += [f"{n} client_grace_s={s.client_grace_s}" for n, s in config.servers.items()]
+    bits += [f"{n} timeout_s={t.timeout_s}" for n, t in config.cli_tools.items()]
+    listed = "; ".join(bits)
+    if single:
+        listed = "single topology: a hung read waits as long as an analysis; " + listed
+    suffix = f"Sasaah default {_SASAAH_S} s"
+    rows.append(_row("timeouts", "warn" if single else "ok", f"{listed}; {suffix}" if listed else suffix))
+    rows.append(_locks(config, deps))
+    found: dict[str, str] = {}
+    for server in config.servers.values():
+        # A reviewed profile serves every tool it declares, so only an allowlist names unreleased tools.
+        if isinstance(packaged := deps.allowlist_for(server.adapter), Allowlist):
+            found.update(packaged.unreleased_tools())
+    found.update(config.unreleased_tools())
+    released = ", ".join(f"{name} ({record})" for name, record in sorted(found.items()))
+    rows.append(_row("unreleased tools", "warn" if found else "ok", released or "none"))
+    for index, provider in enumerate([*revit_providers, *extra]):
+        label = f"extra[{index}]"
+        try:
+            label = provider.name
+            rows.extend(provider.checks())
+        except Exception as error:  # AC39: one fail naming the provider and the exception type
+            rows.append(_row(label, "fail", type(error).__name__))
+    return DoctorReport(checks=tuple(rows))
+
+
+def _fingerprint(server: str, role: str, facts: RoleFacts, allowlist: Allowlist | None) -> Check:
+    name, status = f"tool-list fingerprint {server}/{role}", facts.status
+    if facts.error:
+        return _row(name, "fail", facts.error)
+    if status is None:
+        return _row(name, "fail", "csi_status gave no JSON object")
+    if allowlist is None:
+        return _row(name, "fail", "no allowlist is packaged for this adapter")
+    body = f"read_only={status.get('read_only')} script_enabled={status.get('script_enabled')}; {_prod(status)}"
+    missing = sorted(allowlist.tool_names - facts.tools.keys())
+    seen = {tool: schema for tool, schema in facts.tools.items() if tool in allowlist.tool_names}
+    bad = [flag for flag in _FLAGS if status.get(flag) is not False]
+    if missing:
+        return _row(name, "fail", f"allowlisted tool {', '.join(missing)} is not listed; {body}")
+    if tool_list_fingerprint(seen) != allowlist.tool_fingerprint:
+        return _row(name, "fail", f"differs from the allowlist; {body}")
+    if bad:
+        return _row(name, "fail", f"{' and '.join(bad)} is not false; {body}")
+    return _row(name, "ok", f"matches the allowlist; {body}")
+
+
+def _idea_checks(name: str, server: ServerConfig, facts: RoleFacts, allowlist: Allowlist | None) -> list[Check]:
+    """IDEA build, status, route and timeout diagnostics (spec 0014 AC22, §4.2 and §4.3)."""
+    commit = server.build.sasaah_commit
+    expected = allowlist.sasaah_commit if allowlist is not None else None
+    build = f"Sasaah commit {commit}"
+    if commit != expected:
+        build += f", expected {expected}" if expected else ", no allowlist is packaged for this adapter"
+    timeout = server.roles["main"].call_timeout_s
+    rows = [
+        _row(f"IDEA pinned build {name}", "ok" if commit == expected else "fail", build),
+        _row(
+            f"IDEA read timeout {name}",
+            "warn",
+            f"the single role's call_timeout_s={timeout} bounds every read, Sasaah default {_SASAAH_S} s",
+        ),
+    ]
+    status_name = f"{_IDEA_STATUS_TOOL} {name}"
+    if facts.error is not None or facts.status is None:
+        return [*rows, _row(status_name, "fail", facts.error or f"{_IDEA_STATUS_TOOL} gave no JSON object")]
+    try:
+        status = parse_idea_status(
+            {field: facts.status[field] for field in _IDEA_STATUS_FIELDS if field in facts.status}
+        )
+    except ContractError:
+        return [*rows, _row(status_name, "fail", f"{_IDEA_STATUS_TOOL} gave invalid status fields")]
+    flags_ok = not (status.read_only or status.script_enabled)
+    rows.append(_row(status_name, "ok" if flags_ok else "fail", status.model_dump_json()))
+    if "idea_run_script" in facts.tools:
+        rows.append(
+            _row(f"tool-list fingerprint {name}/main", "fail", "idea_run_script is listed, check --disable-script")
+        )
+    else:
+        rows.append(_fingerprint(name, "main", replace(facts, status=status.model_dump(mode="json")), allowlist))
+    if server.route == "native":
+        ready = any(version.hidden_calculator for version in status.installed)
+        requirement = "an installed hidden calculator and a .ideaCon working copy"
+    else:
+        ready = status.service.reachable
+        requirement = "a reachable IDEA Connection REST service started by the engineer"
+    detail = f"{server.route} requires {requirement}"
+    return [*rows, _row(f"IDEA route {name}", "ok" if ready else "fail", detail)]
+
+
+def _etabs_checks(
+    name: str, role: str, server: ServerConfig, facts: RoleFacts, allowlist: Allowlist | None
+) -> list[Check]:
+    """ETABS doctor rows (plan 0016 T7; spec 0016 AC19): pin, live version, tool-list fingerprint.
+
+    The CSI `read_only`/`script_enabled` flags have no twin on etabs-mcp, so the generic fingerprint
+    row cannot apply: these rows check the pinned server commit, the live server version against the
+    pin, and the live tool list against the allowlist instead.
+    """
+    commit, expected = server.build.sasaah_commit, allowlist.sasaah_commit if allowlist is not None else None
+    build = f"server commit {commit}"
+    if commit != expected:
+        build += f", expected {expected}" if expected else ", no allowlist is packaged for this adapter"
+    rows = [_row(f"ETABS pinned build {name}", "ok" if commit == expected else "fail", build)]
+    status_name = f"{_ETABS_STATUS_TOOL} {name}"
+    if facts.error is not None or facts.status is None:
+        return [*rows, _row(status_name, "fail", facts.error or f"{_ETABS_STATUS_TOOL} gave no JSON object")]
+    version = facts.status.get("version")
+    want = server.build.server_info_version
+    if not isinstance(version, str) or not version:
+        return [*rows, _row(status_name, "fail", f"{_ETABS_STATUS_TOOL} version is missing")]
+    if version != want:
+        return [*rows, _row(status_name, "fail", f"version {version} is not the pinned {want}")]
+    host = facts.status.get("host")
+    fields = host if isinstance(host, dict) else {}
+    program, running, mode = (str(fields.get(key, "?")) for key in ("program", "version", "mode"))
+    rows.append(_row(status_name, "ok", f"version {version}; host {program} {running} (mode {mode})"))
+    if allowlist is None:
+        return [*rows, _row(f"tool-list fingerprint {name}/{role}", "fail", "no allowlist is packaged")]
+    missing = sorted(allowlist.tool_names - facts.tools.keys())
+    if missing:
+        return [
+            *rows,
+            _row(
+                f"tool-list fingerprint {name}/{role}", "fail", f"allowlisted tool {', '.join(missing)} is not listed"
+            ),
+        ]
+    seen = {tool: schema for tool, schema in facts.tools.items() if tool in allowlist.tool_names}
+    if tool_list_fingerprint(seen) != allowlist.tool_fingerprint:
+        return [*rows, _row(f"tool-list fingerprint {name}/{role}", "fail", "differs from the allowlist")]
+    return [*rows, _row(f"tool-list fingerprint {name}/{role}", "ok", "matches the allowlist")]
+
+
+def _sap2000_checks(
+    name: str, role: str, server: ServerConfig, facts: RoleFacts, allowlist: Allowlist | None
+) -> list[Check]:
+    """sap2000-mcp build, status and fingerprint diagnostics (spec 0018 section 4.10)."""
+    commit = server.build.server_commit
+    expected = allowlist.sasaah_commit if allowlist is not None else None
+    lock = server.build.uv_lock_sha256
+    build = f"commit {commit}, version {server.build.version}, uv_lock {lock[:12] if lock else lock}"
+    if commit != expected:
+        build += f", expected {expected}" if expected else ", no allowlist is packaged for this adapter"
+    rows = [_row(f"sap2000-mcp pinned build {name}", "ok" if commit == expected else "fail", build)]
+    rows.append(_sap2000_status(name, server, facts))
+    rows.append(_sap2000_fingerprint(name, role, facts, allowlist))
+    return rows
+
+
+def _sap2000_status(name: str, server: ServerConfig, facts: RoleFacts) -> Check:
+    """The `sap_get_server_info` row: connected, launch mode, pinned version, no plans or view toolset."""
+    title = f"{_SAP2000_STATUS_TOOL} {name}"
+    if facts.error is not None or facts.status is None:
+        return _row(title, "fail", facts.error or f"{_SAP2000_STATUS_TOOL} gave no JSON object")
+    status = facts.status
+    data = status.get("data")
+    if not isinstance(data, dict) or status.get("ok") is not True:
+        return _row(title, "fail", "the reply is not a success envelope")
+    toolsets = data.get("enabled_toolsets")
+    forbidden = sorted({"plans", "view"} & set(toolsets)) if isinstance(toolsets, list) else []
+    problems = [
+        detail
+        for seen, detail in (
+            (data.get("server_name") == "sap2000-mcp", f"server_name={data.get('server_name')}"),
+            (data.get("connected") is True, f"connected={data.get('connected')}"),
+            (data.get("host_mode") == "launch", f"host_mode={data.get('host_mode')}"),
+            (data.get("server_version") == server.build.version, f"server_version={data.get('server_version')}"),
+            (not forbidden, f"forbidden toolsets enabled: {', '.join(forbidden)}"),
+        )
+        if not seen
+    ]
+    if problems:
+        return _row(title, "fail", "; ".join(problems))
+    return _row(
+        title,
+        "ok",
+        f"server_version={data.get('server_version')} host_mode=launch connected; "
+        f"toolsets {', '.join(sorted(toolsets)) if isinstance(toolsets, list) else toolsets}",
+    )
+
+
+def _sap2000_fingerprint(name: str, role: str, facts: RoleFacts, allowlist: Allowlist | None) -> Check:
+    """The live `tools/list` fingerprint against the allowlist (no read_only flags on this server)."""
+    title = f"tool-list fingerprint {name}/{role}"
+    if allowlist is None:
+        return _row(title, "fail", "no allowlist is packaged for this adapter")
+    if facts.error and not facts.tools:
+        return _row(title, "fail", facts.error)
+    missing = sorted(allowlist.tool_names - facts.tools.keys())
+    if missing:
+        return _row(title, "fail", f"allowlisted tool {', '.join(missing)} is not listed")
+    seen = {tool: schema for tool, schema in facts.tools.items() if tool in allowlist.tool_names}
+    if tool_list_fingerprint(seen) != allowlist.tool_fingerprint:
+        return _row(title, "fail", "differs from the allowlist")
+    return _row(title, "ok", "matches the allowlist")
+
+
+def _doctor_profile(name: str | None) -> GenericProfile | None:
+    """The packaged generic-mcp profile `profiles/<name>.toml`; None when the section names none it ships."""
+    if not name:
+        return None
+    try:
+        text = (
+            resources.files("eng_harness.adapters.generic_mcp")
+            .joinpath(f"profiles/{name}.toml")
+            .read_text(encoding="utf-8")
+        )
+    except OSError:
+        return None
+    return load_profile(text, f"profiles/{name}.toml")
+
+
+def _generic_status_tool(profile: GenericProfile) -> str:
+    """The status tool of a profiled server: its first read-kind tool (the server-info read first)."""
+    for tool in profile.tools:
+        if tool.kind == "read":
+            return tool.name
+    return profile.tools[0].name
+
+
+def _generic_checks(
+    name: str, role: str, server: ServerConfig, facts: RoleFacts, profile: GenericProfile | None
+) -> list[Check]:
+    """Profiled-server doctor rows (plan 0022 T5; spec 0022 AC11): pin, live version, tool-list fingerprint.
+
+    The CSI `read_only`/`script_enabled` flags have no twin on a generic-mcp server: these rows check
+    the pinned profile build (the owner commit and lock beside the version, or the version alone for a
+    third-party pin), the live status reply's version against the pin, and the live tool list against
+    the profile instead.
+    """
+    if profile is None:
+        missed = "no profile is packaged for this adapter"
+        return [
+            _row(f"generic-mcp pinned build {name}", "fail", missed),
+            _row(f"server status {name}", "fail", missed),
+            _row(f"tool-list fingerprint {name}/{role}", "fail", missed),
+        ]
+    commit, want_commit = server.build.server_commit, profile.build.server_commit
+    lock, want_lock = server.build.uv_lock_sha256, profile.build.uv_lock_sha256
+    version, want_version = server.build.server_info_version, profile.build.version
+    problems = [
+        detail
+        for seen, detail in (
+            (commit == want_commit, f"commit {commit} is not the pinned {want_commit}"),
+            (lock == want_lock, f"uv_lock {lock} is not the pinned {want_lock}"),
+            (version == want_version, f"version {version} is not the pinned {want_version}"),
+        )
+        if not seen
+    ]
+    if want_commit is None:
+        build = f"version {version} (third-party pin: no owner commit)"
+    else:
+        short = lock[:12] if isinstance(lock, str) else lock
+        build = f"commit {commit}, version {version}, uv_lock {short}"
+    detail = build if not problems else f"{build}; {'; '.join(problems)}"
+    rows = [_row(f"generic-mcp pinned build {name}", "ok" if not problems else "fail", detail)]
+    rows.append(_generic_status_row(name, facts, profile))
+    rows.append(_generic_fingerprint_row(name, role, facts, profile))
+    rows.append(_generic_converters(name, facts.status))
+    return rows
+
+
+def _generic_status_row(name: str, facts: RoleFacts, profile: GenericProfile) -> Check:
+    """The live status reply's version against the pin (the profile's first read-kind tool reports it)."""
+    tool = _generic_status_tool(profile)
+    title = f"{tool} {name}"
+    if facts.error is not None or facts.status is None:
+        return _row(title, "fail", facts.error or f"{title} gave no JSON object")
+    data = facts.status.get("data")
+    if not isinstance(data, dict):
+        return _row(title, "fail", "the reply is not a success envelope")
+    version = data.get("version")
+    want = profile.build.version
+    if not isinstance(version, str) or not version:
+        return _row(title, "fail", f"{title} version is missing")
+    if version != want:
+        return _row(title, "fail", f"version {version} is not the pinned {want}")
+    return _row(title, "ok", f"version {version}; server {data.get('server', data.get('server_name'))}")
+
+
+def _generic_fingerprint_row(name: str, role: str, facts: RoleFacts, profile: GenericProfile) -> Check:
+    """The live `tools/list` fingerprint against the profile (no read_only flags on this path)."""
+    title = f"tool-list fingerprint {name}/{role}"
+    if facts.error and not facts.tools:
+        return _row(title, "fail", facts.error)
+    names = {tool.name for tool in profile.tools}
+    missing = sorted(names - facts.tools.keys())
+    if missing:
+        return _row(title, "fail", f"profiled tool {', '.join(missing)} is not listed")
+    seen = {tool: schema for tool, schema in facts.tools.items() if tool in names}
+    if tool_list_fingerprint(seen) != profile.fingerprint:
+        return _row(title, "fail", "differs from the profile")
+    return _row(title, "ok", "matches the profile")
+
+
+def _generic_converters(name: str, status: Mapping[str, Any] | None) -> Check:
+    """The converter probe (spec 0022 AC11): informational, a missing reply or map only warns."""
+    title = f"converters {name}"
+    data = status.get("data") if isinstance(status, dict) else None
+    capabilities = data.get("capabilities") if isinstance(data, dict) else None
+    if not isinstance(capabilities, dict):
+        if not isinstance(data, dict):
+            return _row(title, "warn", "no status reply to read converters from")
+        return _row(title, "warn", "the status reply names no converters (DXF needs none)")
+    return _row(title, "ok", "converters " + json.dumps(capabilities, sort_keys=True))
+
+
+def _level(name: str, rid: int | None, *, host: bool) -> Check:
+    if rid is None:
+        detail = "token cannot be read" if host else "the process token cannot be read"
+        return _row(name, "skip" if host else "fail", detail)
+    if rid == _MEDIUM:
+        return _row(name, "ok", "medium")
+    return _row(name, "warn", f"{_LEVELS.get(rid, f'RID {rid:#x}')}, not medium")
+
+
+def _locks(config: ServersConfig, deps: DoctorDeps) -> Check:
+    programs = list(config.host_programs)
+
+    def lock_identity(name: str) -> ProcessIdentity | None:
+        stem = name.removesuffix(".lock")
+        for program in sorted(programs, key=len, reverse=True):
+            prefix = f"host-{_UNSAFE.sub('_', program)}-"
+            if not stem.startswith(prefix):
+                continue
+            pid_text, sep, started = stem[len(prefix) :].partition("-")
+            if sep and pid_text.isdigit():
+                return ProcessIdentity(int(pid_text), started, program)
+        return None
+
+    directory = default_lock_dir(deps.env, home=deps.home, windows=deps.windows)
+    shown, current = _shown(str(directory), False), directory
+    while not current.exists() and current.parent != current:
+        current = current.parent
+    if not (current.is_dir() and os.access(current, os.W_OK)):
+        return _row("lock directory", "fail", f"{shown} is not writable")
+    stale: list[str] = []
+    for path in sorted(directory.glob("host-*.lock")) if directory.is_dir() else []:
+        ident = lock_identity(path.name)
+        if ident is None:
+            continue
+        try:
+            live = deps.inspector.identity(ident.pid)
+        except OSError:
+            continue
+        if live is None or _UNSAFE.sub("_", live.started_at) != ident.started_at:
+            stale.append(path.name)
+    detail = "writable; no stale lock" if not stale else "writable; stale " + ", ".join(stale)
+    return _row("lock directory", "ok", detail)
+
+
+def run(
+    config_path: Path | None, *, json_output: bool, show_paths: bool, extra_checks: Sequence[CheckProvider] = (),
+    out: TextIO | None = None, deps: DoctorDeps | None = None, env: Mapping[str, str] | None = None,
+) -> int:  # fmt: skip
+    config = ServersConfig() if config_path is None else load_servers_config(config_path)
+    found = deps or default_deps()
+    report = _collect(config, found if env is None else replace(found, env=env), show_paths, extra_checks)
+    (out or sys.stdout).write(
+        json.dumps({"checks": [c.model_dump() for c in report.checks]}, indent=2) + "\n"
+        if json_output
+        else "".join(f"{c.status} | {c.name} | {c.detail}\n" for c in report.checks)
+    )
+    return 1 if any(item.status == "fail" for item in report.checks) else 0
+
+
+async def _one(manager: ServerManager, server: str, role: str, *, status_tool: str) -> RoleFacts:
+    try:
+        listed = await manager.list_tools(server, role)
+        # Revit: call revit_connection_status (plan 0011 T4 build-check API); do not change Allowlist.build_expectation.
+        result = await manager.call(server, role, status_tool, {}, CallEffect.READ)
+    except ToolFailed as error:
+        return RoleFacts({}, None, error.detail.message)
+    block = result.content[0] if result.content else None
+    parsed = None
+    if not result.is_error and isinstance(block, types.TextContent):
+        try:
+            parsed = json.loads(block.text)
+        except ValueError:
+            parsed = None
+    status = parsed if isinstance(parsed, dict) else None
+    return RoleFacts({tool.name: tool.input_schema for tool in listed}, status, None)
+
+
+async def _one_generic(manager: ServerManager, server: str, role: str, profile: GenericProfile | None) -> RoleFacts:
+    """Live facts of a generic-mcp role: the tool list, and the profile's status-tool reply (spec 0022 AC11)."""
+    if profile is None:
+        try:
+            listed = await manager.list_tools(server, role)
+        except ToolFailed as error:
+            return RoleFacts({}, None, error.detail.message)
+        return RoleFacts({tool.name: tool.input_schema for tool in listed}, None, None)
+    return await _one(manager, server, role, status_tool=_generic_status_tool(profile))
+
+
+async def _gather(config: ServersConfig, run_dir: Path, launcher: ProcessLauncher) -> dict[tuple[str, str], RoleFacts]:
+    status_tools = {
+        _REVIT_ADAPTER: _REVIT_STATUS_TOOL,
+        _IDEA_ADAPTER: _IDEA_STATUS_TOOL,
+        _ETABS_ADAPTER: _ETABS_STATUS_TOOL,
+        _SAP2000_ADAPTER: _SAP2000_STATUS_TOOL,
+    }
+    pairs = [
+        (name, role, status_tools.get(server.adapter, _CSI_STATUS_TOOL))
+        for name, server in config.servers.items()
+        if server.adapter != _GENERIC_ADAPTER
+        for role in server.roles
+    ]
+    generic = [
+        (name, role, _doctor_profile(server.profile))
+        for name, server in config.servers.items()
+        if server.adapter == _GENERIC_ADAPTER
+        for role in server.roles
+    ]
+    async with ServerManager(config, run_dir, launcher=launcher) as manager:
+        found = {(name, role): await _one(manager, name, role, status_tool=tool) for name, role, tool in pairs}
+        for name, role, profile in generic:
+            found[(name, role)] = await _one_generic(manager, name, role, profile)
+        return found
+
+
+def _windows_rid(pid: int | None) -> int | None:
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import POINTER, byref, c_ubyte, c_uint32, c_void_p, create_string_buffer
+
+        kernel, advapi = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("advapi32", use_last_error=True)
+        kernel.CloseHandle.argtypes = [c_void_p]
+        token, needed = c_void_p(), c_uint32()
+        process = kernel.GetCurrentProcess() if pid is None else kernel.OpenProcess(0x1000, False, pid)
+        opened = bool(process) and bool(advapi.OpenProcessToken(process, 0x0008, byref(token)))
+        if pid is not None and process:
+            kernel.CloseHandle(process)
+        if not opened:
+            return None
+        advapi.GetTokenInformation(token, 25, None, 0, byref(needed))  # TokenIntegrityLevel = 25 (winnt.h)
+        buffer = create_string_buffer(needed.value)
+        read = bool(needed.value) and advapi.GetTokenInformation(token, 25, buffer, needed.value, byref(needed))
+        kernel.CloseHandle(token)
+        sid = c_void_p.from_buffer(buffer).value if read else None
+        if not sid:
+            return None
+        advapi.GetSidSubAuthorityCount.restype, advapi.GetSidSubAuthority.restype = POINTER(c_ubyte), POINTER(c_uint32)
+        count = advapi.GetSidSubAuthorityCount(sid).contents.value
+        return int(advapi.GetSidSubAuthority(sid, count - 1).contents.value) if count else None
+
+
+# fmt: off
+class WindowsTokens:
+    def current(self) -> int | None: return _windows_rid(None)
+    def of_pid(self, pid: int) -> int | None: return _windows_rid(pid)

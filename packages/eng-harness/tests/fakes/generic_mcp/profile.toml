@@ -1,0 +1,68 @@
+# Test profile driving the synthetic generic-mcp fake (plan 0022 T2; spec 0022 AC14).
+#
+# Eight tools covering every behavior the port relies on: per-key sessions
+# (open/close), paged reads (list/check), op_id idempotency with CONFLICT on
+# changed inputs, NOT_SUPPORTED_BY_VERSION for the declared-unsupported dwg
+# direction, reconcile by op_id, and the five control faults. The fingerprint
+# is `tool_list_fingerprint` over the input schemas in the sibling
+# schemas.json; `fingerprint_source` stays "synthetic" (never a recording).
+adapter = "generic-mcp"
+server = "test-mcp"
+fingerprint = "7ab31cf9eaeb95e6f063c813ad35695d8d32106146f73f8c397512e0012fc01e"
+fingerprint_source = "synthetic"
+
+[build]
+version = "0.1.0"
+
+[[tool]]
+name = "test_get_server_info"
+kind = "read"
+timeout_class = "fast"
+effect = "read"
+
+[[tool]]
+name = "test_open_drawing"
+kind = "session"
+timeout_class = "normal"
+effect = "read"
+
+[[tool]]
+name = "test_close_drawing"
+kind = "session"
+timeout_class = "normal"
+effect = "read"
+
+[[tool]]
+name = "test_list_entities"
+kind = "read"
+timeout_class = "normal"
+effect = "read"
+
+[[tool]]
+name = "test_check_model"
+kind = "read"
+timeout_class = "normal"
+effect = "read"
+
+[[tool]]
+name = "test_add_entities"
+kind = "write"
+timeout_class = "normal"
+effect = "write"
+op_id_param = "op_id"
+reconcile_tool = "test_reconcile_operation"
+readback_tool = "test_check_model"
+
+[[tool]]
+name = "test_import_drawing"
+kind = "write"
+timeout_class = "long"
+effect = "write"
+op_id_param = "op_id"
+reconcile_tool = "test_reconcile_operation"
+
+[[tool]]
+name = "test_reconcile_operation"
+kind = "read"
+timeout_class = "fast"
+effect = "read"

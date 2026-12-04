@@ -1,0 +1,98 @@
+# Allowlist of the owner's etabs-mcp server for ETABS (spec 0016 section 4.4), reviewed data: a change
+# of an entry is a reviewed data change. Pinned to the registry input schemas at the commit below, listed by
+# `etabs-mcp --list-tools --include-unverified` with the v1 toolsets
+# (core,read,results,file,define,edit,loads,analysis,tables,host_design); the live tools/list needs a local test
+# (spec 0016 section 12 item L3). `sasaah_commit` holds the etabs-mcp commit (the shared header names the pinned
+# server commit); `fingerprint_source` stays `s12-inventory` until a recording exists for the pin, when it becomes
+# `recording` (spec 0016 section 4.9). No entry carries a `target` parameter (the server binds one instance at
+# startup, spec 0016 section 4.3); the `plans` toolset is never enabled (spec 0016 section 4.2 rule 3). Every
+# quantity is an explicit unit-suffixed field converted by the adapter's builders and readers (spec 0016 sections
+# 4.5 to 4.7); no tool takes a `units` token and none follows present units, so every entry is `units = "none"`.
+# `confirm` mirrors the server's `confirm` parameter (on save, save_as, the three deletes and unlock); analysis and
+# design runs carry no `confirm` parameter (save confirmation travels as `confirm_save`, T6). `create_model` and
+# `close_model` are not served: models come from files (else `NOT_FOUND`) and close is by server stop (spec 0016
+# sections 4.3 and 4.4); the host-owned refusal still maps for the open path (spec 0016 section 4.8).
+# `tool` is the array of the spec's [[tool]] entries, one inline table per line (tomllib reads TOML 1.0).
+adapter = "etabs-mcp"
+sasaah_commit = "faa20c88dc3214b8bdac5ef141521ce492dfc1c2"
+also_tested_commits = []
+# One pinned fingerprint for the served product; the v1 surface below (75 tools).
+fingerprint = { ETABS = "3861c432fcfb4b80c6eea810a3ffd351f1392ac97492c25e15b82861a3231edf" }
+fingerprint_source = "s12-inventory"
+tool = [
+  { name = "etabs_open_model", kind = "session", timeout_class = "call", effect = "write", action = "open", args_model = "OpenModelArgs", units = "none", confirm = "never", readback = "model_file", products = ["ETABS"] },
+  { name = "etabs_save_model", kind = "session", timeout_class = "call", effect = "write", action = "save", args_model = "SaveModelArgs", units = "none", confirm = "approved", readback = "model_file", products = ["ETABS"] },
+  { name = "etabs_save_model_as", kind = "session", timeout_class = "call", effect = "write", action = "save", args_model = "SaveModelAsArgs", units = "none", confirm = "approved", readback = "model_file", products = ["ETABS"] },
+  { name = "etabs_get_server_info", kind = "session", timeout_class = "session", effect = "read", action = "plain", args_model = "ServerInfoArgs", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_check_model", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "CheckModelArgs", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_get_model_status", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetModelStatusArgs", result_kind = "harness.csi_model_status/1", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_list_stories", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListStoriesArgs", result_kind = "model.stories/1", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_list_grids", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListGridsArgs", result_kind = "model.grid_system/1", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_list_frames", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListFramesArgs", result_kind = "model.frame_placements/1", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_get_frame_details", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetFrameDetailsArgs", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_list_frame_sections", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListFrameSectionsArgs", result_kind = "model.sections/1", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_list_area_sections", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListAreaSectionsArgs", result_kind = "model.sections/1", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_list_materials", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListMaterialsArgs", result_kind = "model.materials/1", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_list_areas", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListAreasArgs", result_kind = "model.area_placements/1", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_get_area_details", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetAreaDetailsArgs", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_list_load_patterns", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListLoadPatternsArgs", result_kind = "model.load_set/1", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_list_load_cases", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListLoadCasesArgs", result_kind = "model.load_set/1", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_list_load_combinations", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListLoadCombinationsArgs", result_kind = "model.load_set/1", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_get_assigned_loads", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetAssignedLoadsArgs", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_list_joints", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListJointsArgs", result_kind = "model.joint_restraints/1", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_get_joint_reactions", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetJointReactionsArgs", result_kind = "forces.joint_reactions/1", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_get_frame_forces", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetFrameForcesArgs", result_kind = "forces.member_end/1", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_get_story_drifts", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetStoryDriftsArgs", result_kind = "forces.story_drifts/1", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_get_base_reactions", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetBaseReactionsArgs", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_get_joint_displacements", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetJointDisplacementsArgs", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_get_modal_results", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetModalResultsArgs", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_get_frame_joint_forces", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetFrameJointForcesArgs", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_get_area_forces", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetAreaForcesArgs", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_get_link_forces", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetLinkForcesArgs", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_get_pier_forces", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetPierForcesArgs", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_get_spandrel_forces", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetSpandrelForcesArgs", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_get_story_forces", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetStoryForcesArgs", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_get_analysis_status", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetAnalysisStatusArgs", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_list_tables", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListTablesArgs", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_get_table_fields", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetTableFieldsArgs", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_read_table", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ReadTableArgs", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_run_analysis", kind = "analysis", timeout_class = "long", effect = "write", action = "analysis", args_model = "RunAnalysisArgs", units = "none", confirm = "never", readback = "analysis_status", products = ["ETABS"] },
+  { name = "etabs_set_run_cases", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "SetRunCasesArgs", units = "none", confirm = "never", readback = "run_flags", products = ["ETABS"] },
+  { name = "etabs_delete_analysis_results", kind = "write", timeout_class = "call", effect = "write", action = "unlock", args_model = "DeleteAnalysisResultsArgs", units = "none", confirm = "approved", readback = "locked", products = ["ETABS"] },
+  { name = "etabs_run_design", kind = "design", timeout_class = "long", effect = "write", action = "design", args_model = "RunDesignArgs", units = "none", confirm = "never", readback = "design_results", products = ["ETABS"] },
+  { name = "etabs_get_design_results", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetDesignResultsArgs", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_get_shear_wall_design_results", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetShearWallDesignResultsArgs", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_get_slab_design_results", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetSlabDesignResultsArgs", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_list_design_combinations", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListDesignCombinationsArgs", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_reconcile_operation", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ReconcileOperationArgs", units = "none", confirm = "never", products = ["ETABS"] },
+  { name = "etabs_define_frame_sections", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "DefineFrameSectionsArgs", units = "none", confirm = "never", readback = "frame_section", products = ["ETABS"] },
+  { name = "etabs_define_area_sections", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "DefineAreaSectionsArgs", units = "none", confirm = "never", readback = "area_section", products = ["ETABS"] },
+  { name = "etabs_define_materials", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "DefineMaterialsArgs", units = "none", confirm = "never", readback = "material", products = ["ETABS"] },
+  { name = "etabs_define_frame_section_reinforcement", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "DefineFrameSectionReinforcementArgs", units = "none", confirm = "never", readback = "frame_reinforcement", products = ["ETABS"] },
+  { name = "etabs_define_load_patterns", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "DefineLoadPatternsArgs", units = "none", confirm = "never", readback = "load_pattern", products = ["ETABS"] },
+  { name = "etabs_define_load_combinations", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "DefineLoadCombinationsArgs", units = "none", confirm = "never", readback = "load_combination", products = ["ETABS"] },
+  { name = "etabs_define_auto_seismic", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "DefineAutoSeismicArgs", units = "none", confirm = "never", readback = "auto_seismic", products = ["ETABS"] },
+  { name = "etabs_define_auto_wind", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "DefineAutoWindArgs", units = "none", confirm = "never", readback = "auto_wind", products = ["ETABS"] },
+  { name = "etabs_define_mass_source", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "DefineMassSourceArgs", units = "none", confirm = "never", readback = "mass_source", products = ["ETABS"] },
+  { name = "etabs_assign_frame_sections", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignFrameSectionsArgs", units = "none", confirm = "never", readback = "frame_section", products = ["ETABS"] },
+  { name = "etabs_assign_area_sections", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignAreaSectionsArgs", units = "none", confirm = "never", readback = "area_section", products = ["ETABS"] },
+  { name = "etabs_assign_frame_loads", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignFrameLoadsArgs", units = "none", confirm = "never", readback = "frame_load", products = ["ETABS"] },
+  { name = "etabs_assign_area_loads", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignAreaLoadsArgs", units = "none", confirm = "never", readback = "area_load", products = ["ETABS"] },
+  { name = "etabs_assign_joint_loads", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignJointLoadsArgs", units = "none", confirm = "never", readback = "joint_load", products = ["ETABS"] },
+  { name = "etabs_assign_restraints", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignRestraintsArgs", units = "none", confirm = "never", readback = "restraint", products = ["ETABS"] },
+  { name = "etabs_assign_frame_local_axes", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignFrameLocalAxesArgs", units = "none", confirm = "never", readback = "frame_axes", products = ["ETABS"] },
+  { name = "etabs_assign_frame_end_offsets", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignFrameEndOffsetsArgs", units = "none", confirm = "never", readback = "frame_offsets", products = ["ETABS"] },
+  { name = "etabs_assign_frame_releases", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignFrameReleasesArgs", units = "none", confirm = "never", readback = "frame_releases", products = ["ETABS"] },
+  { name = "etabs_assign_frame_insertion_points", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignFrameInsertionPointsArgs", units = "none", confirm = "never", readback = "frame_insertion", products = ["ETABS"] },
+  { name = "etabs_assign_area_insertion_points", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignAreaInsertionPointsArgs", units = "none", confirm = "never", readback = "area_insertion", products = ["ETABS"] },
+  { name = "etabs_assign_frame_modifiers", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignFrameModifiersArgs", units = "none", confirm = "never", readback = "frame_modifiers", products = ["ETABS"] },
+  { name = "etabs_assign_area_modifiers", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignAreaModifiersArgs", units = "none", confirm = "never", readback = "area_modifiers", products = ["ETABS"] },
+  { name = "etabs_assign_diaphragms", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignDiaphragmsArgs", units = "none", confirm = "never", readback = "diaphragm", products = ["ETABS"] },
+  { name = "etabs_assign_groups", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignGroupsArgs", units = "none", confirm = "never", readback = "group", products = ["ETABS"] },
+  { name = "etabs_assign_pier_labels", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignPierLabelsArgs", units = "none", confirm = "never", readback = "pier_label", products = ["ETABS"] },
+  { name = "etabs_assign_spandrel_labels", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignSpandrelLabelsArgs", units = "none", confirm = "never", readback = "spandrel_label", products = ["ETABS"] },
+  { name = "etabs_move_objects", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "MoveObjectsArgs", units = "none", confirm = "never", readback = "moved_objects", products = ["ETABS"] },
+  { name = "etabs_delete_objects", kind = "write", timeout_class = "call", effect = "write", action = "delete", args_model = "DeleteObjectsArgs", units = "none", confirm = "approved", readback = "objects", products = ["ETABS"] },
+  { name = "etabs_delete_definitions", kind = "write", timeout_class = "call", effect = "write", action = "delete", args_model = "DeleteDefinitionsArgs", units = "none", confirm = "approved", readback = "definitions", products = ["ETABS"] },
+  { name = "etabs_delete_loads", kind = "write", timeout_class = "call", effect = "write", action = "delete", args_model = "DeleteLoadsArgs", units = "none", confirm = "approved", readback = "loads", products = ["ETABS"] },
+]
