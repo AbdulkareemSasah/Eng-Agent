@@ -1,21 +1,23 @@
-"""The generic ToolPort over a reviewed server profile (plan 0022 T3; spec 0022 sections 4.2, 4.5).
+"""The generic ToolPort over a reviewed server profile (plan 0022 T3 and T4; spec 0022 sections 4.2, 4.5, 4.6).
 
 Purpose: serve every profiled tool of a generic-mcp server with no canonical argument model: validate arguments
 against the server's own `inputSchema` from the live `tools/list`, pass validated values through unchanged, send
-`confirm: true` only under an approval, and journal a write before sending it. Errors: `INVALID_ARGUMENT` for a tool
+`confirm: true` only under an approval, journal a write before sending it, and settle a lost write through the
+declared reconcile tool with read-back through the declared read-back tool. Errors: `INVALID_ARGUMENT` for a tool
 outside the profile or arguments the schema refuses (with the failing path, before any journal entry or send);
 `INTERNAL` when the ledger cannot be written (nothing is sent); `HOST_ERROR` with the server's code for an error
-reply (the T4 error table interprets these codes). Units: none (no conversion on the generic path).
+reply on the call path; reconcile and read-back map through the T4 error table (`_errors.py`). Units: none (no
+conversion on the generic path).
 """
 
 import logging
 from collections.abc import Iterable, Mapping
-from typing import Any, Protocol
+from typing import Any, Literal, NoReturn, Protocol
 
 from eng_contract.canonical import payload_sha256
 from eng_contract.envelope import Envelope, LiteralInput, make_failure
-from eng_contract.errors import ContractError, ErrorCode
-from eng_contract.ids import Clock, IdSource
+from eng_contract.errors import ContractError, ErrorCode, ErrorDetail
+from eng_contract.ids import Clock, IdSource, Timestamp
 from eng_contract.mcp import RawToolReply, extract_raw_reply
 from eng_contract.refs import Ref
 from eng_contract.store import ResultStore
@@ -27,6 +29,7 @@ from pydantic import JsonValue
 from eng_harness.adapters._args import HostTarget
 from eng_harness.adapters._envelope import make_envelope, parse_reply
 from eng_harness.adapters._ledger import LedgerEntry, WriteLedger
+from eng_harness.adapters.generic_mcp._errors import GenericErrorMapper, parse_generic_error_reply
 from eng_harness.adapters.generic_mcp._profile import GenericProfile, ProfileTool
 from eng_harness.ctx import Preview, PreviewItem
 from eng_harness.errors import ToolFailed
@@ -48,7 +51,80 @@ class HostCaller(Protocol):
     async def call(
         self, server: str, role: str, tool: str, arguments: Mapping[str, Any], effect: CallEffect
     ) -> types.CallToolResult:
-        """Send one tool call and return the raw reply."""
+        """Send one tool call and return the raw reply (a host error reply is returned, not raised)."""
+
+
+_OUTCOME = Literal["applied", "not_applied", "partial", "unknown"]
+"""The outcomes a reconcile report decides between (spec 0022 section 4.5)."""
+
+_TIMEOUTS = frozenset({ErrorCode.TIMEOUT_NO_EFFECT, ErrorCode.TIMEOUT_UNKNOWN_OUTCOME})
+"""Reads that time out reconcile to `unknown` (spec 0022 section 4.5, as in `adapters/_toolport.py`)."""
+
+
+def _mapped(detail: ErrorDetail) -> ContractError:
+    """The contract error carrying `detail`, raised from the reconcile and read-back paths."""
+    extra = {
+        name: value
+        for name in ("incident_id", "host_code", "host_method", "precondition", "hint", "field", "op_id")
+        if (value := getattr(detail, name)) is not None
+    }
+    return ContractError(detail.code, detail.message, retryable=detail.retryable, **extra)
+
+
+def _bad(reconcile_tool: str, message: str) -> NoReturn:
+    """Raise `HOST_ERROR` (`UNEXPECTED_REPLY`) for a reconcile report outside the documented shape."""
+    raise ContractError(
+        ErrorCode.HOST_ERROR,
+        f"{reconcile_tool}: {message}",
+        retryable=False,
+        host_code="UNEXPECTED_REPLY",
+        host_method=reconcile_tool,
+    )
+
+
+def _report(
+    reconcile_tool: str, tool: str, op_id: str, body: Mapping[str, Any]
+) -> tuple[_OUTCOME, tuple[str, ...], dict[str, JsonValue]]:
+    """The outcome, missing items and evidence of a reconcile report body; `UNEXPECTED_REPLY` without them."""
+    data = body.get("data")
+    if not isinstance(data, dict):
+        _bad(reconcile_tool, "the reconcile reply carries no data object")
+    status = data.get("status")
+    value: dict[str, JsonValue] = {"tool": tool, **data, "op_id": op_id}
+    if status == "applied":
+        return "applied", (), value
+    if status == "not_applied":
+        return "not_applied", (), value
+    if status == "unknown":
+        return "unknown", (), value
+    if status == "partial":
+        raw = data.get("missing_items")
+        if not isinstance(raw, list):
+            _bad(reconcile_tool, "the reconcile reply carries missing items outside the documented shape")
+        missing: list[str] = []
+        for item in raw:
+            if isinstance(item, str):
+                missing.append(item)
+            elif isinstance(item, dict) and isinstance(item.get("name"), str):
+                missing.append(item["name"])
+            else:
+                _bad(reconcile_tool, f"a missing item is outside the documented shape: {item!r}")
+        return "partial", tuple(missing), value
+    _bad(reconcile_tool, f"the reconcile reply carries an unknown status: {status!r}")
+
+
+def _mismatch(body: Mapping[str, Any]) -> str | None:
+    """The mismatch marker of a read-back body: the outside change wins over the server's issues, else none."""
+    warnings = body.get("warnings")
+    if isinstance(warnings, list) and any(
+        isinstance(entry, dict) and entry.get("code") == "MODEL_CHANGED_OUTSIDE" for entry in warnings
+    ):
+        return "MODEL_CHANGED_OUTSIDE"
+    data = body.get("data")
+    issues = data.get("issues") if isinstance(data, dict) else None
+    if isinstance(issues, list) and len(issues) > 0:
+        return "issues"
+    return None
 
 
 def _field_path(path: Iterable[str | int]) -> str | None:
@@ -80,10 +156,11 @@ def _host_error(tool: str, raw: RawToolReply) -> ContractError:
 
 
 class GenericToolPort:
-    """The `ToolPort` calls of one generic-mcp server section over its reviewed profile (spec 0022 AC3 to AC7).
+    """The `ToolPort` calls of one generic-mcp server section over its reviewed profile (spec 0022 AC3 to AC10).
 
-    Reconcile and read-back arrive in T4: `supports_reconcile` is false, `reconcile` raises `INVALID_ARGUMENT`
-    and `read_back` is `None` until then.
+    A lost write is settled through the write's declared reconcile tool with its report stored as evidence; an
+    `unknown` is escalated to the owner and never resent. The declared read-back tool shows the state a write
+    left, with a mismatch marked; with no declared read-back tool the read-back runs at the next `check_model`.
     """
 
     def __init__(
@@ -107,6 +184,7 @@ class GenericToolPort:
         self._caller, self._store, self._ledger = caller, store, ledger
         self._clock, self._ids, self._check = clock, ids, check
         roles = config.servers[server].roles
+        self._errors = GenericErrorMapper(ids)
         self._validators: dict[str, Validator] = {}
         self._inject_op_id: dict[str, bool] = {}
         self._roles: dict[str, str] = {}
@@ -125,6 +203,12 @@ class GenericToolPort:
             # The section's single-topology rule guarantees one role serving every class (spec 0022 section 4.3).
             wanted = _SESSION if tool.kind == "session" else _TIMEOUT_CLASS[tool.timeout_class]
             self._roles[tool.name] = next(name for name, role in roles.items() if wanted in role.classes)
+        self._readback: dict[str, tuple[str, frozenset[str]]] = {}
+        for tool in profile.tools:
+            if tool.readback_tool is None:
+                continue
+            accepted = schemas[tool.readback_tool].get("properties") or ()
+            self._readback[tool.name] = (tool.readback_tool, frozenset(accepted))
 
     def unreleased_tools(self) -> dict[str, str]:
         """No unreleased tools: a reviewed profile serves every tool it declares (spec 0022 section 4.2)."""
@@ -183,9 +267,13 @@ class GenericToolPort:
         merged = dict(args)
         if op_id is not None and entry.op_id_param is not None and self._inject_op_id[entry.name]:
             merged[entry.op_id_param] = op_id
+        return self._checked(entry, merged)
+
+    def _checked(self, entry: ProfileTool, args: dict[str, Any]) -> dict[str, Any]:
+        """`args` against the tool's live `inputSchema`; `INVALID_ARGUMENT` with the failing path, nothing sent."""
         try:
             failures = sorted(
-                self._validators[entry.name].iter_errors(merged), key=lambda error: [str(part) for part in error.path]
+                self._validators[entry.name].iter_errors(args), key=lambda error: [str(part) for part in error.path]
             )
         except Exception as error:
             raise ContractError(
@@ -195,7 +283,7 @@ class GenericToolPort:
             raise ContractError(
                 ErrorCode.INVALID_ARGUMENT, f"{entry.name}: {failures[0].message}", field=_field_path(failures[0].path)
             )
-        return merged
+        return args
 
     def _journal(self, entry: ProfileTool, validated: Mapping[str, Any], op_id: str) -> None:
         """Append the write's ledger entry before the send; a ledger failure sends nothing (spec 0022 AC7).
@@ -276,24 +364,154 @@ class GenericToolPort:
         return Preview(items=(item,), models=(), diff_ref=None)
 
     def supports_reconcile(self, tool: str) -> bool:
-        """False until T4 wires the reconcile tool: no lost write is decided yet (spec 0022 section 4.5)."""
-        return False
+        """True for a write tool with a declared reconcile tool: a lost call of it can be decided (spec 0022 AC8)."""
+        try:
+            entry = self._profile.descriptor(tool)
+        except KeyError:
+            return False
+        return entry.effect == "write" and entry.reconcile_tool is not None
 
     async def reconcile(self, tool: str, args: Mapping[str, JsonValue], op_id: str) -> Reconciliation:
-        """Decide whether the call with `op_id` took effect; T3 has no reconciler, so every tool refuses.
+        """Decide whether the call with `op_id` took effect (spec 0022 section 4.5, AC8).
 
-        `args` and `op_id` are accepted for the `ToolPort` shape and ignored.
+        The declared reconcile tool is called with the journaled `op_id` and its report (`applied`, `partial`
+        with the missing items, `not_applied`, `unknown`) is stored as the reconciliation evidence; an `unknown`
+        is escalated to the owner and never resent. A reconcile of an `op_id` the server never journaled is
+        `not_applied`. A reconcile read that times out is `unknown`. `args` are validated with the journaled
+        `op_id`, but only the `op_id` is sent.
 
         Raises:
-            ContractError: `INVALID_ARGUMENT` for a tool outside the profile or without a reconciler.
+            ContractError: `INVALID_ARGUMENT` for a tool outside the profile or without a reconciler, the
+                validation errors of `args`, the mapped host failure, and `HOST_ERROR` (`UNEXPECTED_REPLY`)
+                for a report outside the documented shape.
         """
         entry = self._find(tool)
-        raise ContractError(ErrorCode.INVALID_ARGUMENT, f"{entry.name} has no reconciler", field="tool")
+        if entry.effect != "write" or entry.reconcile_tool is None:
+            raise ContractError(ErrorCode.INVALID_ARGUMENT, f"{entry.name} has no reconciler", field="tool")
+        self._validated(entry, dict(args), op_id)
+        started, began = self._clock.now(), self._clock.now_ms()
+        try:
+            result = await self._caller.call(
+                self._server,
+                self._roles[entry.reconcile_tool],
+                entry.reconcile_tool,
+                {"op_id": op_id},
+                CallEffect.READ,
+            )
+        except ToolFailed as error:
+            if error.detail.code not in _TIMEOUTS:
+                raise
+            return self._store_outcome(
+                entry,
+                op_id,
+                "unknown",
+                (),
+                {"tool": entry.name, "op_id": op_id, "status": "unknown", "read_failed": error.detail.code.value},
+                started,
+                began,
+            )
+        dumped = result.model_dump(by_alias=True, mode="json")
+        if (reply := parse_generic_error_reply(dumped)) is not None:
+            if reply.code == "NOT_FOUND":
+                return self._store_outcome(
+                    entry,
+                    op_id,
+                    "not_applied",
+                    (),
+                    {
+                        "tool": entry.name,
+                        "op_id": op_id,
+                        "status": "not_applied",
+                        "reason": f"no journal entry for op_id {op_id!r}",
+                    },
+                    started,
+                    began,
+                )
+            detail = self._errors.map(reply, effect=CallEffect.READ, tool=entry.reconcile_tool, op_id=op_id)
+            if detail.code not in _TIMEOUTS:
+                raise _mapped(detail)
+            return self._store_outcome(
+                entry,
+                op_id,
+                "unknown",
+                (),
+                {"tool": entry.name, "op_id": op_id, "status": "unknown", "read_failed": detail.code.value},
+                started,
+                began,
+            )
+        outcome, missing, value = _report(entry.reconcile_tool, entry.name, op_id, parse_reply(dumped))
+        return self._store_outcome(entry, op_id, outcome, missing, value, started, began)
 
     async def read_back(self, tool: str, args: Mapping[str, JsonValue]) -> Envelope | None:
-        """The state a write left; `None` until T4 wires the read-back tools (spec 0022 section 4.5).
+        """The state a write left, read through the declared read-back tool (spec 0022 section 4.5, AC9).
 
-        `args` is accepted for the `ToolPort` shape and ignored.
+        The write arguments are narrowed to the read-back tool's own arguments and validated against its
+        schema; the reply is stored as evidence and a mismatch (the server's issues, or the drawing changed
+        outside) is marked in the summary. `None` when the profile declares no read-back tool: the read-back
+        runs at the next `check_model`. A read-back lost in flight returns its failure instead of raising.
+
+        Raises:
+            ContractError: `INVALID_ARGUMENT` for a tool outside the profile and the validation errors of `args`.
         """
-        self._find(tool)
-        return None
+        entry = self._find(tool)
+        backed = self._readback.get(entry.name)
+        if backed is None:
+            return None
+        read_tool, accepted = backed
+        narrowed = self._checked(
+            self._profile.descriptor(read_tool),
+            {key: value for key, value in dict(args).items() if key in accepted},
+        )
+        started, began = self._clock.now(), self._clock.now_ms()
+        try:
+            result = await self._caller.call(self._server, self._roles[read_tool], read_tool, narrowed, CallEffect.READ)
+        except ToolFailed as error:
+            return make_failure(error.detail)
+        dumped = result.model_dump(by_alias=True, mode="json")
+        if (reply := parse_generic_error_reply(dumped)) is not None:
+            return make_failure(self._errors.map(reply, effect=CallEffect.READ, tool=read_tool, op_id=""))
+        body = parse_reply(dumped)
+        mismatch = _mismatch(body)
+        return make_envelope(
+            self._store,
+            tool=f"{self._profile.adapter}/{entry.name}",
+            kind="harness.run_output/1",
+            payload={"value": body},
+            summary={} if mismatch is None else {"mismatch": mismatch},
+            reply={},
+            check=self._check,
+            host=None,
+            inputs={name: LiteralInput(literal=value) for name, value in narrowed.items()},
+            started_at=started,
+            duration_ms=self._clock.now_ms() - began,
+        )
+
+    def _store_outcome(
+        self,
+        entry: ProfileTool,
+        op_id: str,
+        outcome: _OUTCOME,
+        missing: tuple[str, ...],
+        value: dict[str, JsonValue],
+        started: Timestamp,
+        began: int,
+    ) -> Reconciliation:
+        """The reconciliation of `op_id` with the report stored as evidence."""
+        stored = make_envelope(
+            self._store,
+            tool=f"{self._profile.adapter}/{entry.name}",
+            kind="harness.run_output/1",
+            payload={"value": value},
+            summary={},
+            reply={},
+            check=self._check,
+            host=None,
+            inputs={"op_id": LiteralInput(literal=op_id)},
+            started_at=started,
+            duration_ms=self._clock.now_ms() - began,
+        )
+        return Reconciliation(
+            outcome=outcome,
+            missing=missing,
+            evidence=(Ref.model_validate({"$ref": stored.result_id}),),
+        )
