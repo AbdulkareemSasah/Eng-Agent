@@ -6,6 +6,7 @@ outside the run folder and user names replaced, `Project Information` reads drop
 
 import hashlib
 import json
+import sys
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
@@ -598,6 +599,183 @@ def test_etabs_record_script_usage(tmp_path: Path) -> None:
     with pytest.raises(SystemExit) as stopped:
         _etabs_script().main(["--config", str(_etabs_config(tmp_path, control)), "--model", str(tmp_path / "gone.EDB")])
     assert stopped.value.code == 2
+
+
+_GENERIC_FAKE = Path(__file__).resolve().parents[2] / "fakes" / "generic_mcp" / "server.py"
+_GENERIC_HOME = "/home/jdoe"
+_GENERIC_PLAN = f"{_GENERIC_HOME}/Clients/Acme Tower/plan.dxf"
+_GENERIC_PLAN_2 = f"{_GENERIC_HOME}/Clients/Acme Tower/plan2.dxf"
+_GENERIC_PLAN_DWG = f"{_GENERIC_HOME}/Clients/Acme Tower/plan.dwg"
+
+
+def _generic_config(control: Path) -> Any:
+    """One generic-mcp section with the single `main` role driving the synthetic fake."""
+    from eng_harness.servers import ServersConfig
+
+    return ServersConfig.model_validate(
+        {
+            "servers": {
+                "test": {
+                    "adapter": "generic-mcp",
+                    "command": sys.executable,
+                    "args": [str(_GENERIC_FAKE)],
+                    "env": {"GENERIC_MCP_FAKE_CONTROL": str(control)},
+                    "client_grace_s": 5,
+                    "max_restarts_per_run": 1,
+                    "shutdown_grace_s": 5,
+                    "build": {"version": "0.1.0"},
+                    "host_key": "test",
+                    "profile": "test_fake",
+                    "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 30}},
+                }
+            }
+        }
+    )
+
+
+def _generic_profile() -> Any:
+    """The reviewed T2 test profile driving the synthetic fake."""
+    from eng_harness.adapters.generic_mcp import load_profile
+
+    fake = Path(__file__).resolve().parents[2] / "fakes" / "generic_mcp"
+    return load_profile((fake / "profile.toml").read_text(encoding="utf-8"), "profile.toml")
+
+
+def _text_body(result: Any) -> Any:
+    """The JSON of the one text block of a tool result."""
+    from mcp import types as _types
+
+    [block] = result.content
+    assert isinstance(block, _types.TextContent)
+    return json.loads(block.text)
+
+
+async def _record_generic_session(server: Any, control: Path, out: Path, run_dir: Path) -> Path:
+    """Record the scripted session on the synthetic fake through record mode."""
+    from mcp import Client
+    from mcp.client.stdio import get_default_environment
+
+    from eng_harness.servers import Recording, RecordMode
+    from eng_harness.servers._launcher import JobPolicy, LaunchSpec
+    from eng_harness.servers._platform import platform_inspector, platform_launcher
+    from eng_harness.servers._transport import ProcessTransport
+
+    profile = _generic_profile()
+    folder = out / "generic-mcp-0.1.0"
+    spec = LaunchSpec(
+        argv=(sys.executable, str(_GENERIC_FAKE)),
+        env={**get_default_environment(), "GENERIC_MCP_FAKE_CONTROL": str(control)},
+        cwd=run_dir,
+        stderr_path=run_dir / "fake.stderr.log",
+        job=JobPolicy.SERVER,
+    )
+    recording = Recording(
+        folder,
+        run_dir,
+        adapter="generic-mcp",
+        build="0.1.0",
+        tool_names=frozenset(tool.name for tool in profile.tools),
+        user="jdoe",
+        home=_GENERIC_HOME,
+    )
+    transport = RecordMode(ProcessTransport(platform_launcher(platform_inspector()).start(spec), grace_s=5), recording)
+    async with Client(transport, mode=server.mcp_mode, cache=None, read_timeout_seconds=None) as client:
+        await client.list_tools()
+        await client.call_tool("test_get_server_info", {})
+        opened = await client.call_tool("test_open_drawing", {"path": _GENERIC_PLAN, "drawing_units": "mm"})
+        drawing_id = str(_text_body(opened)["data"]["drawing_id"])
+        await client.call_tool("test_list_entities", {"drawing_id": drawing_id})
+        await client.call_tool("test_check_model", {"drawing_id": drawing_id, "tolerance_mm": 1.0})
+        await client.call_tool(
+            "test_add_entities",
+            {
+                "drawing_id": drawing_id,
+                "items": [{"entity_type": "LINE", "x_mm": 1.0}],
+                "op_id": "op-add-1",
+                "confirm": True,
+            },
+        )
+        await client.call_tool("test_check_model", {"drawing_id": drawing_id})
+        await client.call_tool("test_reconcile_operation", {"op_id": "op-add-1"})
+        imported = await client.call_tool(
+            "test_import_drawing",
+            {"path": _GENERIC_PLAN_2, "source_format": "dxf", "op_id": "op-imp-1", "confirm": True},
+        )
+        imported_id = str(_text_body(imported)["data"]["drawing_id"])
+        await client.call_tool(
+            "test_import_drawing",
+            {"path": _GENERIC_PLAN_DWG, "source_format": "dwg", "op_id": "op-dwg-1", "confirm": True},
+        )
+        await client.call_tool("test_close_drawing", {"drawing_id": drawing_id})
+        await client.call_tool("test_close_drawing", {"drawing_id": imported_id})
+    return folder
+
+
+def test_generic_sanitized_and_manifest(tmp_path: Path) -> None:
+    """AC12: a profiled session records sanitized `.dxf`/`.dwg` paths with the tool-list fingerprint."""
+    from eng_harness.servers._buildcheck import tool_list_fingerprint
+
+    control = tmp_path / "control.json"
+    control.write_text(json.dumps({"faults": []}), encoding="utf-8")
+    run, out = tmp_path / "run", tmp_path / "recordings"
+    run.mkdir()
+    profile = _generic_profile()
+    folder = anyio.run(_record_generic_session, _generic_config(control).servers["test"], control, out, run)
+    assert folder.name == "generic-mcp-0.1.0"
+    assert verify_manifest(folder) == []
+    names = [p.name for p in _files(folder)]
+    assert names == [
+        "001-initialize.json",
+        "002-tools-list.json",
+        "003-test_get_server_info.json",
+        "004-test_open_drawing.json",
+        "005-test_list_entities.json",
+        "006-test_check_model.json",
+        "007-test_add_entities.json",
+        "008-test_check_model.json",
+        "009-test_reconcile_operation.json",
+        "010-test_import_drawing.json",
+        "011-test_import_drawing.json",
+        "012-test_close_drawing.json",
+        "013-test_close_drawing.json",
+    ]
+    for path in _files(folder):
+        text = path.read_text(encoding="utf-8")
+        for leak in ("jdoe", "Acme", "Tower", "Clients", str(tmp_path)):
+            assert leak not in text, (path.name, leak)
+    opened = json.loads((folder / names[3]).read_text(encoding="utf-8"))
+    assert opened["request"] == {
+        "name": "test_open_drawing",
+        "arguments": {"path": "<path>/<file-1>.dxf", "drawing_units": "mm"},
+    }
+    assert (opened["seq"], opened["method"], opened["tool"]) == (4, "tools/call", "test_open_drawing")
+    refused = json.loads((folder / names[10]).read_text(encoding="utf-8"))
+    assert refused["request"]["arguments"] == {
+        "path": "<path>/<file-1>.dwg",
+        "source_format": "dwg",
+        "op_id": "op-dwg-1",
+        "confirm": True,
+    }
+    assert refused["reply"]["isError"] is True
+    assert _body(folder / names[10])["error"]["code"] == "NOT_SUPPORTED_BY_VERSION"
+
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    assert set(manifest) == {"adapter", "build", "harness_version", "tool_fingerprint", "files"}
+    assert (manifest["adapter"], manifest["build"]) == ("generic-mcp", "0.1.0")
+    assert manifest["harness_version"]
+    listed = {
+        tool["name"]: tool["inputSchema"]
+        for entry in sorted(folder.glob("[0-9]*.json"))
+        if (entry_data := json.loads(entry.read_text(encoding="utf-8"))).get("method") == "tools/list"
+        for tool in entry_data["reply"]["tools"]
+    }
+    assert manifest["tool_fingerprint"] == tool_list_fingerprint(
+        {name: schema for name, schema in listed.items() if name in {tool.name for tool in profile.tools}}
+    )
+    assert manifest["tool_fingerprint"] == profile.fingerprint
+
+    mapping = json.loads((run / "recording-names.json").read_text(encoding="utf-8"))  # kept in the run folder only
+    assert mapping == {"plan.dxf": "<file-1>.dxf", "plan2.dxf": "<file-2>.dxf", "plan.dwg": "<file-1>.dwg"}
 
 
 def test_recording_without_title_rule_keeps_table_titles(tmp_path: Path) -> None:

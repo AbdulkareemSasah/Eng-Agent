@@ -1112,6 +1112,130 @@ def test_etabs_mcp_build_mismatch_stops_run(tmp_path: Path, etabs_fake_control: 
     anyio.run(body)
 
 
+_GENERIC_FAKE = Path(__file__).resolve().parents[2] / "fakes" / "generic_mcp" / "server.py"
+
+
+def _generic_server_config(control: Path) -> ServersConfig:
+    """One generic-mcp server section over the synthetic fake (spec 0022 section 4.3)."""
+    return ServersConfig.model_validate(
+        {
+            "servers": {
+                "test": {
+                    "adapter": "generic-mcp",
+                    "command": sys.executable,
+                    "args": [str(_GENERIC_FAKE)],
+                    "env": {"GENERIC_MCP_FAKE_CONTROL": str(control)},
+                    "client_grace_s": 5,
+                    "max_restarts_per_run": 1,
+                    "shutdown_grace_s": 5,
+                    "build": {"version": "0.1.0"},
+                    "host_key": "test",
+                    "profile": "test_fake",
+                    "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 30}},
+                }
+            }
+        }
+    )
+
+
+class _FailedPreflight:
+    """A host port whose preflight returns one failed check (the engine stop of AC11)."""
+
+    def __init__(self, checks: list[Any]) -> None:
+        self._checks = checks
+
+    async def preflight(self, min_builds: Mapping[str, str]) -> list[Any]:
+        """Return the failed check without starting anything."""
+        del min_builds
+        return self._checks
+
+
+def test_generic_build_mismatch_stops_run(tmp_path: Path) -> None:
+    """AC11: a wrong generic-mcp pin stops the run through the engine's server check, before any write."""
+    import hashlib
+    from typing import cast
+
+    from eng_harness.adapters.generic_mcp import load_profile
+    from eng_harness.ports import HostPort
+    from eng_harness.servers._buildcheck import Observed, check_generic_build
+    from eng_harness.servers._session import reply_body
+
+    control = tmp_path / "control.json"
+    control.write_text(json.dumps({"faults": []}))
+    run_dir = tmp_path / "run"
+    config = _generic_server_config(control)
+    profile = load_profile(
+        (Path(__file__).resolve().parents[2] / "fakes" / "generic_mcp" / "profile.toml").read_text(encoding="utf-8"),
+        "profile.toml",
+    )
+    wrong = replace(profile.build_expectation(), tool_fingerprint="0" * 64)
+
+    async def body() -> None:
+        launcher = platform_launcher(platform_inspector())
+        async with ServerManager(config, run_dir, launcher=launcher) as manager:
+            listed = await manager.list_tools("test", "main")
+            info = manager.server_info("test", "main")
+            assert info is not None
+            # The live handshake version is the SDK's, not the profile's: pin it, break only the fingerprint.
+            want = replace(wrong, version=info.version)
+            seen = Observed(
+                exe_sha256=hashlib.sha256(Path(sys.executable).read_bytes()).hexdigest(),
+                server_info=info,
+                tools={tool.name: tool.input_schema for tool in listed},
+                status={},
+            )
+            check = check_generic_build("test", want, seen)
+            assert check.ok is False
+            assert check.reason is not None
+            assert "fingerprint" in check.reason
+            with pytest.raises(RunRefused) as refused:
+                await check_servers(cast(HostPort, _FailedPreflight([check])), {"test": "0" * 40})
+            assert refused.value.code is HarnessCode.SERVER_CHECK_FAILED
+            assert refused.value.evidence == ("test",)
+            assert "fingerprint" in refused.value.message
+            # No write happened before the stop: the opened drawing still holds the seed only.
+            opened = await manager.call(
+                "test", "main", "test_open_drawing", {"path": "plan.dxf", "drawing_units": "mm"}, CallEffect.READ
+            )
+            body_text = reply_body(opened)
+            assert body_text is not None
+            drawing_id = str(body_text["data"]["drawing_id"])
+            assert drawing_id.startswith("drw_")
+            listed_reply = await manager.call(
+                "test", "main", "test_list_entities", {"drawing_id": drawing_id}, CallEffect.READ
+            )
+            items = reply_body(listed_reply)
+            assert items is not None
+            assert items["data"]["items"] == [
+                {
+                    "entity_type": "LINE",
+                    "handle": "E1",
+                    "layer": "Walls",
+                    "length_mm": 6000.0,
+                    "x_mm": 0.0,
+                    "y_mm": 0.0,
+                },
+                {
+                    "entity_type": "LINE",
+                    "handle": "E2",
+                    "layer": "Walls",
+                    "length_mm": 5000.0,
+                    "x_mm": 6000.0,
+                    "y_mm": 0.0,
+                },
+                {
+                    "entity_type": "TEXT",
+                    "handle": "E3",
+                    "height_mm": 250.0,
+                    "layer": "Notes",
+                    "x_mm": 1000.0,
+                    "y_mm": 1000.0,
+                },
+            ]
+
+    anyio.run(body)
+
+
 def test_etabs_crash_restart_attaches(tmp_path: Path, etabs_fake_control: Path) -> None:
     """AC6: after a crash the session epoch grows and the restarted server attaches to the recorded pid."""
     from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort, etabs_build_expectation
