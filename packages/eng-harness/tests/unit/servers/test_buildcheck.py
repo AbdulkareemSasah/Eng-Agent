@@ -584,3 +584,61 @@ op_id_param = "op_id"
         assert failed.ok is False
         assert failed.reason is not None
         assert keyword in failed.reason.lower()
+
+
+_REVIT_MCP_COMMIT = "7" * 40
+_REVIT_MCP_LOCK = "6" * 64
+_REVIT_MCP_VERSION = "0.1.0"
+_REVIT_MCP_TOOLS: dict[str, Any] = {
+    "revit_get_server_info": {"type": "object"},
+    "revit_list_levels": {"type": "object"},
+}
+
+
+def test_revit_mcp_pins() -> None:
+    """AC3: the revit-mcp build check names the first cause of a mismatch (HEAD, the uv.lock hash, the server
+    version, the tool list, the fingerprint or the Revit year) and labels the build with the commit and lock hash."""
+    from eng_harness.servers._buildcheck import CheckoutObserved, check_revit_mcp_build
+
+    pin = BuildPin(server_commit=_REVIT_MCP_COMMIT, uv_lock_sha256=_REVIT_MCP_LOCK, version=_REVIT_MCP_VERSION)
+    pin = pin.model_copy(update={"sasaah_commit": pin.server_commit, "server_info_version": pin.version})
+    assert pin.exe_sha256 is None  # a Python server pins no executable
+    want = BuildExpectation(
+        sasaah_commit=_REVIT_MCP_COMMIT,
+        also_tested_commits=(),
+        tool_fingerprint=tool_list_fingerprint(_REVIT_MCP_TOOLS),
+        tool_names=frozenset(_REVIT_MCP_TOOLS),
+        product="Revit",
+        status_tool="revit_get_server_info",
+    )
+    seen = Observed(
+        exe_sha256="",
+        server_info=types.Implementation(name="revit-mcp", version=_REVIT_MCP_VERSION),
+        tools=_REVIT_MCP_TOOLS,
+        status={},
+    )
+    checkout = CheckoutObserved(head=_REVIT_MCP_COMMIT, lock_sha256=_REVIT_MCP_LOCK, years=frozenset({"2026"}))
+    ok = check_revit_mcp_build("revit", pin, want, seen, checkout, year=2026)
+    assert ok.ok is True
+    assert ok.reason is None
+    assert ok.build == f"{_REVIT_MCP_COMMIT[:12]}+{_REVIT_MCP_LOCK[:12]}"
+    wrong_version = replace(seen, server_info=types.Implementation(name="revit-mcp", version="0.2.0"))
+    missing_tool = replace(seen, tools={"revit_get_server_info": {"type": "object"}})
+    mismatches: list[tuple[str, CheckoutObserved, Observed, str]] = [
+        ("HEAD", replace(checkout, head=OTHER_COMMIT), seen, "head"),
+        ("no .git", replace(checkout, head=None), seen, ".git"),
+        ("uv.lock", replace(checkout, lock_sha256="0" * 64), seen, "uv.lock"),
+        ("year", replace(checkout, years=frozenset({"2025"})), seen, "versions/2026.toml"),
+        ("version", checkout, wrong_version, "serverinfo"),
+        ("tool", checkout, missing_tool, "revit_list_levels"),
+    ]
+    for label, observed_checkout, observed_server, keyword in mismatches:
+        failed = check_revit_mcp_build("revit", pin, want, observed_server, observed_checkout, year=2026)
+        assert failed.ok is False, label
+        assert failed.reason is not None, label
+        assert keyword in failed.reason.lower(), label
+    stale = replace(want, tool_fingerprint="0" * 64)
+    failed = check_revit_mcp_build("revit", pin, stale, seen, checkout, year=2026)
+    assert failed.ok is False
+    assert failed.reason is not None
+    assert "fingerprint" in failed.reason.lower()
