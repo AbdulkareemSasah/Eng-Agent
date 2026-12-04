@@ -5,16 +5,36 @@ true, `"--audit-log"` plus `run_dir/servers/<server>-<role>-audit.jsonl` (sectio
 list; a server without the option (`audit_log` false) gets neither audit item. The IDEA section (spec 0014 section 4.2
 rule 3) adds `"--idea-dir", <idea_dir>` and `"--service-url", <service_url>` after the timeout, each when its key is
 set; the configuration refuses both keys for any other adapter. Units: `call_timeout_s` is seconds.
+The idea-statica-mcp argv (spec 0020 section 4.2) is built by the launcher from the section's keys instead: toolsets,
+host mode from the route, host instance, service URL, the timeouts from `args`, the run folder and the launcher
+constants (`--include-unverified`); it carries no call timeout and no audit log.
+The revit-mcp argv (spec 0019 section 4.2 rule 3) is `command`, `args`, `--host-mode attach` and `--toolsets`: the
+server's timeouts are already in `args`, and the server has neither `--call-timeout-sec` nor `--audit-log`.
 Errors: none; a section that is not valid is refused when the configuration is loaded.
 """
 
 from pathlib import Path
 
-from eng_harness.servers._config import RoleConfig, ServerConfig
+from eng_harness.servers._config import _REVIT_MCP_ADAPTER, RoleConfig, ServerConfig
+
+
+def _revit_mcp_argv(config: ServerConfig) -> list[str]:
+    """The revit-mcp argv: attach mode, and the toolsets when the section names any (spec 0019 section 4.2 rule 3)."""
+    argv = [config.command, *config.args, "--host-mode", "attach"]
+    if config.toolsets:
+        argv += ["--toolsets", ",".join(config.toolsets)]
+    return argv
+
+
+_IDEA_STATICA_ADAPTER = "idea-statica-mcp"  # spec 0020 section 4.2
 
 
 def launch_argv(config: ServerConfig, server: str, role_name: str, role: RoleConfig, run_dir: Path) -> list[str]:
     """Return one role's argv. The audit path is omitted, with its flag, when `config.audit_log` is false."""
+    if config.adapter == _IDEA_STATICA_ADAPTER:
+        return _idea_statica_argv(config, run_dir)
+    if config.adapter == _REVIT_MCP_ADAPTER:
+        return _revit_mcp_argv(config)
     argv = [config.command, *config.args, "--call-timeout-sec", str(role.call_timeout_s)]
     if config.audit_log:
         audit = run_dir / "servers" / f"{server}-{role_name}-audit.jsonl"
@@ -24,3 +44,15 @@ def launch_argv(config: ServerConfig, server: str, role_name: str, role: RoleCon
     if config.service_url is not None:
         argv += ["--service-url", config.service_url]
     return argv
+
+
+def _idea_statica_argv(config: ServerConfig, run_dir: Path) -> list[str]:
+    """The idea-statica-mcp argv of spec 0020 section 4.2: the launcher's keys first, then the section's timeouts."""
+    if config.route is None:
+        raise ValueError("route is required for idea-statica-mcp (validated when the section loads)")
+    argv = [config.command, "--toolsets", ",".join(config.toolsets), "--host-mode", config.route]
+    if config.host_instance is not None:
+        argv += ["--host-instance", config.host_instance]
+    if config.service_url is not None:
+        argv += ["--service-url", config.service_url]
+    return [*argv, *config.args, "--workspace", str(run_dir), "--log-level", "warning", "--include-unverified"]

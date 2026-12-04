@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Self
 
 from eng_contract.envelope import Envelope, HostInfo, LiteralInput, RefInput, SuccessEnvelope
-from eng_contract.errors import ContractError, ErrorCode
+from eng_contract.errors import ContractError, ErrorCode, Precondition
 from eng_contract.ids import Clock, IdSource, ModelId, Timestamp
 from eng_contract.refs import parse_ref
 from eng_contract.store import ModelStateStore, ResultStore, Workspace
@@ -15,10 +15,12 @@ from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
 from eng_harness._kinds import HARNESS_KINDS
 from eng_harness.adapters._allowlist import Allowlist, AllowlistError, load_allowlist
+from eng_harness.adapters._args import HostTarget
 from eng_harness.adapters._descriptors import ToolDescriptor
 from eng_harness.adapters._hostport import AdapterHostPort
 from eng_harness.adapters._identity import IdentityStore
 from eng_harness.adapters._ledger import WriteLedger
+from eng_harness.adapters._toolport import Binding
 from eng_harness.adapters.cli import CLI_KINDS, CliToolPort
 from eng_harness.adapters.csi import csi_allowlist
 from eng_harness.adapters.csi._checks import ReadBack, WrittenItems
@@ -27,6 +29,10 @@ from eng_harness.adapters.csi._reconcile import CsiReconciler
 from eng_harness.adapters.csi._revisions import Revisions
 from eng_harness.adapters.csi._tools import CsiToolPort
 from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
+from eng_harness.adapters.etabs_mcp._errors import EtabsErrorMapper
+from eng_harness.adapters.etabs_mcp._reconcile import EtabsReconciler
+from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort, etabs_build_expectation
+from eng_harness.adapters.etabs_mcp._tools import EtabsToolPort
 from eng_harness.adapters.revit._session_ops import RevitHostPort
 from eng_harness.adapters.revit._toolport import _WRITE_RESULT, RevitToolPort
 from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
@@ -258,6 +264,45 @@ class _RevitRunToolPort(RevitToolPort):
         return outcome
 
 
+def _not_open() -> ContractError:
+    return ContractError(ErrorCode.PRECONDITION_FAILED, "no unique open model", precondition=Precondition.model_open)
+
+
+class _EtabsBinder:
+    """The `ModelBinder` of the etabs-mcp tool port: the instance and identity a model key is bound to (spec 0016 4.4).
+
+    It reads only the public surface of `EtabsHostPort` (`locate`, `model_state`, `read_units`, `started_instances`).
+    `owned` is the launch ownership of spec 0002 4.4.2: true for an instance this run started, never for an
+    attached one.
+    """
+
+    def __init__(self, *, host: EtabsHostPort, states: ModelStateStore, host_key: str, product: str) -> None:
+        self._host, self._states, self._host_key, self._product = host, states, host_key, product
+
+    async def binding(self, host_key: str, model: str | None, descriptor: ToolDescriptor) -> Binding:
+        """The binding of `model` on its live instance; `PRECONDITION_FAILED` (`model_open`) when it is not open."""
+        if model is None or host_key != self._host_key or (held := await self._host.locate(model)) is None:
+            raise _not_open()
+        state = await self._host.model_state(model, held.instance_id)
+        if state.model_id is None or state.revision is None or held.pid is None:
+            raise _not_open()
+        units = await self._host.read_units(model, held.instance_id)
+        launched = await self._host.started_instances(host_key)
+        return Binding(
+            target=HostTarget(product=self._product, pid=held.pid),
+            units_system=units.expected or None,
+            host=HostInfo(
+                program=self._product.lower(), version="", model_id=state.model_id, model_revision=state.revision
+            ),
+            owned=any(instance.instance_id == held.instance_id for instance in launched),
+        )
+
+    def revision(self, model_id: str) -> int | None:
+        """The model state's current revision; an identity the store does not track is untracked (spec 0002 4.5.9)."""
+        state = self._states.get(model_id)
+        return None if state is None else state.revision
+
+
 def _cli_port(
     config: ServersConfig,
     workspace: Workspace,
@@ -318,8 +363,7 @@ def build_ports(
         idea_adapter: idea_allowlist,
         **(allowlists or {}),
         "sasaah-revit-mcp": lambda _route: revit_allowlist(),
-        # The T3 to T6 ports wire the dispatch below this selection; until then an etabs-mcp section loads its
-        # allowlist here and the dispatch guard below reports the adapter not yet implemented (spec 0016 T1).
+        # The etabs-mcp section loads its allowlist here; its ports are wired by the dispatch below (spec 0016 T13).
         "etabs-mcp": lambda _route: etabs_mcp_allowlist(),
         # The T3 to T8 ports wire the dispatch below this selection; until then a safe-mcp section loads its
         # allowlist here and the dispatch guard below reports the adapter not yet implemented (spec 0017 T1).
@@ -342,7 +386,7 @@ def build_ports(
     if len(config.servers) != 1:
         raise ConfigError("servers", "CSI port wiring requires one server section")
     name, section = next(iter(config.servers.items()))
-    if section.adapter not in ("sasaah-csi-mcp", "sasaah-revit-mcp", idea_adapter):
+    if section.adapter not in ("sasaah-csi-mcp", "sasaah-revit-mcp", idea_adapter, "etabs-mcp"):
         # Selection is by the section's adapter value; a generic-mcp section stops here until the T3 port
         # wires the profile-driven dispatch below this selection.
         raise ConfigError(f"servers.{name}.adapter", "this adapter is not implemented")
@@ -383,13 +427,11 @@ def build_ports(
             )
         servers = ServerManager(config, run_dir, launcher=launcher, helpers=guard, check=_revit_check)
     else:
-        servers = ServerManager(
-            config,
-            run_dir,
-            launcher=launcher,
-            helpers=guard,
-            check={key: allowlist.build_expectation() for key, allowlist in loaded.items()},
-        )
+        expectations = {key: allowlist.build_expectation() for key, allowlist in loaded.items()}
+        if section.adapter == "etabs-mcp":
+            # The etabs-mcp build check reads `etabs_get_server_info`, not the CSI status tool (spec 0016 AC2).
+            expectations[name] = etabs_build_expectation()
+        servers = ServerManager(config, run_dir, launcher=launcher, helpers=guard, check=expectations)
     pin = section.build
     check = (checks or {}).get(name) or ServerCheck(
         server=name,
@@ -476,6 +518,37 @@ def build_ports(
             tolerance=revit_tolerance,
         )
         return AdapterPorts(revit_tool, revit_host, servers)
+    if section.adapter == "etabs-mcp":
+        # The etabs-mcp dispatch (spec 0016 AC27, section 3.12): the T3 host port and the T5, T6 and T10 tool port.
+        if cli is not None:
+            raise ConfigError("cli_tools", "etabs-mcp port wiring does not serve command-line tools")
+        etabs_host = EtabsHostPort(
+            identity=IdentityStore(workspace=workspace, states=states, ids=ids),
+            sessions=servers,
+            inspector=inspector,
+            locks=locks,
+            clock=clock,
+            ids=ids,
+            run_dir=run_dir,
+            files=files or {},
+            server=name,
+            config=section,
+        )
+        etabs_binder = _EtabsBinder(host=etabs_host, states=states, host_key=section.host_key, product=product)
+        etabs_tool = EtabsToolPort(
+            binder=etabs_binder,
+            config=config,
+            server=name,
+            caller=servers,
+            store=store,
+            ledger=WriteLedger(run_dir),
+            clock=clock,
+            ids=ids,
+            check=check,
+            errors=EtabsErrorMapper(ids),
+            reconciler=EtabsReconciler(),
+        )
+        return AdapterPorts(etabs_tool, etabs_host, servers)
     if program is None:
         raise ConfigError("host_programs", "CSI port wiring requires a host program")
     written, tolerance = WrittenItems(), _FrozenTolerance(run_dir, store)
