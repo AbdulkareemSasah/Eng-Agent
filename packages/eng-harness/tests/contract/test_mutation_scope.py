@@ -1,7 +1,7 @@
 """Mutation scope guards: the modules spec sections name must be in [tool.eng-gate] r1_modules.
 
-Plan 0014 T10, plan 0011 T16, plan 0008 T10 and plan 0012 T8; amendment B-601, decision D-46; spec 0014 section 9,
-spec 0011 section 9, spec 0008 section 9 and spec 0012 section 9.
+Plan 0014 T10, plan 0011 T16, plan 0008 T10, plan 0012 T8 and plan 0017 T12; amendment B-601, decision D-46; spec 0014
+section 9, spec 0011 section 9, spec 0008 section 9, spec 0012 section 9 and spec 0017 section 9.
 """
 
 import tomllib
@@ -56,6 +56,13 @@ SPEC_0008_SECTION_9 = (
 # adds it to r1_modules (plan 0012 T8), so the guard does not name it until that task has landed.
 SPEC_0012_SECTION_9 = ("src/eng_harness/adapters/csi/products/_sap2000.py",)
 
+# Spec 0017 section 9: "mutation testing on `adapters/safe_mcp/_edits.py`, `_reconcile.py` and the read-back
+# rules (R1)". The read-back rules are not a module of their own; plan 0017 T12 names the two modules only.
+SPEC_0017_SECTION_9 = (
+    "src/eng_harness/adapters/safe_mcp/_edits.py",
+    "src/eng_harness/adapters/safe_mcp/_reconcile.py",
+)
+
 
 def _r1_modules() -> list[str]:
     with PYPROJECT.open("rb") as handle:
@@ -100,6 +107,14 @@ def test_spec_0008_section_9_modules_in_r1() -> None:
 def test_spec_0012_section_9_modules_in_r1() -> None:
     r1 = _r1_modules()
     for module in SPEC_0012_SECTION_9:
+        assert (PACKAGE_ROOT / module).is_file(), f"{module} does not exist"
+        matching = [glob for glob in r1 if PurePosixPath(module).full_match(glob)]
+        assert matching, f"{module} is not matched by any [tool.eng-gate] r1_modules glob: {r1}"
+
+
+def test_spec_0017_section_9_modules_in_r1() -> None:
+    r1 = _r1_modules()
+    for module in SPEC_0017_SECTION_9:
         assert (PACKAGE_ROOT / module).is_file(), f"{module} does not exist"
         matching = [glob for glob in r1 if PurePosixPath(module).full_match(glob)]
         assert matching, f"{module} is not matched by any [tool.eng-gate] r1_modules glob: {r1}"
