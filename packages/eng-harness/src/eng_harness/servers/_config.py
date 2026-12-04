@@ -49,6 +49,23 @@ _REVIT_FORBIDDEN_ARGS = (
     "--disable-adaptive-bake",
     "--no-cache-send-code-bodies",
 )
+_REVIT_MCP_ADAPTER = "revit-mcp"  # spec 0019 section 4.2
+_REVIT_MCP_PRODUCT = "Revit"  # the one product the revit-mcp server drives (spec 0019 section 4.2)
+# Flags a revit-mcp section must never carry in `args` (spec 0019 section 4.2 rules 3 and 4): the adapter adds the
+# attach mode, the instance, the toolsets, the workspace and the plans folder from the section, and a live run never
+# lists unverified tools. The server has neither --call-timeout-sec nor --audit-log (refused for every adapter).
+_REVIT_MCP_FORBIDDEN_ARGS = (
+    "--host-mode",
+    "--host-instance",
+    "--toolsets",
+    "--workspace",
+    "--plans-dir",
+    "--include-unverified",
+)
+# The server-side timeouts travel in `args`, never as section keys, so no server default ever governs a run.
+_REVIT_MCP_TIMEOUT_FLAGS = ("--timeout-fast", "--timeout-normal", "--timeout-long")
+# Every ENG_* and REVIT_MCP_* name is a server option set by argument, never by the environment (spec 0019 section 4.2).
+_REVIT_MCP_FORBIDDEN_ENV = ("ENG_", "REVIT_MCP_")
 # The CSI products a server section can name (spec 0008 4.1, spec 0012 4.3);
 # the adapter's profile registry holds the same names.
 KNOWN_PRODUCTS = ("ETABS", "SAFE", "SAP2000")
@@ -171,6 +188,7 @@ _STANDALONE_ADAPTERS = (
     _SAFE_ADAPTER,
     _SAP2000_ADAPTER,
     _IDEA_STATICA_ADAPTER,
+    _REVIT_MCP_ADAPTER,
 )  # one shared pin, no per-adapter commit field
 # Flags a safe-mcp section must never carry in `args` (spec 0017 section 4.1: runs close what they started,
 # keep the server backup on, and never address an instance the run did not launch).
@@ -198,9 +216,10 @@ _SAP2000_REFUSED_TOOLSETS = frozenset({"plans", "view"})
 class BuildPin(_Model):
     """Pinned server build (spec section 4.3.4).
 
-    The Sasaah servers pin `sasaah_commit` and `exe_sha256`. An `etabs-mcp`, `safe-mcp` or `sap2000-mcp`
-    section pins `server_commit` (the standalone-server repository commit), `uv_lock_sha256` and `version` instead
-    (spec 0016 section 4.2, spec 0017 section 4.1; a Python server has no executable hash, ADR-0037):
+    The Sasaah servers pin `sasaah_commit` and `exe_sha256`. An `etabs-mcp`, `safe-mcp`, `sap2000-mcp`,
+    `revit-mcp` or `idea-statica-mcp` section pins `server_commit` (the standalone-server repository commit),
+    `uv_lock_sha256` and `version` instead (spec 0016 section 4.2, spec 0017 section 4.1, spec 0019 section 4.2,
+    spec 0020 section 4.2; a Python server has no executable hash, ADR-0037):
     the section validator normalizes the commit and version onto the shared fields the build check
     and doctor read.
     """
@@ -245,6 +264,8 @@ class ServerConfig(_Model):
     shutdown_grace_s: Seconds = 10  # software setting, s
     build: BuildPin
     host_key: str
+    # spec 0019 section 4.2: the revit-mcp checkout the build check reads (HEAD and uv.lock); revit-mcp only
+    checkout: str | None = Field(default=None, validate_default=True)
     pipe_name: str | None = Field(default=None, validate_default=True)
     # The reviewed server profile (spec 0022 section 4.3): required for generic-mcp, refused for other adapters.
     profile: str | None = Field(default=None, validate_default=True)
@@ -267,7 +288,7 @@ class ServerConfig(_Model):
     @classmethod
     def _default_product(cls, data: object) -> object:
         if isinstance(data, dict) and "product" not in data:
-            if data.get("adapter") == _REVIT_ADAPTER:
+            if data.get("adapter") in (_REVIT_ADAPTER, _REVIT_MCP_ADAPTER):
                 return {**data, "product": "Revit"}
             if data.get("adapter") == _ETABS_ADAPTER:
                 return {**data, "product": _ETABS_PRODUCT}
@@ -297,6 +318,17 @@ class ServerConfig(_Model):
             raise ValueError("profile is only for generic-mcp")
         return value
 
+    @field_validator("checkout")
+    @classmethod
+    def _checkout_revit_mcp(cls, value: str | None, info: ValidationInfo) -> str | None:
+        if info.data.get("adapter") == _REVIT_MCP_ADAPTER:
+            if value is None:
+                raise ValueError("checkout is required for revit-mcp (the build check reads its HEAD and uv.lock)")
+            return _absolute(value)
+        if value is not None:
+            raise ValueError("checkout is only for revit-mcp")
+        return value
+
     @field_validator("pipe_name")
     @classmethod
     def _pipe_name_revit(cls, value: str | None, info: ValidationInfo) -> str | None:
@@ -320,6 +352,10 @@ class ServerConfig(_Model):
             if value != "Revit":
                 raise ValueError(f"product must be 'Revit', not {value!r}")
             return "Revit"
+        if adapter == _REVIT_MCP_ADAPTER:
+            if value != _REVIT_MCP_PRODUCT:
+                raise ValueError(f"product must be 'Revit' for {_REVIT_MCP_ADAPTER}, not {value!r}")
+            return _REVIT_MCP_PRODUCT
         if adapter == _ETABS_ADAPTER:
             if value != _ETABS_PRODUCT:
                 raise ValueError(f"unknown product {value!r} for {_ETABS_ADAPTER}; omit product or use 'ETABS'")
@@ -369,6 +405,8 @@ class ServerConfig(_Model):
                 )
             if adapter == _REVIT_ADAPTER and name in _REVIT_FORBIDDEN_ARGS:
                 raise ValueError(f"argument {name} is forbidden (adapter-only or enables an escape hatch)")
+            if adapter == _REVIT_MCP_ADAPTER and name in _REVIT_MCP_FORBIDDEN_ARGS:
+                raise ValueError(f"argument {name} is forbidden for {_REVIT_MCP_ADAPTER} (spec 0019 section 4.2)")
             if adapter == _ETABS_ADAPTER and name == "--allow-replace-model":
                 raise ValueError(
                     "argument --allow-replace-model is forbidden "
@@ -417,6 +455,10 @@ class ServerConfig(_Model):
             toolsets = _flag_value(value, "--toolsets")
             if toolsets is not None and "plans" in {item.strip().lower() for item in toolsets.split(",")}:
                 raise ValueError("args must not enable the plans toolset (sequencing lives in the harness engine)")
+        if adapter == _REVIT_MCP_ADAPTER:
+            for flag in _REVIT_MCP_TIMEOUT_FLAGS:
+                if not _flag_present(value, flag):
+                    raise ValueError(f"args must contain {flag} (no server default ever governs a run)")
         return value
 
     @field_validator("env")
@@ -452,6 +494,10 @@ class ServerConfig(_Model):
             for name in names:
                 if name.startswith(_IDEA_STATICA_ENV_PREFIXES):
                     raise ValueError(f"{name} is forbidden for {_IDEA_STATICA_ADAPTER} (an alias of a server option)")
+        if adapter == _REVIT_MCP_ADAPTER:
+            for name in names:
+                if name.startswith(_REVIT_MCP_FORBIDDEN_ENV):
+                    raise ValueError(f"{name} is forbidden for {_REVIT_MCP_ADAPTER} (a server option, set by argument)")
         if adapter == _REVIT_ADAPTER:
             for name in names:
                 if name.startswith("SASAAH_MCP_"):
@@ -474,6 +520,8 @@ class ServerConfig(_Model):
             raise ValueError("toolsets is forbidden for Revit (the allowlist is the filter)")
         if info.data.get("adapter") == _ETABS_ADAPTER and any(name.lower() == "plans" for name in value):
             raise ValueError("toolset plans is forbidden for etabs-mcp (sequencing lives in the harness engine)")
+        if info.data.get("adapter") == _REVIT_MCP_ADAPTER and any(name.lower() == "plans" for name in value):
+            raise ValueError("toolset plans is forbidden for revit-mcp (sequencing lives in the harness engine)")
         if info.data.get("adapter") == _SAFE_ADAPTER:
             for name in value:
                 if name.lower() in _SAFE_REFUSED_TOOLSETS:
@@ -493,6 +541,7 @@ class ServerConfig(_Model):
             _SAFE_ADAPTER,
             _SAP2000_ADAPTER,
             _IDEA_STATICA_ADAPTER,
+            _REVIT_MCP_ADAPTER,
         ):
             raise ValueError(
                 f"audit_log must be false for {info.data.get('adapter')}: the server has no --audit-log option"
@@ -538,6 +587,14 @@ class ServerConfig(_Model):
             if set(value["main"].classes) != {"session", "call", "long"}:
                 raise ValueError(
                     f"{_SAP2000_ADAPTER} needs the single topology: "
+                    "the main role serves the session, call and long classes"
+                )
+        if adapter == _REVIT_MCP_ADAPTER:
+            if tuple(value) != ("main",):
+                raise ValueError(f"{_REVIT_MCP_ADAPTER} needs the single topology: exactly one role, named main")
+            if set(value["main"].classes) != {"session", "call", "long"}:
+                raise ValueError(
+                    f"{_REVIT_MCP_ADAPTER} needs the single topology: "
                     "the main role serves the session, call and long classes"
                 )
         if adapter == _GENERIC_ADAPTER:
@@ -648,9 +705,10 @@ class ServerConfig(_Model):
 
     @model_validator(mode="after")
     def _standalone_build(self) -> Self:
-        """The standalone-server build pin (spec 0016 section 4.2, spec 0017 section 4.1, spec 0018 section 4.1, AC1).
+        """The standalone-server build pin (specs 0016, 0017, 0018, 0019 and 0020, AC1).
 
-        An `etabs-mcp`, `safe-mcp` or `sap2000-mcp` section names `server_commit`, `uv_lock_sha256` and
+        An `etabs-mcp`, `safe-mcp`, `sap2000-mcp`, `revit-mcp` or `idea-statica-mcp` section names
+        `server_commit`, `uv_lock_sha256` and
         `version`, never the Sasaah or add-in fields; other adapters name `sasaah_commit` and `exe_sha256`,
         never the standalone fields. The server commit and version are normalized onto the shared fields
         the build check and doctor read. A `generic-mcp` section names the owner triple or the version alone
@@ -663,7 +721,7 @@ class ServerConfig(_Model):
             if build.server_commit is not None or build.uv_lock_sha256 is not None or build.version is not None:
                 raise ValueError(
                     "build.server_commit, build.uv_lock_sha256 and build.version "
-                    "are only for etabs-mcp, safe-mcp, sap2000-mcp, idea-statica-mcp and generic-mcp"
+                    "are only for etabs-mcp, safe-mcp, sap2000-mcp, revit-mcp, idea-statica-mcp and generic-mcp"
                 )
             if build.sasaah_commit is None:
                 raise ValueError("build.sasaah_commit is required")

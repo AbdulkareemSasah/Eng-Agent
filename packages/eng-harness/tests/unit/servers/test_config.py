@@ -1525,3 +1525,140 @@ def test_generic_mcp_without_toolsets_flag(tmp_path: Path) -> None:
     """A generic section need not carry --toolsets; only a plans entry is refused."""
     server = load_servers_config(_write(tmp_path, _generic(args='"serve", "--dwg-backend", "auto"'))).servers["dxf_mcp"]
     assert server.adapter == "generic-mcp"
+
+
+_REVIT_MCP_COMMIT = "7" * 40
+_REVIT_MCP_LOCK = "6" * 64
+_REVIT_MCP_VERSION = "0.1.0"
+_REVIT_MCP_ARGS = (
+    '"run", "--project", "/opt/revit-mcp", "revit-mcp", "serve", '
+    '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "600"'
+)
+_REVIT_MCP_ROLE = """
+[servers.revit.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 1200
+"""
+
+
+def _revit_mcp(
+    *,
+    args: str = _REVIT_MCP_ARGS,
+    toolsets: str = '["core", "read", "structure_read"]',
+    extra: str = "",
+    roles: str = _REVIT_MCP_ROLE,
+    build: str | None = None,
+) -> str:
+    """A `[servers.revit]` section of spec 0019 section 4.2 (plan 0019 T1)."""
+    pin = build or (
+        f'build = {{ server_commit = "{_REVIT_MCP_COMMIT}", '
+        f'uv_lock_sha256 = "{_REVIT_MCP_LOCK}", version = "{_REVIT_MCP_VERSION}" }}'
+    )
+    return f"""
+[servers.revit]
+adapter = "revit-mcp"
+command = "/usr/bin/uv"
+args = [{args}]
+checkout = "/opt/revit-mcp"
+toolsets = {toolsets}
+client_grace_s = 5
+{pin}
+host_key = "revit"
+audit_log = false
+{extra}
+{roles}
+"""
+
+
+def test_revit_mcp_server_section(tmp_path: Path) -> None:
+    """AC1: the revit-mcp section holds the adapter, the checkout, the build pin, the timeout flags and one role."""
+    server = load_servers_config(_write(tmp_path, _revit_mcp())).servers["revit"]
+    assert (server.adapter, server.product, server.host_key) == ("revit-mcp", "Revit", "revit")
+    assert (server.command, server.checkout) == ("/usr/bin/uv", "/opt/revit-mcp")
+    assert server.args[-6:] == ("--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "600")
+    assert server.toolsets == ("core", "read", "structure_read")
+    assert (server.build.server_commit, server.build.uv_lock_sha256, server.build.version) == (
+        _REVIT_MCP_COMMIT,
+        _REVIT_MCP_LOCK,
+        _REVIT_MCP_VERSION,
+    )
+    # The shared machinery (build check, doctor) reads the normalized commit and version; a Python server pins no exe.
+    assert (server.build.sasaah_commit, server.build.server_info_version) == (_REVIT_MCP_COMMIT, _REVIT_MCP_VERSION)
+    assert server.build.exe_sha256 is None
+    assert server.audit_log is False
+    assert tuple(server.roles) == ("main",)
+    assert server.roles["main"].classes == ("session", "call", "long")
+    assert server.roles["main"].call_timeout_s == 1200
+
+
+def test_revit_mcp_single_topology(tmp_path: Path) -> None:
+    """AC1: the server binds one Revit instance per process, so a second role is refused, as is a main role
+    that does not serve the session, call and long classes."""
+    two = _revit_mcp(
+        roles=_REVIT_MCP_ROLE + '\n[servers.revit.roles.long]\nclasses = ["long"]\ncall_timeout_s = 2000\n',
+    )
+    with pytest.raises(ConfigError, match="single") as caught:
+        load_servers_config(_write(tmp_path, two))
+    assert caught.value.key == "servers.revit.roles"
+    narrow = _revit_mcp(roles='\n[servers.revit.roles.main]\nclasses = ["session", "call"]\ncall_timeout_s = 1200\n')
+    with pytest.raises(ConfigError, match="long") as caught:
+        load_servers_config(_write(tmp_path, narrow))
+    assert caught.value.key == "servers.revit.roles"
+
+
+_REVIT_MCP_FORBIDDEN = [
+    (_revit_mcp(args=_REVIT_MCP_ARGS + ', "--call-timeout-sec", "5"'), "servers.revit.args", "--call-timeout-sec"),
+    (_revit_mcp(args=_REVIT_MCP_ARGS + ', "--audit-log", "/tmp/a.jsonl"'), "servers.revit.args", "--audit-log"),
+    (_revit_mcp().replace("audit_log = false", "audit_log = true"), "servers.revit.audit_log", "audit_log"),
+    (_revit_mcp(args=_REVIT_MCP_ARGS + ', "--include-unverified"'), "servers.revit.args", "--include-unverified"),
+    (_revit_mcp(args=_REVIT_MCP_ARGS + ', "--host-mode", "fake"'), "servers.revit.args", "--host-mode"),
+    (_revit_mcp(args=_REVIT_MCP_ARGS + ', "--toolsets", "core"'), "servers.revit.args", "--toolsets"),
+    (_revit_mcp(args=_REVIT_MCP_ARGS + ', "--host-instance", "4242"'), "servers.revit.args", "--host-instance"),
+    (
+        _revit_mcp(args=_REVIT_MCP_ARGS.replace(', "--timeout-long", "600"', "")),
+        "servers.revit.args",
+        "--timeout-long",
+    ),
+    (_revit_mcp(toolsets='["core", "plans"]'), "servers.revit.toolsets", "plans"),
+    (_revit_mcp(extra='env = { ENG_STATE_DIR = "/tmp/x" }'), "servers.revit.env", "ENG_"),
+    (_revit_mcp(extra='env = { REVIT_MCP_FAKE_HOST = "1" }'), "servers.revit.env", "REVIT_MCP_"),
+    (_revit_mcp().replace('checkout = "/opt/revit-mcp"\n', ""), "servers.revit.checkout", "checkout"),
+    (_revit_mcp().replace('"/opt/revit-mcp"', '"opt/revit-mcp"'), "servers.revit.checkout", "absolute"),
+    (_revit_mcp(extra='product = "ETABS"'), "servers.revit.product", "Revit"),
+    (
+        _revit_mcp(build=f'build = {{ uv_lock_sha256 = "{_REVIT_MCP_LOCK}", version = "{_REVIT_MCP_VERSION}" }}'),
+        "servers.revit",
+        "server_commit",
+    ),
+    (
+        _revit_mcp(build=f'build = {{ server_commit = "{_REVIT_MCP_COMMIT}", version = "{_REVIT_MCP_VERSION}" }}'),
+        "servers.revit",
+        "uv_lock_sha256",
+    ),
+    (
+        _revit_mcp(
+            build=f'build = {{ server_commit = "{_REVIT_MCP_COMMIT}", uv_lock_sha256 = "{_REVIT_MCP_LOCK}", '
+            f'version = "{_REVIT_MCP_VERSION}", exe_sha256 = "{SHA}" }}'
+        ),
+        "servers.revit",
+        "exe_sha256",
+    ),
+    (
+        _revit_mcp(
+            build=f'build = {{ sasaah_commit = "{COMMIT}", server_commit = "{_REVIT_MCP_COMMIT}", '
+            f'uv_lock_sha256 = "{_REVIT_MCP_LOCK}", version = "{_REVIT_MCP_VERSION}" }}'
+        ),
+        "servers.revit",
+        "sasaah_commit",
+    ),
+]
+
+
+def test_revit_mcp_forbidden_options(tmp_path: Path) -> None:
+    """AC1: an audit log, a call-timeout flag, an unverified tool, a host mode or instance in args, a missing
+    timeout flag, a plans toolset, an ENG_ or REVIT_MCP_ variable, a missing or foreign build field, and a
+    missing or relative checkout are ConfigErrors naming the key."""
+    for text, key, match in _REVIT_MCP_FORBIDDEN:
+        with pytest.raises(ConfigError, match=match) as caught:
+            load_servers_config(_write(tmp_path, text))
+        assert caught.value.key == key, text
