@@ -92,3 +92,53 @@ call_timeout_s = 90
     assert not any("audit" in item for item in argv)
     native = load_servers_config(_write(tmp_path, text.replace('route = "rest"', 'route = "native"'))).servers["idea"]
     assert "--audit-log" not in launch_argv(native, "idea", "main", native.roles["main"], run_dir)
+
+
+def test_idea_statica_argv(tmp_path: Path) -> None:
+    """Spec 0020 section 4.2: the launcher builds the idea-statica argv (toolsets, host mode, host instance, service
+    URL, the timeouts from args, the run folder and the launcher constants); no audit log and no call timeout."""
+    from eng_harness.servers._launch_args import launch_argv
+
+    text = f"""
+[servers.idea]
+adapter = "idea-statica-mcp"
+command = "/opt/idea-statica-mcp"
+args = ["--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"]
+client_grace_s = 5
+build = {{ server_commit = "{COMMIT}", uv_lock_sha256 = "{SHA}", version = "0.1.0" }}
+host_key = "idea"
+route = "rest"
+service_url = "http://127.0.0.1:5000"
+host_instance = "/opt/idea-install"
+toolsets = ["core", "file", "read", "edit", "link", "analysis", "results", "define"]
+audit_log = false
+[servers.idea.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 90
+"""
+    run_dir = tmp_path / "run"
+    idea = load_servers_config(_write(tmp_path, text)).servers["idea"]
+    argv = launch_argv(idea, "idea", "main", idea.roles["main"], run_dir)
+    assert argv == [
+        "/opt/idea-statica-mcp",
+        "--toolsets",
+        "core,file,read,edit,link,analysis,results,define",
+        "--host-mode",
+        "rest",
+        "--host-instance",
+        "/opt/idea-install",
+        "--service-url",
+        "http://127.0.0.1:5000",
+        "--timeout-fast",
+        "10",
+        "--timeout-normal",
+        "60",
+        "--timeout-long",
+        "7200",
+        "--workspace",
+        str(run_dir),
+        "--log-level",
+        "warning",
+        "--include-unverified",
+    ]
+    assert not any("audit" in item or item == "--call-timeout-sec" for item in argv)
