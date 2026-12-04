@@ -103,12 +103,13 @@ tasks:
       - "packages/eng-harness/tests/workflow/servers/test_session.py"  # the generic engine stop of AC11
     max_changed_lines: 200
     max_sessions: 2
+    # Amendment B-744: test_buildcheck.py::test_generic_each_mismatch passes at the merge base (the T1 build check
+    # already gives each mismatch reason; gate TF004), so it leaves tests_first and lands after the test commit.
     tests_first:
       - "packages/eng-harness/tests/contract/test_generic_recordings.py::test_adapter_on_recordings"
       - "packages/eng-harness/tests/unit/test_doctor.py::test_generic_mcp_checks_and_output"
       - "packages/eng-harness/tests/unit/servers/test_record.py::test_generic_sanitized_and_manifest"
       - "packages/eng-harness/tests/workflow/servers/test_session.py::test_generic_build_mismatch_stops_run"
-      - "packages/eng-harness/tests/unit/servers/test_buildcheck.py::test_generic_each_mismatch"
     covers: [AC11, AC12]
     depends_on: [T1, T3]
   - id: T6
