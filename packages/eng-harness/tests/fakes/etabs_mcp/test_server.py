@@ -16,13 +16,15 @@ SERVER = Path(__file__).resolve().parent / "server.py"
 class Rpc:
     """Newline-delimited JSON-RPC over the fake's stdio, driven from a private event loop."""
 
-    def __init__(self, control: Path) -> None:
+    def __init__(self, control: Path, *, include_unverified: bool = True) -> None:
         self.loop = asyncio.new_event_loop()
         env = {**os.environ, "ETABS_MCP_FAKE_CONTROL": str(control)}
+        extra = ["--include-unverified"] if include_unverified else []
         self.proc = self.loop.run_until_complete(
             asyncio.create_subprocess_exec(
                 sys.executable,
                 str(SERVER),
+                *extra,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 env=env,
@@ -114,6 +116,22 @@ def test_tool_list_equals_schemas(rpc: Rpc) -> None:
     schemas = json.loads((SERVER.parent / "schemas.json").read_text())
     listed = rpc.request("tools/list", {})["tools"]
     assert {t["name"]: t["inputSchema"] for t in listed} == {t["name"]: t["input_schema"] for t in schemas["tools"]}
+
+
+def test_tool_list_without_include_unverified_is_core_only(control: Path) -> None:
+    """Lane 9: the real server lists only `verified` tools without the flag (none at the pin), so its
+    tools/list is the four core tools; the fake answers the same way."""
+    client = Rpc(control, include_unverified=False)
+    try:
+        listed = client.request("tools/list", {})["tools"]
+        assert {t["name"] for t in listed} == {
+            "etabs_check_model",
+            "etabs_get_model_status",
+            "etabs_get_server_info",
+            "etabs_reconcile_operation",
+        }
+    finally:
+        client.close()
 
 
 def test_unknown_tool_is_invalid_argument(rpc: Rpc) -> None:

@@ -95,8 +95,10 @@ call_timeout_s = 90
 
 
 def test_etabs_argv_has_no_call_timeout_or_audit(tmp_path: Path) -> None:
-    """Spec 0016 section 4.2: the etabs-mcp CLI has neither flag (argparse rejects them at startup), so the
-    launcher passes the section's command and args only; the role call timeout stays client-side."""
+    """Spec 0016 section 4.2: the etabs-mcp CLI has neither timeout nor audit flag (argparse rejects them at
+    startup), so the launcher passes the section's command and args plus `--include-unverified` (lane 9: the
+    real server lists only verified tools without it, and none is verified at the pin, so tools/list would be
+    core-only); the role call timeout stays client-side."""
     from eng_harness.servers._launch_args import launch_argv
 
     text = f"""
@@ -124,9 +126,16 @@ call_timeout_s = 90
         "launch",
         "--timeout-long",
         "7200",
+        "--include-unverified",
     ]
     assert "--call-timeout-sec" not in argv
     assert "--audit-log" not in argv
+    # A section that already carries the flag is not given it twice.
+    flagged = load_servers_config(_write(tmp_path, text.replace('"7200"]', '"7200", "--include-unverified"]'))).servers[
+        "etabs_mcp"
+    ]
+    flagged_argv = launch_argv(flagged, "etabs_mcp", "main", flagged.roles["main"], run_dir)
+    assert flagged_argv.count("--include-unverified") == 1
 
 
 def test_idea_statica_argv(tmp_path: Path) -> None:

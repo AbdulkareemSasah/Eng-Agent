@@ -11,9 +11,11 @@ constants (`--include-unverified`); it carries no call timeout and no audit log.
 The revit-mcp argv (spec 0019 section 4.2 rule 3) is `command`, `args`, `--host-mode attach`, `--host-instance`
 when set, `--toolsets` always, and `--workspace` when set: the server's timeouts are already in `args`, and the
 server has neither `--call-timeout-sec` nor `--audit-log`.
-The etabs-mcp argv is `command` and `args` only (spec 0016 section 4.2): the server's CLI has neither
-`--call-timeout-sec` nor `--audit-log` (its timeouts travel in `args`), so appending either would fail its
-argument parsing at startup; the role's `call_timeout_s` still bounds the client's wait.
+The etabs-mcp argv is `command` and `args` plus `--include-unverified` (unless the section already carries
+it): the server lists only `verified` tools without it, and no allowlisted tool is verified at the pin, so a
+live `tools/list` would show the core toolset only and the build check would stop every run. The server's CLI
+has neither `--call-timeout-sec` nor `--audit-log` (its timeouts travel in `args`), so appending either would
+fail its argument parsing at startup; the role's `call_timeout_s` still bounds the client's wait.
 Errors: none; a section that is not valid is refused when the configuration is loaded.
 """
 
@@ -44,7 +46,10 @@ def launch_argv(config: ServerConfig, server: str, role_name: str, role: RoleCon
     if config.adapter == _REVIT_MCP_ADAPTER:
         return _revit_mcp_argv(config)
     if config.adapter == _ETABS_ADAPTER:
-        return [config.command, *config.args]
+        argv = [config.command, *config.args]
+        if "--include-unverified" not in config.args:
+            argv.append("--include-unverified")
+        return argv
     argv = [config.command, *config.args, "--call-timeout-sec", str(role.call_timeout_s)]
     if config.audit_log:
         audit = run_dir / "servers" / f"{server}-{role_name}-audit.jsonl"

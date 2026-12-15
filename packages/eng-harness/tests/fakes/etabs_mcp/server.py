@@ -30,6 +30,7 @@ import asyncio
 import json
 import math
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +62,13 @@ TOOLSETS = (
     "tables",
     "host_design",
 )  # the v1 toolsets of the allowlist (spec 0016 section 4.2 rule 3)
+# The real server lists only `verified` tools unless `--include-unverified` is passed, and the core toolset is
+# always listed (registry.py `listed_tools`); no allowlisted tool is verified at the pin, so without the flag
+# the fake lists these four, exactly as the real server does at the pinned commit.
+CORE_TOOLS = frozenset(
+    {"etabs_check_model", "etabs_get_model_status", "etabs_get_server_info", "etabs_reconcile_operation"}
+)
+INCLUDE_UNVERIFIED = "--include-unverified" in sys.argv
 
 # Documented output kinds per allowlisted tool (the `kind` of each success envelope).
 KINDS: dict[str, str] = {
@@ -3740,9 +3748,10 @@ def _reply(body: dict[str, Any], *, error: bool) -> types.CallToolResult:
 async def on_list_tools(
     ctx: ServerRequestContext[Any], params: types.PaginatedRequestParams | None
 ) -> types.ListToolsResult:
-    """Serve the tool list generated from ``schemas.json``."""
+    """Serve the tool list generated from ``schemas.json``, core only without ``--include-unverified``."""
     del ctx, params
-    return types.ListToolsResult(tools=[types.Tool(name=n, input_schema=s) for n, s in TOOLS.items()])
+    listed = TOOLS.items() if INCLUDE_UNVERIFIED else ((n, s) for n, s in TOOLS.items() if n in CORE_TOOLS)
+    return types.ListToolsResult(tools=[types.Tool(name=n, input_schema=s) for n, s in listed])
 
 
 def _note(name: str, args: dict[str, Any]) -> None:
