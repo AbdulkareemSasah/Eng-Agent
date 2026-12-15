@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Task-log run facts carry precise types (draft): `_runfacts._common` returns a `TypedDict` with the record models' common `Literal` types and `fact_for` passes its `code`, `field`, `reason` and `owner_text` as explicit keyword arguments, so the four `type: ignore[arg-type]` suppressions are gone with no behaviour change (plan 0015 T9; ratchet).
 - Revit session fixture uses the shared test git helper (test only): `_git` in `test_revit_mcp_session.py` delegates to `helpers.tasklog_git.git` with its fixed identity (no subprocess call and no `noqa`); the file passes on Windows before and after (plan 0015 T8h, ratchet).
 - Task-log worktree checks use the one git runner (draft): `_worktree._git` is now a thin wrapper over `_git._run_git` (no subprocess call and no `noqa`), so the read-only validation also ignores inherited `GIT_DIR`/`GIT_INDEX_FILE`; `_scope.py` keeps its standalone runner for the embedded hook (plan 0015 T8h; spec 0015 §4.7, §2).
 - Task-log scope tests on Windows (test only): `remove_loose_object` in `tests/helpers/tasklog_git.py` clears the read-only attribute Git sets on loose objects before unlinking, so the blob-unreadable scope tests pass on Windows unchanged (plan 0015 T8h; spec 0015 AC34).

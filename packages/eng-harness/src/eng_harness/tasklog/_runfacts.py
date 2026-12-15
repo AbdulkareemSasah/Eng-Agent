@@ -12,6 +12,7 @@ are truncated to 500 characters here and guarded again by the caller before writ
 """
 
 from collections.abc import Sequence
+from typing import Literal, TypedDict
 
 from eng_contract.store import ResultStore
 
@@ -21,6 +22,7 @@ from eng_harness.journal import _events as ev
 from eng_harness.report._model import fold_report
 from eng_harness.tasklog._records import (
     SEQ_MIN,
+    Redaction,
     RunAttached,
     RunFact,
     RunTimings,
@@ -40,7 +42,7 @@ _ZERO_SHA256 = "0" * 64
 """`prev_sha256` placeholder: the store assigns the real seq and chain value at append (spec 0015 4.2)."""
 _BY = "harness"
 """The `by` of every harness-derived record (spec 0015 4.3)."""
-_SCHEMA = "harness.tasklog_record/1"
+_SCHEMA: Literal["harness.tasklog_record/1"] = "harness.tasklog_record/1"
 """Schema of a stored task record (spec 0015 4.3)."""
 MESSAGE_CAP = 500
 """A derived message is capped at this many characters (spec 0015 4.8)."""
@@ -61,7 +63,20 @@ def stored_last_seq(records: Sequence[TaskRecord], run_id: str) -> int:
     return last
 
 
-def _common(task_id: str, at: str, policy: str) -> dict[str, object]:
+class _Common(TypedDict):
+    """The common fields of a derived record, with their model types (spec 0015 4.3)."""
+
+    schema: Literal["harness.tasklog_record/1"]
+    task_id: str
+    seq: int
+    at: str
+    by: str
+    policy: Literal["full", "sanitized"]
+    redactions: list[Redaction]
+    prev_sha256: str
+
+
+def _common(task_id: str, at: str, policy: Literal["full", "sanitized"]) -> _Common:
     """The common fields of a derived record; `seq` and `prev_sha256` are assigned at append (spec 0015 4.3)."""
     return {
         "schema": _SCHEMA,
@@ -75,7 +90,9 @@ def _common(task_id: str, at: str, policy: str) -> dict[str, object]:
     }
 
 
-def attached_snapshot(task_id: str, at: str, policy: str, reader: JournalReader, store: ResultStore) -> RunAttached:
+def attached_snapshot(
+    task_id: str, at: str, policy: Literal["full", "sanitized"], reader: JournalReader, store: ResultStore
+) -> RunAttached:
     """The current `run_attached` snapshot of the reader's run, folded from the journal and the store (4.8).
 
     Raises:
@@ -86,7 +103,7 @@ def attached_snapshot(task_id: str, at: str, policy: str, reader: JournalReader,
     view = model.run
     files = [saved.saved.file_name for saved in reader.models()] if policy == _FULL_POLICY else []
     return RunAttached(
-        **_common(task_id, at, policy),  # type: ignore[arg-type]
+        **_common(task_id, at, policy),
         kind="run_attached",
         run_id=view.run_id,
         workflow=view.workflow,
@@ -122,7 +139,7 @@ def _field_of(payload: object) -> str | None:
     return str(field) if field is not None else None
 
 
-def _owner_text(payload: ev.ApprovalResolved, policy: str) -> str | None:
+def _owner_text(payload: ev.ApprovalResolved, policy: Literal["full", "sanitized"]) -> str | None:
     """The engineer's own reasons, under the full policy only, capped (spec 0015 4.3, 4.8)."""
     if policy != _FULL_POLICY:
         return None
@@ -133,7 +150,7 @@ def _owner_text(payload: ev.ApprovalResolved, policy: str) -> str | None:
     return truncate(" ".join(parts), MESSAGE_CAP)
 
 
-def fact_for(task_id: str, at: str, policy: str, run_id: str, event: Event) -> RunFact | None:
+def fact_for(task_id: str, at: str, policy: Literal["full", "sanitized"], run_id: str, event: Event) -> RunFact | None:
     """The `run_fact` of one journal event, or None when the event maps to no fact (spec 0015 4.8).
 
     A `step_completed` of the change-set check maps to needs, not to a fact (`_runneeds`), so it is left to the
@@ -141,12 +158,16 @@ def fact_for(task_id: str, at: str, policy: str, run_id: str, event: Event) -> R
     """
     payload = event.payload
     where = f" at step {event.path}" if event.path else ""
-    extra: dict[str, object] = {}
+    code: str | None = None
+    field: str | None = None
+    reason: str | None = None
+    owner_text: str | None = None
     if isinstance(payload, ev.StepFailed):
-        extra = {"code": _code_of(payload), "field": _field_of(payload)}
-        summary = f"Step failed{where} with code {extra['code']}."
+        code = _code_of(payload)
+        field = _field_of(payload)
+        summary = f"Step failed{where} with code {code}."
     elif isinstance(payload, ev.RunEscalated):
-        extra = {"reason": payload.reason}
+        reason = payload.reason
         summary = f"Run escalated ({payload.reason})."
         if policy == _FULL_POLICY:
             summary = f"{summary} {truncate(payload.detail, MESSAGE_CAP)}"
@@ -157,28 +178,33 @@ def fact_for(task_id: str, at: str, policy: str, run_id: str, event: Event) -> R
         summary = f"Approval {payload.decision} recorded."
         if rejected:
             summary = f"{summary} Rejected items: {rejected}."
-        extra = {"owner_text": _owner_text(payload, policy)}
+        owner_text = _owner_text(payload, policy)
     elif isinstance(payload, ev.RunCompleted):
         summary = "Run completed."
     elif isinstance(payload, ev.RunFailed):
-        extra = {"reason": payload.reason}
+        reason = payload.reason
         summary = f"Run failed ({payload.reason})."
     elif isinstance(payload, ev.SignedOff):
         summary = "Run signed off."
     else:
         return None
     return RunFact(
-        **_common(task_id, at, policy),  # type: ignore[arg-type]
+        **_common(task_id, at, policy),
         kind="run_fact",
         run_id=run_id,
         journal_seq=event.seq,
         event=event.type.value,
         summary_en=truncate(summary, MESSAGE_CAP),
-        **extra,  # type: ignore[arg-type]
+        code=code,
+        field=field,
+        reason=reason,
+        owner_text=owner_text,
     )
 
 
-def derive_facts(task_id: str, at: str, policy: str, run_id: str, events: Sequence[Event]) -> list[RunFact]:
+def derive_facts(
+    task_id: str, at: str, policy: Literal["full", "sanitized"], run_id: str, events: Sequence[Event]
+) -> list[RunFact]:
     """The facts of `events` in seq order, with step failures capped per attachment (spec 0015 4.8).
 
     Past `FAILURE_CAP` failures, one counting fact stands for the rest: it names no value, only that more
@@ -199,7 +225,7 @@ def derive_facts(task_id: str, at: str, policy: str, run_id: str, events: Sequen
     if overflow_at is not None:
         facts.append(
             RunFact(
-                **_common(task_id, at, policy),  # type: ignore[arg-type]
+                **_common(task_id, at, policy),
                 kind="run_fact",
                 run_id=run_id,
                 journal_seq=overflow_at,
@@ -213,7 +239,7 @@ def derive_facts(task_id: str, at: str, policy: str, run_id: str, events: Sequen
 def derive_run_records(
     task_id: str,
     at: str,
-    policy: str,
+    policy: Literal["full", "sanitized"],
     reader: JournalReader,
     store: ResultStore,
     existing: Sequence[TaskRecord],
