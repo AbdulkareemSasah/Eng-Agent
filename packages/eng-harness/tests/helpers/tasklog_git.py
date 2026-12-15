@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import stat
 import subprocess
 from pathlib import Path
 
@@ -112,8 +113,13 @@ def main_checkout_state(repo: Path) -> tuple[str, str, bytes, str]:
 
 
 def remove_loose_object(repo: Path, oid: str) -> None:
-    """Delete the loose object `oid` of a non-bare repository so Git can no longer read its content."""
-    (repo / ".git" / "objects" / oid[:2] / oid[2:]).unlink()
+    """Delete the loose object `oid` of a non-bare repository so Git can no longer read its content.
+
+    Git creates loose objects read-only, so the read-only attribute is cleared first (Windows unlink).
+    """
+    path = repo / ".git" / "objects" / oid[:2] / oid[2:]
+    path.chmod(stat.S_IWRITE | stat.S_IREAD)
+    path.unlink()
 
 
 def add_log_worktree(repo: Path, path: Path, *, sparse: bool = True) -> Path:
