@@ -12,6 +12,7 @@ __all__ = ["SHIPPED"]
 
 SHIPPED = (
     _footing.design_isolated_footing,
+    _footing.footing_safe_cross_check,
     _footing.isolated_footing_design,
     _edit.model_edit_cycle,
     _edit.read_state,

@@ -222,12 +222,34 @@ def _run_output(payload: dict[str, JsonValue], result_id: str, book: SourceBook)
         )
         for index, entry in enumerate(entries)
     ]
-    return [
+    sections: list[Node] = [
         el(Tag.H3, Text("Footing closures")),
         page.table(closed, "Footing", "Status", "Reason"),
         el(Tag.H3, Text("Calculation notes")),
         page.table(notes, "Verdict set", "Note"),
     ]
+    if value.get("safe_status") is not None:
+        sections.append(el(Tag.H3, Text("SAFE cross-check")))
+        sections.append(
+            page.table(
+                [
+                    el(
+                        Tag.TR,
+                        page.bdi("Status"),
+                        page.cite(value.get("safe_status"), result_id, "/value/safe_status"),
+                    ),
+                    el(
+                        Tag.TR,
+                        page.bdi("Reason"),
+                        page.cite(value.get("safe_reason"), result_id, "/value/safe_reason"),
+                    ),
+                    el(Tag.TR, page.bdi("Warnings"), page.bdi(_text(value.get("safe_warnings")))),
+                ],
+                "Field",
+                "Value",
+            )
+        )
+    return sections
 
 
 def footing_notes(store: ResultStore, result_ids: Iterable[str]) -> dict[str, str]:

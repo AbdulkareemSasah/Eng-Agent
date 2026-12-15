@@ -1,9 +1,12 @@
 """The isolated footing design workflow (spec 0010 sections 4.2, 4.7 and 4.8; plan 0010 T9).
 
-Purpose: `isolated_footing_design` (version 1) with its input and output models and the design basis fields of
+Purpose: `isolated_footing_design` (version 2: the SAFE stage wiring of plan 0010 T11 changed its code) with its
+input and output models and the design basis fields of
 spec 0010 section 4.7; steps 1 to 13, the engineer review and the sign-off. The ETABS model is only read, through
-the composed `etabs_read_model_state` tool (spec 0016 section 4.10) and the joint reactions; the SAFE stage is plan
-0011 T11, so `safe` is always null here. Units: none here; the calcs and the tool port hold them. Errors: the step
+the composed `etabs_read_model_state` tool (spec 0016 section 4.10) and the joint reactions; step 14 runs the
+`footing_safe_cross_check` child block when `safe.cross_check` is `loads_and_analysis` and a SAFE model is given, and
+`safe` carries its equilibrium result or null with `safe_status`, `safe_reason` and `safe_warnings` the stage outcome
+(spec 0010 section 6). Units: none here; the calcs and the tool port hold them. Errors: the step
 errors of the ctx calls reach the engine unchanged; `not_analysed` and `seismic_out_of_scope` escalate, unknown
 cases re-ask bounded by `attempts.cases`, and a `.FDB` primary model is gap FG-2 before any server call.
 """
@@ -14,7 +17,7 @@ from typing import Any
 from eng_contract.quantity import Quantity
 from eng_contract.refs import Ref
 from eng_contract.verdicts import VerdictStatus
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from eng_harness.block import FieldSpec, ModelFile, workflow
 from eng_harness.ctx import ApprovalKind, Preview, PreviewItem
@@ -35,12 +38,14 @@ from eng_harness.workflows.isolated_footing._points import (
     FootingReviewPoint,
     FootingReviewState,
 )
+from eng_harness.workflows.isolated_footing._safe import FootingSafeInput, FootingSafeOutput, footing_safe_cross_check
 
 __all__ = [
     "BASIS_FIELDS",
     "ETABS_BUILD",
     "FIX_STRATEGY_POLICY",
     "REVIEW_POLICY",
+    "SAFE_BUILD",
     "CodePack",
     "DesignIsolatedFootingInput",
     "DesignIsolatedFootingOutput",
@@ -53,14 +58,21 @@ __all__ = [
     "FootingReviewAction",
     "FootingReviewPoint",
     "FootingReviewState",
+    "FootingSafeInput",
+    "FootingSafeOutput",
+    "SafeCrossCheck",
     "SeismicCategory",
     "SpecialSystem",
     "design_isolated_footing",
+    "footing_safe_cross_check",
     "isolated_footing_design",
 ]
 
 ETABS_BUILD = "faa20c88dc3214b8bdac5ef141521ce492dfc1c2"
 """The etabs-mcp build the workflow runs against (the pin of `adapters/etabs_mcp/_allowlist.toml`)."""
+
+SAFE_BUILD = "9fd287cba10718f2b159771a1d44533da87c0aa8"
+"""The safe-mcp build the SAFE stage runs against (the pin of `adapters/safe_mcp/_allowlist.toml`)."""
 
 
 class CodePack(StrEnum):
@@ -79,6 +91,13 @@ class SeismicCategory(StrEnum):
     D = "d"
     E = "e"
     F = "f"
+
+
+class SafeCrossCheck(StrEnum):
+    """The basis choice `safe.cross_check` (spec 0010 4.7)."""
+
+    OFF = "off"
+    LOADS_AND_ANALYSIS = "loads_and_analysis"
 
 
 class SpecialSystem(StrEnum):
@@ -165,6 +184,9 @@ class FootingOutput(_Model):
     accepted: bool
     signed: bool
     closures: list[FootingClosure]
+    safe_status: str | None = None
+    safe_reason: str | None = None
+    safe_warnings: list[str] = Field(default_factory=list)
 
 
 class FootingCases(_Model):
@@ -206,9 +228,9 @@ async def _verdict_sets(ctx: Any, refs: list[Ref]) -> list[tuple[Ref, list[Any]]
 
 @workflow(
     name="isolated_footing_design",
-    version=1,
+    version=2,
     description="Design isolated footings under the columns of an analysed ETABS model: size, check, decide, schedule.",
-    min_server_builds={"etabs_mcp": ETABS_BUILD},
+    min_server_builds={"etabs_mcp": ETABS_BUILD, "safe_mcp": SAFE_BUILD},
     basis_fields=BASIS_FIELDS,
     copy_on_open=True,
 )
@@ -296,6 +318,28 @@ async def isolated_footing_design(ctx: Any, inp: FootingInput) -> FootingOutput:
                 },
             )
             schedule = scheduled.ref
+    safe_ref = None
+    safe_status: str | None = None
+    safe_reason: str | None = None
+    safe_warnings: list[str] = []
+    if ctx.basis.choice("safe.cross_check", SafeCrossCheck) is SafeCrossCheck.LOADS_AND_ANALYSIS and (
+        inp.safe_model is not None
+    ):
+        safe_out = await ctx.block(
+            footing_safe_cross_check,
+            FootingSafeInput(
+                model=inp.safe_model.name,
+                subjects=subjects.ref,
+                reactions=reactions.ref,
+                etabs_load_set=parts["loads"],
+                service_cases=asked.field_ref("service_cases"),
+                factored_cases=asked.field_ref("factored_cases"),
+            ),
+        )
+        safe_ref = safe_out.equilibrium
+        safe_status = safe_out.status
+        safe_reason = safe_out.reason
+        safe_warnings = list(safe_out.warnings)
     counts: dict[str, list[str]] = {}
     for closure in out.closures:
         counts.setdefault(closure.status, []).append(closure.id)
@@ -314,10 +358,13 @@ async def isolated_footing_design(ctx: Any, inp: FootingInput) -> FootingOutput:
             schedule=schedule,
             verdict_sets=list(out.verdict_sets),
             rounds=out.rounds,
-            safe=None,
+            safe=safe_ref,
             accepted=False,
             signed=False,
             closures=list(out.closures),
+            safe_status=safe_status,
+            safe_reason=safe_reason,
+            safe_warnings=safe_warnings,
         )
     items: list[PreviewItem] = []
     for label, ref in (("Footing schedule", schedule), ("Footing design", out.design), ("Footing status", out.status)):
@@ -344,8 +391,11 @@ async def isolated_footing_design(ctx: Any, inp: FootingInput) -> FootingOutput:
         schedule=schedule,
         verdict_sets=list(out.verdict_sets),
         rounds=out.rounds,
-        safe=None,
+        safe=safe_ref,
         accepted=True,
         signed=approval.approved,
         closures=list(out.closures),
+        safe_status=safe_status,
+        safe_reason=safe_reason,
+        safe_warnings=safe_warnings,
     )
