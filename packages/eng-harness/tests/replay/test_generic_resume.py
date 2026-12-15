@@ -39,7 +39,7 @@ def _arm(control: Path, fault: str, tool: str) -> None:
     control.write_text(json.dumps(data), encoding="utf-8")
 
 
-def _cut_args(cut: str, drawing_id: str, op_id: str) -> dict[str, Any]:
+def _cut_args(cut: str, drawing_id: str, op_id: str, run_dir: Path) -> dict[str, Any]:
     """The cut write with its explicit `op_id` and approval: the same call is sent again after the crash."""
     if cut == "test_add_entities":
         return {
@@ -49,7 +49,7 @@ def _cut_args(cut: str, drawing_id: str, op_id: str) -> dict[str, Any]:
             "confirm": True,
         }
     assert cut == "test_import_drawing"
-    return {"path": "resume.dxf", "source_format": "dxf", "op_id": op_id, "confirm": True}
+    return {"path": str(run_dir / "resume.dxf"), "source_format": "dxf", "op_id": op_id, "confirm": True}
 
 
 @pytest.mark.parametrize("cut", list(_CUTS))
@@ -71,7 +71,7 @@ def test_crash_matrix(
             rig = Rig(config, manager, store, run_dir, ids, clock)
             drawing_id = await _open(rig)
             op = "op-cut-1"
-            args = _cut_args(cut, drawing_id, op)
+            args = _cut_args(cut, drawing_id, op, run_dir)
             _arm(control, "crash_during_call", cut)
             # The cut goes through the spy so the never-resent proof below sees every write.
             with pytest.raises(ToolFailed) as lost:

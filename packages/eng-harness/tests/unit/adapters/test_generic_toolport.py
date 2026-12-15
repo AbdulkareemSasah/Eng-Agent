@@ -136,6 +136,7 @@ class Rig:
     """A generic ToolPort over the fakes, in a temporary run folder."""
 
     def __init__(self, run_dir: Path, store: ResultStore, ids: Any, clock: Any) -> None:
+        self.run_dir = run_dir
         self.ledger = WriteLedger(run_dir)
         self.caller = FakeCaller(self.ledger)
         self.store = store
@@ -151,6 +152,7 @@ class Rig:
             clock=clock,
             ids=ids,
             check=CHECK,
+            allowed_roots=(run_dir,),
         )
 
     def call(self, tool: str, args: dict[str, Any], op_id: str = "op-1", **over: Any) -> Any:
@@ -216,6 +218,32 @@ def test_construction_refuses_a_tool_without_a_schema(run_dir: Path, store: Resu
             ids=ids,
             check=CHECK,
         )
+
+
+def test_construction_refuses_an_ungated_path_parameter(
+    run_dir: Path, store: ResultStore, ids: Any, clock: Any
+) -> None:
+    """B-990 (spec 0022 section 4.7): a path-like parameter not declared in `path_params` is refused
+    with `INVALID_ARGUMENT` naming the tool and the parameter, at port build."""
+    schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {"output_path": {"type": "string"}},
+        "additionalProperties": False,
+    }
+    with pytest.raises(ContractError) as caught:
+        _custom(
+            run_dir,
+            store,
+            ids,
+            clock,
+            _READ_TOOL.replace("test_pair", "test_open_out"),
+            {"test_open_out": schema},
+        )
+    detail = caught.value.detail
+    assert detail.code is ErrorCode.INVALID_ARGUMENT
+    assert detail.field == "output_path"
+    assert "test_open_out" in detail.message
+    assert "output_path" in detail.message
 
 
 def test_construction_refuses_an_unusable_schema(run_dir: Path, store: ResultStore, ids: Any, clock: Any) -> None:
@@ -460,7 +488,10 @@ def test_port_surface_with_reconcile(rig: Rig) -> None:
     assert seen.summary == {}
     assert (
         asyncio.run(
-            rig.port.read_back("test_import_drawing", {"path": "plan.dxf", "source_format": "dxf", "op_id": "op-2"})
+            rig.port.read_back(
+                "test_import_drawing",
+                {"path": str(rig.run_dir / "plan.dxf"), "source_format": "dxf", "op_id": "op-2"},
+            )
         )
         is None
     )
