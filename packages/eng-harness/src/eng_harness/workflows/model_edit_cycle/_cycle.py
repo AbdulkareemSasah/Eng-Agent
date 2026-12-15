@@ -257,12 +257,17 @@ class SummarizeInput(_M):
 
 
 class SummarizeOutput(_M):
-    """Analysis and design summaries (steel before concrete), plus the engineer's choice if step 15 ran."""
+    """Analysis and design summaries (steel before concrete), plus the engineer's choice if step 15 ran.
+
+    `sections` and `materials` are the step 13 read's references where that read stores them (etabs-mcp
+    runs), so a caller can pass the model state as it stands after the analysis saves onward."""
 
     analysis: Ref
     designs: tuple[tuple[str, Ref], ...]
     turn: TurnAction | None
     verdicts: tuple[Ref, ...] = ()
+    sections: Ref | None = None
+    materials: Ref | None = None
 
 
 def _ref(value: object) -> Ref:
@@ -297,7 +302,7 @@ def _sides(prefix: str, refs: StateRefs) -> dict[str, Ref]:
     return {f"{prefix}_{name}": getattr(refs, name) for name in _SECTIONS}
 
 
-@block(name="read_state", version=7)
+@block(name="read_state", version=8)
 async def read_state(ctx: Any, inp: ReadInput) -> ReadOutput:
     """Steps 3 and 4: read the model, then the differences from `R[k-1]` (from itself in cycle 1)."""
     read = await ctx.tool(_tool_name(inp.adapter, "read_model_state"), {"model": inp.model})
@@ -310,7 +315,7 @@ async def read_state(ctx: Any, inp: ReadInput) -> ReadOutput:
     return ReadOutput(state=state, diff=diff.ref)
 
 
-@block(name="obtain_change_set", version=7)
+@block(name="obtain_change_set", version=8)
 async def obtain_change_set(ctx: Any, inp: ChangeSetInput) -> ChangeSetOutput:
     """Step 5: ask for the change set and check it; a check that fails asks again, up to `attempts.change_set`."""
     title = "Change set"
@@ -555,7 +560,7 @@ async def _record(ctx: Any, inp: ApplyInput) -> ApplyOutput:
     return await _after(ctx, inp.model, done, inp.adapter)
 
 
-@block(name="apply_change_set", version=7)
+@block(name="apply_change_set", version=8)
 async def apply_change_set(ctx: Any, inp: ApplyInput) -> ApplyOutput:
     """Steps 6 to 10 of one cycle; an empty change set only records the engineer's changes as a revision."""
     change = inp.change_set
@@ -640,7 +645,7 @@ async def apply_change_set(ctx: Any, inp: ApplyInput) -> ApplyOutput:
     )
 
 
-@block(name="edit_cycle_once", version=7)
+@block(name="edit_cycle_once", version=8)
 async def edit_cycle_once(ctx: Any, inp: CycleInput) -> CycleOutput:
     """Steps 3 to 10 of one cycle, again from step 3 after a voided approval or a restore (D-5, spec 0007 4.5.1)."""
     kept: ChangeSetOutput | None = None
@@ -691,7 +696,7 @@ def _worse(left: VerdictStatus, right: VerdictStatus) -> VerdictStatus:
     return left if _WORST.index(left) <= _WORST.index(right) else right
 
 
-@block(name="run_and_summarize", version=7)
+@block(name="run_and_summarize", version=8)
 async def run_and_summarize(ctx: Any, inp: SummarizeInput) -> SummarizeOutput:
     """Run steps 11 to 14 and optionally step 15 (spec 0007 4.5, 4.6 and spec 0013 Q18)."""
     await ctx.tool(_tool_name(inp.adapter, "run_analysis"), {"model": inp.model})  # step 11
@@ -710,6 +715,8 @@ async def run_and_summarize(ctx: Any, inp: SummarizeInput) -> SummarizeOutput:
     )
     messages, drifts, *design_rows, framed = parts
     frames = _state(framed, inp.adapter)
+    materials_key = framed.summary.get("materials") if inp.adapter == _ETABS_MCP_ADAPTER else None
+    materials = _ref(materials_key) if materials_key is not None else None
     analysis = await ctx.calc(
         "harness.analysis_summary",
         {"messages": messages.ref, "drifts": drifts.ref, "basis": ctx.basis.record_ref()},
@@ -748,7 +755,10 @@ async def run_and_summarize(ctx: Any, inp: SummarizeInput) -> SummarizeOutput:
             summary = await ctx.calc("harness.design_summary", args)
             designs.append((kind, summary.ref))
     if not inp.engineer_turn:
-        return SummarizeOutput(analysis=analysis.ref, designs=tuple(designs), turn=None, verdicts=tuple(produced))
+        return SummarizeOutput(
+            analysis=analysis.ref, designs=tuple(designs), turn=None, verdicts=tuple(produced),
+            sections=frames.sections, materials=materials,
+        )  # fmt: skip
     readback_status = VerdictStatus.PASS
     if inp.readback is not None:
         readback_status = VerdictStatus(await _data(ctx, inp.readback, "/status"))
@@ -776,4 +786,7 @@ async def run_and_summarize(ctx: Any, inp: SummarizeInput) -> SummarizeOutput:
         (),
         TURN_POLICY,
     )
-    return SummarizeOutput(analysis=analysis.ref, designs=tuple(designs), turn=turn.choice, verdicts=tuple(produced))
+    return SummarizeOutput(
+        analysis=analysis.ref, designs=tuple(designs), turn=turn.choice, verdicts=tuple(produced),
+        sections=frames.sections, materials=materials,
+    )  # fmt: skip

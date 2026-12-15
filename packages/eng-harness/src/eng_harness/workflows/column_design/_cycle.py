@@ -197,11 +197,13 @@ async def check_columns(ctx: Any, inp: CheckInput) -> Ref:
     return ref
 
 
-@block(name="column_cycle_once", version=2)
+@block(name="column_cycle_once", version=3)
 async def column_cycle_once(ctx: Any, inp: CycleInput) -> CycleOutput:
     """Steps 3 to 10 of one cycle: read, select, analyse and design, forces, demands, checks, review, turn."""
     read = await ctx.block(read_state, ReadInput(model=inp.model, previous=inp.previous_state, adapter=_ADAPTER))
-    # Sections and materials for steps 4, 7, 8 come from this read; StateRefs carries compared fields only.
+    # Frames and sections for the step 4 selection come from this read (no save before it); StateRefs carries
+    # compared fields only. Steps 7 and 8 use the sections and materials of the step 13 read that
+    # run_and_summarize exposes, which carries the current revision after the analysis saves.
     state_read = await ctx.tool("etabs_read_model_state", {"model": inp.model})
     parts = {key: _ref(value) for key, value in state_read.summary.items()}
     scope_ref, combos_ref, combos = inp.scope, inp.combinations_ref, inp.combos
@@ -241,13 +243,19 @@ async def column_cycle_once(ctx: Any, inp: CycleInput) -> CycleOutput:
     )
     if not summarized.verdicts:
         await ctx.escalate("column_design: no host design verdicts were produced", (summarized.analysis,))
+    if summarized.sections is None or summarized.materials is None:
+        await ctx.escalate(
+            "column_design: the post-analysis read holds no sections or materials", (summarized.analysis,)
+        )
+    fresh_sections = cast(Ref, summarized.sections)
+    fresh_materials = cast(Ref, summarized.materials)
     review = await check_columns(
         ctx,
         CheckInput(
             model=inp.model,
             selection=selection.ref,
-            sections=parts["sections"],
-            materials=parts["materials"],
+            sections=fresh_sections,
+            materials=fresh_materials,
             layouts=inp.layouts,
             combinations_ref=combos_ref,
             combos=combos,
@@ -273,8 +281,8 @@ async def column_cycle_once(ctx: Any, inp: CycleInput) -> CycleOutput:
     return CycleOutput(
         state=read.state,
         diff=read.diff,
-        sections=parts["sections"],
-        materials=parts["materials"],
+        sections=fresh_sections,
+        materials=fresh_materials,
         selection=selection.ref,
         analysis=summarized.analysis,
         review=review,
@@ -301,7 +309,7 @@ def _dimension_ref(ctx: Any, base: str, position: int, dim: str, value: Any) -> 
     return _ref(f"{base}/columns/{position}/required/{dim}/value_mm")
 
 
-@block(name="propose_and_apply", version=1)
+@block(name="propose_and_apply", version=2)
 async def propose_and_apply(ctx: Any, inp: ProposeInput) -> ProposeOutput:
     """Steps 11 to 14: proposals, rounding, matching, member decisions, change set, apply (spec 0013 4.6)."""
     async for _ in ctx.attempts(ctx.basis.count("attempts.column_inputs")):

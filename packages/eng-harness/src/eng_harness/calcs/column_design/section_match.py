@@ -1,8 +1,4 @@
-"""Calc `harness.column_section_match` v2: match rounded sizes to a model section (spec 0013 4.4.4, M1, M2).
-
-Version 2 (plan 0013 T12): `sections` accepts a stale revision, because the workflow read it before the
-cycle's analysis saves bumped the model revision and its content does not change in between; no output
-changes for the inputs version 1 took.
+"""Calc `harness.column_section_match` v1: match rounded sizes to a model section (spec 0013 4.4.4, M1, M2).
 
 Purpose: given one selected column row, the rounded sizes as `harness.section_size/1` references (`size_b` and
 `size_h`, or `size_d`, pointing to `#/size` of `harness.section_round` results), the model sections and
@@ -65,9 +61,7 @@ class MatchInput(CalcInput):
     size_b: Quantity | None = _size_param()
     size_h: Quantity | None = _size_param()
     size_d: Quantity | None = _size_param()
-    sections: Sections = eng_param(
-        ref_capable=True, ref_kinds={"model.sections/1"}, stale_ok=True, engineering_quantity=True
-    )
+    sections: Sections = eng_param(ref_capable=True, ref_kinds={"model.sections/1"}, engineering_quantity=True)
     basis: DesignBasis = eng_param(ref_capable=True, ref_kinds={"basis.design_basis/1"}, engineering_quantity=True)
 
     @model_validator(mode="after")
@@ -159,7 +153,7 @@ def _candidates(inp: MatchInput, tolerance: Fraction) -> list[str]:
 
 @calc(
     id="harness.column_section_match",
-    version=2,
+    version=1,
     output_kind="harness.column_match/1",
     title="Match rounded column sizes to an existing model section",
     method_source="eng-harness spec 0013 §4.4.4 (M1, M2); eng-harness spec 0003 §4.11 P2",

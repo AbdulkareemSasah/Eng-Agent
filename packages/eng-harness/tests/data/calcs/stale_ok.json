@@ -34,12 +34,7 @@
     ],
     "harness.column_demands": [
       "combinations",
-      "layouts",
-      "materials",
-      "sections"
-    ],
-    "harness.column_section_match": [
-      "sections"
+      "layouts"
     ]
   },
   "never": [
