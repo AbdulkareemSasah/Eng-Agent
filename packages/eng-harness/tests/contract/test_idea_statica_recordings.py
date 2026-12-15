@@ -348,10 +348,24 @@ def _call_problems(exchange: Any, union: Any, ids: Any, route: str) -> list[str]
     return []
 
 
-def _problems(host: Any) -> list[str]:
-    """The adapter on one recording (AC18): route fingerprint, errors, replies, verdicts."""
+def _exchange_problems(exchanges: Any, route: str) -> list[str]:
+    """The per-call adapter checks (AC18): error mapping, reply parsing, verdict mapping."""
     from eng_contract.ids import FixedClock, SeededIdSource
 
+    from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist
+
+    union = idea_statica_mcp_allowlist()
+    clock = FixedClock(1_700_000_000_000, 1)
+    ids = SeededIdSource(b"idea-statica-recordings", clock)
+    found: list[str] = []
+    for exchange in exchanges:
+        if exchange.method == "tools/call":
+            found += _call_problems(exchange, union, ids, route)
+    return found
+
+
+def _problems(host: Any) -> list[str]:
+    """The adapter on one recording (AC18): route fingerprint, errors, replies, verdicts."""
     from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist
     from eng_harness.servers._buildcheck import tool_list_fingerprint
 
@@ -359,30 +373,73 @@ def _problems(host: Any) -> list[str]:
     if route is None:
         return ["no successful idea_get_server_info names the route (legacy21 or rest)"]
     allow = idea_statica_mcp_allowlist(route)
-    union = idea_statica_mcp_allowlist()
     listed = {name: schema for name, schema in host.tool_schemas.items() if name in allow.tool_names}
     found: list[str] = []
     if host.manifest["tool_fingerprint"] != tool_list_fingerprint(listed):
         found.append("the manifest's tool fingerprint is not that of the recorded tool list")
     if host.manifest["tool_fingerprint"] != allow.tool_fingerprint:
         found.append("the recorded tool fingerprint is not the route allowlist's")
-    clock = FixedClock(1_700_000_000_000, 1)
-    ids = SeededIdSource(b"idea-statica-recordings", clock)
-    for exchange in host.calls:
-        if exchange.method == "tools/call":
-            found += _call_problems(exchange, union, ids, route)
-    return found
+    return found + _exchange_problems(host.calls, route)
+
+
+def _synthetic_problems() -> list[str]:
+    """The per-call adapter checks on the fake's `synthetic_recording.json` (AC18 fallback).
+
+    The file holds documented `kind`/`data` records (see `test_synthetic_matches_recordings`), not
+    full envelopes and no manifest or tool list, so the fingerprint checks of a committed recording
+    do not apply; each record's `data` is verbatim the reply the server documented, wrapped in the
+    envelope shape the parsers consume. The route is the backend the opened session reports.
+    """
+    from fakes.recorded._host import Exchange
+
+    recording = json.loads(RECORDING.read_text(encoding="utf-8"))
+    route = next(
+        (
+            backend
+            for call in recording["calls"]
+            if (backend := (call["reply"].get("data") or {}).get("backend")) in ("legacy21", "rest")
+        ),
+        None,
+    )
+    if route is None:
+        return ["the synthetic recording names no route backend (legacy21 or rest)"]
+    exchanges = []
+    for seq, call in enumerate(recording["calls"], start=1):
+        envelope = {
+            "ok": True,
+            "kind": call["reply"]["kind"],
+            "summary": {},
+            "data": call["reply"]["data"],
+            "complete": True,
+            "warnings": [],
+            "provenance": {},
+        }
+        result = {
+            "content": [{"type": "text", "text": json.dumps(envelope)}],
+            "structuredContent": envelope,
+            "isError": False,
+        }
+        exchanges.append(
+            Exchange(
+                seq=seq,
+                method="tools/call",
+                tool=call["tool"],
+                request={"name": call["tool"], "arguments": call["arguments"]},
+                result=result,
+                error=None,
+            )
+        )
+    return _exchange_problems(exchanges, route)
 
 
 def test_adapter_on_recordings() -> None:
-    """AC18: the adapter reads every committed recording; skipped until the owner commits one (spec 0020 section 12)."""
+    """AC18: the adapter reads every committed recording; with none committed yet, the fake's
+    `synthetic_recording.json` runs the same per-call checks (spec 0020 section 12)."""
     from fakes.recorded import RecordedHost
 
     recordings = _committed_recordings()
-    if not recordings:
-        pytest.skip(
-            "no committed idea-statica-mcp recording: the owner records with"
-            " acceptance/scripts/record_idea_statica.py (spec 0020 section 12) and commits it after review"
-        )
-    for path in recordings:
-        assert _problems(RecordedHost(path)) == [], path.name
+    if recordings:
+        for path in recordings:
+            assert _problems(RecordedHost(path)) == [], path.name
+    else:
+        assert _synthetic_problems() == [], RECORDING.name
