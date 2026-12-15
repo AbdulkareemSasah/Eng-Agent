@@ -75,7 +75,7 @@ _REVIT_MCP_FORBIDDEN_ENV = ("ENG_", "REVIT_MCP_")
 KNOWN_PRODUCTS = ("ETABS", "SAFE", "SAP2000")
 # Substrings that mark an escape-hatch tool name (script, generic invoke, table write); the full deny list is the
 # allowlist's (spec 0002 section 4.5.1).
-_ESCAPE_MARKERS = ("script", "invoke", "tables_apply")
+_ESCAPE_MARKERS = ("script", "invoke", "eval", "tables_apply")
 
 
 class ConfigError(Exception):
@@ -450,6 +450,12 @@ class ServerConfig(_Model):
                 if not _flag_present(value, flag):
                     raise ValueError(f"args must contain {flag} (no server default ever governs a run)")
         if adapter == _SAFE_ADAPTER:
+            for flag in ("--toolsets", "--host-mode", *_SAFE_TIMEOUT_FLAGS):
+                occurrences = sum(1 for arg in value if arg == flag or arg.startswith(flag + "="))
+                if occurrences > 1:
+                    # This validator reads the first occurrence while the server's argparse takes the
+                    # last, so a repeated flag could smuggle a different value past the checks below.
+                    raise ValueError(f"args must not repeat {flag} (the validator reads the first, argparse the last)")
             toolsets = _flag_value(value, "--toolsets")
             if not toolsets:
                 # Without --toolsets the server default enables the plans toolset, which the harness never serves.
