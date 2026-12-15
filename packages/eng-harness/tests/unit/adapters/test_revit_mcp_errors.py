@@ -352,7 +352,8 @@ def test_host_code_truncated_to_200_for_host_error_and_busy_only() -> None:
     for code in ("HOST_ERROR", "HOST_BUSY"):
         detail = _map(code, {"host_code": "H" * 250})
         assert detail.host_code == "H" * 200
-        assert detail.host_code is not None and len(detail.host_code) == 200
+        assert detail.host_code is not None
+        assert len(detail.host_code) == 200
     # Other codes never carry host_code as a detail field.
     assert _map("INVALID_ARGUMENT", {"field": "f", "host_code": "X"}).host_code is None
     assert _map("CONFLICT", {"host_code": "X"}).host_code is None
@@ -386,11 +387,15 @@ def test_internal_incident_id_generated_when_missing_empty_or_non_string(inciden
 
 def test_internal_incident_id_from_data_and_generated_ids_differ() -> None:
     mapper = _mapper()
-    kept = mapper.map(ErrorReply(code="INTERNAL", message="m", data={"incident_id": "inc-9"}), effect=W, tool="t", op_id="o")
+    kept = mapper.map(
+        ErrorReply(code="INTERNAL", message="m", data={"incident_id": "inc-9"}), effect=W, tool="t", op_id="o"
+    )
     assert kept.incident_id == "inc-9"
     first = mapper.map(ErrorReply(code="INTERNAL", message="m", data={}), effect=W, tool="t", op_id="o")
     second = mapper.map(ErrorReply(code="INTERNAL", message="m", data={}), effect=W, tool="t", op_id="o")
-    assert first.incident_id and second.incident_id and first.incident_id != second.incident_id
+    assert first.incident_id
+    assert second.incident_id
+    assert first.incident_id != second.incident_id
 
 
 def test_internal_host_code_and_non_internal_incident_id_exact_messages() -> None:
