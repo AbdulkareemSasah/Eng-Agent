@@ -66,11 +66,14 @@ SPEC_0017_SECTION_9 = (
 
 # Spec 0020 section 9 (plan 0020 T11): mutation testing on the idea-statica-mcp R1 modules
 # `adapters/idea_statica_mcp/_errors.py`, `_verdicts.py`, `_loads.py`, `_calculate.py`, `_reconcile.py` and
-# `_session_ops.py`. Only the modules present on this branch are named here; the lead adds the remaining
-# modules (and their r1_modules entries) when the branches that build them merge.
+# `_session_ops.py`.
 SPEC_0020_SECTION_9 = (
     "src/eng_harness/adapters/idea_statica_mcp/_errors.py",
     "src/eng_harness/adapters/idea_statica_mcp/_verdicts.py",
+    "src/eng_harness/adapters/idea_statica_mcp/_loads.py",
+    "src/eng_harness/adapters/idea_statica_mcp/_calculate.py",
+    "src/eng_harness/adapters/idea_statica_mcp/_reconcile.py",
+    "src/eng_harness/adapters/idea_statica_mcp/_session_ops.py",
 )
 
 
