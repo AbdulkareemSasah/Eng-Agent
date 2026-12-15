@@ -133,6 +133,10 @@ commit. L15. Two engines, one instance: the harness lock refuses the second; two
 instance: the server refuses with `HOST_LOCKED` (AC5).
 
 Plan 0016 (ETABS adapter; listed by T7, spec §12). Nothing here runs in CI. On a copy of a real analysed model, ETABS 22:
+The `[servers.etabs_mcp]` section's `args` must carry the three server timeouts and `--include-unverified`
+(`"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200", "--include-unverified"` — the named
+server defaults of spec 0016 §4.2 rule 1, stated explicitly so no server default governs the run); a section
+without them is refused at load with `args must contain --timeout-fast`.
 1. L1. `--host-mode launch` on the owner's machine: the launched pid, survival after the server job closes, and `ApplicationExit` at server close; `--host-mode attach --host-instance <pid>` to a running instance and that it is never closed.
 2. L2. `etabs_open_model` and `etabs_save_model` on a `.EDB`: `CONFLICT` on an externally changed file, the results-survival flag after a save, and `etabs_save_model_as` lineage (`derived_from`).
 3. L3. The live `tools/list` fingerprint of the enabled entry set and `get_server_info` (version, toolsets, adapter) against the allowlist's; the pinned commit and lock hash.

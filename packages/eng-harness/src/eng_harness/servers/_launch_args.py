@@ -11,6 +11,11 @@ constants (`--include-unverified`); it carries no call timeout and no audit log.
 The revit-mcp argv (spec 0019 section 4.2 rule 3) is `command`, `args`, `--host-mode attach`, `--host-instance`
 when set, `--toolsets` always, and `--workspace` when set: the server's timeouts are already in `args`, and the
 server has neither `--call-timeout-sec` nor `--audit-log`.
+The etabs-mcp argv is `command` and `args` plus `--include-unverified` (unless the section already carries
+it): the server lists only `verified` tools without it, and no allowlisted tool is verified at the pin, so a
+live `tools/list` would show the core toolset only and the build check would stop every run. The server's CLI
+has neither `--call-timeout-sec` nor `--audit-log` (its timeouts travel in `args`), so appending either would
+fail its argument parsing at startup; the role's `call_timeout_s` still bounds the client's wait.
 The sap2000-mcp argv (spec 0018 section 4.1) is `command` plus `args` only: the section's `args` already carry
 `--host-mode launch`, `--toolsets`, the three server timeouts and `--include-unverified` (validated at load;
 without the flag the server lists only verified tools, and none is verified at the pinned commit), and the real
@@ -22,6 +27,7 @@ from pathlib import Path
 
 from eng_harness.servers._config import (
     _DXF_PROFILE,
+    _ETABS_ADAPTER,
     _GENERIC_ADAPTER,
     _REVIT_MCP_ADAPTER,
     _SAP2000_ADAPTER,
@@ -64,6 +70,11 @@ def launch_argv(
         return _idea_statica_argv(config, run_dir)
     if config.adapter == _REVIT_MCP_ADAPTER:
         return _revit_mcp_argv(config)
+    if config.adapter == _ETABS_ADAPTER:
+        argv = [config.command, *config.args]
+        if "--include-unverified" not in config.args:
+            argv.append("--include-unverified")
+        return argv
     if config.adapter == _SAP2000_ADAPTER:
         return [config.command, *config.args]
     argv = [config.command, *config.args, "--call-timeout-sec", str(role.call_timeout_s)]
