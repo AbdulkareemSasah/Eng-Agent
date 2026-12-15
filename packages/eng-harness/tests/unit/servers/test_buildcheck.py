@@ -275,15 +275,15 @@ def test_etabs_mcp_fingerprint_definition() -> None:
     # Pinned etabs-mcp commit, lock hash and server version (verified against the checkout when pinned:
     # the fingerprint below is tool_list_fingerprint over the live tools/list schemas at that commit,
     # with the v1 toolsets and --include-unverified; recompute it the same way when the set changes).
-    assert allowlist.sasaah_commit == "faa20c88dc3214b8bdac5ef141521ce492dfc1c2"
+    assert allowlist.sasaah_commit == "cfa7b2b0b660bb182163efa8787a02d141de4961"
     assert allowlist.also_tested_commits == ()
     assert set(allowlist.fingerprint) == {"ETABS"}
     assert allowlist.fingerprint["ETABS"] == allowlist.tool_fingerprint
-    assert allowlist.tool_fingerprint == "3861c432fcfb4b80c6eea810a3ffd351f1392ac97492c25e15b82861a3231edf"
+    assert allowlist.tool_fingerprint == "5c3d9c2cd0fb19be6a721e4c42b9c43f38ba157747e78b714cf645085d4b2521"
     expectation = allowlist.build_expectation()
     assert (expectation.sasaah_commit, expectation.tool_fingerprint, expectation.product) == (
-        "faa20c88dc3214b8bdac5ef141521ce492dfc1c2",
-        "3861c432fcfb4b80c6eea810a3ffd351f1392ac97492c25e15b82861a3231edf",
+        "cfa7b2b0b660bb182163efa8787a02d141de4961",
+        "5c3d9c2cd0fb19be6a721e4c42b9c43f38ba157747e78b714cf645085d4b2521",
         "ETABS",
     )
     assert expectation.tool_names == {tool.name for tool in allowlist.tools}
@@ -304,7 +304,7 @@ def _etabs_seen(want: BuildExpectation) -> Observed:
 def _etabs_pin() -> BuildPin:
     """A normalized etabs-mcp pin (the config copies the commit and version onto the shared fields)."""
     pin = BuildPin(
-        server_commit="faa20c88dc3214b8bdac5ef141521ce492dfc1c2",
+        server_commit="cfa7b2b0b660bb182163efa8787a02d141de4961",
         uv_lock_sha256="5" * 64,
         version="0.1.0",
     )
