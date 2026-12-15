@@ -4,7 +4,9 @@ Purpose: the working-copy and path discipline of spec 0014 carried to the new se
 copied into the run folder with equal SHA-256 before and after, its harness identity is
 `derived_from` the original (ADR-0032), every path handed to the server lies inside the run
 folder, and an `out_path` is always a new file distinct from its input `path`. The open/close
-session rules and the `IdeaHostPort` file methods build on these helpers.
+session rules and the `IdeaHostPort` file methods build on these helpers. File bindings and
+hashes persist to `adapter/idea-bindings.json` at every binding change and are restored by
+`load_bindings` at resume (spec 0020 section 4.10), so a fresh port rebinds the journaled files.
 
 Units: none (paths and hashes). Errors: `ContractError` `NOT_FOUND` (missing model file),
 `CONFLICT` (working copy already present, copy hash differs), `INVALID_ARGUMENT` (`path` or
@@ -12,6 +14,7 @@ Units: none (paths and hashes). Errors: `ContractError` `NOT_FOUND` (missing mod
 """
 
 import hashlib
+import os
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
@@ -23,6 +26,7 @@ from eng_contract.envelope import Envelope
 from eng_contract.errors import ContractError, ErrorCode, ErrorDetail, Precondition
 from eng_contract.ids import Clock, IdSource
 from eng_contract.store import ResultStore
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from eng_harness.adapters._errors import ErrorReply
 from eng_harness.adapters._identity import IdentityStore, Resolution
@@ -152,6 +156,18 @@ def make_working_copy(
     return dest.resolve(), resolution
 
 
+class _IdeaBindings(BaseModel):
+    """Persisted file bindings of a run (`adapter/idea-bindings.json`, restored at resume, spec 0020 4.10)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    files: dict[str, str] = {}
+    models: dict[str, str] = {}
+    hashes: dict[str, str] = {}
+    bound: dict[str, str] = {}
+    instances: dict[str, HostInstance] = {}
+
+
 def _contract_error(detail: ErrorDetail) -> ContractError:
     """The `ContractError` for a mapped error detail, carrying every optional field it sets."""
     extra: dict[str, Any] = {}
@@ -226,7 +242,58 @@ class IdeaHostPort:
         self._last_status: StaticaStatus | None = None
         self._server_instance: HostInstance | None = None
         self._loads_integrity: dict[str, _LoadsIntegrity] = {}
+        self._open_names: dict[str, str] = {}
         self._store = store
+
+    @property
+    def _binding_path(self) -> Path:
+        """The persisted bindings file of this run (`run_dir/adapter/idea-bindings.json`)."""
+        return self._run_dir / "adapter" / "idea-bindings.json"
+
+    def load_bindings(self) -> None:
+        """Restore the journaled file bindings and hashes of this run (resume, spec 0020 section 4.10).
+
+        Only bindings whose file still exists are restored; the refreshed server holds no open
+        project yet, so the open key is not restored - `restore`/`open` reopens the bound file.
+        """
+        try:
+            bindings = _IdeaBindings.model_validate_json(self._binding_path.read_bytes())
+        except ValidationError, OSError:
+            return
+        for key, raw_path in bindings.files.items():
+            path = Path(raw_path)
+            if not path.is_file():
+                continue
+            self._files[key] = path.resolve()
+            if (model_id := bindings.models.get(key)) is not None:
+                self._models[key] = model_id
+            if (digest := bindings.hashes.get(key)) is not None:
+                self._hashes[key] = digest
+            if key not in self._files:
+                continue
+        for key, instance_id in bindings.bound.items():
+            instance = bindings.instances.get(instance_id)
+            if instance is not None and key in self._files:
+                self._bound[key] = instance_id
+                self._instances[instance_id] = instance
+
+    def _persist_bindings(self) -> None:
+        """Write the current file bindings and hashes durably (atomic replace, fsynced)."""
+        bindings = _IdeaBindings(
+            files={key: str(path) for key, path in self._files.items()},
+            models=dict(self._models),
+            hashes=dict(self._hashes),
+            bound=dict(self._bound),
+            instances=dict(self._instances),
+        )
+        path = self._binding_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".tmp")
+        with temporary.open("w", encoding="utf-8") as handle:
+            handle.write(bindings.model_dump_json())
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
 
     @property
     def identity_store(self) -> IdentityStore:
@@ -347,6 +414,8 @@ class IdeaHostPort:
         self._bound[model_key] = instance.instance_id
         self._instances[instance.instance_id] = instance
         self._open_key = model_key
+        self._open_names[model_key] = path.name
+        self._persist_bindings()
         return instance
 
     async def close_project(self, model_key: str | None = None, *, approved: bool = False) -> dict[str, Any]:
@@ -371,7 +440,9 @@ class IdeaHostPort:
             )
         data = await self.call_tool("idea_close_project", with_confirm({}, approved=approved), CallEffect.WRITE)
         self._open_key = None
+        self._open_names.pop(key, None)
         self._bound.pop(key, None)
+        self._persist_bindings()
         return data
 
     async def preflight(self, min_builds: Mapping[str, str]) -> list[ServerCheck]:
@@ -420,6 +491,7 @@ class IdeaHostPort:
         self._files[copy_key] = dest
         self._models[copy_key] = resolution.model_id
         self._hashes[copy_key] = file_sha256(dest)
+        self._persist_bindings()
         return copy_key
 
     async def locate(self, model_key: str) -> HostInstance | None:
@@ -439,7 +511,9 @@ class IdeaHostPort:
         if current is None or not current.is_open:
             return None
         reported = current.working_copy_path or current.original_path
-        if reported is not None and Path(reported).name != path.name:
+        # After save-as the bound file is the new destination while the server's open path stays
+        # the pre-save path (the server does not switch it), so accept either name for this key.
+        if reported is not None and Path(reported).name not in {path.name, self._open_names.get(model_key)}:
             return None
         return self._instances.get(instance_id)
 
@@ -560,6 +634,7 @@ class IdeaHostPort:
         if recorded is None:
             raise ContractError(ErrorCode.INTERNAL, "the save recorded no file hash", incident_id=self._ids.new_ulid())
         self._hashes[model_key] = recorded
+        self._persist_bindings()
         return SavedModel(
             model_id=state.model_id,
             revision=state.revision,
@@ -603,6 +678,7 @@ class IdeaHostPort:
         if path.is_file():
             self._identity.record_save(self._models[model_key], path, fingerprint=file_sha256(path))
             self._hashes[model_key] = file_sha256(path)
+        self._persist_bindings()
         return data
 
     async def save_as(
@@ -662,6 +738,7 @@ class IdeaHostPort:
         self._identity.record_save(model_id, target, fingerprint=file_sha256(target))
         self._files[model_key] = target
         self._hashes[model_key] = file_sha256(target)
+        self._persist_bindings()
         return target, data
 
     async def set_load_effects(
@@ -728,6 +805,7 @@ class IdeaHostPort:
         self._models[model_key] = saved.model_id
         instance = self._instances[self._bound[model_key]]
         self._hashes[model_key] = saved.file_sha256
+        self._persist_bindings()
         return instance
 
     async def read_units(self, model_key: str, instance_id: str) -> UnitsState:

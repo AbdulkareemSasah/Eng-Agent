@@ -996,6 +996,7 @@ def build_ports(
             host_key=section.host_key,
             store=store,
         )
+        statica_host.load_bindings()
         statica_tool = IdeaStaticaToolPort(
             binder=IdeaStaticaBinder(host=statica_host, states=states, host_key=section.host_key),
             config=config,

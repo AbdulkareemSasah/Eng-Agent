@@ -51,6 +51,7 @@ from eng_harness.adapters.idea_statica_mcp._tools import (
     GetCheckResultsInput,
     LoadEffectItem,
     RunCalculationInput,
+    SaveProjectAsInput,
     SetLoadEffectsInput,
 )
 from eng_harness.basis import BasisInvalid, StoreBasisPort
@@ -551,6 +552,9 @@ class IdeaStaticaToolPort(AdapterToolPort):
             _key, _plan, _provenance, items = self._load_plan(args, model_arg if isinstance(model_arg, str) else None)
             lost_model: Any = SetLoadEffectsInput(items=items)
             lost_inputs: Mapping[str, RefInput | LiteralInput] = _provenance
+        elif tool == _SAVE_AS_TOOL and "path" not in args:
+            lost_model = SaveProjectAsInput.model_construct(path=None)
+            lost_inputs = {}
         else:
             validated = validate_call(
                 self._models[descriptor.args_model],
@@ -697,11 +701,17 @@ class IdeaStaticaToolPort(AdapterToolPort):
         """Close/save/save-as through the host port (dirty-close and backup rules stay there, AC4/AC6)."""
         self._health.check(self._host_key())
         started, began = self._clock.now(), self._clock.now_ms()
-        validated = validate_call(
-            self._models[descriptor.args_model],
-            self._call_args(args),
-            source=self._store,
-            current_revision=self._binder.revision,
+        raw_args = self._call_args(args)
+        # Save-as may omit `path` (the host port mints a new out path); the other session writes need none.
+        validated = (
+            None
+            if descriptor.name == _SAVE_AS_TOOL and "path" not in raw_args
+            else validate_call(
+                self._models[descriptor.args_model],
+                raw_args,
+                source=self._store,
+                current_revision=self._binder.revision,
+            )
         )
         key = self._model_key(args, model) or self._host.open_model_key
         if key is None:
@@ -714,7 +724,7 @@ class IdeaStaticaToolPort(AdapterToolPort):
             elif descriptor.name == _SAVE_TOOL:
                 data = await self._host.save_project(key, approved=True)
             else:
-                raw_path = validated.model.model_dump(mode="json").get("path")
+                raw_path = validated.model.model_dump(mode="json").get("path") if validated is not None else None
                 dest = Path(str(raw_path)) if isinstance(raw_path, str) and raw_path else None
                 _target, data = await self._host.save_as(key, dest, approved=True)
         except ToolFailed as error:
@@ -727,7 +737,7 @@ class IdeaStaticaToolPort(AdapterToolPort):
             descriptor,
             {"value": data},
             host=binding.host,
-            inputs=validated.inputs,
+            inputs=validated.inputs if validated is not None else {},
             started=started,
             began=began,
             reply=data if isinstance(data, Mapping) else {},
@@ -801,11 +811,67 @@ class IdeaStaticaToolPort(AdapterToolPort):
             descriptor, payload, host=binding.host, inputs=provenance, started=started, began=began, summary=summary
         )
 
+    async def _plain_preview(self, descriptor: ToolDescriptor, args: _Obj) -> Preview:
+        """A plain tool's preview: validated canonical arguments; the open tool previews with no model bound."""
+        started, began = self._clock.now(), self._clock.now_ms()
+        key = self._model_key(args, None)
+        if descriptor.name == _OPEN_TOOL:
+            canonical = self._store_result(
+                descriptor,
+                {"value": {"model": key}},
+                host=None,
+                inputs={},
+                started=started,
+                began=began,
+            )
+            refs: tuple[Ref, ...] = (Ref.model_validate({"$ref": canonical.result_id}),)
+            return Preview(
+                items=(PreviewItem(id=descriptor.name, label=f"{descriptor.name}: {key or 'host'}", refs=refs),),
+                models=(),
+                diff_ref=None,
+            )
+        raw_args = self._call_args(args)
+        validated = (
+            None
+            if descriptor.name == _SAVE_AS_TOOL and "path" not in raw_args
+            else validate_call(
+                self._models[descriptor.args_model],
+                raw_args,
+                source=self._store,
+                current_revision=self._binder.revision,
+            )
+        )
+        binding = await self._binder.binding(self._host_key(), key, descriptor)
+        canonical = self._store_result(
+            descriptor,
+            {"value": validated.model.model_dump(mode="json", exclude_none=True) if validated is not None else {}},
+            host=binding.host,
+            inputs=validated.inputs if validated is not None else {},
+            started=started,
+            began=began,
+        )
+        models: tuple[ModelHandle | str, ...] = ()
+        if binding.host is not None:
+            models = (
+                ModelHandle(model_key=key or "", model_id=binding.host.model_id, revision=binding.host.model_revision),
+            )
+        return Preview(
+            items=(
+                PreviewItem(
+                    id=descriptor.name,
+                    label=f"{descriptor.name}: {key or 'host'}",
+                    refs=(Ref.model_validate({"$ref": canonical.result_id}),),
+                ),
+            ),
+            models=models,
+            diff_ref=None,
+        )
+
     async def preview(self, tool: str, args: _Obj) -> Preview:
-        """The load preview builds the sent items with the plan and sends nothing (AC7); others use the base."""
+        """Canonical arguments and the bound model, without sending (AC7); an open previews unbound."""
         descriptor = self._descriptor(tool)
         if tool != LOAD_TOOL:
-            return await super().preview(tool, args)
+            return await self._plain_preview(descriptor, args)
         self._health.check(self._host_key())
         started, began = self._clock.now(), self._clock.now_ms()
         model_arg = args.get("model")
