@@ -36,6 +36,7 @@ from eng_harness.tasklog._git import (
     stage_paths,
     staged_paths,
     task_subject,
+    triage_subject,
     unpushed_commits,
     unstage_paths,
     withhold_subject,
@@ -75,7 +76,7 @@ from eng_harness.tasklog._store import (
     append_record,
     append_triage,
 )
-from eng_harness.tasklog._withhold import WithholdError, apply_withhold
+from eng_harness.tasklog._withhold import WithholdError, apply_withhold, apply_withhold_need
 from eng_harness.tasklog._worktree import WorktreeRefusedError, _git, check_log_worktree
 
 __all__ = ["build_parser", "main"]
@@ -395,6 +396,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_check = subparsers.add_parser("check", help="Run completeness checks")
     _add_common_options(p_check)
     p_check.add_argument("--task", type=str, default=None, help="Task ID")
+    p_check.add_argument("--need", action="append", default=[], help="Need ID")
     p_check.add_argument("--all", action="store_true", default=False, help="Check all tasks")
     p_check.add_argument("--session", type=str, default=None, help="Session since")
     p_check.add_argument("--staged", action="store_true", default=False, help="Check staged changes")
@@ -1272,12 +1274,14 @@ def _cmd_check(
         return _report_check(args, _check.check_unpushed(worktree, cfg.integration_branch, now=_now_utc(clock)))
     now = _now_utc(clock)
     if args.staged:
+        if args.need and args.task is None:
+            return _report_check(args, _check.check_staged(worktree, [], args.need))
         try:
             staged_task = _resolve_task_id(args.task, workspace)
         except ValueError as err:
             sys.stderr.write(f"usage: {err}\n")
             return ExitCode.USAGE
-        return _report_check(args, _check.check_staged(worktree, [staged_task]))
+        return _report_check(args, _check.check_staged(worktree, [staged_task], args.need))
     if args.session is not None:
         if _SINCE_PATTERN.fullmatch(args.session) is None:
             sys.stderr.write("usage: --session takes YYYY-MM-DD or a UTC time\n")
@@ -1285,6 +1289,19 @@ def _cmd_check(
         return _report_check(args, _check.check_session(worktree, args.session))
     if args.all:
         findings = [f for path in _check.task_files(worktree) for f in _check.check_task_file(worktree, path, now=now)]
+        findings += [f for path in _check.triage_files(worktree) for f in _check.check_triage_file(worktree, path)]
+        return _report_check(args, findings)
+    if args.need:
+        findings = []
+        for need_id in args.need:
+            if _NEED_ID_PATTERN.fullmatch(need_id) is None:
+                sys.stderr.write(f"not found: need {need_id}\n")
+                return ExitCode.NOT_FOUND
+            triage_file = triage_file_for(worktree, need_id)
+            if not triage_file.is_file():
+                sys.stderr.write(f"not found: need {need_id}\n")
+                return ExitCode.NOT_FOUND
+            findings += _check.check_triage_file(worktree, triage_file)
         return _report_check(args, findings)
     try:
         task_id = _resolve_task_id(args.task, workspace)
@@ -1302,6 +1319,8 @@ _LOG_FILES = ("records.jsonl", "STORY.md")
 """The only files of a task folder `commit` stages, in staging order (spec 0015 4.2, 4.7)."""
 _TASK_ID_PATTERN = re.compile(r"task_[0-9A-Z]+")
 """A task id as it appears in a folder name, so it is safe to use in a glob (spec 0015 4.2)."""
+_NEED_ID_PATTERN = re.compile(r"need_[0-9A-Za-z_]+")
+"""A need id as it appears in a triage file name, so it is safe to use as a path (spec 0015 4.2)."""
 
 
 def _task_folder(worktree: Path, task_id: str) -> Path | None:
@@ -1350,18 +1369,16 @@ def _cmd_commit(
     workspace: Path,
     cfg: TasklogSection,
 ) -> int:
-    """Handle commit: one log-only commit per named task, in the log worktree only (spec 0015 4.7, AC25).
+    """Handle commit: one log-only commit per named task or need, in the log worktree only (4.7, AC25, AC38).
 
-    Each task's `records.jsonl` and `STORY.md` are staged, TLC008 proves nothing else is staged, and the
-    commit carries the fixed log identity and no log text. Nothing is fetched or pushed, and the owner's
-    main checkout is never switched, staged or changed.
+    Each task's `records.jsonl` and `STORY.md`, or each need's triage file, are staged, TLC008 proves nothing
+    else is staged, and the commit carries the fixed log identity and no log text. Nothing is fetched or
+    pushed, and the owner's main checkout is never switched, staged or changed.
     """
-    if args.need:
-        sys.stderr.write("usage: commit --need is not yet implemented\n")
-        return ExitCode.USAGE
     task_ids = list(dict.fromkeys(args.task))
-    if not task_ids:
-        sys.stderr.write("usage: commit takes at least one --task\n")
+    need_ids = list(dict.fromkeys(args.need))
+    if not task_ids and not need_ids:
+        sys.stderr.write("usage: commit takes at least one --task or --need\n")
         return ExitCode.USAGE
     worktree = _worktree_of(cfg, workspace)
     try:
@@ -1390,6 +1407,16 @@ def _cmd_commit(
             sys.stderr.write(f"refused: task {task_id} has no log files to commit\n")
             return ExitCode.REFUSED
         prepared.append((task_id, status, rel_files))
+    prepared_needs: list[tuple[str, list[str]]] = []
+    for need_id in need_ids:
+        if _NEED_ID_PATTERN.fullmatch(need_id) is None:
+            sys.stderr.write(f"not found: need {need_id}\n")
+            return ExitCode.NOT_FOUND
+        triage_file = triage_file_for(worktree, need_id)
+        if not triage_file.is_file():
+            sys.stderr.write(f"not found: need {need_id}\n")
+            return ExitCode.NOT_FOUND
+        prepared_needs.append((need_id, [triage_file.relative_to(worktree).as_posix()]))
     committed: list[dict[str, str]] = []
     for task_id, status, rel_files in prepared:
         findings: tuple[_check.Finding, ...] = _check.check_staged(worktree, [task_id])
@@ -1413,11 +1440,36 @@ def _cmd_commit(
             sys.stderr.write(f"refused: {err}\n")
             return ExitCode.REFUSED
         committed.append({"task_id": task_id, "status": status or _OPEN_STATUS, "commit": sha})
+    committed_needs: list[dict[str, str]] = []
+    for need_id, rel_files in prepared_needs:
+        findings = _check.check_staged(worktree, [], [need_id])
+        if findings:
+            _report_staged_refusal(findings)
+            return ExitCode.REFUSED
+        try:
+            stage_paths(worktree, rel_files)
+            findings = _check.check_staged(worktree, [], [need_id])
+            if findings:
+                _unstage_quietly(worktree, rel_files)
+                _report_staged_refusal(findings)
+                return ExitCode.REFUSED
+            if not any(path in rel_files for path in staged_paths(worktree)):
+                _unstage_quietly(worktree, rel_files)
+                sys.stderr.write(f"refused: need {need_id} has no changes to commit\n")
+                return ExitCode.REFUSED
+            sha = create_commit(worktree, build_commit_message(triage_subject(need_id)))
+        except CommitError as err:
+            _unstage_quietly(worktree, rel_files)
+            sys.stderr.write(f"refused: {err}\n")
+            return ExitCode.REFUSED
+        committed_needs.append({"need_id": need_id, "commit": sha})
     if args.json:
-        sys.stdout.write(json.dumps({"commits": committed}) + "\n")
+        sys.stdout.write(json.dumps({"commits": [*committed, *committed_needs]}) + "\n")
     else:
         for entry in committed:
             sys.stdout.write(f"{entry['task_id']} committed {entry['status']} {entry['commit']}\n")
+        for entry in committed_needs:
+            sys.stdout.write(f"{entry['need_id']} committed triage {entry['commit']}\n")
     return ExitCode.OK
 
 
@@ -1468,6 +1520,76 @@ def _cmd_push(
     return ExitCode.OK
 
 
+def _withhold_need(
+    args: argparse.Namespace,
+    workspace: Path,
+    cfg: TasklogSection,
+    clock: Clock,
+) -> int:
+    """Handle `withhold --need`: withhold one span in a triage file, one triage-subject commit (4.4, AC38)."""
+    need_id = args.need
+    if need_id is None or args.seq is None or not args.field or not args.rule or args.reason is None:
+        sys.stderr.write("usage: withhold takes --need, --seq, --field, --rule and --reason\n")
+        return ExitCode.USAGE
+    if _NEED_ID_PATTERN.fullmatch(need_id) is None:
+        sys.stderr.write(f"not found: need {need_id}\n")
+        return ExitCode.NOT_FOUND
+    worktree = _worktree_of(cfg, workspace)
+    try:
+        check_log_worktree(workspace, worktree, cfg.integration_branch)
+    except WorktreeRefusedError as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    triage_file = triage_file_for(worktree, need_id)
+    if not triage_file.is_file():
+        sys.stderr.write(f"not found: need {need_id}\n")
+        return ExitCode.NOT_FOUND
+    findings = _check.check_staged(worktree, [], [need_id])
+    if findings:
+        for finding in findings:
+            sys.stderr.write(f"refused: {finding.code} need {finding.task_id}: {finding.detail}\n")
+        return ExitCode.REFUSED
+    before = triage_file.read_bytes()
+    try:
+        stored = apply_withhold_need(
+            triage_file,
+            _locks_dir_path(workspace),
+            seq=args.seq,
+            field=args.field,
+            rule=args.rule,
+            reason_en=args.reason,
+            at=_now_utc_str(clock),
+        )
+    except RunLocked as err:
+        sys.stderr.write(f"locked: {err}\n")
+        return ExitCode.RUN_LOCKED
+    except WithholdError as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    except ValidationError:
+        sys.stderr.write(f"refused: TLC001 need {need_id}: a line is not a valid triage line\n")
+        return ExitCode.JOURNAL_INTEGRITY
+    rel_files = [triage_file.relative_to(worktree).as_posix()]
+    try:
+        stage_paths(worktree, rel_files)
+        findings = _check.check_staged(worktree, [], [need_id])
+        if findings:
+            raise CommitError("check --staged", int(ExitCode.REFUSED))
+        sha = create_commit(worktree, build_commit_message(triage_subject(need_id)))
+    except CommitError as err:
+        _unstage_quietly(worktree, rel_files)
+        triage_file.write_bytes(before)
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    if args.json:
+        sys.stdout.write(
+            json.dumps({"need_id": need_id, "seq": stored.seq, "target_seq": args.seq, "commit": sha}) + "\n"
+        )
+    else:
+        sys.stdout.write(f"{need_id} withheld seq {args.seq} field {args.field} rule {args.rule} {sha}\n")
+    return ExitCode.OK
+
+
 def _cmd_withhold(
     args: argparse.Namespace,
     workspace: Path,
@@ -1476,13 +1598,16 @@ def _cmd_withhold(
 ) -> int:
     """Handle withhold: replace one span after the push, append `withheld_after`, one log-only commit (4.4, AC27).
 
-    The owner's consent is asked out of band before this command runs (spec 0015 4.5.1). `--need` is T12b and
-    is refused as usage here. A refusal after the files were rewritten restores their previous bytes, so a
-    failed withhold commits nothing and leaves the working tree as it found it.
+    The owner's consent is asked out of band before this command runs (spec 0015 4.5.1). With `--need` the
+    same happens in the need's triage file and the commit carries the triage subject (AC38). A refusal after
+    the files were rewritten restores their previous bytes, so a failed withhold commits nothing and leaves
+    the working tree as it found it.
     """
-    if args.need is not None:
-        sys.stderr.write("usage: withhold --need is not yet implemented\n")
+    if args.need is not None and args.task is not None:
+        sys.stderr.write("usage: withhold takes --task or --need, not both\n")
         return ExitCode.USAGE
+    if args.need is not None:
+        return _withhold_need(args, workspace, cfg, clock)
     if args.task is None or args.seq is None or not args.field or not args.rule or args.reason is None:
         sys.stderr.write("usage: withhold takes --task, --seq, --field, --rule and --reason\n")
         return ExitCode.USAGE

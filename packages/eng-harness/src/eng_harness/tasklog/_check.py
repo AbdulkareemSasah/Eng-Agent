@@ -23,7 +23,7 @@ from pathlib import Path
 from pydantic import TypeAdapter, ValidationError
 
 from eng_harness.tasklog._git import LOG_EMAIL, LOG_NAME, CommitError, commit_meta, unpushed_commits
-from eng_harness.tasklog._guard import GuardRefusalError, guard_record
+from eng_harness.tasklog._guard import GuardRefusalError, guard_record, guard_triage_line
 from eng_harness.tasklog._records import (
     SEQ_MIN,
     DidInstead,
@@ -34,6 +34,8 @@ from eng_harness.tasklog._records import (
     TaskClosed,
     TaskOpened,
     TaskRecord,
+    TriageLine,
+    TriageWithheldAfter,
     WithheldAfter,
 )
 from eng_harness.tasklog._render import render_story
@@ -45,9 +47,11 @@ __all__ = [
     "check_session",
     "check_staged",
     "check_task_file",
+    "check_triage_file",
     "check_unpushed",
     "close_refusals",
     "task_files",
+    "triage_files",
 ]
 
 _LF = b"\n"
@@ -80,6 +84,10 @@ _NUMBER_IN_TEXT = re.compile(r"\b\d+(?:\.\d+)?\s?(?:%|[A-Za-z]+)|\b\d+\.\d+\b")
 """A digit followed by a unit token, or a decimal number (TLW001, spec 0015 4.3 numbers rule)."""
 _RECORDS = TypeAdapter(TaskRecord)
 """Validates task-record lines (spec 0015 4.3)."""
+_TRIAGE = TypeAdapter(TriageLine)
+"""Validates triage lines (spec 0015 4.3.1)."""
+_STAGED_TRIAGE_PATH = re.compile(r"tasklog/triage/(need_[0-9A-Za-z_]+)\.jsonl", re.ASCII)
+"""A staged triage file: the named need's file only (TLC008, spec 0015 4.10)."""
 _STAGED_TASK_PATH = re.compile(
     r"tasklog/tasks/[0-9]{4}/[0-9]{2}/(task_[0-9A-Z]+)/(?:records\.jsonl|STORY\.md)", re.ASCII
 )
@@ -120,6 +128,11 @@ def task_files(worktree: Path) -> list[Path]:
     return sorted((worktree / "tasklog" / "tasks").glob("*/*/*/records.jsonl"))
 
 
+def triage_files(worktree: Path) -> list[Path]:
+    """Every triage file of the log worktree, in path order (spec 0015 4.2, 4.3.1)."""
+    return sorted((worktree / "tasklog" / "triage").glob("need_*.jsonl"))
+
+
 def _lines(records_file: Path) -> list[bytes]:
     """The non-empty lines of `records_file`; a missing file has none (spec 0015 4.2)."""
     if not records_file.is_file():
@@ -135,17 +148,25 @@ def _parse(lines: Sequence[bytes]) -> list[TaskRecord] | None:
         return None
 
 
+def _parse_triage(lines: Sequence[bytes]) -> list[TriageLine] | None:
+    """The validated triage lines, or `None` when one line is not a valid triage line (TLC001, spec 0015 4.3.1)."""
+    try:
+        return [_TRIAGE.validate_json(line) for line in lines]
+    except ValidationError:
+        return None
+
+
 def _sha(data: bytes) -> str:
     """The SHA-256 of `data` as lowercase hex."""
     return hashlib.sha256(data).hexdigest()
 
 
-def _chain(task_id: str, lines: Sequence[bytes], records: Sequence[TaskRecord]) -> list[Finding]:
+def _chain(task_id: str, lines: Sequence[bytes], records: Sequence[TaskRecord | TriageLine]) -> list[Finding]:
     """TLC001 for seq and the hash chain; a line named by a later `withheld_after` may chain from its original hash."""
     findings: list[Finding] = []
     named: dict[int, set[str]] = {}
     for record in records:
-        if isinstance(record, WithheldAfter):
+        if isinstance(record, WithheldAfter | TriageWithheldAfter):
             named.setdefault(record.target_seq, set()).add(record.line_sha256_before)
     accepted = {_ZERO_SHA256}
     for index, (line, record) in enumerate(zip(lines, records, strict=True)):
@@ -168,15 +189,16 @@ def _field_text(dump: object, dotted: str) -> str | None:
     return node if isinstance(node, str) else None
 
 
-def _withheld_findings(task_id: str, records: Sequence[TaskRecord]) -> list[Finding]:
+def _withheld_findings(task_id: str, records: Sequence[TaskRecord | TriageLine]) -> list[Finding]:
     """TLC001 for each `withheld_after`: its line must exist and hold its marker in the named field (spec 0015 4.4).
 
     The marker is the exact `<withheld:<rule>:<12 hex of span_sha256>>` of that record, and the target must
-    precede it; the chain half of the check (against `line_sha256_before`) is `_chain`'s.
+    precede it; the chain half of the check (against `line_sha256_before`) is `_chain`'s. Runs over task
+    records and triage lines alike (spec 0015 4.3.1, 4.10).
     """
     findings: list[Finding] = []
     for record in records:
-        if not isinstance(record, WithheldAfter):
+        if not isinstance(record, WithheldAfter | TriageWithheldAfter):
             continue
         index = record.target_seq - SEQ_MIN
         if record.target_seq >= record.seq or not 0 <= index < len(records):
@@ -257,6 +279,20 @@ def _guard_findings(task_id: str, records: Sequence[TaskRecord]) -> list[Finding
     return findings
 
 
+def _triage_guard_findings(need_id: str, lines: Sequence[TriageLine]) -> list[Finding]:
+    """TLC009 over triage lines: the guard re-run refuses nothing and would withhold nothing new (4.3.1, 4.10)."""
+    findings: list[Finding] = []
+    for line in lines:
+        try:
+            guarded = guard_triage_line(line)
+        except GuardRefusalError as err:
+            findings.append(Finding("TLC009", need_id, str(err)))
+            continue
+        if guarded != line:
+            findings.append(Finding("TLC009", need_id, f"seq {line.seq} holds a span that is not withheld"))
+    return findings
+
+
 def _en_texts(node: object) -> Iterator[tuple[str, str]]:
     """Every `*_en` string of a dumped record, with its field name."""
     if isinstance(node, dict):
@@ -279,6 +315,16 @@ def _text_warnings(task_id: str, records: Sequence[TaskRecord]) -> list[Finding]
                 findings.append(Finding("TLW001", task_id, f"seq {record.seq} holds a number in {field}"))
         if isinstance(record, OwnerWords) and record.lang != _ENGLISH and _QUESTION_RUN in record.text:
             findings.append(Finding("TLW002", task_id, f"seq {record.seq} owner words may be lost to encoding"))
+    return findings
+
+
+def _triage_text_warnings(need_id: str, lines: Sequence[TriageLine]) -> list[Finding]:
+    """TLW001 over triage lines: a number in a `*_en` field (spec 0015 4.3.1 numbers rule)."""
+    findings: list[Finding] = []
+    for line in lines:
+        for field, text in _en_texts(line.model_dump(mode="json")):
+            if _NUMBER_IN_TEXT.search(text):
+                findings.append(Finding("TLW001", need_id, f"seq {line.seq} holds a number in {field}"))
     return findings
 
 
@@ -316,6 +362,23 @@ def check_task_file(worktree: Path, records_file: Path, *, now: datetime.datetim
     return tuple(findings)
 
 
+def check_triage_file(worktree: Path, triage_file: Path) -> tuple[Finding, ...]:
+    """Run TLC001 and TLC009 over one triage file, as over `records.jsonl` (spec 0015 4.3.1, 4.10)."""
+    need_id = triage_file.stem
+    lines = _lines(triage_file)
+    parsed = _parse_triage(lines)
+    if parsed is None:
+        where = triage_file.relative_to(worktree).as_posix()
+        return (Finding("TLC001", need_id, f"{where}: a line is not a valid triage line"),)
+    findings = [
+        *_chain(need_id, lines, parsed),
+        *_withheld_findings(need_id, parsed),
+        *_triage_guard_findings(need_id, parsed),
+        *_triage_text_warnings(need_id, parsed),
+    ]
+    return tuple(findings)
+
+
 def check_session(worktree: Path, since: str) -> tuple[Finding, ...]:
     """TLC005: every task opened at or after `since` is closed or handed off (spec 0015 4.10)."""
     findings: list[Finding] = []
@@ -333,33 +396,55 @@ def check_session(worktree: Path, since: str) -> tuple[Finding, ...]:
     return tuple(findings)
 
 
-def _staged_task_id(path: str, named: Sequence[str]) -> str:
+def _staged_task_id(path: str, named: Sequence[str], named_needs: Sequence[str] = ()) -> str:
     """The task a staged `path` belongs to: its folder's task, else the first named task, else empty (TLC008)."""
     match = _STAGED_ANY_TASK.match(path)
     if match is not None:
         return match.group(1)
-    return named[0] if named else ""
+    triage_match = _STAGED_TRIAGE_PATH.fullmatch(path)
+    if triage_match is not None:
+        return triage_match.group(1)
+    if named:
+        return named[0]
+    return named_needs[0] if named_needs else ""
 
 
-def check_staged(worktree: Path, task_ids: Sequence[str]) -> tuple[Finding, ...]:
-    """TLC008: only the named tasks' log files under `tasklog/` are staged in the worktree (spec 0015 4.10).
+def check_staged(worktree: Path, task_ids: Sequence[str], need_ids: Sequence[str] = ()) -> tuple[Finding, ...]:
+    """TLC008: only the named tasks' log files, or the named needs' triage files, are staged (spec 0015 4.10).
 
-    An empty index passes. A staged path outside a named task folder, or a file of a named task folder that is
-    neither `records.jsonl` nor `STORY.md`, is one finding naming the path, never its contents.
+    An empty index passes. A staged path outside a named task folder, a file of a named task folder that is
+    neither `records.jsonl` nor `STORY.md`, or a triage file of a need that was not named, is one finding
+    naming the path, never its contents.
     """
     result = _git(worktree, "diff", "--cached", "--name-only", "-z")
     if result.returncode != _GIT_OK:
-        first = task_ids[0] if task_ids else ""
+        first = task_ids[0] if task_ids else (need_ids[0] if need_ids else "")
         return (Finding("TLC008", first, "staged changes cannot be read"),)
     findings: list[Finding] = []
     named = set(task_ids)
+    named_needs = set(need_ids)
     for path in result.stdout.split("\0"):
         if not path:
+            continue
+        triage_match = _STAGED_TRIAGE_PATH.fullmatch(path)
+        if triage_match is not None:
+            if triage_match.group(1) not in named_needs:
+                findings.append(
+                    Finding(
+                        "TLC008",
+                        triage_match.group(1),
+                        f"staged path is not a named need triage file: {path}",
+                    )
+                )
             continue
         match = _STAGED_TASK_PATH.fullmatch(path)
         if match is None or match.group(1) not in named:
             findings.append(
-                Finding("TLC008", _staged_task_id(path, task_ids), f"staged path is not a named task log: {path}")
+                Finding(
+                    "TLC008",
+                    _staged_task_id(path, task_ids, need_ids),
+                    f"staged path is not a named task log: {path}",
+                )
             )
     return tuple(findings)
 

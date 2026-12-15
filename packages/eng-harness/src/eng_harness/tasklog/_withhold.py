@@ -19,12 +19,12 @@ from eng_contract.canonical import canonical_json
 from pydantic import TypeAdapter
 
 from eng_harness._runlock import RunLock
-from eng_harness.tasklog._guard import _RULES, FINGERPRINT_DIGITS, guard_record
-from eng_harness.tasklog._records import SEQ_MIN, TaskRecord, WithheldAfter
+from eng_harness.tasklog._guard import _RULES, FINGERPRINT_DIGITS, guard_record, guard_triage_line
+from eng_harness.tasklog._records import SEQ_MIN, TaskRecord, TriageLine, TriageWithheldAfter, WithheldAfter
 from eng_harness.tasklog._render import render_story
 from eng_harness.tasklog._store import MAX_FILE_BYTES
 
-__all__ = ["WithholdError", "apply_withhold", "marker_for", "withhold_span"]
+__all__ = ["WithholdError", "apply_withhold", "apply_withhold_need", "marker_for", "withhold_span"]
 
 _LF = b"\n"
 """Line terminator of the log files (spec 0015 4.2)."""
@@ -172,5 +172,88 @@ def apply_withhold(
         _write_fsynced(records_file, new_raw)
         _write_fsynced(records_file.parent / "STORY.md", story)
         return stored
+    finally:
+        lock.release()
+
+
+def apply_withhold_need(
+    triage_file: Path,
+    locks: Path,
+    *,
+    seq: int,
+    field: str,
+    rule: str,
+    reason_en: str,
+    at: str,
+) -> TriageWithheldAfter:
+    """Withhold one span of line `seq` of `triage_file`, append `withheld_after` (spec 0015 4.3.1, 4.4).
+
+    The triage twin of `apply_withhold`: everything happens under the need's lock, the target line changes
+    only in the named span, the appended line chains from the last line as rewritten, and a refusal writes
+    nothing. A triage file has no STORY.md to re-render. The one log-only commit is the caller's, through
+    `_git.py` with the triage subject (ADR D5 has no withhold form for a need).
+
+    Raises:
+        RunLocked: another writer holds the need's lock.
+        WithholdError: the line, field or span named does not exist, the file would pass the cap, or a stored
+            line is not a valid triage line (the identifier named is the need id).
+    """
+    adapter = TypeAdapter(TriageLine)
+    raw = triage_file.read_bytes()
+    lines = [line for line in raw.split(_LF) if line]
+    parsed = [adapter.validate_json(line) for line in lines]
+    need_id = parsed[0].need_id if parsed else ""
+    index = seq - SEQ_MIN
+    if not 0 <= index < len(parsed):
+        raise WithholdError(need_id, seq, field, rule, "no such seq")
+    target = parsed[index]
+    payload = adapter.dump_python(target, mode="json")
+    located = _field_parent(payload, field)
+    if located is None:
+        raise WithholdError(need_id, seq, field, rule, "no such field")
+    parent, key = located
+    current = parent.get(key)
+    if not isinstance(current, str):
+        raise WithholdError(need_id, seq, field, rule, "the field holds no text")
+    cleaned, span_sha256 = withhold_span(need_id, seq, field, rule, current)
+    parent[key] = cleaned
+    rewritten = adapter.validate_python(payload)
+    line_sha256_before = hashlib.sha256(lines[index] + _LF).hexdigest()
+    lock_dir = locks / need_id
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    lock = RunLock(lock_dir)
+    lock.acquire()
+    try:
+        current_raw = triage_file.read_bytes()
+        current_lines = [line for line in current_raw.split(_LF) if line]
+        if len(current_lines) != len(lines) or current_lines[index] != lines[index]:
+            raise WithholdError(need_id, seq, field, rule, "the file changed while reading it")
+        new_lines = [*lines]
+        new_lines[index] = canonical_json(adapter.dump_python(rewritten, mode="json"))
+        draft = TriageWithheldAfter(
+            schema="harness.tasklog_triage/1",
+            need_id=need_id,
+            seq=len(parsed) + _SEQ_STEP,
+            at=at,
+            by=_HARNESS_BY,
+            redactions=[],
+            prev_sha256=hashlib.sha256(new_lines[-1] + _LF).hexdigest(),
+            kind="withheld_after",
+            target_seq=seq,
+            field=field,
+            rule=rule,
+            span_sha256=span_sha256,
+            line_sha256_before=line_sha256_before,
+            reason_en=reason_en,
+        )
+        guarded = guard_triage_line(draft)
+        if not isinstance(guarded, TriageWithheldAfter):
+            raise WithholdError(need_id, seq, field, rule, "the guard changed the record kind")
+        appended = canonical_json(adapter.dump_python(guarded, mode="json"))
+        new_raw = _LF.join([*new_lines, appended]) + _LF
+        if len(new_raw) > MAX_FILE_BYTES:
+            raise WithholdError(need_id, seq, field, rule, "task log file is full")
+        _write_fsynced(triage_file, new_raw)
+        return guarded
     finally:
         lock.release()
