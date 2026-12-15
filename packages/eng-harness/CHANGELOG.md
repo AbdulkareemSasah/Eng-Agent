@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- B-681 (plan 0017 T15): the safe-mcp dispatch in `build_ports`: a server section with `adapter = "safe-mcp"` gets the SAFE run host port over the T3 session operations and the T5 state reader, plus the `SafeToolPort` with its error mapper and the `safe_get_server_info` build expectation (`adapters/__init__.py`).
 - B-745 (plan 0017 T14): `SafeToolPort` serving the footing stage's writes, save, analysis and result reads through `ctx.tool` (`safe_assign_joint_loads` and `safe_define_load_combinations` as one server batch per engine step under the journaled `op_id` with the T7 read-back, durable ledger pre-image and reconcile; `safe_save_model`; `safe_run_analysis` on the long class with `safe_get_analysis_status`, `safe_get_soil_pressures` and `safe_get_base_reactions`), the `_edits.py` preparation factored into reusable validation/order/chunking and single-batch sends, and the served allowlist entries.
 - B-764 (plan 0019 T3): parse Revit-MCP structured reply envelopes, map pinned server warnings and provenance, and convert supported metric suffixes through `eng_contract.units`.
 - B-831 (plan 0016 T14): the ETABS steel and concrete design rows of `etabs_get_design_results` store raw and unchanged as `harness.csi_design_results/1` (never a verdict), so `harness.host_design_verdicts` maps one host verdict per row.

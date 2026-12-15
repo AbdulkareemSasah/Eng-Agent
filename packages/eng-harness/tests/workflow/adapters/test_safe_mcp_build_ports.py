@@ -1,0 +1,289 @@
+"""SAFE ports wired by `build_ports` (plan 0017 T15; spec 0017 AC28, section 3.8).
+
+A server section with `adapter = "safe-mcp"` gets the run host port over the T3 session
+operations with the T5 state reader and the T14 `SafeToolPort`. The first test runs no host
+program: it checks the wiring, the descriptors and the refusal of a tool outside the served
+set, with nothing sent. The others run against the SAFE fake as a real process over stdio
+(the lead runs them on Linux, or in WSL on Windows). The adapter imports are inside the
+tests so a missing module fails the test.
+"""
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import anyio
+import pytest
+from eng_contract.envelope import FailureEnvelope, SuccessEnvelope
+from eng_contract.errors import ContractError, ErrorCode
+from eng_contract.ids import FixedClock, SeededIdSource
+from eng_contract.store import LocationClass, ResultStore, Workspace
+
+from eng_harness.adapters import build_ports
+from eng_harness.servers._platform import platform_inspector, platform_launcher
+from workflow.adapters._safe_mcp_case import SafeLaunchInspector, make_safe_config, safe_calls
+from workflow.adapters.test_safe_mcp_read_state import PARTS, STATUS_KIND
+
+_SEED_RESULTS = {  # the fake's seeded analysis results (soil pressures and base reactions)
+    "model": {
+        "soil_pressures": [
+            {
+                "area": "A1",
+                "joint": "P1",
+                "spring": "SOIL",
+                "load_case": "CASE1",
+                "step_type": "",
+                "step_num": 0.0,
+                "ks_kN_m3": 20000.0,
+                "u3_mm": -3.0,
+                "nonlinearity": "compression_only",
+            }
+        ],
+        "base_reactions": {
+            "centroid_x_mm": 3000.0,
+            "centroid_y_mm": 3000.0,
+            "centroid_z_mm": 0.0,
+            "items": [
+                {
+                    "load_case": "CASE1",
+                    "step_type": "",
+                    "step_num": 0.0,
+                    "fx_kN": 1.0,
+                    "fy_kN": 0.0,
+                    "fz_kN": 300.0,
+                    "mx_kNm": 0.0,
+                    "my_kNm": 0.0,
+                    "mz_kNm": 0.0,
+                }
+            ],
+        },
+    }
+}
+
+
+def _ports(
+    tmp_path: Path,
+    control: Path,
+    store: ResultStore,
+    run_dir: Path,
+    clock: FixedClock,
+    ids: SeededIdSource,
+    *,
+    files: dict[str, Path] | None = None,
+) -> Any:
+    """The wired ports over the fake; the inspector knows this test process as the engine."""
+    inspector = SafeLaunchInspector(control)
+    engine = platform_inspector().identity(os.getpid())
+    assert engine is not None
+    inspector.running[os.getpid()] = engine
+    workspace = Workspace(root=tmp_path / "ws", classification=LocationClass.LOCAL)
+    return build_ports(
+        make_safe_config(tmp_path, control),
+        workspace,
+        store,
+        run_dir,
+        clock,
+        ids,
+        inspector=inspector,
+        launcher=platform_launcher(platform_inspector()),
+        lock_dir=tmp_path / "locks",
+        files=files or {},
+    )
+
+
+def test_safe_section_wires_host_and_tool_ports(
+    tmp_path: Path,
+    control: Path,
+    store: ResultStore,
+    run_dir: Path,
+    clock: FixedClock,
+    ids: SeededIdSource,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AC28: the SAFE server section is wired to its host and tool ports; unserved tools send nothing."""
+    from eng_harness.adapters import SafeRunHostPort
+    from eng_harness.adapters.safe_mcp._tools import SafeToolPort
+
+    async def body() -> None:
+        ports = _ports(tmp_path, control, store, run_dir, clock, ids)
+        assert isinstance(ports.host_port, SafeRunHostPort)
+        assert isinstance(ports.tool_port, SafeToolPort)
+        assert (await ports.tool_port.describe("safe_run_analysis")).name == "safe_run_analysis"
+        assert (await ports.tool_port.describe("safe_read_model_state")).name == "safe_read_model_state"
+        with pytest.raises(ContractError) as raised:
+            await ports.tool_port.describe("safe_run_plan")
+        assert raised.value.detail.code == ErrorCode.INVALID_ARGUMENT
+        assert raised.value.detail.field == "tool"
+        sent: list[str] = []
+        send = ports.servers.call
+
+        async def record(server: str, role: str, name: str, arguments: Any, effect: Any) -> Any:
+            sent.append(name)
+            return await send(server, role, name, arguments, effect)
+
+        monkeypatch.setattr(ports.servers, "call", record)
+        refused = await ports.tool_port.call("safe_run_plan", {"model": "model"}, op_id="op-refused", model=None)
+        assert isinstance(refused, FailureEnvelope), refused
+        assert refused.error.code == ErrorCode.INVALID_ARGUMENT
+        assert refused.error.field == "tool"
+        assert sent == []
+
+    anyio.run(body)
+
+
+def test_composed_read_served_through_build_ports(
+    tmp_path: Path,
+    control: Path,
+    store: ResultStore,
+    run_dir: Path,
+    clock: FixedClock,
+    ids: SeededIdSource,
+) -> None:
+    """AC28: the composed model read answers through the port that `build_ports` wires, over the fake."""
+    from eng_harness.adapters import SafeRunHostPort
+
+    async def body() -> None:
+        original = tmp_path / "model.FDB"
+        original.write_bytes(b"synthetic safe model")
+        ports = _ports(tmp_path, control, store, run_dir, clock, ids, files={"model": original})
+        host = ports.host_port
+        assert isinstance(host, SafeRunHostPort)
+        async with ports:
+            copy_key = await host.working_copy("model", tmp_path / "copies")
+            assert copy_key == "model@copy"
+            answer = await ports.tool_port.call(
+                "safe_read_model_state", {"model": copy_key}, op_id=ids.new_ulid(), model=copy_key
+            )
+        assert isinstance(answer, SuccessEnvelope), answer
+        assert answer.kind == STATUS_KIND
+        assert set(answer.summary) == set(PARTS)
+        for key, kind in PARTS.items():
+            assert store.get(answer.summary[key]).kind == kind, key
+
+    anyio.run(body)
+
+
+def test_end_to_end_cycle_through_build_ports(
+    tmp_path: Path,
+    control: Path,
+    store: ResultStore,
+    run_dir: Path,
+    clock: FixedClock,
+    ids: SeededIdSource,
+) -> None:
+    """AC28: composed read, one loads batch, save, analysis, status and results, first call to last stored result."""
+    from eng_harness.adapters import SafeRunHostPort
+
+    control.write_text(json.dumps({"faults": [], "seed": _SEED_RESULTS}), encoding="utf-8")
+
+    async def body() -> None:
+        original = tmp_path / "model.FDB"
+        original.write_bytes(b"synthetic safe model")
+        ports = _ports(tmp_path, control, store, run_dir, clock, ids, files={"model": original})
+        host = ports.host_port
+        assert isinstance(host, SafeRunHostPort)
+        async with ports:
+            copy_key = await host.working_copy("model", tmp_path / "copies")
+            located = await host.locate(copy_key)
+            assert located is not None
+            assert located.program == "SAFE"
+            state = await host.model_state(copy_key, located.instance_id)
+            assert state.loaded
+            assert state.fingerprint
+            assert state.model_id is not None
+
+            read = await ports.tool_port.call(
+                "safe_read_model_state", {"model": copy_key}, op_id=ids.new_ulid(), model=copy_key
+            )
+            assert isinstance(read, SuccessEnvelope), read
+            assert read.kind == STATUS_KIND
+            assert set(read.summary) == set(PARTS)
+
+            load_op = ids.new_ulid()
+            loads = await ports.tool_port.call(
+                "safe_assign_joint_loads",
+                {
+                    "model": copy_key,
+                    "loads": [
+                        {
+                            "joint": "P1",
+                            "pattern": "Dead",
+                            "FX_kN": 10.0,
+                            "FY_kN": 20.0,
+                            "FZ_kN": -150.0,
+                            "MX_kNm": 1.0,
+                            "MY_kNm": 2.0,
+                            "MZ_kNm": 3.0,
+                        }
+                    ],
+                },
+                op_id=load_op,
+                model=copy_key,
+            )
+            assert isinstance(loads, SuccessEnvelope), loads
+
+            saved = await ports.tool_port.call(
+                "safe_save_model", {"model": copy_key}, op_id=ids.new_ulid(), model=copy_key
+            )
+            assert isinstance(saved, SuccessEnvelope), saved
+
+            ran = await ports.tool_port.call(
+                "safe_run_analysis", {"model": copy_key}, op_id=ids.new_ulid(), model=copy_key
+            )
+            assert isinstance(ran, SuccessEnvelope), ran
+            assert store.get(ran.result_id).payload["value"]["data"]["locked"] is True
+
+            status = await ports.tool_port.call(
+                "safe_get_analysis_status", {"model": copy_key}, op_id=ids.new_ulid(), model=copy_key
+            )
+            assert isinstance(status, SuccessEnvelope), status
+            assert status.kind == "harness.safe_analysis_status/1"
+            assert status.data["locked"] is True
+            assert "CASE1" in {row["case"] for row in status.data["cases"]}
+
+            soil = await ports.tool_port.call(
+                "safe_get_soil_pressures",
+                {"model": copy_key, "load_cases": ["CASE1"]},
+                op_id=ids.new_ulid(),
+                model=copy_key,
+            )
+            assert isinstance(soil, SuccessEnvelope), soil
+            assert soil.kind == "harness.safe_soil_pressures/1"
+            assert soil.data["rows"][0]["pressure_kPa"] == pytest.approx(60.0)
+
+            base = await ports.tool_port.call(
+                "safe_get_base_reactions",
+                {"model": copy_key, "load_cases": ["CASE1"]},
+                op_id=ids.new_ulid(),
+                model=copy_key,
+            )
+            assert isinstance(base, SuccessEnvelope), base
+            assert base.kind == "harness.base_reactions/1"
+            assert base.data["rows"][0]["FZ_kN"] == pytest.approx(300.0)
+            assert base.data["centroid_x_mm"] == pytest.approx(3000.0)
+
+        # From the first call to the last stored result: every answer is stored, and the
+        # fake saw the batch under the journaled op_id in the cycle's order.
+        for answer in (read, loads, saved, ran, status, soil, base):
+            assert store.get(answer.result_id).kind == answer.kind
+        sent = safe_calls(control)
+        assign = [call for call in sent if call["tool"] == "safe_assign_joint_loads"]
+        assert len(assign) == 1
+        assert assign[0]["op_id"] == load_op
+        order = [
+            "safe_assign_joint_loads",
+            "safe_save_model",
+            "safe_run_analysis",
+            "safe_get_analysis_status",
+            "safe_get_soil_pressures",
+            "safe_get_base_reactions",
+        ]
+        # The assign batch and its read-back precede the save; analysis then precedes its reads.
+        # (The read-back itself reads the status, so the status tool appears before the save too.)
+        first = {tool: next(index for index, call in enumerate(sent) if call["tool"] == tool) for tool in order}
+        assert first["safe_assign_joint_loads"] < first["safe_save_model"] < first["safe_run_analysis"]
+        after_run = [call["tool"] for call in sent[first["safe_run_analysis"] + 1 :]]
+        assert [tool for tool in after_run if tool in order[3:]] == order[3:]
+
+    anyio.run(body)
