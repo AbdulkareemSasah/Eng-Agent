@@ -214,9 +214,11 @@ def test_taken_lock_reads_the_previous_record_once(tmp_path: Path) -> None:
 
 
 def test_refusal_without_a_readable_record(tmp_path: Path) -> None:
-    first, second = _locks(tmp_path, "run-A"), _locks(tmp_path, "run-B", engine_pid=12)
+    # A record torn by a crash reads as `b"not json"` after the lock byte; it is scripted through the
+    # read seam because Windows refuses a write to the held lock file (byte 0 is locked there).
+    first = _locks(tmp_path, "run-A")
     first.acquire("ETABS", INSTANCE)
-    first.path("ETABS", INSTANCE).write_bytes(b"\0not json")  # a record torn by a crash; byte 0 is the lock byte
+    second, _sleeps, _reads = _scripted_locks(tmp_path, [b"not json"] * _RECORD_READ_ATTEMPTS)
     with pytest.raises(ContractError, match="unknown") as refused:
         second.acquire("ETABS", INSTANCE)
     assert refused.value.detail.code is ErrorCode.HOST_LOCKED
