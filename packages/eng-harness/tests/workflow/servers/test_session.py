@@ -20,6 +20,7 @@ import pytest
 from eng_contract.errors import ErrorCode
 from eng_contract.ids import FixedClock, SeededIdSource
 from eng_contract.store import LocationClass, ModelStateStore, Workspace
+from helpers.server_wrapper import server_wrapper
 
 from eng_harness.adapters._identity import IdentityStore
 from eng_harness.adapters.csi import csi_allowlist
@@ -28,23 +29,23 @@ from eng_harness.errors import HarnessCode, RunRefused, ToolFailed
 from eng_harness.servers import CallEffect, ServerManager, ServersConfig
 from eng_harness.servers._buildcheck import BuildExpectation, tool_list_fingerprint
 from eng_harness.servers._hostlock import HostLocks
-from eng_harness.servers._launcher import JobPolicy, LaunchedProcess, LaunchSpec, PosixLauncher, ProcessLauncher
+from eng_harness.servers._launcher import JobPolicy, LaunchedProcess, LaunchSpec, ProcessLauncher
 from eng_harness.servers._platform import platform_inspector, platform_launcher
-from eng_harness.servers._procinfo import PosixProcessInspector, ProcessIdentity
+from eng_harness.servers._procinfo import ProcessIdentity
 
 ConfigFactory = Callable[..., ServersConfig]
 
 
 class RecordingLauncher:
-    """The POSIX launcher that remembers every process it started, in order."""
+    """The platform launcher that remembers every process it started, in order."""
 
     def __init__(self) -> None:
         self.started: list[LaunchedProcess] = []
         self.specs: list[LaunchSpec] = []
-        self._inner = PosixLauncher()
+        self._inner = platform_launcher(platform_inspector())
 
     def start(self, spec: LaunchSpec) -> LaunchedProcess:
-        """Start `spec` through the POSIX launcher and record the result."""
+        """Start `spec` through the platform launcher and record the result."""
         process = self._inner.start(spec)
         self.started.append(process)
         self.specs.append(spec)
@@ -131,7 +132,7 @@ def _arm(control: Path, *faults: dict[str, Any]) -> None:
 
 @pytest.fixture
 def launcher() -> RecordingLauncher:
-    """A recording POSIX launcher."""
+    """A recording platform launcher."""
     return RecordingLauncher()
 
 
@@ -145,7 +146,7 @@ def host(tmp_path: Path) -> Iterator[LaunchedProcess]:
         stderr_path=tmp_path / "host.stderr.log",
         job=JobPolicy.SERVER,
     )
-    process = PosixLauncher().start(spec)
+    process = platform_launcher(platform_inspector()).start(spec)
     yield process
     process.terminate_job()
     process.wait(10)
@@ -300,7 +301,7 @@ def test_shutdown_leaves_hosts(
     launcher: RecordingLauncher,
     host: LaunchedProcess,
 ) -> None:
-    inspector = PosixProcessInspector()
+    inspector = platform_inspector()
     host_identity = inspector.identity(host.pid)
     assert host_identity is not None
 
@@ -597,9 +598,7 @@ def test_idea_launcher_receives_no_audit_log(tmp_path: Path, launcher: Recording
     """
     from eng_harness.servers import ServerConfig
 
-    wrapper = tmp_path / "sasaah-idea-mcp"
-    wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{_paged(tmp_path)}" "$@"\n')
-    wrapper.chmod(0o755)
+    wrapper = server_wrapper(tmp_path, "sasaah-idea-mcp", _paged(tmp_path), {})
     section = ServerConfig.model_validate(
         {
             "adapter": "sasaah-idea-mcp",
@@ -631,9 +630,7 @@ def test_idea_statica_launcher_receives_argv(tmp_path: Path, launcher: Recording
     """Plan 0020 T1 (spec 0020 section 4.2): the launcher starts idea-statica-mcp with the argv it builds from the
     section: the toolsets, the route as host mode, the service URL and host instance, the timeouts from args, the run
     folder and the launcher constants. A wrapper program stands in for the server executable (the paged double)."""
-    wrapper = tmp_path / "idea-statica-mcp"
-    wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{_paged(tmp_path)}" "$@"\n')
-    wrapper.chmod(0o755)
+    wrapper = server_wrapper(tmp_path, "idea-statica-mcp", _paged(tmp_path), {})
     # The raw section is validated once, by ServersConfig, as the etabs-mcp and safe-mcp tests do: a normalized
     # ServerConfig instance passed back in is validated again, and its standalone pin is then refused.
     config = ServersConfig.model_validate(
@@ -883,9 +880,7 @@ def _idea_server(
     ctrl = control if control is not None else tmp_path / "idea-control.json"
     if not ctrl.exists():
         ctrl.write_text(json.dumps({"faults": [], "seed": {}}), encoding="utf-8")
-    wrapper = tmp_path / "sasaah-idea-mcp"
-    wrapper.write_text(f'#!/bin/sh\nexport SASAAH_IDEA_FAKE_CONTROL="{ctrl}"\nexec "{sys.executable}" "{fake}" "$@"\n')
-    wrapper.chmod(0o755)
+    wrapper = server_wrapper(tmp_path, "sasaah-idea-mcp", fake, {"SASAAH_IDEA_FAKE_CONTROL": str(ctrl)})
     from eng_harness.adapters.idea import idea_allowlist
 
     allowlist = idea_allowlist()
