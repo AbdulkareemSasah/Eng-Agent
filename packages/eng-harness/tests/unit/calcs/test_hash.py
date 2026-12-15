@@ -306,7 +306,8 @@ def test_own_digest_is_os_independent(fixtures: ModuleType, tmp_path: Path, monk
     definition = _calc_from(tmp_path, monkeypatch, fixtures, "import os\nx = 1\n", name="tmpmod")
     lf = _hash.module_hashes(definition, root=root)["tmpmod"]
     (tmp_path / "tmpmod.py").write_bytes(b"import os\r\nx = 1\r\n")
-    assert _hash.module_hashes(definition, root=root)["tmpmod"] == lf == hashlib.sha256(b"import os\nx = 1\n").hexdigest()
+    expected = hashlib.sha256(b"import os\nx = 1\n").hexdigest()
+    assert _hash.module_hashes(definition, root=root)["tmpmod"] == lf == expected
 
 
 @pytest.mark.parametrize(
