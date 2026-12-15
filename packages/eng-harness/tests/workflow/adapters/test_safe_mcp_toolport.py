@@ -93,6 +93,7 @@ def _port(
     ids: SeededIdSource,
     *,
     ledger: Any = None,
+    model_file: Callable[[str], Path | None] | None = None,
 ) -> Any:
     """The `SafeToolPort` over the fake (imported late so a missing module fails the test)."""
     from eng_harness.adapters._ledger import WriteLedger
@@ -109,6 +110,7 @@ def _port(
         ids=ids,
         check=CHECK,
         tolerance=lambda: _TOL,
+        model_file=model_file,
     )
 
 
@@ -122,6 +124,7 @@ def _run(
     body: Callable[[Any, _Recorder], Awaitable[None]],
     *,
     ledger: Any = None,
+    model_file: Callable[[str], Path | None] | None = None,
 ) -> None:
     """Run `body` with the port over the fake; the model is open before the first tool step."""
 
@@ -141,7 +144,9 @@ def _run(
                 CallEffect.WRITE,
             )
             recorder = _Recorder(manager)
-            await body(_port(recorder, config, store, run_dir, clock, ids, ledger=ledger), recorder)
+            await body(
+                _port(recorder, config, store, run_dir, clock, ids, ledger=ledger, model_file=model_file), recorder
+            )
 
     anyio.run(scenario)
 
@@ -598,3 +603,38 @@ def test_uncertain_batch_reconcile_uses_durable_pre_image(
         assert outcome.missing == ("P1/Dead",)
 
     _run(tmp_path, control, store, run_dir, clock, ids, body)
+
+
+def test_lost_save_reconciles_by_the_file(
+    tmp_path: Path,
+    control: Path,
+    store: ResultStore,
+    run_dir: Path,
+    clock: FixedClock,
+    ids: SeededIdSource,
+) -> None:
+    """Lane 12 (review 7.1): a lost save whose server answer is not `applied` (the real server
+    reconciles a completed save as `undetermined`) is decided by the model file itself against
+    the recorded pre-image: touched by the save is `applied`, untouched is `not_applied`."""
+    model_path = tmp_path / "run.FDB"  # the file `_run` opens
+
+    async def body(port: Any, recorder: _Recorder) -> None:
+        # The save applies on the fake (which rewrites the file) but the reply is lost; the armed
+        # reconcile_partial fault then makes the server answer `partial`, as the real server's
+        # defect answers `undetermined`/`not_applied` for a completed save.
+        case.arm_fault(control, "timeout_after_apply", "safe_save_model")
+        lost = await port.call("safe_save_model", {"model": "m"}, op_id="op-save-1", model="m")
+        assert isinstance(lost, FailureEnvelope), lost
+        assert lost.error.code is ErrorCode.TIMEOUT_UNKNOWN_OUTCOME
+        case.arm_fault(control, "reconcile_partial", "safe_reconcile_operation")
+        outcome = await port.reconcile("safe_save_model", {"model": "m"}, "op-save-1")
+        assert outcome.outcome == "applied", outcome.evidence
+
+        # A save lost before it applied leaves the file untouched: not_applied, safe to repeat.
+        case.arm_fault(control, "timeout_before_apply", "safe_save_model")
+        lost_again = await port.call("safe_save_model", {"model": "m"}, op_id="op-save-2", model="m")
+        assert isinstance(lost_again, FailureEnvelope), lost_again
+        outcome_again = await port.reconcile("safe_save_model", {"model": "m"}, "op-save-2")
+        assert outcome_again.outcome == "not_applied", outcome_again.evidence
+
+    _run(tmp_path, control, store, run_dir, clock, ids, body, model_file=lambda _key: model_path)

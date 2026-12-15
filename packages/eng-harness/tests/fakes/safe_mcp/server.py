@@ -1533,6 +1533,7 @@ def _save_model(args: dict[str, Any]) -> dict[str, Any]:
     def _apply() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
         assert STATE.model_path is not None
         STATE.dirty = False
+        Path(STATE.model_path).touch()  # the live server rewrites the file on save (lane 12)
         _touch_disk(STATE.model_path)
         modified = [
             {
@@ -1587,8 +1588,7 @@ def _save_model_as(args: dict[str, Any]) -> dict[str, Any]:
         old_id = STATE.model_id
         effective_id = STATE.mint_id() if as_working_copy else old_id
         dest.parent.mkdir(parents=True, exist_ok=True)
-        if not dest.is_file():
-            dest.touch()
+        dest.touch()  # the live server rewrites the file on save-as too (lane 12)
         STATE.model_path = path
         STATE.model_id = effective_id
         STATE.derived_from = old_id if as_working_copy else STATE.derived_from
