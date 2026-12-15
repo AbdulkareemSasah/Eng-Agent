@@ -1,23 +1,42 @@
-"""The review cycle of `column_design`, steps 3 to 10 (spec 0013 4.6; plan 0013 T11).
+"""The review cycle of `column_design`, steps 3 to 14 (spec 0013 4.6; plan 0013 T11 and T12).
 
 `column_cycle_once` composes the edit cycle's `read_state` and `run_and_summarize` blocks on etabs-mcp
 (`engineer_turn=False`, Q18) with selection, frame forces, demands, code checks and review, ending at the
-column turn. Steps 11 to 14 are T12. Values move by reference only; step errors pass through unchanged.
+column turn. `propose_and_apply` holds steps 11 to 14 after a `revise` turn: the proposal request, rounding
+per dimension, matching, the batched member decisions, the generated change set and the edit cycle's
+`apply_change_set` on etabs-mcp. Values move by reference only; step errors pass through unchanged.
 """
 
-from typing import Any
+from typing import Any, cast
 
 from eng_contract.refs import Ref
 from eng_contract.verdicts import VerdictStatus
 from pydantic import BaseModel, ConfigDict
 
 from eng_harness.block import block
-from eng_harness.workflows.column_design._points import COLUMN_POLICY, TurnAction, TurnState
-from eng_harness.workflows.column_design._requests import ColumnLayoutRequest, ColumnScopeRequest, request_refusal
+from eng_harness.ctx import DecisionRequest
+from eng_harness.rules.column_design import member_fail_matched, member_no_proposal
+from eng_harness.workflows.column_design._points import (
+    COLUMN_POLICY,
+    MemberAction,
+    MemberState,
+    ProposalState,
+    TurnAction,
+    TurnState,
+)
+from eng_harness.workflows.column_design._requests import (
+    ColumnLayoutRequest,
+    ColumnProposalRequest,
+    ColumnScopeRequest,
+    request_refusal,
+)
 from eng_harness.workflows.model_edit_cycle._cycle import (
+    ApplyInput,
     ReadInput,
+    Route,
     StateRefs,
     SummarizeInput,
+    apply_change_set,
     read_state,
     run_and_summarize,
 )
@@ -74,6 +93,9 @@ class CycleInput(_M):
 
 class CycleOutput(_M):
     state: StateRefs
+    diff: Ref
+    sections: Ref
+    materials: Ref
     selection: Ref
     analysis: Ref
     review: Ref
@@ -81,6 +103,39 @@ class CycleOutput(_M):
     designs: tuple[tuple[str, Ref], ...]
     verdicts: tuple[Ref, ...]
     turn: TurnAction
+
+
+class ProposalsAnswer(_M):
+    """The proposal screen: one field holding the `ColumnProposalRequest` object (the scope pattern)."""
+
+    proposals: ColumnProposalRequest
+
+
+class ChangedFrame(_M):
+    """One frame whose section the apply step wrote, with the sections before and after (spec 0013 AC22)."""
+
+    frame_id: str
+    from_section: str
+    to_section: str
+
+
+class ProposeInput(_M):
+    """Steps 11 to 14: model key, the cycle read and its diff, the selection, sections and review references."""
+
+    model: str
+    state: StateRefs
+    diff: Ref
+    selection: Ref
+    sections: Ref
+    review: Ref
+
+
+class ProposeOutput(_M):
+    """How the apply step ended, the frames it wrote and matched, and the generated change set reference."""
+
+    route: Route
+    changed: tuple[ChangedFrame, ...]
+    change_set: Ref | None
 
 
 class CheckInput(_M):
@@ -142,7 +197,7 @@ async def check_columns(ctx: Any, inp: CheckInput) -> Ref:
     return ref
 
 
-@block(name="column_cycle_once", version=1)
+@block(name="column_cycle_once", version=2)
 async def column_cycle_once(ctx: Any, inp: CycleInput) -> CycleOutput:
     """Steps 3 to 10 of one cycle: read, select, analyse and design, forces, demands, checks, review, turn."""
     read = await ctx.block(read_state, ReadInput(model=inp.model, previous=inp.previous_state, adapter=_ADAPTER))
@@ -217,6 +272,9 @@ async def column_cycle_once(ctx: Any, inp: CycleInput) -> CycleOutput:
     summaries = (summarized.analysis, *(ref for _, ref in summarized.designs), review)
     return CycleOutput(
         state=read.state,
+        diff=read.diff,
+        sections=parts["sections"],
+        materials=parts["materials"],
         selection=selection.ref,
         analysis=summarized.analysis,
         review=review,
@@ -225,3 +283,131 @@ async def column_cycle_once(ctx: Any, inp: CycleInput) -> CycleOutput:
         verdicts=summarized.verdicts,
         turn=turn.choice,
     )
+
+
+async def _rounded_size(ctx: Any, dim_ref: Ref) -> Ref:
+    """Step 12 rounding of one proposed dimension; the size reference points at `#/size` (spec 0013 4.4.4)."""
+    rounded = await ctx.calc("harness.section_round", {"required": dim_ref, "basis": ctx.basis.record_ref()})
+    return _ref(f"{rounded.ref.ref}#/size")
+
+
+def _dimension_ref(ctx: Any, base: str, position: int, dim: str, value: Any) -> Ref:
+    """The reference of one proposed dimension: the basis field for a basis value, the answer number for an input.
+
+    An input length holds its canonical number under `value_mm` (spec 0007 4.3.1), the key a reference reaches.
+    """
+    if value.source == "basis":
+        return cast(Ref, ctx.basis.ref(value.path))
+    return _ref(f"{base}/columns/{position}/required/{dim}/value_mm")
+
+
+@block(name="propose_and_apply", version=1)
+async def propose_and_apply(ctx: Any, inp: ProposeInput) -> ProposeOutput:
+    """Steps 11 to 14: proposals, rounding, matching, member decisions, change set, apply (spec 0013 4.6)."""
+    async for _ in ctx.attempts(ctx.basis.count("attempts.column_inputs")):
+        asked = await ctx.ask(ProposalsAnswer, title="Column proposals")
+        break
+    rows = await _data(ctx, inp.selection, "/columns")
+    positioned = {row["frame_id"]: (index, row) for index, row in enumerate(rows)}
+    base = asked.field_ref("proposals").ref
+    matches: dict[str, tuple[Ref, Any]] = {}
+    entries: list[dict[str, Any]] = []
+    for position, proposal in enumerate(asked.answer.proposals.columns):
+        found = positioned.get(proposal.frame_id)
+        if found is None:
+            await ctx.escalate("column_design: a proposal names a column outside the selection", (inp.selection,))
+        index, _row = cast(tuple[int, Any], found)
+        required = proposal.required
+        args: dict[str, Any] = {
+            "column": _ref(f"{inp.selection.ref}#/columns/{index}"),
+            "sections": inp.sections,
+            "basis": ctx.basis.record_ref(),
+        }
+        if hasattr(required, "b"):
+            args["size_b"] = await _rounded_size(ctx, _dimension_ref(ctx, base, position, "b", required.b))
+            args["size_h"] = await _rounded_size(ctx, _dimension_ref(ctx, base, position, "h", required.h))
+        else:
+            args["size_d"] = await _rounded_size(ctx, _dimension_ref(ctx, base, position, "D", required.D))
+        matched = await ctx.calc("harness.column_section_match", args)
+        data = await _data(ctx, matched.ref, "")
+        matches[proposal.frame_id] = (matched.ref, data)
+        entries.append(
+            {
+                "frame_id": proposal.frame_id,
+                "status": data["status"],
+                "section": data["section"],
+                "names": data["names"],
+            }
+        )
+    review_rows = await _data(ctx, inp.review, "/columns")
+    requests: list[DecisionRequest] = []
+    for row in review_rows:
+        held = matches.get(row["frame_id"])
+        refs = (inp.selection, inp.review, held[0]) if held is not None else (inp.selection, inp.review)
+        state = MemberState(
+            status=VerdictStatus(row["status"]),
+            host_status=VerdictStatus(row["host_status"]),
+            code_status=VerdictStatus(row["code_status"]),
+            has_not_checked=bool(row["not_checked"]),
+            proposal=ProposalState(held[1]["status"]) if held is not None else ProposalState.NONE,
+            refs=refs,
+        )
+        requests.append(
+            DecisionRequest(
+                "column_design_member_action",
+                MemberAction,
+                state,
+                (member_no_proposal, member_fail_matched),
+                COLUMN_POLICY,
+            )
+        )
+    decided = await ctx.decide_many(requests)
+    accepted = [
+        row["frame_id"]
+        for row, decision in zip(review_rows, decided, strict=True)
+        if decision.choice is MemberAction.CHANGE_SECTION
+    ]
+    change_set = await ctx.calc("harness.column_change_set", {"matches": entries, "accepted": accepted})
+    # The cycle's analysis locked the model; the apply writes under the host's rules, so delete the results
+    # first (an always-ask tool of this workflow: the engine asks before it runs). The fresh read also carries
+    # the working-copy identity the analysis created, which the read-back invariant needs on the before side.
+    fresh = await ctx.tool("etabs_read_model_state", {"model": inp.model})
+    if await _data(ctx, fresh.ref, "/locked"):
+        await ctx.tool("etabs_delete_analysis_results", {"model": inp.model, "all_cases": True})
+    fresh_state = StateRefs(
+        status=fresh.ref,
+        stories=_ref(fresh.summary["stories"]),
+        frames=_ref(fresh.summary["frames"]),
+        areas=_ref(fresh.summary["areas"]),
+        loads=_ref(fresh.summary["loads"]),
+        restraints=_ref(fresh.summary["restraints"]),
+        names=_ref(fresh.summary["loads"]),
+        sections=_ref(fresh.summary["sections"]),
+    )
+    applied = await ctx.block(
+        apply_change_set,
+        ApplyInput(
+            model=inp.model,
+            state=fresh_state,
+            diff=inp.diff,
+            change_set=change_set.ref,
+            adapter=_ADAPTER,
+        ),
+    )
+    changed: list[ChangedFrame] = []
+    if applied.route is Route.DONE and applied.readback is not None:
+        written = {
+            item["item_id"] for item in await _data(ctx, applied.readback, "/items") if item["result"] == "match"
+        }
+        for item in await _data(ctx, change_set.ref, "/items"):
+            if item["id"] in written:
+                frame_id = item["frames"][0]
+                changed.append(
+                    ChangedFrame(
+                        frame_id=frame_id,
+                        from_section=positioned[frame_id][1]["section"],
+                        to_section=item["section"],
+                    )
+                )
+    changed.sort(key=lambda row: row.frame_id)
+    return ProposeOutput(route=applied.route, changed=tuple(changed), change_set=change_set.ref)

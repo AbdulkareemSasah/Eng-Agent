@@ -25,7 +25,7 @@ def test_workflow_definitions() -> None:
     assert "column_design" in definitions, "column_design is missing from shipped block discovery"
     flow = definitions["column_design"]
     assert isinstance(flow, WorkflowDef)
-    assert flow.version == 1
+    assert flow.version == 2  # plan 0013 T12 added steps 11 to 14 and the design record; the block lock asks the bump
     assert dict(flow.min_server_builds) == {"etabs_mcp": etabs_mcp_allowlist().sasaah_commit}
     assert flow.always_ask == ("etabs_delete_analysis_results",)
     assert flow.copy_on_open is True
@@ -48,5 +48,5 @@ def test_workflow_definitions() -> None:
     lock_path = Path(eng_harness.__file__).with_name("blocks.lock.json")
     lock = json.loads(lock_path.read_text(encoding="utf-8"))
     assert [r for r in lock if r["name"] == "column_design"] == [
-        {"name": "column_design", "version": 1, "code_sha256": flow.code_sha256}
+        {"name": "column_design", "version": 2, "code_sha256": flow.code_sha256}
     ]
