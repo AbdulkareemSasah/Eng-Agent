@@ -40,9 +40,18 @@ from eng_harness.tasklog._git import (
     unstage_paths,
     withhold_subject,
 )
-from eng_harness.tasklog._guard import GuardRefusalError, guard_record
+from eng_harness.tasklog._guard import GuardRefusalError, guard_record, guard_triage_line
 from eng_harness.tasklog._hook import HookInstallError, install_hook, is_hook_in_place, shipped_hook_sha256
 from eng_harness.tasklog._ids import new_need_id, new_task_id
+from eng_harness.tasklog._needs import (
+    NeedSummary,
+    find_need,
+    forbidden_terms,
+    needs_inventory,
+    read_triage_lines,
+    task_records_for_need,
+    triage_file_for,
+)
 from eng_harness.tasklog._push import PushRefusedError, push_log_commits
 from eng_harness.tasklog._pushconf import PushFileError, default_push_file, read_push_file
 from eng_harness.tasklog._records import (
@@ -56,6 +65,7 @@ from eng_harness.tasklog._records import (
     TaskClosed,
     TaskOpened,
     TaskRecord,
+    Triaged,
     TriageLine,
 )
 from eng_harness.tasklog._store import (
@@ -63,6 +73,7 @@ from eng_harness.tasklog._store import (
     ClosedTaskError,
     TasklogFullError,
     append_record,
+    append_triage,
 )
 from eng_harness.tasklog._withhold import WithholdError, apply_withhold
 from eng_harness.tasklog._worktree import WorktreeRefusedError, _git, check_log_worktree
@@ -122,6 +133,12 @@ _FIRST_LINE = 1
 """Number of the first line of a batch file, used in usage messages."""
 _ORDINAL_STEP = 1
 """Step between consecutive seq numbers and need ordinals (spec 0015 4.2)."""
+_DEV_SESSION_PATTERN = re.compile(r"dev-session:.+")
+"""A development-session identity: `dev-session:<work item>` (spec 0015 4.5.1)."""
+_DATE_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}")
+"""A UTC date, for `digest --since` and the `released_on` day (spec 0015 4.5.1)."""
+_NEED_STATES = ("untriaged", "triaged", "answered")
+"""The states `needs --state` filters by, in report order (spec 0015 4.5.1)."""
 _LF = b"\n"
 _AT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 """Format of the `at` field of a record (spec 0015 4.3)."""
@@ -428,12 +445,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_triage.add_argument("--spec", type=str, default=None, help="Spec path")
     p_triage.add_argument("--plan", type=str, default=None, help="Plan path")
     p_triage.add_argument("--duplicate-of", type=str, default=None, help="Duplicate of need ID")
+    p_triage.add_argument(
+        "--as",
+        dest="dev_as",
+        type=str,
+        default=None,
+        help="Development-session identity (dev-session:<work item>)",
+    )
 
     # 22. release-public
     p_release = subparsers.add_parser("release-public", help="Release public need description")
     _add_common_options(p_release)
     p_release.add_argument("need_id", metavar="NEED", nargs="?", default=None, help="Need ID")
     p_release.add_argument("--reply-file", type=str, default=None, help="Reply file path")
+    p_release.add_argument(
+        "--as",
+        dest="dev_as",
+        type=str,
+        default=None,
+        help="Development-session identity (dev-session:<work item>)",
+    )
 
     # 23. answered
     p_answered = subparsers.add_parser("answered", help="Mark need answered")
@@ -441,6 +472,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_answered.add_argument("need_id", metavar="NEED", nargs="?", default=None, help="Need ID")
     p_answered.add_argument("--release", type=str, default=None, help="Release DIST==VER")
     p_answered.add_argument("--commit", type=str, default=None, help="Commit SHA")
+    p_answered.add_argument(
+        "--as",
+        dest="dev_as",
+        type=str,
+        default=None,
+        help="Development-session identity (dev-session:<work item>)",
+    )
 
     # 24. digest
     p_digest = subparsers.add_parser("digest", help="Digest of released needs")
@@ -1517,6 +1555,347 @@ def _cmd_withhold(
     return ExitCode.OK
 
 
+def _need_payload(need: NeedSummary) -> dict[str, Any]:
+    """The JSON form of one need: identifiers, category, state and outcomes, never an unreleased text (AC29)."""
+    return {
+        "need_id": need.need_id,
+        "task_id": need.task_id,
+        "category": need.category,
+        "target": need.target,
+        "gap_id": need.gap_id,
+        "state": need.state,
+        "outcome": need.outcome,
+        "release": need.release,
+    }
+
+
+def _cmd_needs(
+    args: argparse.Namespace,
+    workspace: Path,
+    cfg: TasklogSection,
+) -> int:
+    """Handle needs: the inventory grouped by category and target or gap id, by state (spec 0015 4.5.1, AC29)."""
+    inventory = needs_inventory(_worktree_of(cfg, workspace))
+    if args.state is not None:
+        inventory = [need for need in inventory if need.state == args.state]
+    counts = {state: sum(1 for need in inventory if need.state == state) for state in _NEED_STATES}
+    if args.json:
+        payload = {"needs": [_need_payload(need) for need in inventory], "counts": counts}
+        sys.stdout.write(json.dumps(payload) + "\n")
+        return ExitCode.OK
+    sys.stdout.write(
+        f"needs: {len(inventory)} (untriaged: {counts['untriaged']},"
+        f" triaged: {counts['triaged']}, answered: {counts['answered']})\n"
+    )
+    groups: dict[tuple[str, str], int] = {}
+    for need in inventory:
+        key = (need.category, need.key)
+        groups[key] = groups.get(key, 0) + 1
+    for (category, group), count in sorted(groups.items()):
+        sys.stdout.write(f"{category} {group}: {count}\n")
+    for need in inventory:
+        sys.stdout.write(
+            f"{need.need_id} {need.category} state={need.state} target={need.target or '-'} gap={need.gap_id or '-'}\n"
+        )
+    return ExitCode.OK
+
+
+def _cmd_digest(
+    args: argparse.Namespace,
+    workspace: Path,
+    cfg: TasklogSection,
+) -> int:
+    """Handle digest: ids, categories, counts and released `public_en` only (spec 0015 4.5.1, AC30)."""
+    if args.since is not None and _DATE_PATTERN.fullmatch(args.since) is None:
+        sys.stderr.write("usage: --since takes YYYY-MM-DD\n")
+        return ExitCode.USAGE
+    inventory = needs_inventory(_worktree_of(cfg, workspace))
+    if args.since is not None:
+        inventory = [need for need in inventory if need.at[:10] >= args.since]
+    counts = {state: sum(1 for need in inventory if need.state == state) for state in _NEED_STATES}
+    by_category: dict[str, int] = {}
+    for need in inventory:
+        by_category[need.category] = by_category.get(need.category, 0) + 1
+    released = [need for need in inventory if need.released_public_en is not None]
+    if args.json:
+        payload = {
+            "needs": len(inventory),
+            "counts": counts,
+            "by_category": by_category,
+            "released": [
+                {
+                    "need_id": need.need_id,
+                    "category": need.category,
+                    "state": need.state,
+                    "public_en": need.released_public_en,
+                }
+                for need in released
+            ],
+        }
+        sys.stdout.write(json.dumps(payload) + "\n")
+        return ExitCode.OK
+    sys.stdout.write("# Task-log digest\n\n")
+    sys.stdout.write(
+        f"needs: {len(inventory)} (untriaged: {counts['untriaged']},"
+        f" triaged: {counts['triaged']}, answered: {counts['answered']})\n\n"
+    )
+    sys.stdout.write("## By category\n\n")
+    if by_category:
+        for category in sorted(by_category):
+            sys.stdout.write(f"- {category}: {by_category[category]}\n")
+    else:
+        sys.stdout.write("- none\n")
+    sys.stdout.write("\n## Released needs\n\n")
+    if released:
+        for need in released:
+            text = " ".join((need.released_public_en or "").split())
+            sys.stdout.write(f"- {need.need_id} ({need.category}): {text}\n")
+    else:
+        sys.stdout.write("- none\n")
+    return ExitCode.OK
+
+
+def _dev_identity(explicit: str | None, lines: Sequence[TriageLine]) -> str | None:
+    """The development-session identity: `--as` when given, else the last triaged line's `by` (spec 0015 4.5.1)."""
+    if explicit is not None:
+        return explicit if _DEV_SESSION_PATTERN.fullmatch(explicit) else None
+    for line in reversed(lines):
+        if isinstance(line, Triaged) and _DEV_SESSION_PATTERN.fullmatch(line.by):
+            return line.by
+    return None
+
+
+def _append_triage_line(
+    worktree: Path,
+    workspace: Path,
+    need_id: str,
+    line: TriageLine,
+) -> TriageLine | int:
+    """Guard `line`, then append it to the need's triage file; the exit code on refusal (spec 0015 4.3.1, 6)."""
+    try:
+        guarded = guard_triage_line(line)
+    except GuardRefusalError as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    try:
+        return append_triage(triage_file_for(worktree, need_id), _locks_dir_path(workspace), guarded)
+    except RunLocked as err:
+        sys.stderr.write(f"locked: {err}\n")
+        return ExitCode.RUN_LOCKED
+    except TasklogFullError as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    except ValidationError:
+        sys.stderr.write(f"refused: TLC001 need {need_id}: a line is not a valid triage line\n")
+        return ExitCode.JOURNAL_INTEGRITY
+
+
+def _triage_base(need_id: str, by: str, clock: Clock) -> dict[str, Any]:
+    """The common fields of a triage line; `seq` and `prev_sha256` are assigned at append (spec 0015 4.3.1)."""
+    return {
+        "schema": "harness.tasklog_triage/1",
+        "need_id": need_id,
+        "seq": SEQ_MIN,
+        "at": _now_utc_str(clock),
+        "by": by,
+        "redactions": [],
+        "prev_sha256": _ZERO_SHA256,
+    }
+
+
+def _build_triage(payload: dict[str, Any]) -> TriageLine | None:
+    """Validate `payload` as a triage line; a refusal names failing fields, never their values (spec 0015 6)."""
+    try:
+        return _TRIAGE_ADAPTER.validate_python(payload)
+    except ValidationError as err:
+        fields = ", ".join(".".join(str(part) for part in item["loc"]) or "line" for item in err.errors())
+        sys.stderr.write(f"usage: invalid triage field(s): {fields}\n")
+        return None
+
+
+def _load_triage(worktree: Path, need_id: str) -> list[TriageLine] | int:
+    """The stored triage lines of `need_id`, or the exit code after naming the reason (spec 0015 4.3.1, 6)."""
+    try:
+        return read_triage_lines(triage_file_for(worktree, need_id))
+    except ValidationError:
+        sys.stderr.write(f"refused: TLC001 need {need_id}: a line is not a valid triage line\n")
+        return ExitCode.JOURNAL_INTEGRITY
+
+
+def _cmd_triage(
+    args: argparse.Namespace,
+    workspace: Path,
+    cfg: TasklogSection,
+    clock: Clock,
+) -> int:
+    """Handle triage: one `triaged` line in the need's triage file, development session only (4.3.1, AC29).
+
+    Requires `--public-en` and `--as dev-session:<work item>`; a `public_en` holding the need task's
+    project label or a model base name is refused, and a guard hit is refused naming field and rule.
+    Nothing is written on a refusal, and no other file is touched.
+    """
+    if not args.need_id or args.outcome is None or not args.public_en:
+        sys.stderr.write("usage: triage takes NEED, --outcome, --public-en and --as dev-session:<work item>\n")
+        return ExitCode.USAGE
+    if args.dev_as is None or _DEV_SESSION_PATTERN.fullmatch(args.dev_as) is None:
+        sys.stderr.write("usage: triage requires --as dev-session:<work item>\n")
+        return ExitCode.USAGE
+    issue: int | None = None
+    if args.issue is not None:
+        try:
+            issue = int(args.issue)
+        except ValueError:
+            sys.stderr.write("usage: --issue takes an issue number\n")
+            return ExitCode.USAGE
+    worktree = _worktree_of(cfg, workspace)
+    try:
+        records = task_records_for_need(worktree, args.need_id)
+    except ValidationError:
+        sys.stderr.write(f"refused: TLC001 need {args.need_id}: a line is not a valid task record\n")
+        return ExitCode.JOURNAL_INTEGRITY
+    if records is None:
+        sys.stderr.write(f"not found: need {args.need_id}\n")
+        return ExitCode.NOT_FOUND
+    folded = args.public_en.casefold()
+    if any(term and term.casefold() in folded for term in forbidden_terms(records)):
+        sys.stderr.write("refused: public_en holds a project label or model name known from the need's task\n")
+        return ExitCode.REFUSED
+    line = _build_triage(
+        {
+            **_triage_base(args.need_id, args.dev_as, clock),
+            "kind": "triaged",
+            "outcome": args.outcome,
+            "public_en": args.public_en,
+            "public_en_sha256": hashlib.sha256(args.public_en.encode("utf-8")).hexdigest(),
+            "work_item": args.work_item,
+            "issue": issue,
+            "spec": args.spec,
+            "plan": args.plan,
+            "duplicate_of": args.duplicate_of,
+        }
+    )
+    if line is None:
+        return ExitCode.USAGE
+    stored = _append_triage_line(worktree, workspace, args.need_id, line)
+    if isinstance(stored, int):
+        return stored
+    if args.json:
+        payload = {
+            "need_id": args.need_id,
+            "seq": stored.seq,
+            "outcome": args.outcome,
+            "public_en_sha256": stored.public_en_sha256 if isinstance(stored, Triaged) else None,
+        }
+        sys.stdout.write(json.dumps(payload) + "\n")
+    else:
+        sys.stdout.write(f"{args.need_id} #{stored.seq} triaged {args.outcome}\n")
+    return ExitCode.OK
+
+
+def _cmd_release_public(
+    args: argparse.Namespace,
+    workspace: Path,
+    cfg: TasklogSection,
+    clock: Clock,
+) -> int:
+    """Handle release-public: the owner's release of the exact latest `public_en` (spec 0015 4.3.1, AC29)."""
+    if not args.need_id or not args.reply_file:
+        sys.stderr.write("usage: release-public takes NEED and --reply-file F\n")
+        return ExitCode.USAGE
+    worktree = _worktree_of(cfg, workspace)
+    if find_need(worktree, args.need_id) is None:
+        sys.stderr.write(f"not found: need {args.need_id}\n")
+        return ExitCode.NOT_FOUND
+    lines = _load_triage(worktree, args.need_id)
+    if isinstance(lines, int):
+        return lines
+    latest: Triaged | None = None
+    for line in lines:
+        if isinstance(line, Triaged):
+            latest = line
+    if latest is None:
+        sys.stderr.write(f"refused: need {args.need_id} has no triaged public_en to release\n")
+        return ExitCode.REFUSED
+    by = _dev_identity(args.dev_as, lines)
+    if by is None:
+        sys.stderr.write("usage: release-public requires --as dev-session:<work item>\n")
+        return ExitCode.USAGE
+    try:
+        reply_sha256 = hashlib.sha256(Path(args.reply_file).read_bytes()).hexdigest()
+    except OSError:
+        sys.stderr.write(f"usage: cannot read reply file {args.reply_file}\n")
+        return ExitCode.USAGE
+    at_str = _now_utc_str(clock)
+    built = _build_triage(
+        {
+            **_triage_base(args.need_id, by, clock),
+            "kind": "public_released",
+            "public_en_sha256": latest.public_en_sha256,
+            "public_en_released": "owner",
+            "released_on": at_str[:10],
+            "reply_sha256": reply_sha256,
+        }
+    )
+    if built is None:
+        return ExitCode.USAGE
+    stored = _append_triage_line(worktree, workspace, args.need_id, built)
+    if isinstance(stored, int):
+        return stored
+    if args.json:
+        payload = {
+            "need_id": args.need_id,
+            "seq": stored.seq,
+            "public_en_sha256": latest.public_en_sha256,
+            "released_on": at_str[:10],
+        }
+        sys.stdout.write(json.dumps(payload) + "\n")
+    else:
+        sys.stdout.write(f"{args.need_id} #{stored.seq} public released\n")
+    return ExitCode.OK
+
+
+def _cmd_answered(
+    args: argparse.Namespace,
+    workspace: Path,
+    cfg: TasklogSection,
+    clock: Clock,
+) -> int:
+    """Handle answered: the release and commit that answered a need (spec 0015 4.3.1)."""
+    if not args.need_id or not args.release or not args.commit:
+        sys.stderr.write("usage: answered takes NEED, --release DIST==VER and --commit SHA\n")
+        return ExitCode.USAGE
+    worktree = _worktree_of(cfg, workspace)
+    if find_need(worktree, args.need_id) is None:
+        sys.stderr.write(f"not found: need {args.need_id}\n")
+        return ExitCode.NOT_FOUND
+    lines = _load_triage(worktree, args.need_id)
+    if isinstance(lines, int):
+        return lines
+    by = _dev_identity(args.dev_as, lines)
+    if by is None:
+        sys.stderr.write("usage: answered requires --as dev-session:<work item>\n")
+        return ExitCode.USAGE
+    line = _build_triage(
+        {
+            **_triage_base(args.need_id, by, clock),
+            "kind": "answered",
+            "release": args.release,
+            "commit": args.commit,
+        }
+    )
+    if line is None:
+        return ExitCode.USAGE
+    stored = _append_triage_line(worktree, workspace, args.need_id, line)
+    if isinstance(stored, int):
+        return stored
+    if args.json:
+        payload = {"need_id": args.need_id, "seq": stored.seq, "release": args.release}
+        sys.stdout.write(json.dumps(payload) + "\n")
+    else:
+        sys.stdout.write(f"{args.need_id} #{stored.seq} answered by {args.release}\n")
+    return ExitCode.OK
+
+
 def _cmd_render(
     args: argparse.Namespace,
     workspace: Path,
@@ -1610,6 +1989,16 @@ def main(
         return _cmd_withhold(args, effective_ws, cfg, effective_clock)
     if sub == "install-hook":
         return _cmd_install_hook(args, effective_ws)
+    if sub == "needs":
+        return _cmd_needs(args, effective_ws, cfg)
+    if sub == "triage":
+        return _cmd_triage(args, effective_ws, cfg, effective_clock)
+    if sub == "release-public":
+        return _cmd_release_public(args, effective_ws, cfg, effective_clock)
+    if sub == "answered":
+        return _cmd_answered(args, effective_ws, cfg, effective_clock)
+    if sub == "digest":
+        return _cmd_digest(args, effective_ws, cfg)
 
     sys.stderr.write(f"subcommand {sub} not yet implemented\n")
     return ExitCode.USAGE

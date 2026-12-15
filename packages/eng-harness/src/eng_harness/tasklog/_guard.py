@@ -28,10 +28,13 @@ from eng_harness.tasklog._records import (
     TaskClosed,
     TaskOpened,
     TaskRecord,
+    Triaged,
+    TriageLine,
+    TriageWithheldAfter,
     WithheldAfter,
 )
 
-__all__ = ["GuardRefusalError", "guard_record"]
+__all__ = ["GuardRefusalError", "guard_record", "guard_triage_line"]
 
 FINGERPRINT_DIGITS = 12
 """Hex digits of the span SHA-256 in the marker (spec 0015 4.4; the gate's 12-digit fingerprint)."""
@@ -206,3 +209,33 @@ def guard_record(record: TaskRecord) -> TaskRecord:
     if record.by == _HARNESS_BY:
         return _guard_withhold(record)
     return _guard_refuse(record)
+
+
+def _triage_texts(line: TriageLine) -> tuple[tuple[str, str | None], ...]:
+    """The (field, value) free-text pairs of a triage line (spec 0015 4.3.1)."""
+    if isinstance(line, Triaged):
+        return (("public_en", line.public_en),)
+    if isinstance(line, TriageWithheldAfter):
+        return (("reason_en", line.reason_en),)
+    return ()
+
+
+def guard_triage_line(line: TriageLine) -> TriageLine:
+    """Guard one triage line: every free-text field is agent-written, so a hit is refused (spec 0015 4.3.1).
+
+    The one harness line, `withheld_after`, has its `reason_en` spans withheld with a `Redaction` each,
+    exactly like a harness task record. A hit in `public_en` raises `GuardRefusalError` naming the field
+    and the rule, never the text.
+    """
+    if isinstance(line, TriageWithheldAfter):
+        cleaned, found = _withhold("reason_en", line.reason_en)
+        if not found:
+            return line
+        return line.model_copy(update={"reason_en": cleaned, "redactions": [*line.redactions, *found]})
+    for name, text in _triage_texts(line):
+        if text is None:
+            continue
+        hit = _first_hit(text)
+        if hit is not None:
+            raise GuardRefusalError(name, hit)
+    return line
