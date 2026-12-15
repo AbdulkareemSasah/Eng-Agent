@@ -22,8 +22,8 @@
 adapter = "safe-mcp"
 sasaah_commit = "4e07f758b4088f1cf325133f33654b290b1d5437"
 also_tested_commits = []
-# One pinned fingerprint for the served product; the v1 surface below (10 tools: core + file).
-fingerprint = { SAFE = "790a7e7d6c8cf886a08799525e2802a4db33129144f67d76fd1f8d74e4420e56" }
+# One pinned fingerprint for the served product; the v1 surface below (16 tools: core + file + the T14 served writes, analysis and result reads).
+fingerprint = { SAFE = "c9b2b46ee7829033c5ce5f1d19f8acf88264f192b465b986e7a34d0ef50c1387" }
 fingerprint_source = "s12-inventory"
 tool = [
   { name = "safe_get_server_info", kind = "session", timeout_class = "session", effect = "read", action = "plain", args_model = "ServerInfoArgs", units = "none", confirm = "never", products = ["SAFE"] },
@@ -36,4 +36,10 @@ tool = [
   { name = "safe_save_model_as", kind = "session", timeout_class = "call", effect = "write", action = "save", args_model = "SaveModelAsArgs", units = "none", confirm = "approved", readback = "model_file", products = ["SAFE"] },
   { name = "safe_close_model", kind = "session", timeout_class = "call", effect = "read", action = "plain", args_model = "CloseModelArgs", units = "none", confirm = "never", products = ["SAFE"] },
   { name = "safe_export_model", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ExportModelArgs", units = "none", confirm = "never", products = ["SAFE"] },
+  { name = "safe_assign_joint_loads", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignJointLoadsArgs", units = "none", confirm = "never", readback = "assigned_loads", products = ["SAFE"] },
+  { name = "safe_define_load_combinations", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "DefineLoadCombinationsArgs", units = "none", confirm = "never", readback = "load_combinations", products = ["SAFE"] },
+  { name = "safe_run_analysis", kind = "analysis", timeout_class = "long", effect = "write", action = "analysis", args_model = "RunAnalysisArgs", units = "none", confirm = "never", readback = "analysis_status", products = ["SAFE"] },
+  { name = "safe_get_analysis_status", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetAnalysisStatusArgs", result_kind = "harness.safe_analysis_status/1", units = "none", confirm = "never", products = ["SAFE"] },
+  { name = "safe_get_soil_pressures", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetSoilPressuresArgs", result_kind = "harness.safe_soil_pressures/1", units = "none", confirm = "never", products = ["SAFE"] },
+  { name = "safe_get_base_reactions", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetBaseReactionsArgs", result_kind = "harness.base_reactions/1", units = "none", confirm = "never", products = ["SAFE"] },
 ]
