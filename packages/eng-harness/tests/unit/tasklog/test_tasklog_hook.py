@@ -263,6 +263,16 @@ def _embedded_block(text: str, begin: str, end: str) -> str:
     return after_begin.split("\n" + end, 1)[0]
 
 
+def _symlink_or_skip(target: Path, link: Path) -> None:
+    """Create `link` -> `target`, skipping the test only where Windows denies symlink creation (1314)."""
+    try:
+        link.symlink_to(target)
+    except OSError as error:
+        if sys.platform == "win32" and getattr(error, "winerror", None) == 1314:
+            pytest.skip("creating a symlink needs a privilege this account lacks (WinError 1314)")
+        raise
+
+
 def _make_unreadable(monkeypatch: pytest.MonkeyPatch, target: Path) -> None:
     """Make reading `target` fail with PermissionError; every other read is unchanged."""
     real_read_bytes = Path.read_bytes
@@ -368,24 +378,26 @@ def test_resolve_hook_path_refuses_directory_outside_repository(
 
 
 def test_install_hook_writes_shipped_text_executable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """install-hook writes the shipped text byte for byte with mode 0755 (spec 0015 §4.7)."""
+    """install-hook writes the installed form byte for byte, with mode 0755 on POSIX (spec 0015 §4.7)."""
     hook_mod = _hook_module()
     _setup_git_env(monkeypatch)
     repo = make_repository(tmp_path / "repo")
     installed = hook_mod.install_hook(repo)
     assert installed.resolve() == (repo / ".git" / "hooks" / "pre-push").resolve()
-    assert installed.read_bytes() == hook_mod.build_hook_text().encode("utf-8")
-    assert stat.S_IMODE(installed.stat().st_mode) == 0o755
+    assert installed.read_bytes() == hook_mod.build_installed_hook_text().encode("utf-8")
+    if sys.platform != "win32":
+        assert stat.S_IMODE(installed.stat().st_mode) == 0o755
 
 
 def test_install_hook_accepts_identical_existing_hook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Running install-hook again over the identical shipped hook succeeds and returns its path."""
+    """Running install-hook again over the identical installed hook succeeds and returns its path."""
     hook_mod = _hook_module()
     _setup_git_env(monkeypatch)
     repo = make_repository(tmp_path / "repo")
     installed = hook_mod.install_hook(repo)
     assert hook_mod.install_hook(repo) == installed
-    assert stat.S_IMODE(installed.stat().st_mode) == 0o755
+    if sys.platform != "win32":
+        assert stat.S_IMODE(installed.stat().st_mode) == 0o755
 
 
 def test_install_hook_creates_missing_hooks_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -402,14 +414,14 @@ def test_install_hook_creates_missing_hooks_directory(tmp_path: Path, monkeypatc
 def test_install_hook_refuses_symlink_and_directory_at_hook_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A symlink, even to the shipped text, or a directory at the hook path is a foreign hook (spec 0015 §4.7)."""
+    """A symlink, even to the installed form, or a directory at the hook path is a foreign hook (§4.7)."""
     hook_mod = _hook_module()
     _setup_git_env(monkeypatch)
     repo = make_repository(tmp_path / "repo")
     hook_path = repo / ".git" / "hooks" / "pre-push"
     shipped_copy = tmp_path / "shipped-copy"
-    shipped_copy.write_bytes(hook_mod.build_hook_text().encode("utf-8"))
-    hook_path.symlink_to(shipped_copy)
+    shipped_copy.write_bytes(hook_mod.build_installed_hook_text().encode("utf-8"))
+    _symlink_or_skip(shipped_copy, hook_path)
     with pytest.raises(hook_mod.HookInstallError, match="foreign"):
         hook_mod.install_hook(repo)
     hook_path.unlink()
@@ -439,8 +451,9 @@ def test_is_hook_in_place_false_outside_repository(tmp_path: Path, monkeypatch: 
     assert hook_mod.is_hook_in_place(plain) is False
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the exec bit is a POSIX-only hook requirement")
 def test_is_hook_in_place_requires_executable_hook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A hook with the shipped text that git cannot execute is not in place."""
+    """A hook with the installed form that git cannot execute is not in place (POSIX only)."""
     hook_mod = _hook_module()
     _setup_git_env(monkeypatch)
     repo = make_repository(tmp_path / "repo")
@@ -452,15 +465,15 @@ def test_is_hook_in_place_requires_executable_hook(tmp_path: Path, monkeypatch: 
 
 
 def test_is_hook_in_place_rejects_symlink_to_shipped_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A symlink to an executable copy of the shipped text is not the installed hook."""
+    """A symlink to an executable copy of the installed form is not the installed hook."""
     hook_mod = _hook_module()
     _setup_git_env(monkeypatch)
     repo = make_repository(tmp_path / "repo")
     hook_path = repo / ".git" / "hooks" / "pre-push"
     target = tmp_path / "shipped-target"
-    target.write_bytes(hook_mod.build_hook_text().encode("utf-8"))
+    target.write_bytes(hook_mod.build_installed_hook_text().encode("utf-8"))
     target.chmod(0o755)
-    hook_path.symlink_to(target)
+    _symlink_or_skip(target, hook_path)
     assert hook_mod.is_hook_in_place(repo) is False
 
 
