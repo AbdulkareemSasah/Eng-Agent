@@ -2,8 +2,9 @@
 
 Purpose: `derive_run_records` folds a run's journal through `JournalReader` and `fold_report` (with the result
 store) into the `run_attached` and `run_fact` records of one attachment: a snapshot `run_attached` for a run not
-attached yet, one `run_fact` per mappable journal event after the stored `last_seq`, and an updated
-`run_attached` when a later attachment covers a terminal event. No journal event is written (spec 0015 4.8).
+attached yet, one `run_fact` per mappable journal event after the stored `last_seq`, and on a later attachment
+an updated `run_attached` after its facts, so `last_seq` always advances over the events just covered (the
+terminal refresh of spec 0015 4.8 included). No journal event is written (spec 0015 4.8).
 Units: journal seq numbers count from 1; durations stay in the report model and are never copied as text.
 Errors: `JournalIntegrityError` from the reader and `ContractError` from the store propagate to the caller.
 Values are held by reference only (run ids, journal seqs, codes, result refs, base file names); harness messages
@@ -49,8 +50,6 @@ _EXIT_BY_STATUS = {"COMPLETED": 0, "FAILED": 1, "PAUSED": 10, "NEEDS_ENGINEER": 
 """The command-line exit code a run status stands for, by reference to the exit table (spec 0015 12.2)."""
 _FULL_POLICY = "full"
 """The only policy under which model file names and owner text are copied (spec 0015 4.3, 4.8)."""
-_TERMINAL = (EventType.RUN_COMPLETED, EventType.RUN_FAILED, EventType.SIGNED_OFF)
-"""Events whose arrival refreshes the `run_attached` snapshot on a later attachment (spec 0015 4.8)."""
 
 
 def stored_last_seq(records: Sequence[TaskRecord], run_id: str) -> int:
@@ -222,7 +221,7 @@ def derive_run_records(
     """The records one attachment appends now: incremental by the stored `last_seq` (spec 0015 4.8, AC21).
 
     Nothing is returned when the stored records already cover the journal. A first attachment opens with the
-    `run_attached` snapshot; a later one refreshes it after its facts when a terminal event arrived since.
+    `run_attached` snapshot; a later one refreshes it after its facts, advancing `last_seq` over every new event.
 
     Raises:
         JournalIntegrityError: the journal fails verification.
@@ -237,6 +236,4 @@ def derive_run_records(
     facts: list[TaskRecord] = list(derive_facts(task_id, at, policy, header.run_id, fresh))
     if not prior:
         return [attached_snapshot(task_id, at, policy, reader, store), *facts]
-    if any(event.type in _TERMINAL for event in fresh):
-        return [*facts, attached_snapshot(task_id, at, policy, reader, store)]
-    return facts
+    return [*facts, attached_snapshot(task_id, at, policy, reader, store)]

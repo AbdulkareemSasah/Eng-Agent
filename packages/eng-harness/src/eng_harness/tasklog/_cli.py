@@ -60,6 +60,7 @@ from eng_harness.tasklog._records import (
     TriageLine,
 )
 from eng_harness.tasklog._runfacts import derive_run_records, stored_last_seq
+from eng_harness.tasklog._runneeds import derive_needs
 from eng_harness.tasklog._store import (
     MAX_FILE_BYTES,
     ClosedTaskError,
@@ -483,6 +484,7 @@ def _cmd_status(
 
     hook_in_place = is_hook_in_place(workspace)
     hook_sha256 = shipped_hook_sha256()
+    unattached = _check.unattached_run_ids(_worktree_of(cfg, workspace), workspace / "runs", cfg.since)
 
     payload: dict[str, Any] = {
         "open_task": curr_task,
@@ -491,15 +493,18 @@ def _cmd_status(
         "integration_branch": cfg.integration_branch,
         "hook_in_place": hook_in_place,
         "hook_sha256": hook_sha256,
+        "unattached_runs": unattached,
     }
 
     if args.json:
         sys.stdout.write(json.dumps(payload) + "\n")
     else:
         open_desc = curr_task or "none"
+        orphans = ",".join(unattached) if unattached else "none"
         sys.stdout.write(
             f"tasklog: open={open_desc} policy={cfg.policy} push={push_allowed}"
-            f" branch={cfg.integration_branch} hook_in_place={hook_in_place} hook_sha256={hook_sha256}\n"
+            f" branch={cfg.integration_branch} hook_in_place={hook_in_place} hook_sha256={hook_sha256}"
+            f" unattached_runs={orphans}\n"
         )
     return ExitCode.OK
 
@@ -1211,9 +1216,11 @@ def _cmd_attach_run(
         sys.stderr.write(f"refused: TLC001 task {task_id}: a line is not a valid task record\n")
         return ExitCode.JOURNAL_INTEGRITY
     store = ResultStore(Workspace(root=workspace, classification=LocationClass.LOCAL), HARNESS_KINDS, ids, clock)
+    closed = any(isinstance(record, TaskClosed) for record in existing)
     try:
         with contextlib.closing(JournalReader(run_dir)) as reader:
             derived = derive_run_records(task_id, _now_utc_str(clock), cfg.policy, reader, store, existing)
+            needs = [] if closed else derive_needs(task_id, _now_utc_str(clock), cfg.policy, reader, store, existing)
     except JournalIntegrityError as err:
         sys.stderr.write(f"refused: journal integrity: {err}\n")
         return ExitCode.JOURNAL_INTEGRITY
@@ -1223,7 +1230,7 @@ def _cmd_attach_run(
     locks_dir = _locks_dir_path(workspace)
     stored: list[TaskRecord] = []
     try:
-        for record in derived:
+        for record in [*derived, *needs]:
             stored.append(append_record(task_file, locks_dir, guard_record(record)))
     except RunLocked as err:
         sys.stderr.write(f"locked: {err}\n")
@@ -1297,6 +1304,8 @@ def _cmd_check(
         return _report_check(args, _check.check_session(worktree, args.session))
     if args.all:
         findings = [f for path in _check.task_files(worktree) for f in _check.check_task_file(worktree, path, now=now)]
+        findings += _check.check_orphan_runs(worktree, workspace / "runs", cfg.since)
+        findings += _check.check_stale_runs(worktree, workspace / "runs")
         return _report_check(args, findings)
     try:
         task_id = _resolve_task_id(args.task, workspace)
@@ -1307,7 +1316,9 @@ def _cmd_check(
     if task_file is None:
         sys.stderr.write(f"not found: task {task_id}\n")
         return ExitCode.NOT_FOUND
-    return _report_check(args, _check.check_task_file(worktree, task_file, now=now))
+    findings = [*_check.check_task_file(worktree, task_file, now=now)]
+    findings += _check.check_stale_runs(worktree, workspace / "runs", task_id)
+    return _report_check(args, findings)
 
 
 _LOG_FILES = ("records.jsonl", "STORY.md")

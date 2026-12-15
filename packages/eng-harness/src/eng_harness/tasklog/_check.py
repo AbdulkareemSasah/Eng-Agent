@@ -12,6 +12,7 @@ Limit: the append-only comparison with the worktree's HEAD is not implemented he
 decoded with the locale encoding, so Arabic lines cannot be compared byte-exact on Windows.
 """
 
+import contextlib
 import datetime
 import hashlib
 import re
@@ -21,6 +22,8 @@ from pathlib import Path
 
 from pydantic import TypeAdapter, ValidationError
 
+from eng_harness.errors import JournalIntegrityError
+from eng_harness.journal import JournalReader
 from eng_harness.tasklog._guard import GuardRefusalError, guard_record
 from eng_harness.tasklog._records import (
     SEQ_MIN,
@@ -28,6 +31,7 @@ from eng_harness.tasklog._records import (
     Handoff,
     NotFound,
     OwnerWords,
+    RunAttached,
     Searched,
     TaskClosed,
     TaskOpened,
@@ -37,7 +41,17 @@ from eng_harness.tasklog._records import (
 from eng_harness.tasklog._render import render_story
 from eng_harness.tasklog._worktree import _git
 
-__all__ = ["Finding", "check_session", "check_staged", "check_task_file", "close_refusals", "task_files"]
+__all__ = [
+    "Finding",
+    "check_orphan_runs",
+    "check_session",
+    "check_staged",
+    "check_stale_runs",
+    "check_task_file",
+    "close_refusals",
+    "task_files",
+    "unattached_run_ids",
+]
 
 _LF = b"\n"
 """Line terminator of the log files (spec 0015 4.2)."""
@@ -338,3 +352,79 @@ def close_refusals(records: Sequence[TaskRecord]) -> tuple[Finding, ...]:
     """The TLC002 and TLC004 findings that refuse `close` (spec 0015 AC39); `records` ends with the close record."""
     task_id = records[0].task_id
     return (*_opening(task_id, records), *_closing(task_id, records))
+
+
+def _attached_runs(worktree: Path) -> list[tuple[str, str, int]]:
+    """Every attachment stored in the worktree as (task, run, last_seq); an unreadable file is skipped (TLC001)."""
+    attached: list[tuple[str, str, int]] = []
+    for records_file in task_files(worktree):
+        records = _parse(_lines(records_file))
+        if records is None:
+            continue
+        task_id = records_file.parent.name
+        for record in records:
+            if isinstance(record, RunAttached):
+                attached.append((task_id, record.run_id, record.last_seq))
+    return attached
+
+
+def _run_created_at(run_dir: Path) -> str:
+    """When the run was created: its journal's first event time, else the folder's modified date (§4.10)."""
+    try:
+        with contextlib.closing(JournalReader(run_dir)) as reader:
+            events = reader.events()
+        if events:
+            return events[0].at
+    except JournalIntegrityError:
+        pass
+    stamp = datetime.datetime.fromtimestamp(run_dir.stat().st_mtime, tz=datetime.UTC)
+    return f"{stamp.year:04d}-{stamp.month:02d}-{stamp.day:02d}T{stamp.hour:02d}:{stamp.minute:02d}:{stamp.second:02d}Z"
+
+
+def unattached_run_ids(worktree: Path, runs_dir: Path, since: str | None) -> list[str]:
+    """Runs created after `since` that no task has attached, in name order (TLC006, AC40); none without `since`."""
+    if since is None or not runs_dir.is_dir():
+        return []
+    attached = {run_id for _, run_id, _ in _attached_runs(worktree)}
+    orphans: list[str] = []
+    for run_dir in sorted(path for path in runs_dir.glob("run_*") if path.is_dir()):
+        if run_dir.name in attached:
+            continue
+        created = _run_created_at(run_dir)
+        key = created if "T" in since else created[:10]
+        if key > since:
+            orphans.append(run_dir.name)
+    return orphans
+
+
+def check_orphan_runs(worktree: Path, runs_dir: Path, since: str | None) -> tuple[Finding, ...]:
+    """TLC006: every run created after `since` is attached to some task (spec 0015 4.10)."""
+    return tuple(
+        Finding("TLC006", "", f"run {run_id} is not attached to any task")
+        for run_id in unattached_run_ids(worktree, runs_dir, since)
+    )
+
+
+def check_stale_runs(worktree: Path, runs_dir: Path, task_id: str | None = None) -> tuple[Finding, ...]:
+    """TLC010: an attached run whose journal now has more events than the stored `last_seq` (spec 0015 4.10)."""
+    findings: list[Finding] = []
+    latest: dict[tuple[str, str], int] = {}
+    for task, run_id, last_seq in _attached_runs(worktree):
+        if task_id is not None and task != task_id:
+            continue
+        latest[(task, run_id)] = max(last_seq, latest.get((task, run_id), last_seq))
+    for (task, run_id), last_seq in sorted(latest.items()):
+        run_dir = runs_dir / run_id
+        if not (run_dir / "journal.sqlite").is_file():
+            continue
+        try:
+            with contextlib.closing(JournalReader(run_dir)) as reader:
+                count = len(reader.events())
+        except JournalIntegrityError:
+            findings.append(Finding("TLC010", task, f"run {run_id} journal cannot be read"))
+            continue
+        if count > last_seq:
+            findings.append(
+                Finding("TLC010", task, f"run {run_id} has events after last_seq {last_seq}; re-attach needed")
+            )
+    return tuple(findings)
