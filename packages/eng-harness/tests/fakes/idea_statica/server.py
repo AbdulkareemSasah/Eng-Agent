@@ -320,32 +320,6 @@ def _json_copy(value: Any) -> Any:
     return json.loads(json.dumps(value))
 
 
-def _listed_output_schema(entry: dict[str, Any]) -> dict[str, Any]:
-    """The envelope-wrapped output schema the pinned server lists (``envelope_output_schema``, envelope.py:258).
-
-    The server lists the union envelope schema with the tool's data schema under `data`, because its
-    structured content is the whole envelope; the bare data schema in schemas.json would make a
-    validating client reject every success reply. `$defs` move to the wrapper root so `$ref`s resolve.
-    """
-    data_schema = _json_copy(entry["output_schema"])
-    defs = data_schema.pop("$defs", None) if isinstance(data_schema, dict) else None
-    schema: dict[str, Any] = {
-        "type": "object",
-        "properties": {
-            "ok": {"type": "boolean"},
-            "kind": {"type": "string"},
-            "summary": {"type": "object"},
-            "data": data_schema,
-            "complete": {"type": "boolean"},
-            "warnings": {"type": "array"},
-            "provenance": {"type": "object"},
-        },
-        "required": ["ok", "kind", "data"],
-    }
-    if isinstance(defs, dict) and defs:
-        schema["$defs"] = defs
-    return schema
-
 
 class State:
     """One session, seeded connections/results, joint link and in-memory oplog."""
@@ -1460,6 +1434,34 @@ class State:
 STATE = State(Config([]))
 
 
+def envelope_output_schema(data_schema: dict[str, Any]) -> dict[str, Any]:
+    """The listed output schema: the envelope with the documented data schema nested (plan 0020 T8a).
+
+    Mirrors the pinned server (`idea-statica-mcp@5c154b5:src/idea_statica_mcp/kinds/envelope.py`
+    `envelope_output_schema`, `src/idea_statica_mcp/server.py` `_envelope_to_call_result`): the wire
+    reply is the whole envelope as structured content, so the listed schema is the envelope union,
+    not the bare data schema held in `schemas.json`. Replies and faults are unchanged.
+    """
+    schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "ok": {"type": "boolean"},
+            "kind": {"type": "string"},
+            "summary": {"type": "object"},
+            "data": {"anyOf": [data_schema, {"type": "null"}], "default": None},
+            "complete": {"type": "boolean"},
+            "warnings": {"type": "array"},
+            "provenance": {"type": "object"},
+            "error": {"type": "object"},
+        },
+        "required": ["ok"],
+    }
+    defs = data_schema.get("$defs")
+    if isinstance(defs, dict):
+        schema["$defs"] = defs  # hoisted so `#/$defs/...` refs in the nested copy resolve at the root
+    return schema
+
+
 async def on_list_tools(
     ctx: ServerRequestContext[Any], params: types.PaginatedRequestParams | None
 ) -> types.ListToolsResult:
@@ -1473,7 +1475,7 @@ async def on_list_tools(
                 name=name,
                 description=f"Documented IDEA StatiCa {name} shape.",
                 input_schema=entry["input_schema"],
-                output_schema=_listed_output_schema(entry),
+                output_schema=envelope_output_schema(entry["output_schema"]),
                 annotations=types.ToolAnnotations(
                     read_only_hint=bool(annotations.get("read_only", False)),
                     destructive_hint=bool(annotations.get("destructive", False)),

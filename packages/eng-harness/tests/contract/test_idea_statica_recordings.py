@@ -132,26 +132,9 @@ def test_synthetic_matches_recordings(rpc: Rpc) -> None:
     entries = {name: entries[name] for name in listed}
     for name, entry in entries.items():
         assert listed[name]["inputSchema"] == entry["input_schema"]
-        # The pinned server lists the envelope-wrapped output schema (envelope_output_schema),
-        # with the data schema under `data` and its `$defs` hoisted to the wrapper root.
-        data_schema = json.loads(json.dumps(entry["output_schema"]))
-        defs = data_schema.pop("$defs", None) if isinstance(data_schema, dict) else None
-        wrapped: dict[str, Any] = {
-            "type": "object",
-            "properties": {
-                "ok": {"type": "boolean"},
-                "kind": {"type": "string"},
-                "summary": {"type": "object"},
-                "data": data_schema,
-                "complete": {"type": "boolean"},
-                "warnings": {"type": "array"},
-                "provenance": {"type": "object"},
-            },
-            "required": ["ok", "kind", "data"],
-        }
-        if isinstance(defs, dict) and defs:
-            wrapped["$defs"] = defs
-        assert listed[name]["outputSchema"] == wrapped
+        # The listed schema is the envelope union with the documented data schema nested
+        # (pinned server `envelope_output_schema`); `schemas.json` holds the data schema itself.
+        assert listed[name]["outputSchema"]["properties"]["data"]["anyOf"][0] == entry["output_schema"]
 
     for call in recording["calls"]:
         body = rpc.call(call["tool"], call["arguments"])
