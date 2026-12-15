@@ -307,8 +307,9 @@ def test_design_results_raw(
             model="m",
         )
         assert isinstance(rows, SuccessEnvelope), rows
-        assert rows.kind == "harness.run_output/1"
-        (row,) = _value(rows)["data"]["items"]
+        assert rows.kind == "harness.csi_design_results/1"
+        stored: Any = rows.data
+        (row,) = stored["rows"]
         assert row["source"] == "host"
         assert row["frame"] == "F1"
         assert row["ratio"] == 0.82
@@ -565,6 +566,19 @@ def test_result_mappers() -> None:
     with pytest.raises(ContractError) as caught:
         drifts(_body("story_drifts", [{**DRIFTS[0], "drift_ratio": -0.1}]), binding, drift_args)
     assert caught.value.detail.host_code == "UNEXPECTED_REPLY"
+
+    design = tools.RESULT_READERS["etabs_get_design_results"]
+    design_args = tools.GetDesignResultsArgs(model="m", kind="steel")
+    design_payload, _ = design(_body("design_results", DESIGN_STEEL), binding, design_args)
+    assert design_payload == {"rows": DESIGN_STEEL}
+    for bad_body in (
+        {"ok": True, "kind": "etabs.design_results/1", "data": {}},
+        _body("design_results", ["not-a-row"]),  # type: ignore[arg-type]
+    ):
+        with pytest.raises(ContractError) as caught:
+            design(bad_body, binding, design_args)
+        assert caught.value.detail.code is ErrorCode.HOST_ERROR
+        assert caught.value.detail.host_code == "UNEXPECTED_REPLY"
 
 
 def test_design_combinations_builder() -> None:
