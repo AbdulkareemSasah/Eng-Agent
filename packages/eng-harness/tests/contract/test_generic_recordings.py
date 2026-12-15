@@ -29,7 +29,7 @@ from eng_harness.adapters._ledger import WriteLedger
 from eng_harness.adapters.generic_mcp._profile import load_profile
 from eng_harness.adapters.generic_mcp._toolport import GenericToolPort
 from eng_harness.ports import ServerCheck
-from eng_harness.servers import Recording, RecordMode, ServersConfig, verify_manifest
+from eng_harness.servers import Recording, RecordMode, Sanitizer, ServersConfig, verify_manifest
 from eng_harness.servers._buildcheck import tool_list_fingerprint
 from eng_harness.servers._launcher import JobPolicy, LaunchSpec
 from eng_harness.servers._platform import platform_inspector, platform_launcher
@@ -42,7 +42,7 @@ _HOME = "/home/jdoe"
 _PLAN = f"{_HOME}/Clients/Acme Tower/plan.dxf"
 _PLAN_2 = f"{_HOME}/Clients/Acme Tower/plan2.dxf"
 _PLAN_DWG = f"{_HOME}/Clients/Acme Tower/plan.dwg"
-_OP_ADD, _OP_IMPORT, _OP_DWG = "op-add-1", "op-imp-1", "op-dwg-1"
+_OP_ADD, _OP_IMPORT, _OP_DWG, _OP_SAVE = "op-add-1", "op-imp-1", "op-dwg-1", "op-save-1"
 _ITEMS = [{"entity_type": "LINE", "x_mm": 1.0}]
 _TARGET = HostTarget(product="test-mcp", pid=4242)  # the fake's bound instance
 
@@ -109,6 +109,7 @@ async def _record_session(server: Any, control: Path, out: Path, run_dir: Path) 
         [first] = opened.content
         assert isinstance(first, types.TextContent)
         drawing_id = str(json.loads(first.text)["data"]["drawing_id"])
+        await client.call_tool("test_get_model_status", {})
         await client.call_tool("test_list_entities", {"drawing_id": drawing_id})
         await client.call_tool("test_check_model", {"drawing_id": drawing_id, "tolerance_mm": 1.0})
         await client.call_tool(
@@ -117,6 +118,10 @@ async def _record_session(server: Any, control: Path, out: Path, run_dir: Path) 
         )
         await client.call_tool("test_check_model", {"drawing_id": drawing_id})
         await client.call_tool("test_reconcile_operation", {"op_id": _OP_ADD})
+        await client.call_tool(
+            "test_save_drawing_as",
+            {"drawing_id": drawing_id, "path": str(run_dir / "saved.dxf"), "op_id": _OP_SAVE, "confirm": True},
+        )
         imported = await client.call_tool(
             "test_import_drawing",
             {"path": _PLAN_2, "source_format": "dxf", "op_id": _OP_IMPORT, "confirm": True},
@@ -171,14 +176,34 @@ def _body(result: dict[str, Any]) -> Any:
     return json.loads(blocks[0]["text"])
 
 
-async def _replay_call(port: GenericToolPort, exchange: Any) -> Any:
-    """Replay one recorded call through the port with the recorded op_id."""
+def _live_path(value: str, run_dir: Path, workspace: Path) -> str:
+    """One recorded sanitized path as a live path: `<run>/...` under the run folder, `<path>/...`
+    under the workspace; the placeholder file stem becomes a plain file name, so the host sanitizer
+    numbers it back to the recorded placeholder."""
+    prefix, _, rest = value.partition("/")
+    base = run_dir if prefix == "<run>" else workspace if prefix == "<path>" else None
+    if base is None:
+        return value
+    folders, _, last = rest.rpartition("/")
+    plain = last.replace("<file-", "file").replace("<model-", "model").replace(">", "")
+    return str(base / folders / plain) if folders else str(base / plain)
+
+
+async def _replay_call(port: GenericToolPort, exchange: Any, run_dir: Path, workspace: Path) -> Any:
+    """Replay one recorded call through the port with the recorded op_id and live paths (B-990)."""
     op_id = exchange.arguments.get("op_id", "recorded")
     assert isinstance(op_id, str)
-    return await port.call(exchange.tool, exchange.arguments, op_id=op_id, model=None, approved=True)
+    args = dict(exchange.arguments)
+    for param in _profile().descriptor(exchange.tool).path_params:
+        value = args.get(param)
+        if isinstance(value, str):
+            args[param] = _live_path(value, run_dir, workspace)
+    return await port.call(exchange.tool, args, op_id=op_id, model=None, approved=True)
 
 
-def _port(host: RecordedHost, run_dir: Path, store: Any, ids: SeededIdSource, clock: Any) -> GenericToolPort:
+def _port(
+    host: RecordedHost, run_dir: Path, workspace: Path, store: Any, ids: SeededIdSource, clock: Any
+) -> GenericToolPort:
     """The generic ToolPort over the recording (the fake answers nothing at replay time)."""
     profile = _profile()
     config = ServersConfig.model_validate(
@@ -218,6 +243,7 @@ def _port(host: RecordedHost, run_dir: Path, store: Any, ids: SeededIdSource, cl
             ok=True,
             reason=None,
         ),
+        allowed_roots=(run_dir, workspace),
     )
 
 
@@ -237,11 +263,13 @@ def test_adapter_on_recordings(
     assert [exchange.tool for exchange in recording.calls] == [
         "test_get_server_info",
         "test_open_drawing",
+        "test_get_model_status",
         "test_list_entities",
         "test_check_model",
         "test_add_entities",
         "test_check_model",
         "test_reconcile_operation",
+        "test_save_drawing_as",
         "test_import_drawing",
         "test_import_drawing",
         "test_close_drawing",
@@ -249,13 +277,16 @@ def test_adapter_on_recordings(
     ]
     run_dir = tmp_path / "run"
     run_dir.mkdir()
-    port = _port(recording, run_dir, store, ids, clock)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    recording = RecordedHost(recording.directory, sanitizer=Sanitizer(run_dir, user="jdoe", home=_HOME))
+    port = _port(recording, run_dir, workspace, store, ids, clock)
     assert {exchange.tool for exchange in recording.calls} == profiled
     for exchange in recording.calls:
         label = f"{recording.directory.name}: {exchange.seq} {exchange.tool}"
         assert exchange.result is not None, (label, exchange.error)
         if exchange.result.get("isError"):
-            failed = anyio.run(_replay_call, port, exchange)
+            failed = anyio.run(_replay_call, port, exchange, run_dir, workspace)
             assert isinstance(failed, FailureEnvelope), label
             assert failed.error.code is ErrorCode.HOST_ERROR, label
             assert failed.error.host_code == "NOT_SUPPORTED_BY_VERSION", label
@@ -267,6 +298,6 @@ def test_adapter_on_recordings(
             assert str(body["data"]["drawing_id"]).startswith("drw_"), label
         elif exchange.tool == "test_add_entities":
             assert body["data"]["change_set"]["handles"], label
-        envelope = anyio.run(_replay_call, port, exchange)
+        envelope = anyio.run(_replay_call, port, exchange, run_dir, workspace)
         assert isinstance(envelope, SuccessEnvelope), label
     assert recording.unused() == []
