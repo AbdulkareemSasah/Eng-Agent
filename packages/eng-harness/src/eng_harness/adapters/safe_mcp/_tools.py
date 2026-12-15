@@ -558,9 +558,9 @@ def _soil_reader(args: GetSoilPressuresArgs, reply: dict[str, Any]) -> dict[str,
     rows = [map_soil_row(row, cases=cases, combos=combos) for row in items]
     seen: set[tuple[str | None, str | None, str, str | None]] = set()
     for row in rows:
-        key = (row.area, row.joint, row.case.case, row.step_type)
+        key = (row.area, row.joint, row.case.case, row.case.step)
         if key in seen:
-            _results_bad(_SOIL, "items", f"the (area, joint, case, step_type) key is not unique: {key!r}")
+            _results_bad(_SOIL, "items", f"the (area, joint, case, step) key is not unique: {key!r}")
         seen.add(key)
     pressures = [row.pressure_kpa for row in rows]
     payload = SafeSoilPressures(

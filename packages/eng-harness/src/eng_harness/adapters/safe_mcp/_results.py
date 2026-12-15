@@ -4,12 +4,16 @@ Every reader takes the explicit case list the server requires (at least one of `
 or `combos`; refused with `INVALID_ARGUMENT` naming `load_cases` before any call is
 sent), joins pages only when every page is `complete`, and resolves the case kind from
 the requested lists (`load_combination` for a requested combination, else `load_case`;
-a row for a name neither list holds is `UNEXPECTED_REPLY`). Soil pressures carry the
-(`area`, `joint`, `case`, `step_type`) unique key with `ks`, `u3` and `spring` evidence,
+a row for a name neither list holds is `UNEXPECTED_REPLY`). Step identity rides in the
+case reference (lane 12): a stepped row's `step` is `"<step_type>/<step_num>"`, an
+unstepped row's is `None` whatever numeric filler it reports. Soil pressures carry the
+(`area`, `joint`, `case`, `step`) unique key with `ks`, `u3` and `spring` evidence,
 `field_map_status` pinned to `"reference"` and a `host_unconfirmed/1` sign convention;
 base reactions carry the host centroid as evidence with the same moment reference.
 Units: `kPa`, `kN`, `kN.m`, `mm`.
 """
+
+import math
 
 from typing import Any, Literal, NoReturn
 
@@ -81,6 +85,23 @@ def _checked_selection(tool: str, cases: list[str], combos: list[str]) -> tuple[
     return kept_cases, kept_combos
 
 
+def _step_ref(row: dict[str, Any], *, tool: str) -> str | None:
+    """The case-ref step of one result row: `"<step_type>/<step_num>"` when stepped, else `None`.
+
+    A row with no step type is not stepped, so its step is `None` whatever numeric filler the
+    host reports (the etabs-mcp reader's rule); a stepped row's number must be a finite number.
+    """
+    step_type = row.get("step_type")
+    if step_type is None or step_type == "":
+        return None
+    if not isinstance(step_type, str):
+        _bad(tool, "items", f"a result row has a step_type outside the documented shape: {step_type!r}")
+    step_num = row.get("step_num")
+    if isinstance(step_num, bool) or not isinstance(step_num, int | float) or not math.isfinite(step_num):
+        _bad(tool, "items", f"a stepped result row has no usable step_num: {step_num!r}")
+    return f"{step_type}/{float(step_num):g}"
+
+
 def _case_kind(name: str, cases: list[str], combos: list[str], *, tool: str) -> CaseKind:
     """The requested list holding `name`; a row for an unrequested name is unexpected."""
     if name in combos:
@@ -127,7 +148,7 @@ def map_soil_row(row: Any, *, cases: list[str], combos: list[str]) -> SafeSoilPr
         area=_name(row.get("area"), tool=_SOIL_TOOL, field="items"),
         element=None,
         joint=_name(row.get("joint"), tool=_SOIL_TOOL, field="items"),
-        case=HarnessCaseRef(case=name, case_type=kind, step=None),
+        case=HarnessCaseRef(case=name, case_type=kind, step=_step_ref(row, tool=_SOIL_TOOL)),
         step_type=step,
         case_type=None,
         pressure_kpa=_num(row.get("pressure_kPa"), field="pressure_kPa", tool=_SOIL_TOOL),
@@ -145,7 +166,7 @@ def map_base_row(row: Any, *, cases: list[str], combos: list[str]) -> BaseReacti
     name = _name(row.get("load_case"), tool=_BASE_TOOL, field="items")
     kind = _case_kind(name, cases, combos, tool=_BASE_TOOL)
     return BaseReactionRow(
-        case=HarnessCaseRef(case=name, case_type=kind, step=None),
+        case=HarnessCaseRef(case=name, case_type=kind, step=_step_ref(row, tool=_BASE_TOOL)),
         fx_kn=_num(row.get("fx_kN"), field="fx_kN", tool=_BASE_TOOL),
         fy_kn=_num(row.get("fy_kN"), field="fy_kN", tool=_BASE_TOOL),
         fz_kn=_num(row.get("fz_kN"), field="fz_kN", tool=_BASE_TOOL),
@@ -164,7 +185,7 @@ def map_joint_row(row: Any, *, cases: list[str], combos: list[str]) -> JointReac
     return JointReaction.model_validate(
         {
             "joint": _name(row.get("joint"), tool=_JOINT_TOOL, field="items"),
-            "case": {"case": name, "case_type": kind, "step": None},
+            "case": {"case": name, "case_type": kind, "step": _step_ref(row, tool=_JOINT_TOOL)},
             "FX_kN": _num(row.get("f1_kN"), field="f1_kN", tool=_JOINT_TOOL),
             "FY_kN": _num(row.get("f2_kN"), field="f2_kN", tool=_JOINT_TOOL),
             "FZ_kN": _num(row.get("f3_kN"), field="f3_kN", tool=_JOINT_TOOL),
@@ -187,8 +208,8 @@ async def read_soil_pressures(
 ) -> SafeSoilPressures:
     """Soil pressures for the explicit case list with the group/footing filters (AC20).
 
-    Pages join only when every page is `complete`; the (`area`, `joint`, `case`,
-    `step_type`) key is unique across the joined rows, else `UNEXPECTED_REPLY`.
+    Pages join only when every page is `complete`; the (`area`, `joint`, `case`, `step`)
+    key is unique across the joined rows, else `UNEXPECTED_REPLY`.
     """
     kept_cases, kept_combos = _checked_selection(_SOIL_TOOL, cases, combos)
     arguments: dict[str, Any] = {}
@@ -206,9 +227,9 @@ async def read_soil_pressures(
     rows = [map_soil_row(row, cases=kept_cases, combos=kept_combos) for row in items]
     seen: set[tuple[str | None, str | None, str, str | None]] = set()
     for row in rows:
-        key = (row.area, row.joint, row.case.case, row.step_type)
+        key = (row.area, row.joint, row.case.case, row.case.step)
         if key in seen:
-            _bad(_SOIL_TOOL, "items", f"the (area, joint, case, step_type) key is not unique: {key!r}")
+            _bad(_SOIL_TOOL, "items", f"the (area, joint, case, step) key is not unique: {key!r}")
         seen.add(key)
     pressures = [row.pressure_kpa for row in rows]
     return SafeSoilPressures(
