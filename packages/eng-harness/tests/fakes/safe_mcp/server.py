@@ -1819,6 +1819,14 @@ def _read_details(name: str, key: str, args: dict[str, Any]) -> dict[str, Any]:
             field="names",
             received=names,
         )
+    total_named = (len(names) if isinstance(names, list) else 0) + (len(labels) if isinstance(labels, list) else 0)
+    if total_named > 500:
+        raise FakeError(
+            "INVALID_ARGUMENT",
+            f"At most 500 names and labels may be requested in one call (got {total_named}).",
+            field="names",
+            received=total_named,
+        )
     wanted = set(names) if isinstance(names, list) else None
     items = [row for row in STATE.model.get(key, []) if wanted is None or row.get("name") in wanted]
     return _success(name, {"count": len(items)}, {"items": items})

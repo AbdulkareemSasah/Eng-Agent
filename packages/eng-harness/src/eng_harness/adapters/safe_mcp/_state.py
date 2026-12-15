@@ -62,6 +62,7 @@ __all__ = ["SafeStateReader", "StateRead", "fingerprint"]
 _INFO = Severity.INFO
 
 _PAGE_LIMIT = 5000  # the server maximum page size (safe-mcp read_service MAX_PAGE_LIMIT)
+_DETAILS_BATCH = 500  # the server cap on one detail batch (safe-mcp read_service)
 
 _STORIES_TOOL = "safe_list_stories"
 _GRIDS_TOOL = "safe_list_grids"
@@ -569,12 +570,17 @@ class SafeStateReader:
             offset += len(items)
 
     async def _details(self, tool: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """The detail items of `rows` by name; no call when there is nothing to detail."""
+        """The detail items of `rows` by name, chunked at the server's 500-name cap; no call when empty."""
         if not rows:
             return []
         try:
             names = [row["name"] for row in rows]
         except (KeyError, AttributeError, TypeError, ValueError) as error:
             _bad(tool, "rows", f"a list row names nothing to detail ({error})")
-        items, _truncated = page_items(await self._invoke(tool, {"names": names}), tool=tool)
-        return items
+        found: list[dict[str, Any]] = []
+        for start in range(0, len(names), _DETAILS_BATCH):
+            items, _truncated = page_items(
+                await self._invoke(tool, {"names": names[start : start + _DETAILS_BATCH]}), tool=tool
+            )
+            found.extend(items)
+        return found
