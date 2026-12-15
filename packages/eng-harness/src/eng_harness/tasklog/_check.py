@@ -1,9 +1,10 @@
-"""Task-log completeness checks TLC001 to TLC009 and warnings TLW001 to TLW003 (spec 0015 section 4.10, AC24, AC39).
+"""Task-log completeness checks TLC001 to TLC011 and warnings TLW001 to TLW004 (spec 0015 section 4.10, AC24, AC39).
 
 Purpose: `check_task_file` runs the task-level rules over one `records.jsonl` (chain and seq, the request, missing
 capabilities, closed tasks, STORY.md, the guard re-run, the number and encoding warnings and the open-task age),
 `check_session` runs TLC005 over the tasks opened since a date, `check_staged` runs TLC008 over the staged paths,
-and `close_refusals` gives the TLC002 and TLC004 refusals that `close` applies to the records it is about to close.
+`check_unpushed` runs TLC011 and TLW004 over the unpushed commits of the log worktree, and `close_refusals` gives
+the TLC002 and TLC004 refusals that `close` applies to the records it is about to close.
 Checks are read-only and return `Finding`s; a finding names a rule, a task and a short reason, never the text of a
 record.
 Units: `seq` counts from `SEQ_MIN`; times are timezone-aware UTC datetimes.
@@ -21,6 +22,7 @@ from pathlib import Path
 
 from pydantic import TypeAdapter, ValidationError
 
+from eng_harness.tasklog._git import LOG_EMAIL, LOG_NAME, CommitError, commit_meta, unpushed_commits
 from eng_harness.tasklog._guard import GuardRefusalError, guard_record
 from eng_harness.tasklog._records import (
     SEQ_MIN,
@@ -35,9 +37,18 @@ from eng_harness.tasklog._records import (
     WithheldAfter,
 )
 from eng_harness.tasklog._render import render_story
+from eng_harness.tasklog._scope import inspect_commit_scope
 from eng_harness.tasklog._worktree import _git
 
-__all__ = ["Finding", "check_session", "check_staged", "check_task_file", "close_refusals", "task_files"]
+__all__ = [
+    "Finding",
+    "check_session",
+    "check_staged",
+    "check_task_file",
+    "check_unpushed",
+    "close_refusals",
+    "task_files",
+]
 
 _LF = b"\n"
 """Line terminator of the log files (spec 0015 4.2)."""
@@ -77,6 +88,17 @@ _STAGED_ANY_TASK = re.compile(r"tasklog/tasks/[0-9]{4}/[0-9]{2}/(task_[0-9A-Z]+)
 """The task folder a staged path belongs to, when it sits under `tasklog/tasks/` (TLC008, spec 0015 4.10)."""
 _GIT_OK = 0
 """Exit code of a successful git invocation."""
+_LOG_SUBJECT = re.compile(
+    r"docs\(tasklog\): (?:task_[0-9A-Z]+ (?:OPEN|DONE|DONE_WITH_CONCERNS|BLOCKED|NEEDS_CONTEXT|WITHDRAWN)"
+    r"|withhold task_[0-9A-Z]+|triage need_[0-9A-Za-z_]+)"
+)
+"""The subject form of a log-only commit (spec 0015 4.7, TLC011); group 1 is the task when the form names one."""
+_LOG_SUBJECT_TASK = re.compile(r"docs\(tasklog\): (?:withhold )?(task_[0-9A-Z]+)")
+"""The task a log subject names, when it names one (TLC011 findings)."""
+_UNPUSHED_WARNING_DAYS = 7
+"""Age in days after which an unpushed log-only commit is warned (TLW004, spec 0015 4.10)."""
+_UNPUSHED_WARNING_AGE = datetime.timedelta(days=_UNPUSHED_WARNING_DAYS)
+"""The age after which TLW004 fires."""
 
 
 @dataclass(frozen=True)
@@ -338,6 +360,48 @@ def check_staged(worktree: Path, task_ids: Sequence[str]) -> tuple[Finding, ...]
         if match is None or match.group(1) not in named:
             findings.append(
                 Finding("TLC008", _staged_task_id(path, task_ids), f"staged path is not a named task log: {path}")
+            )
+    return tuple(findings)
+
+
+def check_unpushed(worktree: Path, integration_branch: str, *, now: datetime.datetime) -> tuple[Finding, ...]:
+    """TLC011 and TLW004 over `origin/<integration_branch>..HEAD` of the log worktree (spec 0015 4.10, AC24).
+
+    Every unpushed commit must be log-only by `_scope.py` and carry the form of section 4.7: the log identity
+    as author and committer and an allowed subject. A commit unpushed for more than seven days warns TLW004.
+    A missing remote-tracking ref is one TLC011 finding.
+    """
+    try:
+        commits = unpushed_commits(worktree, integration_branch)
+    except CommitError:
+        return (Finding("TLC011", "", f"origin/{integration_branch} cannot be read"),)
+    findings: list[Finding] = []
+    for commit in commits:
+        meta = commit_meta(worktree, commit)
+        subject = meta[4] if meta is not None else ""
+        named = _LOG_SUBJECT_TASK.match(subject)
+        task_id = named.group(1) if named is not None else ""
+        violation = inspect_commit_scope(worktree, commit)
+        if violation is not None:
+            path_part = f" path {violation.path}" if violation.path else ""
+            findings.append(
+                Finding("TLC011", task_id, f"commit {commit} is not log-only ({violation.reason}{path_part})")
+            )
+            continue
+        if meta is None:
+            findings.append(Finding("TLC011", task_id, f"commit {commit} cannot be read"))
+            continue
+        author_name, author_email, committer_name, committer_email, _subject, epoch = meta
+        if (author_name, author_email) != (LOG_NAME, LOG_EMAIL):
+            findings.append(Finding("TLC011", task_id, f"commit {commit} author is not the log identity"))
+        if (committer_name, committer_email) != (LOG_NAME, LOG_EMAIL):
+            findings.append(Finding("TLC011", task_id, f"commit {commit} committer is not the log identity"))
+        if _LOG_SUBJECT.fullmatch(subject) is None:
+            findings.append(Finding("TLC011", task_id, f"commit {commit} subject is not a log subject"))
+        committed_at = datetime.datetime.fromtimestamp(epoch, tz=datetime.UTC)
+        if now - committed_at > _UNPUSHED_WARNING_AGE:
+            findings.append(
+                Finding("TLW004", task_id, f"commit {commit} unpushed for more than {_UNPUSHED_WARNING_DAYS} days")
             )
     return tuple(findings)
 

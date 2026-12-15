@@ -36,12 +36,14 @@ from eng_harness.tasklog._git import (
     stage_paths,
     staged_paths,
     task_subject,
+    unpushed_commits,
     unstage_paths,
     withhold_subject,
 )
 from eng_harness.tasklog._guard import GuardRefusalError, guard_record
 from eng_harness.tasklog._hook import HookInstallError, install_hook, is_hook_in_place, shipped_hook_sha256
 from eng_harness.tasklog._ids import new_need_id, new_task_id
+from eng_harness.tasklog._push import PushRefusedError, push_log_commits
 from eng_harness.tasklog._pushconf import PushFileError, default_push_file, read_push_file
 from eng_harness.tasklog._records import (
     SEQ_MIN,
@@ -480,6 +482,10 @@ def _cmd_status(
 
     hook_in_place = is_hook_in_place(workspace)
     hook_sha256 = shipped_hook_sha256()
+    try:
+        unpushed = list(unpushed_commits(_worktree_of(cfg, workspace), cfg.integration_branch))
+    except CommitError:
+        unpushed = []
 
     payload: dict[str, Any] = {
         "open_task": curr_task,
@@ -488,16 +494,19 @@ def _cmd_status(
         "integration_branch": cfg.integration_branch,
         "hook_in_place": hook_in_place,
         "hook_sha256": hook_sha256,
+        "unpushed": unpushed,
     }
 
     if args.json:
         sys.stdout.write(json.dumps(payload) + "\n")
     else:
         open_desc = curr_task or "none"
+        listing = ",".join(unpushed) if unpushed else "none"
         sys.stdout.write(
             f"tasklog: open={open_desc} policy={cfg.policy} push={push_allowed}"
             f" branch={cfg.integration_branch} hook_in_place={hook_in_place} hook_sha256={hook_sha256}\n"
         )
+        sys.stdout.write(f"unpushed: {listing}\n")
     return ExitCode.OK
 
 
@@ -1220,10 +1229,9 @@ def _cmd_check(
     clock: Clock,
 ) -> int:
     """Handle check command: read-only completeness checks (spec 0015 4.10, AC24, AC39)."""
-    if args.unpushed:
-        sys.stderr.write("usage: check --unpushed is not yet implemented\n")
-        return ExitCode.USAGE
     worktree = _worktree_of(cfg, workspace)
+    if args.unpushed:
+        return _report_check(args, _check.check_unpushed(worktree, cfg.integration_branch, now=_now_utc(clock)))
     now = _now_utc(clock)
     if args.staged:
         try:
@@ -1372,6 +1380,53 @@ def _cmd_commit(
     else:
         for entry in committed:
             sys.stdout.write(f"{entry['task_id']} committed {entry['status']} {entry['commit']}\n")
+    return ExitCode.OK
+
+
+def _cmd_push(
+    args: argparse.Namespace,
+    workspace: Path,
+    cfg: TasklogSection,
+    clock: Clock,
+) -> int:
+    """Handle push: the log-only push of section 4.7 through `_push.py`, the ADR-0034 D6 exception (AC26).
+
+    Refusals exit 3, name the rule and any commits left local, and print no push command, so nothing here can
+    be copied out and run with the owner's login while the hook is missing (spec 0015 4.7, "Before the hook").
+    """
+    worktree = _worktree_of(cfg, workspace)
+    try:
+        check_log_worktree(workspace, worktree, cfg.integration_branch)
+    except WorktreeRefusedError as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    try:
+        conf = read_push_file(default_push_file())
+    except PushFileError as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    try:
+        result = push_log_commits(
+            worktree,
+            integration_branch=cfg.integration_branch,
+            push_config=conf,
+            now=_now_utc(clock),
+        )
+    except PushRefusedError as err:
+        sys.stderr.write(f"refused: {err.detail}\n")
+        return ExitCode.REFUSED
+    if args.json:
+        payload = {
+            "branch": result.branch,
+            "commits": list(result.commits),
+            "attempts": result.attempts,
+            "rebased": result.rebased,
+        }
+        sys.stdout.write(json.dumps(payload) + "\n")
+    elif result.commits:
+        sys.stdout.write(f"pushed {len(result.commits)} commit(s) to {result.branch}: {','.join(result.commits)}\n")
+    else:
+        sys.stdout.write(f"nothing to push on {result.branch}\n")
     return ExitCode.OK
 
 
@@ -1549,6 +1604,8 @@ def main(
         return _cmd_commit(args, effective_ws, cfg)
     if sub == "render":
         return _cmd_render(args, effective_ws, cfg, effective_clock)
+    if sub == "push":
+        return _cmd_push(args, effective_ws, cfg, effective_clock)
     if sub == "withhold":
         return _cmd_withhold(args, effective_ws, cfg, effective_clock)
     if sub == "install-hook":
