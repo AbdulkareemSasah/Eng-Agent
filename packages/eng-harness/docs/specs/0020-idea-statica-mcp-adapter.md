@@ -156,8 +156,11 @@ the real `ToolPort` and `HostPort` against it.
   `tests/workflow/adapters/test_idea_statica_loads.py::test_set_load_effects_writes_new_file`,
   `::test_readback_mismatch_detected`.
 - AC9. Given a joint bundle, when `idea_apply_joint_loads` runs without a stored sidecar, then
-  `CONFLICT` names the missing link; a single-joint update against a typical connection is
-  refused; a fingerprint mismatch is refused. Tests:
+  the server's `NOT_FOUND` names the missing link **[changed: B-783]**; a single-joint update
+  against a typical connection is refused; a bundle whose SHA-256 differs from the fingerprint
+  the stored link records (read with `idea_get_joint_link`) is refused by the harness with
+  `CONFLICT` before sending, because the server records a fresh fingerprint on apply and reports
+  a stale one only in `idea_check_model` **[changed: B-783]**. Tests:
   `tests/workflow/adapters/test_idea_statica_loads.py::test_joint_link_required`,
   `::test_single_joint_typical_refused`, `::test_bundle_fingerprint_mismatch`.
 
@@ -170,9 +173,12 @@ the real `ToolPort` and `HostPort` against it.
   `tests/workflow/adapters/test_idea_statica_calculate.py::test_stale_results_precondition`,
   `tests/unit/adapters/test_idea_statica_verdicts.py::test_no_status_upgrade`,
   `tests/golden/test_idea_statica_verdicts.py::test_mapping_cases`.
-- AC11. Given `idea_run_calculation` with `wait: false`, when the run ends, then the result
-  carries the server `op_id`; a later timeout resolves to `TIMEOUT_UNKNOWN_OUTCOME` with that
-  `op_id` and reconciles through `idea_reconcile_operation` without an automatic re-run.
+- AC11. Given `idea_run_calculation` (only `connection_ids` and `wait`; the server returns no
+  `op_id` and runs the calculation as a non-mutating host call), when it is queued with
+  `wait: false`, then the harness decides completion by reading `analysis_current` from
+  `idea_get_model_status`; when it times out, the server's `TIMEOUT_NO_EFFECT`
+  (`host_method: calculate`) is kept, the calculation outcome is `unknown` until a status read
+  decides it, and the harness never re-runs it automatically **[changed: B-783]**.
   Tests: `tests/workflow/adapters/test_idea_statica_reconcile.py::test_calculate_unknown_no_rerun`.
 - AC12. Given `idea_get_model_status`, when read, then `model_id` is stable across calls,
   `model_revision` bumps once per applied write, `dirty` clears only on `idea_check_model`,
@@ -193,8 +199,9 @@ the real `ToolPort` and `HostPort` against it.
   table hold, including `op_id` on `TIMEOUT_UNKNOWN_OUTCOME` and `host_code`/`host_method` on
   `HOST_ERROR`. Tests: `tests/unit/adapters/test_idea_statica_errors.py::test_mapping_table`.
 - AC15. Given a read tool that times out, when it ends, then `TIMEOUT_NO_EFFECT`; given
-  `idea_set_load_effects` or `idea_run_calculation` timing out, then `TIMEOUT_UNKNOWN_OUTCOME`
-  and the host is treated as wedged for that model until reconcile decides. Tests:
+  `idea_set_load_effects` or `idea_apply_joint_loads` timing out, then `TIMEOUT_UNKNOWN_OUTCOME`
+  with the `op_id` and the host is treated as wedged for that model until reconcile decides;
+  a calculation timeout follows AC11 **[changed: B-783]**. Tests:
   `tests/unit/adapters/test_idea_statica_timeouts.py::test_timeout_mapping`,
   `tests/workflow/adapters/test_idea_statica_reconcile.py::test_set_load_effects_outcomes`.
 - AC16. Given a license refusal, when any host call runs, then `HOST_NOT_CONNECTED` names the
@@ -375,14 +382,17 @@ Every `idea-statica-mcp` error code passes through to the same contract code wit
 | Destructive without confirm, dirty close without confirm | `CONFIRMATION_REQUIRED` | `field: confirm` |
 | Idempotent replay conflict | `CONFLICT` | `op_id` |
 | Read timeout | `TIMEOUT_NO_EFFECT` | — |
-| Write/analysis timeout | `TIMEOUT_UNKNOWN_OUTCOME` | `op_id` |
+| Write timeout | `TIMEOUT_UNKNOWN_OUTCOME` | `op_id` |
+| Calculation timeout (non-mutating in the server) | `TIMEOUT_NO_EFFECT` | `host_method: calculate`; outcome `unknown` until a status read, never re-run (AC11) |
 | No code matched (bug) | `INTERNAL` | `incident_id` |
 
-Timeouts: reads and `idea_run_calculation` with `wait: true` bound by their class; writes and
-queued calculations resolve timeouts to `TIMEOUT_UNKNOWN_OUTCOME` with `op_id` and reconcile
-through `idea_reconcile_operation` (§4.10); a timed-out model is treated as wedged until
-reconcile decides. `idea_calculate`-style always-unknown has no equivalent: probes decide
-(§4.10).
+Timeouts: reads and `idea_run_calculation` resolve timeouts to `TIMEOUT_NO_EFFECT` (the server
+runs the calculation as a non-mutating call and takes no `op_id`); writes resolve to
+`TIMEOUT_UNKNOWN_OUTCOME` with `op_id` and reconcile through `idea_reconcile_operation` (§4.10)
+**[changed: B-783]**. After any host timeout the server answers `HOST_WEDGED` until the stuck
+call returns; the harness treats the model as wedged until reconcile (writes) or a status read
+(calculations) decides **[changed: B-783]**. `idea_calculate`-style always-unknown has no
+equivalent: probes and status reads decide (§4.10) **[changed: B-783]**.
 
 ### 4.9 Licensing
 
