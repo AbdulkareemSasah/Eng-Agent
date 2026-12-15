@@ -115,8 +115,8 @@ def test_build_check_reasons(tmp_path: Path) -> None:
 
     checkout, commit = _checkout(tmp_path / "revit-mcp")
     server = _section(checkout.as_posix(), commit, _LOCK_SHA)
-    (checkout / "versions").mkdir()
-    (checkout / "versions" / "2026.toml").write_text("", encoding="utf-8")
+    (checkout / "src" / "revit_mcp" / "versions").mkdir(parents=True)
+    (checkout / "src" / "revit_mcp" / "versions" / "2026.toml").write_text("", encoding="utf-8")
     want = _expectation(commit)
 
     ok = check_revit_mcp_build("revit", server.build, want, _seen(), observe_checkout(checkout), year=2026)
@@ -124,7 +124,7 @@ def test_build_check_reasons(tmp_path: Path) -> None:
     assert ok.build == f"{commit[:12]}+{_LOCK_SHA[:12]}"
 
     year = check_revit_mcp_build("revit", server.build, want, _seen(), observe_checkout(checkout), year=2025)
-    assert "versions/2025.toml" in _refused(year)
+    assert "src/revit_mcp/versions/2025.toml" in _refused(year)
 
     version = check_revit_mcp_build("revit", server.build, want, _seen("0.2.0"), observe_checkout(checkout), year=2026)
     assert "serverinfo" in _refused(version).lower()
@@ -184,20 +184,40 @@ def test_revit_mcp_argv(tmp_path: Path) -> None:
 
 def test_argv_toolsets_instance_workspace(tmp_path: Path) -> None:
     """B-761: argv order is host-mode, host-instance (when set), toolsets, workspace (when set); never plans-dir."""
-    base = ["/usr/bin/uv", "run", "--project", "/opt/revit-mcp", "revit-mcp", "serve",
-            "--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "600"]
+    base = [
+        "/usr/bin/uv",
+        "run",
+        "--project",
+        "/opt/revit-mcp",
+        "revit-mcp",
+        "serve",
+        "--timeout-fast",
+        "10",
+        "--timeout-normal",
+        "60",
+        "--timeout-long",
+        "600",
+    ]
     plain = _section("/opt/revit-mcp", _COMMIT, _LOCK_SHA)
     assert launch_argv(plain, "revit", "main", plain.roles["main"], tmp_path) == [
-        *base, "--host-mode", "attach", "--toolsets", "core,read,structure_read",
+        *base,
+        "--host-mode",
+        "attach",
+        "--toolsets",
+        "core,read,structure_read",
     ]
     full = _section("/opt/revit-mcp", _COMMIT, _LOCK_SHA, host_instance="4242", workspace="/opt/ws")
     argv = launch_argv(full, "revit", "main", full.roles["main"], tmp_path)
     assert argv == [
         *base,
-        "--host-mode", "attach",
-        "--host-instance", "4242",
-        "--toolsets", "core,read,structure_read",
-        "--workspace", "/opt/ws",
+        "--host-mode",
+        "attach",
+        "--host-instance",
+        "4242",
+        "--toolsets",
+        "core,read,structure_read",
+        "--workspace",
+        "/opt/ws",
     ]
     assert "--call-timeout-sec" not in argv
     assert "--audit-log" not in argv

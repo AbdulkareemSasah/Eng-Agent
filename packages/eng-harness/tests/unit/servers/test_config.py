@@ -1666,7 +1666,10 @@ def test_revit_mcp_forbidden_options(tmp_path: Path) -> None:
 
 def test_revit_mcp_toolsets_and_instance(tmp_path: Path) -> None:
     """B-761: empty toolsets refused; a pid host_instance accepted, a non-pid refused; workspace is revit-mcp only."""
-    for text in (_revit_mcp(toolsets="[]"), _revit_mcp().replace('toolsets = ["core", "read", "structure_read"]\n', "")):
+    for text in (
+        _revit_mcp(toolsets="[]"),
+        _revit_mcp().replace('toolsets = ["core", "read", "structure_read"]\n', ""),
+    ):
         with pytest.raises(ConfigError, match="toolsets") as caught:
             load_servers_config(_write(tmp_path, text))
         assert caught.value.key == "servers.revit.toolsets", text
