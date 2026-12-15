@@ -1,6 +1,6 @@
 """The isolated footing design workflow (spec 0010 sections 4.2, 4.7 and 4.8; plan 0010 T9).
 
-Purpose: `isolated_footing_design` (version 1) with its input and output models and the design basis fields of
+Purpose: `isolated_footing_design` (version 2) with its input and output models and the design basis fields of
 spec 0010 section 4.7; steps 1 to 13, the engineer review and the sign-off. The ETABS model is only read, through
 the composed `etabs_read_model_state` tool (spec 0016 section 4.10) and the joint reactions; the SAFE stage is plan
 0011 T11, so `safe` is always null here. Units: none here; the calcs and the tool port hold them. Errors: the step
@@ -206,7 +206,7 @@ async def _verdict_sets(ctx: Any, refs: list[Ref]) -> list[tuple[Ref, list[Any]]
 
 @workflow(
     name="isolated_footing_design",
-    version=1,
+    version=2,
     description="Design isolated footings under the columns of an analysed ETABS model: size, check, decide, schedule.",
     min_server_builds={"etabs_mcp": ETABS_BUILD},
     basis_fields=BASIS_FIELDS,
