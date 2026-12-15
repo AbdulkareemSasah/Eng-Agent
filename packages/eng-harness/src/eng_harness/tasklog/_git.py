@@ -3,17 +3,20 @@
 Purpose: `stage_paths`, `unstage_paths` and `create_commit` run git only inside the validated log worktree;
 `task_subject`, `withhold_subject`, `triage_subject` and `build_commit_message` are pure, so later commands
 (`withhold`, T7b; `commit --need`, T12b) reuse this one helper for their log-only commits. The identity is set
-through `-c user.name` / `-c user.email` on the commit subprocess, never by writing git configuration.
-Git is run as a subprocess with an explicit argument list, never a shell, through the read-only runner of
-`_worktree` so no second subprocess call site (and suppression) is added.
+through `-c user.name` / `-c user.email` and the author and committer environment variables on the commit
+subprocess, never by writing git configuration. Git is run as a subprocess with an explicit argument list,
+never a shell, through this module's own runner, whose environment has every `GIT_*` variable removed, so an
+inherited `GIT_DIR`, `GIT_INDEX_FILE` or identity variable can never redirect staging or committing to another
+repository or index, or replace the log identity (AC14, AC25).
 Errors: `CommitError` names the failed git step and its exit code, never file contents.
 Limit: the helper never fetches and never pushes (spec 0015 4.7); callers validate the worktree first.
 """
 
+import os
+import shutil
+import subprocess
 from collections.abc import Sequence
 from pathlib import Path
-
-from eng_harness.tasklog._worktree import _git
 
 __all__ = [
     "ASSISTED_BY",
@@ -44,6 +47,12 @@ _OPEN_STATUS = "OPEN"
 
 _GIT_OK = 0
 """Exit code of a successful git invocation."""
+
+_GIT_EXECUTABLE = shutil.which("git") or "git"
+"""The git executable resolved once at import; the fallback name is resolved by the operating system."""
+
+_PRESERVED_GIT_CONFIG_ENV = frozenset({"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"})
+"""Configuration-file selectors to preserve while dropping Git variables that inject or redirect settings."""
 
 
 class CommitError(Exception):
@@ -76,13 +85,39 @@ def build_commit_message(subject: str, assisted_by: str = ASSISTED_BY) -> str:
     return f"{subject}\n\nAssisted-by: {assisted_by}\n"
 
 
+def _run_git(worktree: Path, *args: str, identity: bool = False) -> subprocess.CompletedProcess[str]:
+    """Run one git command in `worktree` with every inherited `GIT_*` variable removed (AC14, AC25).
+
+    With `identity`, the four author and committer variables are set to the log identity, so they are
+    authoritative over any inherited value and over local git configuration.
+    """
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.upper().startswith("GIT_") or name in _PRESERVED_GIT_CONFIG_ENV
+    }
+    if identity:
+        env["GIT_AUTHOR_NAME"] = LOG_NAME
+        env["GIT_AUTHOR_EMAIL"] = LOG_EMAIL
+        env["GIT_COMMITTER_NAME"] = LOG_NAME
+        env["GIT_COMMITTER_EMAIL"] = LOG_EMAIL
+    argv = [_GIT_EXECUTABLE, "-C", str(worktree), *args]
+    return subprocess.run(  # noqa: S603  # B-845: explicit argv, cleared GIT_* env, no shell
+        argv,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+
+
 def staged_paths(worktree: Path) -> tuple[str, ...]:
     """The repository-relative paths staged in the log worktree's index, in git's order.
 
     Raises:
         CommitError: git could not read the index.
     """
-    result = _git(worktree, "diff", "--cached", "--name-only", "-z")
+    result = _run_git(worktree, "diff", "--cached", "--name-only", "-z")
     if result.returncode != _GIT_OK:
         raise CommitError("diff --cached", result.returncode)
     return tuple(path for path in result.stdout.split("\0") if path)
@@ -94,7 +129,7 @@ def stage_paths(worktree: Path, paths: Sequence[str]) -> None:
     Raises:
         CommitError: `git add` refused a path.
     """
-    result = _git(worktree, "add", "--", *paths)
+    result = _run_git(worktree, "add", "--", *paths)
     if result.returncode != _GIT_OK:
         raise CommitError("add", result.returncode)
 
@@ -105,7 +140,7 @@ def unstage_paths(worktree: Path, paths: Sequence[str]) -> None:
     Raises:
         CommitError: `git restore --staged` refused a path.
     """
-    result = _git(worktree, "restore", "--staged", "--", *paths)
+    result = _run_git(worktree, "restore", "--staged", "--", *paths)
     if result.returncode != _GIT_OK:
         raise CommitError("restore --staged", result.returncode)
 
@@ -113,13 +148,14 @@ def unstage_paths(worktree: Path, paths: Sequence[str]) -> None:
 def create_commit(worktree: Path, message: str) -> str:
     """Commit the staged paths with the fixed log identity as author and committer; returns the new HEAD.
 
-    The identity is passed with `-c user.name` / `-c user.email` on this subprocess only; git config is
+    The identity is passed with `-c user.name` / `-c user.email` and the author and committer environment
+    variables on this subprocess only, with every other inherited `GIT_*` variable removed; git config is
     never written, and nothing is fetched or pushed (spec 0015 4.7, AC25).
 
     Raises:
         CommitError: `git commit` or the HEAD read-back failed.
     """
-    result = _git(
+    result = _run_git(
         worktree,
         "-c",
         f"user.name={LOG_NAME}",
@@ -128,10 +164,11 @@ def create_commit(worktree: Path, message: str) -> str:
         "commit",
         "-m",
         message,
+        identity=True,
     )
     if result.returncode != _GIT_OK:
         raise CommitError("commit", result.returncode)
-    head = _git(worktree, "rev-parse", "HEAD")
+    head = _run_git(worktree, "rev-parse", "HEAD")
     if head.returncode != _GIT_OK:
         raise CommitError("rev-parse HEAD", head.returncode)
     return head.stdout.strip()

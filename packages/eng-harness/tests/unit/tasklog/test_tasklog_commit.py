@@ -1,21 +1,27 @@
 """The `commit` command and TLC008 (plan 0015 T8, spec 0015 AC14, AC24, AC25, sections 4.7 and 4.10)."""
 
 import hashlib
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from eng_contract.ids import FixedClock
-from helpers.tasklog_git import git, isolate_git_env, main_checkout_state, make_commit_repo
 from pydantic import TypeAdapter
 
 from eng_harness.cli._exit import ExitCode
+from eng_harness.tasklog._git import CommitError, build_commit_message, create_commit, stage_paths, task_subject
 from eng_harness.tasklog._records import TaskRecord
 from eng_harness.tasklog._render import render_story
 from eng_harness.tasklog._store import append_record
+
+_GIT_HELPERS = import_module("helpers.tasklog_git")
+git = cast(Callable[..., str], _GIT_HELPERS.git)
+isolate_git_env = cast(Callable[[pytest.MonkeyPatch], None], _GIT_HELPERS.isolate_git_env)
+main_checkout_state = cast(Callable[[Path], tuple[str, str, bytes, str]], _GIT_HELPERS.main_checkout_state)
+make_commit_repo = cast(Callable[[Path], tuple[Path, Path]], _GIT_HELPERS.make_commit_repo)
 
 _AT = "2026-11-14T10:00:00Z"
 _TASK = "task_01KDVDNA00EEHMW00B9ZA4ZDSH"
@@ -221,6 +227,89 @@ def test_main_checkout_untouched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert git(worktree, "rev-parse", "HEAD").strip() == refused_head
     assert refused_head != worktree_head
     assert main_checkout_state(repo) == before
+
+
+def test_commit_ignores_inherited_git_dir_and_index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An inherited GIT_DIR and GIT_INDEX_FILE naming the main checkout never redirect stage or commit (AC14)."""
+    isolate_git_env(monkeypatch)
+    repo, worktree = make_commit_repo(tmp_path)
+    locks = repo / ".eng" / "tasklog" / "locks"
+    _open_task(worktree, locks, _TASK)
+    rel_files = [
+        f"tasklog/tasks/2026/11/{_TASK}/STORY.md",
+        f"tasklog/tasks/2026/11/{_TASK}/records.jsonl",
+    ]
+    before_main = main_checkout_state(repo)
+    before_head = git(worktree, "rev-parse", "HEAD").strip()
+    monkeypatch.setenv("GIT_DIR", str(repo / ".git"))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(repo / ".git" / "index"))
+
+    stage_paths(worktree, rel_files)
+    sha = create_commit(worktree, build_commit_message(task_subject(_TASK, None)))
+
+    monkeypatch.delenv("GIT_DIR")
+    monkeypatch.delenv("GIT_INDEX_FILE")
+    assert sha != before_head
+    assert git(worktree, "rev-parse", "HEAD").strip() == sha
+    assert git(worktree, "symbolic-ref", "HEAD").strip() == "refs/heads/eng-tasklog"
+    assert _commit_names(worktree, sha) == rel_files
+    assert _worktree_status(worktree) == ""
+    assert main_checkout_state(repo) == before_main
+
+
+def test_commit_identity_ignores_inherited_identity_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Inherited GIT_AUTHOR_ and GIT_COMMITTER_ identity variables never replace the fixed log identity (AC25)."""
+    isolate_git_env(monkeypatch)
+    repo, worktree = make_commit_repo(tmp_path)
+    locks = repo / ".eng" / "tasklog" / "locks"
+    _open_task(worktree, locks, _TASK)
+    rel_files = [
+        f"tasklog/tasks/2026/11/{_TASK}/STORY.md",
+        f"tasklog/tasks/2026/11/{_TASK}/records.jsonl",
+    ]
+    monkeypatch.setenv("GIT_AUTHOR_NAME", "Other Author")
+    monkeypatch.setenv("GIT_AUTHOR_EMAIL", "other-author@example.invalid")
+    monkeypatch.setenv("GIT_COMMITTER_NAME", "Other Committer")
+    monkeypatch.setenv("GIT_COMMITTER_EMAIL", "other-committer@example.invalid")
+
+    stage_paths(worktree, rel_files)
+    sha = create_commit(worktree, build_commit_message(task_subject(_TASK, None)))
+
+    assert git(worktree, "log", "-1", "--format=%an", sha).strip() == "eng-agent task log"
+    assert git(worktree, "log", "-1", "--format=%ae", sha).strip() == "tasklog@localhost"
+    assert git(worktree, "log", "-1", "--format=%cn", sha).strip() == "eng-agent task log"
+    assert git(worktree, "log", "-1", "--format=%ce", sha).strip() == "tasklog@localhost"
+
+
+def test_commit_preserves_config_file_selectors_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The selected global config applies, but GIT_CONFIG_PARAMETERS and GIT_DIR cannot override or redirect it."""
+    isolate_git_env(monkeypatch)
+    repo, worktree = make_commit_repo(tmp_path)
+    locks = repo / ".eng" / "tasklog" / "locks"
+    _open_task(worktree, locks, _TASK)
+    rel_files = [
+        f"tasklog/tasks/2026/11/{_TASK}/STORY.md",
+        f"tasklog/tasks/2026/11/{_TASK}/records.jsonl",
+    ]
+    config = tmp_path / "selected-global-config"
+    config.write_text("[commit]\n    gpgsign = true\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_DIR", str(repo / ".git"))
+    monkeypatch.setenv("GIT_CONFIG_PARAMETERS", "'commit.gpgsign'='false'")
+    before_head = git(worktree, "rev-parse", "HEAD").strip()
+    before_main = main_checkout_state(repo)
+
+    stage_paths(worktree, rel_files)
+    with pytest.raises(CommitError, match="git commit failed"):
+        create_commit(worktree, build_commit_message(task_subject(_TASK, None)))
+
+    monkeypatch.delenv("GIT_DIR")
+    monkeypatch.delenv("GIT_CONFIG_PARAMETERS")
+    assert git(worktree, "rev-parse", "HEAD").strip() == before_head
+    assert git(worktree, "symbolic-ref", "HEAD").strip() == "refs/heads/eng-tasklog"
+    assert _worktree_status(worktree)
+    assert main_checkout_state(repo) == before_main
 
 
 def test_check_tlc008(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

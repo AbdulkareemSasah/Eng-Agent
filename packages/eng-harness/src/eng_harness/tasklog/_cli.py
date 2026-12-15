@@ -29,6 +29,7 @@ from eng_harness.errors import RunLocked
 from eng_harness.tasklog import _check
 from eng_harness.tasklog._catalog import catalog_status
 from eng_harness.tasklog._git import (
+    _OPEN_STATUS,
     CommitError,
     build_commit_message,
     create_commit,
@@ -1253,8 +1254,6 @@ _LOG_FILES = ("records.jsonl", "STORY.md")
 """The only files of a task folder `commit` stages, in staging order (spec 0015 4.2, 4.7)."""
 _TASK_ID_PATTERN = re.compile(r"task_[0-9A-Z]+")
 """A task id as it appears in a folder name, so it is safe to use in a glob (spec 0015 4.2)."""
-_OPEN_STATUS = "OPEN"
-"""The subject status of a task that is not yet closed (spec 0015 4.7)."""
 
 
 def _task_folder(worktree: Path, task_id: str) -> Path | None:
@@ -1322,7 +1321,7 @@ def _cmd_commit(
     except WorktreeRefusedError as err:
         sys.stderr.write(f"refused: {err}\n")
         return ExitCode.REFUSED
-    prepared: list[tuple[str, str, list[str]]] = []
+    prepared: list[tuple[str, str | None, list[str]]] = []
     for task_id in task_ids:
         if _TASK_ID_PATTERN.fullmatch(task_id) is None:
             sys.stderr.write(f"not found: task {task_id}\n")
@@ -1342,7 +1341,7 @@ def _cmd_commit(
         if not rel_files:
             sys.stderr.write(f"refused: task {task_id} has no log files to commit\n")
             return ExitCode.REFUSED
-        prepared.append((task_id, status or _OPEN_STATUS, rel_files))
+        prepared.append((task_id, status, rel_files))
     committed: list[dict[str, str]] = []
     for task_id, status, rel_files in prepared:
         findings: tuple[_check.Finding, ...] = _check.check_staged(worktree, [task_id])
@@ -1365,7 +1364,7 @@ def _cmd_commit(
             _unstage_quietly(worktree, rel_files)
             sys.stderr.write(f"refused: {err}\n")
             return ExitCode.REFUSED
-        committed.append({"task_id": task_id, "status": status, "commit": sha})
+        committed.append({"task_id": task_id, "status": status or _OPEN_STATUS, "commit": sha})
     if args.json:
         sys.stdout.write(json.dumps({"commits": committed}) + "\n")
     else:
