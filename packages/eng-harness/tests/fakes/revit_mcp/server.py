@@ -30,8 +30,8 @@ every write is journaled by `op_id` (the same key with the same inputs replays t
 different inputs are `CONFLICT`, as the server journals it) and `revit_reconcile_operation`
 answers `applied`/`not_applied` from that journal (`reason: unknown_op_id` when the server never
 saw the key, also observed); `revit_list_change_records` and `revit_get_change_impact` report the
-journaled writes as extra evidence. Fault injection by environment: `REVIT_MCP_FAKE_TIMEOUT_AFTER_APPLY`
-and `REVIT_MCP_FAKE_TIMEOUT_NO_EFFECT` hold comma-separated tool names; the named fault fires once
+journaled writes as extra evidence. Fault injection by environment: `FAKE_REVIT_TIMEOUT_AFTER_APPLY`
+and `FAKE_REVIT_TIMEOUT_NO_EFFECT` hold comma-separated tool names; the named fault fires once
 per tool (the write is applied and journaled, then a `TIMEOUT_UNKNOWN_OUTCOME` failure envelope
 answers instead of the reply; or the failure answers `TIMEOUT_NO_EFFECT` before anything is
 applied). Every other allowlisted tool is refused with `INVALID_ARGUMENT`.
@@ -103,8 +103,8 @@ def _fault_tools(name: str) -> set[str]:
     return {tool.strip() for tool in os.environ.get(name, "").split(",") if tool.strip()}
 
 
-_TIMEOUT_AFTER_APPLY: set[str] = _fault_tools("REVIT_MCP_FAKE_TIMEOUT_AFTER_APPLY")
-_TIMEOUT_NO_EFFECT: set[str] = _fault_tools("REVIT_MCP_FAKE_TIMEOUT_NO_EFFECT")
+_TIMEOUT_AFTER_APPLY: set[str] = _fault_tools("FAKE_REVIT_TIMEOUT_AFTER_APPLY")
+_TIMEOUT_NO_EFFECT: set[str] = _fault_tools("FAKE_REVIT_TIMEOUT_NO_EFFECT")
 _MM_PER_FT = 304.8  # the server converts internal feet to the `_mm` wire fields
 
 # One small fixed model in the documented fake-mode shapes: three levels, two grids, two columns
@@ -1038,7 +1038,9 @@ async def on_call_tool(ctx: ServerRequestContext[Any], params: types.CallToolReq
 
 async def main() -> None:
     """Serve over stdio until the client closes the pipe."""
-    server: Server[Any] = Server("revit-mcp-fake", on_list_tools=on_list_tools, on_call_tool=on_call_tool)
+    server: Server[Any] = Server(
+        "revit-mcp-fake", version=SERVER_VERSION, on_list_tools=on_list_tools, on_call_tool=on_call_tool
+    )
     async with stdio_server() as (read_stream, write_stream):
         await server.run(read_stream, write_stream, server.create_initialization_options())
 

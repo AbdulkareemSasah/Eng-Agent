@@ -64,7 +64,7 @@ class Rpc:
         self.loop = asyncio.new_event_loop()
         env = dict(os.environ)
         if timeout_after_apply:
-            env["REVIT_MCP_FAKE_TIMEOUT_AFTER_APPLY"] = timeout_after_apply
+            env["FAKE_REVIT_TIMEOUT_AFTER_APPLY"] = timeout_after_apply
         self.proc = self.loop.run_until_complete(
             asyncio.create_subprocess_exec(
                 sys.executable,

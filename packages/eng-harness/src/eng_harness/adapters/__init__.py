@@ -43,6 +43,7 @@ from eng_harness.adapters.generic_mcp._profile import (
     load_profile,
 )
 from eng_harness.adapters.generic_mcp._toolport import GenericToolPort
+from eng_harness.adapters.revit import revit_mcp_allowlist
 from eng_harness.adapters.revit._session_ops import RevitHostPort
 from eng_harness.adapters.revit._toolport import _WRITE_RESULT, RevitToolPort
 from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
@@ -562,6 +563,35 @@ class _SapBinder:
         return None if state is None else state.revision
 
 
+class _RevitMcpBinder:
+    """Tool model binding over the run's revit-mcp HostPort (spec 0019 section 4.12).
+
+    The binding target is the bound instance's pid; the bound document's stamped `model_id` rides
+    in the tool port's durable ledger target, read from the host port. `owned` is always false:
+    the adapter never starts Revit.
+    """
+
+    def __init__(self, host: Any, states: ModelStateStore, host_key: str) -> None:
+        self._host, self._states, self._host_key = host, states, host_key
+
+    async def binding(self, host_key: str, model: str | None, descriptor: ToolDescriptor) -> Binding:
+        del descriptor
+        if model is None or host_key != self._host_key or (held := await self._host.locate(model)) is None:
+            raise _not_open()
+        state = await self._host.model_state(model, held.instance_id)
+        if state.model_id is None or state.revision is None or held.pid is None:
+            raise _not_open()
+        return Binding(
+            target=HostTarget(product="Revit", pid=held.pid),
+            host=HostInfo(program="revit", version="", model_id=state.model_id, model_revision=state.revision),
+        )
+
+    def revision(self, model_id: str) -> int | None:
+        """The model state's current revision; an identity the store does not track is untracked."""
+        state = self._states.get(model_id)
+        return None if state is None else state.revision
+
+
 def _generic_profile_text(name: str) -> str:
     """The text of the reviewed profile `profiles/<name>.toml` (spec 0022 4.2); tests monkeypatch this lookup."""
     path = importlib.resources.files("eng_harness.adapters.generic_mcp") / "profiles" / f"{name}.toml"
@@ -836,6 +866,8 @@ def build_ports(
         # The T3 to T8 ports wire the dispatch below this selection; until then a sap2000-mcp section loads its
         # allowlist here and the dispatch guard below reports the adapter not yet implemented (spec 0018 T1).
         "sap2000-mcp": lambda _route: sap2000_mcp_allowlist(),
+        # The revit-mcp dispatch below this selection (spec 0019 section 4.12, plan 0019 T11).
+        "revit-mcp": lambda _route: revit_mcp_allowlist(),
     }
     loaded: dict[str, Allowlist] = {}
     generic_profiles: dict[str, GenericProfile] = {}
@@ -865,6 +897,7 @@ def build_ports(
         idea_adapter,
         "etabs-mcp",
         "sap2000-mcp",
+        "revit-mcp",
         "generic-mcp",
     ):
         # Selection is by the section's adapter value.
@@ -873,7 +906,7 @@ def build_ports(
     product = section.product  # the server's product profile (spec 0002 4.6, spec 0008 4.1)
     program = (
         None
-        if is_revit or section.adapter in (idea_adapter, "sap2000-mcp", "generic-mcp")
+        if is_revit or section.adapter in (idea_adapter, "sap2000-mcp", "revit-mcp", "generic-mcp")
         else config.host_program(product)
     )
     inspector = inspector if inspector is not None else platform_inspector()
@@ -920,6 +953,12 @@ def build_ports(
         if section.adapter == "sap2000-mcp":
             expectations[name] = _replace(
                 sap2000_mcp_allowlist().build_expectation(), status_tool="sap_get_server_info"
+            )
+        if section.adapter == "revit-mcp":
+            # The revit-mcp build check reads `revit_get_server_info` (spec 0019 section 4.3).
+            expectations[name] = _replace(
+                revit_mcp_allowlist().for_product(product).build_expectation(),
+                status_tool="revit_get_server_info",
             )
         servers = ServerManager(config, run_dir, launcher=launcher, helpers=guard, check=expectations)
     pin = section.build
@@ -1073,6 +1112,56 @@ def build_ports(
             reconciler=SapReconciler(),
         )
         return AdapterPorts(sap_tool, host_port, servers)
+    if section.adapter == "revit-mcp":
+        # The revit-mcp dispatch (spec 0019 section 4.12): the MCP host port (never starts Revit)
+        # and the tool port on the shared AdapterToolPort framework; the sasaah-revit-mcp branch
+        # above keeps the 0011 port.
+        if cli is not None:
+            raise ConfigError("cli_tools", "revit-mcp port wiring does not serve command-line tools")
+        from eng_harness.adapters.revit._errors_mcp import RevitMcpErrorMapper
+        from eng_harness.adapters.revit._reconcile_mcp import RevitMcpReconciler
+        from eng_harness.adapters.revit._session_mcp import RevitMcpHostPort
+        from eng_harness.adapters.revit._toolport_mcp import RevitMcpToolPort
+
+        role_name = next(iter(section.roles))
+
+        async def revit_call(tool: str, arguments: dict[str, Any], effect: CallEffect) -> Mapping[str, Any]:
+            result = await servers.call(name, role_name, tool, arguments, effect)
+            return result.model_dump(by_alias=True, mode="json")
+
+        revit_mcp_host = RevitMcpHostPort(
+            call=revit_call,
+            identity=IdentityStore(workspace=workspace, states=states, ids=ids),
+            locks=locks,
+            inspector=inspector,
+            clock=clock,
+            ids=ids,
+            files=files or {},
+            host_key=section.host_key,
+            host_instance=int(section.host_instance) if section.host_instance else None,
+            sessions=servers,
+            store=store,
+            check=check,
+        )
+        frozen_tolerance = _FrozenTolerance(run_dir, store)
+        revit_mcp_tool = RevitMcpToolPort(
+            binder=_RevitMcpBinder(revit_mcp_host, states, section.host_key),
+            config=config,
+            server=name,
+            caller=servers,
+            store=store,
+            ledger=WriteLedger(run_dir),
+            clock=clock,
+            ids=ids,
+            check=check,
+            errors=RevitMcpErrorMapper(ids),
+            reconciler=RevitMcpReconciler(tolerance=frozen_tolerance),
+            tolerance=frozen_tolerance,
+            save_after_write=True,
+            host=revit_mcp_host,
+            run_dir=run_dir,
+        )
+        return AdapterPorts(revit_mcp_tool, revit_mcp_host, servers)
     if section.adapter == "generic-mcp":
         # The generic-mcp dispatch (spec 0022 AC15, AC16, 4.9): lazy profiled port, no-host-program host port.
         if cli is not None:

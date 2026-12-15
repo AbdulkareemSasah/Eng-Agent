@@ -29,12 +29,15 @@ import hashlib
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, NoReturn, cast
 
-from eng_contract.envelope import Envelope
+from eng_contract.envelope import Envelope, HostInfo
 from eng_contract.errors import ContractError, ErrorCode, ErrorDetail, Precondition
 from eng_contract.ids import Clock, IdSource, ModelId, Timestamp, new_model_id
+from eng_contract.store import ResultStore
+from pydantic import JsonValue
 
+from eng_harness.adapters._envelope import make_envelope
 from eng_harness.adapters._errors import ErrorReply
 from eng_harness.adapters._identity import IdentityStore
 from eng_harness.adapters.revit._errors_mcp import RevitMcpErrorMapper
@@ -140,6 +143,8 @@ class RevitMcpHostPort:
         host_key: str = "revit",
         host_instance: int | None = None,
         sessions: ServerManager | None = None,
+        store: ResultStore | None = None,
+        check: ServerCheck | None = None,
     ) -> None:
         self._call = call
         self._identity = identity
@@ -150,6 +155,7 @@ class RevitMcpHostPort:
         self._host_key = host_key
         self._host_instance = host_instance
         self._sessions = sessions
+        self._store, self._check = store, check
         self._files: dict[str, Path] = {key: path.resolve() for key, path in files.items()}
         self._models: dict[str, str] = {}
         self._stamped: dict[str, str] = {}
@@ -456,11 +462,47 @@ class RevitMcpHostPort:
         return held
 
     async def check_model(self, model_key: str) -> Envelope:
-        """Read-back and `revit_check_model` wiring lands with plan 0019 T9."""
-        del model_key
-        raise NotImplementedGap(
-            "check_model for revit-mcp lands in plan 0019 T9; nothing was sent", evidence=("plan-0019-T9",)
+        """`revit_check_model` plus the warning increase, stored as `issues.model_check/1` (AC19).
+
+        No write expectations at this level (the tool port read-backs its own writes); without a
+        wired result store the check cannot be stored and stays `NotImplementedGap`.
+        """
+        if self._store is None or self._check is None:
+            raise NotImplementedGap(
+                "check_model for revit-mcp needs a wired result store; nothing was sent",
+                evidence=("plan-0019-T9",),
+            )
+        from eng_harness.adapters.revit._checks_mcp import check_model as run_checks
+
+        stamped = self._require_bound(model_key)
+        await check_active_document(self._call, stamped, self._ids)
+        summary, issues = await run_checks(self._call, (), tolerance_ratio=None)
+        status = await self._model_status()
+        revision = status.get("model_revision")
+        revision = revision if isinstance(revision, int) and not isinstance(revision, bool) else 0
+        self._revisions[model_key] = revision
+        payload: dict[str, JsonValue] = {
+            "summary": cast("dict[str, JsonValue]", summary.model_dump(mode="json")),
+            "issues": cast("list[JsonValue]", [issue.model_dump(mode="json") for issue in issues]),
+        }
+        store, check = self._store, self._check
+        return make_envelope(
+            store,
+            tool="revit-mcp/revit_check_model",
+            kind="issues.model_check/1",
+            payload=payload,
+            summary={},
+            reply={"ok": True},
+            check=check,
+            host=HostInfo(program=_PROGRAM, version="", model_id=self._models[model_key], model_revision=revision),
+            inputs={},
+            started_at=self._clock.now(),
+            duration_ms=0,
         )
+
+    def note_adapter_write(self, model_key: str) -> None:
+        """Record one successful adapter write/save at its current revision (expected revision moves)."""
+        self._note_adapter_write(model_key)
 
     async def read_units(self, model_key: str, instance_id: str) -> UnitsState:
         held = await self.locate(model_key)
