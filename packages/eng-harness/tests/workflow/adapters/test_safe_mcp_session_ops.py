@@ -413,6 +413,8 @@ def test_launch_helpers_reject_garbage() -> None:
     unusable: list[Mapping[str, Any]] = [
         {"running_instances": [{"pid": "4242"}]},
         {"running_instances": [{"pid": True}]},
+        {"running_instances": [{"pid": 0}]},  # lane 12: the server's unknown-pid sentinel is not a pid
+        {"running_instances": [{"pid": -1}]},
     ]
     for info in unusable:
         with pytest.raises(ContractError, match="unusable") as refused:

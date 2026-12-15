@@ -321,12 +321,16 @@ def _section(body: Mapping[str, Any], *, tool: str, name: str, ids: IdSource) ->
 
 
 def _bound_pid(info: Mapping[str, Any]) -> int:
-    """The one bound pid of `safe_get_server_info`; `CONFLICT` unless exactly one integer pid is bound."""
+    """The one bound pid of `safe_get_server_info`; `CONFLICT` unless exactly one positive pid is bound.
+
+    The real server reports `pid: 0` when no pid is known (lane 12, review section 8); 0 is not a
+    process id, so it is unusable like any other non-integer.
+    """
     running = info.get("running_instances")
     if not isinstance(running, list) or len(running) != 1:
         raise ContractError(ErrorCode.CONFLICT, "launched instance not identified: no single bound instance")
     pid = running[0].get("pid") if isinstance(running[0], dict) else None
-    if not isinstance(pid, int) or isinstance(pid, bool):
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         raise ContractError(ErrorCode.CONFLICT, "launched instance not identified: the bound pid is unusable")
     return pid
 
