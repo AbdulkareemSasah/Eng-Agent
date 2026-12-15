@@ -1,8 +1,8 @@
 """Mutation scope guards: the modules spec sections name must be in [tool.eng-gate] r1_modules.
 
-Plan 0014 T10, plan 0011 T16, plan 0008 T10, plan 0012 T8, plan 0017 T12 and plan 0020 T11; amendment B-601,
+Plan 0014 T10, plan 0011 T16, plan 0008 T10, plan 0012 T8, plan 0017 T12 and plan 0019 T15; amendment B-601,
 decision D-46; spec 0014 section 9, spec 0011 section 9, spec 0008 section 9, spec 0012 section 9, spec 0017
-section 9 and spec 0020 section 9.
+section 9 and spec 0019 section 9.
 """
 
 import tomllib
@@ -64,16 +64,13 @@ SPEC_0017_SECTION_9 = (
     "src/eng_harness/adapters/safe_mcp/_reconcile.py",
 )
 
-# Spec 0020 section 9 (plan 0020 T11): mutation testing on the idea-statica-mcp R1 modules
-# `adapters/idea_statica_mcp/_errors.py`, `_verdicts.py`, `_loads.py`, `_calculate.py`, `_reconcile.py` and
-# `_session_ops.py`.
-SPEC_0020_SECTION_9 = (
-    "src/eng_harness/adapters/idea_statica_mcp/_errors.py",
-    "src/eng_harness/adapters/idea_statica_mcp/_verdicts.py",
-    "src/eng_harness/adapters/idea_statica_mcp/_loads.py",
-    "src/eng_harness/adapters/idea_statica_mcp/_calculate.py",
-    "src/eng_harness/adapters/idea_statica_mcp/_reconcile.py",
-    "src/eng_harness/adapters/idea_statica_mcp/_session_ops.py",
+# Spec 0019 section 9: "mutation testing on `_errors_mcp.py`, `_edits_mcp.py`, `_units_mcp.py` and
+# `_reconcile_mcp.py` (R1)".
+SPEC_0019_SECTION_9 = (
+    "src/eng_harness/adapters/revit/_errors_mcp.py",
+    "src/eng_harness/adapters/revit/_edits_mcp.py",
+    "src/eng_harness/adapters/revit/_units_mcp.py",
+    "src/eng_harness/adapters/revit/_reconcile_mcp.py",
 )
 
 
@@ -131,6 +128,27 @@ def test_spec_0017_section_9_modules_in_r1() -> None:
         assert (PACKAGE_ROOT / module).is_file(), f"{module} does not exist"
         matching = [glob for glob in r1 if PurePosixPath(module).full_match(glob)]
         assert matching, f"{module} is not matched by any [tool.eng-gate] r1_modules glob: {r1}"
+
+
+def test_spec_0019_section_9_modules_in_r1() -> None:
+    r1 = _r1_modules()
+    for module in SPEC_0019_SECTION_9:
+        assert (PACKAGE_ROOT / module).is_file(), f"{module} does not exist"
+        matching = [glob for glob in r1 if PurePosixPath(module).full_match(glob)]
+        assert matching, f"{module} is not matched by any [tool.eng-gate] r1_modules glob: {r1}"
+
+
+# Spec 0020 section 9 (plan 0020 T11): mutation testing on the idea-statica-mcp R1 modules
+# `adapters/idea_statica_mcp/_errors.py`, `_verdicts.py`, `_loads.py`, `_calculate.py`, `_reconcile.py` and
+# `_session_ops.py`.
+SPEC_0020_SECTION_9 = (
+    "src/eng_harness/adapters/idea_statica_mcp/_errors.py",
+    "src/eng_harness/adapters/idea_statica_mcp/_verdicts.py",
+    "src/eng_harness/adapters/idea_statica_mcp/_loads.py",
+    "src/eng_harness/adapters/idea_statica_mcp/_calculate.py",
+    "src/eng_harness/adapters/idea_statica_mcp/_reconcile.py",
+    "src/eng_harness/adapters/idea_statica_mcp/_session_ops.py",
+)
 
 
 def test_spec_0020_section_9_modules_in_r1() -> None:

@@ -1,0 +1,99 @@
+{
+  "method": "tools/call",
+  "reply": {
+    "content": [
+      {
+        "text": "{\"complete\": true, \"data\": {\"items\": [{\"analytical_uid\": null, \"base_level\": {\"name\": \"L1\", \"unique_id\": \"level-l1\"}, \"base_offset_mm\": 0.0, \"element_id\": 2000001, \"name\": \"Column C1\", \"position\": {\"x_mm\": 0.0, \"y_mm\": 0.0}, \"rotation_deg\": 0.0, \"slanted\": false, \"top_level\": {\"name\": \"L2\", \"unique_id\": \"level-l2\"}, \"top_offset_mm\": 0.0, \"unique_id\": \"uid-test-col1\"}, {\"analytical_uid\": null, \"base_level\": {\"name\": \"L2\", \"unique_id\": \"level-l2\"}, \"base_offset_mm\": 0.0, \"element_id\": 2000002, \"name\": \"Column C2\", \"position\": {\"x_mm\": 5000.0, \"y_mm\": 0.0}, \"rotation_deg\": null, \"slanted\": false, \"top_level\": {\"name\": \"L3\", \"unique_id\": \"level-l3\"}, \"top_offset_mm\": 0.0, \"unique_id\": \"uid-test-col2\"}], \"limit\": 200, \"offset\": 0, \"total\": 2}, \"kind\": \"revit.list_structural_columns/1\", \"ok\": true, \"provenance\": {\"duration_ms\": 30, \"host\": {\"addin_version\": \"1.0.0.0\", \"document\": \"<model-1>.rvt\", \"model_id\": \"<model-id-1>\", \"model_revision\": 41, \"pid\": 22932, \"program\": \"Revit\", \"version\": \"2026\"}, \"started_at\": \"2026-01-01T00:00:00.000Z\", \"tool\": \"revit-mcp/revit_list_structural_columns\", \"tool_version\": \"1.0.0rc1\"}, \"summary\": {\"count\": 2, \"limit\": 200, \"offset\": 0, \"total\": 2}, \"warnings\": []}",
+        "type": "text"
+      }
+    ],
+    "isError": false,
+    "structuredContent": {
+      "complete": true,
+      "data": {
+        "items": [
+          {
+            "analytical_uid": null,
+            "base_level": {
+              "name": "L1",
+              "unique_id": "level-l1"
+            },
+            "base_offset_mm": 0.0,
+            "element_id": 2000001,
+            "name": "Column C1",
+            "position": {
+              "x_mm": 0.0,
+              "y_mm": 0.0
+            },
+            "rotation_deg": 0.0,
+            "slanted": false,
+            "top_level": {
+              "name": "L2",
+              "unique_id": "level-l2"
+            },
+            "top_offset_mm": 0.0,
+            "unique_id": "uid-test-col1"
+          },
+          {
+            "analytical_uid": null,
+            "base_level": {
+              "name": "L2",
+              "unique_id": "level-l2"
+            },
+            "base_offset_mm": 0.0,
+            "element_id": 2000002,
+            "name": "Column C2",
+            "position": {
+              "x_mm": 5000.0,
+              "y_mm": 0.0
+            },
+            "rotation_deg": null,
+            "slanted": false,
+            "top_level": {
+              "name": "L3",
+              "unique_id": "level-l3"
+            },
+            "top_offset_mm": 0.0,
+            "unique_id": "uid-test-col2"
+          }
+        ],
+        "limit": 200,
+        "offset": 0,
+        "total": 2
+      },
+      "kind": "revit.list_structural_columns/1",
+      "ok": true,
+      "provenance": {
+        "duration_ms": 30,
+        "host": {
+          "addin_version": "1.0.0.0",
+          "document": "<model-1>.rvt",
+          "model_id": "<model-id-1>",
+          "model_revision": 41,
+          "pid": 22932,
+          "program": "Revit",
+          "version": "2026"
+        },
+        "started_at": "2026-01-01T00:00:00.000Z",
+        "tool": "revit-mcp/revit_list_structural_columns",
+        "tool_version": "1.0.0rc1"
+      },
+      "summary": {
+        "count": 2,
+        "limit": 200,
+        "offset": 0,
+        "total": 2
+      },
+      "warnings": []
+    }
+  },
+  "request": {
+    "arguments": {
+      "limit": 200,
+      "offset": 0
+    },
+    "name": "revit_list_structural_columns"
+  },
+  "seq": 7,
+  "tool": "revit_list_structural_columns"
+}

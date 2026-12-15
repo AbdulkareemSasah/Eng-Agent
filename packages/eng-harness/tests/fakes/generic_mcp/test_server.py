@@ -116,11 +116,11 @@ def _open(rpc: Rpc, path: str = "plan.dxf") -> str:
 
 
 def test_tool_list_matches_profile(rpc: Rpc) -> None:
-    """The fake serves exactly the 8 test-profile tools with the declared schemas."""
+    """The fake serves exactly the 10 test-profile tools with the declared schemas."""
     result = rpc.request("tools/list", {})
     names = [tool["name"] for tool in result["tools"]]
-    assert len(names) == 8
-    assert len(set(names)) == 8
+    assert len(names) == 10
+    assert len(set(names)) == 10
     schemas = json.loads((Path(__file__).resolve().parent / "schemas.json").read_text())
     documented = {tool["name"]: tool["input_schema"] for tool in schemas["tools"]}
     assert set(names) == set(documented)

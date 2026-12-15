@@ -49,3 +49,16 @@ def test_parse_envelope() -> None:
     assert parsed.provenance.host.model_revision == 41
     assert "unknown_envelope_member" in parsed.unknown_members
     assert "unknown_host_member" in parsed.unknown_members
+
+    # Write replies carry the document object in provenance.host (pinned server, fake mode observed):
+    # the parser keeps its title.
+    host["document"] = {
+        "title": "tower.rvt",
+        "path": "C:\\models\\tower.rvt",
+        "model_id": host["model_id"],
+        "active": True,
+        "dirty": False,
+    }
+    structured["provenance"]["host"] = host
+    parsed_write = parse_revit_mcp_reply({"structuredContent": structured, "isError": False})
+    assert parsed_write.provenance.host.document == "tower.rvt"

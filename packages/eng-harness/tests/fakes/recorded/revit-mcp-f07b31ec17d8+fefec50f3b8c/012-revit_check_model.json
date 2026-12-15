@@ -1,0 +1,57 @@
+{
+  "method": "tools/call",
+  "reply": {
+    "content": [
+      {
+        "text": "{\"complete\": true, \"data\": {\"issues\": [{\"code\": \"HOST_WARNING\", \"elements\": [\"uid-test-col1\"], \"message\": \"Wall and floor overlap slightly\", \"severity\": \"warning\"}], \"total\": 1}, \"kind\": \"revit.check_model/1\", \"ok\": true, \"provenance\": {\"duration_ms\": 30, \"host\": {\"addin_version\": \"1.0.0.0\", \"document\": \"<model-1>.rvt\", \"model_id\": \"<model-id-1>\", \"model_revision\": 41, \"pid\": 22932, \"program\": \"Revit\", \"version\": \"2026\"}, \"started_at\": \"2026-01-01T00:00:00.000Z\", \"tool\": \"revit-mcp/revit_check_model\", \"tool_version\": \"1.0.0rc1\"}, \"summary\": {\"errors\": 0, \"issue_count\": 1, \"warnings\": 1}, \"warnings\": []}",
+        "type": "text"
+      }
+    ],
+    "isError": false,
+    "structuredContent": {
+      "complete": true,
+      "data": {
+        "issues": [
+          {
+            "code": "HOST_WARNING",
+            "elements": [
+              "uid-test-col1"
+            ],
+            "message": "Wall and floor overlap slightly",
+            "severity": "warning"
+          }
+        ],
+        "total": 1
+      },
+      "kind": "revit.check_model/1",
+      "ok": true,
+      "provenance": {
+        "duration_ms": 30,
+        "host": {
+          "addin_version": "1.0.0.0",
+          "document": "<model-1>.rvt",
+          "model_id": "<model-id-1>",
+          "model_revision": 41,
+          "pid": 22932,
+          "program": "Revit",
+          "version": "2026"
+        },
+        "started_at": "2026-01-01T00:00:00.000Z",
+        "tool": "revit-mcp/revit_check_model",
+        "tool_version": "1.0.0rc1"
+      },
+      "summary": {
+        "errors": 0,
+        "issue_count": 1,
+        "warnings": 1
+      },
+      "warnings": []
+    }
+  },
+  "request": {
+    "arguments": {},
+    "name": "revit_check_model"
+  },
+  "seq": 12,
+  "tool": "revit_check_model"
+}

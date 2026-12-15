@@ -19,12 +19,30 @@ Revit:
 (records connection status, open and the model-state read; the copy stays open in Revit — there is no close tool). The
 name mapping stays in the run folder the script prints, never here.
 
+Revit-MCP (`revit-mcp` adapter, plan 0019 T12):
+
+`uv run python acceptance/scripts/record_revit_mcp.py --config harness.toml`
+
+Open the model copy you want recorded in your running Revit first. The script starts the configured
+server in attach mode (`--host-mode attach`, plus `--host-instance` when the section sets one): it
+never starts, exits or closes Revit, and it never opens, saves or writes a document. It records the
+tool list, server info and model status, the levels, grids, structural and family reads, worksets
+and warnings, `revit_check_model`, the change records, one read-only reconcile of a never-journaled
+`op_id`, and one refused read as error-path evidence. Recordings land in `revit-mcp-<build>/` here.
+
+One folder under `tests/fakes/recorded/` (`revit-mcp-<build>/`) is **synthetic, not live**: record
+mode made it from the synthetic fake under `tests/fakes/revit_mcp/`, so CI can run the adapter over
+recorded-shaped replies (`tests/contract/test_revit_mcp_recordings.py`). It proves nothing about a
+live Revit; the live checks (spec 0019 section 12, L15) own that. Its folder README says the same.
+
 ## What record mode did, and what it cannot
 
 Each `tools/list` and `tools/call` request and reply, and the `initialize` result, is a file `<seq>-<tool>.json`.
 Replaced: model and file base names (`<model-1>.EDB`, `<file-2>.dxf`, by first appearance, extension kept), paths in the
 run folder (`<run>/...`), other absolute paths (`<path>/<name>`), the user name, the home folder, and JSON string values
-under the key `title` (`<title-N>`, or the matching model placeholder when the title equals a model stem). Dropped:
+under the key `title` (`<title-N>`, or the matching model placeholder when the title equals a model stem). The
+revit-mcp scenario also replaces `model_id` values with stable `<model-id-N>` placeholders and `op_id` values with
+stable `<op-N>` placeholders (spec 0019 section 4.13), so recorded requests still match on replay. Dropped:
 reads of the `Project Information` table. `manifest.json` lists every file with its SHA-256, the adapter, the build, the
 tool fingerprint of the recorded `tools/list` (allowlisted tools) and the harness version.
 

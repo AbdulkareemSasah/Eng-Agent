@@ -10,6 +10,8 @@ Errors: `WorktreeRefusedError` carries the failed rule in `.rule` (`outside_repo
 import subprocess
 from pathlib import Path
 
+from eng_harness.tasklog._git import _run_git
+
 __all__ = ["ALLOWED_WORKTREE_ENTRIES", "LOG_BRANCH", "LOG_REF", "WorktreeRefusedError", "check_log_worktree"]
 
 LOG_BRANCH = "eng-tasklog"
@@ -34,9 +36,12 @@ class WorktreeRefusedError(Exception):
 
 
 def _git(path: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    """Run one read-only git command in `path` without touching the checkout, index or HEAD."""
-    argv = ["git", "-C", str(path), *args]
-    return subprocess.run(argv, capture_output=True, text=True, check=False)  # noqa: S603  # B-626: spec 0015 §2, read-only git
+    """Run one read-only git command in `path` without touching the checkout, index or HEAD.
+
+    Delegates to `_git._run_git`, the one task-log git runner, so inherited `GIT_*` variables (for
+    example `GIT_DIR` or `GIT_INDEX_FILE`) are cleared exactly as for every writing git call.
+    """
+    return _run_git(path, *args)
 
 
 def check_log_worktree(repo_root: Path, worktree: Path, integration_branch: str) -> None:
