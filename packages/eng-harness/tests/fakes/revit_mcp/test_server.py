@@ -125,10 +125,25 @@ def test_get_model_status_envelope(rpc: Rpc) -> None:
 
 
 def test_unserved_tool_refused(rpc: Rpc) -> None:
-    """Tools outside the two T2 served replies are refused before any call."""
-    failed, body = rpc.call("revit_list_levels")
+    """Tools outside the served read replies are refused before any call."""
+    failed, body = rpc.call("revit_create_family_type", items=[], op_id="op-1")
     assert failed
     assert body["error"]["code"] == "INVALID_ARGUMENT"
     failed, body = rpc.call("revit_run_plan", name="nope")
     assert failed
     assert body["error"]["code"] == "INVALID_ARGUMENT"
+
+
+def test_list_levels_paging(rpc: Rpc) -> None:
+    """Plan 0019 T6: the read lists page by offset/limit over the fixed model."""
+    failed, body = rpc.call("revit_list_levels", offset=1, limit=1)
+    assert not failed
+    assert [row["name"] for row in body["data"]["items"]] == ["L2"]
+    assert body["data"]["total"] == 3
+    failed, body = rpc.call("revit_list_structural_columns", offset=1, limit=1)
+    assert not failed
+    assert [row["unique_id"] for row in body["data"]["items"]] == ["uid-test-col2"]
+    assert body["data"]["total"] == 2
+    failed, body = rpc.call("revit_get_element_parameters", element={"unique_id": "uid-test-col1"})
+    assert not failed
+    assert body["data"]["parameters"][0]["name"] == "Cross-Section Rotation"

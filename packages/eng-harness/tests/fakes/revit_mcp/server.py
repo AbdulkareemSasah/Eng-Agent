@@ -8,13 +8,20 @@ revit-mcp envelope shape: a success envelope (``ok``, ``kind``, ``summary``, ``d
 ``model_id`` and ``model_revision``) as both ``structuredContent`` and one JSON text block, and
 ``isError`` with the failure envelope on failure.
 
-T2 scope: only ``tools/list`` and the two documented replies ``revit_get_server_info`` and
-``revit_get_model_status`` are served; every other allowlisted tool is refused with
-``INVALID_ARGUMENT`` until a later task wires it. The fake imports no revit-mcp code: every reply
-shape above is written fresh from the documented replies. Documented deviations from the live
-server: the fake reports its own fixed instance (pid 4242, channel ``revit-mcp-4242``,
-``model_id`` ``mdl_fake0001``) where the live server stamps ``mdl_<ULID>`` for the bound Revit
-instance; ``capabilities`` is empty; the envelope timestamp and duration are fixed.
+Served replies: ``revit_get_server_info`` and ``revit_get_model_status`` (the documented T2
+replies) and, since plan 0019 T6, the read tools the state reader calls (`revit_list_levels`,
+`revit_list_grids`, `revit_list_structural_columns`, `revit_list_structural_framing`,
+`revit_get_elements`, `revit_get_element_parameters`, `revit_get_type_parameters`,
+`revit_list_family_types`, `revit_list_structural_section_types`, `revit_list_worksets`,
+`revit_get_model_warnings`) over one small fixed model, in the server's real fake-mode shapes
+(observed from the pinned server's `--host-mode fake` replies; no server code is copied). Paged
+lists honour `offset`/`limit`. Every other allowlisted tool is refused with `INVALID_ARGUMENT`.
+The fake imports no revit-mcp code: every reply shape above is written fresh from the documented
+replies. Documented deviations from the live server: the fake reports its own fixed instance
+(pid 4242, channel ``revit-mcp-4242``, ``model_id`` ``mdl_fake0001``) where the live server stamps
+``mdl_<ULID>`` for the bound Revit instance; ``capabilities`` is empty; the envelope timestamp and
+duration are fixed. The unreadable-rotation column carries ``rotation_deg: null`` where the live
+schema types the field as a number, so a reader can leave its neutral row out (plan 0019 T6).
 """
 
 import asyncio
@@ -49,6 +56,185 @@ TOOLSETS = ("core", "read", "structure_read", "families", "file", "edit")
 MODEL_ID = "mdl_fake0001"  # the live server stamps mdl_<ULID>; the fake stamps a fixed id
 MODEL_REVISION = 41
 DOCUMENT = "tower.rvt"
+_MM_PER_FT = 304.8  # the server converts internal feet to the `_mm` wire fields
+
+# One small fixed model in the documented fake-mode shapes: three levels, two grids, two columns
+# (one complete, one without a readable rotation or a complete section) and two beams (one
+# complete, one with an incomplete section), four structural types plus one circular type with no
+# instances. Element ids stay below the signed 64-bit ceiling the refs promise.
+LEVELS: list[dict[str, Any]] = [
+    {"unique_id": "level-l1", "element_id": 100001, "name": "L1", "elevation_mm": 0.0},
+    {"unique_id": "level-l2", "element_id": 100002, "name": "L2", "elevation_mm": 3500.0},
+    {"unique_id": "level-l3", "element_id": 100003, "name": "L3", "elevation_mm": 7000.0},
+]
+GRIDS: list[dict[str, Any]] = [
+    {"unique_id": "grid-a", "element_id": 100011, "name": "A"},
+    {"unique_id": "grid-1", "element_id": 100012, "name": "1"},
+]
+COLUMNS: list[dict[str, Any]] = [
+    {
+        "unique_id": "uid-test-col1",
+        "element_id": 2000001,
+        "name": "Column C1",
+        "base_level": {"unique_id": "level-l1", "name": "L1"},
+        "top_level": {"unique_id": "level-l2", "name": "L2"},
+        "base_offset_mm": 0.0,
+        "top_offset_mm": 0.0,
+        "position": {"x_mm": 0.0, "y_mm": 0.0},
+        "rotation_deg": 0.0,
+        "slanted": False,
+        "analytical_uid": None,
+    },
+    {
+        "unique_id": "uid-test-col2",
+        "element_id": 2000002,
+        "name": "Column C2",
+        "base_level": {"unique_id": "level-l2", "name": "L2"},
+        "top_level": {"unique_id": "level-l3", "name": "L3"},
+        "base_offset_mm": 0.0,
+        "top_offset_mm": 0.0,
+        "position": {"x_mm": 5000.0, "y_mm": 0.0},
+        "rotation_deg": None,
+        "slanted": False,
+        "analytical_uid": None,
+    },
+]
+FRAMING: list[dict[str, Any]] = [
+    {
+        "unique_id": "uid-test-beam1",
+        "element_id": 2001001,
+        "name": "Beam B1",
+        "level": {"unique_id": "level-l2", "name": "L2"},
+        "usage": "beam",
+        "start": {"x_mm": 0.0, "y_mm": 0.0, "z_mm": 3500.0},
+        "end": {"x_mm": 5000.0, "y_mm": 0.0, "z_mm": 3500.0},
+        "length_mm": 5000.0,
+        "join_start": True,
+        "join_end": True,
+        "analytical_uid": None,
+    },
+    {
+        "unique_id": "uid-test-beam2",
+        "element_id": 2001002,
+        "name": "Beam B2",
+        "level": {"unique_id": "level-l2", "name": "L2"},
+        "usage": "beam",
+        "start": {"x_mm": 0.0, "y_mm": 5000.0, "z_mm": 3500.0},
+        "end": {"x_mm": 5000.0, "y_mm": 5000.0, "z_mm": 3500.0},
+        "length_mm": 5000.0,
+        "join_start": True,
+        "join_end": True,
+        "analytical_uid": None,
+    },
+]
+# (unique_id, element_id, family, name, category) per type; dimensions in the section-types shape.
+TYPES: list[dict[str, Any]] = [
+    {
+        "unique_id": "type-col-400",
+        "element_id": 300001,
+        "family": "Concrete-Rectangular-Column",
+        "name": "400x400",
+        "category": "OST_StructuralColumns",
+        "shape": "rectangular",
+        "dimensions": {"b_mm": 400.0, "d_mm": 400.0},
+        "parameters": [
+            {"key": "b", "name": "b", "storage": "double", "value": 400.0, "unit": "mm"},
+            {"key": "h", "name": "h", "storage": "double", "value": 400.0, "unit": "mm"},
+            {"key": "Material", "name": "Material", "storage": "text", "value": "Concrete C30", "unit": "none"},
+        ],
+    },
+    {
+        "unique_id": "type-col-partial",
+        "element_id": 300002,
+        "family": "Concrete-Rectangular-Column",
+        "name": "400x-",
+        "category": "OST_StructuralColumns",
+        "shape": "rectangular",
+        "dimensions": {"b_mm": 400.0},
+        "parameters": [
+            {"key": "b", "name": "b", "storage": "double", "value": 400.0, "unit": "mm"},
+        ],
+    },
+    {
+        "unique_id": "type-beam-300x600",
+        "element_id": 300003,
+        "family": "Concrete-Rectangular-Beam",
+        "name": "300x600",
+        "category": "OST_StructuralFraming",
+        "shape": "rectangular",
+        "dimensions": {"b_mm": 300.0, "d_mm": 600.0},
+        "parameters": [
+            {"key": "b", "name": "b", "storage": "double", "value": 300.0, "unit": "mm"},
+            {"key": "h", "name": "h", "storage": "double", "value": 600.0, "unit": "mm"},
+            {"key": "Material", "name": "Material", "storage": "text", "value": "Concrete C30", "unit": "none"},
+        ],
+    },
+    {
+        "unique_id": "type-beam-partial",
+        "element_id": 300004,
+        "family": "Concrete-Rectangular-Beam",
+        "name": "300x-",
+        "category": "OST_StructuralFraming",
+        "shape": "rectangular",
+        "dimensions": {"b_mm": 300.0},
+        "parameters": [
+            {"key": "b", "name": "b", "storage": "double", "value": 300.0, "unit": "mm"},
+        ],
+    },
+    {
+        "unique_id": "type-col-round",
+        "element_id": 300005,
+        "family": "Concrete-Circular-Column",
+        "name": "D350",
+        "category": "OST_StructuralColumns",
+        "shape": "round",
+        "dimensions": {"d_mm": 350.0},
+        "parameters": [
+            {"key": "Diameter", "name": "Diameter", "storage": "double", "value": 350.0, "unit": "mm"},
+        ],
+    },
+]
+_TYPE_BY_UID = {row["unique_id"]: row for row in TYPES}
+# Instance type and parameters per element unique_id, as the fake host would store them.
+ELEMENT_TYPE: dict[str, str] = {
+    "uid-test-col1": "type-col-400",
+    "uid-test-col2": "type-col-partial",
+    "uid-test-beam1": "type-beam-300x600",
+    "uid-test-beam2": "type-beam-partial",
+}
+ELEMENT_PARAMETERS: dict[str, list[dict[str, Any]]] = {
+    "uid-test-col1": [
+        {
+            "key": "Cross-Section Rotation",
+            "name": "Cross-Section Rotation",
+            "storage": "double",
+            "value": 0.0,
+            "unit": "deg",
+        },
+    ],
+    "uid-test-beam1": [
+        {
+            "key": "Cross-Section Rotation",
+            "name": "Cross-Section Rotation",
+            "storage": "double",
+            "value": 0.0,
+            "unit": "deg",
+        },
+    ],
+}
+WORKSETS: list[dict[str, Any]] = [
+    {"name": "Shared Levels and Grids", "kind": "shared", "id": 1},
+    {"name": "Workset1", "kind": "user", "id": 2},
+]
+MODEL_WARNINGS: list[dict[str, Any]] = [
+    {
+        "code": "WALL_JOIN",
+        "description": "Wall and floor overlap slightly",
+        "severity": "warning",
+        "count": 1,
+        "elements": ["uid-test-col1"],
+    },
+]
 
 
 def _host() -> dict[str, Any]:
@@ -84,8 +270,17 @@ def _success(tool: str, summary: dict[str, Any], data: dict[str, Any]) -> dict[s
 
 
 def _failure(tool: str, code: str, message: str) -> dict[str, Any]:
-    """One documented failure envelope for a tool the T2 fake does not serve yet."""
+    """One documented failure envelope for a tool the fake does not serve."""
     return {"ok": False, "error": {"code": code, "message": message, "retryable": False}}
+
+
+def _paged(tool: str, items: list[dict[str, Any]], args: dict[str, Any]) -> dict[str, Any]:
+    """One paged list reply: `offset`/`limit` slice `items` (server default 0/200, ceiling 5000)."""
+    offset = int(args.get("offset") or 0)
+    limit = int(args.get("limit") or 200)
+    page = items[offset : offset + limit]
+    summary = {"count": len(page), "total": len(items), "offset": offset, "limit": limit}
+    return _success(tool, summary, {"items": page, "total": len(items), "offset": offset, "limit": limit})
 
 
 def _server_info() -> dict[str, Any]:
@@ -124,6 +319,158 @@ def _model_status() -> dict[str, Any]:
     return _success("revit_get_model_status", {"count": 1}, data)
 
 
+def _level_of(row: dict[str, Any]) -> dict[str, Any] | None:
+    ref = row.get("base_level") or row.get("level")
+    return dict(ref) if isinstance(ref, dict) else None
+
+
+def _location_of(row: dict[str, Any], *, category: str) -> dict[str, Any]:
+    """The `get_elements` location record in the documented shape (point for columns, curve for framing)."""
+    if category == "OST_StructuralFraming":
+        start = row["start"]
+        end = row["end"]
+        return {
+            "kind": "curve",
+            "start_mm": [start["x_mm"], start["y_mm"], start["z_mm"]],
+            "end_mm": [end["x_mm"], end["y_mm"], end["z_mm"]],
+            "rotation_deg": 0.0,
+        }
+    level = _level_of(row) or {}
+    elevation = next((item["elevation_mm"] for item in LEVELS if item["unique_id"] == level.get("unique_id")), 0.0)
+    return {
+        "kind": "point",
+        "point_mm": [row["position"]["x_mm"], row["position"]["y_mm"], elevation + row["base_offset_mm"]],
+        "rotation_deg": row["rotation_deg"],
+    }
+
+
+def _element_detail(row: dict[str, Any], *, category: str) -> dict[str, Any]:
+    """One full element record for `revit_get_elements`, in the documented fake-mode shape."""
+    type_row = _TYPE_BY_UID[ELEMENT_TYPE[row["unique_id"]]]
+    level = _level_of(row)
+    return {
+        "unique_id": row["unique_id"],
+        "element_id": row["element_id"],
+        "name": row["name"],
+        "category": category,
+        "level_unique_id": level["unique_id"] if level else None,
+        "level_name": level["name"] if level else None,
+        "type_unique_id": type_row["unique_id"],
+        "type_name": type_row["name"],
+        "position_ft": [0.0, 0.0, 0.0],
+        "design_option_unique_id": None,
+        "host_uid": None,
+        "location": _location_of(row, category=category),
+        "level": level,
+        "type": {"unique_id": type_row["unique_id"], "family": type_row["family"], "name": type_row["name"]},
+        "material": None,
+        "parameters": ELEMENT_PARAMETERS.get(row["unique_id"], []),
+        "host_unique_id": None,
+        "hosted_unique_ids": [],
+        "length_ft": (row["length_mm"] / _MM_PER_FT) if category == "OST_StructuralFraming" else None,
+        "connected": True,
+    }
+
+
+def _all_elements() -> list[dict[str, Any]]:
+    """Every structural element detail, columns first (the order the reader asks for them)."""
+    return [_element_detail(row, category="OST_StructuralColumns") for row in COLUMNS] + [
+        _element_detail(row, category="OST_StructuralFraming") for row in FRAMING
+    ]
+
+
+def _find_element(ref: Any) -> dict[str, Any] | None:
+    if not isinstance(ref, dict):
+        return None
+    for row in _all_elements():
+        if ref.get("unique_id") == row["unique_id"] or ref.get("element_id") == row["element_id"]:
+            return row
+    return None
+
+
+def _type_summary(type_row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "unique_id": type_row["unique_id"],
+        "element_id": type_row["element_id"],
+        "family": type_row["family"],
+        "name": type_row["name"],
+        "category": type_row["category"],
+    }
+
+
+def _read_reply(tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
+    """The documented read replies of plan 0019 T6; `None` for a tool the fake does not serve."""
+    if tool == "revit_list_levels":
+        return _paged(tool, LEVELS, args)
+    if tool == "revit_list_grids":
+        return _paged(tool, GRIDS, args)
+    if tool == "revit_list_structural_columns":
+        return _paged(tool, COLUMNS, args)
+    if tool == "revit_list_structural_framing":
+        return _paged(tool, FRAMING, args)
+    if tool == "revit_list_family_types":
+        return _paged(tool, [_type_summary(row) for row in TYPES], args)
+    if tool == "revit_list_structural_section_types":
+        items = [{**_type_summary(row), "shape": row["shape"], "dimensions": row["dimensions"]} for row in TYPES]
+        return _paged(tool, items, args)
+    if tool == "revit_get_elements":
+        items = [row for ref in args.get("elements") or [] if (row := _find_element(ref)) is not None]
+        return _success(tool, {"count": len(items), "total": len(items)}, {"items": items, "total": len(items)})
+    if tool == "revit_get_element_parameters":
+        row = _find_element(args.get("element"))
+        if row is None:
+            return _failure(tool, "NOT_FOUND", "element not found")
+        element = {
+            key: row[key]
+            for key in (
+                "unique_id",
+                "element_id",
+                "name",
+                "category",
+                "level_unique_id",
+                "level_name",
+                "type_unique_id",
+                "type_name",
+                "position_ft",
+                "design_option_unique_id",
+                "host_uid",
+                "location",
+            )
+        }
+        return _success(tool, {"count": len(row["parameters"])}, {"element": element, "parameters": row["parameters"]})
+    if tool == "revit_get_type_parameters":
+        type_row: dict[str, Any] | None = None
+        ref = args.get("type")
+        if isinstance(ref, dict):
+            if ref.get("unique_id") in _TYPE_BY_UID:
+                type_row = _TYPE_BY_UID[str(ref["unique_id"])]
+            else:
+                type_row = next(
+                    (row for row in TYPES if row["family"] == ref.get("family") and row["name"] == ref.get("type")),
+                    None,
+                )
+        if type_row is None and args.get("element") is not None:
+            found = _find_element(args.get("element"))
+            if found is not None:
+                type_row = _TYPE_BY_UID.get(found["type_unique_id"])
+        if type_row is None:
+            return _failure(tool, "NOT_FOUND", "type not found")
+        return _success(
+            tool,
+            {"count": len(type_row["parameters"])},
+            {"type": _type_summary(type_row), "parameters": type_row["parameters"]},
+        )
+    if tool == "revit_list_worksets":
+        return _success(
+            tool, {"count": len(WORKSETS), "total": len(WORKSETS)}, {"items": WORKSETS, "total": len(WORKSETS)}
+        )
+    if tool == "revit_get_model_warnings":
+        return _success(
+            tool, {"count": len(MODEL_WARNINGS)}, {"warnings": MODEL_WARNINGS, "total": len(MODEL_WARNINGS)}
+        )
+    return None
+
+
 def _reply(body: dict[str, Any], *, error: bool) -> types.CallToolResult:
     text = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
     return types.CallToolResult(
@@ -158,7 +505,7 @@ async def on_list_tools(
 
 
 async def on_call_tool(ctx: ServerRequestContext[Any], params: types.CallToolRequestParams) -> types.CallToolResult:
-    """Answer the two documented replies; refuse every other tool until a later task wires it."""
+    """Answer the documented replies; refuse every other tool until a later task wires it."""
     del ctx
     if params.name == "revit_get_server_info":
         return _reply(_server_info(), error=False)
@@ -169,12 +516,15 @@ async def on_call_tool(ctx: ServerRequestContext[Any], params: types.CallToolReq
             _failure(params.name, "INVALID_ARGUMENT", f"unknown tool {params.name!r}"),
             error=True,
         )
+    body = _read_reply(params.name, dict(params.arguments or {}))
+    if body is not None:
+        return _reply(body, error=not body["ok"])
     return _reply(
         _failure(
             params.name,
             "INVALID_ARGUMENT",
-            f"{params.name} is not served by the synthetic fake yet (plan 0019 T2 serves only "
-            "revit_get_server_info and revit_get_model_status)",
+            f"{params.name} is not served by the synthetic fake yet (plan 0019 T6 serves the "
+            "state-reader read tools only)",
         ),
         error=True,
     )
