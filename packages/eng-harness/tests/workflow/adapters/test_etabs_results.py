@@ -11,7 +11,7 @@ a missing module fails the test.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from eng_contract.envelope import FailureEnvelope, SuccessEnvelope
@@ -571,10 +571,11 @@ def test_result_mappers() -> None:
     design_args = tools.GetDesignResultsArgs(model="m", kind="steel")
     design_payload, _ = design(_body("design_results", DESIGN_STEEL), binding, design_args)
     assert design_payload == {"rows": DESIGN_STEEL}
-    for bad_body in (
+    bad_bodies: list[dict[str, Any]] = [
         {"ok": True, "kind": "etabs.design_results/1", "data": {}},
-        _body("design_results", ["not-a-row"]),  # type: ignore[arg-type]
-    ):
+        _body("design_results", cast(Any, ["not-a-row"])),
+    ]
+    for bad_body in bad_bodies:
         with pytest.raises(ContractError) as caught:
             design(bad_body, binding, design_args)
         assert caught.value.detail.code is ErrorCode.HOST_ERROR

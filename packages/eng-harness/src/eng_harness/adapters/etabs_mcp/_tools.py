@@ -551,7 +551,7 @@ def _design_results(
     del binding, args
     try:
         items = [dict(row) for row in dict(data_of(reply))["items"]]
-        return CsiRows.model_validate({"rows": [dict(row) for row in items]}).model_dump(mode="json"), {}
+        return CsiRows.model_validate({"rows": items}).model_dump(mode="json"), {}
     except (KeyError, TypeError, ValueError) as error:
         _unexpected("etabs_get_design_results", "rows", repr(error))
 
