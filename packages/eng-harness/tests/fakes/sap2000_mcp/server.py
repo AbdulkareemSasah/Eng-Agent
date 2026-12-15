@@ -2747,7 +2747,9 @@ _FIELD_ALIASES = {"Case": "OutputCase", "CaseName": "OutputCase", "LoadCase": "O
 
 
 # The real server's table name columns and declared-unit conversion codes (service/tables.py).
-_NAME_COLUMNS = frozenset({"Joint", "Frame", "Area", "Link", "Cable", "Tendon", "Solid", "Object", "ObjectName", "Point", "Elm"})
+_NAME_COLUMNS = frozenset(
+    {"Joint", "Frame", "Area", "Link", "Cable", "Tendon", "Solid", "Object", "ObjectName", "Point", "Elm"}
+)
 _TABLE_UNIT_CODES: dict[str, tuple[str, str, float]] = {
     "L": ("mm", "m", 0.001),
     "L2": ("mm2", "m2", 1.0e-6),
@@ -2880,7 +2882,8 @@ def _read_table(args: dict[str, Any]) -> dict[str, Any]:
                 "length": "mm",
                 "temperature": "C",
                 "note": (
-                    "Database table values are reported in host working units under the units guard and are not converted."
+                    "Database table values are reported in host working units "
+                    "under the units guard and are not converted."
                 ),
             }
         ),

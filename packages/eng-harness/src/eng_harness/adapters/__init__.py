@@ -55,7 +55,8 @@ from eng_harness.adapters.sap2000_mcp._edits import SapToolPort
 from eng_harness.adapters.sap2000_mcp._errors import SapErrorMapper
 from eng_harness.adapters.sap2000_mcp._reconcile import SapReconciler
 from eng_harness.adapters.sap2000_mcp._session_ops import OpenedInstance, SapMcpSession, WorkingCopy
-from eng_harness.adapters.sap2000_mcp._state import ModelCheck as SapMcpModelCheck, SapMcpStateReader
+from eng_harness.adapters.sap2000_mcp._state import ModelCheck as SapMcpModelCheck
+from eng_harness.adapters.sap2000_mcp._state import SapMcpStateReader
 from eng_harness.basis import BasisInvalid, StoreBasisPort
 from eng_harness.ctx import Preview, PreviewItem
 from eng_harness.errors import JournalIntegrityError, NotImplementedGap, ToolFailed
@@ -470,7 +471,8 @@ class SapRunHostPort:
         # it raised KindNotRegistered on every live run. The issues already are contract
         # ModelIssues; the summary recounts them (clean means no errors, as the contract defines).
         sap_check = read.payloads["harness.model_check/1"]
-        assert isinstance(sap_check, SapMcpModelCheck)
+        if not isinstance(sap_check, SapMcpModelCheck):
+            raise ContractError(ErrorCode.HOST_ERROR, "the sap check payload is not a sap ModelCheck")
         errors = sum(issue.severity is Severity.ERROR for issue in sap_check.issues)
         warnings = sum(issue.severity is Severity.WARNING for issue in sap_check.issues)
         infos = sum(issue.severity is Severity.INFO for issue in sap_check.issues)

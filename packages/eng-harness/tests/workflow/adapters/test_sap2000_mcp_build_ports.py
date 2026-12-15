@@ -146,12 +146,14 @@ def test_end_to_end_slice_through_build_ports(
         )
         async with ports:
             checks = await ports.host_port.preflight({})
-            assert checks and all(check.ok for check in checks), checks
+            assert checks, checks
+            assert all(check.ok for check in checks), checks
             copy_key = await ports.host_port.working_copy("model", run_dir / "copies")
             instance = await ports.host_port.locate(copy_key)
             assert instance is not None
             state = await ports.host_port.model_state(copy_key, instance.instance_id)
-            assert state.loaded and len(state.fingerprint) == 64
+            assert state.loaded
+            assert len(state.fingerprint) == 64
             answer = await ports.tool_port.call(
                 "sap_define_load_patterns",
                 {
@@ -165,11 +167,13 @@ def test_end_to_end_slice_through_build_ports(
             payload = answer.data["value"]
             assert isinstance(payload, dict)
             read_back = payload["read_back"]
-            assert isinstance(read_back, list) and read_back[0]["name"] == "DL"
+            assert isinstance(read_back, list)
+            assert read_back[0]["name"] == "DL"
             checked = await ports.host_port.check_model(copy_key)
             assert checked.kind == "issues.model_check/1"
             saved = await ports.host_port.save(copy_key, "main")
-            assert len(saved.fingerprint) == 64 and saved.file_name == "model.SDB"
+            assert len(saved.fingerprint) == 64
+            assert saved.file_name == "model.SDB"
             assert source.read_bytes() == b"model-v1"  # only the working copy was written
 
     anyio.run(body)

@@ -154,7 +154,11 @@ def test_sap2000_mcp_argv_has_no_call_timeout_or_audit_log(tmp_path: Path) -> No
 [servers.sap2000]
 adapter = "sap2000-mcp"
 command = "/opt/sap2000-mcp"
-args = ["sap2000-mcp", "--host-mode", "launch", "--toolsets", "core,read,results,file,define,edit,loads,analysis,host_design,tables", "--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200", "--include-unverified"]
+args = [
+  "sap2000-mcp", "--host-mode", "launch", "--toolsets",
+  "core,read,results,file,define,edit,loads,analysis,host_design,tables",
+  "--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200", "--include-unverified",
+]
 client_grace_s = 5
 build = {{ server_commit = "{COMMIT}", uv_lock_sha256 = "{SHA}", version = "0.1.0" }}
 host_key = "sap2000"
