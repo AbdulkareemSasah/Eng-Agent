@@ -116,8 +116,13 @@ tasks:
   - id: T6
     title: The dxf-mcp profile with its contract tests
     # Supersedes plan 0021 T1 (allowlist header), T4 and T5 (reader and candidate mappings become declarations).
+    # Amendment B-870: at the pinned commit the profile starts as fingerprint_source "documented" and the loader
+    # refuses the six plans names on a dxf-mcp profile, so T6 also touches _profile.py; the documented schemas
+    # snapshot is the contract test source and lands as test data (not counted in the line budget).
     files:
       - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/adapters/generic_mcp/_profile.py"  # amendment B-870: the "documented" fingerprint source and the dxf-mcp plans refusal
+      - "packages/eng-harness/tests/contract/dxf_mcp_schemas.json"  # amendment B-870: the documented schemas snapshot
       - "packages/eng-harness/src/eng_harness/adapters/generic_mcp/profiles/dxf_mcp.toml"
       - "packages/eng-harness/tests/unit/adapters/test_profile.py"  # the dxf entry and plans-refusal tests of AC2 and AC13
       - "packages/eng-harness/tests/contract/test_dxf_profile.py"
@@ -147,17 +152,20 @@ tasks:
   - id: T8
     # Amendment (B-736, documents only): the generic-mcp dispatch branch of build_ports. The four B-736 wiring
     # tasks share adapters/__init__.py and land in plan order 0016, 0018, 0017, 0022, so this task is last.
+    # Amendment B-870: the lazy tool port and the run host port of spec §4.9 (AC16) land here too, about 60 more
+    # lines in adapters/__init__.py, so the budget rises from 150 to 220.
     title: Wire the generic-mcp profile-driven port into build_ports
     files:
       - "packages/eng-harness/src/eng_harness/adapters/__init__.py"  # the generic-mcp dispatch branch beside the CSI and IDEA branches
       - "packages/eng-harness/CHANGELOG.md"
       - "packages/eng-harness/tests/workflow/adapters/test_generic_build_ports.py"  # new: dispatch over the generic fake
-    max_changed_lines: 150
+    max_changed_lines: 220
     max_sessions: 2
     tests_first:
       - "packages/eng-harness/tests/workflow/adapters/test_generic_build_ports.py::test_generic_section_wires_profiled_port"
       - "packages/eng-harness/tests/workflow/adapters/test_generic_build_ports.py::test_unprofiled_tool_refused_through_build_ports"
-    covers: [AC15]
+      - "packages/eng-harness/tests/workflow/adapters/test_generic_build_ports.py::test_generic_host_port_has_no_host_program"
+    covers: [AC15, AC16]
     depends_on: [T1, T3, T4]  # T1 profile loader and section; T3 GenericToolPort; T4 reconcile and read-back; external: plan 0017 T15 (safe wiring) lands first
 ---
 
@@ -232,7 +240,9 @@ spec §12 list in `docs/local-testing.md`; the record script gaining a profiled-
 **T6 Profile** (spec §4.7). The `dxf_mcp.toml` profile with the 46 tool declarations of §4.7 (kind, server
 timeout class, effect, confirm, `op_id` parameter, reconcile tool, read-back tool), the six `plans` tools
 absent; the entry-completeness test and the `plans`-refusal test; the contract test holding every entry equal
-to the documented schemas at the pinned commit. This task writes profile data only: no port change. It keeps
+to the documented schemas at the pinned commit. The profile starts with `fingerprint_source = "documented"`
+over the snapshot `tests/contract/dxf_mcp_schemas.json` of the documented schemas at that commit (amendment
+B-870). This task writes profile data only: no port change. It keeps
 what spec 0021 decides and survives (drawing identity, allowed-dirs gate, DWG through `dxf_import_dwg`),
 drops the adapter module, and names spec 0021 as superseded in its commit message.
 
@@ -248,7 +258,10 @@ the CSI and IDEA branches: a server section with `adapter = "generic-mcp"` loads
 T1 loader and gets the `GenericToolPort` over the merged T3 port with the T4 reconcile and read-back, with the same
 `ServerManager`, `ServerCheck` and lock shape as the CSI and IDEA branches; the single-server rule and the
 profile fingerprint check stay as T1 fixed them. The `tests_first` pair fails at the merge base, because the
-dispatch guard raises `ConfigError` for the adapter. Exact files are in the tasks list above.
+dispatch guard raises `ConfigError` for the adapter. The branch starts no process: its tool port builds the
+`GenericToolPort` lazily at the first `describe` or `call`, and its run host port has no host program, with
+the drawing lifecycle methods raising `NotImplementedGap` `G-0022-H1` (spec §4.9, amendment B-870). Exact
+files are in the tasks list above.
 
 ## 3. Dependencies
 
