@@ -1318,7 +1318,6 @@ def test_etabs_crash_restart_attaches(tmp_path: Path, etabs_fake_control: Path) 
     anyio.run(body)
 
 
-_IDEA_STATICA_FAKE = Path(__file__).resolve().parents[2] / "fakes" / "idea_statica" / "server.py"
 _IDEA_STATICA_COMMIT = "e3a38727f57cf90065d9ad53c26eebced87c615c"
 
 
@@ -1358,29 +1357,29 @@ def test_idea_statica_unsupported_listed_stops_run(tmp_path: Path, launcher: Rec
     """
     from typing import cast
 
+    from fakes.idea_statica.launch import wrapper
+
     from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist
     from eng_harness.ports import HostPort
 
-    wrapper = tmp_path / "idea-statica-mcp"
-    wrapper.write_text(
-        f'#!/bin/sh\nexec "{sys.executable}" "{_IDEA_STATICA_FAKE}" "$@"'
-        " --toolsets core,file,read,edit,link,analysis,results,view --host-mode legacy21\n"
+    command = wrapper(
+        tmp_path,
+        extra_args=["--toolsets", "core,file,read,edit,link,analysis,results,view", "--host-mode", "legacy21"],
     )
-    wrapper.chmod(0o755)
 
     async def probe() -> str:
         """Start the fake once without a check and read the handshake version the pin must carry."""
         async with ServerManager(
-            _idea_statica_server_config(wrapper, "0.0.0"), tmp_path / "probe", launcher=launcher
+            _idea_statica_server_config(command, "0.0.0"), tmp_path / "probe", launcher=launcher
         ) as manager:
-            info = manager.server_info("idea", "main")
-            assert info is not None
             listed = {tool.name for tool in await manager.list_tools("idea", "main")}
             assert "idea_list_windows" in listed  # the misstarted server lists the view toolset
+            info = manager.server_info("idea", "main")
+            assert info is not None
             return info.version or "0.0.0"  # the fake's handshake version is empty; the pin still validates
 
     version = anyio.run(probe)
-    config = _idea_statica_server_config(wrapper, version)
+    config = _idea_statica_server_config(command, version)
     want = idea_statica_mcp_allowlist("legacy21").build_expectation()
 
     async def body() -> None:
