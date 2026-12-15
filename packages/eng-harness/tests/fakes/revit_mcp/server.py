@@ -15,7 +15,12 @@ replies) and, since plan 0019 T6, the read tools the state reader calls (`revit_
 `revit_list_family_types`, `revit_list_structural_section_types`, `revit_list_worksets`,
 `revit_get_model_warnings`) over one small fixed model, in the server's real fake-mode shapes
 (observed from the pinned server's `--host-mode fake` replies; no server code is copied). Paged
-lists honour `offset`/`limit`. Every other allowlisted tool is refused with `INVALID_ARGUMENT`.
+lists honour `offset`/`limit`. Since plan 0019 T8 the fake also serves the four write tools
+(`revit_create_family_type`, `revit_set_family_type_parameters`, `revit_set_element_parameters`,
+`revit_set_element_type`) against that model: writes mutate the stored types, parameters and
+element types, bump the revision, and answer the real write envelope (``data`` with `model_id`
+and `model_revision`, plus a top-level `changes` block beside `provenance`). Every other
+allowlisted tool is refused with `INVALID_ARGUMENT`.
 The fake imports no revit-mcp code: every reply shape above is written fresh from the documented
 replies. Documented deviations from the live server: the fake reports its own fixed instance
 (pid 4242, channel ``revit-mcp-4242``, ``model_id`` ``mdl_fake0001``) where the live server stamps
@@ -235,6 +240,8 @@ MODEL_WARNINGS: list[dict[str, Any]] = [
         "elements": ["uid-test-col1"],
     },
 ]
+_REVISION = MODEL_REVISION  # bumped by every served write (the real fake host moves its revision)
+_CREATED_COUNT = 0  # created types are numbered from 1 (unique_id type-created-0001, ...)
 
 
 def _host() -> dict[str, Any]:
@@ -246,7 +253,7 @@ def _host() -> dict[str, Any]:
         "addin_version": "1.0.0.0",
         "document": DOCUMENT,
         "model_id": MODEL_ID,
-        "model_revision": MODEL_REVISION,
+        "model_revision": _REVISION,
     }
 
 
@@ -312,7 +319,7 @@ def _model_status() -> dict[str, Any]:
         "model_id": MODEL_ID,
         "document": DOCUMENT,
         "path": "C:\\models\\tower.rvt",
-        "model_revision": MODEL_REVISION,
+        "model_revision": _REVISION,
         "dirty": False,
         "workshared": False,
     }
@@ -471,6 +478,160 @@ def _read_reply(tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+def _write_success(tool: str, *, created: list[dict[str, Any]], updated: list[dict[str, Any]]) -> dict[str, Any]:
+    """One real write reply: `revit.write/1` kind, `changes` beside the envelope (observed fake mode)."""
+    global _REVISION
+    _REVISION += 1
+    body = _success(
+        tool,
+        {
+            "created": len(created),
+            "updated": len(updated),
+            "deleted": 0,
+            "model_revision": _REVISION,
+        },
+        {"model_id": MODEL_ID, "model_revision": _REVISION},
+    )
+    body["changes"] = {
+        "created": created,
+        "updated": updated,
+        "deleted": [],
+        "model_revision": _REVISION,
+    }
+    return body
+
+
+def _apply_parameters(records: list[dict[str, Any]], entries: Any) -> list[dict[str, Any]]:
+    """Apply `{parameter, value, unit?}` entries to stored parameter records (match by name/key)."""
+    applied = []
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        ref = entry.get("parameter") if isinstance(entry.get("parameter"), dict) else {}
+        key = next(iter(ref.values()), None)
+        record = next(
+            (row for row in records if key is not None and key in (row.get("name"), row.get("key"))),
+            None,
+        )
+        if record is None:
+            record = {
+                "key": str(key),
+                "name": str(key),
+                "storage": "double" if isinstance(entry.get("value"), (int, float)) else "text",
+                "value": entry.get("value"),
+                "unit": entry.get("unit") or "none",
+            }
+            records.append(record)
+        else:
+            record["value"] = entry.get("value")
+            if isinstance(entry.get("unit"), str):
+                record["unit"] = entry["unit"]
+        applied.append(record)
+    return applied
+
+
+def _find_type(ref: Any) -> dict[str, Any] | None:
+    """One stored type by `unique_id` or `{family, type}` (the server's family-type ref shapes)."""
+    if not isinstance(ref, dict):
+        return None
+    if isinstance(ref.get("unique_id"), str) and ref["unique_id"] in _TYPE_BY_UID:
+        return _TYPE_BY_UID[ref["unique_id"]]
+    return next(
+        (row for row in TYPES if row["family"] == ref.get("family") and row["name"] == ref.get("type")),
+        None,
+    )
+
+
+def _write_reply(tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
+    """The four write replies of plan 0019 T8; `None` for a tool the fake does not serve."""
+    global _CREATED_COUNT
+    items = args.get("items")
+    if tool == "revit_create_family_type":
+        if not isinstance(items, list) or not items:
+            return _failure(tool, "INVALID_ARGUMENT", "items must be a non-empty array")
+        created = []
+        for entry in items:
+            family_ref = entry.get("family") if isinstance(entry, dict) else None
+            family_name = family_ref.get("name") if isinstance(family_ref, dict) else None
+            new_name = entry.get("name") if isinstance(entry, dict) else None
+            if not isinstance(family_name, str) or not isinstance(new_name, str):
+                return _failure(tool, "INVALID_ARGUMENT", "items need {family: {name}, name}")
+            _CREATED_COUNT += 1
+            source = next((row for row in TYPES if row["family"] == family_name), None)
+            row = {
+                "unique_id": f"type-created-{_CREATED_COUNT:04d}",
+                "element_id": 300100 + _CREATED_COUNT,
+                "family": family_name,
+                "name": new_name,
+                "category": source["category"] if source else "OST_StructuralColumns",
+                "shape": source["shape"] if source else "rectangular",
+                "dimensions": dict(source["dimensions"]) if source else {},
+                "parameters": [dict(param) for param in source["parameters"]] if source else [],
+            }
+            TYPES.append(row)
+            _TYPE_BY_UID[row["unique_id"]] = row
+            created.append({"unique_id": row["unique_id"], "element_id": row["element_id"], "name": row["name"]})
+        return _write_success(tool, created=created, updated=[])
+    if tool == "revit_set_family_type_parameters":
+        if not isinstance(items, list) or not items:
+            return _failure(tool, "INVALID_ARGUMENT", "items must be a non-empty array")
+        updated = []
+        for entry in items:
+            type_row = _find_type(entry.get("type") if isinstance(entry, dict) else None)
+            if type_row is None:
+                return _failure(tool, "NOT_FOUND", f"family type {entry.get('type')!r} was not found")
+            _apply_parameters(type_row["parameters"], entry.get("parameters"))
+            updated.append(
+                {
+                    "unique_id": type_row["unique_id"],
+                    "element_id": type_row["element_id"],
+                    "name": type_row["name"],
+                }
+            )
+        return _write_success(tool, created=[], updated=updated)
+    if tool == "revit_set_element_parameters":
+        if not isinstance(items, list) or not items:
+            return _failure(tool, "INVALID_ARGUMENT", "items must be a non-empty array")
+        updated = []
+        for entry in items:
+            element = _find_element(entry.get("element") if isinstance(entry, dict) else None)
+            if element is None:
+                return _failure(tool, "NOT_FOUND", f"element {entry.get('element')!r} was not found")
+            records = ELEMENT_PARAMETERS.setdefault(element["unique_id"], [])
+            _apply_parameters(records, entry.get("parameters"))
+            element["parameters"] = records
+            updated.append(
+                {
+                    "unique_id": element["unique_id"],
+                    "element_id": element["element_id"],
+                    "name": element["name"],
+                }
+            )
+        return _write_success(tool, created=[], updated=updated)
+    if tool == "revit_set_element_type":
+        if not isinstance(items, list) or not items:
+            return _failure(tool, "INVALID_ARGUMENT", "items must be a non-empty array")
+        updated = []
+        for entry in items:
+            element = _find_element(entry.get("element") if isinstance(entry, dict) else None)
+            if element is None:
+                return _failure(tool, "NOT_FOUND", f"element {entry.get('element')!r} was not found")
+            type_row = _find_type(entry.get("type") if isinstance(entry, dict) else None)
+            if type_row is None:
+                return _failure(tool, "NOT_FOUND", f"family type {entry.get('type')!r} was not found")
+            ELEMENT_TYPE[element["unique_id"]] = type_row["unique_id"]
+            updated.append(
+                {
+                    "unique_id": element["unique_id"],
+                    "element_id": element["element_id"],
+                    "name": element["name"],
+                    "type_uid": type_row["unique_id"],
+                }
+            )
+        return _write_success(tool, created=[], updated=updated)
+    return None
+
+
 def _reply(body: dict[str, Any], *, error: bool) -> types.CallToolResult:
     text = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
     return types.CallToolResult(
@@ -519,12 +680,15 @@ async def on_call_tool(ctx: ServerRequestContext[Any], params: types.CallToolReq
     body = _read_reply(params.name, dict(params.arguments or {}))
     if body is not None:
         return _reply(body, error=not body["ok"])
+    body = _write_reply(params.name, dict(params.arguments or {}))
+    if body is not None:
+        return _reply(body, error=not body["ok"])
     return _reply(
         _failure(
             params.name,
             "INVALID_ARGUMENT",
             f"{params.name} is not served by the synthetic fake yet (plan 0019 T6 serves the "
-            "state-reader read tools only)",
+            "state-reader read tools; T8 serves the four write tools)",
         ),
         error=True,
     )
