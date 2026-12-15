@@ -53,8 +53,9 @@ No runtime dependency is added. `eng-harness` already may import `structural-cod
 
 ## 3. Acceptance criteria
 
-Test paths are relative to `packages/eng-harness/`. "Fake-host workflow test" runs the real engine, the real CSI and
-Revit adapters against the synthetic CSI and Revit fake servers (spec 0002 §4.8.3, RV §4.13, lead decision D-5), the
+Test paths are relative to `packages/eng-harness/`. "Fake-host workflow test" runs the real engine, the real
+etabs-mcp and Revit adapters against the synthetic etabs-mcp and Revit fake servers (spec 0016 §4.9, RV §4.13,
+lead decision D-5) **[changed: B-830]**, the
 real `structural-codes` pack, a real journal and store, and scripted page ports (spec 0006 fakes). Golden data lives in
 `tests/data/golden/column_design/`, each case with a `source` naming the section of this spec that defines its method;
 values are synthetic and say so.
@@ -62,8 +63,12 @@ values are synthetic and say so.
 ### 3.1 Definitions, requests, kinds
 
 - AC1. Given the workflow modules, when loaded, then `column_design` (version 1) is a `WorkflowDef` whose
-  `basis_fields` are §4.7 table A, `min_server_builds` the CSI pin, `always_ask` `csi_unlock_model`, `copy_on_open`
-  true; and `column_revit_update` (version 1) has §4.7 table B, the CSI and Revit pins, `copy_on_open` true and
+  `basis_fields` are §4.7 table A, `min_server_builds={"etabs_mcp": ETABS_BUILD}` (the etabs-mcp pin
+  `isolated_footing_design` names; spec 0010 §4.2) **[changed: B-830]**, `always_ask`
+  `("etabs_delete_analysis_results",)` **[changed: B-830]** (`etabs_delete_analysis_results` (`confirm: true`)
+  replaces `csi_unlock_model`; spec 0016 §4.7), `copy_on_open`
+  true; and `column_revit_update` (version 1) has §4.7 table B, the etabs-mcp and Revit pins **[changed: B-830]**,
+  `copy_on_open` true and
   `allowed_modes = ("approve_each_write",)` **[added]**; both are in `blocks.lock.json`. Test:
   `tests/unit/column_design/test_definition.py::test_workflow_definitions`.
 - AC2. Given the workflow, rule and point modules, when scanned, then they import only what engine §4.1.2 allows and
@@ -542,13 +547,13 @@ engine checks.
 
 | WS | Calls |
 |---|---|
-| 1 | Run start (invariants 5 and 8); `ctx.tool("csi_open_model", ...)` with `copy_on_open` (EC step 2) |
+| 1 | Run start (invariants 5 and 8); engine (build check, `copy_on_open`): the engine opens the `.EDB` copy before the first tool step, with no `csi_open_model` call **[changed: B-830]** (spec 0010 §4.8 steps 1, 2) |
 | 2 | `ctx.ask(ColumnScopeRequest)`, `ctx.ask(ColumnLayoutRequest)`, each in `ctx.attempts(B.count("attempts.column_inputs"))` |
 | — | `async for c in ctx.attempts(B.count("attempts.cycles"))`: `ctx.block(column_cycle_once, ...)` |
-| 3 | `ctx.block(read_state, ...)` (EC steps 3, 4) |
+| 3 | `ctx.block(read_state, ...)` (EC steps 3, 4; on an etabs-mcp run the cycle's `read_model_state` step calls `etabs_read_model_state` (spec 0016 §4.10), which stores `model.sections/1` and `model.materials/1`) **[changed: B-830]** |
 | 4 | `ctx.calc("harness.column_select", ...)`; `FAIL` re-asks the scope |
-| 5, 6 | `ctx.block(run_and_summarize, ...)` (EC steps 11 to 14, including D-3; the engine saves first, invariant 7); then `ctx.tool("csi_results_frame_forces", {"model": m, ...})` for the selected columns and combinations (argument model of spec 0002) |
-| 7, 8 | `ctx.calc("harness.host_design_verdicts", ...)` (EC); `ctx.calc("harness.column_demands", ...)` with the read set's `sections` and `materials` (amendment B-649); per check id of §4.5 with items, `ctx.calc(<check id>, {"batch": <ref>})` |
+| 5, 6 | `ctx.block(run_and_summarize, ...)` (EC steps 11 to 14, including D-3; the engine saves first, invariant 7); then `ctx.tool("etabs_get_frame_forces", {"model": m, "cases": ..., "combos": <selected combinations>, "name": <selected column>})` for the selected columns and combinations (`GetFrameForcesArgs` in `adapters/etabs_mcp/_tools.py`: `model`, `cases`, `combos`, `name`, `frame_label`, `offset`, `limit`; `name` or `frame_label` selects one frame), stored as `forces.member_end/1` with host-local signs (spec 0016 §4.7) **[changed: B-830]** |
+| 7, 8 | `ctx.calc("harness.host_design_verdicts", ...)` (EC; on an etabs-mcp run the design results it reads come from `etabs_get_design_results` beside `csi_design_results`, stored as `harness.csi_design_results/1` (plan 0016 T14, spec 0016 AC28)) **[changed: B-830]**; `ctx.calc("harness.column_demands", ...)` with the read set's `sections` and `materials` (amendment B-649); per check id of §4.5 with items, `ctx.calc(<check id>, {"batch": <ref>})` |
 | 9 | `ctx.calc("harness.column_review", {"selection": ..., "host": ..., "max_axial_strength": ..., "axial_flexure_uniaxial": ..., "longitudinal_reinforcement_limits": ..., "items": ..., "previous": <cycle k−1>, "basis": ...})` (each code-check argument passed when step 8 produced a result for that check, §4.4.3; amendment B-577) |
 | 10 | `ctx.decide("column_design.engineer_turn", ...)` (engineer, always) |
 | 11 | `ctx.ask(ColumnProposalRequest)` |
@@ -561,8 +566,8 @@ engine checks.
 
 | WS | Calls |
 |---|---|
-| R1 | Run start: invariants 5 and 8 for both servers; `allowed_modes` check (AC23) |
-| R2 | `ctx.tool("csi_open_model", ...)` (copy), `ctx.tool("csi_read_model_state", ...)`, `ctx.calc("harness.model_fingerprint", ...)`; unequal to `design_record.fingerprint` → `PRECONDITION_FAILED` (`etabs_revision`) |
+| R1 | Run start: invariants 5 and 8 for both servers (the engine build check against the etabs-mcp and Revit pins of AC1) **[changed: B-830]**; `allowed_modes` check (AC23) |
+| R2 | Engine (build check, `copy_on_open`): the engine opens the ETABS copy before the first tool step, with no `csi_open_model` call **[changed: B-830]**; then `ctx.tool("etabs_read_model_state", {"model": ...})` (spec 0016 §4.10; the cycle's `read_model_state` name on the etabs-mcp column) **[changed: B-830]**, `ctx.calc("harness.model_fingerprint", ...)`; unequal to `design_record.fingerprint` → `PRECONDITION_FAILED` (`etabs_revision`) |
 | R3 | `ctx.tool("revit_open_model", ...)` (the adapter's `working_copy`, RV AC23); the Revit state reader (RV §4.9) |
 | R4 | `ctx.calc("harness.frame_element_map", {"frames": <selected columns of this read>, ...})`; `ctx.decide("column_revit.map_result", ...)` |
 | R5 | `ctx.calc("harness.revit_column_update", ...)` with the design record's `changed` reference, the RV §4.8 validated `role_statuses` and the Revit `revit_placements` reference used by R4, as in §4.4.5 |
@@ -723,12 +728,13 @@ B-578.
 | Q19 | Where do gap CW-G1 and the code-pack gap ids reach the review, and does CW-G1 change the status of a concrete column whose code checks pass? | Lead | Decided by the lead (amendment B-638; owner queue), on the safe side: the workflow passes, for every concrete column, a `not_checked` item `host_design_verdict` with gap CW-G1 (no host verdict exists for concrete columns), so the column reaches the engineer as `NEEDS_ENGINEER` under R2 until CW-G1 closes; code-pack gap ids reach the review through their own `not_checked` items. The AC15 all-pass fixture uses steel columns. The mechanism is amended by Q21: `harness.column_demands` emits the CW-G1 entry, not the workflow, and the code-pack gap ids reach `gaps` from the verdicts' trace messages (§4.4.3 R5), not through `not_checked` items. |
 | Q20 | `ColumnDesignInput.model` is a `harness.file_input/1` reference, which does not locate the file; the reused edit-cycle entry uses `ModelFile`. What does T11's completed run return before T12 adds the record? | Lead | Decided by the lead (amendment B-638; owner queue): `model` is a `ModelFile` as in the edit cycle (spec 0007) and the CLI (spec 0006 §4.2.2); the run header records the file identity. T11's completed run returns the review result with `record: null`; T12 adds the `harness.column_design_record/1` reference. |
 | Q21 | **[added: B-649]** Plan T11 cannot give the review what Q19 and AC18 require, because the merged column calcs flag a steel rectangular section `LAYOUT_MISSING` (`harness.column_demands` had no material split), have no `not_checked` code for the CW-G1 host verdict, and have no path for code-pack gap ids into `column_review.gaps`. Change the calcs before T11, or change Q19 and AC18? | Lead, owner | Decided (owner, 2026-11-29, OQ-Q108, live session): change the calcs. (1) `harness.column_demands` v2 splits by material type from `materials` (`model.materials/1`): a non-concrete column is `host_only` with code `MATERIAL_NOT_CONCRETE`, never `LAYOUT_MISSING` (§4.4.2 E7). (2) It adds the `not_checked` code `host_design_verdict` with gap `CW-G1` for every concrete column (E8), so CW-G1 reaches the review as `NEEDS_ENGINEER`, as Q19 decided. (3) `harness.column_review` v2 puts the code-pack gap ids of `NEEDS_ENGINEER` verdicts, read from the trace messages of the `verdicts.set/1`, into `gaps` (§4.4.3 R5). No engineering number is added. Plan task T10b, before T11. |
-| Q22 | **[added: B-649]** The merged `csi_read_model_state` stores neither `model.sections/1` (spec 0007 §4.4.1: S12-G8, not readable) nor `model.materials/1` (the stored set is stories, frames, areas, loads and restraints, `adapters/csi/_read_state_tool.py`), yet `harness.column_select`, `harness.column_demands` and `harness.revit_column_update` take them by reference. Which task stores them for the ETABS run, and from which host read (spec 0002 field map, B-213)? | Lead, then owner | Answered by amendment B-648 (owner answer of 2026-11-29, OQ-Q107: extend the ETABS reader): plan 0002 T25 stores `model.sections/1` (frame sections) and `model.materials/1` from `csi_frame_details` and the material reads of spec 0002 §4.6.4; T25 is blocked until the owner's local recording of those replies (spec 0002 H-G11, H-G12). Plan T10b's calc changes do not wait for it (they are tested on synthetic inputs); T11's ETABS run does. Q21 invents no source. |
+| Q22 | **[added: B-649]** The merged `csi_read_model_state` stores neither `model.sections/1` (spec 0007 §4.4.1: S12-G8, not readable) nor `model.materials/1` (the stored set is stories, frames, areas, loads and restraints, `adapters/csi/_read_state_tool.py`), yet `harness.column_select`, `harness.column_demands` and `harness.revit_column_update` take them by reference. Which task stores them for the ETABS run, and from which host read (spec 0002 field map, B-213)? | Lead, then owner | Answered by amendment B-648 (owner answer of 2026-11-29, OQ-Q107: extend the ETABS reader): plan 0002 T25 stores `model.sections/1` (frame sections) and `model.materials/1` from `csi_frame_details` and the material reads of spec 0002 §4.6.4; T25 is blocked until the owner's local recording of those replies (spec 0002 H-G11, H-G12). Plan T10b's calc changes do not wait for it (they are tested on synthetic inputs); T11's ETABS run does. Q21 invents no source. Now served on an etabs-mcp run by `etabs_read_model_state` (spec 0016 §4.10, plan 0016 T10, merged as B-728), which stores `model.sections/1` and `model.materials/1` **[changed: B-830]**; plan 0016 T8 moved the wait from plan 0002 T25 (amendment B-698). |
+| Q23 | **[added: B-830]** The ETABS side of both workflows still named the Sasaah CSI adapter (`csi_open_model`, `csi_results_frame_forces`, `csi_read_model_state`, the CSI pin, `csi_unlock_model`), yet the CSI ETABS read never stores `model.sections/1` or `model.materials/1` (Q22), so the column workflow can only run on etabs-mcp | Lead (owner queue) | Decided by the lead under the owner's instruction of 2026-12-15 (owner queue): the ETABS side of both workflows reaches ETABS through etabs-mcp (ADR-0037, amendments B-698 and B-727; spec 0016 Q9, AC25, AC26, §4.10), with the etabs-mcp pin of AC1 and `etabs_delete_analysis_results` in `always_ask`; the Revit side of `column_revit_update` (R3 to R9, the Sasaah Revit adapter of plan 0011) is unchanged, and only its ETABS steps R1 and R2 move |
 | C1 | Clause specs name `materials.concrete_fc` and `materials.rebar_fy`; spec 0004 AC21 requires a quantity field's unit to match its path suffix, and spec 0004 §4.2 shows paths such as `materials.concrete.<grade>.fc_MPa` (blocked by its Q1) | Owner | Done by amendment B-484 (owner decision OQ-Q44): Table A names `materials.concrete_fc_MPa` and `materials.rebar_fy_MPa` |
 | C2 | CF §1 and engine §4.8 say code packs run through the CalcPort, but no merged harness spec defines that route | Owner | Settled by amendment B-405 (draft; the owner approves): engine §4.8 and calcs §4.12 item 4 name the one route; §4.5 here and spec 0010 §4.3 describe it; an id outside the allowlist is `NOT_FOUND` (spec 0010 C3, C4) |
 | C3 | CK Q1 says B-083 passes "frames of kind `column`", but the CSI reader gives `kind: other` (spec 0002 H-G5) | Owner | Columns are the `harness.column_select` result (§4.4.1); amend CK Q1's text |
 | C4 | 19 §1 names one workflow; this spec has two runs (Q1) | Owner | As Q1 |
-| CW-G1 | `csi_design_results` returns concrete design for beams only (S-12 §1 step 13; EC-G2): no host verdict for concrete columns | Owner | Code-pack checks only, reported by `harness.column_demands` E8 (Q21); Sasaah typed column result tool |
+| CW-G1 | `csi_design_results` returns concrete design for beams only (S-12 §1 step 13; EC-G2); `etabs_get_design_results` also returns concrete column summary rows (unverified live, spec 0016 §12) **[changed: B-830]**, but `harness.host_design_verdicts` maps every concrete row to `NEEDS_ENGINEER` (EC-G2), so no host verdict exists for concrete columns and CW-G1 stays open | Owner | Code-pack checks only, reported by `harness.column_demands` E8 (Q21); typed column result tool from the host server |
 | CW-G2 | No allowlisted read of concrete section reinforcement | Owner | Q5 |
 | CW-G3 | A rounded size with no existing model section cannot be defined (H-G1) | Owner | Refused; the engineer defines it in ETABS and continues with "edited by hand" |
 | CW-G4 | Biaxial bending, slenderness effects, tension, non-unique root (CK §6.2) | Owner | `NEEDS_ENGINEER`; CK Q3 first |
@@ -744,8 +750,8 @@ B-578.
 ## 12. Needs local test
 
 Listed in `docs/local-testing.md` by the plan, on copies of an owner project: (1) a full `column_design` run on ETABS
-with steel and concrete columns, including the reply of `csi_results_frame_forces` for the selected combinations and
-of `csi_design_results` for columns (CW-G1); (2) a proposal that matches an existing section, applied and read back;
+with steel and concrete columns, including the reply of `etabs_get_frame_forces` for the selected combinations and
+of `etabs_get_design_results` for columns (CW-G1) **[changed: B-830]**; (2) a proposal that matches an existing section, applied and read back;
 (3) the sign of `P` and the local axes of `M2`, `M3` against `b_mm`, `h_mm` on a non-square column (CW-G9, CW-G10);
 (4) a hand edit between cycles; (5) a `column_revit_update` run in an attended Revit session with the owner's column
 families (role map, dialogs, new types, assignments, read-back), RV §12 L3, L6, L8, L12, L14; (6) orientation of
