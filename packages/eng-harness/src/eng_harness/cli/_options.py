@@ -40,10 +40,22 @@ def _choices(annotation: Any) -> tuple[Any, ...] | None:
     return None
 
 
+_RESERVED_NAME = "task"
+"""The field name `--task` owns on `run` and `resume`; a workflow field of this name is refused (spec 0015 4.5.3)."""
+
+
 def option_fields(model: type[BaseModel]) -> dict[str, Any]:
-    """The top-level fields of `model` that `run` offers as options, by name, with the annotation that parses them."""
+    """The top-level fields of `model` that `run` offers as options, by name, with the annotation that parses them.
+
+    Raises:
+        UsageError: the model has a top-level field `task`, which belongs to `--task` (spec 0015 AC36).
+    """
     offered = {}
     for name, info in model.model_fields.items():
+        if name == _RESERVED_NAME:
+            raise UsageError(
+                f"eng-harness run: error: workflow options field {_RESERVED_NAME!r} is reserved for --task"
+            )
         annotation = _unwrap(info.annotation)
         if annotation in (str, int, bool) or _choices(annotation) is not None:
             offered[name] = annotation
