@@ -40,10 +40,9 @@ documented replies. Documented deviations from the live server: ``safe_open_mode
 opens through the host); the fake reports its own fixed version ``0.1.0`` for the pinned commit;
 ``capabilities`` is empty (the live server reports its version profile); model ids are
 ``mdl_fakeNNNN`` (the live server stamps ``mdl_<ULID>``); physical-range bounds from the input
-schemas are not re-checked (the documented semantic rules are); assigned point rows also carry
-``x_dim_mm`` and ``y_dim_mm`` when the write set them (the live server keeps the punch
-dimensions in the joint-loads table served by ``safe_read_table``; the adapter's point-load
-reader ignores the extra keys); provenance reports the live ``com`` adapter value (the double
+schemas are not re-checked (the documented semantic rules are); assigned point rows carry no
+punch dimensions (the live server keeps them only in the joint-loads table served by
+``safe_read_table``, and so does this double, lane 12); provenance reports the live ``com`` adapter value (the double
 stands in for the live server, so the harness offline-stub refusal of spec 0017 AC13 does not
 fire on it; that path is unit-tested).
 """
@@ -117,6 +116,7 @@ READ_KINDS: dict[str, str] = {
     "safe_list_load_cases": "safe.load_cases/1",
     "safe_list_load_combinations": "safe.load_combinations/1",
     "safe_get_assigned_loads": "safe.assigned_loads/1",
+    "safe_read_table": "safe.table_read/1",
 }
 KINDS.update(READ_KINDS)
 
@@ -184,6 +184,23 @@ READ_SCHEMAS: dict[str, dict[str, Any]] = {
             "limit": {"type": "integer", "minimum": 1},
         },
         "required": ["object_type"],
+        "additionalProperties": False,
+    },
+    # Lane 12: the joint-loads table is the only place the punch dimensions can be read back
+    # (the real server's AssignedLoadItem has no dimension fields).
+    "safe_read_table": {
+        "type": "object",
+        "properties": {
+            "table_key": {"type": "string", "minLength": 1, "maxLength": 300},
+            "fields": {"type": "array", "items": {"type": "string"}, "maxItems": 200},
+            "filters": {"type": "object"},
+            "group": {"type": "string"},
+            "load_cases": {"type": "array", "items": {"type": "string"}},
+            "load_combinations": {"type": "array", "items": {"type": "string"}},
+            "offset": {"type": "integer", "minimum": 0},
+            "limit": {"type": "integer", "minimum": 1},
+        },
+        "required": ["table_key"],
         "additionalProperties": False,
     },
 }
@@ -1833,16 +1850,112 @@ def _read_details(name: str, key: str, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _read_assigned(args: dict[str, Any]) -> dict[str, Any]:
-    """Serve the assigned loads of one object category, filtered and paged."""
+    """Serve the assigned loads of one object category, filtered and paged.
+
+    Lane 12: the punch dimensions are stripped here, as on the real server (its
+    `AssignedLoadItem` has no dimension fields); they are read back through `_read_table`.
+    """
     _require_open()
     rows = [
-        row
+        {key: value for key, value in row.items() if key not in ("x_dim_mm", "y_dim_mm")}
         for row in STATE.model.get("assigned", [])
         if row.get("object_type") == args["object_type"]
         and (args.get("name") is None or row.get("object_name") == args["name"])
         and (args.get("load_pattern") is None or row.get("load_pattern") == args["load_pattern"])
     ]
     return _paged_list("safe_get_assigned_loads", args, rows)
+
+
+_JOINT_LOADS_TABLE = "Joint Loads Assignments - Force"
+_JOINT_LOAD_COLUMNS = ("UniqueName", "LoadPattern", "FX", "FY", "FZ", "MX", "MY", "MZ", "XDim", "YDim")
+_JOINT_LOAD_UNITS = {
+    "UniqueName": "",
+    "LoadPattern": "",
+    "FX": "kN",
+    "FY": "kN",
+    "FZ": "kN",
+    "MX": "kN-m",
+    "MY": "kN-m",
+    "MZ": "kN-m",
+    "XDim": "m",
+    "YDim": "m",
+}
+
+
+def _dim_cell(mm: Any) -> str:
+    """One stored punch dimension (mm) as the table's metre string; blank when unset."""
+    return "" if mm is None else f"{float(mm) / 1000:g}"
+
+
+def _read_table(args: dict[str, Any]) -> dict[str, Any]:
+    """Serve the joint-loads table rows as string cells, paged; any other table is `NOT_FOUND`.
+
+    Lane 12: mirrors the real server's `safe_read_table` reply for the one table the adapter
+    reads back (`TableReadData`: rows of `dict[str, str]`, XDim/YDim in metres).
+    """
+    _require_open()
+    table_key = args["table_key"]
+    if table_key != _JOINT_LOADS_TABLE:
+        raise FakeError(
+            "NOT_FOUND",
+            f"Database table {table_key!r} was not found in the active model.",
+            field="table_key",
+            received=table_key,
+            hint="Call safe_list_tables to inspect available SAFE table keys.",
+        )
+    fields = args.get("fields") or list(_JOINT_LOAD_COLUMNS)
+    unknown = [field for field in fields if field not in _JOINT_LOAD_COLUMNS]
+    if unknown:
+        raise FakeError(
+            "INVALID_ARGUMENT",
+            f"Unknown field(s) for table {table_key!r}: {unknown}.",
+            field="fields",
+            received=unknown,
+        )
+    source = {
+        "UniqueName": "object_name",
+        "LoadPattern": "load_pattern",
+        "FX": "fx_kN",
+        "FY": "fy_kN",
+        "FZ": "fz_kN",
+        "MX": "mx_kNm",
+        "MY": "my_kNm",
+        "MZ": "mz_kNm",
+    }
+    full_rows: list[dict[str, str]] = []
+    for row in STATE.model.get("assigned", []):
+        if row.get("object_type") != "point" or row.get("load_type", "Force") != "Force":
+            continue
+        cells = {column: str(row.get(source[column], "")) for column in source}
+        cells["XDim"] = _dim_cell(row.get("x_dim_mm"))
+        cells["YDim"] = _dim_cell(row.get("y_dim_mm"))
+        full_rows.append(cells)
+    filters = args.get("filters") or {}
+    for field, allowed in filters.items():
+        wanted = {str(item) for item in allowed} if isinstance(allowed, list) else {str(allowed)}
+        full_rows = [row for row in full_rows if row.get(field, "") in wanted]
+    offset, limit = _validate_paging(args)
+    total = len(full_rows)
+    page = [{field: row.get(field, "") for field in fields} for row in full_rows[offset : offset + limit]]
+    summary = {
+        "count": len(page),
+        "offset": offset,
+        "limit": limit,
+        "total": total,
+        "truncated": (offset + len(page)) < total,
+        "table_key": table_key,
+        "units": STATE.present_units,
+        "column_count": len(fields),
+    }
+    data = {
+        "table_key": table_key,
+        "version": 1,
+        "units": STATE.present_units,
+        "columns": list(fields),
+        "column_units": {field: _JOINT_LOAD_UNITS[field] for field in fields},
+        "rows": page,
+    }
+    return _success("safe_read_table", summary, data)
 
 
 _COMBO_CODES: dict[str, int] = {
@@ -2493,6 +2606,8 @@ def _dispatch(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return _export_model(args)
     if name == "safe_get_assigned_loads":
         return _read_assigned(args)
+    if name == "safe_read_table":
+        return _read_table(args)
     if name == "safe_run_analysis":
         return _run_analysis(args)
     if name == "safe_get_analysis_status":

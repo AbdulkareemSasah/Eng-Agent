@@ -59,7 +59,14 @@ from eng_harness.adapters._toolport import (
 from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
 from eng_harness.adapters.safe_mcp._analysis import _bad as _analysis_bad
 from eng_harness.adapters.safe_mcp._analysis import _flag, map_analysis_case
-from eng_harness.adapters.safe_mcp._checks import SafeLoadChecker, index_assigned
+from eng_harness.adapters.safe_mcp._checks import (
+    _JOINT_LOADS_TABLE,
+    _JOINT_LOAD_FIELDS,
+    _TABLE_TOOL,
+    SafeLoadChecker,
+    index_assigned,
+    index_punch_dims,
+)
 from eng_harness.adapters.safe_mcp._edits import _item, _prepare_combinations, _prepare_joint_loads, combo_name
 from eng_harness.adapters.safe_mcp._errors import SafeErrorMapper, page_items, parse_safe_error_reply
 from eng_harness.adapters.safe_mcp._read_state_tool import READ_TOOLS, ModelArgs
@@ -205,6 +212,41 @@ def _untracked(model_id: str) -> int | None:
     return None
 
 
+async def _paged_punch_dims(read: HostRead) -> dict[tuple[str, str], tuple[float | None, float | None]]:
+    """Every punch dimension through the port's parsed-body read, paged from the joint-loads table.
+
+    The assigned-loads reply carries no dimensions on the real server, so the pre-write snapshot
+    reads them from `safe_read_table` like the checker's read-back does.
+    """
+    found: dict[tuple[str, str], tuple[float | None, float | None]] = {}
+    offset = 0
+    while True:
+        body = await read(
+            _TABLE_TOOL,
+            {
+                "table_key": _JOINT_LOADS_TABLE,
+                "fields": list(_JOINT_LOAD_FIELDS),
+                "offset": offset,
+                "limit": _PAGE_LIMIT,
+            },
+            CallEffect.READ,
+        )
+        data = body["data"]
+        rows = data.get("rows")
+        if body.get("complete") is False:
+            received = len(rows) if isinstance(rows, list) else 0
+            raise ContractError(
+                ErrorCode.LIMIT_EXCEEDED, f"{_TABLE_TOOL}: the host page is incomplete", received=received
+            )
+        found.update(index_punch_dims(rows, data.get("column_units")))
+        summary = body.get("summary")
+        if not isinstance(summary, dict) or summary.get("truncated") is not True:
+            return found
+        if not rows:
+            _results_bad(_TABLE_TOOL, "rows", "the host truncated a page without rows")
+        offset += len(rows)
+
+
 async def _paged_items(read: HostRead, tool: str, arguments: dict[str, Any]) -> list[dict[str, Any]]:
     """Every item of a paged safe read through the port's parsed-body `read`, pages joined."""
     rows: list[dict[str, Any]] = []
@@ -287,14 +329,11 @@ class _SafeReconciler:
     async def observe(self, lost: LostWrite, read: HostRead) -> dict[str, JsonValue] | None:
         """The pre-write snapshot of the write's rows, or `None` when the tool has no read-back."""
         if isinstance(lost.model, AssignJointLoadsArgs):
-            by_key = index_assigned(await _paged_items(read, _ASSIGNED_TOOL, {"object_type": "point"}))
+            by_dims = await _paged_punch_dims(read)
             snapshot: dict[str, JsonValue] = {}
             for row in lost.model.loads:
-                got = by_key.get((row.joint, row.pattern))
-                dims: list[JsonValue] = [
-                    _dim(None if got is None else got.get("x_dim_mm")),
-                    _dim(None if got is None else got.get("y_dim_mm")),
-                ]
+                found_dims = by_dims.get((row.joint, row.pattern), (None, None))
+                dims: list[JsonValue] = [_dim(found_dims[0]), _dim(found_dims[1])]
                 if row.joint not in snapshot:
                     snapshot[row.joint] = {}
                 nested = snapshot[row.joint]

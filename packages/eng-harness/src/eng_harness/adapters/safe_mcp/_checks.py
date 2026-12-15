@@ -15,6 +15,7 @@ from typing import Any, NoReturn
 from eng_contract.errors import ContractError, ErrorCode
 from eng_contract.ids import IdSource
 from eng_contract.issues import CheckModelSummary, ModelIssue, Severity
+from eng_contract.units import convert
 from eng_contract.verdicts import Subject, SubjectKind
 
 from eng_harness._kinds import JointLoad, JointLoads
@@ -37,10 +38,13 @@ __all__ = [
     "compare_row",
     "compare_rows",
     "index_assigned",
+    "index_punch_dims",
     "invoke_tool",
     "map_check_issues",
+    "merge_punch_dims",
     "read_area_details",
     "read_assigned_loads",
+    "read_punch_dims",
     "soil_issues",
 ]
 
@@ -52,6 +56,9 @@ _AREAS_TOOL = "safe_list_areas"
 _CHECK_TOOL = "safe_check_model"
 _DETAILS_TOOL = "safe_get_area_details"
 _DETAILS_BATCH = 500  # the server cap on one detail batch (safe_mcp read_service)
+_TABLE_TOOL = "safe_read_table"
+_JOINT_LOADS_TABLE = "Joint Loads Assignments - Force"  # the SAFE table carrying XDim/YDim (safe_mcp fake host seed)
+_JOINT_LOAD_FIELDS = ("UniqueName", "LoadPattern", "XDim", "YDim")
 
 _ERROR = Severity.ERROR
 _INFO = Severity.INFO
@@ -160,6 +167,89 @@ async def read_area_details(call: HostCall, ids: IdSource) -> list[dict[str, Any
     return rows
 
 
+def _punch_dim_mm(cell: Any, unit: Any, *, field: str) -> float | None:
+    """One table dimension cell as mm: blank is none, metres convert, millimetres pass; anything else is refused."""
+    if cell is None or cell == "":
+        return None
+    if isinstance(cell, bool) or not isinstance(cell, int | float | str):
+        _bad(_TABLE_TOOL, field, f"{field}: the table value is not a number")
+    try:
+        value = float(cell)
+    except ValueError:
+        _bad(_TABLE_TOOL, field, f"{field}: the table value is not a number")
+    if unit == "m":
+        return convert(value, "m", "mm")
+    if unit == "mm":
+        return value
+    _bad(_TABLE_TOOL, field, f"{field}: the table unit {unit!r} is not one the adapter reads (m, mm)")
+
+
+def index_punch_dims(
+    rows: Any, column_units: Any
+) -> dict[tuple[str, str], tuple[float | None, float | None]]:
+    """Table rows by `(joint, pattern)` with XDim/YDim in mm; `UNEXPECTED_REPLY` outside the shape."""
+    if not isinstance(rows, list):
+        _bad(_TABLE_TOOL, "rows", "the joint-loads table rows are not a list")
+    units = column_units if isinstance(column_units, dict) else {}
+    found: dict[tuple[str, str], tuple[float | None, float | None]] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            _bad(_TABLE_TOOL, "rows", "a joint-loads table row is not an object")
+        joint, pattern = row.get("UniqueName"), row.get("LoadPattern")
+        if not isinstance(joint, str) or not joint or not isinstance(pattern, str) or not pattern:
+            _bad(_TABLE_TOOL, "rows", "a joint-loads table row names no joint and pattern")
+        found[(joint, pattern)] = (
+            _punch_dim_mm(row.get("XDim"), units.get("XDim"), field="XDim"),
+            _punch_dim_mm(row.get("YDim"), units.get("YDim"), field="YDim"),
+        )
+    return found
+
+
+def merge_punch_dims(
+    by_key: Mapping[tuple[str, str], dict[str, Any]],
+    dims: Mapping[tuple[str, str], tuple[float | None, float | None]],
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """Assigned rows carrying the table dimensions (the assigned-loads reply itself has none)."""
+    return {
+        key: {**row, "x_dim_mm": dims.get(key, (None, None))[0], "y_dim_mm": dims.get(key, (None, None))[1]}
+        for key, row in by_key.items()
+    }
+
+
+async def read_punch_dims(call: HostCall, ids: IdSource) -> dict[tuple[str, str], tuple[float | None, float | None]]:
+    """Every punch dimension, paged from the joint-loads table (spec 0017 section 4.3: table-backed read-back).
+
+    The server's assigned-loads rows carry no dimensions, so this is the only read-back of
+    `x_dim_mm`/`y_dim_mm`; an incomplete page is `LIMIT_EXCEEDED`.
+    """
+    found: dict[tuple[str, str], tuple[float | None, float | None]] = {}
+    offset = 0
+    while True:
+        body = await invoke_tool(
+            call,
+            ids,
+            _TABLE_TOOL,
+            {
+                "table_key": _JOINT_LOADS_TABLE,
+                "fields": list(_JOINT_LOAD_FIELDS),
+                "offset": offset,
+                "limit": _SERVER_PAGE_LIMIT,
+            },
+        )
+        data = body["data"]
+        rows = data.get("rows")
+        if body.get("complete") is False:
+            received = len(rows) if isinstance(rows, list) else 0
+            raise ContractError(ErrorCode.LIMIT_EXCEEDED, f"{_TABLE_TOOL}: the host page is incomplete", received=received)
+        found.update(index_punch_dims(rows, data.get("column_units")))
+        summary = body.get("summary")
+        if not isinstance(summary, dict) or summary.get("truncated") is not True:
+            return found
+        if not rows:
+            _bad(_TABLE_TOOL, "rows", "the host truncated a page without rows")
+        offset += len(rows)
+
+
 def index_assigned(rows: Any) -> dict[tuple[str, str], dict[str, Any]]:
     """Assigned rows by `(joint, pattern)`; `UNEXPECTED_REPLY` for a row outside the documented shape."""
     if not isinstance(rows, list):
@@ -190,13 +280,15 @@ def compare_row(
     got: dict[str, Any] | None,
     before: tuple[float | None, float | None],
     tolerance_ratio: float | None,
+    *,
+    dims_unavailable: bool = False,
 ) -> ModelIssue | None:
     """The first read-back issue of one written row, or `None` when it shows the requested state.
 
     A load-value mismatch or absence stays one issue, while each drifted punch dimension is its
     own issue: use `compare_rows` for every per-row issue. See it for the rule details.
     """
-    found = compare_rows(want, got, before, tolerance_ratio)
+    found = compare_rows(want, got, before, tolerance_ratio, dims_unavailable=dims_unavailable)
     return found[0] if found else None
 
 
@@ -205,6 +297,8 @@ def compare_rows(
     got: dict[str, Any] | None,
     before: tuple[float | None, float | None],
     tolerance_ratio: float | None,
+    *,
+    dims_unavailable: bool = False,
 ) -> list[ModelIssue]:
     """Every read-back issue of one written row, in check order (spec 0017 AC17).
 
@@ -213,7 +307,8 @@ def compare_rows(
     basis field `checks.readback_relative_tolerance_ratio`); without a tolerance a quantity is
     `READBACK_UNAVAILABLE`. The punch dimensions read after the write must equal the written ones,
     or the ones read before the write when the write set none: each drifted dimension is its own
-    `READBACK_MISMATCH`.
+    `READBACK_MISMATCH`. When the dimension read itself failed (`dims_unavailable`), a dimension
+    with a target is `READBACK_UNAVAILABLE`, never a silent pass and never a guessed mismatch.
     """
     subject = _subject(want)
     if _zero(want):
@@ -257,6 +352,17 @@ def compare_rows(
         target = written if written is not None else _num_or_none(past, field=label)
         seen_dim = got.get(key)
         if seen_dim is None and target is None:
+            continue
+        if seen_dim is None and dims_unavailable:
+            found.append(
+                _issue(
+                    subject,
+                    READBACK_UNAVAILABLE,
+                    f"{label} of joint {want.joint!r} pattern {want.pattern!r} could not be read back:"
+                    f" the joint-loads table read failed (requested {target})",
+                    _WARNING,
+                )
+            )
             continue
         if seen_dim is None or target is None:
             found.append(
@@ -391,10 +497,24 @@ class SafeLoadChecker:
         carries (an info `MODEL_LOCKED` when set).
         """
         by_key = index_assigned(await read_assigned_loads(self._call, self._ids))
+        try:
+            dims = await read_punch_dims(self._call, self._ids)
+            dims_unavailable = False
+        except ContractError:
+            dims, dims_unavailable = {}, True
+        by_key = merge_punch_dims(by_key, dims)
         issues: list[ModelIssue] = []
         for want in expected.loads:
             key = (want.joint, want.pattern)
-            issues.extend(compare_rows(want, by_key.get(key), before.get(key, (None, None)), tolerance_ratio))
+            issues.extend(
+                compare_rows(
+                    want,
+                    by_key.get(key),
+                    before.get(key, (None, None)),
+                    tolerance_ratio,
+                    dims_unavailable=dims_unavailable,
+                )
+            )
         reply = await invoke_tool(self._call, self._ids, _CHECK_TOOL, {})
         issues.extend(map_check_issues(reply["data"].get("issues")))
         if locked:

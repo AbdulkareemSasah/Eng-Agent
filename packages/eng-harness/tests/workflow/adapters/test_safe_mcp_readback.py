@@ -25,6 +25,7 @@ from eng_harness.adapters.safe_mcp._checks import (
     SafeLoadChecker,
     compare_row,
     map_check_issues,
+    read_punch_dims,
     soil_issues,
 )
 from eng_harness.adapters.safe_mcp._edits import SafeEditWriter
@@ -86,15 +87,10 @@ async def _open(tmp_path: Path, run: str, ids: SeededIdSource, manager: ServerMa
     return call
 
 
-async def _assigned(call: HostCall) -> list[dict[str, Any]]:
-    """The point-load rows the fake holds, in storage order (read from the text block: the tool is unlisted)."""
-    raw = await call("safe_get_assigned_loads", {"object_type": "point", "offset": 0, "limit": 5000}, CallEffect.READ)
-    return list(success_body(raw, tool="safe_get_assigned_loads")["data"]["items"])
-
-
-def _dims(rows: list[dict[str, Any]]) -> dict[tuple[str, str], tuple[float | None, float | None]]:
-    """The punch dimensions of assigned rows by `(joint, pattern)`; a missing key reads as null."""
-    return {(row["object_name"], row["load_pattern"]): (row.get("x_dim_mm"), row.get("y_dim_mm")) for row in rows}
+async def _dims(call: HostCall, ids: SeededIdSource) -> dict[tuple[str, str], tuple[float | None, float | None]]:
+    """The punch dimensions by `(joint, pattern)`, read from the joint-loads table (lane 12: the
+    assigned-loads rows carry none on the real server, so neither does the fake's)."""
+    return await read_punch_dims(call, ids)
 
 
 def _seeded(tmp_path: Path, name: str, seed: dict[str, Any]) -> Path:
@@ -121,7 +117,7 @@ def test_load_mismatch(tmp_path: Path, control: Path) -> None:
         manager = ServerManager(config, tmp_path / "run")
         async with manager:
             call = await _open(tmp_path, "run", ids, manager)
-            before = _dims(await _assigned(call))
+            before = await _dims(call, ids)
             assert (await SafeEditWriter(call=call, ids=ids).import_joint_loads(payload)).written == 3
             checker = SafeLoadChecker(call=call, ids=ids)
             found = await checker.check(payload, before=before, tolerance_ratio=_TOL, locked=False)
@@ -302,12 +298,12 @@ def test_punch_dimension_change_detected(tmp_path: Path, control: Path) -> None:
         manager = ServerManager(config, tmp_path / "run")
         async with manager:
             call = await _open(tmp_path, "run", ids, manager)
-            before = _dims(await _assigned(call))
+            before = await _dims(call, ids)
             assert before[("P1", "Dead")] == (None, None)
             await SafeEditWriter(call=call, ids=ids).import_joint_loads(first)
             checker = SafeLoadChecker(call=call, ids=ids)
             assert (await checker.check(first, before=before, tolerance_ratio=_TOL, locked=False)).issues == ()
-            after_first = _dims(await _assigned(call))
+            after_first = await _dims(call, ids)
             assert after_first[("P1", "Dead")] == (400.0, 600.0)
 
             # The second write sets only x: y is silently cleared, so the read-back names punch_y_mm.
