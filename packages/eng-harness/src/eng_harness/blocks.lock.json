@@ -5,6 +5,11 @@
     "code_sha256": "e8f098c12f7d2cefba02fffd8cae30063251e8400d2368304694b32ffb97e242"
   },
   {
+    "name": "column_revit_update",
+    "version": 1,
+    "code_sha256": "201d872f3fe01b340f699b2c85faefac3cc2c42d59e8bf231c9827180fe4cce5"
+  },
+  {
     "name": "design_isolated_footing",
     "version": 1,
     "code_sha256": "a33ae275c725b8baba90956b732624def45ca39a332868840a5cca6e39113619"

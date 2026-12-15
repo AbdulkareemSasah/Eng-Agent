@@ -5,6 +5,7 @@ The submodule name `model_edit_cycle` stays the package (not the workflow callab
 `from eng_harness.workflows import model_edit_cycle` keeps working.
 """
 
+import eng_harness.workflows.column_design as _column
 import eng_harness.workflows.isolated_footing as _footing
 import eng_harness.workflows.model_edit_cycle as _edit
 
@@ -22,4 +23,5 @@ SHIPPED = (
     _edit.engineer_turn_only,
     _edit.promote_revision,
     _edit.sign_off_run,
+    _column.column_revit_update,
 )
