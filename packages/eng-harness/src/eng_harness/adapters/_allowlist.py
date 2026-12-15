@@ -15,7 +15,13 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
 
-from eng_harness.adapters._descriptors import ToolDescriptor, UnitHeader
+from eng_harness.adapters._descriptors import (
+    NotServedTool,
+    ToolDescriptor,
+    UnitHeader,
+    UnitScale,
+    UnsupportedTool,
+)
 from eng_harness.servers._buildcheck import BuildExpectation
 
 __all__ = ["Allowlist", "AllowlistError", "load_allowlist"]
@@ -53,10 +59,16 @@ class Allowlist(BaseModel):
     fingerprint: Mapping[str, _Fingerprint] = Field(min_length=1)  # product -> fingerprint of its tools
     fingerprint_source: Literal["s12-inventory", "recording"]
     routes: tuple[str, ...] | None = None  # declared route names; absent when the server has one way (CSI)
+    # Per-route fingerprints over that route's served set (spec 0020 section 4.4); empty keeps the product rule.
+    route_fingerprint: Mapping[str, _Fingerprint] = Field(default_factory=dict)
+    unsupported: tuple[UnsupportedTool, ...] = ()  # `[[unsupported]]` entries: refused per route, with reason
+    not_served: tuple[NotServedTool, ...] = ()  # `[[not_served]]` entries: never served on their routes
     units: tuple[UnitHeader, ...] = Field(default=(), alias="unit")  # the `[[unit]]` array (AC42)
+    unit_scale: tuple[UnitScale, ...] = ()  # `[[unit_scale]]` boundary/internal factors (spec 0020 section 4.6)
     tools: tuple[ToolDescriptor, ...] = Field(alias="tool", min_length=1)  # the `tool` array of the file
     # Every tool name in the file, set when `tools` is filtered to one route; empty means `tools` is the full list.
     _listed: frozenset[str] = PrivateAttr(default_factory=frozenset)
+    _route: str | None = PrivateAttr(default=None)  # the route this load serves, once chosen
     _product: str | None = PrivateAttr(default=None)  # the product this load serves, once chosen
     _catalog: tuple[ToolDescriptor, ...] = PrivateAttr(default=())  # every entry, set when `tools` is route-filtered
 
@@ -94,6 +106,48 @@ class Allowlist(BaseModel):
         tools = tuple(tool.model_copy(update={"unit_header": grouped.get(tool.name, ())}) for tool in self.tools)
         return self.model_copy(update={"tools": tools})
 
+    @model_validator(mode="after")
+    def _route_fingerprints_and_refusals(self) -> Self:
+        quantities = [scale.quantity for scale in self.unit_scale]
+        for quantity in sorted({name for name in quantities if quantities.count(name) > 1}):
+            raise ValueError(f"unit_scale: quantity {quantity} is listed twice")
+        declared = self.routes
+        if self.route_fingerprint:
+            if declared is None:
+                raise ValueError("route_fingerprint is refused when the header declares no routes")
+            if set(self.route_fingerprint) != set(declared):
+                raise ValueError("route_fingerprint: one entry per declared route is required")
+            served_routes = {route for tool in self.tools for route in tool.routes or ()}
+            for route in sorted(set(declared) - served_routes):
+                raise ValueError(f"route_fingerprint: route {route} serves no tool")
+        if not self.unsupported and not self.not_served:
+            return self
+        if declared is None:
+            raise ValueError("unsupported and not_served entries are refused when the header declares no routes")
+        served_on: dict[str, set[str]] = {}
+        for tool in self.tools:
+            served_on[tool.name] = set(tool.routes or ())
+        seen: set[tuple[str, str]] = set()
+        for entry in self.unsupported:
+            if not entry.routes or any(route not in declared for route in entry.routes):
+                raise ValueError(f"{entry.tool}: routes must be a non-empty list drawn from the header")
+            for route in entry.routes:
+                if (entry.tool, route) in seen:
+                    raise ValueError(f"{entry.tool}: listed twice as unsupported for route {route}")
+                seen.add((entry.tool, route))
+                if route in served_on.get(entry.tool, set()):
+                    raise ValueError(f"{entry.tool}: served and unsupported on route {route}")
+        for entry in self.not_served:
+            if not entry.routes or any(route not in declared for route in entry.routes):
+                raise ValueError(f"{entry.tool}: routes must be a non-empty list drawn from the header")
+            if entry.tool in served_on:
+                raise ValueError(f"{entry.tool}: served and not_served")
+            for route in entry.routes:
+                if (entry.tool, route) in seen:
+                    raise ValueError(f"{entry.tool}: unsupported and not_served on route {route}")
+                seen.add((entry.tool, route))
+        return self
+
     def descriptor(self, name: str) -> ToolDescriptor:
         """The entry of `name`; `KeyError` when this load does not serve the tool."""
         for entry in self.tools:
@@ -115,8 +169,19 @@ class Allowlist(BaseModel):
         raise ValueError("the header pins several products: load the allowlist for one")
 
     @property
+    def route(self) -> str | None:
+        """The route this load serves; `None` when the load was not reduced to one route."""
+        return self._route
+
+    @property
     def tool_fingerprint(self) -> str:
-        """The pinned fingerprint of the product this load serves."""
+        """The pinned fingerprint of the product this load serves.
+
+        A load reduced to one route with per-route fingerprints pins that route's served set instead
+        (spec 0020 section 4.4); every other load keeps the product fingerprint.
+        """
+        if self._route is not None and self._route in self.route_fingerprint:
+            return self.route_fingerprint[self._route]
         return self.fingerprint[self.product]
 
     def for_product(self, product: str) -> Allowlist:
@@ -130,12 +195,32 @@ class Allowlist(BaseModel):
 
     @property
     def tool_names(self) -> frozenset[str]:
-        """Every allowlisted tool name, whatever its route (spec 0002 section 4.3.4 item 4)."""
+        """Every allowlisted tool name, whatever its route (spec 0002 section 4.3.4 item 4).
+
+        With per-route fingerprints the build check covers only this route's served set, so a route
+        load names exactly the tools it serves (spec 0020 section 4.4).
+        """
+        if self._route is not None and self.route_fingerprint:
+            return frozenset(tool.name for tool in self.tools)
         return self._listed or frozenset(tool.name for tool in self.tools)
 
     def build_expectation(self) -> BuildExpectation:
         """What the build check compares a started server with (spec 0002 section 4.3.4)."""
-        status_tool = "idea_status" if self.adapter == "sasaah-idea-mcp" else "csi_status"
+        status_tool = "csi_status"
+        route: str | None = None
+        refused: frozenset[str] = frozenset()
+        if self.adapter == "sasaah-idea-mcp":
+            status_tool = "idea_status"
+        elif self.adapter == "idea-statica-mcp":
+            status_tool = "idea_get_server_info"
+            route = self._route
+            if route is not None:
+                refused = frozenset(
+                    {
+                        *(e.tool for e in self.unsupported if route in e.routes),
+                        *(e.tool for e in self.not_served if route in e.routes),
+                    }
+                )
         return BuildExpectation(
             self.sasaah_commit,
             self.also_tested_commits,
@@ -143,6 +228,9 @@ class Allowlist(BaseModel):
             self.tool_names,
             self.product,
             status_tool=status_tool,
+            route=route,
+            expected_backend=route,
+            refused_names=refused,
         )
 
     def unreleased_tools(self) -> dict[str, str]:
@@ -181,6 +269,7 @@ def _for_route(allowlist: Allowlist, route: str | None, source: str) -> Allowlis
     served = tuple(tool for tool in allowlist.tools if tool.routes is not None and route in tool.routes)
     chosen = allowlist.model_copy(update={"tools": served})
     chosen._listed = names
+    chosen._route = route
     chosen._catalog = allowlist.tools
     return chosen
 
@@ -207,7 +296,12 @@ def load_allowlist(text: str, source: str, *, route: str | None = None, product:
         units = data.get("unit")
         unit_rows = units if isinstance(units, list) else []
         unit_tools = [str(item.get("tool")) for item in unit_rows if isinstance(item, dict)]
-        for name in (*names, *unit_tools):
+        refused_rows = data.get("unsupported")
+        refused_rows = refused_rows if isinstance(refused_rows, list) else []
+        not_served_rows = data.get("not_served")
+        not_served_rows = not_served_rows if isinstance(not_served_rows, list) else []
+        refused_tools = [str(item.get("tool")) for item in (*refused_rows, *not_served_rows) if isinstance(item, dict)]
+        for name in (*names, *unit_tools, *refused_tools):
             if _DENY.fullmatch(name) or any(marker in name for marker in _MARKERS):
                 raise AllowlistError(f"{source}: {name} is an escape hatch and is never allowlisted")
         for name in sorted({n for n in names if names.count(n) > 1}):

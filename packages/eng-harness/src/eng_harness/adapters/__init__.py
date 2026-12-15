@@ -47,6 +47,10 @@ from eng_harness.adapters.generic_mcp._profile import (
     load_profile,
 )
 from eng_harness.adapters.generic_mcp._toolport import GenericToolPort
+from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist
+from eng_harness.adapters.idea_statica_mcp._errors import IdeaStaticaErrorMapper
+from eng_harness.adapters.idea_statica_mcp._session_ops import IdeaHostPort
+from eng_harness.adapters.idea_statica_mcp._toolport import IdeaStaticaBinder, IdeaStaticaToolPort
 from eng_harness.adapters.revit import revit_mcp_allowlist
 from eng_harness.adapters.revit._session_ops import RevitHostPort
 from eng_harness.adapters.revit._toolport import _WRITE_RESULT, RevitToolPort
@@ -1131,6 +1135,8 @@ def build_ports(
         "sap2000-mcp": lambda _route: sap2000_mcp_allowlist(),
         # The revit-mcp dispatch below this selection (spec 0019 section 4.12, plan 0019 T11).
         "revit-mcp": lambda _route: revit_mcp_allowlist(),
+        # The idea-statica-mcp section loads its route allowlist here; its ports wire below (spec 0020 T9a).
+        "idea-statica-mcp": lambda route: idea_statica_mcp_allowlist(route),
     }
     loaded: dict[str, Allowlist] = {}
     generic_profiles: dict[str, GenericProfile] = {}
@@ -1163,6 +1169,7 @@ def build_ports(
         "safe-mcp",
         "revit-mcp",
         "generic-mcp",
+        "idea-statica-mcp",
     ):
         # Selection is by the section's adapter value.
         raise ConfigError(f"servers.{name}.adapter", "this adapter is not implemented")
@@ -1170,7 +1177,8 @@ def build_ports(
     product = section.product  # the server's product profile (spec 0002 4.6, spec 0008 4.1)
     program = (
         None
-        if is_revit or section.adapter in (idea_adapter, "sap2000-mcp", "safe-mcp", "revit-mcp", "generic-mcp")
+        if is_revit
+        or section.adapter in (idea_adapter, "sap2000-mcp", "safe-mcp", "revit-mcp", "generic-mcp", "idea-statica-mcp")
         else config.host_program(product)
     )
     inspector = inspector if inspector is not None else platform_inspector()
@@ -1274,6 +1282,44 @@ def build_ports(
             check=check,
         )
         return AdapterPorts(tool_port, idea_host, servers)
+    if section.adapter == "idea-statica-mcp":
+        # The idea-statica-mcp dispatch (spec 0020 T9a): route allowlist, IdeaHostPort and its tool port.
+        if cli is not None:
+            raise ConfigError("cli_tools", "idea-statica-mcp port wiring does not serve command-line tools")
+        if section.route is None:
+            raise ConfigError(f"servers.{name}.route", "idea-statica-mcp port wiring requires a route")
+        statica_host = IdeaHostPort(
+            identity=IdentityStore(workspace=workspace, states=states, ids=ids),
+            sessions=servers,
+            locks=locks,
+            clock=clock,
+            ids=ids,
+            run_dir=run_dir,
+            files=files or {},
+            route=section.route,
+            service_url=section.service_url,
+            server=name,
+            host_key=section.host_key,
+            store=store,
+        )
+        statica_host.load_bindings()
+        statica_tool = IdeaStaticaToolPort(
+            binder=IdeaStaticaBinder(host=statica_host, states=states, host_key=section.host_key),
+            config=config,
+            server=name,
+            caller=servers,
+            host=statica_host,
+            store=store,
+            ledger=WriteLedger(run_dir),
+            clock=clock,
+            ids=ids,
+            check=check,
+            allowlist=loaded[name],
+            route=section.route,
+            errors=IdeaStaticaErrorMapper(ids),
+            run_dir=run_dir,
+        )
+        return AdapterPorts(statica_tool, statica_host, servers)
     if is_revit:
         # Revit dispatch, after the IDEA dispatch (amendment B-611); B-617 references and Q10/Q11 evidence.
         if section.pipe_name is None:
