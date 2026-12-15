@@ -998,7 +998,7 @@ def _safe(
     args: str = (
         '"run", "--project", "/opt/safe-mcp", "--no-sync", "--locked", '
         '"safe-mcp", "--host-mode", "launch", "--toolsets", "core,read,file", '
-        '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"'
+        '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200", "--include-unverified"'
     ),
     extra: str = "",
     roles: str | None = None,
@@ -1152,6 +1152,23 @@ call_timeout_s = 10
         ),
         "servers.safe.args",
         "--timeout-long",
+    ),
+    (
+        _safe(
+            args='"safe-mcp", "--host-mode", "launch", "--toolsets", "core,read,file", '
+            '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"'
+        ),
+        "servers.safe.args",
+        "--include-unverified",
+    ),
+    (
+        _safe(
+            args='"safe-mcp", "--host-mode", "launch", "--toolsets", "core,read,file", '
+            '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200", '
+            '"--include-unverified", "--no-include-unverified"'
+        ),
+        "servers.safe.args",
+        "--no-include-unverified",
     ),
     (
         _safe(

@@ -48,6 +48,7 @@ def make_safe_config(tmp_path: Path, control: Path, *, call_timeout_s: int = 30)
                         "30",
                         "--timeout-long",
                         "60",
+                        "--include-unverified",
                         "--workspace",
                         str(tmp_path),
                         "--plans-dir",
