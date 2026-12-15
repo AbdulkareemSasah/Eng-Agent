@@ -656,7 +656,7 @@ def test_dry_run_timeout_reconciles_not_applied(
             "thermal_expansion": rig.value("thermal_expansion", 0.00001),
             "fc_mpa": rig.value("fc_MPa", 30.0),
             "is_lightweight": False,
-            "fcs_factor": rig.value("fcs_factor", 1.0),
+            "fcs_factor_ratio": rig.value("fcs_factor_ratio", 1.0),
             "ss_type": "parametric_mander",
             "sshys_type": "concrete",
             "strain_at_fc_ratio": rig.value("strain_at_fc_ratio", 0.002),

@@ -132,46 +132,39 @@ class DefineMaterialsArgs(_Named):
     """`etabs_define_materials`: the server enforces the per-type design values (N-1).
 
     Every value the server requires explicitly per material type is carried here (and only
-    sent when set): concrete needs `fc_mpa`, `is_lightweight`, `fcs_factor`, the curve types
+    sent when set): concrete needs `fc_mpa`, `is_lightweight`, `fcs_factor_ratio` (the wire
+    `fcs_factor`), the curve types
     and strains and `friction_angle_deg`; steel and rebar need `fy_mpa`, `fu_mpa`, the expected
     strengths and their curve strains; every type needs `thermal_expansion`. The server refuses
     a missing one by name and never invents it, so the presets stay the caller's to supply.
+    `thermal_expansion` is per degC on the wire and declares no unit: the platform has no
+    per-degree quantity kind, so a bare reference cannot carry (or be checked against) one.
     """
 
     material_type: MaterialType
     e_mpa: float = eng_param(unit="MPa", ref_capable=True, engineering_quantity=True)
     poisson_ratio: float = eng_param(unit="1", ref_capable=True, engineering_quantity=True)
     unit_weight_kn_m3: float = eng_param(unit="kN/m3", ref_capable=True, engineering_quantity=True)
-    thermal_expansion: float | None = eng_param(
-        default=None, unit="degC", ref_capable=True, engineering_quantity=True
-    )
+    thermal_expansion: float | None = eng_param(default=None, ref_capable=True, engineering_quantity=True)
     fy_mpa: float | None = eng_param(default=None, unit="MPa", ref_capable=True, engineering_quantity=True)
     fu_mpa: float | None = eng_param(default=None, unit="MPa", ref_capable=True, engineering_quantity=True)
     efy_mpa: float | None = eng_param(default=None, unit="MPa", ref_capable=True, engineering_quantity=True)
     efu_mpa: float | None = eng_param(default=None, unit="MPa", ref_capable=True, engineering_quantity=True)
     fc_mpa: float | None = eng_param(default=None, unit="MPa", ref_capable=True, engineering_quantity=True)
     is_lightweight: bool | None = None
-    fcs_factor: float | None = eng_param(default=None, unit="1", ref_capable=True, engineering_quantity=True)
+    fcs_factor_ratio: float | None = eng_param(default=None, unit="1", ref_capable=True, engineering_quantity=True)
     ss_type: str | None = None
     sshys_type: str | None = None
-    strain_at_fc_ratio: float | None = eng_param(
-        default=None, unit="1", ref_capable=True, engineering_quantity=True
-    )
-    strain_ultimate_ratio: float | None = eng_param(
-        default=None, unit="1", ref_capable=True, engineering_quantity=True
-    )
+    strain_at_fc_ratio: float | None = eng_param(default=None, unit="1", ref_capable=True, engineering_quantity=True)
+    strain_ultimate_ratio: float | None = eng_param(default=None, unit="1", ref_capable=True, engineering_quantity=True)
     strain_hardening_ratio: float | None = eng_param(
         default=None, unit="1", ref_capable=True, engineering_quantity=True
     )
     strain_at_max_stress_ratio: float | None = eng_param(
         default=None, unit="1", ref_capable=True, engineering_quantity=True
     )
-    strain_rupture_ratio: float | None = eng_param(
-        default=None, unit="1", ref_capable=True, engineering_quantity=True
-    )
-    friction_angle_deg: float | None = eng_param(
-        default=None, unit="deg", ref_capable=True, engineering_quantity=True
-    )
+    strain_rupture_ratio: float | None = eng_param(default=None, unit="1", ref_capable=True, engineering_quantity=True)
+    friction_angle_deg: float | None = eng_param(default=None, unit="deg", ref_capable=True, engineering_quantity=True)
     use_caltrans_ss_defaults: bool | None = None
 
 
@@ -542,7 +535,7 @@ def _material(model: DefineMaterialsArgs) -> _Args:
                     "efu_MPa": _qty(model.efu_mpa),
                     "fc_MPa": _qty(model.fc_mpa),
                     "is_lightweight": model.is_lightweight,
-                    "fcs_factor": _qty(model.fcs_factor),
+                    "fcs_factor": _qty(model.fcs_factor_ratio),
                     "ss_type": model.ss_type,
                     "sshys_type": model.sshys_type,
                     "strain_at_fc_ratio": _qty(model.strain_at_fc_ratio),
