@@ -121,7 +121,7 @@ def _port(rpc: Rpc, tmp_path: Path, *, run_id: str, lock_dir: Path, clock: Fixed
     return RevitMcpHostPort(
         call=call,
         identity=identity,
-        locks=locks,  # type: ignore[arg-type]
+        locks=locks,
         inspector=platform_inspector(),
         clock=clock,
         ids=ids,
