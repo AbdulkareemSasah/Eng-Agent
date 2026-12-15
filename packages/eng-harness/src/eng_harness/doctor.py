@@ -22,6 +22,7 @@ from mcp import types
 from pydantic import BaseModel, ConfigDict
 
 from eng_harness.adapters import Allowlist
+from eng_harness.adapters._allowlist import load_allowlist
 from eng_harness.adapters.csi import csi_allowlist
 from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
 from eng_harness.adapters.generic_mcp._profile import GenericProfile, load_profile
@@ -31,7 +32,7 @@ from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
 from eng_harness.adapters.sap2000_mcp import sap2000_mcp_allowlist
 from eng_harness.errors import ToolFailed
 from eng_harness.servers import CallEffect, ServerManager, ServersConfig, load_servers_config
-from eng_harness.servers._buildcheck import tool_list_fingerprint
+from eng_harness.servers._buildcheck import CheckoutObserved, observe_checkout, tool_list_fingerprint
 from eng_harness.servers._config import ServerConfig
 from eng_harness.servers._hostlock import default_lock_dir
 from eng_harness.servers._launcher import ProcessLauncher
@@ -52,6 +53,9 @@ _SAFE_ADAPTER = "safe-mcp"  # spec 0017 section 4.1
 _SAFE_STATUS_TOOL = "safe_get_server_info"  # the session-start status tool (spec 0017 section 4.3)
 _SAP2000_ADAPTER = "sap2000-mcp"  # spec 0018 section 4.1
 _SAP2000_STATUS_TOOL = "sap_get_server_info"  # the session-start status tool (spec 0018 section 4.3)
+_REVIT_MCP_ADAPTER = "revit-mcp"  # spec 0019 section 4.2
+_REVIT_MCP_STATUS_TOOL = "revit_get_server_info"  # the session-start status tool (spec 0019 section 4.3)
+_REVIT_MCP_MODEL_STATUS_TOOL = "revit_get_model_status"  # the open-document read (spec 0019 section 4.4)
 _GENERIC_ADAPTER = "generic-mcp"  # spec 0022 section 4.1: one adapter for every non-CSI server
 # Spec 0011 section 4.4: bridge-destructive MCP names (kind destructive).
 _REVIT_DESTRUCTIVE = frozenset(
@@ -216,6 +220,8 @@ class RoleFacts:
     tools: Mapping[str, Any]
     status: Mapping[str, Any] | None
     error: str | None
+    # The second status reply of a revit-mcp role (`revit_get_model_status`); None for every other adapter.
+    model_status: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -277,8 +283,15 @@ def _doctor_allowlist(adapter: str) -> Allowlist | None:
         _ETABS_ADAPTER: etabs_mcp_allowlist,
         _SAFE_ADAPTER: safe_mcp_allowlist,
         _SAP2000_ADAPTER: sap2000_mcp_allowlist,
+        _REVIT_MCP_ADAPTER: _revit_mcp_allowlist,
     }.get(adapter)
     return load() if load is not None else None
+
+
+def _revit_mcp_allowlist() -> Allowlist:
+    """Load the packaged revit-mcp allowlist (spec 0019 section 4.4); no loader ships in the adapter yet."""
+    text = resources.files("eng_harness.adapters.revit").joinpath("_allowlist_mcp.toml").read_text(encoding="utf-8")
+    return load_allowlist(text, "revit/_allowlist_mcp.toml")
 
 
 def _shown(path: str, show: bool) -> str:
@@ -321,7 +334,7 @@ def _collect(
         # A profile is only meaningful on its own adapter; anywhere else the section has no allowlist.
         allow = None if isinstance(looked_up, GenericProfile) else looked_up
         shown, path, title = _shown(server.command, show), Path(server.command), f"server executable {name}"
-        if server.adapter in (_SAP2000_ADAPTER, _SAFE_ADAPTER):
+        if server.adapter in (_SAP2000_ADAPTER, _SAFE_ADAPTER, _REVIT_MCP_ADAPTER):
             # Spec 0018 section 4.10 / spec 0017 section 4.1: the command exists (a file or a name
             # on PATH, such as `uv`); there is no exe hash, so no digest is compared (the build row
             # pins the commit instead).
@@ -362,6 +375,16 @@ def _collect(
             role_name = next(iter(server.roles))
             rows.extend(
                 _safe_checks(name, role_name, server, facts.get((name, role_name)) or missed, allow, no_servers)
+            )
+            continue
+        if server.adapter == _REVIT_MCP_ADAPTER:
+            # AC27: the checkout, pin, server-info, fingerprint, bound-instance, approval-mode,
+            # allowed-dirs, open-document and backstop rows on the single main role.
+            role_name = next(iter(server.roles))
+            rows.extend(
+                _revit_mcp_checks(
+                    name, role_name, server, facts.get((name, role_name)) or missed, allow, show, no_servers
+                )
             )
             continue
         if server.adapter == _GENERIC_ADAPTER:
@@ -653,6 +676,199 @@ def _safe_status(name: str, server: ServerConfig, facts: RoleFacts, no_servers: 
     )
 
 
+def _revit_mcp_checks(
+    name: str,
+    role: str,
+    server: ServerConfig,
+    facts: RoleFacts,
+    allowlist: Allowlist | None,
+    show: bool,
+    no_servers: bool = False,
+) -> list[Check]:
+    """revit-mcp doctor rows (plan 0019 T13; spec 0019 AC27, sections 4.2 and 4.3)."""
+    observed = observe_checkout(Path(server.checkout)) if server.checkout else None
+    return [
+        _revit_mcp_checkout(name, server, show),
+        _revit_mcp_pinned(name, server, allowlist, observed),
+        _revit_mcp_status(name, server, facts, no_servers),
+        _standalone_fingerprint(name, role, facts, allowlist, no_servers),
+        _revit_mcp_instance(name, server, facts, observed, no_servers),
+        _row(f"approval mode {name}", "ok", "not reported by the server; it lives in the add-in settings in Revit"),
+        _revit_mcp_allowed_dirs(name, server, show),
+        _revit_mcp_open_document(name, facts, no_servers),
+        _revit_mcp_timeout(name, server),
+    ]
+
+
+def _revit_mcp_checkout(name: str, server: ServerConfig, show: bool) -> Check:
+    """The checkout row: the configured checkout exists and carries `.git` (spec 0019 section 4.2 rule 5)."""
+    title = f"revit-mcp checkout {name}"
+    if not server.checkout:
+        return _row(title, "fail", "no checkout is configured")
+    path, shown = Path(server.checkout), _shown(server.checkout, show)
+    if not path.is_dir():
+        return _row(title, "fail", f"{shown} is missing")
+    if not (path / ".git").exists():
+        return _row(title, "fail", f"{shown} has no .git")
+    return _row(title, "ok", f"{shown} present with .git")
+
+
+def _revit_mcp_pinned(
+    name: str, server: ServerConfig, allowlist: Allowlist | None, observed: CheckoutObserved | None
+) -> Check:
+    """The pinned build row: checkout HEAD, the uv.lock hash and the allowlist commit against the section pin."""
+    title = f"revit-mcp pinned build {name}"
+    commit = server.build.server_commit or server.build.sasaah_commit
+    lock = server.build.uv_lock_sha256
+    build = f"commit {commit}, version {server.build.version}, uv_lock {lock[:12] if lock else lock}"
+    problems: list[str] = []
+    if observed is None or observed.head is None:
+        problems.append("checkout HEAD cannot be read (no .git)")
+    elif commit and observed.head != commit:
+        problems.append(f"checkout HEAD {observed.head} is not the pinned {commit}")
+    if lock and (observed is None or observed.lock_sha256 != lock):
+        seen = observed.lock_sha256 if observed is not None else None
+        problems.append(f"uv.lock SHA-256 {seen} is not the pinned {lock}")
+    expected = allowlist.sasaah_commit if allowlist is not None else None
+    if commit != expected:
+        problems.append(
+            f"allowlist commit {expected} is not the pinned {commit}"
+            if expected
+            else "no allowlist is packaged for this adapter"
+        )
+    detail = build if not problems else f"{build}; {'; '.join(problems)}"
+    return _row(title, "ok" if not problems else "fail", detail)
+
+
+def _revit_mcp_status(name: str, server: ServerConfig, facts: RoleFacts, no_servers: bool = False) -> Check:
+    """The `revit_get_server_info` row: a success envelope whose `server_version` is the pinned version."""
+    title = f"{_REVIT_MCP_STATUS_TOOL} {name}"
+    if no_servers:
+        return _row(title, "skip", _NO_SERVERS_DETAIL)
+    if facts.error is not None or facts.status is None:
+        return _row(title, "fail", facts.error or f"{_REVIT_MCP_STATUS_TOOL} gave no JSON object")
+    data = facts.status.get("data")
+    if not isinstance(data, dict) or facts.status.get("ok") is not True:
+        return _row(title, "fail", "the reply is not a success envelope")
+    want = server.build.version or server.build.server_info_version
+    if data.get("server_version") != want:
+        return _row(title, "fail", f"server_version={data.get('server_version')}")
+    return _row(title, "ok", f"server_version={want}")
+
+
+def _revit_mcp_instance(
+    name: str, server: ServerConfig, facts: RoleFacts, observed: CheckoutObserved | None, no_servers: bool = False
+) -> Check:
+    """The bound instance row: the pid (`host_instance` when set) and a Revit year the checkout supports."""
+    title = f"bound instance {name}"
+    if no_servers:
+        return _row(title, "skip", _NO_SERVERS_DETAIL)
+    if facts.error is not None or facts.status is None:
+        return _row(title, "fail", facts.error or f"{_REVIT_MCP_STATUS_TOOL} gave no JSON object")
+    data = facts.status.get("data")
+    if not isinstance(data, dict) or facts.status.get("ok") is not True:
+        return _row(title, "fail", "the reply is not a success envelope")
+    provenance = facts.status.get("provenance")
+    host_block = provenance.get("host") if isinstance(provenance, dict) else None
+    host = host_block if isinstance(host_block, dict) else {}
+    listed = data.get("instances")
+    instances = [item for item in listed if isinstance(item, dict)] if isinstance(listed, list) else []
+    host_pid = host.get("pid")
+    bound = next((item for item in instances if host_pid is not None and item.get("pid") == host_pid), None)
+    if bound is None and server.host_instance:
+        bound = next((item for item in instances if str(item.get("pid")) == server.host_instance), None)
+    if bound is None and len(instances) == 1:
+        bound = instances[0]
+    chosen = bound if bound is not None else {}
+    pid = chosen.get("pid", host_pid)
+    year = chosen.get("revit_year", host.get("version"))
+    problems = [
+        detail
+        for seen, detail in (
+            (pid is not None, "no bound instance is reported by the server"),
+            (
+                not server.host_instance or str(pid) == server.host_instance,
+                f"pid {pid} is not the configured host_instance {server.host_instance}",
+            ),
+            (year is not None, "the Revit year is missing"),
+        )
+        if not seen
+    ]
+    if year is not None and pid is not None:
+        years = observed.years if observed is not None else frozenset()
+        if str(year) not in years:
+            supported = ", ".join(sorted(years)) or "none"
+            problems.append(
+                f"no src/revit_mcp/versions/{year}.toml in the checkout (supported Revit years: {supported})"
+            )
+    if problems:
+        return _row(title, "fail", "; ".join(problems))
+    return _row(title, "ok", f"pid {pid}; Revit year {year}")
+
+
+def _revit_mcp_allowed_dirs(name: str, server: ServerConfig, show: bool) -> Check:
+    """The allowed-dirs row (informational): the `--allow-dir` values in `args`, or none configured."""
+    title = f"allowed dirs {name}"
+    values: list[str] = []
+    for index, arg in enumerate(server.args):
+        if arg == "--allow-dir" and index + 1 < len(server.args):
+            values.append(server.args[index + 1])
+        elif arg.startswith("--allow-dir="):
+            values.append(arg.partition("=")[2])
+    if not values:
+        return _row(title, "ok", "none configured: any absolute path is accepted")
+    return _row(title, "ok", ", ".join(f"--allow-dir {_shown(value, show)}" for value in values))
+
+
+def _revit_mcp_open_document(name: str, facts: RoleFacts, no_servers: bool = False) -> Check:
+    """The open-document row: the base name from `revit_get_model_status`, never the full path."""
+    title = f"open document {name}"
+    if no_servers:
+        return _row(title, "skip", _NO_SERVERS_DETAIL)
+    if facts.error is not None:
+        return _row(title, "fail", facts.error)
+    document: Any = None
+    if facts.model_status is not None:
+        data = facts.model_status.get("data")
+        if isinstance(data, dict):
+            document = data.get("document")
+    if not (isinstance(document, str) and document) and facts.status is not None:
+        # Fallback when no model-status reply was gathered: the provenance host names the document.
+        provenance = facts.status.get("provenance")
+        host_block = provenance.get("host") if isinstance(provenance, dict) else None
+        if isinstance(host_block, dict):
+            document = host_block.get("document")
+    if isinstance(document, str) and document:
+        base = PureWindowsPath(document).name if "\\" in document else Path(document).name
+        return _row(title, "ok", f"base name {base or document}")
+    if facts.status is None:
+        return _row(title, "fail", f"{_REVIT_MCP_STATUS_TOOL} gave no JSON object")
+    return _row(title, "ok", "no open document")
+
+
+def _revit_mcp_timeout(name: str, server: ServerConfig) -> Check:
+    """The backstop row: `warn` when `call_timeout_s` is not greater than `--timeout-long` in `args` (AC27)."""
+    title = f"revit-mcp call timeout {name}"
+    role = server.roles.get("main")
+    if role is None:
+        return _row(title, "fail", "the main role is missing")
+    value = role.call_timeout_s
+    raw: str | None = None
+    for index, arg in enumerate(server.args):
+        if arg == "--timeout-long" and index + 1 < len(server.args):
+            raw = server.args[index + 1]
+        elif arg.startswith("--timeout-long="):
+            raw = arg.partition("=")[2]
+    if raw is None:
+        return _row(title, "warn", f"call_timeout_s={value}; --timeout-long is not configured in args")
+    try:
+        long_s = int(raw)
+    except ValueError:
+        return _row(title, "warn", f"call_timeout_s={value}; --timeout-long {raw} is not a whole number of seconds")
+    detail = f"call_timeout_s={value}; --timeout-long {long_s} s"
+    return _row(title, "ok" if value > long_s else "warn", detail)
+
+
 def _sap2000_fingerprint(
     name: str, role: str, facts: RoleFacts, allowlist: Allowlist | None, no_servers: bool = False
 ) -> Check:
@@ -869,22 +1085,37 @@ def run(
     return 1 if any(item.status == "fail" for item in report.checks) else 0
 
 
-async def _one(manager: ServerManager, server: str, role: str, *, status_tool: str) -> RoleFacts:
+def _parsed_reply(result: Any) -> dict[str, Any] | None:
+    """The JSON object of a tool reply's first text block, or None when it carries none."""
+    block = result.content[0] if result.content else None
+    if result.is_error or not isinstance(block, types.TextContent):
+        return None
+    try:
+        parsed = json.loads(block.text)
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+async def _one(
+    manager: ServerManager, server: str, role: str, *, status_tool: str, model_status_tool: str | None = None
+) -> RoleFacts:
     try:
         listed = await manager.list_tools(server, role)
         # Revit: call revit_connection_status (plan 0011 T4 build-check API); do not change Allowlist.build_expectation.
         result = await manager.call(server, role, status_tool, {}, CallEffect.READ)
     except ToolFailed as error:
         return RoleFacts({}, None, error.detail.message)
-    block = result.content[0] if result.content else None
-    parsed = None
-    if not result.is_error and isinstance(block, types.TextContent):
+    status = _parsed_reply(result)
+    model_status: Mapping[str, Any] | None = None
+    if model_status_tool is not None:
+        # revit-mcp only (AC27): the open-document read rides along with the server-info reply.
         try:
-            parsed = json.loads(block.text)
-        except ValueError:
-            parsed = None
-    status = parsed if isinstance(parsed, dict) else None
-    return RoleFacts({tool.name: tool.input_schema for tool in listed}, status, None)
+            extra = await manager.call(server, role, model_status_tool, {}, CallEffect.READ)
+        except ToolFailed:
+            extra = None
+        model_status = _parsed_reply(extra) if extra is not None else None
+    return RoleFacts({tool.name: tool.input_schema for tool in listed}, status, None, model_status)
 
 
 async def _one_generic(manager: ServerManager, server: str, role: str, profile: GenericProfile | None) -> RoleFacts:
@@ -905,9 +1136,11 @@ async def _gather(config: ServersConfig, run_dir: Path, launcher: ProcessLaunche
         _ETABS_ADAPTER: _ETABS_STATUS_TOOL,
         _SAFE_ADAPTER: _SAFE_STATUS_TOOL,
         _SAP2000_ADAPTER: _SAP2000_STATUS_TOOL,
+        _REVIT_MCP_ADAPTER: _REVIT_MCP_STATUS_TOOL,
     }
+    model_status_tools = {_REVIT_MCP_ADAPTER: _REVIT_MCP_MODEL_STATUS_TOOL}
     pairs = [
-        (name, role, status_tools.get(server.adapter, _CSI_STATUS_TOOL))
+        (name, role, status_tools.get(server.adapter, _CSI_STATUS_TOOL), model_status_tools.get(server.adapter))
         for name, server in config.servers.items()
         if server.adapter != _GENERIC_ADAPTER
         for role in server.roles
@@ -919,7 +1152,10 @@ async def _gather(config: ServersConfig, run_dir: Path, launcher: ProcessLaunche
         for role in server.roles
     ]
     async with ServerManager(config, run_dir, launcher=launcher) as manager:
-        found = {(name, role): await _one(manager, name, role, status_tool=tool) for name, role, tool in pairs}
+        found = {
+            (name, role): await _one(manager, name, role, status_tool=tool, model_status_tool=model_tool)
+            for name, role, tool, model_tool in pairs
+        }
         for name, role, profile in generic:
             found[(name, role)] = await _one_generic(manager, name, role, profile)
         return found

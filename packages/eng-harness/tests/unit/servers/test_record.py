@@ -432,6 +432,77 @@ def test_revit_sanitized(tmp_path: Path) -> None:
     assert verify_manifest(out) == []
 
 
+def test_revit_mcp_sanitized(tmp_path: Path) -> None:
+    """AC26: titles, paths and user names are dropped; model_id and op_id become stable placeholders."""
+    run, out = tmp_path / "run", tmp_path / "recordings" / "revit-mcp-build1"
+    run.mkdir()
+    tool_names = ("revit_get_server_info", "revit_get_model_status", "revit_reconcile_operation")
+    tools: list[dict[str, Any]] = [{"name": n, "inputSchema": SCHEMA} for n in tool_names]
+    recording = Recording(
+        out,
+        run,
+        adapter="revit-mcp",
+        build="0123456789ab+fedcba987654",
+        tool_names=frozenset(tool_names),
+        user="jdoe",
+        home=HOME,
+        sanitize_ids=True,
+    )
+    house = f"{HOME}/Clients/Acme Tower/Tower-A.rvt"
+    live_id, other_id = "mdl_01JREALVE0LIVE00000000001", "mdl_01JOTHER0LIVE0000000002"
+    live_op, other_op = "op-live-9f2c1", "op-other-77aa0"
+    status = {
+        "ok": True,
+        "kind": "revit.model_status/1",
+        "data": {"model_id": live_id, "document": "Tower-A.rvt", "path": house, "model_revision": 7},
+        "provenance": {"host": {"model_id": live_id, "document": "Tower-A.rvt", "pid": 4242}},
+    }
+    recording.add("tools/list", None, result={"tools": tools})
+    recording.add(
+        "tools/call",
+        {"name": "revit_get_model_status", "arguments": {}},
+        result={"content": _text(status)["content"], "structuredContent": status, "isError": False},
+    )
+    recording.add(
+        "tools/call",
+        {"name": "revit_reconcile_operation", "arguments": {"op_id": live_op}},
+        result=_text(
+            {
+                "ok": True,
+                "data": {"op_id": live_op, "model_id": live_id, "status": "applied"},
+                "message": f"by jdoe on {house}",
+            }
+        ),
+    )
+    recording.add(
+        "tools/call",
+        {"name": "revit_reconcile_operation", "arguments": {"op_id": other_op}},
+        result=_text({"ok": True, "data": {"op_id": other_op, "model_id": other_id, "status": "not_applied"}}),
+    )
+    assert recording.finish() == out / "manifest.json"
+    names = [p.name for p in _files(out)]
+    for path in _files(out):
+        text = path.read_text(encoding="utf-8")
+        for leak in ("jdoe", "Acme", "Tower-A", "Clients", live_id, other_id, live_op, other_op, str(tmp_path)):
+            assert leak not in text, (path.name, leak)
+    assert verify_manifest(out) == []
+    reconciled = json.loads((out / names[2]).read_text(encoding="utf-8"))
+    assert reconciled["request"] == {"name": "revit_reconcile_operation", "arguments": {"op_id": "<op-1>"}}
+    assert _body(out / names[2]) == {
+        "ok": True,
+        "data": {"op_id": "<op-1>", "model_id": "<model-id-1>", "status": "applied"},
+        # A spaced path in a sentence is only partly replaced (the recordings README says so).
+        "message": "by <user> on <path>/<file-2> Tower/<model-1>.rvt",
+    }
+    second = json.loads((out / names[3]).read_text(encoding="utf-8"))
+    assert second["request"]["arguments"] == {"op_id": "<op-2>"}
+    # The same live op_id keeps one placeholder (request matching), and a placeholder stays itself.
+    sanitizer = Sanitizer(run, user="jdoe", home=HOME, sanitize_ids=True)
+    once = sanitizer.value({"model_id": live_id, "op_id": live_op})
+    assert sanitizer.value(once) == once == {"model_id": "<model-id-1>", "op_id": "<op-1>"}
+    assert sanitizer.value({"model_id": "<model-id-1>"}) == {"model_id": "<model-id-1>"}
+
+
 def test_revit_title_matches_model_stem() -> None:
     """When the title equals a model stem already seen, the model placeholder is reused (AC31)."""
     sanitizer = _sanitizer()

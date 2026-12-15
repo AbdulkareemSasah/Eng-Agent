@@ -1,0 +1,30 @@
+{
+  "method": "tools/call",
+  "reply": {
+    "content": [
+      {
+        "text": "{\"error\": {\"code\": \"NOT_FOUND\", \"message\": \"type not found\", \"retryable\": false}, \"ok\": false}",
+        "type": "text"
+      }
+    ],
+    "isError": true,
+    "structuredContent": {
+      "error": {
+        "code": "NOT_FOUND",
+        "message": "type not found",
+        "retryable": false
+      },
+      "ok": false
+    }
+  },
+  "request": {
+    "arguments": {
+      "type": {
+        "unique_id": "type-recorded-missing"
+      }
+    },
+    "name": "revit_get_type_parameters"
+  },
+  "seq": 16,
+  "tool": "revit_get_type_parameters"
+}
