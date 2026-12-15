@@ -1,7 +1,8 @@
 """Mutation scope guards: the modules spec sections name must be in [tool.eng-gate] r1_modules.
 
-Plan 0014 T10, plan 0011 T16, plan 0008 T10, plan 0012 T8 and plan 0017 T12; amendment B-601, decision D-46; spec 0014
-section 9, spec 0011 section 9, spec 0008 section 9, spec 0012 section 9 and spec 0017 section 9.
+Plan 0014 T10, plan 0011 T16, plan 0008 T10, plan 0012 T8, plan 0017 T12 and plan 0020 T11; amendment B-601,
+decision D-46; spec 0014 section 9, spec 0011 section 9, spec 0008 section 9, spec 0012 section 9, spec 0017
+section 9 and spec 0020 section 9.
 """
 
 import tomllib
@@ -63,6 +64,15 @@ SPEC_0017_SECTION_9 = (
     "src/eng_harness/adapters/safe_mcp/_reconcile.py",
 )
 
+# Spec 0020 section 9 (plan 0020 T11): mutation testing on the idea-statica-mcp R1 modules
+# `adapters/idea_statica_mcp/_errors.py`, `_verdicts.py`, `_loads.py`, `_calculate.py`, `_reconcile.py` and
+# `_session_ops.py`. Only the modules present on this branch are named here; the lead adds the remaining
+# modules (and their r1_modules entries) when the branches that build them merge.
+SPEC_0020_SECTION_9 = (
+    "src/eng_harness/adapters/idea_statica_mcp/_errors.py",
+    "src/eng_harness/adapters/idea_statica_mcp/_verdicts.py",
+)
+
 
 def _r1_modules() -> list[str]:
     with PYPROJECT.open("rb") as handle:
@@ -115,6 +125,14 @@ def test_spec_0012_section_9_modules_in_r1() -> None:
 def test_spec_0017_section_9_modules_in_r1() -> None:
     r1 = _r1_modules()
     for module in SPEC_0017_SECTION_9:
+        assert (PACKAGE_ROOT / module).is_file(), f"{module} does not exist"
+        matching = [glob for glob in r1 if PurePosixPath(module).full_match(glob)]
+        assert matching, f"{module} is not matched by any [tool.eng-gate] r1_modules glob: {r1}"
+
+
+def test_spec_0020_section_9_modules_in_r1() -> None:
+    r1 = _r1_modules()
+    for module in SPEC_0020_SECTION_9:
         assert (PACKAGE_ROOT / module).is_file(), f"{module} does not exist"
         matching = [glob for glob in r1 if PurePosixPath(module).full_match(glob)]
         assert matching, f"{module} is not matched by any [tool.eng-gate] r1_modules glob: {r1}"
