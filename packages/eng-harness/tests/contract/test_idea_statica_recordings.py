@@ -132,7 +132,9 @@ def test_synthetic_matches_recordings(rpc: Rpc) -> None:
     entries = {name: entries[name] for name in listed}
     for name, entry in entries.items():
         assert listed[name]["inputSchema"] == entry["input_schema"]
-        assert listed[name]["outputSchema"] == entry["output_schema"]
+        # The listed schema is the envelope union with the documented data schema nested
+        # (pinned server `envelope_output_schema`); `schemas.json` holds the data schema itself.
+        assert listed[name]["outputSchema"]["properties"]["data"]["anyOf"][0] == entry["output_schema"]
 
     for call in recording["calls"]:
         body = rpc.call(call["tool"], call["arguments"])

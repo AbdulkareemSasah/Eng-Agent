@@ -1433,6 +1433,34 @@ class State:
 STATE = State(Config([]))
 
 
+def envelope_output_schema(data_schema: dict[str, Any]) -> dict[str, Any]:
+    """The listed output schema: the envelope with the documented data schema nested (plan 0020 T8a).
+
+    Mirrors the pinned server (`idea-statica-mcp@5c154b5:src/idea_statica_mcp/kinds/envelope.py`
+    `envelope_output_schema`, `src/idea_statica_mcp/server.py` `_envelope_to_call_result`): the wire
+    reply is the whole envelope as structured content, so the listed schema is the envelope union,
+    not the bare data schema held in `schemas.json`. Replies and faults are unchanged.
+    """
+    schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "ok": {"type": "boolean"},
+            "kind": {"type": "string"},
+            "summary": {"type": "object"},
+            "data": {"anyOf": [data_schema, {"type": "null"}], "default": None},
+            "complete": {"type": "boolean"},
+            "warnings": {"type": "array"},
+            "provenance": {"type": "object"},
+            "error": {"type": "object"},
+        },
+        "required": ["ok"],
+    }
+    defs = data_schema.get("$defs")
+    if isinstance(defs, dict):
+        schema["$defs"] = defs  # hoisted so `#/$defs/...` refs in the nested copy resolve at the root
+    return schema
+
+
 async def on_list_tools(
     ctx: ServerRequestContext[Any], params: types.PaginatedRequestParams | None
 ) -> types.ListToolsResult:
@@ -1446,7 +1474,7 @@ async def on_list_tools(
                 name=name,
                 description=f"Documented IDEA StatiCa {name} shape.",
                 input_schema=entry["input_schema"],
-                output_schema=entry["output_schema"],
+                output_schema=envelope_output_schema(entry["output_schema"]),
                 annotations=types.ToolAnnotations(
                     read_only_hint=bool(annotations.get("read_only", False)),
                     destructive_hint=bool(annotations.get("destructive", False)),
