@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Lane 9b: the synthetic sap2000-mcp fake reports the real server's shapes probed on its own fake host at the pinned commit: `sap_get_server_info` capabilities is the real 230-key per-operation map (the invented three flags are gone), the unknown-table read error carries the real `DatabaseTables.GetTableForDisplayArray returned code 1` message, and an unknown reconcile `op_id` answers `No operation log entry` with the op_id in details.
 - Lane 9b: the sap2000-mcp build pin is checked against the checkout at preflight and in the doctor: when a section launches through `uv run --project <checkout>`, the checkout HEAD must equal the pinned `server_commit` and its `uv.lock` hash the pinned `uv_lock_sha256` (spec 0018 section 4.1, Q8), instead of comparing only the section's own pin strings; the installed-package form (no `--project`) keeps the shared version, tool-list and fingerprint checks.
 - Lane 9b: a sap2000-mcp section must not repeat `--toolsets`, `--host-mode` or a `--timeout-*` flag: the section validator reads the first occurrence while the server's argparse takes the last, so a repeated flag could smuggle a different value past validation.
 - Lane 9b: a sap2000-mcp section must carry `--include-unverified` (refused at load, with `--no-include-unverified`): the real server lists only verified tools without it and none is verified at the pinned commit, so a section without the flag got an empty tool list and every run stopped at the build check (observed on the real server: 0 tools without the flag, 29 with it for `core,read`).

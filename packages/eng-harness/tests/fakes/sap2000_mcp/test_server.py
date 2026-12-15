@@ -133,6 +133,31 @@ def test_envelope_shape(rpc: Rpc) -> None:
     assert body["provenance"]["tool"] == "sap2000-mcp/sap_get_server_info"
 
 
+def test_server_info_capabilities_are_the_real_operations_map(rpc: Rpc) -> None:
+    """Lane 9b: `capabilities` is the real server's per-operation support map (230 keys observed at the
+    pinned commit), not invented flags: no include_unverified or allow_replace_model key, and the eight
+    unsupported operations read False."""
+    _, body = rpc.call("sap_get_server_info")
+    capabilities = body["data"]["capabilities"]
+    assert len(capabilities) == 230
+    assert "include_unverified" not in capabilities
+    assert "allow_replace_model" not in capabilities
+    assert "keep_host_on_exit" not in capabilities
+    assert capabilities["run_analysis"] is True
+    assert capabilities["get_base_reactions"] is True
+    unsupported = {name for name, supported in capabilities.items() if not supported}
+    assert unsupported == {
+        "export_model",
+        "frame_get_design_orientation",
+        "frame_get_label_from_name",
+        "get_analysis_messages",
+        "get_frame_name_from_label",
+        "set_cable_load",
+        "set_solid_load",
+        "set_tendon_load",
+    }
+
+
 def test_seed_model_lists(rpc: Rpc) -> None:
     """The seeded model reads back joints, frames, sections, materials and load tables."""
     _, joints = rpc.call("sap_list_joints")

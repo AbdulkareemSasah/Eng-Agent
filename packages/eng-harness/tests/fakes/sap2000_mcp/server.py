@@ -82,6 +82,12 @@ TOOLSETS = (
     "tables",
     "host_design",
 )  # the v1 toolsets of the allowlist (spec 0018 section 4.3)
+# Lane 9b: the `capabilities` map of `sap_get_server_info` is the real server's per-operation support map
+# (230 keys observed on the real server at the pinned commit, fake host mode; eight are False), not three
+# invented flags.
+_CAPABILITIES: dict[str, bool] = json.loads(
+    (Path(__file__).resolve().parent / "capabilities.json").read_text(encoding="utf-8")
+)
 DEFAULT_LIMIT = 200  # every list tool defaults to 200 rows
 MAX_LIMIT = 5000  # every list tool refuses a larger limit with LIMIT_EXCEEDED
 MAX_WRITE_BATCH = 500  # every item-based write refuses a larger batch with LIMIT_EXCEEDED
@@ -1747,7 +1753,7 @@ def _reconcile(args: dict[str, Any]) -> dict[str, Any]:
     op_id = str(args["op_id"])
     entry = STATE.journal.get(op_id)
     if entry is None:
-        raise FakeError("NOT_FOUND", f"No operation journal entry found for op_id {op_id!r}.")
+        raise FakeError("NOT_FOUND", f"No operation log entry for op_id {op_id!r}.", details={"op_id": op_id})
     applied: list[dict[str, Any]] = []
     missing: list[dict[str, Any]] = []
     evidence: list[dict[str, Any]] = []
@@ -2116,11 +2122,7 @@ def _server_info(args: dict[str, Any]) -> dict[str, Any]:
         "connected": True,
         "host_version": VERSION,
         "adapter": "com",
-        "capabilities": {
-            "include_unverified": True,
-            "allow_replace_model": False,
-            "keep_host_on_exit": False,
-        },
+        "capabilities": dict(_CAPABILITIES),
         "running_instances": [{"pid": PID, "model_path": STATE.model_path, "version": VERSION}],
         "saved_plans_count": 0,
     }
@@ -2769,7 +2771,7 @@ def _read_table(args: dict[str, Any]) -> dict[str, Any]:
     if table_key not in catalog:
         raise FakeError(
             "HOST_ERROR",
-            f"Unknown database table {table_key!r}.",
+            f"DatabaseTables.GetTableForDisplayArray returned code 1 for {table_key!r}.",
             host_code=1,
             host_method="DatabaseTables.GetTableForDisplayArray",
         )
