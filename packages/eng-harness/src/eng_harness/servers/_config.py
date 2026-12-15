@@ -258,7 +258,7 @@ class ServerConfig(_Model):
     command: str
     args: tuple[str, ...] = ()
     env: Mapping[str, str] = Field(default_factory=dict)
-    toolsets: tuple[str, ...] = ()
+    toolsets: tuple[str, ...] = Field(default=(), validate_default=True)
     client_grace_s: Seconds
     max_restarts_per_run: int = Field(default=1, ge=0)  # software setting
     shutdown_grace_s: Seconds = 10  # software setting, s
@@ -280,7 +280,10 @@ class ServerConfig(_Model):
     service_url: str | None = None  # spec 0014 section 4.2: IDEA only, loopback, passed as --service-url
     idea_dir: str | None = None  # spec 0014 section 4.2: IDEA only, absolute, passed as --idea-dir
     # spec 0020 section 4.2: idea-statica-mcp only; an absolute install directory or a version, as --host-instance
+    # spec 0019 section 4.2: revit-mcp only either; there a Revit process id (a positive integer as a string)
     host_instance: str | None = None
+    # spec 0019 section 4.2 rule 3: revit-mcp only; an absolute path, passed as --workspace
+    workspace: str | None = None
     # spec 0011 §4.8: `[servers.revit.parameters.<family>]` role map; other adapters must omit it
     parameters: Mapping[str, Mapping[str, Mapping[str, Any]]] = Field(default_factory=dict)
 
@@ -520,6 +523,9 @@ class ServerConfig(_Model):
             raise ValueError("toolsets is forbidden for Revit (the allowlist is the filter)")
         if info.data.get("adapter") == _ETABS_ADAPTER and any(name.lower() == "plans" for name in value):
             raise ValueError("toolset plans is forbidden for etabs-mcp (sequencing lives in the harness engine)")
+        if info.data.get("adapter") == _REVIT_MCP_ADAPTER and not value:
+            # Absent --toolsets the server default enables plans, which the harness never serves (B-761).
+            raise ValueError("toolsets is required for revit-mcp: the launcher always passes --toolsets")
         if info.data.get("adapter") == _REVIT_MCP_ADAPTER and any(name.lower() == "plans" for name in value):
             raise ValueError("toolset plans is forbidden for revit-mcp (sequencing lives in the harness engine)")
         if info.data.get("adapter") == _SAFE_ADAPTER:
@@ -648,6 +654,10 @@ class ServerConfig(_Model):
     def _host_instance_check(cls, value: str | None, info: ValidationInfo) -> str | None:
         if value is None:
             return None
+        if info.data.get("adapter") == _REVIT_MCP_ADAPTER:
+            if not (value.isascii() and value.isdigit()) or int(value) <= 0:
+                raise ValueError("host_instance must be a positive integer (a Revit process id) for revit-mcp")
+            return value
         if info.data.get("adapter") != _IDEA_STATICA_ADAPTER:
             raise ValueError(f"host_instance is only for {_IDEA_STATICA_ADAPTER}")
         if not value.strip():
@@ -655,6 +665,15 @@ class ServerConfig(_Model):
         if "/" in value or "\\" in value:  # a directory is absolute; a version is a bare number
             return _absolute(value)
         return value
+
+    @field_validator("workspace")
+    @classmethod
+    def _workspace_revit_mcp(cls, value: str | None, info: ValidationInfo) -> str | None:
+        if value is None:
+            return None
+        if info.data.get("adapter") != _REVIT_MCP_ADAPTER:
+            raise ValueError(f"workspace is only for {_REVIT_MCP_ADAPTER}")
+        return _absolute(value)
 
     @model_validator(mode="after")
     def _idea_section(self) -> Self:
