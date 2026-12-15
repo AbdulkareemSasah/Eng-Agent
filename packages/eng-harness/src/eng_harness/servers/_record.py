@@ -61,10 +61,20 @@ class Sanitizer:
     through `text` like any other string (spec 0018 section 4.9: table titles are program vocabulary).
     """
 
-    def __init__(self, run_dir: Path | str, *, user: str, home: str, sanitize_titles: bool = True) -> None:
-        """`run_dir` is the run folder; `user` and `home` are the names to remove."""
+    def __init__(
+        self, run_dir: Path | str, *, user: str, home: str, sanitize_titles: bool = True, sanitize_ids: bool = False
+    ) -> None:  # fmt: skip
+        """`run_dir` is the run folder; `user` and `home` are the names to remove.
+
+        With `sanitize_ids` (spec 0019 section 4.13), a string under `model_id` becomes a stable
+        `<model-id-N>` placeholder and a string under `op_id` a stable `<op-N>`, each numbered by
+        first appearance, so request matching on a recording still works after sanitizing.
+        """
         self._run, self._home = _slash(str(run_dir)), _slash(home)
         self._sanitize_titles = sanitize_titles
+        self._sanitize_ids = sanitize_ids
+        self._model_ids: dict[str, str] = {}
+        self._ops: dict[str, str] = {}
         self._users = re.compile(rf"(?<![\w<])({re.escape(user)})(?![\w>])", re.IGNORECASE) if user else None
         self._index: dict[str, str] = {}  # base name (case folded) -> placeholder
         self._titles: dict[str, str] = {}  # title (case folded) -> placeholder
@@ -122,10 +132,20 @@ class Sanitizer:
         """`value` with every string sanitized (the keys are not); a string under `title` uses the title rule."""
         return self._walk(value, key=None)
 
+    def _placeholder(self, raw: str, seen: dict[str, str], prefix: str) -> str:
+        """The stable placeholder of one `model_id` or `op_id` value (itself when already one)."""
+        if raw.startswith("<") and raw.endswith(">"):
+            return raw
+        return seen.setdefault(raw, f"<{prefix}-{len(seen) + 1}>")
+
     def _walk(self, value: JsonValue, key: str | None) -> JsonValue:
         if isinstance(value, str):
             if key == "title" and self._sanitize_titles:
                 return self._title(value)
+            if self._sanitize_ids and key == "model_id":
+                return self._placeholder(value, self._model_ids, "model-id")
+            if self._sanitize_ids and key == "op_id":
+                return self._placeholder(value, self._ops, "op")
             return self.text(value)
         if isinstance(value, list):
             return [self._walk(item, None) for item in value]
@@ -147,7 +167,7 @@ class Recording:
     def __init__(
         self, directory: Path, run_dir: Path, *, adapter: str, build: str,
         tool_names: frozenset[str] | None = None, user: str | None = None, home: str | None = None,
-        sanitize_titles: bool = True,
+        sanitize_titles: bool = True, sanitize_ids: bool = False,
     ) -> None:  # fmt: skip
         """`tool_names` selects the tools of the fingerprint; `user` and `home` default to the environment's."""
         self._directory, self._run_dir, self._adapter, self._build = directory, run_dir, adapter, build
@@ -155,6 +175,7 @@ class Recording:
         self._user = getpass.getuser() if user is None else user
         self._home = str(Path.home()) if home is None else home
         self._sanitize_titles = sanitize_titles
+        self._sanitize_ids = sanitize_ids
         self._raw: list[_Raw] = []
 
     def add(
@@ -208,7 +229,10 @@ class Recording:
 
     def finish(self) -> Path:
         """Write the files and the manifest; the name mapping goes to the run folder. Returns the manifest path."""
-        sanitizer = Sanitizer(self._run_dir, user=self._user, home=self._home, sanitize_titles=self._sanitize_titles)
+        sanitizer = Sanitizer(
+            self._run_dir, user=self._user, home=self._home,
+            sanitize_titles=self._sanitize_titles, sanitize_ids=self._sanitize_ids,
+        )  # fmt: skip
         for number, raw in enumerate(self._raw, 1):  # a first pass registers every name, so that an earlier quote of
             self._clean(sanitizer, raw, number)  # a name that appears later in the session is replaced as well
         self._directory.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,65 @@
+{
+  "method": "tools/call",
+  "reply": {
+    "content": [
+      {
+        "text": "{\"complete\": true, \"data\": {\"items\": [{\"element_id\": 100011, \"name\": \"A\", \"unique_id\": \"grid-a\"}, {\"element_id\": 100012, \"name\": \"1\", \"unique_id\": \"grid-1\"}], \"limit\": 200, \"offset\": 0, \"total\": 2}, \"kind\": \"revit.list_grids/1\", \"ok\": true, \"provenance\": {\"duration_ms\": 30, \"host\": {\"addin_version\": \"1.0.0.0\", \"document\": \"<model-1>.rvt\", \"model_id\": \"<model-id-1>\", \"model_revision\": 41, \"pid\": 22932, \"program\": \"Revit\", \"version\": \"2026\"}, \"started_at\": \"2026-01-01T00:00:00.000Z\", \"tool\": \"revit-mcp/revit_list_grids\", \"tool_version\": \"1.0.0rc1\"}, \"summary\": {\"count\": 2, \"limit\": 200, \"offset\": 0, \"total\": 2}, \"warnings\": []}",
+        "type": "text"
+      }
+    ],
+    "isError": false,
+    "structuredContent": {
+      "complete": true,
+      "data": {
+        "items": [
+          {
+            "element_id": 100011,
+            "name": "A",
+            "unique_id": "grid-a"
+          },
+          {
+            "element_id": 100012,
+            "name": "1",
+            "unique_id": "grid-1"
+          }
+        ],
+        "limit": 200,
+        "offset": 0,
+        "total": 2
+      },
+      "kind": "revit.list_grids/1",
+      "ok": true,
+      "provenance": {
+        "duration_ms": 30,
+        "host": {
+          "addin_version": "1.0.0.0",
+          "document": "<model-1>.rvt",
+          "model_id": "<model-id-1>",
+          "model_revision": 41,
+          "pid": 22932,
+          "program": "Revit",
+          "version": "2026"
+        },
+        "started_at": "2026-01-01T00:00:00.000Z",
+        "tool": "revit-mcp/revit_list_grids",
+        "tool_version": "1.0.0rc1"
+      },
+      "summary": {
+        "count": 2,
+        "limit": 200,
+        "offset": 0,
+        "total": 2
+      },
+      "warnings": []
+    }
+  },
+  "request": {
+    "arguments": {
+      "limit": 200,
+      "offset": 0
+    },
+    "name": "revit_list_grids"
+  },
+  "seq": 6,
+  "tool": "revit_list_grids"
+}
