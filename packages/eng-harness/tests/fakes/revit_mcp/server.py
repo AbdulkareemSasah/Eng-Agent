@@ -15,7 +15,10 @@ replies) and, since plan 0019 T6, the read tools the state reader calls (`revit_
 `revit_list_family_types`, `revit_list_structural_section_types`, `revit_list_worksets`,
 `revit_get_model_warnings`) over one small fixed model, in the server's real fake-mode shapes
 (observed from the pinned server's `--host-mode fake` replies; no server code is copied). Paged
-lists honour `offset`/`limit`. Since plan 0019 T8 the fake also serves the four write tools
+lists honour `offset`/`limit`. Since plan 0019 T9 `revit_check_model` runs the server's §12
+checks the fake model can evidence (a structural element without a type, a column on no level,
+zero-length framing, and one grouped `HOST_WARNING` per model warning). Since plan 0019 T8 the
+fake also serves the four write tools
 (`revit_create_family_type`, `revit_set_family_type_parameters`, `revit_set_element_parameters`,
 `revit_set_element_type`) against that model: writes mutate the stored types, parameters and
 element types, bump the revision, and answer the real write envelope (``data`` with `model_id`
@@ -632,6 +635,42 @@ def _write_reply(tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+def _check_model_reply() -> dict[str, Any]:
+    """The §12 findings the fake model evidences, with the server's summary counts (plan 0019 T9)."""
+    issues: list[dict[str, Any]] = []
+
+    def add(code: str, severity: str, message: str, elements: list[str] | None = None) -> None:
+        issue: dict[str, Any] = {"code": code, "severity": severity, "message": message}
+        if elements:
+            issue["elements"] = elements
+        issues.append(issue)
+
+    for row in COLUMNS + FRAMING:
+        uid = row["unique_id"]
+        if ELEMENT_TYPE.get(uid) not in _TYPE_BY_UID:
+            add("ELEMENT_WITHOUT_TYPE", "error", "structural element has no valid type", [uid])
+    for row in COLUMNS:
+        if _level_of(row) is None:
+            add("COLUMN_NOT_ATTACHED_TO_LEVEL", "error", "column has no base or top level", [row["unique_id"]])
+    for row in FRAMING:
+        if row["length_mm"] == 0:
+            add("FRAMING_ZERO_LENGTH", "error", "framing element has zero length", [row["unique_id"]])
+    for warning in MODEL_WARNINGS:
+        add(
+            "HOST_WARNING",
+            "warning",
+            str(warning.get("description", "model warning")),
+            [str(uid) for uid in warning.get("elements", [])] or None,
+        )
+    errors = sum(1 for issue in issues if issue["severity"] == "error")
+    warnings = sum(1 for issue in issues if issue["severity"] == "warning")
+    return _success(
+        "revit_check_model",
+        {"issue_count": len(issues), "errors": errors, "warnings": warnings},
+        {"issues": issues, "total": len(issues)},
+    )
+
+
 def _reply(body: dict[str, Any], *, error: bool) -> types.CallToolResult:
     text = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
     return types.CallToolResult(
@@ -683,6 +722,8 @@ async def on_call_tool(ctx: ServerRequestContext[Any], params: types.CallToolReq
     body = _write_reply(params.name, dict(params.arguments or {}))
     if body is not None:
         return _reply(body, error=not body["ok"])
+    if params.name == "revit_check_model":
+        return _reply(_check_model_reply(), error=False)
     return _reply(
         _failure(
             params.name,
