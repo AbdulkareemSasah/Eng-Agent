@@ -1,4 +1,7 @@
-"""The safe-mcp allowlist: core and file entries plus the T14 served tools (plan 0017 T1, T14; spec 0017 AC3, AC27, section 4.3)."""
+"""The safe-mcp allowlist: core and file entries plus the T14 served tools.
+
+Plan 0017 T1, T14; spec 0017 AC3, AC27, section 4.3.
+"""
 
 from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
 

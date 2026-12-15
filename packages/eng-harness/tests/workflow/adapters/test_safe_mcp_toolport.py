@@ -191,6 +191,7 @@ def test_write_tools_served(
     ids: SeededIdSource,
 ) -> None:
     """AC27: joint-load and combination writes go out as one batch each under the call's `op_id`."""
+
     async def body(port: Any, recorder: _Recorder) -> None:
         info = await port.describe("safe_assign_joint_loads")
         assert (info.effect, info.action) == ("write", "plain")
@@ -199,7 +200,9 @@ def test_write_tools_served(
 
         answer = await port.call(
             "safe_assign_joint_loads",
-            _loads_args([_row("P2", "Live", 1.0, -3.0), _row("P1", "Dead", 10.0, -150.0, punch_x_mm=400.0, punch_y_mm=600.0)]),
+            _loads_args(
+                [_row("P2", "Live", 1.0, -3.0), _row("P1", "Dead", 10.0, -150.0, punch_x_mm=400.0, punch_y_mm=600.0)]
+            ),
             op_id="op-write-1",
             model="m",
         )
@@ -262,18 +265,21 @@ def test_successful_load_write_stores_readback_mismatch(
     ids: SeededIdSource,
 ) -> None:
     """AC17: a post-write mismatch is visible as a stored read-back issue."""
+
     async def body(port: Any, recorder: _Recorder) -> None:
         def change_sent_value(arguments: dict[str, Any]) -> None:
             arguments["items"][0]["fx_kN"] = 99.0
 
         recorder.assign_override = change_sent_value
         answer = await port.call(
-            "safe_assign_joint_loads", _loads_args([_row("P1", "Dead", 1.0)]),
-            op_id="op-readback-mismatch", model="m",
+            "safe_assign_joint_loads",
+            _loads_args([_row("P1", "Dead", 1.0)]),
+            op_id="op-readback-mismatch",
+            model="m",
         )
         assert isinstance(answer, SuccessEnvelope), answer
         stored = store.get(answer.result_id)
-        issues = stored.payload["readback"]["issues"]
+        issues = stored.payload["value"]["readback"]["issues"]
         assert any(issue["code"] == "READBACK_MISMATCH" for issue in issues)
 
     _run(tmp_path, control, store, run_dir, clock, ids, body)
@@ -385,7 +391,9 @@ def test_full_payload_invalid_late_row_sends_no_batch(tmp_path: Path, control: P
     from eng_harness.adapters.safe_mcp._edits import SafeEditWriter, _prepare_joint_loads
 
     def row(joint: str) -> JointLoad:
-        return JointLoad(joint=joint, pattern="Dead", fx_kn=1.0, fy_kn=0.0, fz_kn=-1.0, mx_knm=0.0, my_knm=0.0, mz_knm=0.0)
+        return JointLoad(
+            joint=joint, pattern="Dead", fx_kn=1.0, fy_kn=0.0, fz_kn=-1.0, mx_knm=0.0, my_knm=0.0, mz_knm=0.0
+        )
 
     joints = {f"B{index:03d}" for index in range(501)}
     # 501 valid rows in (joint, pattern) order, then a late duplicate of the first row.
@@ -411,8 +419,11 @@ def test_full_payload_invalid_late_row_sends_no_batch(tmp_path: Path, control: P
             source = tmp_path / "run-prepare.FDB"
             source.write_bytes(b"model-v1")
             await manager.call(
-                "safe", "main", "safe_open_model",
-                {"op_id": ids.new_ulid(), "path": str(source)}, CallEffect.WRITE,
+                "safe",
+                "main",
+                "safe_open_model",
+                {"op_id": ids.new_ulid(), "path": str(source)},
+                CallEffect.WRITE,
             )
 
             async def call(tool: str, arguments: dict[str, Any], effect: CallEffect) -> Any:
@@ -437,6 +448,7 @@ def test_engine_step_per_batch_uses_journaled_ids(
     ids: SeededIdSource,
 ) -> None:
     """AC27: each engine step's journaled `op_id` is the one batch's id; >500 rows is refused unsent."""
+
     async def body(port: Any, recorder: _Recorder) -> None:
         first = await port.call(
             "safe_assign_joint_loads", _loads_args([_row("P1", "Dead", 1.0)]), op_id="op-step-1", model="m"
@@ -472,6 +484,7 @@ def test_batch_op_id_reaches_transport_and_reconcile(
     ids: SeededIdSource,
 ) -> None:
     """AC27: the batch `op_id` reaches the server request and the same id reconciles it."""
+
     async def body(port: Any, recorder: _Recorder) -> None:
         args = _loads_args([_row("P1", "Dead", 10.0, -150.0)])
         answer = await port.call("safe_assign_joint_loads", args, op_id="op-transport-1", model="m")
@@ -495,6 +508,7 @@ def test_ledger_append_failure_sends_nothing(
     ids: SeededIdSource,
 ) -> None:
     """AC27: the ledger entry is appended before the send; an append failure sends no write."""
+
     async def body(port: Any, recorder: _Recorder) -> None:
         answer = await port.call(
             "safe_assign_joint_loads", _loads_args([_row("P1", "Dead", 1.0)]), op_id="op-ledger-1", model="m"
@@ -584,4 +598,3 @@ def test_uncertain_batch_reconcile_uses_durable_pre_image(
         assert outcome.missing == ("P1/Dead",)
 
     _run(tmp_path, control, store, run_dir, clock, ids, body)
-
