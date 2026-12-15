@@ -84,6 +84,8 @@ def test_edb_routes_to_etabs_mcp(tmp_path: Path) -> None:
     config = _config(("etabs_mcp", _etabs_section()))
     assert route_model_file(config, tmp_path / "model.EDB") == "etabs_mcp"
     assert route_model_file(config, tmp_path / "model.edb") == "etabs_mcp"
+    assert route_model_file(config, r"C:\Projects\Tower\model.edb") == "etabs_mcp"  # Windows form, on any host
+    assert route_model_file(config, r"C:\Projects\Tower\model.FDB") is None
 
 
 def test_fdb_and_sdb_stay_with_csi(tmp_path: Path) -> None:
