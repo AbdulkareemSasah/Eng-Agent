@@ -415,6 +415,10 @@ tasks:
   - id: T11
     title: Workflow column_design part 1 - definition, basis fields, scope, review cycle (steps 1 to 10 and 15)
     # Amendment (B-417, documents only): registers column_design by adding its blocks to the shipped-workflow tuple of workflows/__init__.py, which block.discover() reads (plan 0007 T9b, spec 0007 4.2); T12's blocks reach it through the same column_design export.
+    # Amendment (B-830, documents only): the ETABS run reaches ETABS through etabs-mcp (spec 0013 Q23), not the Sasaah CSI
+    # adapter. The etabs-mcp fake is seeded through its control file (tests/fakes/etabs_mcp/server.py,
+    # ETABS_MCP_FAKE_CONTROL, seed), so the column scenario is data written by the workflow conftest below; the CSI fake
+    # scenario path leaves the files.
     files:
       - "packages/eng-harness/pyproject.toml"  # public_modules entry for eng_harness.workflows, eng_harness.workflows.column_design (amendment B-356)
       - "packages/eng-harness/CHANGELOG.md"
@@ -426,10 +430,9 @@ tasks:
       - "packages/eng-harness/tests/unit/column_design/test_definition.py"
       - "packages/eng-harness/tests/rules/test_column_design_modules.py"
       - "packages/eng-harness/tests/workflow/column_design/__init__.py"
-      - "packages/eng-harness/tests/workflow/column_design/conftest.py"
+      - "packages/eng-harness/tests/workflow/column_design/conftest.py"  # writes the etabs-mcp fake's column seed (control file seed, amendment B-830)
       - "packages/eng-harness/tests/workflow/column_design/test_cycle.py"
       - "packages/eng-harness/tests/workflow/column_design/test_checks.py"
-      - "packages/eng-harness/tests/fakes/sasaah_csi/scenarios/columns/**"
     max_changed_lines: 400
     max_sessions: 3
     tests_first:
@@ -446,19 +449,24 @@ tasks:
     # Amendment (B-727, documents only): block code reads through ctx.tool (spec 0001 4.1.2), so the ETABS run waits
     # for plan 0016 T10 (etabs_read_model_state serving model.sections/1 and model.materials/1) rather than T4 alone
     # (T10 depends on T4).
+    # Amendment (B-830, documents only): external plan 0016 T10, T11, T12 and T13 are merged; the ETABS run also waits
+    # for plan 0016 T14 (etabs_get_design_results stored as harness.csi_design_results/1, spec 0016 AC28), because step 7
+    # harness.host_design_verdicts reads those rows (spec 0013 4.6, Q23).
     depends_on: [T3, T4, T6, T9, T10, T10b]
   - id: T12
     title: Workflow column_design part 2 - proposals, rounding and match, decisions, apply, design record (steps 11 to 14)
+    # Amendment (B-830, documents only): as in T11, the etabs-mcp fake's column scenario is data written by the workflow
+    # conftest (seed through the fake's control file, tests/fakes/etabs_mcp/server.py, ETABS_MCP_FAKE_CONTROL); the CSI
+    # fake scenario path leaves the files.
     files:
       - "packages/eng-harness/pyproject.toml"  # public_modules entry for eng_harness.workflows, eng_harness.workflows.column_design (amendment B-356)
       - "packages/eng-harness/CHANGELOG.md"
       - "packages/eng-harness/src/eng_harness/workflows/column_design/__init__.py"
       - "packages/eng-harness/src/eng_harness/workflows/column_design/_cycle.py"
       - "packages/eng-harness/src/eng_harness/blocks.lock.json"
-      - "packages/eng-harness/tests/workflow/column_design/conftest.py"
+      - "packages/eng-harness/tests/workflow/column_design/conftest.py"  # writes the etabs-mcp fake's column seed (control file seed, amendment B-830)
       - "packages/eng-harness/tests/workflow/column_design/test_cycle.py"
       - "packages/eng-harness/tests/workflow/column_design/test_proposals.py"
-      - "packages/eng-harness/tests/fakes/sasaah_csi/scenarios/columns/**"
     max_changed_lines: 380
     max_sessions: 3
     tests_first:
@@ -468,6 +476,8 @@ tasks:
       - "packages/eng-harness/tests/workflow/column_design/test_cycle.py::test_design_record"
       - "packages/eng-harness/tests/workflow/column_design/test_proposals.py::test_one_batched_screen"
     covers: [AC16, AC17, AC19, AC20, AC22]
+    # Amendment (B-830, documents only): external plan 0016 T10, T11, T12 and T13 are merged; the next cycle's
+    # analysis, design and host verdicts also wait for plan 0016 T14 (spec 0016 AC28), as in T11.
     depends_on: [T5, T11]
   - id: T13
     title: Workflow column_revit_update (steps R1 to R9)
@@ -493,6 +503,8 @@ tasks:
       - "packages/eng-harness/tests/workflow/column_design/test_revit_update.py::test_unmatched_never_written"
       - "packages/eng-harness/tests/workflow/column_design/test_revit_update.py::test_declined_and_readback_failure"
     covers: [AC1, AC23, AC24, AC25, AC26, AC27, AC28]   # AC1 for column_revit_update
+    # Amendment (B-830, documents only): its R2 reads ETABS through etabs-mcp (etabs_read_model_state, plan 0016 T10,
+    # merged; spec 0013 4.6 R1, R2, Q23). The Revit side (R3 to R9) is unchanged.
     depends_on: [T7, T8, T12]
   - id: T14
     title: Report renderers, verdict-source audit and the local-testing list
@@ -695,7 +707,10 @@ version 1 are unchanged.
 **T11 Review cycle** (WS steps 1 to 10 and 15). The definitions and basis fields of `column_design`, the scope and
 layout requests, the cycle with selection, analysis and design through the edit cycle's `run_and_summarize`, the frame
 forces read, host verdicts, demands, the code checks through T6, the review, the engineer turn, and the finish. The
-CSI fake gains a column scenario (test data): frames, sections, combinations, frame forces and steel design ratios. Amendment
+etabs-mcp fake is seeded through its control file (`tests/fakes/etabs_mcp/server.py`, `ETABS_MCP_FAKE_CONTROL`,
+`seed`) with the column scenario as data written by the workflow conftest
+(`tests/workflow/column_design/conftest.py`): frames, sections, combinations, frame forces and steel design ratios
+(amendment B-830). Amendment
 (B-417): the task registers `column_design` by adding its blocks to the shipped-workflow tuple of
 `workflows/__init__.py`, which `block.discover()` reads (plan 0007 T9b); `blocks.lock.json` is regenerated from it.
 
@@ -727,7 +742,9 @@ unsaved-document notice, draft marks), `audit_verdict_sources`, and the column s
 - Before T10: engine plan 0001 (`block.py`, `_runner.py`) and plan 0007 T8, T9b and T2 (the blocks and the check it
   amends).
 - Before T10b: T3, T3b and T4 (the calcs it versions).
-- Before T11: T10b (the review carries the material split, CW-G1 and the gap ids; spec Q21); plan 0007 T9b (the cycle blocks) and T4b (`harness.host_design_verdicts`; amendment B-511); plan 0002 T4 (the CSI fake);
+- Before T11: T10b (the review carries the material split, CW-G1 and the gap ids; spec Q21); plan 0007 T9b (the cycle blocks) and T4b (`harness.host_design_verdicts`; amendment B-511); plan 0016 T10, T11, T12 and T13 (merged:
+  the etabs-mcp composed reads, the cycle's ETABS path and the port wiring) and T14 (design results stored as
+  `harness.csi_design_results/1` for the host verdicts; amendment B-830), in place of plan 0002 T4 (the CSI fake);
   plan 0004 T5 (`FieldSpec`).
 - Before T13: plan 0011 T7 to T11 and T15 (reader, edits, attended writes, reconciliation, session, wiring) and T2 (the
   Revit fake).

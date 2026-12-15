@@ -230,6 +230,14 @@ real engine with the real `ToolPort` and `HostPort` of this spec against the syn
   `tests/workflow/adapters/test_etabs_build_ports.py::test_etabs_section_wires_host_and_tool_ports`,
   `::test_composed_read_served_through_build_ports`.
 
+### 3.13 Host design results as raw CSI rows **[added: B-830]**
+
+- AC28. Given steel and concrete design rows of the synthetic fake, when `etabs_get_design_results` runs through
+  `ctx.tool`, then the stored kind is `harness.csi_design_results/1` with the rows unchanged, raw and never a
+  verdict (§4.7), and `harness.host_design_verdicts` run through the CalcPort on that reference gives one host
+  verdict per row. Test:
+  `tests/workflow/adapters/test_etabs_results.py::test_design_results_stored_as_csi_rows`.
+
 ## 4. Design
 
 ### 4.1 Package layout
@@ -395,7 +403,10 @@ proves the server's answer distinguishes an abandoned call (Q7).
 - Host design (`etabs_run_design` on a locked or unlocked model with current results; `etabs_get_design_results`,
   shear-wall and slab results; `etabs_list_design_combinations` with the V-18 caveat: concrete
   `GetComboStrength` returns -99 on ETABS 22, so the combination list is `unknown` until the live check settles it):
-  raw output with `source: host`, never a verdict (06 §9 pattern).
+  `etabs_get_design_results` is stored as `harness.csi_design_results/1`, the host's rows as read, raw, never a
+  verdict, as spec 0018 does for sap2000-mcp, so the edit cycle's step 14 `harness.host_design_verdicts` reads it on
+  an etabs-mcp run **[changed: B-830]**; shear-wall and slab results stay raw output with `source: host`, never a
+  verdict (06 §9 pattern).
 - Tables (`etabs_list_tables`, `etabs_get_table_fields`, `etabs_read_table`): read-only, paged, with row filtering;
   the server restores the display cases and combinations afterwards (PLAN §11.2 note 441). Table reads never feed
   writes; they are the fallback where no typed read exists, with explicit field maps.
@@ -573,6 +584,7 @@ Everything of 0002 §6 applies. Additions:
 | AC22, AC23, AC24 | Fake-host workflow (real engine, real fake-server process) | `tests/workflow/adapters/test_etabs_read_state.py` |
 | AC25 | Unit (the name map) and fake-host workflow (the read path) | `tests/unit/edit_cycle/`, `tests/workflow/edit_cycle/` |
 | AC26 **[added: B-731]** | Unit (the adapter-keyed edit dispatch) and fake-host workflow (edit, save and restore path) | `tests/unit/edit_cycle/`, `tests/workflow/edit_cycle/` |
+| AC28 **[added: B-830]** | Fake-host workflow (design results stored as raw CSI rows, then host verdicts through the CalcPort) | `tests/workflow/adapters/test_etabs_results.py` |
 
 No golden engineering tests: the adapter computes no engineering value (conversions are the contract's). Coverage
 floors 85% line and 75% branch (process/05 §2); mutation testing on the new `_errors.py`, `_reconcile.py`,
@@ -605,6 +617,7 @@ snapshots (plan task T1).
 | A1 | **[added]** `adapters/etabs_mcp/` modules; `[servers.<key>].adapter = "etabs-mcp"`; build pin `{ server_commit, uv_lock_sha256, version }` **[changed: B-691]**; `single` topology; harness kinds reused unchanged (`model.*`, `forces.*`, `harness.csi_model_status/1` carried as the status kind); no `target` parameter on any call | Owner | Accept with this spec |
 | C1 | Conflict: 0002 C1 chose synchronous analysis; `etabs_run_analysis` also offers `wait: false` with polling | Owner | This spec follows 0002 (synchronous, `wait: true`); `wait: false` with status polling is a later amendment with its own proof-of-end argument |
 | Q9 | **[added: B-727]** The edit cycle (`workflows/model_edit_cycle/_cycle.py`) calls `csi_*` tool names directly: `csi_read_model_state` (steps 3, 4, 9 and 13), `csi_save_model` (steps 7 and 10), `csi_open_revision` (D-2 `restore_previous`), `csi_run_analysis` (step 11), `csi_design_run` (step 12), `csi_read_analysis_messages`, `csi_results_story_drifts` and `csi_design_results` (step 13). Once plan task T9 retires the CSI ETABS entries, the cycle has no ETABS path | Owner | Writer's recommendation: a product-neutral tool-name map in the cycle, keyed by the run's server section adapter, mapping each logical step to its tool name (the `csi_*` names on the CSI column; the §4.10 composed reads and the allowlisted `etabs_*` session, analysis and result tools on the `etabs-mcp` column). The cycle keeps calling `ctx.tool` with the mapped name, so block code still imports no adapter (spec 0001 §4.1.2) and no new port method is needed; the alternative (the cycle reading the tool names from the adapter) adds a port method for what is fixed data. On the `etabs-mcp` column step 13 reads its combinations from `model.load_set/1` (no name-lists kind is stored). The CSI ETABS retirement (T9, AC21) waits for the map's task T11 and the edit/save/restore task T12 (§4.11, B-731) |
+| Q10 | **[added: B-830]** `etabs_get_design_results` is stored raw as `etabs.design_results/1` (no `RESULT_READERS` entry in `adapters/etabs_mcp/_tools.py`; only frame forces, joint reactions and story drifts have neutral readers), but `harness.host_design_verdicts` (`calcs/edit_cycle/host_design_verdicts.py`) accepts only a `harness.csi_design_results/1` reference (rows with `frame`, `combo`, `ratio`), so `run_and_summarize` on an etabs-mcp run with a design kind fails at the host verdicts (edit cycle step 14). The etabs-mcp server's rows already carry `frame`, `combo` and `ratio` | Lead (owner queue) | Decided by the lead under the owner's instruction of 2026-12-15 (owner queue): store `etabs_get_design_results` as `harness.csi_design_results/1`, the host's rows as read, raw, never a verdict, as spec 0018 does for sap2000-mcp (`adapters/sap2000_mcp/_results.py` `_design_results`); planned as plan task T14 (AC28, §4.7). Shear-wall and slab results stay raw |
 
 ## 12. Needs local test
 

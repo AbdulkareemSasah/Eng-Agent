@@ -8,8 +8,9 @@ set; the configuration refuses both keys for any other adapter. Units: `call_tim
 The idea-statica-mcp argv (spec 0020 section 4.2) is built by the launcher from the section's keys instead: toolsets,
 host mode from the route, host instance, service URL, the timeouts from `args`, the run folder and the launcher
 constants (`--include-unverified`); it carries no call timeout and no audit log.
-The revit-mcp argv (spec 0019 section 4.2 rule 3) is `command`, `args`, `--host-mode attach` and `--toolsets`: the
-server's timeouts are already in `args`, and the server has neither `--call-timeout-sec` nor `--audit-log`.
+The revit-mcp argv (spec 0019 section 4.2 rule 3) is `command`, `args`, `--host-mode attach`, `--host-instance`
+when set, `--toolsets` always, and `--workspace` when set: the server's timeouts are already in `args`, and the
+server has neither `--call-timeout-sec` nor `--audit-log`.
 Errors: none; a section that is not valid is refused when the configuration is loaded.
 """
 
@@ -19,10 +20,14 @@ from eng_harness.servers._config import _REVIT_MCP_ADAPTER, RoleConfig, ServerCo
 
 
 def _revit_mcp_argv(config: ServerConfig) -> list[str]:
-    """The revit-mcp argv: attach mode, and the toolsets when the section names any (spec 0019 section 4.2 rule 3)."""
+    """The revit-mcp argv of spec 0019 section 4.2 rule 3 (B-761): attach, the instance when set, the toolsets
+    always, and the workspace when set."""
     argv = [config.command, *config.args, "--host-mode", "attach"]
-    if config.toolsets:
-        argv += ["--toolsets", ",".join(config.toolsets)]
+    if config.host_instance is not None:
+        argv += ["--host-instance", config.host_instance]
+    argv += ["--toolsets", ",".join(config.toolsets)]
+    if config.workspace is not None:
+        argv += ["--workspace", config.workspace]
     return argv
 
 
