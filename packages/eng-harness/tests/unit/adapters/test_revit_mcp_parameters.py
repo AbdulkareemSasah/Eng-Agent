@@ -1,5 +1,7 @@
 """Revit-MCP typed parameter references and the family role map (plan 0019 T5; spec 0019 AC16, AC28, §4.8)."""
 
+from typing import Any
+
 import pytest
 from eng_contract.errors import ContractError, ErrorCode, WarningCode
 
@@ -35,8 +37,8 @@ def _role_map() -> dict[str, dict[str, dict[str, object]]]:
     }
 
 
-def _param(name: str, value: object = 400.0, **extra: object) -> dict[str, object]:
-    record: dict[str, object] = {"key": name, "name": name, "storage": "double", "value": value, "unit": "mm"}
+def _param(name: str, value: Any = 400.0, **extra: Any) -> dict[str, Any]:
+    record: dict[str, Any] = {"key": name, "name": name, "storage": "double", "value": value, "unit": "mm"}
     record.update(extra)
     return record
 
@@ -94,7 +96,7 @@ def test_role_map_rules() -> None:
     assert "UI language" in resolved.warning.message
 
     # Zero matches on a target, several matches, and a read-only match are INVALID_ARGUMENT (field: parameter).
-    refused_cases = [
+    refused_cases: list[tuple[list[list[dict[str, Any]]], str]] = [
         ([[_param("h")]], "matches no parameter"),
         ([[_param("b"), _param("b")]], "matches 2 parameters"),
         ([[_param("b", is_read_only=True)]], "read-only"),
@@ -102,7 +104,7 @@ def test_role_map_rules() -> None:
     ]
     for case_targets, fragment in refused_cases:
         with pytest.raises(ContractError, match=fragment) as refused:
-            resolve_parameter_ref({"name": "b"}, case_targets)  # type: ignore[arg-type]
+            resolve_parameter_ref({"name": "b"}, case_targets)
         assert refused.value.detail.code is ErrorCode.INVALID_ARGUMENT
         assert refused.value.detail.field == "parameter"
 
