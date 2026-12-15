@@ -25,7 +25,7 @@ from eng_harness.servers._platform import platform_inspector, platform_launcher
 from eng_harness.servers._procinfo import ProcessIdentity
 
 FAKE = Path(__file__).resolve().parents[2] / "fakes" / "etabs_mcp" / "server.py"
-COMMIT = "faa20c88dc3214b8bdac5ef141521ce492dfc1c2"  # the pinned etabs-mcp commit (plan 0016 T1)
+COMMIT = "cfa7b2b0b660bb182163efa8787a02d141de4961"  # the pinned etabs-mcp commit (plan 0016 T1)
 HOST_PID = 4242  # the pid the fake binds (spec 0016 section 4.3: one instance, no target)
 HOST_EXE = "ETABS.exe"
 _START = 1_700_000_000_000

@@ -1484,6 +1484,20 @@ call_timeout_s = 10
             _generic(args='"serve", "--toolsets", "core,plans", "--dwg-backend", "auto"'),
             "servers.dxf_mcp.args",
         ),
+        # B-990: the launcher owns the dxf-mcp `--allow-dir` confinement; the section may not carry
+        # it in args (either spelling) nor as DXF_ALLOWED_DIRS in env.
+        (
+            _generic(args='"serve", "--allow-dir", "/opt/elsewhere"'),
+            "servers.dxf_mcp.args",
+        ),
+        (
+            _generic(args='"serve", "--allow-dir=/opt/elsewhere"'),
+            "servers.dxf_mcp.args",
+        ),
+        (
+            _generic(extra='env = { DXF_ALLOWED_DIRS = "/opt/elsewhere" }'),
+            "servers.dxf_mcp.env",
+        ),
         (
             _generic(build=f'build = {{ server_commit = "{_GENERIC_COMMIT}", version = "{_GENERIC_VERSION}" }}'),
             "servers.dxf_mcp",
@@ -1589,6 +1603,23 @@ def test_revit_mcp_server_section(tmp_path: Path) -> None:
     assert tuple(server.roles) == ("main",)
     assert server.roles["main"].classes == ("session", "call", "long")
     assert server.roles["main"].call_timeout_s == 1200
+
+
+def test_revit_mcp_parameters_role_map(tmp_path: Path) -> None:
+    """Plan 0019 T5: `[servers.revit.parameters.<family>]` is allowed for revit-mcp, with the 0011 load rules."""
+    extra = """
+[servers.revit.parameters."Concrete-Rectangular-Column".section_b]
+name = "b"
+builtin = "STRUCTURAL_SECTION_COMMON_WIDTH"
+status = "reference"
+"""
+    server = load_servers_config(_write(tmp_path, _revit_mcp(extra=extra))).servers["revit"]
+    assert server.parameters["Concrete-Rectangular-Column"]["section_b"]["name"] == "b"
+    bad = _revit_mcp(
+        extra=extra.replace('status = "reference"', 'status = "approved"'),
+    )
+    with pytest.raises(ConfigError, match=r"servers\.revit\.parameters"):
+        load_servers_config(_write(tmp_path, bad))
 
 
 def test_revit_mcp_single_topology(tmp_path: Path) -> None:

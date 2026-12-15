@@ -35,6 +35,7 @@ _REVIT_CODE_TOOLS = frozenset(
     }
 )
 _CSI_STATUS_TOOLS = frozenset({"csi_status", "idea_status"})
+_IDEA_STATICA_STATUS_TOOL = "idea_get_server_info"  # spec 0020 section 4.3: backend facts come from this tool
 _REVIT_STATUS_TOOL = "revit_connection_status"
 _DESTRUCTIVE_REASON = "destructive toolset disabled in Revit (`bridgeToolsets`)"
 
@@ -51,6 +52,11 @@ class BuildExpectation:
     status_tool: str = "csi_status"  # status tool the build check calls (spec 0014 AC3: idea_status)
     # Spec 0011 section 4.3 item 4: when missing tools equal this set, the reason names bridgeToolsets.
     destructive_tools: frozenset[str] = frozenset()
+    # Spec 0020 section 4.3: the IDEA route, its backend identifier, and the tools refused on that route
+    # (unsupported or not served); a listed refused or unknown tool fails the IDEA check.
+    route: str | None = None
+    expected_backend: str | None = None
+    refused_names: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -112,8 +118,40 @@ def _missing_reason(missing: list[str], want: BuildExpectation) -> str:
     return f"allowlisted tool {', '.join(missing)} is not listed"
 
 
+def _idea_statica_failures(want: BuildExpectation, status: Mapping[str, Any]) -> list[tuple[bool, str]]:
+    """IDEA rows of spec 0020 section 4.3 items 2 and 4, read off the server-info reply envelope.
+
+    The backend must hold as recorded for the connected route; the verified flags, discovered versions,
+    capabilities, license and server version are recorded (read here) but not required — zero tools are
+    verified at the pin, so `verified: false` never fails the check.
+    """
+    data = status.get("data") if isinstance(status.get("data"), Mapping) else status
+    backend = data.get("backend")
+    failures = [
+        (
+            not (isinstance(backend, str) and backend != ""),
+            "idea_get_server_info backend is missing",
+        ),
+        (
+            want.expected_backend is not None and isinstance(backend, str) and backend != want.expected_backend,
+            f"idea_get_server_info backend {backend!r} is not the recorded route backend {want.expected_backend!r}",
+        ),
+        (
+            "verified" in data and not isinstance(data.get("verified"), bool),
+            "idea_get_server_info verified flag is not a boolean",
+        ),
+        (
+            "server_version" in data and not isinstance(data.get("server_version"), str),
+            "idea_get_server_info server_version is not a string",
+        ),
+    ]
+    return failures
+
+
 def _status_failures(want: BuildExpectation, status: Mapping[str, Any]) -> list[tuple[bool, str]]:
     """Status-tool checks: CSI/IDEA flags, or Revit ping_status and catalog_version (spec 0011 §4.3 item 6)."""
+    if want.status_tool == _IDEA_STATICA_STATUS_TOOL:
+        return _idea_statica_failures(want, status)
     if want.status_tool in _CSI_STATUS_TOOLS:
         flags = [f for f in ("read_only", "script_enabled") if status.get(f) is not False]
         return [(bool(flags), f"{want.status_tool} {' and '.join(flags)} is not false")]
@@ -143,6 +181,18 @@ def check_build(
     missing = sorted(want.tool_names - seen.tools.keys())
     hatch = sorted(n for n in seen.tools if _HATCH.fullmatch(n) or n in _REVIT_CODE_TOOLS)
     tested = (want.sasaah_commit, *want.also_tested_commits)
+    # IDEA-statica pins (spec 0020 section 4.3): the standalone fields hold the commit and version; the
+    # config normalizes them onto the shared fields, and an unnormalized pin reads the same values here.
+    idea_statica = want.status_tool == _IDEA_STATICA_STATUS_TOOL
+    pin_commit = pin.server_commit or pin.sasaah_commit
+    pin_version = pin.server_info_version or (pin.version if idea_statica else None)
+    extra = sorted(set(seen.tools) - want.tool_names) if idea_statica else []
+    refused_extra = [name for name in extra if name in want.refused_names]
+    extra_reason = (
+        f"unsupported tool {', '.join(refused_extra)} is listed on route {want.route}"
+        if refused_extra
+        else f"unknown tool {', '.join(extra)} is listed"
+    )
     try:
         addin_hashes = tuple(hashlib.sha256(Path(path).read_bytes()).hexdigest() for path in pin.addin_paths)
     except OSError:
@@ -155,8 +205,12 @@ def check_build(
             pin.exe_sha256 is not None and seen.exe_sha256 != pin.exe_sha256,
             "executable SHA-256 differs from the pinned build",
         ),
-        (pin.server_info_version not in (None, version), "serverInfo version is not the pinned one"),
-        (pin.sasaah_commit != want.sasaah_commit, "the pinned Sasaah commit is not the allowlist's commit"),
+        # A listed refused/unknown tool is named first for IDEA-statica (spec 0020 section 4.3 item 3):
+        # it is the barrier against serving a tool the connected version does not implement.
+        (bool(extra), extra_reason),
+        (pin_version not in (None, version), "serverInfo version is not the pinned one"),
+        (pin_commit != want.sasaah_commit, "the pinned Sasaah commit is not the allowlist's commit"),
+        (idea_statica and not pin.uv_lock_sha256, "uv_lock_sha256 is not recorded in the pin"),
         (bool(minimum) and minimum not in tested, "the workflow's minimum build was not tested with the allowlist"),
         (bool(missing), _missing_reason(missing, want)),
         (bool(hatch), f"{', '.join(hatch)} is listed: the start options failed"),
@@ -166,7 +220,11 @@ def check_build(
     reason = next((why for failed, why in failures if failed), None)
     # The etabs-mcp pin carries no executable (spec 0016 section 4.2, ADR-0037); the commit is normalized onto the
     # shared field at config load, and only a caller that bypasses the config ever sees these empty.
-    build = f"{(pin.sasaah_commit or '')[:12]}+{seen.exe_sha256[:12]}"
+    # The IDEA-statica label is "<commit[:12]>+<lock[:12]>" (spec 0020 section 4.3 item 5).
+    if idea_statica:
+        build = f"{(pin_commit or '')[:12]}+{(pin.uv_lock_sha256 or '')[:12]}"
+    else:
+        build = f"{(pin.sasaah_commit or '')[:12]}+{seen.exe_sha256[:12]}"
     return ServerCheck(
         server=server,
         build=build,

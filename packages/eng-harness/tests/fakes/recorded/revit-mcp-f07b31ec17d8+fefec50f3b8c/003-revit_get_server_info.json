@@ -1,0 +1,66 @@
+{
+  "method": "tools/call",
+  "reply": {
+    "content": [
+      {
+        "text": "{\"complete\": true, \"data\": {\"capabilities\": {}, \"connected\": true, \"instances\": [{\"addin_version\": \"1.0.0.0\", \"channel\": \"revit-mcp-22932\", \"documents\": [], \"pid\": 22932, \"revit_year\": 2026}], \"plans_count\": 0, \"protocol_version\": \"1\", \"server_version\": \"1.0.0rc1\", \"toolsets\": [\"core\", \"read\", \"structure_read\", \"families\", \"file\", \"edit\"]}, \"kind\": \"revit.server_info/1\", \"ok\": true, \"provenance\": {\"duration_ms\": 30, \"host\": {\"addin_version\": \"1.0.0.0\", \"document\": \"<model-1>.rvt\", \"model_id\": \"<model-id-1>\", \"model_revision\": 41, \"pid\": 22932, \"program\": \"Revit\", \"version\": \"2026\"}, \"started_at\": \"2026-01-01T00:00:00.000Z\", \"tool\": \"revit-mcp/revit_get_server_info\", \"tool_version\": \"1.0.0rc1\"}, \"summary\": {\"count\": 1}, \"warnings\": []}",
+        "type": "text"
+      }
+    ],
+    "isError": false,
+    "structuredContent": {
+      "complete": true,
+      "data": {
+        "capabilities": {},
+        "connected": true,
+        "instances": [
+          {
+            "addin_version": "1.0.0.0",
+            "channel": "revit-mcp-22932",
+            "documents": [],
+            "pid": 22932,
+            "revit_year": 2026
+          }
+        ],
+        "plans_count": 0,
+        "protocol_version": "1",
+        "server_version": "1.0.0rc1",
+        "toolsets": [
+          "core",
+          "read",
+          "structure_read",
+          "families",
+          "file",
+          "edit"
+        ]
+      },
+      "kind": "revit.server_info/1",
+      "ok": true,
+      "provenance": {
+        "duration_ms": 30,
+        "host": {
+          "addin_version": "1.0.0.0",
+          "document": "<model-1>.rvt",
+          "model_id": "<model-id-1>",
+          "model_revision": 41,
+          "pid": 22932,
+          "program": "Revit",
+          "version": "2026"
+        },
+        "started_at": "2026-01-01T00:00:00.000Z",
+        "tool": "revit-mcp/revit_get_server_info",
+        "tool_version": "1.0.0rc1"
+      },
+      "summary": {
+        "count": 1
+      },
+      "warnings": []
+    }
+  },
+  "request": {
+    "arguments": {},
+    "name": "revit_get_server_info"
+  },
+  "seq": 3,
+  "tool": "revit_get_server_info"
+}

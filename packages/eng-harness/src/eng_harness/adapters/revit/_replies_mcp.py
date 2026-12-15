@@ -51,9 +51,19 @@ class ParsedRevitMcpReply:
     raw_error: dict[str, JsonValue] | None
     unknown_members: tuple[str, ...]
 
+    def require_data(self, tool: str) -> dict[str, JsonValue]:
+        """The success `data` object; a parsed success always carries one.
 
-def _bad_reply(message: str) -> NoReturn:
-    raise ContractError(ErrorCode.HOST_ERROR, message, retryable=False, host_code="UNEXPECTED_REPLY")
+        The parser returns `data=None` only beside a `raw_error`, so a caller that has
+        already handled the error can rely on this instead of re-checking.
+        """
+        if self.data is None:
+            _bad_reply(f"the {tool} reply carries no data object", field="data")
+        return dict(self.data)
+
+
+def _bad_reply(message: str, *, field: str | None = None) -> NoReturn:
+    raise ContractError(ErrorCode.HOST_ERROR, message, retryable=False, host_code="UNEXPECTED_REPLY", field=field)
 
 
 def _mapping(value: object, *, name: str) -> Mapping[str, Any]:
@@ -77,6 +87,13 @@ def _host(value: object, unknown: list[str]) -> McpHostProvenance:
     pid = raw.get("pid")
     addin_version = raw.get("addin_version")
     document = raw.get("document")
+    if isinstance(document, Mapping):
+        # Write replies carry the document object {title, path, model_id, active, dirty} here (observed
+        # at the pinned commit, fake mode); the provenance keeps its title.
+        title = document.get("title")
+        document = title if isinstance(title, str) else None
+        if title is not None and not isinstance(title, str):
+            _bad_reply("the Revit-MCP reply provenance.host.document.title is not a string")
     model_id = raw.get("model_id")
     revision = raw.get("model_revision")
     if pid is not None and (not isinstance(pid, int) or isinstance(pid, bool)):

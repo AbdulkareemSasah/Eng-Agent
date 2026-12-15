@@ -49,7 +49,7 @@ def test_workflow_and_blocks() -> None:
     blocks = {block.name: block for block in discover().blocks}
     flow = blocks.get("isolated_footing_design")
     assert isinstance(flow, WorkflowDef), "isolated_footing_design is not registered as a workflow"
-    assert flow.version == 2  # v2: T11 SAFE-stage wiring changed the workflow module code
+    assert flow.version == 3  # v3: the etabs-mcp re-pin (v2) and the SAFE stage wiring of plan 0010 T11 (block lock)
     assert design_isolated_footing.version == footing_safe_cross_check.version == 1
     assert blocks.get("design_isolated_footing") is design_isolated_footing
     assert blocks.get("footing_safe_cross_check") is footing_safe_cross_check  # Q32: T11 asserts this block

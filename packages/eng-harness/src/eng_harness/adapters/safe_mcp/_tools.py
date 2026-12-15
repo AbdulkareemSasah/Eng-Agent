@@ -19,7 +19,7 @@ pass through the T6 `_item` conversion unchanged).
 """
 
 from collections.abc import Callable, Mapping
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from eng_contract.canonical import payload_sha256
 from eng_contract.envelope import Envelope, SuccessEnvelope, make_failure
@@ -31,6 +31,14 @@ from eng_contract.refs import Ref, RefString
 from eng_contract.store import ResultStore
 from pydantic import Field, JsonValue
 
+from eng_harness._kinds import (
+    BaseReactions,
+    JointLoad,
+    JointLoads,
+    SafeAnalysisStatus,
+    SafeSoilPressures,
+    SafeSoilPressureSummary,
+)
 from eng_harness.adapters._allowlist import Allowlist
 from eng_harness.adapters._args import validate_call
 from eng_harness.adapters._descriptors import ToolDescriptor
@@ -58,16 +66,15 @@ from eng_harness.adapters.safe_mcp._read_state_tool import READ_TOOLS, ModelArgs
 from eng_harness.adapters.safe_mcp._reconcile import SafeReconciler, reconcile_answer
 from eng_harness.adapters.safe_mcp._results import (
     _SOURCE_TAG,
-    _bad as _results_bad,
     _checked_selection,
     map_base_row,
     map_soil_row,
 )
+from eng_harness.adapters.safe_mcp._results import (
+    _bad as _results_bad,
+)
 from eng_harness.adapters.safe_mcp._state import _COMBO as _SERVER_COMBO_TYPES
-from eng_harness.adapters.safe_mcp._state import _num
-from eng_harness.adapters.safe_mcp._state import HostCall
-from eng_harness._kinds import BaseReactions, JointLoad, JointLoads, SafeAnalysisStatus, SafeSoilPressureSummary
-from eng_harness._kinds import SafeSoilPressures
+from eng_harness.adapters.safe_mcp._state import HostCall, _num
 from eng_harness.errors import ToolFailed
 from eng_harness.ports import Reconciliation, ServerCheck
 from eng_harness.servers import CallEffect, ServersConfig
@@ -248,7 +255,7 @@ def _missing_keys(lost: LostWrite) -> tuple[str, ...]:
     return ()
 
 
-def _combo_found(row: Mapping[str, Any]) -> tuple[str, tuple[tuple[str, str, float], ...]] | None:
+def _combo_found(row: Mapping[str, Any]) -> tuple[str, tuple[str, tuple[tuple[str, str, float], ...]]] | None:
     """One listed combination as `(native type, components)`; `None` outside the documented shape."""
     name, code, components = row.get("name"), row.get("combo_type"), row.get("components")
     native = _SERVER_COMBO_TYPES.get(code) if isinstance(code, int) and not isinstance(code, bool) else None
@@ -284,7 +291,10 @@ class _SafeReconciler:
             snapshot: dict[str, JsonValue] = {}
             for row in lost.model.loads:
                 got = by_key.get((row.joint, row.pattern))
-                dims: list[JsonValue] = [_dim(None if got is None else got.get("x_dim_mm")), _dim(None if got is None else got.get("y_dim_mm"))]
+                dims: list[JsonValue] = [
+                    _dim(None if got is None else got.get("x_dim_mm")),
+                    _dim(None if got is None else got.get("y_dim_mm")),
+                ]
                 if row.joint not in snapshot:
                     snapshot[row.joint] = {}
                 nested = snapshot[row.joint]
@@ -294,10 +304,13 @@ class _SafeReconciler:
         if isinstance(lost.model, DefineLoadCombinationsArgs):
             names = {combo.name for combo in lost.model.combos}
             combos: dict[str, JsonValue] = {}
-            for row in await _paged_items(read, _COMBO_LIST_TOOL, {}):
-                found = _combo_found(row)
+            for listed in await _paged_items(read, _COMBO_LIST_TOOL, {}):
+                found = _combo_found(listed)
                 if found is not None and found[0] in names:
-                    combos[found[0]] = {"combo_type": found[1][0], "components": [list(part) for part in found[1][1]]}
+                    combos[found[0]] = {
+                        "combo_type": found[1][0],
+                        "components": cast("list[JsonValue]", [list(part) for part in found[1][1]]),
+                    }
             return combos
         return None
 
@@ -307,13 +320,21 @@ class _SafeReconciler:
         """The outcome of the lost write under `op_id, from the server answer plus read-back."""
         if isinstance(lost.model, AssignJointLoadsArgs) and host_call is not None:
             result = await SafeReconciler(call=host_call, ids=self._ids).reconcile(
-                op_id, expected=JointLoads(loads=list(lost.model.loads)), before=_before_dims(lost),
+                op_id,
+                expected=JointLoads(loads=list(lost.model.loads)),
+                before=_before_dims(lost),
                 tolerance_ratio=self._tolerance(),
             )
             missing = tuple(f"{joint}/{pattern}" for joint, pattern in result.missing)
-            return Decision(outcome=result.outcome, missing=missing, evidence={
-                "outcome": result.outcome, "missing": list(missing), "evidence": list(result.evidence),
-            })
+            return Decision(
+                outcome=result.outcome,
+                missing=missing,
+                evidence={
+                    "outcome": result.outcome,
+                    "missing": list(missing),
+                    "evidence": list(result.evidence),
+                },
+            )
         try:
             body = await read(_RECONCILE_TOOL, {"op_id": op_id}, CallEffect.READ)
         except ContractError as error:
@@ -369,8 +390,14 @@ class _SafeReconciler:
                 missing.append(combo.name)
         if not missing:
             return Decision(outcome="applied", evidence=evidence)
-        outcome = "not_applied" if len(missing) == len(args.combos) else "partial"
-        return Decision(outcome=outcome, evidence={**evidence, "missing": missing}, missing=tuple(missing))
+        outcome: Literal["applied", "not_applied", "partial", "unknown"] = (
+            "not_applied" if len(missing) == len(args.combos) else "partial"
+        )
+        return Decision(
+            outcome=outcome,
+            evidence={**evidence, "missing": cast("list[JsonValue]", missing)},
+            missing=tuple(missing),
+        )
 
 
 def _builder[M: ParamModel](cls: type[M], build: Callable[[M, Binding], dict[str, JsonValue]]) -> Builder:
@@ -432,7 +459,10 @@ def _soil_args(model: GetSoilPressuresArgs, binding: Binding) -> dict[str, JsonV
     """The explicit case list (required, before any send) with the group/footing filters."""
     del binding
     cases, combos = _checked_selection(_SOIL, list(model.load_cases), list(model.load_combinations))
-    arguments: dict[str, JsonValue] = {"load_cases": cases, "load_combinations": combos}
+    arguments: dict[str, JsonValue] = {
+        "load_cases": cast("list[JsonValue]", cases),
+        "load_combinations": cast("list[JsonValue]", combos),
+    }
     if model.area is not None:
         arguments["area"] = model.area
     if model.group is not None:
@@ -444,7 +474,10 @@ def _base_args(model: GetBaseReactionsArgs, binding: Binding) -> dict[str, JsonV
     """The explicit case list (required, before any send) of the base reactions."""
     del binding
     cases, combos = _checked_selection(_BASE, list(model.load_cases), list(model.load_combinations))
-    return {"load_cases": cases, "load_combinations": combos}
+    return {
+        "load_cases": cast("list[JsonValue]", cases),
+        "load_combinations": cast("list[JsonValue]", combos),
+    }
 
 
 BUILDERS: dict[str, Builder] = {
@@ -530,7 +563,12 @@ RESULT_READERS: dict[str, Callable[[ParamModel, dict[str, Any]], dict[str, JsonV
 
 
 class SafeToolPort(AdapterToolPort):
-    """`AdapterToolPort` with the journaled `op_id` passed through unchanged and no `target` ever sent."""
+    """`AdapterToolPort` with the journaled `op_id` passed through unchanged and no `target` ever sent.
+
+    `tolerance` supplies the frozen read-back ratio (`checks.readback_relative_tolerance_ratio`); it is
+    evaluated at each post-write read-back and reconcile, so a basis frozen after construction still applies.
+    No provider, or a provider returning `None`, keeps T7's missing-tolerance behavior (never a default).
+    """
 
     def __init__(
         self,
@@ -544,19 +582,21 @@ class SafeToolPort(AdapterToolPort):
         clock: Clock,
         ids: IdSource,
         check: ServerCheck,
-        tolerance_ratio: float | None = None,
+        tolerance: Callable[[], float | None] | None = None,
         errors: SafeErrorMapper | None = None,
         reconciler: _SafeReconciler | None = None,
         **wiring: Any,
     ) -> None:  # fmt: skip
         self._mapper = errors if errors is not None else SafeErrorMapper(ids)
-        self._tolerance_ratio = tolerance_ratio
+        self._tolerance = tolerance
         readers = cast("dict[str, Reader]", RESULT_READERS)
+        if reconciler is None:
+            reconciler = _SafeReconciler(tolerance=tolerance if tolerance is not None else (lambda: None), ids=ids)
         super().__init__(
             allowlist=tool_allowlist(), config=config, server=server, caller=caller, binder=binder,
             store=store, ledger=ledger, clock=clock, ids=ids, check=check, arg_models=_ARG_MODELS,
             builders=dict(BUILDERS), readers=readers, health=HostHealth(), errors=self._mapper,
-            reconciler=reconciler if reconciler is not None else _SafeReconciler(tolerance=lambda: tolerance_ratio, ids=ids),
+            reconciler=reconciler,
             record_pre_image=True,
             **wiring,
         )  # fmt: skip
@@ -578,9 +618,15 @@ class SafeToolPort(AdapterToolPort):
     async def _pre_image(self, tool: str, args: Mapping[str, JsonValue]) -> RefString | None:
         """Point the durable ledger at the observation stored under this port's `value` key."""
         before = await self.read_back(tool, dict(args))
-        return None if before is None else RefString(f"{before.result_id}#/value")
+        if before is None:
+            return None
+        if not isinstance(before, SuccessEnvelope):
+            raise _raised(before.error)
+        return RefString(f"{before.result_id}#/value")
 
-    async def _call(self, descriptor: ToolDescriptor, args: Mapping[str, JsonValue], op_id: str, model: str | None) -> Envelope:
+    async def _call(
+        self, descriptor: ToolDescriptor, args: Mapping[str, JsonValue], op_id: str, model: str | None
+    ) -> Envelope:
         """One `ctx.tool` call: validate and build (refusals here send nothing), ledger a write, send once."""
         if descriptor.effect == "read":
             return await self._read_call(descriptor, args, op_id, model)
@@ -641,12 +687,19 @@ class SafeToolPort(AdapterToolPort):
             status_data = status.get("data")
             locked = isinstance(status_data, dict) and status_data.get("locked") is True
             checked = await SafeLoadChecker(call=cast(HostCall, self._read_dump), ids=self._ids).check(
-                JointLoads(loads=list(validated.model.loads)), before=before,
-                tolerance_ratio=self._tolerance_ratio, locked=locked,
+                JointLoads(loads=list(validated.model.loads)),
+                before=before,
+                tolerance_ratio=self._tolerance() if self._tolerance is not None else None,
+                locked=locked,
             )
-            payload["readback"] = {
-                "summary": checked.summary.model_dump(mode="json"),
-                "issues": [issue.model_dump(mode="json") for issue in checked.issues],
+            # `harness.run_output/1` is the `Value` kind (`value` only, extra forbidden), so the
+            # read-back rides inside the stored value beside the reply's own sections.
+            payload["value"] = {
+                **reply,
+                "readback": {
+                    "summary": checked.summary.model_dump(mode="json"),
+                    "issues": [issue.model_dump(mode="json") for issue in checked.issues],
+                },
             }
             summary = checked.summary.model_dump(mode="json")
         return make_envelope(
@@ -767,4 +820,3 @@ class SafeToolPort(AdapterToolPort):
             missing=decision.missing,
             evidence=(Ref.model_validate({"$ref": stored.result_id}),),
         )
-

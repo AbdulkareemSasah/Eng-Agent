@@ -91,6 +91,20 @@ def test_profile_loads() -> None:
     assert by_name["test_add_entities"].op_id_param == "op_id"
     assert by_name["test_add_entities"].reconcile_tool == "test_reconcile_operation"
     assert by_name["test_add_entities"].readback_tool == "test_check_model"
+    # path_params declares a tool's file/folder path arguments; undeclared tools carry none (B-990).
+    assert by_name["test_open_drawing"].path_params == ()
+    with_paths = load_profile(
+        _profile(
+            tools=TOOLS.replace('name = "test_open_drawing"', 'name = "test_open_drawing"\npath_params = ["path"]')
+        ),
+        "paths.toml",
+    )
+    assert with_paths.descriptor("test_open_drawing").path_params == ("path",)
+    duplicate = TOOLS.replace(
+        'name = "test_open_drawing"', 'name = "test_open_drawing"\npath_params = ["path", "path"]'
+    )
+    with pytest.raises(GenericProfileError, match="path_params"):
+        load_profile(_profile(tools=duplicate), "duplicate.toml")
     # The third-party pin variant carries the version only, with no owner commit.
     third_party = load_profile(_profile(build=THIRD_PARTY_BUILD), "third.toml")
     assert (third_party.build.version, third_party.build.server_commit, third_party.build.uv_lock_sha256) == (
@@ -344,9 +358,11 @@ DXF_EXPECTED_TOOLS = {
     "dxf_export_dwg",
     "dxf_export_image",
     "dxf_export_pdf",
+    "dxf_find_beam_centrelines",
     "dxf_find_closed_outlines",
     "dxf_find_line_families",
     "dxf_find_parallel_line_pairs",
+    "dxf_find_slab_panels",
     "dxf_find_tables",
     "dxf_find_texts_near_points",
     "dxf_get_block_definition",
@@ -365,6 +381,7 @@ DXF_EXPECTED_TOOLS = {
     "dxf_list_text_styles",
     "dxf_move_entities",
     "dxf_open_drawing",
+    "dxf_read_grids",
     "dxf_reconcile_operation",
     "dxf_replace_region",
     "dxf_replace_text",
@@ -380,7 +397,7 @@ def _dxf_profile() -> GenericProfile:
 
 
 def test_dxf_entries_complete() -> None:
-    """AC13: the dxf-mcp profile serves exactly its 46 entries, each complete, with the pinned build."""
+    """AC13: the dxf-mcp profile serves exactly its 49 entries, each complete, with the pinned build."""
     profile = _dxf_profile()
     assert (profile.adapter, profile.server) == ("generic-mcp", "dxf-mcp")
     assert profile.fingerprint_source == "documented"
@@ -391,7 +408,7 @@ def test_dxf_entries_complete() -> None:
     )
     names = {tool.name for tool in profile.tools}
     assert names == DXF_EXPECTED_TOOLS
-    assert len(profile.tools) == 46
+    assert len(profile.tools) == 49
     assert not names.intersection(DXF_PLANS_TOOLS)
     for tool in profile.tools:
         assert tool.kind in ("read", "write", "session")
@@ -405,6 +422,19 @@ def test_dxf_entries_complete() -> None:
         if tool.name in DXF_DWG_TOOLS:
             assert tool.op_id_param is None
             assert tool.reconcile_tool is None
+
+
+DXF_STRUCTURAL_READ_TOOLS = ("dxf_find_beam_centrelines", "dxf_find_slab_panels", "dxf_read_grids")
+
+
+@pytest.mark.parametrize("name", DXF_STRUCTURAL_READ_TOOLS)
+def test_dxf_structural_reads_are_read_only(name: str) -> None:
+    """Spec 0022 Q8: the three structural reads are read entries with no write keys."""
+    tool = _dxf_profile().descriptor(name)
+    assert (tool.kind, tool.effect, tool.timeout_class) == ("read", "read", "normal")
+    assert tool.op_id_param is None
+    assert tool.reconcile_tool is None
+    assert tool.readback_tool is None
 
 
 @pytest.mark.parametrize("name", DXF_PLANS_TOOLS)
@@ -434,3 +464,162 @@ effect = "read"
 """
     profile = load_profile(_profile(tools=tools), "test.toml")
     assert profile.descriptor("dxf_check_plan").name == "dxf_check_plan"
+
+
+SESSION_EXTRA_TOOLS = """
+[[tool]]
+name = "test_close_drawing"
+kind = "session"
+timeout_class = "normal"
+effect = "read"
+confirm = "never"
+
+[[tool]]
+name = "test_get_model_status"
+kind = "read"
+timeout_class = "fast"
+effect = "read"
+
+[[tool]]
+name = "test_save_drawing_as"
+kind = "session"
+timeout_class = "normal"
+effect = "write"
+confirm = "approved"
+op_id_param = "op_id"
+reconcile_tool = "test_reconcile_operation"
+
+[[tool]]
+name = "test_import_drawing"
+kind = "write"
+timeout_class = "long"
+effect = "write"
+confirm = "approved"
+"""
+
+SESSION_TABLE = """
+[session]
+open_tool = "test_open_drawing"
+units_param = "drawing_units"
+close_tool = "test_close_drawing"
+status_tool = "test_get_model_status"
+check_tool = "test_check_model"
+save_as_tool = "test_save_drawing_as"
+import_tool = "test_import_drawing"
+native_extensions = [".dxf"]
+import_extensions = [".dwg"]
+"""
+
+
+def _session_profile(session: str = SESSION_TABLE) -> GenericProfile:
+    return load_profile(_profile(tools=TOOLS + SESSION_EXTRA_TOOLS, extra=session), "test.toml")
+
+
+def test_session_table_loads() -> None:
+    """AC17: a `[session]` table loads with every key, and stays optional on a profile without one."""
+    profile = _session_profile()
+    assert profile.session is not None
+    session = profile.session
+    assert session.open_tool == "test_open_drawing"
+    assert session.units_param == "drawing_units"
+    assert session.close_tool == "test_close_drawing"
+    assert session.status_tool == "test_get_model_status"
+    assert session.check_tool == "test_check_model"
+    assert session.save_as_tool == "test_save_drawing_as"
+    assert session.import_tool == "test_import_drawing"
+    assert session.native_extensions == (".dxf",)
+    assert session.import_extensions == (".dwg",)
+    assert load_profile(_profile(), "test.toml").session is None
+    without_import = _session_profile(SESSION_TABLE.replace('import_tool = "test_import_drawing"\n', ""))
+    assert without_import.session is not None
+    assert without_import.session.import_tool is None
+
+
+def test_session_unknown_key_refused() -> None:
+    """AC17: an unknown key inside `[session]` is a load error naming the key (extras forbidden)."""
+    session = SESSION_TABLE.replace('units_param = "drawing_units"', 'units_param = "drawing_units"\nextra_key = 1')
+    with pytest.raises(GenericProfileError, match="extra_key") as caught:
+        _session_profile(session)
+    assert "test.toml" in str(caught.value)
+
+
+def test_session_missing_key_refused() -> None:
+    """AC17: a `[session]` table missing a required key is a load error naming the key."""
+    session = SESSION_TABLE.replace('units_param = "drawing_units"\n', "")
+    with pytest.raises(GenericProfileError, match="units_param") as caught:
+        _session_profile(session)
+    assert "test.toml" in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ('open_tool = "test_open_drawing"', 'open_tool = "test_missing_tool"'),
+        ('close_tool = "test_close_drawing"', 'close_tool = "test_missing_tool"'),
+        ('status_tool = "test_get_model_status"', 'status_tool = "test_missing_tool"'),
+        ('check_tool = "test_check_model"', 'check_tool = "test_missing_tool"'),
+        ('save_as_tool = "test_save_drawing_as"', 'save_as_tool = "test_missing_tool"'),
+        ('import_tool = "test_import_drawing"', 'import_tool = "test_missing_tool"'),
+    ],
+)
+def test_session_unprofiled_tool_refused(old: str, new: str) -> None:
+    """AC17: every tool a `[session]` table names must itself be profiled, else a load error."""
+    with pytest.raises(GenericProfileError, match="is not a profiled tool") as caught:
+        _session_profile(SESSION_TABLE.replace(old, new))
+    assert "session." in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "match"),
+    [
+        ('open_tool = "test_open_drawing"', 'open_tool = "test_check_model"', "session.open_tool"),
+        ('status_tool = "test_get_model_status"', 'status_tool = "test_add_entities"', "session.status_tool"),
+        ('check_tool = "test_check_model"', 'check_tool = "test_add_entities"', "session.check_tool"),
+        ('save_as_tool = "test_save_drawing_as"', 'save_as_tool = "test_add_entities"', "session.save_as_tool"),
+        ('import_tool = "test_import_drawing"', 'import_tool = "test_check_model"', "session.import_tool"),
+    ],
+)
+def test_session_wrong_kind_or_effect_refused(old: str, new: str, match: str) -> None:
+    """AC17: open/save-as must be session tools, status/check reads, and the import tool a write."""
+    with pytest.raises(GenericProfileError, match=match) as caught:
+        _session_profile(SESSION_TABLE.replace(old, new))
+    assert "test.toml" in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "match"),
+    [
+        ('native_extensions = [".dxf"]', 'native_extensions = ["dxf"]', "native_extensions"),
+        ('native_extensions = [".dxf"]', 'native_extensions = [".DXF"]', "native_extensions"),
+        ('native_extensions = [".dxf"]', 'native_extensions = [".dxf", ".dxf"]', "native_extensions"),
+        ('import_extensions = [".dwg"]', 'import_extensions = [".dxf"]', "session extensions"),
+    ],
+)
+def test_session_bad_extensions_refused(old: str, new: str, match: str) -> None:
+    """AC17: extensions carry a leading dot, are lowercase, unrepeated, and not both native and imported."""
+    with pytest.raises(GenericProfileError, match=match) as caught:
+        _session_profile(SESSION_TABLE.replace(old, new))
+    assert "test.toml" in str(caught.value)
+
+
+def test_dxf_session_table() -> None:
+    """AC17: the dxf-mcp profile's `[session]` table names its session tools and extensions (section 4.10)."""
+    profile = _dxf_profile()
+    assert profile.session is not None
+    session = profile.session
+    assert (session.open_tool, session.units_param, session.close_tool) == (
+        "dxf_open_drawing",
+        "drawing_units",
+        "dxf_close_drawing",
+    )
+    assert (session.status_tool, session.check_tool, session.save_as_tool, session.import_tool) == (
+        "dxf_get_model_status",
+        "dxf_check_model",
+        "dxf_save_drawing_as",
+        "dxf_import_dwg",
+    )
+    assert session.native_extensions == (".dxf",)
+    assert session.import_extensions == (".dwg",)
+    # The table adds no tools: the 49 entries and the documented fingerprint stand (AC13, AC17).
+    assert len(profile.tools) == 49
+    assert profile.fingerprint == "8ceee30653e539f2722b3043deb1826a512ef55426bf79666cb7133d882559d6"

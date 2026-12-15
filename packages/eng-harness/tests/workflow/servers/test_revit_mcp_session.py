@@ -5,11 +5,11 @@ build check reads them on the owner's checkout. No `revit-mcp` process starts he
 """
 
 import hashlib
-import subprocess
 import tomllib
 from pathlib import Path
 from typing import Any
 
+from helpers.tasklog_git import git
 from mcp import types
 
 from eng_harness.ports import ServerCheck
@@ -31,9 +31,7 @@ _TOOLS: dict[str, Any] = {
 def _git(path: Path, *args: str) -> str:
     """One git command in `path` with a fixed identity; the fixture commit is never signed."""
     identity = ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"]
-    argv = ["git", *identity, *args]
-    done = subprocess.run(argv, cwd=path, check=True, capture_output=True, text=True)  # noqa: S603  # B-739: fixture git
-    return done.stdout.strip()
+    return git(path, *identity, *args).strip()
 
 
 def _checkout(base: Path, *, git: bool = True) -> tuple[Path, str]:

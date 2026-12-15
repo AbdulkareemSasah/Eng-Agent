@@ -1,6 +1,7 @@
 """Revit-MCP structured reply envelopes (plan 0019 T3; spec 0019 AC5)."""
 
-from eng_contract.errors import WarningCode
+import pytest
+from eng_contract.errors import ContractError, ErrorCode, WarningCode
 
 
 def test_parse_envelope() -> None:
@@ -49,3 +50,31 @@ def test_parse_envelope() -> None:
     assert parsed.provenance.host.model_revision == 41
     assert "unknown_envelope_member" in parsed.unknown_members
     assert "unknown_host_member" in parsed.unknown_members
+
+    # Write replies carry the document object in provenance.host (pinned server, fake mode observed):
+    # the parser keeps its title.
+    host["document"] = {
+        "title": "tower.rvt",
+        "path": "C:\\models\\tower.rvt",
+        "model_id": host["model_id"],
+        "active": True,
+        "dirty": False,
+    }
+    structured["provenance"]["host"] = host
+    parsed_write = parse_revit_mcp_reply({"structuredContent": structured, "isError": False})
+    assert parsed_write.provenance.host.document == "tower.rvt"
+
+    # A parsed success carries its data object through `require_data`.
+    assert parsed.require_data("revit_get_model_status") == structured["data"]
+
+
+def test_require_data_without_data_is_a_bad_reply() -> None:
+    """`require_data` on a reply with no data object (and no error) is HOST_ERROR, field `data`."""
+    from eng_harness.adapters.revit._replies_mcp import ParsedRevitMcpReply
+
+    parsed = ParsedRevitMcpReply(None, None, None, None, (), None, None, ())
+    with pytest.raises(ContractError) as refused:
+        parsed.require_data("revit_get_model_status")
+    assert refused.value.detail.code is ErrorCode.HOST_ERROR
+    assert refused.value.detail.host_code == "UNEXPECTED_REPLY"
+    assert refused.value.detail.field == "data"

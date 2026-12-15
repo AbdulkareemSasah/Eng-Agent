@@ -1,7 +1,7 @@
 """The isolated footing design workflow (spec 0010 sections 4.2, 4.7 and 4.8; plan 0010 T9).
 
-Purpose: `isolated_footing_design` (version 2: the SAFE stage wiring of plan 0010 T11 changed its code) with its
-input and output models and the design basis fields of
+Purpose: `isolated_footing_design` (version 3: the etabs-mcp re-pin and the SAFE stage wiring of plan 0010 T11)
+with its input and output models and the design basis fields of
 spec 0010 section 4.7; steps 1 to 13, the engineer review and the sign-off. The ETABS model is only read, through
 the composed `etabs_read_model_state` tool (spec 0016 section 4.10) and the joint reactions; step 14 runs the
 `footing_safe_cross_check` child block when `safe.cross_check` is `loads_and_analysis` and a SAFE model is given, and
@@ -68,7 +68,7 @@ __all__ = [
     "isolated_footing_design",
 ]
 
-ETABS_BUILD = "faa20c88dc3214b8bdac5ef141521ce492dfc1c2"
+ETABS_BUILD = "cfa7b2b0b660bb182163efa8787a02d141de4961"
 """The etabs-mcp build the workflow runs against (the pin of `adapters/etabs_mcp/_allowlist.toml`)."""
 
 SAFE_BUILD = "9fd287cba10718f2b159771a1d44533da87c0aa8"
@@ -228,7 +228,7 @@ async def _verdict_sets(ctx: Any, refs: list[Ref]) -> list[tuple[Ref, list[Any]]
 
 @workflow(
     name="isolated_footing_design",
-    version=2,
+    version=3,
     description="Design isolated footings under the columns of an analysed ETABS model: size, check, decide, schedule.",
     min_server_builds={"etabs_mcp": ETABS_BUILD, "safe_mcp": SAFE_BUILD},
     basis_fields=BASIS_FIELDS,

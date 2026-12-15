@@ -58,14 +58,11 @@ def _build(
     ids: SeededIdSource,
     clock: FixedClock,
     config: ServersConfig | None = None,
+    profile_text: str | None = None,
 ) -> Any:
     """`build_ports` over the fake section, with the profile lookup pointed at the fake's test profile."""
-    monkeypatch.setattr(
-        adapters,
-        "_generic_profile_text",
-        lambda _name: (FAKE / "profile.toml").read_text(encoding="utf-8"),
-        raising=False,
-    )
+    text = profile_text if profile_text is not None else (FAKE / "profile.toml").read_text(encoding="utf-8")
+    monkeypatch.setattr(adapters, "_generic_profile_text", lambda _name: text, raising=False)
     workspace = Workspace(root=tmp_path / "ws-build", classification=LocationClass.LOCAL)
     return build_ports(
         config if config is not None else _config(control),
@@ -102,7 +99,7 @@ def test_generic_section_wires_profiled_port(
             assert (info.name, info.effect, info.host_key) == ("test_list_entities", "read", "test")
             opened = await ports.tool_port.call(
                 "test_open_drawing",
-                {"path": "plan.dxf", "drawing_units": "mm"},
+                {"path": str(run_dir / "plan.dxf"), "drawing_units": "mm"},
                 op_id=ids.new_ulid(),
                 model=None,
             )
@@ -169,11 +166,14 @@ def test_generic_host_port_has_no_host_program(
     ids: SeededIdSource,
     clock: FixedClock,
 ) -> None:
-    """AC16: preflight is the generic build check, acquire/release take no lock, and locate is gap G-0022-H1.
+    """AC16: preflight is the generic build check and acquire/release take no lock.
 
-    The fake's live handshake version is the MCP SDK's (empty for an unversioned `Server`), not the profile's
-    "0.1.0", so the check cannot be `ok`; its fingerprint still matches the profile, and the reason names the
-    version (as in `test_session.py::test_generic_build_mismatch_stops_run`).
+    The fake's profile carries `[session]` (plan 0022 T9), so the host port is the drawing-session
+    port: an unbound model locates to `None` instead of the G-0022-H1 gap, which now remains only
+    for a profile without `[session]` (`test_generic_host_port_without_session_keeps_gap` below).
+    The fake's live handshake version is the MCP SDK's (empty for an unversioned `Server`), not the
+    profile's "0.1.0", so the check cannot be `ok`; its fingerprint still matches the profile, and
+    the reason names the version (as in `test_session.py::test_generic_build_mismatch_stops_run`).
     """
 
     async def body() -> None:
@@ -194,6 +194,27 @@ def test_generic_host_port_has_no_host_program(
             assert not lock_dir.exists() or not [p for p in lock_dir.rglob("*") if p.is_file()]
             assert await ports.host_port.started_instances("test") == []
             await ports.host_port.close_started("test", [])
+            assert await ports.host_port.locate("plan.dxf") is None
+
+    anyio.run(body)
+
+
+def test_generic_host_port_without_session_keeps_gap(
+    tmp_path: Path,
+    control: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    store: ResultStore,
+    run_dir: Path,
+    ids: SeededIdSource,
+    clock: FixedClock,
+) -> None:
+    """AC16: a profile with no `[session]` table keeps the gap host port: locate is gap G-0022-H1."""
+
+    async def body() -> None:
+        text = (FAKE / "profile.toml").read_text(encoding="utf-8").split("\n[session]")[0]
+        ports = _build(monkeypatch, tmp_path, control, store, run_dir, ids, clock, profile_text=text)
+        async with ports:
+            assert await ports.host_port.started_instances("test") == []
             with pytest.raises(NotImplementedGap) as gap:
                 await ports.host_port.locate("plan.dxf")
             assert gap.value.evidence == ("G-0022-H1",)

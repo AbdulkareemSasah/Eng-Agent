@@ -1,7 +1,8 @@
 """Server profiles of the generic MCP adapter (spec 0022 section 4.2).
 
 A profile is reviewed data, like an allowlist: one TOML file per server under ``profiles/``, naming every tool the
-harness may call with its effect, timeout class, approval need and idempotency key. Unknown keys are refused
+harness may call with its effect, timeout class, approval need and idempotency key, plus the optional
+`[session]` table of a file-based server's session tools (section 4.10). Unknown keys are refused
 (extras forbidden). Escape-hatch tools are refused at load through the shared deny patterns; analysis and design
 kinds stay CSI-only in v1. Errors: `GenericProfileError`; nothing is repaired or skipped.
 """
@@ -19,9 +20,11 @@ __all__ = [
     "GenericProfile",
     "GenericProfileError",
     "ProfileBuild",
+    "ProfileSession",
     "ProfileTool",
     "check_profile_schemas",
     "load_profile",
+    "path_like_params",
 ]
 
 _Commit = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
@@ -70,7 +73,12 @@ class ProfileBuild(_Model):
 
 
 class ProfileTool(_Model):
-    """One `[[tool]]` entry: the framework facts about a profiled tool (spec 0022 section 4.2)."""
+    """One `[[tool]]` entry: the framework facts about a profiled tool (spec 0022 section 4.2).
+
+    `path_params` names the tool's arguments that are file or folder paths (spec 0022 section 4.7, B-990):
+    the port gates every declared path argument to the run folder and the workspace, and refuses a tool
+    whose live `inputSchema` carries an undeclared path-like parameter.
+    """
 
     name: _Name
     kind: Literal["read", "write", "session"]  # analysis and design kinds stay CSI-only in v1 (a load error)
@@ -80,14 +88,51 @@ class ProfileTool(_Model):
     op_id_param: str | None = Field(default=None, min_length=1)  # writes only: the idempotency parameter name
     reconcile_tool: _Name | None = None  # writes only: must be a profiled read tool
     readback_tool: _Name | None = None  # writes only: must be a profiled tool
+    path_params: tuple[str, ...] = ()  # the arguments that are file or folder paths (B-990)
 
     @model_validator(mode="after")
     def _defaults_and_write_only_keys(self) -> Self:
+        if len(set(self.path_params)) != len(self.path_params):
+            raise ValueError("path_params lists a parameter twice")
         if self.effect == "read":
             if self.op_id_param is not None or self.reconcile_tool is not None or self.readback_tool is not None:
                 raise ValueError("op_id_param, reconcile_tool and readback_tool are only for a write tool")
             return self.model_copy(update={"confirm": self.confirm or "never"})
         return self.model_copy(update={"confirm": self.confirm or "approved"})
+
+
+class ProfileSession(_Model):
+    """The optional `[session]` table naming a file-based server's session tools (spec 0022 section 4.10).
+
+    Every key names a tool that must itself be profiled: `open_tool` and `save_as_tool` are session
+    tools, `status_tool` and `check_tool` are reads, and `import_tool` (when present) is a write;
+    the profile validator in `GenericProfile` enforces that. `units_param` names the open tool's
+    units argument, which the harness never supplies. Extensions carry their leading dot.
+    """
+
+    open_tool: _Name
+    units_param: str = Field(min_length=1)
+    close_tool: _Name
+    status_tool: _Name
+    check_tool: _Name
+    save_as_tool: _Name
+    import_tool: _Name | None = None  # writes only: converts a non-native file to a native one
+    native_extensions: tuple[Annotated[str, Field(pattern=r"^\.[a-z0-9]+$")], ...] = Field(min_length=1)
+    import_extensions: tuple[Annotated[str, Field(pattern=r"^\.[a-z0-9]+$")], ...] = ()
+
+    @model_validator(mode="after")
+    def _extensions_consistent(self) -> Self:
+        pairs = (
+            ("native_extensions", self.native_extensions),
+            ("import_extensions", self.import_extensions),
+        )
+        for name, values in pairs:
+            if len(set(values)) != len(values):
+                raise ValueError(f"session.{name} lists an extension twice")
+        overlap = sorted(set(self.native_extensions) & set(self.import_extensions))
+        if overlap:
+            raise ValueError(f"session extensions are both native and imported: {', '.join(overlap)}")
+        return self
 
 
 class GenericProfile(_Model):
@@ -101,6 +146,7 @@ class GenericProfile(_Model):
     fingerprint_source: Literal["documented", "recording", "synthetic"]
     build: ProfileBuild
     tools: tuple[ProfileTool, ...] = Field(alias="tool", min_length=1)
+    session: ProfileSession | None = None  # the drawing-session tools, when the server is file-based (4.10)
 
     @model_validator(mode="after")
     def _tools_consistent(self) -> Self:
@@ -119,6 +165,26 @@ class GenericProfile(_Model):
                 raise ValueError(f"{tool.name}: reconcile_tool {tool.reconcile_tool} must be a profiled read tool")
             if tool.readback_tool is not None and tool.readback_tool not in by_name:
                 raise ValueError(f"{tool.name}: readback_tool {tool.readback_tool} is not a profiled tool")
+        if self.session is not None:
+            session = self.session
+
+            def named(key: str, tool_name: str) -> ProfileTool:
+                entry = by_name.get(tool_name)
+                if entry is None:
+                    raise ValueError(f"session.{key} {tool_name} is not a profiled tool")
+                return entry
+
+            if named("open_tool", session.open_tool).kind != "session":
+                raise ValueError(f"session.open_tool {session.open_tool} must be a session tool")
+            named("close_tool", session.close_tool)
+            if named("status_tool", session.status_tool).effect != "read":
+                raise ValueError(f"session.status_tool {session.status_tool} must be a read tool")
+            if named("check_tool", session.check_tool).effect != "read":
+                raise ValueError(f"session.check_tool {session.check_tool} must be a read tool")
+            if named("save_as_tool", session.save_as_tool).kind != "session":
+                raise ValueError(f"session.save_as_tool {session.save_as_tool} must be a session tool")
+            if session.import_tool is not None and named("import_tool", session.import_tool).effect != "write":
+                raise ValueError(f"session.import_tool {session.import_tool} must be a write tool")
         return self
 
     def descriptor(self, name: str) -> ProfileTool:
@@ -153,6 +219,48 @@ def load_profile(text: str, source: str) -> GenericProfile:
         return GenericProfile.model_validate(tomllib.loads(text))
     except (tomllib.TOMLDecodeError, ValidationError) as error:
         raise GenericProfileError(f"{source}: {error}") from error
+
+
+_PATH_SUFFIXES = ("path", "paths", "dir", "dirs", "file", "files", "folder", "folders")
+
+
+def _string_typed(schema: Any, depth: int = 0) -> bool:
+    """Whether a JSON-schema fragment admits a string, or an array of strings, at its top level."""
+    if depth > 8 or not isinstance(schema, dict):
+        return False
+    if schema.get("type") == "string":
+        return True
+    if schema.get("type") == "array":
+        items = schema.get("items")
+        if isinstance(items, dict) and _string_typed(items, depth + 1):
+            return True
+        prefix = schema.get("prefixItems")
+        return isinstance(prefix, list) and any(_string_typed(item, depth + 1) for item in prefix)
+    for key in ("anyOf", "oneOf", "allOf"):
+        branches = schema.get(key)
+        if isinstance(branches, list) and any(_string_typed(branch, depth + 1) for branch in branches):
+            return True
+    return False
+
+
+def path_like_params(schema: Any) -> tuple[str, ...]:
+    """The string-typed top-level properties of `schema` whose name marks a file or folder path (B-990).
+
+    A name counts when it ends in `path`, `dir`, `file` or `folder` (or their plurals) and the property
+    admits a string or an array of strings: `path`, `output_path`, `dxf_path`, and `style_profile` (whose
+    string variant is a style-profile file path). A profiled tool must declare every such parameter in
+    `path_params`, so a new server tool cannot arrive ungated.
+    """
+    if not isinstance(schema, dict):
+        return ()
+    properties = schema.get("properties")
+    if not isinstance(properties, dict):
+        return ()
+    return tuple(
+        name
+        for name, sub in properties.items()
+        if isinstance(name, str) and name.lower().endswith(_PATH_SUFFIXES) and _string_typed(sub)
+    )
 
 
 def check_profile_schemas(profile: GenericProfile, schemas: Mapping[str, Any]) -> None:

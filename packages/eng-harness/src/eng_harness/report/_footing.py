@@ -14,9 +14,8 @@ from eng_contract.kinds.verdicts import VerdictSet
 from eng_contract.refs import parse_ref
 from eng_contract.store import ResultStore
 from pydantic import JsonValue
-from structural_codes.notes import render_html
-from structural_codes.pack import Registry
 
+from eng_harness._calc._code_packs import render_note_html
 from eng_harness._html import Element, Href, Node, SafeToken, Tag, Text, el, href
 from eng_harness.report._sections import (
     SourceBook,
@@ -258,11 +257,10 @@ def footing_notes(store: ResultStore, result_ids: Iterable[str]) -> dict[str, st
     Every engineering value comes from the stored payload; the discovered registry supplies
     titles and clause numbers only. The file of a set is `<result id>.html` under `notes/`.
     """
-    registry = Registry.discover()
     notes: dict[str, str] = {}
     for result_id in result_ids:
         payload = VerdictSet.model_validate(store.payload(result_id))
-        notes[f"{result_id}.html"] = render_html(payload, registry=registry, result_id=result_id)
+        notes[f"{result_id}.html"] = render_note_html(payload, result_id)
     return notes
 
 

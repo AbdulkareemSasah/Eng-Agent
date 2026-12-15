@@ -1,0 +1,240 @@
+# Allowlist of the owner's idea-statica-mcp server for IDEA StatiCa Connection (spec 0020 section 4.4),
+# reviewed data: a change of an entry is a reviewed data change. Pinned to the server commit below
+# (uv.lock SHA-256 ea32fd9a434b67fa3870c6c32437b620de4ed8f9b13bae662662082a176132f9 at the candidate
+# pin, spec 0020 section 1); the served sets are the pinned coverage implementation sets per version
+# minus the view toolset, which is never served (Q4). `sasaah_commit` holds the idea-statica-mcp
+# commit (the shared header names the pinned server commit). `fingerprint` is the IDEA product
+# fingerprint over the union of the served sets; `route_fingerprint` pins each route over its own
+# served set, and a route load serves and fingerprints only that route's tools. Server timeout
+# classes map once: fast and normal to harness `call`, long to `long` (spec 0020 section 4.4).
+# `confirm` is `approved` for every destructive tool and, among them, idea_save_project and
+# idea_close_project; it is never a caller field (spec 0020 section 4.11). Every quantity is an
+# explicit boundary-unit field (kN, kN.m, mm, MPa, deg), so every entry is `units = "none"`.
+# Run calculation is a write-classified analysis call with idea_get_model_status as its read-back
+# (the server runs it as a non-mutating host call with no op_id, AC11).
+adapter = "idea-statica-mcp"
+sasaah_commit = "e3a38727f57cf90065d9ad53c26eebced87c615c"
+also_tested_commits = []
+# Union fingerprint (both routes served union = the rest set at this pin) and per-route fingerprints.
+fingerprint = { IDEA = "3071d0c433955f4d3c242ddefe9163050d433a2fa15fa787225695d4769dfd88" }
+route_fingerprint = { legacy21 = "c14075f577e5791d35606473fcf7529be63c8d90c0ed0eb96e18ae00b8b1f62c", rest = "3071d0c433955f4d3c242ddefe9163050d433a2fa15fa787225695d4769dfd88" }
+fingerprint_source = "s12-inventory"
+routes = ["legacy21", "rest"]
+tool = [
+  { name = "idea_get_server_info", kind = "session", timeout_class = "call", effect = "read", action = "plain", args_model = "GetServerInfoInput", result_kind = "idea.server_info/1", units = "none", confirm = "never", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_get_model_status", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetModelStatusInput", result_kind = "idea.model_status/1", units = "none", confirm = "never", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_check_model", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "CheckModelInput", result_kind = "idea.model_check/1", units = "none", confirm = "never", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_reconcile_operation", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ReconcileOperationInput", result_kind = "idea.reconcile/1", units = "none", confirm = "never", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_list_connections", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListConnectionsInput", result_kind = "idea.connections/1", units = "none", confirm = "never", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_get_connection", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetConnectionInput", result_kind = "idea.connection/1", units = "none", confirm = "never", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_list_members", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListMembersInput", result_kind = "idea.members/1", units = "none", confirm = "never", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_list_operations", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListOperationsInput", result_kind = "idea.operations/1", units = "none", confirm = "never", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_list_load_effects", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListLoadEffectsInput", result_kind = "idea.load_effects/1", units = "none", confirm = "never", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_list_materials", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListMaterialsInput", result_kind = "idea.materials/1", units = "none", confirm = "never", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_list_cross_sections", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListCrossSectionsInput", result_kind = "idea.cross_sections/1", units = "none", confirm = "never", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_list_bolt_assemblies", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListBoltAssembliesInput", result_kind = "idea.bolt_assemblies/1", units = "none", confirm = "never", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_list_templates", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListTemplatesInput", result_kind = "idea.templates/1", units = "none", confirm = "never", products = ["IDEA"], routes = ["rest"] },
+  { name = "idea_get_project_settings", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetProjectSettingsInput", result_kind = "idea.project_settings/1", units = "none", confirm = "never", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_get_joint_link", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetJointLinkInput", result_kind = "idea.joint_link/1", units = "none", confirm = "never", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_open_project", kind = "session", timeout_class = "call", effect = "write", action = "open", args_model = "OpenProjectInput", result_kind = "idea.project_opened/1", units = "none", confirm = "never", readback = "model_file", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_create_project", kind = "session", timeout_class = "call", effect = "write", action = "open", args_model = "CreateProjectInput", result_kind = "idea.project_created/1", units = "none", confirm = "approved", readback = "model_file", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_save_project", kind = "session", timeout_class = "call", effect = "write", action = "save", args_model = "SaveProjectInput", result_kind = "idea.project_saved/1", units = "none", confirm = "approved", readback = "model_file", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_save_project_as", kind = "session", timeout_class = "call", effect = "write", action = "save", args_model = "SaveProjectAsInput", result_kind = "idea.project_saved/1", units = "none", confirm = "approved", readback = "model_file", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_close_project", kind = "session", timeout_class = "call", effect = "write", action = "plain", args_model = "CloseProjectInput", result_kind = "idea.project_closed/1", units = "none", confirm = "approved", readback = "closed", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_import_iom", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "ImportIomInput", result_kind = "idea.iom_imported/1", units = "none", confirm = "approved", readback = "model_file", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_export_iom", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "ExportIomInput", result_kind = "idea.iom_exported/1", units = "none", confirm = "approved", readback = "export_file", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_export_report", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "ExportReportInput", result_kind = "idea.report_exported/1", units = "none", confirm = "approved", readback = "export_file", products = ["IDEA"], routes = ["rest"] },
+  { name = "idea_export_connection_template", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "ExportConnectionTemplateInput", result_kind = "idea.connection_template_exported/1", units = "none", confirm = "approved", readback = "export_file", products = ["IDEA"], routes = ["rest"] },
+  { name = "idea_run_calculation", kind = "analysis", timeout_class = "long", effect = "write", action = "analysis", args_model = "RunCalculationInput", result_kind = "idea.calculation/1", units = "none", confirm = "never", readback = "idea_get_model_status", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_get_check_results", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetCheckResultsInput", result_kind = "idea.check_results/1", units = "none", confirm = "never", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_get_stress_strain_results", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetStressStrainInput", result_kind = "idea.stress_strain_results/1", units = "none", confirm = "never", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_get_connection_stiffness", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetConnectionStiffnessInput", result_kind = "idea.connection_stiffness/1", units = "none", confirm = "never", products = ["IDEA"], routes = ["rest"] },
+  { name = "idea_set_project_settings", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "SetProjectSettingsInput", result_kind = "idea.write/1", units = "none", confirm = "never", readback = "idea_get_project_settings", products = ["IDEA"], routes = ["rest"] },
+  { name = "idea_add_materials", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AddMaterialsInput", result_kind = "idea.write/1", units = "none", confirm = "never", readback = "idea_list_materials", products = ["IDEA"], routes = ["rest"] },
+  { name = "idea_add_cross_sections", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AddCrossSectionsInput", result_kind = "idea.write/1", units = "none", confirm = "never", readback = "idea_list_cross_sections", products = ["IDEA"], routes = ["rest"] },
+  { name = "idea_add_bolt_assemblies", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AddBoltAssembliesInput", result_kind = "idea.write/1", units = "none", confirm = "never", readback = "idea_list_bolt_assemblies", products = ["IDEA"], routes = ["rest"] },
+  { name = "idea_set_design_code", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "SetDesignCodeInput", result_kind = "idea.write/1", units = "none", confirm = "never", readback = "idea_get_project_settings", products = ["IDEA"], routes = ["rest"] },
+  { name = "idea_add_connections", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AddConnectionsInput", result_kind = "idea.write/1", units = "none", confirm = "never", readback = "idea_list_connections", products = ["IDEA"], routes = ["rest"] },
+  { name = "idea_delete_connections", kind = "write", timeout_class = "call", effect = "write", action = "delete", args_model = "DeleteConnectionsInput", result_kind = "idea.write/1", units = "none", confirm = "approved", readback = "idea_list_connections", products = ["IDEA"], routes = ["rest"] },
+  { name = "idea_set_connection_names", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "SetConnectionNamesInput", result_kind = "idea.write/1", units = "none", confirm = "never", readback = "idea_list_connections", products = ["IDEA"], routes = ["rest"] },
+  { name = "idea_set_members", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "SetMembersInput", result_kind = "idea.write/1", units = "none", confirm = "never", readback = "idea_list_members", products = ["IDEA"], routes = ["rest"] },
+  { name = "idea_apply_connection_template", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "ApplyConnectionTemplateInput", result_kind = "idea.write/1", units = "none", confirm = "never", readback = "idea_list_connections", products = ["IDEA"], routes = ["rest"] },
+  { name = "idea_set_operation_parameters", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "SetOperationParametersInput", result_kind = "idea.write/1", units = "none", confirm = "never", readback = "idea_list_operations", products = ["IDEA"], routes = ["rest"] },
+  { name = "idea_delete_operations", kind = "write", timeout_class = "call", effect = "write", action = "delete", args_model = "DeleteOperationsInput", result_kind = "idea.write/1", units = "none", confirm = "approved", readback = "idea_list_operations", products = ["IDEA"], routes = ["rest"] },
+  { name = "idea_set_load_effects", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "SetLoadEffectsInput", result_kind = "idea.write/1", units = "none", confirm = "never", readback = "idea_list_load_effects", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_delete_load_effects", kind = "write", timeout_class = "call", effect = "write", action = "delete", args_model = "DeleteLoadEffectsInput", result_kind = "idea.write/1", units = "none", confirm = "approved", readback = "idea_list_load_effects", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_set_joint_link", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "SetJointLinkInput", result_kind = "idea.write/1", units = "none", confirm = "approved", readback = "idea_get_joint_link", products = ["IDEA"], routes = ["legacy21", "rest"] },
+  { name = "idea_apply_joint_loads", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "ApplyJointLoadsInput", result_kind = "idea.write/1", units = "none", confirm = "never", readback = "idea_list_load_effects", products = ["IDEA"], routes = ["legacy21", "rest"] },
+]
+# Tools the pinned coverage marks unsupported per version (server gaps.toml reasons), non-view toolsets.
+# A tool served on one route and unsupported on the other appears once, for the route that refuses it.
+[[unsupported]]
+tool = "idea_list_templates"
+routes = ["legacy21"]
+reason = "IDEA StatiCa 21.x IConnHiddenCheck exposes no template catalog API; idea_list_templates is unsupported on 21.x and returns NOT_SUPPORTED_BY_VERSION."
+[[unsupported]]
+tool = "idea_export_report"
+routes = ["legacy21"]
+reason = "No documented engine-authored report export method exists on 21.x IConnHiddenCheck pending owner verification V-09; idea_export_report is unsupported on 21.x and never writes a server-authored report."
+[[unsupported]]
+tool = "idea_export_connection_template"
+routes = ["legacy21"]
+reason = "Template export is not part of the documented 21.x IConnHiddenCheck surface (21-legacy-hidden-calc.md §2); idea_export_connection_template is unsupported on 21.x."
+[[unsupported]]
+tool = "idea_get_connection_stiffness"
+routes = ["legacy21"]
+reason = "IDEA StatiCa 21.x check results JSON contains no rotational stiffness fragments (21-legacy-hidden-calc.md §5); idea_get_connection_stiffness is unsupported on 21.x."
+[[unsupported]]
+tool = "idea_set_project_settings"
+routes = ["legacy21"]
+reason = "21.x has no documented general mutation API for these tools. Load replacement uses documented UpdateLoadingFromJson. Pass/fail splitting is a server-side multi-calculation workflow and is not a single IDEA operation."
+[[unsupported]]
+tool = "idea_add_materials"
+routes = ["legacy21"]
+reason = "21.x has no documented general mutation API for these tools. Load replacement uses documented UpdateLoadingFromJson. Pass/fail splitting is a server-side multi-calculation workflow and is not a single IDEA operation."
+[[unsupported]]
+tool = "idea_add_cross_sections"
+routes = ["legacy21"]
+reason = "21.x has no documented general mutation API for these tools. Load replacement uses documented UpdateLoadingFromJson. Pass/fail splitting is a server-side multi-calculation workflow and is not a single IDEA operation."
+[[unsupported]]
+tool = "idea_add_bolt_assemblies"
+routes = ["legacy21"]
+reason = "21.x has no documented general mutation API for these tools. Load replacement uses documented UpdateLoadingFromJson. Pass/fail splitting is a server-side multi-calculation workflow and is not a single IDEA operation."
+[[unsupported]]
+tool = "idea_set_design_code"
+routes = ["legacy21"]
+reason = "21.x has no documented general mutation API for these tools. Load replacement uses documented UpdateLoadingFromJson. Pass/fail splitting is a server-side multi-calculation workflow and is not a single IDEA operation."
+[[unsupported]]
+tool = "idea_apply_library_link_repair"
+routes = ["legacy21"]
+reason = "21.x has no documented general mutation API for these tools. Load replacement uses documented UpdateLoadingFromJson. Pass/fail splitting is a server-side multi-calculation workflow and is not a single IDEA operation."
+[[unsupported]]
+tool = "idea_apply_library_link_repair"
+routes = ["rest"]
+reason = "The assumed Connection REST surface (host/rest/backend.py, pending V-05) offers no library-link repair route; idea_apply_library_link_repair raises NOT_SUPPORTED_BY_VERSION on 24.x and 26.x."
+[[unsupported]]
+tool = "idea_add_connections"
+routes = ["legacy21"]
+reason = "21.x has no documented general mutation API for these tools. Load replacement uses documented UpdateLoadingFromJson. Pass/fail splitting is a server-side multi-calculation workflow and is not a single IDEA operation."
+[[unsupported]]
+tool = "idea_delete_connections"
+routes = ["legacy21"]
+reason = "21.x has no documented general mutation API for these tools. Load replacement uses documented UpdateLoadingFromJson. Pass/fail splitting is a server-side multi-calculation workflow and is not a single IDEA operation."
+[[unsupported]]
+tool = "idea_set_connection_names"
+routes = ["legacy21"]
+reason = "21.x has no documented general mutation API for these tools. Load replacement uses documented UpdateLoadingFromJson. Pass/fail splitting is a server-side multi-calculation workflow and is not a single IDEA operation."
+[[unsupported]]
+tool = "idea_set_members"
+routes = ["legacy21"]
+reason = "21.x has no documented general mutation API for these tools. Load replacement uses documented UpdateLoadingFromJson. Pass/fail splitting is a server-side multi-calculation workflow and is not a single IDEA operation."
+[[unsupported]]
+tool = "idea_apply_connection_template"
+routes = ["legacy21"]
+reason = "21.x has no documented general mutation API for these tools. Load replacement uses documented UpdateLoadingFromJson. Pass/fail splitting is a server-side multi-calculation workflow and is not a single IDEA operation."
+[[unsupported]]
+tool = "idea_set_operation_parameters"
+routes = ["legacy21"]
+reason = "21.x has no documented general mutation API for these tools. Load replacement uses documented UpdateLoadingFromJson. Pass/fail splitting is a server-side multi-calculation workflow and is not a single IDEA operation."
+[[unsupported]]
+tool = "idea_delete_operations"
+routes = ["legacy21"]
+reason = "21.x has no documented general mutation API for these tools. Load replacement uses documented UpdateLoadingFromJson. Pass/fail splitting is a server-side multi-calculation workflow and is not a single IDEA operation."
+[[unsupported]]
+tool = "idea_apply_pass_fail_split"
+routes = ["legacy21"]
+reason = "21.x has no documented general mutation API for these tools. Load replacement uses documented UpdateLoadingFromJson. Pass/fail splitting is a server-side multi-calculation workflow and is not a single IDEA operation."
+[[unsupported]]
+tool = "idea_apply_pass_fail_split"
+routes = ["rest"]
+reason = "Pass/fail splitting is a server-side multi-calculation workflow, not a single REST operation; idea_apply_pass_fail_split raises NOT_SUPPORTED_BY_VERSION on every version."
+[[unsupported]]
+tool = "idea_create_connection_from_joint"
+routes = ["legacy21"]
+reason = "21.x has no documented general mutation API for these tools. Load replacement uses documented UpdateLoadingFromJson. Pass/fail splitting is a server-side multi-calculation workflow and is not a single IDEA operation."
+[[unsupported]]
+tool = "idea_create_connection_from_joint"
+routes = ["rest"]
+reason = "Joint-bundle connection creation is a server-side IOM workflow with no assumed REST route; idea_create_connection_from_joint raises NOT_SUPPORTED_BY_VERSION on 24.x and 26.x."
+# The view toolset: implemented by the server on 21.x, unsupported there of it on 24.x/26.x,
+# and never served by this adapter on any route (spec 0020 section 4.4, Q4).
+[[not_served]]
+tool = "idea_list_windows"
+routes = ["legacy21", "rest"]
+reason = "The view toolset is not served by this adapter (spec 0020 section 4.4, Q4: no workflow consumer)."
+[[not_served]]
+tool = "idea_set_view"
+routes = ["legacy21", "rest"]
+reason = "The view toolset is not served by this adapter (spec 0020 section 4.4, Q4: no workflow consumer)."
+[[not_served]]
+tool = "idea_get_view_state"
+routes = ["legacy21", "rest"]
+reason = "The view toolset is not served by this adapter (spec 0020 section 4.4, Q4: no workflow consumer)."
+[[not_served]]
+tool = "idea_export_view_image"
+routes = ["legacy21", "rest"]
+reason = "The view toolset is not served by this adapter (spec 0020 section 4.4, Q4: no workflow consumer)."
+# Unit header (spec 0020 section 4.6): every served load path carries its boundary units, so each read
+# below declares them (`declared`); no entry is `missing`. Factors are the server's named constants
+# (host/units.py at the pin: N_PER_KN, NM_PER_KNM, MM_PER_M, PA_PER_MPA, DEG_PER_RAD = 180/pi), stated
+# exactly as section 4.6 states them, in boundary order force, moment, length, stress, angle.
+[[unit]]
+tool = "idea_list_load_effects"
+field = "force"
+unit = "kN"
+unit_status = "declared"
+[[unit]]
+tool = "idea_list_load_effects"
+field = "moment"
+unit = "kN.m"
+unit_status = "declared"
+[[unit]]
+tool = "idea_get_connection"
+field = "force"
+unit = "kN"
+unit_status = "declared"
+[[unit]]
+tool = "idea_get_connection"
+field = "moment"
+unit = "kN.m"
+unit_status = "declared"
+[[unit]]
+tool = "idea_get_connection"
+field = "length"
+unit = "mm"
+unit_status = "declared"
+[[unit]]
+tool = "idea_get_connection"
+field = "angle"
+unit = "deg"
+unit_status = "declared"
+[[unit]]
+tool = "idea_list_materials"
+field = "stress"
+unit = "MPa"
+unit_status = "declared"
+[[unit_scale]]
+quantity = "force"
+boundary_unit = "kN"
+internal_unit = "N"
+factor = 1000.0
+[[unit_scale]]
+quantity = "moment"
+boundary_unit = "kN.m"
+internal_unit = "N.m"
+factor = 1000.0
+[[unit_scale]]
+quantity = "length"
+boundary_unit = "mm"
+internal_unit = "m"
+factor = 1000.0
+[[unit_scale]]
+quantity = "stress"
+boundary_unit = "MPa"
+internal_unit = "Pa"
+factor = 1000000.0
+[[unit_scale]]
+quantity = "angle"
+boundary_unit = "deg"
+internal_unit = "rad"
+factor = 57.29577951308232

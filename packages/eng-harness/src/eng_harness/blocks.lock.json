@@ -31,8 +31,8 @@
   },
   {
     "name": "isolated_footing_design",
-    "version": 2,
-    "code_sha256": "2f75fcfe1c7d37ff2bcf13a5bcb89413184d191d2bd57d6f7bf4b6598d3cf0f5"
+    "version": 3,
+    "code_sha256": "5cd42cf3cae624d2fdfdef2a8e1abcf94b21e73b0e3fcede3e90a1c2fc62e1d3"
   },
   {
     "name": "model_edit_cycle",

@@ -17,7 +17,8 @@ from eng_harness.adapters.revit import revit_allowlist
 from eng_harness.servers import ServerManager, ServersConfig
 from eng_harness.servers._buildcheck import BuildExpectation
 from eng_harness.servers._config import ServerConfig
-from eng_harness.servers._launcher import LaunchedProcess, LaunchSpec, PosixLauncher
+from eng_harness.servers._launcher import LaunchedProcess, LaunchSpec
+from eng_harness.servers._platform import platform_inspector, platform_launcher
 
 # Spec 0011 section 4.4: bridge-destructive MCP names (kind destructive).
 _DESTRUCTIVE = frozenset(
@@ -40,12 +41,12 @@ _PIPE = r"\\.\pipe\sasaah-revit-pinned"
 
 
 class RecordingLauncher:
-    """POSIX launcher that records every process and its launch spec."""
+    """Platform launcher that records every process and its launch spec."""
 
     def __init__(self) -> None:
         self.started: list[LaunchedProcess] = []
         self.specs: list[LaunchSpec] = []
-        self._inner = PosixLauncher()
+        self._inner = platform_launcher(platform_inspector())
 
     def start(self, spec: LaunchSpec) -> LaunchedProcess:
         process = self._inner.start(spec)
@@ -78,20 +79,16 @@ def _revit_config(
         encoding="utf-8",
     )
     allowlist = revit_allowlist(role="write")
-    wrapper = tmp_path / "sasaah-revit-mcp"
-    wrapper.write_text(
-        f'#!/bin/sh\nexport SASAAH_REVIT_FAKE_CONTROL="{control}"\nexec "{sys.executable}" "{_FAKE}" "$@"\n',
-        encoding="utf-8",
-    )
-    wrapper.chmod(0o755)
     addin = tmp_path / "addin.dll"
     addin.write_bytes(b"revit-addin-bytes")
     addin_hash = hashlib.sha256(addin.read_bytes()).hexdigest()
-    exe = hashlib.sha256(wrapper.read_bytes()).hexdigest()
+    exe = hashlib.sha256(Path(sys.executable).read_bytes()).hexdigest()
     section = ServerConfig.model_validate(
         {
             "adapter": "sasaah-revit-mcp",
-            "command": str(wrapper),
+            "command": sys.executable,
+            "args": [str(_FAKE)],
+            "env": {"SASAAH_REVIT_FAKE_CONTROL": str(control)},
             "pipe_name": pipe_name,
             "client_grace_s": 5,
             "host_key": "revit",
@@ -107,7 +104,7 @@ def _revit_config(
             },
         }
     )
-    return ServersConfig(servers={"revit": section}), wrapper
+    return ServersConfig(servers={"revit": section}), Path(sys.executable)
 
 
 def _run(

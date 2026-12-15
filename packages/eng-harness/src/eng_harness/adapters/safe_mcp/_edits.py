@@ -170,9 +170,7 @@ def _prepare_joint_loads(
     """
     warnings = _validate(payload, joints=joints, patterns=patterns)
     ordered = sorted(payload.loads, key=lambda row: (row.joint, row.pattern))
-    batches = tuple(
-        tuple(ordered[start : start + _BATCH]) for start in range(0, len(ordered), _BATCH)
-    )
+    batches = tuple(tuple(ordered[start : start + _BATCH]) for start in range(0, len(ordered), _BATCH))
     return _PreparedLoads(batches=batches, warnings=tuple(warnings))
 
 
@@ -216,13 +214,9 @@ async def _send_batch(
     return success_body(raw, tool=tool)
 
 
-async def _send_joint_loads(
-    call: HostCall, ids: IdSource, rows: Sequence[JointLoad], *, op_id: str
-) -> dict[str, Any]:
+async def _send_joint_loads(call: HostCall, ids: IdSource, rows: Sequence[JointLoad], *, op_id: str) -> dict[str, Any]:
     """Serialize one prepared neutral batch with `_item` and send precisely that batch (T14)."""
-    return await _send_batch(
-        call, ids, _ASSIGN_TOOL, {"op_id": op_id, "items": [_item(row) for row in rows]}, op_id
-    )
+    return await _send_batch(call, ids, _ASSIGN_TOOL, {"op_id": op_id, "items": [_item(row) for row in rows]}, op_id)
 
 
 async def _send_define(

@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sys
 from pathlib import Path
 from typing import Any
 
 import anyio
 from fakes.sasaah_idea.test_server import make_ideacon
+from helpers.server_wrapper import server_wrapper
 
 from eng_harness.adapters._args import HostTarget
 from eng_harness.adapters._toolport import Binding, LostWrite
@@ -22,12 +22,7 @@ def _idea_config(tmp_path: Path, control: Path) -> ServersConfig:
     fake = Path(__file__).resolve().parents[2] / "fakes" / "sasaah_idea" / "server.py"
     if not control.exists():
         control.write_text(json.dumps({"faults": [], "seed": {}}), encoding="utf-8")
-    wrapper = tmp_path / "sasaah-idea-mcp"
-    wrapper.write_text(
-        f'#!/bin/sh\nexport SASAAH_IDEA_FAKE_CONTROL="{control}"\nexec "{sys.executable}" "{fake}" "$@"\n',
-        encoding="utf-8",
-    )
-    wrapper.chmod(0o755)
+    wrapper = server_wrapper(tmp_path, "sasaah-idea-mcp", fake, {"SASAAH_IDEA_FAKE_CONTROL": str(control)})
     exe = hashlib.sha256(wrapper.read_bytes()).hexdigest()
     allowlist = idea_allowlist()
     return ServersConfig.model_validate(
@@ -193,12 +188,7 @@ def test_calculate_unknown_no_rerun(tmp_path: Path) -> None:
     control = tmp_path / "control.json"
     # Rest route needed for idea_calculate; reopen config with route rest.
     fake = Path(__file__).resolve().parents[2] / "fakes" / "sasaah_idea" / "server.py"
-    wrapper = tmp_path / "sasaah-idea-mcp-rest"
-    wrapper.write_text(
-        f'#!/bin/sh\nexport SASAAH_IDEA_FAKE_CONTROL="{control}"\nexec "{sys.executable}" "{fake}" "$@"\n',
-        encoding="utf-8",
-    )
-    wrapper.chmod(0o755)
+    wrapper = server_wrapper(tmp_path, "sasaah-idea-mcp-rest", fake, {"SASAAH_IDEA_FAKE_CONTROL": str(control)})
     exe = hashlib.sha256(wrapper.read_bytes()).hexdigest()
     allowlist = idea_allowlist()
     rest_config = ServersConfig.model_validate(

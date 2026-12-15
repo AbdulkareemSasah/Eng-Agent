@@ -12,6 +12,11 @@ import pytest
 from eng_harness.servers._launcher import JobPolicy, LaunchedProcess, LaunchSpec, PosixLauncher
 from eng_harness.servers._procinfo import PosixProcessInspector, ProcessIdentity
 
+pytestmark = pytest.mark.skipif(
+    os.name == "nt",
+    reason="tests the POSIX process inspector (/proc and pidfd); see tests/windows/test_procinfo.py",
+)
+
 
 def _start_sleeper(tmp_path: Path) -> LaunchedProcess:
     spec = LaunchSpec(
