@@ -50,12 +50,12 @@ def _arm(control: Path, fault: str, tool: str) -> None:
     control.write_text(json.dumps(data), encoding="utf-8")
 
 
-def _write_args(tool: str, drawing_id: str, op_id: str) -> dict[str, Any]:
+def _write_args(tool: str, drawing_id: str, op_id: str, run_dir: Path) -> dict[str, Any]:
     """Valid write arguments of `tool`; the port injects the journaled `op_id` itself."""
     if tool == "test_add_entities":
         return {"drawing_id": drawing_id, "items": [{"entity_type": "LINE", "x_mm": 1.0}]}
     assert tool == "test_import_drawing"
-    return {"path": "plan.dxf", "source_format": "dxf"}
+    return {"path": str(run_dir / "plan.dxf"), "source_format": "dxf"}
 
 
 @pytest.mark.parametrize(("tool", "fault", "expected"), CASES, ids=[f"{t}-{f}" for t, f, _ in CASES])
@@ -79,7 +79,7 @@ def test_outcomes_per_tool(
             rig = Rig(config, manager, store, run_dir, ids, clock)
             drawing_id = await _open(rig)
             op = "op-1"
-            args = _write_args(tool, drawing_id, op)
+            args = _write_args(tool, drawing_id, op, run_dir)
             _arm(control, fault, tool)
             # The session returns a host error reply (it never raises); the port carries the server's code.
             lost = await rig.port.call(tool, args, op_id=op, model=None, approved=True)
@@ -124,7 +124,7 @@ def test_reconcile_unknown_op_id_not_applied(
             rig = Rig(config, manager, store, run_dir, ids, clock)
             drawing_id = await _open(rig)
             found = await rig.port.reconcile(
-                "test_add_entities", _write_args("test_add_entities", drawing_id, "op-nope"), "op-nope"
+                "test_add_entities", _write_args("test_add_entities", drawing_id, "op-nope", run_dir), "op-nope"
             )
             assert isinstance(found, Reconciliation)
             assert found.outcome == "not_applied"
@@ -195,10 +195,11 @@ def test_unknown_without_reconcile_support(
                 clock=clock,
                 ids=ids,
                 check=CHECK,
+                allowed_roots=(run_dir,),
             )
             assert port.supports_reconcile("test_add_entities") is False
             assert port.supports_reconcile("test_nothing") is False
-            opened = await port.call("test_open_drawing", {"path": "plan.dxf"}, op_id="op-o", model=None)
+            opened = await port.call("test_open_drawing", {"path": str(run_dir / "plan.dxf")}, op_id="op-o", model=None)
             assert isinstance(opened, SuccessEnvelope)
             drawing_id = cast(dict[str, Any], store.payload(opened.result_id)["value"])["data"]["drawing_id"]
             _arm(control, "crash_during_call", "test_add_entities")
@@ -262,7 +263,7 @@ def test_read_back_after_write(
         async with manager:
             rig = Rig(config, manager, store, run_dir, ids, clock)
             drawing_id = await _open(rig)
-            args = _write_args("test_add_entities", drawing_id, "op-rb-1")
+            args = _write_args("test_add_entities", drawing_id, "op-rb-1", run_dir)
             added = await rig.port.call("test_add_entities", args, op_id="op-rb-1", model=None, approved=True)
             assert isinstance(added, SuccessEnvelope)
             seen = await rig.port.read_back("test_add_entities", args)
@@ -297,7 +298,7 @@ def test_read_back_mismatch_is_an_error_issue(
         async with manager:
             rig = Rig(config, manager, store, run_dir, ids, clock)
             drawing_id = await _open(rig)
-            args = _write_args("test_add_entities", drawing_id, "op-rb-2")
+            args = _write_args("test_add_entities", drawing_id, "op-rb-2", run_dir)
             added = await rig.port.call("test_add_entities", args, op_id="op-rb-2", model=None, approved=True)
             assert isinstance(added, SuccessEnvelope)
             _arm(control, "changed_outside", "test_check_model")
@@ -329,12 +330,19 @@ def test_no_readback_tool_uses_check_model(
             assert await rig.port.read_back("test_list_entities", {"drawing_id": "drw_fake0001"}) is None
             assert (
                 await rig.port.read_back(
-                    "test_import_drawing", {"path": "plan.dxf", "source_format": "dxf", "op_id": "op-rb-3"}
+                    "test_import_drawing",
+                    {"path": str(run_dir / "plan.dxf"), "source_format": "dxf", "op_id": "op-rb-3"},
                 )
                 is None
             )
             assert rig.caller.calls == [
-                ("test", "main", "test_open_drawing", {"path": "plan.dxf", "drawing_units": "mm"}, CallEffect.READ)
+                (
+                    "test",
+                    "main",
+                    "test_open_drawing",
+                    {"path": str(run_dir / "plan.dxf"), "drawing_units": "mm"},
+                    CallEffect.READ,
+                )
             ]
 
     anyio.run(body)

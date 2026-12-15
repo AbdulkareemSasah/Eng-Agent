@@ -219,8 +219,9 @@ class GenericToolPort:
         """Wire the port; `ValueError` when a profiled tool has no input schema or an unusable one.
 
         `allowed_roots` are the folders a declared path argument may resolve inside (B-990): the run
-        folder and the harness workspace, passed by `build_ports`. With no roots (a direct wiring in
-        tests) the gate is inactive; the production lazy port always passes both roots.
+        folder and the harness workspace, passed by `build_ports`. With no roots the gate fails closed:
+        a present declared path argument is refused exactly as one outside the roots is, while tools
+        without path arguments keep working; the production lazy port always passes both roots.
         """
         self._profile, self._target = profile, target
         self._config, self._server = config, server
@@ -328,14 +329,14 @@ class GenericToolPort:
         """Every declared path argument present must resolve inside the allowed roots (B-990).
 
         Strings, and strings inside arrays, are checked; other values (a `style_profile` object) pass
-        to schema validation. Runs before any journal entry or send, in `call`, `preview`, `reconcile`
-        and `read_back` alike (all reach it through `_checked`).
+        to schema validation. With no allowed roots the gate fails closed: `check_path_value` against
+        the empty roots refuses every present string path, exactly as a path outside the roots.
+        Runs before any journal entry or send, in `call`, `preview`, `reconcile` and `read_back`
+        alike (all reach it through `_checked`).
 
         Raises:
             ContractError: `INVALID_ARGUMENT` with `field` naming the argument; nothing is sent.
         """
-        if not self._allowed_roots:
-            return
         for param in entry.path_params:
             if param not in args:
                 continue

@@ -212,3 +212,37 @@ def test_export_pdf_existing_file_never_sent_with_confirm(rig: Rig) -> None:
     assert isinstance(envelope, SuccessEnvelope)
     assert rig.caller.calls[-1][2] == "dxf_export_pdf"
     assert "confirm" not in rig.caller.calls[-1][3]
+
+
+def test_no_allowed_roots_refuses_a_path_argument_and_sends_nothing(
+    tmp_path: Path, store: ResultStore, ids: Any, clock: Any
+) -> None:
+    """B-990 fail-closed: with no allowed roots a present path argument is INVALID_ARGUMENT naming it,
+    with nothing sent or journaled, exactly as a path outside the roots; a tool without path
+    arguments keeps working."""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    ledger = WriteLedger(run_dir)
+    caller = FakeCaller()
+    port = GenericToolPort(
+        profile=_dxf_profile(),
+        schemas=_dxf_schemas(),
+        target=TARGET,
+        config=_config(),
+        server="dxf",
+        caller=caller,
+        store=store,
+        ledger=ledger,
+        clock=clock,
+        ids=ids,
+        check=CHECK,
+    )
+    envelope = asyncio.run(port.call("dxf_open_drawing", {"path": str(run_dir / "plan.dxf")}, op_id="op-1", model=None))
+    assert isinstance(envelope, FailureEnvelope)
+    assert envelope.error.code is ErrorCode.INVALID_ARGUMENT
+    assert envelope.error.field == "path"
+    assert caller.calls == []
+    assert not ledger.path.exists()
+    info = asyncio.run(port.call("dxf_get_server_info", {}, op_id="op-2", model=None))
+    assert isinstance(info, SuccessEnvelope)
+    assert [call[2] for call in caller.calls] == ["dxf_get_server_info"]

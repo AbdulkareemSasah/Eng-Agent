@@ -136,6 +136,7 @@ class Rig:
     """A generic ToolPort over the fakes, in a temporary run folder."""
 
     def __init__(self, run_dir: Path, store: ResultStore, ids: Any, clock: Any) -> None:
+        self.run_dir = run_dir
         self.ledger = WriteLedger(run_dir)
         self.caller = FakeCaller(self.ledger)
         self.store = store
@@ -151,6 +152,7 @@ class Rig:
             clock=clock,
             ids=ids,
             check=CHECK,
+            allowed_roots=(run_dir,),
         )
 
     def call(self, tool: str, args: dict[str, Any], op_id: str = "op-1", **over: Any) -> Any:
@@ -486,7 +488,10 @@ def test_port_surface_with_reconcile(rig: Rig) -> None:
     assert seen.summary == {}
     assert (
         asyncio.run(
-            rig.port.read_back("test_import_drawing", {"path": "plan.dxf", "source_format": "dxf", "op_id": "op-2"})
+            rig.port.read_back(
+                "test_import_drawing",
+                {"path": str(rig.run_dir / "plan.dxf"), "source_format": "dxf", "op_id": "op-2"},
+            )
         )
         is None
     )
