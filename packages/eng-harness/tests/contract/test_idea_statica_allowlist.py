@@ -64,3 +64,55 @@ def test_fingerprint_from_coverage() -> None:
     union_schemas = {name: documented[name]["input_schema"] for name in union}
     assert tool_list_fingerprint(union_schemas) == full.fingerprint["IDEA"]
     assert full.tool_fingerprint == full.fingerprint["IDEA"]
+
+
+def test_server_info_parse_and_fingerprint() -> None:
+    """T3a: server-info data parses into backend facts, and the served-set fingerprint matches the pin."""
+    import pytest
+    from eng_contract.errors import ContractError, ErrorCode
+
+    from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist
+    from eng_harness.adapters.idea_statica_mcp._server_info import (
+        parse_server_info,
+        parse_server_info_reply,
+        served_fingerprint,
+    )
+
+    data = {
+        "server_name": "idea-statica-mcp",
+        "server_version": "synthetic",
+        "python_version": "synthetic",
+        "host_mode": "legacy21",
+        "enabled_toolsets": ["core", "file", "read"],
+        "backend": "legacy21",
+        "selected_version": "21.1",
+        "verified": False,
+        "discovered_versions": [
+            {
+                "version": "21.1",
+                "backend": "legacy21",
+                "install_dir": "synthetic",
+                "verified": False,
+                "is_fallback": False,
+                "warning": None,
+            }
+        ],
+        "capabilities": {"save": True},
+        "license": "unknown",
+    }
+    info = parse_server_info(data)
+    assert (info.backend, info.selected_version, info.verified) == ("legacy21", "21.1", False)
+    assert info.discovered_versions[0].version == "21.1"
+    assert parse_server_info_reply({"ok": True, "kind": "idea.server_info/1", "data": data}) == info
+    with pytest.raises(ContractError) as refused:
+        parse_server_info({**data, "verified": "yes"})
+    assert refused.value.detail.code is ErrorCode.HOST_ERROR
+    assert refused.value.detail.host_code == "UNEXPECTED_REPLY"
+
+    documented = {tool["name"]: tool for tool in _documented()["tools"]}
+    schemas = {name: tool["input_schema"] for name, tool in documented.items()}
+    for route in ROUTES:
+        allowlist = idea_statica_mcp_allowlist(route)
+        assert served_fingerprint(allowlist, schemas) == allowlist.tool_fingerprint
+    with pytest.raises(ValueError, match="idea_get_server_info"):
+        served_fingerprint(idea_statica_mcp_allowlist("rest"), {"idea_open_project": {}})
