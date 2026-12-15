@@ -11,7 +11,6 @@ and the shared launcher; a stub-`HostRead` test covers the tool-port-shaped reco
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import anyio
@@ -23,6 +22,7 @@ from fakes.idea_statica.launch import SERVER, config, control, manager, set_faul
 from eng_harness.adapters._args import HostTarget
 from eng_harness.adapters._errors import HostHealth
 from eng_harness.adapters._toolport import Binding, LostWrite
+from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist
 from eng_harness.adapters.idea_statica_mcp._calculate import run_calculation
 from eng_harness.adapters.idea_statica_mcp._errors import apply_timeout, parse_idea_statica_error_reply
 from eng_harness.adapters.idea_statica_mcp._reconcile import (
@@ -205,7 +205,9 @@ def test_set_load_effects_outcomes(
             if expected == "partial":
                 # The seeded A is read back but was never applied under op-lost: the probe says
                 # not_applied while the authoritative read-back finds A present and B missing.
-                assert decision.evidence["probe"]["verdict"] == "not_applied"  # type: ignore[index]
+                probe = decision.evidence["probe"]
+                assert isinstance(probe, dict)
+                assert probe["verdict"] == "not_applied"
             if expected == "unknown":
                 assert health.wedged(HOST_KEY) == "op-lost"  # undecided: the host stays wedged
             else:
@@ -300,7 +302,7 @@ def test_reconciler_class_decides_from_read_back() -> None:
             raise AssertionError(f"unexpected read {tool}")
 
         lost = LostWrite(
-            descriptor=SimpleNamespace(name=LOAD_EFFECTS_TOOL),  # type: ignore[arg-type]
+            descriptor=idea_statica_mcp_allowlist().descriptor(LOAD_EFFECTS_TOOL),
             model=_StubModel(items=[ITEM_A]),
             binding=Binding(target=HostTarget(product="IDEA", pid=4242)),
             known=False,
@@ -310,7 +312,9 @@ def test_reconciler_class_decides_from_read_back() -> None:
             server=SERVER, role="main", mapper=_mapper(), tolerance_ratio=0.0
         ).decide(lost, read, "op-lost")
         assert decision.outcome == "applied"
-        assert decision.evidence["probe"]["verdict"] == "applied"  # type: ignore[index]
+        probe = decision.evidence["probe"]
+        assert isinstance(probe, dict)
+        assert probe["verdict"] == "applied"
         assert sent == ["idea_reconcile_operation", "idea_list_load_effects"]  # reads only, never a re-send
 
     anyio.run(body)

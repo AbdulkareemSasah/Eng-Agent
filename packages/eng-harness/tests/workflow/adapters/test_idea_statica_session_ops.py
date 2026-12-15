@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
+from typing import Any
 
 import anyio
 import pytest
@@ -26,6 +27,7 @@ from eng_harness.adapters.idea_statica_mcp._session_ops import (
     server_path,
 )
 from eng_harness.servers import CallEffect as _CallEffect
+from eng_harness.servers import ServerManager, ServersConfig
 from eng_harness.servers._hostlock import HostLocks as _HostLocks
 from eng_harness.servers._procinfo import ProcessIdentity as _ProcessIdentity
 
@@ -119,14 +121,14 @@ def test_no_path_outside_run_folder(tmp_path: Path) -> None:
 _GUID = "00000000-0000-0000-0000-000000000001"
 
 
-def _port(tmp_path: Path, manager: object, route: str, files: dict[str, Path]) -> IdeaHostPort:
+def _port(tmp_path: Path, manager: ServerManager, route: str, files: dict[str, Path]) -> IdeaHostPort:
     clock = FixedClock(_START)
     ids = SeededIdSource(b"idea-statica-session-rules", clock)
     workspace = Workspace(root=tmp_path / "ws", classification=LocationClass.LOCAL)
     locks = _HostLocks(tmp_path / "locks", run_id="t6", engine=_ProcessIdentity(1, "t0", "python"), clock=clock)
     return IdeaHostPort(
         identity=IdentityStore(workspace=workspace, states=ModelStateStore(workspace, clock), ids=ids),
-        sessions=manager,  # type: ignore[arg-type]
+        sessions=manager,
         locks=locks,
         clock=clock,
         ids=ids,
@@ -137,8 +139,8 @@ def _port(tmp_path: Path, manager: object, route: str, files: dict[str, Path]) -
     )
 
 
-def _setup(tmp_path: Path, route: str, faults: list[dict[str, object]]):
-    ctl = _fake_control(tmp_path, faults)  # type: ignore[arg-type]
+def _setup(tmp_path: Path, route: str, faults: list[dict[str, Any]]) -> tuple[Path, ServersConfig, Path]:
+    ctl = _fake_control(tmp_path, faults)
     cfg = _fake_config(ctl, _fake_wrapper(tmp_path), route)
     original = tmp_path / "joint.ideaCon"
     original.write_bytes(b"synthetic ideaCon bytes (test fixture, not a model)")

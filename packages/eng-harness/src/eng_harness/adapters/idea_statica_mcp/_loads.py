@@ -267,19 +267,19 @@ def build_items(
                     received=row.member,
                 )
             position = _position_of(entry.position)
-            forces = {
-                load_map.components[component].boundary_field: float(
-                    getattr(row, load_map.components[component].csi_field)
-                )
-                for component in FORCE_COMPONENTS
-            }
+            components = load_map.components
             items.append(
                 LoadEffectItem(
                     connection_id=plan.connection_id,
                     load_effect_name=effect.name,
                     member_id=member_id,
                     position=position,
-                    **forces,  # type: ignore[arg-type]
+                    n_kN=_mapped_force(row, components["n"]),
+                    qy_kN=_mapped_force(row, components["qy"]),
+                    qz_kN=_mapped_force(row, components["qz"]),
+                    mx_kNm=_mapped_force(row, components["mx"]),
+                    my_kNm=_mapped_force(row, components["my"]),
+                    mz_kNm=_mapped_force(row, components["mz"]),
                 )
             )
     return items, provenance
@@ -329,6 +329,11 @@ def _row_of(value: object) -> MemberEndForce:
             field="row",
             received=str(error.errors()[:1])[:200],
         ) from error
+
+
+def _mapped_force(row: MemberEndForce, component: LoadMapComponent) -> float:
+    """One mapped force component: the row's CSI field value, unchanged in boundary units."""
+    return float(getattr(row, component.csi_field))
 
 
 def _position_of(position: float) -> float:

@@ -13,9 +13,9 @@ named by `STATICA_FAKE_CONTROL` (see `server.py`).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -73,8 +73,23 @@ def wrapper(tmp_path: Path) -> Path:
     csc = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
     if not csc.exists():
         pytest.skip(f"the C# wrapper compiler is not available at {csc}")
-    subprocess.run([str(csc), "/nologo", f"/out:{exe}", str(source)], check=True, capture_output=True)  # noqa: S603
+    asyncio.run(_compile(csc, source, exe))
     return exe
+
+
+async def _compile(csc: Path, source: Path, exe: Path) -> None:
+    """Run the fixed-path `%WINDIR%` C# compiler through asyncio's subprocess API; fail on its exit code."""
+    process = await asyncio.create_subprocess_exec(
+        str(csc),
+        "/nologo",
+        f"/out:{exe}",
+        str(source),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    _, stderr = await process.communicate()
+    if process.returncode != 0:
+        raise RuntimeError(f"the C# wrapper compiler failed ({process.returncode}): {stderr.decode(errors='replace')}")
 
 
 def config(

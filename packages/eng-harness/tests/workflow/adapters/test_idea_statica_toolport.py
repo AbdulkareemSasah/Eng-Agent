@@ -7,6 +7,7 @@ The synthetic fake runs as a real process through the shared launcher
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
@@ -23,6 +24,7 @@ from fakes.idea_statica.launch import control as _fake_control
 from fakes.idea_statica.launch import manager as _fake_manager
 from fakes.idea_statica.launch import set_faults as _set_faults
 from fakes.idea_statica.launch import wrapper as _fake_wrapper
+from mcp import types
 from pydantic import JsonValue
 
 from eng_harness._kinds import HARNESS_KINDS
@@ -34,6 +36,7 @@ from eng_harness.adapters.idea_statica_mcp._errors import IdeaStaticaErrorMapper
 from eng_harness.adapters.idea_statica_mcp._session_ops import IdeaHostPort
 from eng_harness.adapters.idea_statica_mcp._toolport import IdeaStaticaBinder, IdeaStaticaToolPort
 from eng_harness.ports import ServerCheck
+from eng_harness.servers import CallEffect, ServerManager
 from eng_harness.servers._hostlock import HostLocks
 from eng_harness.servers._procinfo import ProcessIdentity
 
@@ -150,7 +153,7 @@ class _Rig:
         self.run_dir = tmp_path / "run"
         self.sent: list[tuple[str, dict[str, Any]]] = []
 
-    def host(self, manager: Any) -> IdeaHostPort:
+    def host(self, manager: ServerManager) -> IdeaHostPort:
         locks = HostLocks(
             self.tmp_path / "locks", run_id="t9", engine=ProcessIdentity(1, "t0", "python"), clock=self.clock
         )
@@ -167,11 +170,15 @@ class _Rig:
             store=self.store,
         )
 
-    def tool_port(self, host: IdeaHostPort, manager: Any, **extra: Any) -> IdeaStaticaToolPort:
+    def tool_port(self, host: IdeaHostPort, manager: ServerManager, **extra: Any) -> IdeaStaticaToolPort:
         outer = self
 
         class _Recorder:
-            async def call(self, server: str, role: str, tool: str, arguments: Any, effect: Any) -> Any:
+            """A `HostCaller` that records each `(tool, arguments)` pair, then forwards to the manager."""
+
+            async def call(
+                self, server: str, role: str, tool: str, arguments: Mapping[str, Any], effect: CallEffect
+            ) -> types.CallToolResult:
                 outer.sent.append((tool, dict(arguments)))
                 return await manager.call(server, role, tool, arguments, effect)
 
@@ -180,7 +187,7 @@ class _Rig:
             binder=binder,
             config=self.config,
             server="idea",
-            caller=_Recorder(),  # type: ignore[arg-type]
+            caller=_Recorder(),
             host=host,
             store=self.store,
             ledger=WriteLedger(self.run_dir),
@@ -206,7 +213,7 @@ class _Rig:
         return manager, host, port, copy_key
 
 
-def test_build_ports_dispatches_idea_by_route(tmp_path: Path) -> None:
+def test_build_ports_dispatches_idea_by_route(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """AC2/AC7: each route wires IdeaHostPort + IdeaStaticaToolPort; unserved tools refuse with nothing sent."""
     for route in ("legacy21", "rest"):
         rig = _Rig(tmp_path / route, route)
@@ -247,7 +254,7 @@ def test_build_ports_dispatches_idea_by_route(tmp_path: Path) -> None:
                 sent.append(name)
                 return await send(server, role, name, arguments, effect)
 
-            ports.servers.call = record  # type: ignore[method-assign]
+            monkeypatch.setattr(ports.servers, "call", record)
             refused = await ports.tool_port.call("idea_not_on_allowlist", {}, op_id="op-refused", model=None)
             assert isinstance(refused, FailureEnvelope), refused
             assert refused.error.code is ErrorCode.INVALID_ARGUMENT

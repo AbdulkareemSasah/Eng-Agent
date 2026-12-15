@@ -56,7 +56,8 @@ __all__ = [
 LOAD_EFFECTS_TOOL = "idea_set_load_effects"
 RECONCILE_TOOL = "idea_reconcile_operation"
 Outcome = Literal["applied", "partial", "not_applied", "unknown"]
-_PROBE_VERDICTS = ("applied", "partial", "not_applied")
+ProbeVerdict = Literal["applied", "partial", "not_applied"]
+_PROBE_VERDICTS: tuple[ProbeVerdict, ...] = ("applied", "partial", "not_applied")
 CallData = Callable[[str, dict[str, Any], CallEffect], Awaitable[dict[str, Any]]]
 # Sent segment fields (server input item) mapped to read-back segment fields (canonical kN / kN·m).
 _SENT_FIELDS = ("n_kN", "qy_kN", "qz_kN", "mx_kNm", "my_kNm", "mz_kNm")
@@ -167,6 +168,28 @@ def _within(sent: float, got: float, tolerance_ratio: float) -> bool:
     return abs(got - sent) <= tolerance_ratio * max(1.0, abs(sent), abs(got))
 
 
+def _probe_verdict(value: object) -> ProbeVerdict | None:
+    """The probe verdict of `value` narrowed to its closed vocabulary, else `None`."""
+    if value == "applied":
+        return "applied"
+    if value == "partial":
+        return "partial"
+    if value == "not_applied":
+        return "not_applied"
+    return None
+
+
+def _segment_values(segment: Mapping[str, Any]) -> tuple[float, ...] | None:
+    """The six read-back segment values of `segment`, or `None` when any is unreadable."""
+    values: list[float] = []
+    for key in _READ_FIELDS:
+        value = _number(segment.get(key))
+        if value is None:
+            return None
+        values.append(value)
+    return tuple(values)
+
+
 def _matches(sent: _SentEffect, page_items: Sequence[Mapping[str, Any]], tolerance_ratio: float) -> bool:
     """True when a read-back item carries `sent`'s name, connection and segment values within tolerance."""
     for item in page_items:
@@ -186,10 +209,9 @@ def _matches(sent: _SentEffect, page_items: Sequence[Mapping[str, Any]], toleran
                 continue
             if sent.position is not None and segment.get("position") != sent.position:
                 continue
-            read_values = [_number(segment.get(key)) for key in _READ_FIELDS]
-            if all(value is not None for value in read_values) and all(
-                _within(want, float(got), tolerance_ratio)  # type: ignore[arg-type]
-                for want, got in zip(sent.values, read_values, strict=True)
+            read_values = _segment_values(segment)
+            if read_values is not None and all(
+                _within(want, got, tolerance_ratio) for want, got in zip(sent.values, read_values, strict=True)
             ):
                 return True
     return False
@@ -203,7 +225,7 @@ async def _probe(call_data: CallData, op_id: str) -> tuple[dict[str, Any] | None
         if error.detail.code is ErrorCode.NOT_FOUND:
             return None, f"no oplog entry for op_id {op_id!r}", True
         return None, f"probe failed: {error.detail.code.value}", False
-    if data.get("verdict") not in _PROBE_VERDICTS or data.get("op_id") != op_id:
+    if _probe_verdict(data.get("verdict")) is None or data.get("op_id") != op_id:
         return None, "probe reply is not a usable reconcile verdict", False
     return data, None, False
 
@@ -232,9 +254,12 @@ async def _decide_write(
         if probe is None:
             evidence["reason"] = probe_reason or "no probe verdict"
             return WriteReconciliation(outcome="unknown", evidence=evidence)
-        verdict = str(probe["verdict"])
+        verdict = _probe_verdict(probe.get("verdict"))
+        if verdict is None:
+            evidence["reason"] = "probe reply is not a usable reconcile verdict"
+            return WriteReconciliation(outcome="unknown", evidence=evidence)
         missing = tuple(str(item) for item in (probe.get("missing_ids") or ()))
-        return WriteReconciliation(outcome=verdict, evidence=evidence, missing=missing)  # type: ignore[arg-type]
+        return WriteReconciliation(outcome=verdict, evidence=evidence, missing=missing)
 
     if tolerance_ratio is None:
         evidence["reason"] = "no caller tolerance for the load-effect read-back comparison"
