@@ -84,7 +84,7 @@ class CheckoutObserved:
 
     head: str | None  # `git rev-parse HEAD`; None without a `.git` or when git cannot answer
     lock_sha256: str | None  # SHA-256 of `uv.lock`; None when the file cannot be read
-    years: frozenset[str]  # the stems of `versions/*.toml`: the Revit years the checkout supports
+    years: frozenset[str]  # stems of `src/revit_mcp/versions/*.toml`: the Revit years the checkout supports
 
 
 def _strip(node: Any, names: bool = False) -> Any:
@@ -193,7 +193,7 @@ def observe_checkout(checkout: Path) -> CheckoutObserved:
         lock: str | None = hashlib.sha256((checkout / "uv.lock").read_bytes()).hexdigest()
     except OSError:
         lock = None
-    years = frozenset(item.stem for item in (checkout / "versions").glob("*.toml"))
+    years = frozenset(item.stem for item in (checkout / "src" / "revit_mcp" / "versions").glob("*.toml"))
     return CheckoutObserved(head=head, lock_sha256=lock, years=years)
 
 
@@ -210,9 +210,9 @@ def check_revit_mcp_build(
 
     Items 1 and 2 read the checkout: HEAD equals the pinned commit and the uv.lock hash equals the pinned hash. The
     shared checks of spec 0002 section 4.3.4 (serverInfo version, listed tools, fingerprint) follow. `year` is the
-    attached Revit year (known once a model is bound); its `versions/<year>.toml` must exist. The first cause is the
-    reason. `build` is "<commit[:12]>+<lock sha256[:12]>". No executable is checked: a Python server pins none
-    (ADR-0037).
+    attached Revit year (known once a model is bound); its `src/revit_mcp/versions/<year>.toml` must exist. The
+    first cause is the reason. `build` is "<commit[:12]>+<lock sha256[:12]>". No executable is checked: a Python
+    server pins none (ADR-0037).
     """
     base = check_build(server, pin, want, seen, product=want.product)
     failures = [
@@ -223,7 +223,7 @@ def check_revit_mcp_build(
     reason = next((why for failed, why in failures if failed), base.reason)
     if reason is None and year is not None and str(year) not in checkout.years:
         supported = ", ".join(sorted(checkout.years)) or "none"
-        reason = f"no versions/{year}.toml in the checkout (supported Revit years: {supported})"
+        reason = f"no src/revit_mcp/versions/{year}.toml in the checkout (supported Revit years: {supported})"
     build = f"{(pin.server_commit or '')[:12]}+{(pin.uv_lock_sha256 or '')[:12]}"
     return base.model_copy(update={"build": build, "ok": reason is None, "reason": reason})
 

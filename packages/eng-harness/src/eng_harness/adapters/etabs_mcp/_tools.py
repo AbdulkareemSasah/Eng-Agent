@@ -8,8 +8,9 @@ and ledgers nothing; a timed-out apply wedges the host until `reconcile` stores 
 `supports_reconcile` is true for every write. Analysis runs through the same dry_run-first write path
 with `confirm_save` and the synchronous `wait` fixed true (spec 0016 §4.7, 0002 C1 carried over); reads
 send one call with no `target`, no ledger and no `op_id`, and the three tabled results readers map to
-their neutral kinds with canonical units while every other read stores the host reply raw. Host design
-results stay raw with `source: host`, never a verdict; the concrete design-combination list stays the
+their neutral kinds with canonical units while every other read stores the host reply raw. The steel and
+concrete host design rows store raw and unchanged as `harness.csi_design_results/1`, never a verdict
+(shear-wall and slab design results stay raw); the concrete design-combination list stays the
 EG-1 gap until the live check settles it. Units: canonical in, the server's own boundary units out
 (the two match, so values pass through unchanged). Errors: `INVALID_ARGUMENT` for a tool outside the
 served set; `NOT_SUPPORTED_BY_VERSION` is never retried or re-expressed. The adapter-local composed reads of
@@ -59,6 +60,7 @@ from eng_harness.adapters.etabs_mcp._read_state_tool import READ_TOOLS, ModelArg
 from eng_harness.adapters.etabs_mcp._reconcile import EtabsReconciler
 from eng_harness.adapters.etabs_mcp._replies import data_of
 from eng_harness.errors import NotImplementedGap, ToolFailed
+from eng_harness.kinds.csi import CsiRows
 from eng_harness.ports import HostInstance, Reconciliation, SavedModel, ServerCheck
 from eng_harness.servers import CallEffect, ServersConfig
 
@@ -542,11 +544,24 @@ def _story_drifts(
         _unexpected("etabs_get_story_drifts", "rows", repr(error))
 
 
+def _design_results(
+    reply: _Obj, binding: Binding, args: ParamModel | None = None
+) -> tuple[dict[str, JsonValue], dict[str, JsonValue]]:
+    """`etabs_get_design_results` to `harness.csi_design_results/1`: the host's rows raw, never a verdict."""
+    del binding, args
+    try:
+        items = [dict(row) for row in dict(data_of(reply))["items"]]
+        return CsiRows.model_validate({"rows": items}).model_dump(mode="json"), {}
+    except (KeyError, TypeError, ValueError) as error:
+        _unexpected("etabs_get_design_results", "rows", repr(error))
+
+
 RESULT_READERS: dict[str, ResultReader] = {
     "etabs_get_joint_reactions": _joint_reactions,
     "etabs_get_frame_forces": _member_forces,
     "etabs_get_story_drifts": _story_drifts,
-}  # the tabled neutral kinds; every other read stores the host reply raw
+    "etabs_get_design_results": _design_results,
+}  # the tabled neutral kinds and the raw host design rows; every other read stores the host reply raw
 
 
 def _local(name: str, args_model: str) -> ToolDescriptor:

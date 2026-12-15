@@ -28,6 +28,19 @@ _Commit = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 _Fingerprint = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 _Name = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*$")]
 
+# The dxf-mcp `plans` toolset (spec 0022 section 4.4): engine sequencing lives in the harness, so a dxf-mcp
+# profile listing any of these tools is refused at load (AC2).
+_DXF_PLANS_TOOLS = frozenset(
+    {
+        "dxf_check_plan",
+        "dxf_run_plan",
+        "dxf_save_plan",
+        "dxf_list_plans",
+        "dxf_get_plan",
+        "dxf_delete_plan",
+    }
+)
+
 
 class GenericProfileError(Exception):
     """A profile file is unreadable, malformed or lists a refused tool; raised at load, never later."""
@@ -83,7 +96,9 @@ class GenericProfile(_Model):
     adapter: Literal["generic-mcp"]
     server: str = Field(min_length=1)  # the MCP server name, for messages and provenance
     fingerprint: _Fingerprint  # the tool-list fingerprint over the profiled tools
-    fingerprint_source: Literal["recording", "synthetic"]  # "synthetic" drives the test-only fake (plan 0022 T2)
+    # "documented": the fingerprint over the documented schemas at the pinned commit, before a recording
+    # (spec 0022 section 4.2 after B-870); "synthetic" drives the test-only fake (plan 0022 T2).
+    fingerprint_source: Literal["documented", "recording", "synthetic"]
     build: ProfileBuild
     tools: tuple[ProfileTool, ...] = Field(alias="tool", min_length=1)
 
@@ -95,6 +110,8 @@ class GenericProfile(_Model):
         for tool in self.tools:
             if _DENY.fullmatch(tool.name) or any(marker in tool.name for marker in _MARKERS):
                 raise ValueError(f"{tool.name} is an escape hatch and is never profiled")
+            if self.server == "dxf-mcp" and tool.name in _DXF_PLANS_TOOLS:
+                raise ValueError(f"{tool.name} is a plans tool and the plans toolset is never profiled for dxf-mcp")
         by_name = {tool.name: tool for tool in self.tools}
         for tool in self.tools:
             target = by_name.get(tool.reconcile_tool) if tool.reconcile_tool is not None else None

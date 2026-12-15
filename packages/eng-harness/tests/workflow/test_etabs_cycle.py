@@ -433,9 +433,9 @@ def test_cycle_steps(tmp_path: Path) -> None:
             )
             assert isinstance(design_done, ev.StepCompleted)
             assert design_done.result is not None
-            body = cast(dict[str, Any], rig.store.payload(design_done.result.ref)["value"])
-            assert body["kind"] == "etabs.design_results/1"
-            items = cast(list[Any], cast(dict[str, Any], body["data"])["items"])
+            assert rig.store.get(design_done.result.ref).kind == "harness.csi_design_results/1"
+            body = cast(dict[str, Any], rig.store.payload(design_done.result.ref))
+            items = cast(list[Any], body["rows"])
             (row,) = cast(tuple[dict[str, Any]], tuple(items))
             assert (row["source"], row["frame"]) == ("host", "F1")  # raw host output, never a verdict
             assert "verdict" not in row
