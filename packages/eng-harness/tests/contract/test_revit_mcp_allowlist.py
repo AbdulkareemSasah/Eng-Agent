@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from eng_harness.adapters._allowlist import load_allowlist
+from eng_harness.adapters._allowlist import Allowlist, load_allowlist
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 FAKE = PACKAGE_ROOT / "tests" / "fakes" / "revit_mcp"
@@ -30,7 +30,7 @@ _PINNED_COMMIT = "f07b31ec17d8c10f560000f48020027c79f8e858"
 _PINNED_FINGERPRINT = "947c4a6dfcfd77e64b611c4814108a3c9ddefdee4334ed97bd56b7dfc9491992"
 
 
-def _allowlist():
+def _allowlist() -> Allowlist:
     """The packaged revit-mcp allowlist, loaded as data (no loader function ships yet)."""
     text = (
         importlib.resources.files("eng_harness.adapters.revit")

@@ -92,6 +92,7 @@ def test_revit_mcp_no_fakes_shipped(tmp_path: Path) -> None:
     assert (fake / "server.py").is_file()
     assert (fake / "schemas.json").is_file()
     names = _built_wheel_names(tmp_path)
+    assert "eng_harness/adapters/revit/_allowlist_mcp.toml" in names
     # All three components: the shipped adapter package also names revit.
     assert not [n for n in names if {"tests", "fakes", "revit_mcp"} <= set(n.split("/"))]
 

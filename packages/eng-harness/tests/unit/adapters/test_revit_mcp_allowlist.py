@@ -4,7 +4,7 @@ import importlib.resources
 
 import pytest
 
-from eng_harness.adapters._allowlist import AllowlistError, load_allowlist
+from eng_harness.adapters._allowlist import Allowlist, AllowlistError, load_allowlist
 
 # The pinned revit-mcp repository commit (version 1.0.0rc1; `revit-mcp --version`).
 _PINNED_COMMIT = "f07b31ec17d8c10f560000f48020027c79f8e858"
@@ -385,6 +385,7 @@ _EXCLUDED = (
     "revit_export_shared_parameters",
     "revit_export_schedules",
     "revit_export_view_image",
+    "revit_list_export_settings",
     "revit_import_families",
     "revit_import_document_elements",
     "revit_import_cad",
@@ -432,7 +433,7 @@ _ESCAPE_HATCH_NAMES = (
 )
 
 
-def _revit_mcp_allowlist():
+def _revit_mcp_allowlist() -> Allowlist:
     """The packaged revit-mcp allowlist, loaded as data (no loader function ships yet)."""
     text = (
         importlib.resources.files("eng_harness.adapters.revit")
