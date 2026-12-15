@@ -30,6 +30,7 @@ import asyncio
 import json
 import math
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +62,13 @@ TOOLSETS = (
     "tables",
     "host_design",
 )  # the v1 toolsets of the allowlist (spec 0016 section 4.2 rule 3)
+# The real server lists only `verified` tools unless `--include-unverified` is passed, and the core toolset is
+# always listed (registry.py `listed_tools`); no allowlisted tool is verified at the pin, so without the flag
+# the fake lists these four, exactly as the real server does at the pinned commit.
+CORE_TOOLS = frozenset(
+    {"etabs_check_model", "etabs_get_model_status", "etabs_get_server_info", "etabs_reconcile_operation"}
+)
+INCLUDE_UNVERIFIED = "--include-unverified" in sys.argv
 
 # Documented output kinds per allowlisted tool (the `kind` of each success envelope).
 KINDS: dict[str, str] = {
@@ -1057,6 +1065,7 @@ def _execute_write(
     preconditions: tuple[str, ...] = ("open", "unlocked", "verified"),
     destructive: bool = False,
     apply: Any = None,
+    validate: Any = None,
 ) -> dict[str, Any]:
     """The generic write pipeline: limits, confirm, validate, journal, preconditions, apply.
 
@@ -1083,6 +1092,8 @@ def _execute_write(
             f"Destructive operation {tool!r} requires confirm=true.",
             hint="Pass confirm=true after reviewing (or run with dry_run=true).",
         )
+    if validate is not None:
+        validate()
     dry_run = bool(args.get("dry_run", False))
     inputs = _canon_inputs(args)
     if dry_run:
@@ -2511,6 +2522,14 @@ def _get_table_fields(args: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+_READ_TABLE_FILTERS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("load_case", "output case", ("outputcase", "case", "loadcase", "loadcasename")),
+    ("load_combo", "output combination", ("outputcombo", "combo", "loadcombo", "combination", "loadcombination")),
+    ("story", "story", ("story",)),
+    ("object_label", "object label", ("label", "objectlabel", "objlabel", "object")),
+)  # the real server's `_ROW_FILTER_COLUMNS` (tools/tables.py), mirrored for lane 9
+
+
 def _read_table(args: dict[str, Any]) -> dict[str, Any]:
     """Read a database table with paging, projection and row filtering."""
     _require_open()
@@ -2543,6 +2562,23 @@ def _read_table(args: dict[str, Any]) -> dict[str, Any]:
             rows = [row for row in rows if (row[index] if index < len(row) else "") == group]
         else:
             rows = []
+    # Lane 9 server-side filters (real `_ROW_FILTER_COLUMNS`): a named filter whose column the table lacks
+    # is INVALID_ARGUMENT; matching is stripped and case-insensitive.
+    for name, label, candidates in _READ_TABLE_FILTERS:
+        wanted = args.get(name)
+        if wanted is None:
+            continue
+        lowered = [c.strip().lower() for c in columns]
+        index = next((lowered.index(c) for c in candidates if c in lowered), None)
+        if index is None:
+            raise FakeError(
+                "INVALID_ARGUMENT",
+                f"Table {table_name!r} has no {label} column to filter {name}={wanted!r}; "
+                f"available columns: {columns}.",
+                hint="Omit the filter or request the full table without field projection.",
+            )
+        target = str(wanted).strip().lower()
+        rows = [row for row in rows if str(row[index] if index < len(row) else "").strip().lower() == target]
     fields = table.get("fields")
     if fields is None:
         column_units: dict[str, str] | None = dict.fromkeys(columns, "")
@@ -2550,26 +2586,29 @@ def _read_table(args: dict[str, Any]) -> dict[str, Any]:
         by_key = {str(f.get("key")): str(f.get("units", "")) for f in fields}
         column_units = {c: by_key.get(c, "") for c in columns}
     page = rows[offset : offset + limit]
-    return _success(
-        "etabs_read_table",
-        {
-            "table": table_name,
-            "count": len(page),
-            "offset": offset,
-            "limit": limit,
-            "total": len(rows),
-            "truncated": (offset + len(page)) < len(rows),
-            "units": STATE.units,
-        },
-        {
-            "table": table_name,
-            "columns": columns,
-            "rows": page,
-            "record_count": len(rows),
-            "units": STATE.units,
-            "column_units": column_units,
-        },
-    )
+    summary: dict[str, Any] = {
+        "table": table_name,
+        "count": len(page),
+        "offset": offset,
+        "limit": limit,
+        "total": len(rows),
+        "truncated": (offset + len(page)) < len(rows),
+        "units": STATE.units,
+    }
+    payload: dict[str, Any] = {
+        "table": table_name,
+        "columns": columns,
+        "rows": page,
+        "record_count": len(rows),
+        "units": STATE.units,
+        "column_units": column_units,
+    }
+    if args.get("convert_to_si"):
+        # The fake's cells are already stored in boundary units, so conversion is the identity here;
+        # the markers match the real reply's converted shape.
+        summary["converted_to_si"] = True
+        payload["converted_to_si"] = True
+    return _success("etabs_read_table", summary, payload)
 
 
 def _define_frame_sections(args: dict[str, Any]) -> dict[str, Any]:
@@ -2663,6 +2702,64 @@ def _define_area_sections(args: dict[str, Any]) -> dict[str, Any]:
     return _execute_write("etabs_define_area_sections", args, op_id=op_id, planned=planned, apply=_apply)
 
 
+# N-1 required-explicit wire fields per material type (the real server's
+# `host/port.py` MATERIAL_REQUIRED_PARAMS, named by their wire fields) plus the
+# always-required thermal coefficient, checked after the per-type set.
+_MATERIAL_REQUIRED: dict[str, tuple[str, ...]] = {
+    "Concrete": (
+        "fc_MPa",
+        "is_lightweight",
+        "fcs_factor",
+        "ss_type",
+        "sshys_type",
+        "strain_at_fc_ratio",
+        "strain_ultimate_ratio",
+        "friction_angle_deg",
+    ),
+    "Steel": (
+        "fy_MPa",
+        "fu_MPa",
+        "efy_MPa",
+        "efu_MPa",
+        "ss_type",
+        "sshys_type",
+        "strain_hardening_ratio",
+        "strain_at_max_stress_ratio",
+        "strain_rupture_ratio",
+    ),
+    "Rebar": (
+        "fy_MPa",
+        "fu_MPa",
+        "efy_MPa",
+        "efu_MPa",
+        "ss_type",
+        "sshys_type",
+        "strain_hardening_ratio",
+        "strain_ultimate_ratio",
+        "use_caltrans_ss_defaults",
+    ),
+}
+
+
+def _validate_materials(items: list[dict[str, Any]]) -> None:
+    """Refuse an item missing an explicit engineering value, naming the first gap (N-1)."""
+    for item in items:
+        material_type = str(item.get("material_type", ""))
+        for field in _MATERIAL_REQUIRED.get(material_type, ()):
+            if item.get(field) is None:
+                raise FakeError(
+                    "INVALID_ARGUMENT",
+                    f"Material {item.get('name')!r} ({material_type}) requires explicit "
+                    f"{field!r}; refusing to invent it.",
+                )
+        if item.get("thermal_expansion") is None:
+            raise FakeError(
+                "INVALID_ARGUMENT",
+                f"Material {item.get('name')!r} ({material_type}) requires explicit "
+                "'thermal_expansion' (SetMPIsotropic A); refusing to invent it.",
+            )
+
+
 def _define_materials(args: dict[str, Any]) -> dict[str, Any]:
     """Define materials with typed stiffness and strength (R-1 omissions warn on read-back)."""
     op_id = str(args["op_id"])
@@ -2693,7 +2790,14 @@ def _define_materials(args: dict[str, Any]) -> dict[str, Any]:
         wanted = {str(i["name"]) for i in items}
         return [_material_entry(m)[0] for m in STATE.materials if m["name"] in wanted]
 
-    env = _execute_write("etabs_define_materials", args, op_id=op_id, planned=planned, apply=_apply_and_read)
+    env = _execute_write(
+        "etabs_define_materials",
+        args,
+        op_id=op_id,
+        planned=planned,
+        apply=_apply_and_read,
+        validate=lambda: _validate_materials(items),
+    )
     if not args.get("dry_run"):
         missing = [e.get("name", "?") for e in env["data"]["change_set"]["read_back"] if "e_MPa" not in e]
         if missing:
@@ -3672,9 +3776,10 @@ def _reply(body: dict[str, Any], *, error: bool) -> types.CallToolResult:
 async def on_list_tools(
     ctx: ServerRequestContext[Any], params: types.PaginatedRequestParams | None
 ) -> types.ListToolsResult:
-    """Serve the tool list generated from ``schemas.json``."""
+    """Serve the tool list generated from ``schemas.json``, core only without ``--include-unverified``."""
     del ctx, params
-    return types.ListToolsResult(tools=[types.Tool(name=n, input_schema=s) for n, s in TOOLS.items()])
+    listed = TOOLS.items() if INCLUDE_UNVERIFIED else ((n, s) for n, s in TOOLS.items() if n in CORE_TOOLS)
+    return types.ListToolsResult(tools=[types.Tool(name=n, input_schema=s) for n, s in listed])
 
 
 def _note(name: str, args: dict[str, Any]) -> None:

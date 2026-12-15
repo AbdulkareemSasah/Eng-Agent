@@ -678,13 +678,17 @@ def _etabs_checks(
         ]
     if facts.error is not None or facts.status is None:
         return [*rows, _row(status_name, "fail", facts.error or f"{_ETABS_STATUS_TOOL} gave no JSON object")]
-    version = facts.status.get("version")
+    # The server-info reply is a success envelope: version and host live in `data`
+    # (the real server's `etabs_get_server_info` shape, `tools/core.py`).
+    data = facts.status.get("data")
+    data = data if isinstance(data, dict) else {}
+    version = data.get("version")
     want = server.build.server_info_version
     if not isinstance(version, str) or not version:
         return [*rows, _row(status_name, "fail", f"{_ETABS_STATUS_TOOL} version is missing")]
     if version != want:
         return [*rows, _row(status_name, "fail", f"version {version} is not the pinned {want}")]
-    host = facts.status.get("host")
+    host = data.get("host")
     fields = host if isinstance(host, dict) else {}
     program, running, mode = (str(fields.get(key, "?")) for key in ("program", "version", "mode"))
     rows.append(_row(status_name, "ok", f"version {version}; host {program} {running} (mode {mode})"))

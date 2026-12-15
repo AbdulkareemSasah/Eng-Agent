@@ -44,7 +44,17 @@ def _etabs_section(host_key: str = "etabs") -> dict[str, Any]:
     return {
         "adapter": "etabs-mcp",
         "command": "C:\\fake\\etabs-mcp",
-        "args": ["serve", "--toolsets", "core,read"],
+        "args": [
+            "serve",
+            "--toolsets",
+            "core,read",
+            "--timeout-fast",
+            "10",
+            "--timeout-normal",
+            "60",
+            "--timeout-long",
+            "7200",
+        ],
         "client_grace_s": 5,
         "build": {
             "server_commit": ETABS_COMMIT,

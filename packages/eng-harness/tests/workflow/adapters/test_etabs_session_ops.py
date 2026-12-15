@@ -84,7 +84,16 @@ def _etabs_config(
                 server: {
                     "adapter": "etabs-mcp",
                     "command": sys.executable,
-                    "args": [str(FAKE), *args],
+                    "args": [
+                        str(FAKE),
+                        "--timeout-fast",
+                        "10",
+                        "--timeout-normal",
+                        "60",
+                        "--timeout-long",
+                        "7200",
+                        *args,
+                    ],
                     "env": {"ETABS_MCP_FAKE_CONTROL": str(control)},
                     "client_grace_s": 5,
                     "max_restarts_per_run": max_restarts,

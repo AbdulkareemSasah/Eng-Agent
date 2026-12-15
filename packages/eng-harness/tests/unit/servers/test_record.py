@@ -543,7 +543,8 @@ def _etabs_config(tmp_path: Path, control: Path) -> Path:
         f"command = {quoted(sys.executable)}\n"
         "args = ["
         f"{quoted(str(_ETABS_FAKE))}, "
-        '"serve", "--toolsets", "core,read,results,file,define,edit,loads,analysis,tables,host_design"]\n'
+        '"serve", "--toolsets", "core,read,results,file,define,edit,loads,analysis,tables,host_design", '
+        '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200", "--include-unverified"]\n'
         f"env = {{ ETABS_MCP_FAKE_CONTROL = {quoted(str(control))} }}\n"
         "client_grace_s = 5\nmax_restarts_per_run = 1\nshutdown_grace_s = 5\n"
         f"build = {{ server_commit = {quoted(allow_commit)}, "

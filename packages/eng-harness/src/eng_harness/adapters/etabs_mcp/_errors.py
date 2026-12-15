@@ -91,6 +91,9 @@ def parse_etabs_error_reply(result: Mapping[str, Any]) -> ErrorReply | None:
     host_method = error.get("host_method")
     if isinstance(host_method, str) and host_method:
         data["host_method"] = host_method
+    retryable = error.get("retryable")
+    if isinstance(retryable, bool):
+        data["retryable"] = retryable
     code = error.get("code")
     message = error.get("message")
     return ErrorReply(
@@ -147,5 +150,13 @@ class EtabsErrorMapper:
             host_method = data.get("host_method")
             if isinstance(host_method, str) and host_method:
                 extra["host_method"] = host_method[:_MAX]
-        retryable = False if code is ErrorCode.HOST_ERROR else None
+        # HOST_ERROR is the contract's `depends` code: the server decides (its launch failure is retryable),
+        # so its flag passes through when present; every other code takes the contract rule's value.
+        server_retryable = data.get("retryable")
+        if code is ErrorCode.HOST_ERROR and isinstance(server_retryable, bool):
+            retryable: bool | None = server_retryable
+        elif code is ErrorCode.HOST_ERROR:
+            retryable = False
+        else:
+            retryable = None
         return ContractError(code, shown, retryable=retryable, **extra).detail

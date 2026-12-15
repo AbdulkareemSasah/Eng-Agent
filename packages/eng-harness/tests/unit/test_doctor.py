@@ -665,7 +665,8 @@ def _write_etabs(
                 "[servers.etabs_mcp]",
                 'adapter = "etabs-mcp"',
                 f"command = {json.dumps(command)}",
-                'args = ["serve", "--toolsets", "core,read"]',
+                'args = ["serve", "--toolsets", "core,read", "--timeout-fast", "10", "--timeout-normal", "60", '
+                '"--timeout-long", "7200"]',
                 "client_grace_s = 5",
                 "max_restarts_per_run = 1",
                 "shutdown_grace_s = 5",
@@ -696,12 +697,17 @@ def _etabs_schemas() -> dict[str, Any]:
 
 
 def _etabs_status() -> dict[str, Any]:
-    """A server-info reply in the fake's shape (only what the doctor rows read)."""
+    """A server-info reply in the real server's envelope shape (version and host in `data`)."""
     return {
-        "server": "etabs-mcp",
-        "version": "0.1.0",
-        "enabled_toolsets": ["core", "read"],
-        "host": {"connected": True, "program": "ETABS", "version": "22.0.0", "mode": "launch", "pid": 4242},
+        "ok": True,
+        "kind": "etabs.server_info/1",
+        "summary": {"version": "0.1.0", "host_connected": True, "toolsets": ["core", "read"]},
+        "data": {
+            "server": "etabs-mcp",
+            "version": "0.1.0",
+            "enabled_toolsets": ["core", "read"],
+            "host": {"connected": True, "program": "ETABS", "version": "22.0.0", "mode": "launch", "pid": 4242},
+        },
     }
 
 
@@ -780,7 +786,7 @@ def test_etabs_mcp_checks_and_output(tmp_path: Path) -> None:
     assert "9.9.9" in bad_version
     _write_etabs(config, str(exe), str(install), commit=allow.sasaah_commit, version="0.1.0")
 
-    down = dict(status, version="9.9.8")
+    down = {**status, "data": {**status["data"], "version": "9.9.8"}}
     down_deps = _deps(
         doctor,
         home,
@@ -814,7 +820,10 @@ def test_etabs_mcp_checks_and_output(tmp_path: Path) -> None:
     assert code == 1
     assert "fail | etabs_get_server_info etabs_mcp |" in errored
 
-    missing_version = {key: value for key, value in status.items() if key != "version"}
+    missing_version = {
+        **status,
+        "data": {key: value for key, value in status["data"].items() if key != "version"},
+    }
     missing_deps = _deps(
         doctor,
         home,

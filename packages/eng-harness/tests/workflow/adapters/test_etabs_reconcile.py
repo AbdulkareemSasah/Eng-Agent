@@ -33,11 +33,19 @@ from .test_etabs_edits import _PID, HOST, Rig, _Binder, _ref, _run, _stub_config
 from .test_etabs_state import _seed_kinds
 
 _MATERIAL = {
-    "material_type": "concrete",
+    "material_type": "Concrete",
     "e_MPa": 30000.0,
     "poisson_ratio": 0.2,
     "unit_weight_kN_m3": 25.0,
+    "thermal_expansion": 0.00001,
     "fc_MPa": 30.0,
+    "is_lightweight": False,
+    "fcs_factor": 1.0,
+    "ss_type": "parametric_mander",
+    "sshys_type": "concrete",
+    "strain_at_fc_ratio": 0.002,
+    "strain_ultimate_ratio": 0.0038,
+    "friction_angle_deg": 30.0,
 }
 _SECTION = {"shape": "Rectangular", "material": "C30", "b_mm": 300.0, "d_mm": 400.0}
 
@@ -645,7 +653,15 @@ def test_dry_run_timeout_reconciles_not_applied(
             "e_mpa": rig.value("e_MPa", 30000.0),
             "poisson_ratio": rig.value("poisson_ratio", 0.2),
             "unit_weight_kn_m3": rig.value("unit_weight_kN_m3", 25.0),
+            "thermal_expansion": rig.value("thermal_expansion", 0.00001),
             "fc_mpa": rig.value("fc_MPa", 30.0),
+            "is_lightweight": False,
+            "fcs_factor_ratio": rig.value("fcs_factor_ratio", 1.0),
+            "ss_type": "parametric_mander",
+            "sshys_type": "concrete",
+            "strain_at_fc_ratio": rig.value("strain_at_fc_ratio", 0.002),
+            "strain_ultimate_ratio": rig.value("strain_ultimate_ratio", 0.0038),
+            "friction_angle_deg": rig.value("friction_angle_deg", 30.0),
         }
         rig.arm("timeout_before_apply", "etabs_define_materials")
         reply = await rig.port.call("etabs_define_materials", args, op_id="op-1", model="m")
