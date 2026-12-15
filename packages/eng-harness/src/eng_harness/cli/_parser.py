@@ -72,4 +72,5 @@ def build_parser() -> argparse.ArgumentParser:
     doctor = command("doctor", "check the installation")
     doctor.add_argument("--json", action="store_true")
     doctor.add_argument("--show-paths", action="store_true")
+    doctor.add_argument("--no-servers", action="store_true", help="check settings without starting any server")
     return parser

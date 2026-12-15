@@ -1321,3 +1321,84 @@ def test_etabs_crash_restart_attaches(tmp_path: Path, etabs_fake_control: Path) 
             assert argv[argv.index("--host-instance") + 1] == str(_ETABS_HOST_PID)
 
     anyio.run(body)
+
+
+_IDEA_STATICA_FAKE = Path(__file__).resolve().parents[2] / "fakes" / "idea_statica" / "server.py"
+_IDEA_STATICA_COMMIT = "e3a38727f57cf90065d9ad53c26eebced87c615c"
+
+
+def _idea_statica_server_config(wrapper: Path, version: str) -> ServersConfig:
+    """One idea-statica-mcp server section (route legacy21) whose command is the wrapper program."""
+    return ServersConfig.model_validate(
+        {
+            "servers": {
+                "idea": {
+                    "adapter": "idea-statica-mcp",
+                    "command": str(wrapper),
+                    "args": ["--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"],
+                    "route": "legacy21",
+                    "toolsets": ["core", "file", "read", "edit", "link", "analysis", "results"],
+                    "audit_log": False,
+                    "client_grace_s": 5,
+                    "shutdown_grace_s": 5,
+                    "build": {
+                        "server_commit": _IDEA_STATICA_COMMIT,
+                        "uv_lock_sha256": "ea32fd9a434b67fa3870c6c32437b620de4ed8f9b13bae662662082a176132f9",
+                        "version": version,
+                    },
+                    "host_key": "idea",
+                    "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 42}},
+                }
+            }
+        }
+    )
+
+
+def test_idea_statica_unsupported_listed_stops_run(tmp_path: Path, launcher: RecordingLauncher) -> None:
+    """AC3: a server started so the view toolset is listed fails the IDEA build check through the harness
+    launcher (the synthetic fake as a real process), and the engine stops before any write.
+
+    The wrapper stands in for the server executable and appends its own `--toolsets ... ,view` after the
+    launcher argv, so the fake lists the four view tools the legacy21 route never serves.
+    """
+    from typing import cast
+
+    from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist
+    from eng_harness.ports import HostPort
+
+    wrapper = tmp_path / "idea-statica-mcp"
+    wrapper.write_text(
+        f'#!/bin/sh\nexec "{sys.executable}" "{_IDEA_STATICA_FAKE}" "$@"'
+        " --toolsets core,file,read,edit,link,analysis,results,view --host-mode legacy21\n"
+    )
+    wrapper.chmod(0o755)
+
+    async def probe() -> str:
+        """Start the fake once without a check and read the handshake version the pin must carry."""
+        async with ServerManager(
+            _idea_statica_server_config(wrapper, "0.0.0"), tmp_path / "probe", launcher=launcher
+        ) as manager:
+            info = manager.server_info("idea", "main")
+            assert info is not None
+            listed = {tool.name for tool in await manager.list_tools("idea", "main")}
+            assert "idea_list_windows" in listed  # the misstarted server lists the view toolset
+            return info.version or "0.0.0"  # the fake's handshake version is empty; the pin still validates
+
+    version = anyio.run(probe)
+    config = _idea_statica_server_config(wrapper, version)
+    want = idea_statica_mcp_allowlist("legacy21").build_expectation()
+
+    async def body() -> None:
+        async with ServerManager(config, tmp_path / "run", launcher=launcher, check={"idea": want}) as manager:
+            [check] = await manager.preflight({})
+            assert check.ok is False
+            assert check.reason is not None
+            assert "idea_list_windows" in check.reason
+            assert "unsupported tool" in check.reason
+            assert check.build == "e3a38727f57c+ea32fd9a434b"
+            with pytest.raises(RunRefused) as refused:
+                await check_servers(cast(HostPort, _FailedPreflight([check])), {"idea": _IDEA_STATICA_COMMIT})
+            assert refused.value.code is HarnessCode.SERVER_CHECK_FAILED
+            assert refused.value.evidence == ("idea",)
+
+    anyio.run(body)

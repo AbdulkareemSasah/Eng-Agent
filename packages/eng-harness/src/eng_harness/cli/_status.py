@@ -269,6 +269,7 @@ def doctor_command(args: Namespace, deps: CliDeps) -> int:
             show_paths=bool(args.show_paths),
             out=deps.stdout,
             env=deps.environ,
+            no_servers=bool(getattr(args, "no_servers", False)),
         )
     except ConfigError as error:
         say_error(deps, f"configuration error: {error}")

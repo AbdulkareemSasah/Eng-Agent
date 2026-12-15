@@ -7412,6 +7412,64 @@
     "additionalProperties": false,
     "description": "Input for etabs_read_table.",
     "properties": {
+     "offset": {
+      "default": 0,
+      "description": "Zero-based row offset.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
+     "limit": {
+      "default": 200,
+      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "table": {
+      "description": "Exact ETABS database table key.",
+      "minLength": 1,
+      "title": "Table",
+      "type": "string"
+     },
+     "fields": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Optional field keys to project.",
+      "title": "Fields"
+     },
+     "group": {
+      "default": "",
+      "description": "Optional ETABS group filter.",
+      "title": "Group",
+      "type": "string"
+     },
+     "row_filter": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "type": "string"
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Exact column=value row filter.",
+      "title": "Row Filter"
+     },
      "cases": {
       "anyOf": [
        {
@@ -7450,35 +7508,6 @@
       "title": "Convert To Si",
       "type": "boolean"
      },
-     "fields": {
-      "anyOf": [
-       {
-        "items": {
-         "type": "string"
-        },
-        "type": "array"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "description": "Optional field keys to project.",
-      "title": "Fields"
-     },
-     "group": {
-      "default": "",
-      "description": "Optional ETABS group filter.",
-      "title": "Group",
-      "type": "string"
-     },
-     "limit": {
-      "default": 200,
-      "description": "Maximum rows to return (default 200, max 5000 -> LIMIT_EXCEEDED).",
-      "minimum": 1,
-      "title": "Limit",
-      "type": "integer"
-     },
      "load_case": {
       "anyOf": [
        {
@@ -7505,42 +7534,6 @@
       "description": "Server-side row filter: keep rows whose output combo column equals this.",
       "title": "Load Combo"
      },
-     "object_label": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "description": "Server-side row filter: keep rows whose label column equals this.",
-      "title": "Object Label"
-     },
-     "offset": {
-      "default": 0,
-      "description": "Zero-based row offset.",
-      "minimum": 0,
-      "title": "Offset",
-      "type": "integer"
-     },
-     "row_filter": {
-      "anyOf": [
-       {
-        "additionalProperties": {
-         "type": "string"
-        },
-        "type": "object"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "description": "Exact column=value row filter.",
-      "title": "Row Filter"
-     },
      "story": {
       "anyOf": [
        {
@@ -7554,11 +7547,18 @@
       "description": "Server-side row filter: keep rows whose Story column equals this.",
       "title": "Story"
      },
-     "table": {
-      "description": "Exact ETABS database table key.",
-      "minLength": 1,
-      "title": "Table",
-      "type": "string"
+     "object_label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Server-side row filter: keep rows whose label column equals this.",
+      "title": "Object Label"
      }
     },
     "required": [

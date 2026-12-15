@@ -712,13 +712,7 @@ class State:
         }
 
     def dispatch(self, name: str, args: dict[str, Any], apply_only: bool = False) -> dict[str, Any]:
-        if name not in SIMULATED:
-            raise FakeError(
-                "HOST_ERROR",
-                f"Synthetic fake does not simulate {name!r}.",
-                host_code="FAKE_NOT_SIMULATED",
-                host_method=name,
-            )
+        # Tools outside `SIMULATED` fall through the branches below to the final `else`.
         data: dict[str, Any]
         if name == "idea_get_server_info":
             data = self.server_info()
@@ -1169,7 +1163,7 @@ class State:
             )
         elif name == "idea_reconcile_operation":
             data = self._reconcile(str(args.get("op_id", "")))
-        else:  # pragma: no cover - dispatch is only called for simulated tools
+        else:
             raise FakeError(
                 "HOST_ERROR",
                 f"Synthetic fake does not simulate {name!r}.",
@@ -1402,9 +1396,13 @@ class State:
                     host_method=name,
                     op_id=op_id,
                 )
+            applied_reply: dict[str, Any] | None = None
             if is_write and self.pop_fault(name, {"timeout_after_apply"}) is not None:
                 try:
-                    self.dispatch(name, args, apply_only=True)
+                    # `apply_only` raises `AppliedTimeoutError` once the effect is in; a
+                    # dispatch that returns instead (a dry run, or an idempotent replay)
+                    # applied nothing new, so its reply stands and no timeout is reported.
+                    applied_reply = self.dispatch(name, args, apply_only=True)
                 except AppliedTimeoutError as applied:
                     self.wedged = True
                     raise FakeError(
@@ -1413,14 +1411,7 @@ class State:
                         host_method=name,
                         op_id=applied.op_id,
                     ) from applied
-                self.wedged = True  # pragma: no cover - apply_only always raises or errors
-                raise FakeError(  # pragma: no cover - apply_only always raises or errors
-                    "TIMEOUT_UNKNOWN_OUTCOME",
-                    f"Host operation '{name}' timed out while executing; reconcile before retrying.",
-                    host_method=name,
-                    op_id=str(args.get("op_id", "")),
-                )
-            reply = self.dispatch(name, args)
+            reply = applied_reply if applied_reply is not None else self.dispatch(name, args)
             if self.pop_fault(name, {"unexpected_shape"}) is not None:
                 required = TOOLS[name]["output_schema"].get("required", []) or []
                 if required and isinstance(reply.get("data"), dict) and required[0] in reply["data"]:
@@ -1431,6 +1422,34 @@ class State:
 
 
 STATE = State(Config([]))
+
+
+def envelope_output_schema(data_schema: dict[str, Any]) -> dict[str, Any]:
+    """The listed output schema: the envelope with the documented data schema nested (plan 0020 T8a).
+
+    Mirrors the pinned server (`idea-statica-mcp@5c154b5:src/idea_statica_mcp/kinds/envelope.py`
+    `envelope_output_schema`, `src/idea_statica_mcp/server.py` `_envelope_to_call_result`): the wire
+    reply is the whole envelope as structured content, so the listed schema is the envelope union,
+    not the bare data schema held in `schemas.json`. Replies and faults are unchanged.
+    """
+    schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "ok": {"type": "boolean"},
+            "kind": {"type": "string"},
+            "summary": {"type": "object"},
+            "data": {"anyOf": [data_schema, {"type": "null"}], "default": None},
+            "complete": {"type": "boolean"},
+            "warnings": {"type": "array"},
+            "provenance": {"type": "object"},
+            "error": {"type": "object"},
+        },
+        "required": ["ok"],
+    }
+    defs = data_schema.get("$defs")
+    if isinstance(defs, dict):
+        schema["$defs"] = defs  # hoisted so `#/$defs/...` refs in the nested copy resolve at the root
+    return schema
 
 
 async def on_list_tools(
@@ -1446,7 +1465,7 @@ async def on_list_tools(
                 name=name,
                 description=f"Documented IDEA StatiCa {name} shape.",
                 input_schema=entry["input_schema"],
-                output_schema=entry["output_schema"],
+                output_schema=envelope_output_schema(entry["output_schema"]),
                 annotations=types.ToolAnnotations(
                     read_only_hint=bool(annotations.get("read_only", False)),
                     destructive_hint=bool(annotations.get("destructive", False)),
