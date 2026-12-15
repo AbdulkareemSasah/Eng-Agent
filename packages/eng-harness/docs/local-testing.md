@@ -182,6 +182,134 @@ Plan 0011 (Revit adapter, T15, spec §12). The owner runs spike S-05 in an atten
 14. **L14** Run the mapping calc on a real ETABS and Revit pair. Check the confirmed offset, tolerance, and ambiguous pairs.
 15. **L15** Run record mode on a copy and have the owner review all recordings before committing them.
 
+## Revit-MCP (plan 0019 T14, spec 0019 §12)
+
+Plan 0019 (revit-mcp adapter; listed by T14, spec §12). Nothing here runs in CI, and nothing here starts
+Revit: the server attaches to the one Revit instance you already have open (with the revit-mcp add-in
+loaded and a model open), and the adapter never starts, exits or closes Revit or a document. Every step
+below runs on a copy of a structural model with columns, framing, levels and grids; only the synthetic
+fake under `tests/fakes/revit_mcp/` has run these checks so far, and no result is claimed until you run
+them.
+
+Install and configure first. The `revit-mcp` checkout sits at the pinned commit
+(`f07b31ec17d8c10f560000f48020027c79f8e858`, server version `1.0.0rc1`) with its `.git` present, `uv` is
+on PATH, and the add-in is installed in Revit. In `harness.toml`:
+
+```toml
+[servers.revit]
+adapter = "revit-mcp"
+command = "<absolute path to uv>"
+args = ["run", "--project", "<absolute path to the revit-mcp checkout>", "revit-mcp", "serve",
+  "--timeout-fast", "<s>", "--timeout-normal", "<s>", "--timeout-long", "<s>",
+  "--allow-dir", "<folder the server may open and save in>"]   # repeat --allow-dir per folder
+checkout = "<absolute path to the revit-mcp checkout>"
+host_instance = "<optional Revit pid>"        # omit to bind the instance the server reports
+toolsets = ["core", "read", "structure_read", "families", "file", "edit"]   # required, six only
+workspace = "<run workspace>"                 # optional
+client_grace_s = <required>
+max_restarts_per_run = 1
+shutdown_grace_s = 10
+build = { server_commit = "<40 hex>", uv_lock_sha256 = "<64 hex of revit-mcp uv.lock>", version = "1.0.0rc1" }
+host_key = "revit"
+audit_log = false
+
+[servers.revit.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = <required, greater than the --timeout-long value in args>
+```
+
+The three `--timeout-*` flags and every `--allow-dir` live in `args`, never as section keys, and no
+timeout has a default. Never put `--host-mode`, `--host-instance`, `--toolsets`, `--workspace`,
+`--plans-dir` or `--include-unverified` in `args` (the adapter builds them from the section, and a live
+run never lists unverified tools), never `--call-timeout-sec` or `--audit-log` (the server has neither),
+and set no `ENG_*` or `REVIT_MCP_*` variable outside the section. `toolsets` is required and always
+passed, because the server default enables the `plans` toolset, which the harness never serves.
+
+Run the doctor first, with Revit open on the copy, from `packages/eng-harness`:
+`uv run --package eng-harness eng-harness doctor`. Expected: every revit-mcp row `ok` — the checkout
+present with `.git`, the pinned build (checkout HEAD, the `uv.lock` hash and the allowlist commit
+against the pin), `revit_get_server_info` at the pinned version, the tool-list fingerprint, the bound
+instance pid with a `src/revit_mcp/versions/<year>.toml` in the checkout for its Revit year, the
+approval-mode row reading "not reported by the server; it lives in the add-in settings in Revit", the
+allowed dirs from your `--allow-dir` flags, the open document's base name, and no warn on the timeout
+row (`call_timeout_s` greater than `--timeout-long`). A `fail` row gives exit 1: fix the pin, the
+instance or the timeouts before any step below. With no Revit instance bound, the instance and document
+rows fail by design.
+
+1. **L1** The live `tools/list` of the `main` role against the allowlist fingerprint (the doctor's
+fingerprint row), plus the real binary in fake mode against the synthetic fake's schemas: run
+`revit-mcp serve --host-mode fake --toolsets core,read,structure_read,families,file,edit` from the
+pinned checkout (through `uv run --project <checkout> revit-mcp serve ...`) and request `tools/list`.
+Expected: the 31 allowlisted tools, each `inputSchema` equal to its entry in
+`tests/fakes/revit_mcp/schemas.json`, and no `plans`, export, delete or move tool served. Record also
+the server and add-in versions, the Revit year, the toolsets on, the approval mode as set in the
+add-in settings, and the allowed dirs.
+2. **L2** Every allowlisted read on the copy (`revit_get_server_info`, `revit_get_model_status`,
+`revit_list_levels`, `revit_list_grids`, `revit_list_structural_columns`,
+`revit_list_structural_framing`, `revit_get_elements`, `revit_get_element_parameters`,
+`revit_get_type_parameters`, `revit_list_family_types`, `revit_list_structural_section_types`,
+`revit_list_worksets`, `revit_get_model_warnings`). Expected: every element carries `unique_id` and a
+64-bit `element_id`; lengths and angles carry `_mm` and `_deg` suffixes; `model_id` is the stamped
+`mdl_...` id; `model_revision` is an integer in the status data and in provenance, whose host block
+names the program, version, pid and add-in version. Record any field the adapter does not yet map.
+3. **L3** `dry_run: true` on a setter (for example `revit_set_element_parameters` on one column).
+Expected: the reply returns the change set it would apply, a re-read shows every value unchanged
+(rollback), and the `dirty` flag is as it was before the call; record both readings.
+4. **L4** The approval, on a destructive checkpoint apply (`revit_apply_document_checkpoint` with
+`confirm: true`) with the add-in approval mode set to `destructive`: answer Yes (the checkpoint is
+applied), then No on a second apply (expected `CONFIRMATION_REQUIRED`, "declined in Revit", nothing
+applied), then give no answer (record when the server timeout fires and what a queued call does
+meanwhile).
+5. **L5** A killed call mid-write: start a setter write and kill the call (close the client, or stop
+the server) after the request is sent. Expected: `TIMEOUT_UNKNOWN_OUTCOME`, then
+`revit_reconcile_operation` with that write's `op_id` settles it as `applied` or `not_applied`, and a
+re-read agrees with the settlement; resending the same `op_id` with the same inputs replays the first
+result instead of applying twice.
+6. **L6** Rotation, section dimensions, base and top, and the level of a column spanning stories, on
+columns of known size and rotation. Expected: `rotation_deg` readable (or recorded `null` where it is
+not), `b_mm` and `h_mm` (or `d_mm`) from `revit_list_structural_section_types` matching the family
+types, base and top from the column record, and the reported level the column's base level.
+7. **L7** The framing `usage` values from `revit_list_structural_framing` across the model's beams and
+braces. Expected: a short distinct-value list to record; the adapter maps framing to `beam` or `brace`
+only from values this step confirms, and otherwise keeps `other`.
+8. **L8** Type assignment (`revit_set_element_type` on one column, on the copy). Expected: the column
+keeps its `unique_id` and `element_id` with the new `type_id`, and joined framing is unchanged.
+9. **L9** Active-document behavior: open a second document in the same Revit, then (a) switch the
+active document between calls (expected: the next write read refuses with `CONFLICT`, `model_open`,
+and nothing is sent), (b) open a copy through the adapter with the second document still open,
+(c) try the open with unsaved changes pending (record the refusal), and (d) point the adapter at a
+workshared file (expected: `PRECONDITION_FAILED`, `model_open`, before any write).
+10. **L10** Save lineage: `revit_save_document` (expected: the stamped `model_id` and the harness
+identity are kept and `model_revision` moves up by one — the adapter's own save, never
+`MODEL_CHANGED_OUTSIDE`), then `revit_save_document_as` to a new path (expected: the same stamp, the
+new file registered `derived_from` the saved-from identity), then an engineer save by hand in Revit
+(expected: the same stamp and identity kept, only the revision moved).
+11. **L11** An engineer edit between two reads: read the state, change one column by hand in Revit,
+read again. Expected: `model_revision` has jumped and the second read reports
+`MODEL_CHANGED_OUTSIDE`; the fingerprint also changes when the edit is inside the read set.
+12. **L12** Your column families: the family and type names, the GUIDs the role map resolves by
+(`guid` and `builtin` references), and the material parameters. Expected: each mapped role resolves on
+every column family in the model, by GUID where you configure one; a `name` reference matches exactly
+one parameter per target or is refused before any call.
+13. **L13** Two Revit instances and `--host-instance`: with two instances open, set `host_instance` to
+one pid. Expected: the bound instance reported by `revit_get_server_info` is that pid (the doctor's
+bound-instance row agrees), a second engine on the same instance gets `HOST_LOCKED`, and no tool on
+the allowlist switches the bound instance.
+14. **L14** The mapping calc on a real ETABS and Revit pair (a copy of each): the confirmed offset and
+tolerance from the design basis, the ambiguous pairs reported as ambiguous (never silently paired),
+and your approval of the map before any write.
+15. **L15** Record mode on a copy, with the record script added later in this lane
+(`acceptance/scripts/record_revit_mcp.py`, following the `--config` and `--model` pattern of
+`record_revit.py`): `uv run python acceptance/scripts/record_revit_mcp.py --config harness.toml --model
+<copy>` from `packages/eng-harness`. Expected: the scenario records against the real server into
+`acceptance/recordings/`; read every recorded file yourself for model titles, paths and user names
+before committing it (`acceptance/recordings/README.md`), then run the recordings contract tests so
+the adapter is checked against the live replies.
+
+Retirement note: the `sasaah-revit-mcp` adapter (plan 0011) stays fully working beside this one until
+the live checks above pass on your machine. A later work item then retires its allowlist, config wiring
+and docs; plan 0019 itself adds without deleting.
+
 ## IDEA StatiCa (plan 0014 T9, spec 0014 §12, spike S-08)
 
 Run these checks in an attended owner session on an anonymized `.ideaCon` copy. Use a separate
