@@ -378,7 +378,7 @@ three decimals.
 
 The server answers failure with `{ok: false, error: {code, message, field?, expected?, received?, hint?,
 retryable, host_code?, host_messages?, op_id?, precondition?, incident_id?}}`, where `code` is one of the
-16 PLAN §10 codes and `retryable` is authoritative. A rule for every write: **only `TIMEOUT_NO_EFFECT`
+16 PLAN §10 codes and `retryable` is authoritative except for `HOST_LOCKED`, which this harness never retries despite the server's `retryable: true`. A rule for every write: **only `TIMEOUT_NO_EFFECT`
 proves that nothing was applied** (the server answers it when the request never started, including an
 approval wait that outlasted the deadline). Every other failure of a write goes through
 `revit_reconcile_operation` first (§4.10).
@@ -388,12 +388,12 @@ approval wait that outlasted the deadline). Every other failure of a write goes 
 | `INVALID_ARGUMENT`, `OUT_OF_RANGE`, `UNIT_MISMATCH` | same code | certain not applied (validation precedes any host op); `field` carried |
 | `NOT_FOUND` | `NOT_FOUND` | certain not applied on reads; on a write, reconcile (the target may have been replaced) |
 | `CONFLICT` (same `op_id` with different inputs; document-guard mismatch; duplicate name) | `CONFLICT` | certain not applied; never retried; the op-id case names the first result |
-| `PRECONDITION_FAILED` | `PRECONDITION_FAILED` with the server `precondition` (`document_open`, `document_writable`, `view_active`, `elements_editable`, `local_workspace`, `path_allowed`) | certain not applied |
+| `PRECONDITION_FAILED` | Target: `PRECONDITION_FAILED` with the server `precondition` (`document_open`, `document_writable`, `view_active`, `elements_editable`, `local_workspace`, `path_allowed`). Until an `eng-contract` minor names the server's values: `document_open` maps to `PRECONDITION_FAILED` (`model_open`), the same precondition §6 uses for another document active; `local_workspace` passes through; `document_writable`, `view_active`, `elements_editable` and `path_allowed` map to `HOST_ERROR` with `host_code` set to the server precondition, never retried, certain not applied; missing or unknown precondition maps to `INTERNAL` with a new incident id **[changed: B-762]** | certain not applied |
 | `CONFIRMATION_REQUIRED` (`host_code: DECLINED_IN_HOST`) | `CONFIRMATION_REQUIRED`, message "declined in Revit" | certain not applied; never retried; the engine escalates |
 | `LIMIT_EXCEEDED` | `LIMIT_EXCEEDED` with the narrowing hint | page or split and retry |
 | `HOST_NOT_CONNECTED` | `HOST_NOT_CONNECTED` | certain not applied (nothing was sent); retry rule `always` at the engine |
 | `HOST_BUSY` (`queue full`, or a modal dialog with `host_code: MODAL_DIALOG`) | `HOST_BUSY` | certain not applied; retry `always`; no retry storm (engine backoff) |
-| `HOST_LOCKED` | `HOST_LOCKED` | another driver holds the instance; shown, never retried |
+| `HOST_LOCKED` | `HOST_LOCKED` | server marks `retryable: true`; the harness follows this table and never retries it: another driver holds the instance **[changed: B-762]** |
 | `TIMEOUT_NO_EFFECT` | `TIMEOUT_NO_EFFECT` | certain not applied; never reconciled |
 | `TIMEOUT_UNKNOWN_OUTCOME` | `TIMEOUT_UNKNOWN_OUTCOME` | reconcile (§4.10), never retried blind |
 | `NOT_SUPPORTED_BY_VERSION` | `NOT_SUPPORTED_BY_VERSION` (gap id) | certain not applied; the operation is out of scope for that Revit year |
@@ -609,6 +609,7 @@ of 0002; plan T1 carries it. The Sasaah adapter files stay untouched.
 | Q8 | `plans/*` toolset denied (the harness never runs server-side plans) | Owner | Deny: plans execute tool sequences inside the server, outside the engine journal |
 | Q9 | `revit_close_document` stays off the allowlist, so file-copy promotion still needs a later close step | Owner | Keep off for v1; a small later work item adds close plus promotion |
 | Q10 | Approval mode `none` on a working copy for unattended runs | Owner | Allow only on copies the run opened, stated in the run report; never on the engineer's model |
+| Q11 | An `eng-contract` minor adds `document_writable`, `view_active`, `elements_editable` and `path_allowed` to `Precondition`, or the owner accepts the interim `HOST_ERROR` mapping of section 4.7 **[changed: B-762]** | Owner | Add them in the next contract minor, with the etabs-mcp `model_path_ascii` and `host_visible` values |
 | R-G1/R-G2 of 0011 | No save / close / revert under Sasaah | — | Closed by `save_document`, `save_document_as` and checkpoints; close stays Q9 |
 | R-G3 of 0011 | No analytical model and no `check_model` | — | Closed for reads; analytical edits stay out of scope |
 | R-G4/R-G5 of 0011 | No move; no material/rebar/load edits | — | Out of scope for the column workflow (movers exist but are not allowlisted) |
