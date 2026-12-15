@@ -950,7 +950,7 @@ def test_idea_listed_run_script_stops_run(tmp_path: Path, launcher: RecordingLau
 # ---- Plan 0016 T3: the etabs-mcp engine stop (AC2) and crash restart (AC6) ----
 
 _ETABS_FAKE = Path(__file__).resolve().parents[2] / "fakes" / "etabs_mcp" / "server.py"
-_ETABS_COMMIT = "faa20c88dc3214b8bdac5ef141521ce492dfc1c2"  # the pinned etabs-mcp commit (plan 0016 T1)
+_ETABS_COMMIT = "cfa7b2b0b660bb182163efa8787a02d141de4961"  # the pinned etabs-mcp commit (plan 0016 T1)
 _ETABS_START = 1_700_000_000_000
 _ETABS_HOST_PID = 4242  # the pid the fake binds (spec 0016 section 4.3: one instance, no target)
 
@@ -1324,7 +1324,7 @@ def test_etabs_crash_restart_attaches(tmp_path: Path, etabs_fake_control: Path) 
 
 
 _IDEA_STATICA_FAKE = Path(__file__).resolve().parents[2] / "fakes" / "idea_statica" / "server.py"
-_IDEA_STATICA_COMMIT = "5c154b5ae0a8c4c2052a2f7662b98c3c0a6c2ce1"
+_IDEA_STATICA_COMMIT = "e3a38727f57cf90065d9ad53c26eebced87c615c"
 
 
 def _idea_statica_server_config(wrapper: Path, version: str) -> ServersConfig:
@@ -1395,7 +1395,7 @@ def test_idea_statica_unsupported_listed_stops_run(tmp_path: Path, launcher: Rec
             assert check.reason is not None
             assert "idea_list_windows" in check.reason
             assert "unsupported tool" in check.reason
-            assert check.build == "5c154b5ae0a8+ea32fd9a434b"
+            assert check.build == "e3a38727f57c+ea32fd9a434b"
             with pytest.raises(RunRefused) as refused:
                 await check_servers(cast(HostPort, _FailedPreflight([check])), {"idea": _IDEA_STATICA_COMMIT})
             assert refused.value.code is HarnessCode.SERVER_CHECK_FAILED

@@ -277,15 +277,15 @@ def test_etabs_mcp_fingerprint_definition() -> None:
     # Pinned etabs-mcp commit, lock hash and server version (verified against the checkout when pinned:
     # the fingerprint below is tool_list_fingerprint over the live tools/list schemas at that commit,
     # with the v1 toolsets and --include-unverified; recompute it the same way when the set changes).
-    assert allowlist.sasaah_commit == "faa20c88dc3214b8bdac5ef141521ce492dfc1c2"
+    assert allowlist.sasaah_commit == "cfa7b2b0b660bb182163efa8787a02d141de4961"
     assert allowlist.also_tested_commits == ()
     assert set(allowlist.fingerprint) == {"ETABS"}
     assert allowlist.fingerprint["ETABS"] == allowlist.tool_fingerprint
-    assert allowlist.tool_fingerprint == "3861c432fcfb4b80c6eea810a3ffd351f1392ac97492c25e15b82861a3231edf"
+    assert allowlist.tool_fingerprint == "5c3d9c2cd0fb19be6a721e4c42b9c43f38ba157747e78b714cf645085d4b2521"
     expectation = allowlist.build_expectation()
     assert (expectation.sasaah_commit, expectation.tool_fingerprint, expectation.product) == (
-        "faa20c88dc3214b8bdac5ef141521ce492dfc1c2",
-        "3861c432fcfb4b80c6eea810a3ffd351f1392ac97492c25e15b82861a3231edf",
+        "cfa7b2b0b660bb182163efa8787a02d141de4961",
+        "5c3d9c2cd0fb19be6a721e4c42b9c43f38ba157747e78b714cf645085d4b2521",
         "ETABS",
     )
     assert expectation.tool_names == {tool.name for tool in allowlist.tools}
@@ -306,7 +306,7 @@ def _etabs_seen(want: BuildExpectation) -> Observed:
 def _etabs_pin() -> BuildPin:
     """A normalized etabs-mcp pin (the config copies the commit and version onto the shared fields)."""
     pin = BuildPin(
-        server_commit="faa20c88dc3214b8bdac5ef141521ce492dfc1c2",
+        server_commit="cfa7b2b0b660bb182163efa8787a02d141de4961",
         uv_lock_sha256="5" * 64,
         version="0.1.0",
     )
@@ -355,7 +355,7 @@ def test_etabs_mcp_build_check_pin_mismatches() -> None:
     assert "commit" in wrong_commit.reason.lower()
 
 
-_IDEA_STATICA_COMMIT = "5c154b5ae0a8c4c2052a2f7662b98c3c0a6c2ce1"
+_IDEA_STATICA_COMMIT = "e3a38727f57cf90065d9ad53c26eebced87c615c"
 _IDEA_STATICA_LOCK = "ea32fd9a434b67fa3870c6c32437b620de4ed8f9b13bae662662082a176132f9"
 _IDEA_STATICA_VERSION = "0.1.0"
 
@@ -472,7 +472,7 @@ def test_idea_statica_pins() -> None:
     assert "idea_bogus_tool" in failed_unknown.reason
 
 
-_SAFE_COMMIT = "9fd287cba10718f2b159771a1d44533da87c0aa8"
+_SAFE_COMMIT = "4e07f758b4088f1cf325133f33654b290b1d5437"
 _SAFE_LOCK = "c91dd105848db7fafcd1e9934a22f869d56ee23e8b32e437998534573455a59d"
 _SAFE_VERSION = "0.1.0"
 _SAFE_FINGERPRINT = "c9b2b46ee7829033c5ce5f1d19f8acf88264f192b465b986e7a34d0ef50c1387"

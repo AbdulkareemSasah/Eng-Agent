@@ -13,7 +13,7 @@
 # Run calculation is a write-classified analysis call with idea_get_model_status as its read-back
 # (the server runs it as a non-mutating host call with no op_id, AC11).
 adapter = "idea-statica-mcp"
-sasaah_commit = "5c154b5ae0a8c4c2052a2f7662b98c3c0a6c2ce1"
+sasaah_commit = "e3a38727f57cf90065d9ad53c26eebced87c615c"
 also_tested_commits = []
 # Union fingerprint (both routes served union = the rest set at this pin) and per-route fingerprints.
 fingerprint = { IDEA = "3071d0c433955f4d3c242ddefe9163050d433a2fa15fa787225695d4769dfd88" }
