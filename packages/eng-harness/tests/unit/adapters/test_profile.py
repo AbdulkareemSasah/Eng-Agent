@@ -344,9 +344,11 @@ DXF_EXPECTED_TOOLS = {
     "dxf_export_dwg",
     "dxf_export_image",
     "dxf_export_pdf",
+    "dxf_find_beam_centrelines",
     "dxf_find_closed_outlines",
     "dxf_find_line_families",
     "dxf_find_parallel_line_pairs",
+    "dxf_find_slab_panels",
     "dxf_find_tables",
     "dxf_find_texts_near_points",
     "dxf_get_block_definition",
@@ -365,6 +367,7 @@ DXF_EXPECTED_TOOLS = {
     "dxf_list_text_styles",
     "dxf_move_entities",
     "dxf_open_drawing",
+    "dxf_read_grids",
     "dxf_reconcile_operation",
     "dxf_replace_region",
     "dxf_replace_text",
@@ -380,7 +383,7 @@ def _dxf_profile() -> GenericProfile:
 
 
 def test_dxf_entries_complete() -> None:
-    """AC13: the dxf-mcp profile serves exactly its 46 entries, each complete, with the pinned build."""
+    """AC13: the dxf-mcp profile serves exactly its 49 entries, each complete, with the pinned build."""
     profile = _dxf_profile()
     assert (profile.adapter, profile.server) == ("generic-mcp", "dxf-mcp")
     assert profile.fingerprint_source == "documented"
@@ -391,7 +394,7 @@ def test_dxf_entries_complete() -> None:
     )
     names = {tool.name for tool in profile.tools}
     assert names == DXF_EXPECTED_TOOLS
-    assert len(profile.tools) == 46
+    assert len(profile.tools) == 49
     assert not names.intersection(DXF_PLANS_TOOLS)
     for tool in profile.tools:
         assert tool.kind in ("read", "write", "session")
@@ -405,6 +408,19 @@ def test_dxf_entries_complete() -> None:
         if tool.name in DXF_DWG_TOOLS:
             assert tool.op_id_param is None
             assert tool.reconcile_tool is None
+
+
+DXF_STRUCTURAL_READ_TOOLS = ("dxf_find_beam_centrelines", "dxf_find_slab_panels", "dxf_read_grids")
+
+
+@pytest.mark.parametrize("name", DXF_STRUCTURAL_READ_TOOLS)
+def test_dxf_structural_reads_are_read_only(name: str) -> None:
+    """Spec 0022 Q8: the three structural reads are read entries with no write keys."""
+    tool = _dxf_profile().descriptor(name)
+    assert (tool.kind, tool.effect, tool.timeout_class) == ("read", "read", "normal")
+    assert tool.op_id_param is None
+    assert tool.reconcile_tool is None
+    assert tool.readback_tool is None
 
 
 @pytest.mark.parametrize("name", DXF_PLANS_TOOLS)
@@ -590,6 +606,6 @@ def test_dxf_session_table() -> None:
     )
     assert session.native_extensions == (".dxf",)
     assert session.import_extensions == (".dwg",)
-    # The table adds no tools: the 46 entries and the documented fingerprint stand (AC13, AC17).
-    assert len(profile.tools) == 46
-    assert profile.fingerprint == "b41e9760c8630d8bec18b56c86d63a0f6e8de7df63714d5413c5b557e70082ba"
+    # The table adds no tools: the 49 entries and the documented fingerprint stand (AC13, AC17).
+    assert len(profile.tools) == 49
+    assert profile.fingerprint == "8ceee30653e539f2722b3043deb1826a512ef55426bf79666cb7133d882559d6"
