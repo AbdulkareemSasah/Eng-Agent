@@ -21,6 +21,7 @@ from eng_contract.store import LocationClass, ModelStateStore, ResultStore, Work
 from fakes.idea_statica.launch import config as _fake_config
 from fakes.idea_statica.launch import control as _fake_control
 from fakes.idea_statica.launch import manager as _fake_manager
+from fakes.idea_statica.launch import set_faults as _set_faults
 from fakes.idea_statica.launch import wrapper as _fake_wrapper
 from pydantic import JsonValue
 
@@ -292,6 +293,96 @@ def test_load_preview_call_and_read_back(tmp_path: Path) -> None:
             effects = cast(list[Any], cast(dict[str, Any], observed_payload["value"])["observed"])
             assert effects[0]["name"] == "LE1"
             assert effects[0]["segments"][0]["mz_kNm"] == -4.0
+        finally:
+            await manager.__aexit__(None, None, None)
+
+    anyio.run(body)
+
+
+def _verdict_statuses(rig: _Rig, envelope: SuccessEnvelope) -> list[str]:
+    payload = cast(dict[str, Any], rig.store.payload(envelope.result_id))
+    return [str(item["status"]) for item in payload["verdicts"]]
+
+
+def test_calculation_and_check_results_through_port(tmp_path: Path) -> None:
+    """AC10/AC11: calc sends no op_id and returns host verdicts; stale check results refuse before reading."""
+    rig = _Rig(tmp_path, "rest")
+    rid = _row_ref(rig.store)
+
+    async def body() -> None:
+        manager, _host, port, copy_key = await rig.opened()
+        try:
+            calc_args: dict[str, JsonValue] = {"model": copy_key, "wait": True}
+            calculated = await port.call("idea_run_calculation", calc_args, op_id="op-calc-1", model=copy_key)
+            assert isinstance(calculated, SuccessEnvelope), calculated
+            assert calculated.kind == "verdicts.set/1"
+            assert "FAIL" in _verdict_statuses(rig, calculated)
+            calc_sent = [args for tool, args in rig.sent if tool == "idea_run_calculation"]
+            assert calc_sent == [{"wait": True}]  # only connection_ids/wait, never an op_id (B-783)
+            kernel_ref = str(calculated.summary["kernel_messages_ref"])
+            kernel = cast(dict[str, Any], rig.store.payload(kernel_ref))
+            assert kernel["value"]["kernel_messages"][0]["message"] == "Synthetic kernel message."
+
+            checked = await port.call("idea_get_check_results", {"model": copy_key}, op_id="op-check-1", model=copy_key)
+            assert isinstance(checked, SuccessEnvelope), checked
+            assert "FAIL" in _verdict_statuses(rig, checked)
+
+            # A load write makes analysis stale: the results read refuses before sending verdicts.
+            written = await port.call(
+                "idea_set_load_effects", _plan_args(rid, copy_key), op_id="op-stale-1", model=copy_key
+            )
+            assert isinstance(written, SuccessEnvelope), written
+            before = len([1 for tool, _ in rig.sent if tool == "idea_get_check_results"])
+            stale = await port.call("idea_get_check_results", {"model": copy_key}, op_id="op-check-2", model=copy_key)
+            assert isinstance(stale, FailureEnvelope), stale
+            assert stale.error.code is ErrorCode.PRECONDITION_FAILED
+            assert stale.error.precondition is not None
+            assert stale.error.precondition.value == "analysis_current"
+            after = len([1 for tool, _ in rig.sent if tool == "idea_get_check_results"])
+            assert after == before
+        finally:
+            await manager.__aexit__(None, None, None)
+
+    anyio.run(body)
+
+
+def test_reconcile_lost_writes_through_port(tmp_path: Path) -> None:
+    """AC11/AC15: a lost load write reconciles by probe plus read-back once; a lost calc stays unknown."""
+    rig = _Rig(tmp_path, "rest")
+    rid = _row_ref(rig.store)
+
+    async def body() -> None:
+        manager, host, port, copy_key = await rig.opened()
+        try:
+            assert port.supports_reconcile("idea_set_load_effects")
+            assert port.supports_reconcile("idea_run_calculation")
+            _set_faults(rig.control, [{"fault": "timeout_after_apply", "tool": "idea_set_load_effects"}])
+            args = _plan_args(rid, copy_key)
+            lost = await port.call("idea_set_load_effects", args, op_id="op-lost-t9b", model=copy_key)
+            assert isinstance(lost, FailureEnvelope), lost
+            assert lost.error.code is ErrorCode.TIMEOUT_UNKNOWN_OUTCOME
+            assert lost.error.op_id == "op-lost-t9b"
+            assert port._health.wedged("idea") == "op-lost-t9b"
+
+            outcome = await port.reconcile("idea_set_load_effects", args, "op-lost-t9b")
+            assert outcome.outcome == "applied"
+            assert port._health.wedged("idea") is None
+            evidence_ref = outcome.evidence[0].ref
+            evidence = cast(dict[str, Any], rig.store.payload(evidence_ref))
+            assert cast(dict[str, Any], evidence["value"])["probe"]["verdict"] == "applied"
+            assert (await host.status()).model_revision == 1  # applied exactly once, never re-sent
+            assert [tool for tool, _ in rig.sent].count("idea_reconcile_operation") >= 1  # probe read, wedge-retried
+
+            # A lost calculation: unknown by status read, sent exactly once, never re-run by the port.
+            _set_faults(rig.control, [{"fault": "calculation_timeout", "tool": "idea_run_calculation"}])
+            calc_args: dict[str, JsonValue] = {"model": copy_key, "wait": True}
+            lost_calc = await port.call("idea_run_calculation", calc_args, op_id="op-calc-lost", model=copy_key)
+            assert isinstance(lost_calc, FailureEnvelope), lost_calc
+            assert lost_calc.error.code is ErrorCode.TIMEOUT_NO_EFFECT
+            calc_outcome = await port.reconcile("idea_run_calculation", calc_args, "op-calc-lost")
+            assert calc_outcome.outcome == "unknown"
+            sent_calc = [args2 for tool, args2 in rig.sent if tool == "idea_run_calculation"]
+            assert sent_calc.count({"wait": True}) == 1
         finally:
             await manager.__aexit__(None, None, None)
 

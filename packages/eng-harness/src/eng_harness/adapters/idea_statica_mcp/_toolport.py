@@ -19,13 +19,14 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from eng_contract.canonical import payload_sha256
 from eng_contract.envelope import Envelope, HostInfo, LiteralInput, RefInput, SuccessEnvelope, make_failure
-from eng_contract.errors import ContractError, ErrorCode, Precondition
+from eng_contract.errors import ContractError, ErrorCode, ErrorDetail, Precondition
 from eng_contract.ids import Clock, IdSource
 from eng_contract.kinds.basis import DesignBasis
+from eng_contract.kinds.verdicts import VerdictSet
 from eng_contract.refs import Ref
 from eng_contract.store import ModelStateStore, ResultStore
 from pydantic import JsonValue
@@ -36,18 +37,27 @@ from eng_harness.adapters._descriptors import ToolDescriptor
 from eng_harness.adapters._envelope import make_envelope
 from eng_harness.adapters._errors import HostHealth
 from eng_harness.adapters._ledger import LedgerEntry, WriteLedger
-from eng_harness.adapters._toolport import AdapterToolPort, Binding, HostCaller
+from eng_harness.adapters._toolport import AdapterToolPort, Binding, Decision, HostCaller
 from eng_harness.adapters.idea_statica_mcp import _loads as loads
 from eng_harness.adapters.idea_statica_mcp import refuse_tool
-from eng_harness.adapters.idea_statica_mcp._errors import IdeaStaticaErrorMapper
-from eng_harness.adapters.idea_statica_mcp._replies import parse_loads
+from eng_harness.adapters.idea_statica_mcp._calculate import get_check_results, run_calculation
+from eng_harness.adapters.idea_statica_mcp._errors import IdeaStaticaErrorMapper, parse_idea_statica_error_reply
+from eng_harness.adapters.idea_statica_mcp._reconcile import IdeaStaticaReconciler, reconcile_calculation
+from eng_harness.adapters.idea_statica_mcp._replies import parse_idea_reply, parse_loads
 from eng_harness.adapters.idea_statica_mcp._session_ops import IdeaHostPort
-from eng_harness.adapters.idea_statica_mcp._tools import ARGS_MODELS, TOOL_MODELS, LoadEffectItem
+from eng_harness.adapters.idea_statica_mcp._tools import (
+    ARGS_MODELS,
+    TOOL_MODELS,
+    GetCheckResultsInput,
+    LoadEffectItem,
+    RunCalculationInput,
+    SetLoadEffectsInput,
+)
 from eng_harness.basis import BasisInvalid, StoreBasisPort
 from eng_harness.ctx import ModelHandle, Preview, PreviewItem
 from eng_harness.errors import JournalIntegrityError, ToolFailed
 from eng_harness.journal import JournalReader
-from eng_harness.ports import ServerCheck, ToolInfo
+from eng_harness.ports import Reconciliation, ServerCheck, ToolInfo
 from eng_harness.servers import CallEffect, ServersConfig
 
 __all__ = ["LOAD_TOOL", "IdeaStaticaBinder", "IdeaStaticaToolPort", "tool_allowlist"]
@@ -61,9 +71,34 @@ _STATUS_TOOL = "idea_get_model_status"
 _SERVER_INFO_TOOL = "idea_get_server_info"
 _LIST_LOADS_TOOL = "idea_list_load_effects"
 _UNITS = "kN,kN.m,mm,MPa,deg"
+_CALC_TOOL = "idea_run_calculation"
+_CHECK_TOOL = "idea_get_check_results"
+_ROLE = "main"
 _TIMEOUTS = frozenset({ErrorCode.TIMEOUT_NO_EFFECT, ErrorCode.TIMEOUT_UNKNOWN_OUTCOME})
 _Obj = Mapping[str, JsonValue]
 BasisProvider = Callable[[], DesignBasis | None]
+
+
+def _untracked(_model_id: str) -> int | None:
+    """The revision of no model: references of a lost write are read for values, not checked for age."""
+    return None
+
+
+def _raised(detail: ErrorDetail) -> ContractError:
+    """The raised form of a mapped host error, carrying every optional field the detail sets."""
+    names = (
+        "incident_id",
+        "host_code",
+        "host_method",
+        "precondition",
+        "hint",
+        "op_id",
+        "field",
+        "expected",
+        "received",
+    )
+    extra = {name: value for name in names if (value := getattr(detail, name, None)) is not None}
+    return ContractError(detail.code, detail.message, retryable=detail.retryable, **extra)
 
 
 def _not_open() -> ContractError:
@@ -172,6 +207,17 @@ class IdeaStaticaToolPort(AdapterToolPort):
         self._role_timeout_s = (
             float(timeout_s) if timeout_s is not None else (float(route_timeout) if route_timeout is not None else None)
         )
+        health_obj = health or HostHealth()
+        if "reconciler" not in wiring:
+            # Placeholder tolerance: reconcile() builds the deciding reconciler with the basis tolerance.
+            wiring["reconciler"] = IdeaStaticaReconciler(
+                server=server,
+                role=_ROLE,
+                mapper=self._mapper,
+                tolerance_ratio=None,
+                health=health_obj,
+                host_key=config.servers[server].host_key,
+            )
         super().__init__(
             allowlist=self._full_allowlist.model_copy(update={"tools": served}),
             config=config,
@@ -186,7 +232,7 @@ class IdeaStaticaToolPort(AdapterToolPort):
             arg_models=dict(ARGS_MODELS),
             builders={},
             readers={},
-            health=health or HostHealth(),
+            health=health_obj,
             errors=self._mapper,
             **wiring,
         )
@@ -289,6 +335,11 @@ class IdeaStaticaToolPort(AdapterToolPort):
             return Binding(target=HostTarget(product="IDEA", pid=os.getpid()), host=None)
 
     @staticmethod
+    def _call_args(args: _Obj) -> dict[str, JsonValue]:
+        """Canonical arguments without the model selector (the wire models carry no `model` field)."""
+        return {key: value for key, value in args.items() if key != "model"}
+
+    @staticmethod
     def _model_key(args: _Obj, model: str | None) -> str | None:
         raw = args.get("model")
         key = raw if isinstance(raw, str) else None
@@ -308,6 +359,10 @@ class IdeaStaticaToolPort(AdapterToolPort):
         name = descriptor.name
         if name == LOAD_TOOL:
             return await self._load_call(descriptor, args, op_id, model)
+        if name == _CALC_TOOL:
+            return await self._calculation_call(descriptor, args, op_id, model)
+        if name == _CHECK_TOOL:
+            return await self._check_results_call(descriptor, args, op_id, model)
         if name == _OPEN_TOOL:
             return await self._open_call(descriptor, args, op_id, model)
         if name in (_CLOSE_TOOL, _SAVE_TOOL, _SAVE_AS_TOOL):
@@ -341,12 +396,243 @@ class IdeaStaticaToolPort(AdapterToolPort):
             duration_ms=self._clock.now_ms() - began,
         )
 
+    def _load_map_confirmed(self) -> bool:
+        return self._load_map.status == "confirmed"
+
+    def _verdict_envelope(
+        self,
+        descriptor: ToolDescriptor,
+        verdicts: VerdictSet,
+        kernel_messages: tuple[dict[str, Any], ...],
+        *,
+        binding: Binding,
+        inputs: Mapping[str, RefInput | LiteralInput],
+        started: Any,
+        began: int,
+    ) -> SuccessEnvelope:
+        """Store host verdicts as `verdicts.set/1`; the verbatim kernel messages ride a side result."""
+        side = self._store_result(
+            descriptor,
+            {"value": {"kernel_messages": [dict(entry) for entry in kernel_messages]}},
+            host=binding.host,
+            inputs={},
+            started=started,
+            began=began,
+        )
+        return make_envelope(
+            self._store,
+            tool=f"{self._allowlist.adapter}/{descriptor.name}",
+            kind="verdicts.set/1",
+            payload=cast("dict[str, JsonValue]", verdicts.model_dump(mode="json")),
+            summary={"kernel_messages_ref": side.result_id},
+            reply={},
+            check=self._check,
+            host=binding.host,
+            inputs=inputs,
+            started_at=started,
+            duration_ms=self._clock.now_ms() - began,
+        )
+
+    async def _calculation_call(
+        self, descriptor: ToolDescriptor, args: _Obj, op_id: str, model: str | None
+    ) -> Envelope:
+        """`idea_run_calculation` through `_calculate` with the role timeout; host verdicts out (AC10, AC11)."""
+        self._health.check(self._host_key())
+        started, began = self._clock.now(), self._clock.now_ms()
+        validated = validate_call(
+            self._models[descriptor.args_model],
+            self._call_args(args),
+            source=self._store,
+            current_revision=self._binder.revision,
+        )
+        key = self._model_key(args, model)
+        binding = await self._binder.binding(self._host_key(), key, descriptor)
+        if self._role_timeout_s is None:
+            raise ContractError(
+                ErrorCode.INTERNAL,
+                "no role timeout is configured for the calculation",
+                incident_id=self._ids.new_ulid(),
+            )
+        self._append_ledger(descriptor, args, binding, op_id, binding.pre_image_ref)
+        calc_args = cast(RunCalculationInput, validated.model)
+        try:
+            result = await run_calculation(
+                self._caller,
+                server=self._server,
+                role=_ROLE,
+                mapper=self._mapper,
+                design_code=self._design_code(),
+                route=self._route_name,
+                load_map_confirmed=self._load_map_confirmed(),
+                connection_ids=calc_args.connection_ids,
+                wait=calc_args.wait,
+                timeout_s=self._role_timeout_s,
+                op_id=op_id,
+                health=self._health,
+                host_key=self._host_key(),
+            )
+        except ToolFailed as error:
+            raise self._lost(error.detail, self._host_key(), op_id, bump_epoch=False) from error
+        return self._verdict_envelope(
+            descriptor,
+            result.verdicts,
+            result.kernel_messages,
+            binding=binding,
+            inputs=validated.inputs,
+            started=started,
+            began=began,
+        )
+
+    async def _check_results_call(
+        self, descriptor: ToolDescriptor, args: _Obj, op_id: str, model: str | None
+    ) -> Envelope:
+        """`idea_get_check_results` through `_calculate`: stale analysis refuses before any verdict read (AC10)."""
+        self._health.check(self._host_key())
+        started, began = self._clock.now(), self._clock.now_ms()
+        validated = validate_call(
+            self._models[descriptor.args_model],
+            self._call_args(args),
+            source=self._store,
+            current_revision=self._binder.revision,
+        )
+        key = self._model_key(args, model)
+        binding = await self._binder.binding(self._host_key(), key, descriptor)
+        try:
+            result = await get_check_results(
+                self._caller,
+                server=self._server,
+                role=_ROLE,
+                mapper=self._mapper,
+                design_code=self._design_code(),
+                route=self._route_name,
+                load_map_confirmed=self._load_map_confirmed(),
+                connection_id=cast(GetCheckResultsInput, validated.model).connection_id,
+                health=self._health,
+                host_key=self._host_key(),
+            )
+        except ToolFailed as error:
+            raise self._lost(error.detail, self._host_key(), op_id, bump_epoch=False) from error
+        return self._verdict_envelope(
+            descriptor,
+            result.verdicts,
+            result.kernel_messages,
+            binding=binding,
+            inputs=validated.inputs,
+            started=started,
+            began=began,
+        )
+
+    async def _read(self, tool: str, arguments: dict[str, Any], effect: CallEffect) -> dict[str, Any]:
+        """A read on the `main` role for reconciliation, with idea-statica-mcp failures mapped (AC15)."""
+        try:
+            result = await self._caller.call(self._server, _ROLE, tool, arguments, effect)
+        except ToolFailed as error:
+            raise _raised(error.detail) from error
+        dumped: Mapping[str, Any] = result.model_dump(by_alias=True, mode="json")
+        if (failure := parse_idea_statica_error_reply(dumped)) is not None:
+            raise _raised(self._mapper.map(failure, effect=effect, tool=tool, op_id=""))
+        body = parse_idea_reply(dumped).body
+        return body
+
+    async def reconcile(self, tool: str, args: _Obj, op_id: str) -> Reconciliation:
+        """Decide a lost write by probe plus read-back, a lost calculation by status read (AC11, AC15).
+
+        The basis tolerance comes from the frozen basis at reconcile time (never a default number);
+        a lost calculation stays `unknown` without a re-run until a status read decides it.
+        """
+        descriptor = self._descriptor(tool)
+        if descriptor.effect != "write":
+            raise ContractError(ErrorCode.INVALID_ARGUMENT, f"{tool} has no reconciler", field="tool")
+        started, began = self._clock.now(), self._clock.now_ms()
+        if tool == _CALC_TOOL:
+            return await self._reconcile_calculation(descriptor, args, op_id, started, began)
+        if tool == LOAD_TOOL:
+            model_arg = args.get("model")
+            _key, _plan, _provenance, items = self._load_plan(args, model_arg if isinstance(model_arg, str) else None)
+            lost_model: Any = SetLoadEffectsInput(items=items)
+            lost_inputs: Mapping[str, RefInput | LiteralInput] = _provenance
+        else:
+            validated = validate_call(
+                self._models[descriptor.args_model],
+                self._call_args(args),
+                source=self._store,
+                current_revision=_untracked,
+            )
+            lost_model = validated.model
+            lost_inputs = validated.inputs
+        lost = await self._lost_write(descriptor, lost_model, args, op_id)
+        reconciler = IdeaStaticaReconciler(
+            server=self._server,
+            role=_ROLE,
+            mapper=self._mapper,
+            tolerance_ratio=self._tolerance(),
+            health=self._health,
+            host_key=self._host_key(),
+        )
+        try:
+            decision = await reconciler.decide(lost, self._read, op_id)
+        except ContractError as error:
+            if error.detail.code not in _TIMEOUTS:
+                raise
+            decision = Decision(outcome="unknown", evidence={"read_failed": error.detail.code.value})
+        stored = self._stored(descriptor, lost, lost_inputs, {"value": decision.evidence}, started, began)
+        self._health.reconciled(op_id)
+        return Reconciliation(
+            outcome=decision.outcome,
+            missing=decision.missing,
+            evidence=(Ref.model_validate({"$ref": stored.result_id}),),
+        )
+
+    async def _reconcile_calculation(
+        self, descriptor: ToolDescriptor, args: _Obj, op_id: str, started: Any, began: int
+    ) -> Reconciliation:
+        """A lost calculation by one status read (B-783): completed verdicts, else `unknown`, never a re-run."""
+        validated = validate_call(
+            self._models[descriptor.args_model], self._call_args(args), source=self._store, current_revision=_untracked
+        )
+        lost = await self._lost_write(descriptor, validated.model, args, op_id)
+        decision = await reconcile_calculation(
+            self._caller,
+            server=self._server,
+            role=_ROLE,
+            mapper=self._mapper,
+            design_code=self._design_code(),
+            route=self._route_name,
+            load_map_confirmed=self._load_map_confirmed(),
+            op_id=op_id,
+            health=self._health,
+            host_key=self._host_key(),
+        )
+        if decision.outcome == "completed" and decision.results is not None:
+            envelope = self._verdict_envelope(
+                descriptor,
+                decision.results.verdicts,
+                decision.results.kernel_messages,
+                binding=lost.binding,
+                inputs=validated.inputs,
+                started=started,
+                began=began,
+            )
+            evidence = cast("dict[str, JsonValue]", dict(decision.evidence))
+            evidence["verdicts_ref"] = envelope.result_id
+            outcome: Literal["applied", "unknown"] = "applied"
+        else:
+            evidence = cast("dict[str, JsonValue]", dict(decision.evidence))
+            outcome = "unknown"
+        stored = self._stored(descriptor, lost, validated.inputs, {"value": evidence}, started, began)
+        if outcome != "unknown":
+            self._health.reconciled(op_id)
+        return Reconciliation(outcome=outcome, missing=(), evidence=(Ref.model_validate({"$ref": stored.result_id}),))
+
     async def _generic_call(self, descriptor: ToolDescriptor, args: _Obj, op_id: str, model: str | None) -> Envelope:
         """A plain read or write through `IdeaHostPort.call_tool`: ledgered first when it writes, no `target`."""
         self._health.check(self._host_key())
         started, began = self._clock.now(), self._clock.now_ms()
         validated = validate_call(
-            self._models[descriptor.args_model], args, source=self._store, current_revision=self._binder.revision
+            self._models[descriptor.args_model],
+            self._call_args(args),
+            source=self._store,
+            current_revision=self._binder.revision,
         )
         key = self._model_key(args, model)
         if descriptor.name in (_STATUS_TOOL, _SERVER_INFO_TOOL):
@@ -412,7 +698,10 @@ class IdeaStaticaToolPort(AdapterToolPort):
         self._health.check(self._host_key())
         started, began = self._clock.now(), self._clock.now_ms()
         validated = validate_call(
-            self._models[descriptor.args_model], args, source=self._store, current_revision=self._binder.revision
+            self._models[descriptor.args_model],
+            self._call_args(args),
+            source=self._store,
+            current_revision=self._binder.revision,
         )
         key = self._model_key(args, model) or self._host.open_model_key
         if key is None:
