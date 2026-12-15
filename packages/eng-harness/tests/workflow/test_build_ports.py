@@ -36,16 +36,33 @@ def with_cli_tools(r: Rig, root: Path, **release: Any) -> ServersConfig:
     """The CSI configuration of `r` plus three `[cli_tools.*]` entries over the Python stand-ins of the scripts."""
     tools = root / "cli-tools"
     shutil.copytree(CLI_FAKES, tools)
-    shell = root / "pwsh"  # takes the PowerShell switches and runs the script in Python
-    shell.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{tools / "pwsh.py"}" "$@"\n')
-    shell.chmod(shell.stat().st_mode | stat.S_IXUSR)
+    if sys.platform == "win32":
+        # The real shell takes the PowerShell switches; each script is a wrapper that runs `pwsh.py`.
+        shell_name = shutil.which("pwsh") or shutil.which("powershell") or "pwsh"
+    else:
+        shell = root / "pwsh"  # takes the PowerShell switches and runs the script in Python
+        shell.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{tools / "pwsh.py"}" "$@"\n')
+        shell.chmod(shell.stat().st_mode | stat.S_IXUSR)
+        shell_name = str(shell)
+
+    def script_path(script: str) -> str:
+        if sys.platform != "win32":
+            return str(tools / script)
+        ps1 = tools / f"{Path(script).stem}.ps1"
+        ps1.write_text(
+            f'& "{sys.executable}" "{tools / "pwsh.py"}" -NoProfile -NonInteractive -File "{tools / script}" @args\n'
+            "exit $LASTEXITCODE\n",
+            encoding="utf-8",
+        )
+        return str(ps1)
+
     artifact = root / "prep.exe"
     artifact.write_bytes(b"cached-cli-v1")
     pin = {"path": str(artifact), "sha256": hashlib.sha256(artifact.read_bytes()).hexdigest()}
 
     def entry(script: str, output: str) -> dict[str, Any]:
         return {
-            "shell": str(shell), "script": str(tools / script), "outputs": [output], "timeout_s": 20,
+            "shell": shell_name, "script": script_path(script), "outputs": [output], "timeout_s": 20,
             "build_artifacts": [pin],
         }  # fmt: skip
 

@@ -1,6 +1,7 @@
 """Platform inspector and launcher factory (plan 0002 T22; spec 0002 AC49, section 4.1)."""
 
 import importlib
+import os
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -11,6 +12,10 @@ from eng_harness.servers._launcher import PosixLauncher
 from eng_harness.servers._procinfo import PosixProcessInspector
 
 
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="tests the POSIX platform pair; the Windows twin is tests/windows/test_platform_windows.py",
+)
 def test_platform_pair() -> None:
     """On POSIX the pair is the POSIX inspector and a POSIX launcher over that very inspector."""
     inspector = platform_inspector()

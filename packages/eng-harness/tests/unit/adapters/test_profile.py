@@ -91,6 +91,20 @@ def test_profile_loads() -> None:
     assert by_name["test_add_entities"].op_id_param == "op_id"
     assert by_name["test_add_entities"].reconcile_tool == "test_reconcile_operation"
     assert by_name["test_add_entities"].readback_tool == "test_check_model"
+    # path_params declares a tool's file/folder path arguments; undeclared tools carry none (B-990).
+    assert by_name["test_open_drawing"].path_params == ()
+    with_paths = load_profile(
+        _profile(
+            tools=TOOLS.replace('name = "test_open_drawing"', 'name = "test_open_drawing"\npath_params = ["path"]')
+        ),
+        "paths.toml",
+    )
+    assert with_paths.descriptor("test_open_drawing").path_params == ("path",)
+    duplicate = TOOLS.replace(
+        'name = "test_open_drawing"', 'name = "test_open_drawing"\npath_params = ["path", "path"]'
+    )
+    with pytest.raises(GenericProfileError, match="path_params"):
+        load_profile(_profile(tools=duplicate), "duplicate.toml")
     # The third-party pin variant carries the version only, with no owner commit.
     third_party = load_profile(_profile(build=THIRD_PARTY_BUILD), "third.toml")
     assert (third_party.build.version, third_party.build.server_commit, third_party.build.uv_lock_sha256) == (

@@ -15,6 +15,10 @@ import pytest
 from eng_harness.servers._launcher import JobPolicy, LaunchedProcess, LaunchError, LaunchSpec, PosixLauncher
 from eng_harness.servers._procinfo import PosixProcessInspector, ProcessIdentity
 
+pytestmark = pytest.mark.skipif(
+    os.name == "nt", reason="tests the POSIX launcher (process groups and signals); see tests/windows/test_jobs.py"
+)
+
 _FAKES = Path(__file__).resolve().parents[2] / "fakes" / "proc"
 _TREE = _FAKES / "tree.py"
 

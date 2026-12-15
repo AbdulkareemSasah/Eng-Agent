@@ -29,8 +29,8 @@ from eng_harness.engine import Engine, EnginePorts, EngineSettings, PermissionMo
 from eng_harness.journal import JournalReader
 from eng_harness.ports import InputAnswer, InputRequest, RunClass
 from eng_harness.servers import ServersConfig
-from eng_harness.servers._launcher import PosixLauncher
-from eng_harness.servers._procinfo import PosixProcessInspector, ProcessIdentity
+from eng_harness.servers._platform import platform_inspector, platform_launcher
+from eng_harness.servers._procinfo import ProcessIdentity
 from fakes.ports import FakeApprovalPort, FakeCalcPort, FakeInputPort
 
 EDITS = [
@@ -50,10 +50,10 @@ STEPS = [
 
 
 class Inspector(LaunchInspector):
-    """Synthetic ETABS pids and real engine identity; real servers use their own POSIX launcher."""
+    """Synthetic ETABS pids and real engine identity; real servers use their own platform launcher."""
 
     def identity(self, pid: int) -> ProcessIdentity | None:
-        return PosixProcessInspector().identity(pid) if pid == os.getpid() else super().identity(pid)
+        return platform_inspector().identity(pid) if pid == os.getpid() else super().identity(pid)
 
 
 def config(control: Path) -> ServersConfig:
@@ -124,7 +124,7 @@ class Rig:
             self.clock,
             self.ids,
             inspector=Inspector(self.control),
-            launcher=PosixLauncher(),
+            launcher=platform_launcher(platform_inspector()),
             lock_dir=self.root / "locks",
             files={"m": self.original},
             **options,
@@ -287,7 +287,7 @@ class SafeInspector(LaunchInspector):
         super().__init__(control, exe_name=SAFE_EXE)
 
     def identity(self, pid: int) -> ProcessIdentity | None:
-        return PosixProcessInspector().identity(pid) if pid == os.getpid() else super().identity(pid)
+        return platform_inspector().identity(pid) if pid == os.getpid() else super().identity(pid)
 
 
 def safe_config(control: Path) -> ServersConfig:
@@ -361,7 +361,7 @@ class SafeRig(Rig):
             self.clock,
             self.ids,
             inspector=SafeInspector(self.control),
-            launcher=PosixLauncher(),
+            launcher=platform_launcher(platform_inspector()),
             lock_dir=self.root / "locks",
             files={"m": self.original},
             **options,
@@ -573,7 +573,7 @@ class Sap2000Inspector(LaunchInspector):
         super().__init__(control, exe_name=SAP2000_EXE)
 
     def identity(self, pid: int) -> ProcessIdentity | None:
-        return PosixProcessInspector().identity(pid) if pid == os.getpid() else super().identity(pid)
+        return platform_inspector().identity(pid) if pid == os.getpid() else super().identity(pid)
 
 
 def sap2000_config(control: Path) -> ServersConfig:
@@ -638,7 +638,7 @@ class Sap2000Rig(Rig):
             self.clock,
             self.ids,
             inspector=Sap2000Inspector(self.control),
-            launcher=PosixLauncher(),
+            launcher=platform_launcher(platform_inspector()),
             lock_dir=self.root / "locks",
             files={"m": self.original},
             **options,

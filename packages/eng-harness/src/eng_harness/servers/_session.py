@@ -130,15 +130,18 @@ class ServerManager:
         launcher: ProcessLauncher | None = None,
         check: Mapping[str, BuildExpectation] | None = None,
         helpers: HelperTracker | None = None,
+        workspace: Path | None = None,
     ) -> None:
         """Prepare roles from `config`, run in `run_dir`; `check` maps a server to what its allowlist pins.
 
         Without `launcher`, the launcher for this platform is used (`platform_launcher(platform_inspector())`):
-        `WindowsLauncher` on Windows, `PosixLauncher` elsewhere.
+        `WindowsLauncher` on Windows, `PosixLauncher` elsewhere. `workspace` is the harness workspace
+        root, passed to a dxf-mcp section's `--allow-dir` confinement (B-990) when known.
         """
         self._config, self._check, self._helpers = config, dict(check or {}), helpers
         self._min_builds: dict[str, str] = {}
         self._run_dir = run_dir
+        self._workspace = workspace
         self._launcher = launcher or platform_launcher(platform_inspector())
         self._roles = {
             (name, role): _Role(name, role, server, role_config)
@@ -371,7 +374,7 @@ class ServerManager:
     def _spec(self, role: _Role) -> LaunchSpec:
         """The launch of spec section 4.3.2: `launch_argv` adds the timeout and, when set, the audit log."""
         servers = self._run_dir / "servers"
-        argv = launch_argv(role.config, role.server, role.name, role.role, self._run_dir)
+        argv = launch_argv(role.config, role.server, role.name, role.role, self._run_dir, workspace=self._workspace)
         if role.config.adapter == _REVIT_ADAPTER:
             argv = self._revit_argv(argv, role)
         env = {**get_default_environment(), **role.config.env}

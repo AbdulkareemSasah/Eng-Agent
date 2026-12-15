@@ -16,6 +16,7 @@ version = "0.1.0"
 
 [[tool]]
 name = "dxf_add_entities"
+path_params = ["style_profile"]
 kind = "write"
 timeout_class = "normal"
 effect = "write"
@@ -43,6 +44,7 @@ reconcile_tool = "dxf_reconcile_operation"
 
 [[tool]]
 name = "dxf_add_tables"
+path_params = ["style_profile"]
 kind = "write"
 timeout_class = "normal"
 effect = "write"
@@ -100,6 +102,7 @@ reconcile_tool = "dxf_reconcile_operation"
 
 [[tool]]
 name = "dxf_define_dimension_styles"
+path_params = ["style_profile"]
 kind = "write"
 timeout_class = "normal"
 effect = "write"
@@ -109,6 +112,7 @@ reconcile_tool = "dxf_reconcile_operation"
 
 [[tool]]
 name = "dxf_define_layers"
+path_params = ["style_profile"]
 kind = "write"
 timeout_class = "normal"
 effect = "write"
@@ -118,6 +122,7 @@ reconcile_tool = "dxf_reconcile_operation"
 
 [[tool]]
 name = "dxf_define_linetypes"
+path_params = ["style_profile"]
 kind = "write"
 timeout_class = "normal"
 effect = "write"
@@ -127,6 +132,7 @@ reconcile_tool = "dxf_reconcile_operation"
 
 [[tool]]
 name = "dxf_define_text_styles"
+path_params = ["style_profile"]
 kind = "write"
 timeout_class = "normal"
 effect = "write"
@@ -145,6 +151,7 @@ reconcile_tool = "dxf_reconcile_operation"
 
 [[tool]]
 name = "dxf_export_dwg"
+path_params = ["dxf_path", "output_path"]
 kind = "write"
 timeout_class = "long"
 effect = "write"
@@ -158,6 +165,7 @@ effect = "read"
 
 [[tool]]
 name = "dxf_export_pdf"
+path_params = ["output_path"]
 kind = "read"
 timeout_class = "long"
 effect = "read"
@@ -254,6 +262,7 @@ effect = "read"
 
 [[tool]]
 name = "dxf_import_dwg"
+path_params = ["output_path", "path"]
 kind = "write"
 timeout_class = "long"
 effect = "write"
@@ -300,6 +309,7 @@ reconcile_tool = "dxf_reconcile_operation"
 
 [[tool]]
 name = "dxf_open_drawing"
+path_params = ["path"]
 kind = "session"
 timeout_class = "normal"
 effect = "read"
@@ -318,6 +328,7 @@ effect = "read"
 
 [[tool]]
 name = "dxf_replace_region"
+path_params = ["style_profile"]
 kind = "write"
 timeout_class = "normal"
 effect = "write"
@@ -336,6 +347,7 @@ reconcile_tool = "dxf_reconcile_operation"
 
 [[tool]]
 name = "dxf_save_drawing_as"
+path_params = ["path"]
 kind = "session"
 timeout_class = "normal"
 effect = "write"

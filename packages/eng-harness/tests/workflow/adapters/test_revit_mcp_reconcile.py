@@ -315,9 +315,11 @@ def test_timeout_then_server_reconcile(
         lost = _lost(tool, pre_image=pre_image, **model_fields)
         decision = _run(RevitMcpReconciler(tolerance=lambda: _TOLERANCE).decide(lost, _host_read(rpc), "op-lost-1"))
         assert decision.outcome == "applied", decision.evidence
-        assert decision.evidence["server"]["status"] == "applied"  # type: ignore[index]
+        server = decision.evidence["server"]
+        assert isinstance(server, dict)
+        assert server["status"] == "applied"
         assert decision.evidence["read_verdict"] == "applied"
-        assert decision.evidence["change_records"]  # type: ignore[assignment]
+        assert decision.evidence["change_records"]
     finally:
         rpc.close()
 
@@ -528,7 +530,9 @@ def test_not_applied_when_write_never_applied(tmp_path: Path) -> None:
         )
         decision = _run(RevitMcpReconciler(tolerance=lambda: _TOLERANCE).decide(lost, _host_read(rpc), "op-never-1"))
         assert decision.outcome == "not_applied", decision.evidence
-        assert decision.evidence["server"]["status"] == "not_applied"  # type: ignore[index]
+        server = decision.evidence["server"]
+        assert isinstance(server, dict)
+        assert server["status"] == "not_applied"
         assert decision.evidence["read_verdict"] == "not_applied"
     finally:
         rpc.close()
@@ -562,6 +566,8 @@ def test_save_reconciles_applied_from_server() -> None:
         lost = _lost("revit_save_document", pre_image=pre_image)
         decision = _run(RevitMcpReconciler(tolerance=lambda: _TOLERANCE).decide(lost, _host_read(rpc), "op-save-1"))
         assert decision.outcome == "applied", decision.evidence
-        assert decision.evidence["server"]["status"] == "applied"  # type: ignore[index]
+        server = decision.evidence["server"]
+        assert isinstance(server, dict)
+        assert server["status"] == "applied"
     finally:
         rpc.close()
