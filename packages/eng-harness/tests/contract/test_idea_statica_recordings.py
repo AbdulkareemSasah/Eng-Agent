@@ -53,6 +53,7 @@ class Rpc:
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 env=merged,
+                limit=16 * 1024 * 1024,
             )
         )
         self._id = 0
@@ -111,10 +112,24 @@ def test_synthetic_matches_recordings(rpc: Rpc) -> None:
     recording = json.loads(RECORDING.read_text(encoding="utf-8"))
     schemas = json.loads(SCHEMAS.read_text(encoding="utf-8"))
     entries = {tool["name"]: tool for tool in schemas["tools"]}
-    assert set(entries) == {call["tool"] for call in recording["calls"]}
+    assert len(entries) == 51
+    recording_tools = {call["tool"] for call in recording["calls"]}
+    assert recording_tools == {
+        "idea_get_server_info",
+        "idea_get_model_status",
+        "idea_open_project",
+        "idea_set_load_effects",
+        "idea_list_load_effects",
+        "idea_run_calculation",
+        "idea_get_check_results",
+        "idea_check_model",
+        "idea_close_project",
+    }
 
     listed = {tool["name"]: tool for tool in rpc.request("tools/list", {})["tools"]}
-    assert set(listed) == set(entries)
+    # No argv keeps the T2a nine-tool listing; schemas.json holds all 51 pinned tools.
+    assert set(listed) == recording_tools
+    entries = {name: entries[name] for name in listed}
     for name, entry in entries.items():
         assert listed[name]["inputSchema"] == entry["input_schema"]
         assert listed[name]["outputSchema"] == entry["output_schema"]
