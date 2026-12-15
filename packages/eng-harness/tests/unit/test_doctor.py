@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -13,6 +12,7 @@ from typing import Any
 import pytest
 from eng_contract.store import FakeLocationProbe, LocationClass
 from fakes.sasaah_idea.server import DEFAULT_INSTALLED, DEFAULT_SERVICE, SCRIPT_TOOL, TOOLS
+from helpers.tasklog_git import git
 
 from eng_harness.adapters import Allowlist
 from eng_harness.servers import ServersConfig
@@ -1649,21 +1649,11 @@ def _git_checkout(base: Path) -> tuple[Path, str, str]:
     years.mkdir(parents=True)
     (years / "2026.toml").write_text("", encoding="utf-8")
 
-    def git(*args: str) -> str:
-        identity = ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"]
-        done = subprocess.run(  # noqa: S603  # B-739: fixture git in the doctor checkout
-            ["git", *identity, *args],  # noqa: S607
-            cwd=base,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        return done.stdout.strip()
-
-    git("init", "-q")
-    git("add", "uv.lock")
-    git("commit", "-q", "-m", "pin")
-    return base, git("rev-parse", "HEAD"), _sha(base / "uv.lock")
+    identity = ("-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
+    git(base, *identity, "init", "-q")
+    git(base, *identity, "add", "uv.lock")
+    git(base, *identity, "commit", "-q", "-m", "pin")
+    return base, git(base, *identity, "rev-parse", "HEAD").strip(), _sha(base / "uv.lock")
 
 
 def _write_revit_mcp(
