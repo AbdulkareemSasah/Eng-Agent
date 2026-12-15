@@ -176,7 +176,7 @@ tasks:
     tests_first:
       - "packages/eng-harness/tests/contract/test_csi_allowlist.py::test_etabs_entries_retired"
     covers: [AC21]
-    depends_on: [T7, T8, T11, T12]  # T11: the cycle's ETABS path (spec Q9); T12: its edits, save and restore (spec 4.11); the CSI ETABS entries retire only once the cycle no longer calls csi_* on an ETABS run (amendments B-727, B-731)
+    depends_on: [T7, T8, T11, T12, T14]  # T11: the cycle's ETABS path (spec Q9); T12: its edits, save and restore (spec 4.11); T14: design results stored as harness.csi_design_results/1 for the cycle's host verdicts (spec AC28, amendment B-830); the CSI ETABS entries retire only once the cycle no longer calls csi_* on an ETABS run (amendments B-727, B-731)
   - id: T10
     title: Composed reads etabs_read_model_state and etabs_read_analysis_messages through EtabsToolPort
     files:
@@ -242,6 +242,26 @@ tasks:
       - "packages/eng-harness/tests/workflow/adapters/test_etabs_build_ports.py::test_composed_read_served_through_build_ports"
     covers: [AC27]
     depends_on: [T3, T5, T6, T10]  # T3 EtabsHostPort; T5 and T6 EtabsToolPort builders and readers; T10 the composed reads
+  - id: T14
+    # Amendment (B-830, documents only): host design results as raw CSI rows (spec Q10, AC28, 4.7). The edit cycle's
+    # step 14 harness.host_design_verdicts accepts only harness.csi_design_results/1; the sap2000-mcp adapter already
+    # stores its design results under that kind, raw, never a verdict (spec 0018), and this task does the same for
+    # etabs_get_design_results. The assertion of etabs.design_results/1 in tests/workflow/test_etabs_cycle.py follows
+    # this spec change: it is the spec change, not a weakened test.
+    title: Host design results as harness.csi_design_results/1 (spec AC28)
+    files:
+      - "packages/eng-harness/src/eng_harness/adapters/etabs_mcp/_tools.py"  # a RESULT_READERS entry storing the rows as harness.csi_design_results/1, raw (spec 4.7)
+      - "packages/eng-harness/src/eng_harness/adapters/etabs_mcp/_allowlist.toml"  # the result_kind of etabs_get_design_results becomes harness.csi_design_results/1
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_results.py"  # the new AC28 test
+      - "packages/eng-harness/tests/workflow/test_etabs_cycle.py"  # its assertion of the stored kind follows this spec change (see the comment above)
+      - "packages/eng-harness/tests/unit/adapters/test_allowlist.py"  # pins the allowlist row of etabs_get_design_results, whose result_kind follows the allowlist change above
+    max_changed_lines: 80
+    max_sessions: 2
+    tests_first:
+      - "packages/eng-harness/tests/workflow/adapters/test_etabs_results.py::test_design_results_stored_as_csi_rows"
+    covers: [AC28]
+    depends_on: [T6, T11]  # T6: the result readers; T11: the cycle's design-results step that reads the stored rows (spec Q9)
 ---
 
 # Implementation plan: ETABS through etabs-mcp
@@ -331,7 +351,8 @@ evidence), the gap tests they replace are updated because the accepted behavior 
 changed to pass), and the CSI allowlist loses its ETABS entries with the ETABS fingerprint re-pinned (AC21). If the
 live check shows that a gap cannot close, this task records that instead and the gap stays. T9 also waits for T11
 (amendment B-727) and T12 (amendment B-731): the entries retire only once the edit cycle edits, saves and restores
-through `etabs-mcp`.
+through `etabs-mcp`. It also waits for T14 (amendment B-830): the cycle's host verdicts read design results that
+ETABS reaches through `etabs-mcp`.
 
 **T10 Composed reads** (spec §4.10, AC22 to AC24; amendment B-727). The two adapter-local tools over the T4 reader
 (state) and `etabs_read_table` (messages): the eight neutral kinds plus the status kind as the parts of the first,
@@ -361,6 +382,14 @@ reads, with the same `ServerManager`, `ServerCheck` and lock shape as the CSI an
 rule and the allowlist fingerprint check stay as T1 fixed them. The `tests_first` pair fails at the merge base,
 because the dispatch guard raises `ConfigError` for the adapter. Exact files are in the tasks list above.
 
+**T14 Host design results as `harness.csi_design_results/1`** (spec §4.7, AC28, Q10; amendment B-830). A
+`RESULT_READERS` entry in `_tools.py` stores the `etabs_get_design_results` rows as `harness.csi_design_results/1`,
+raw and unchanged, never a verdict, and the allowlist's `result_kind` for the tool becomes that kind, so the edit
+cycle's step 14 `harness.host_design_verdicts` reads an etabs-mcp run's design results as it reads a CSI run's (the
+sap2000-mcp pattern of spec 0018); shear-wall and slab results stay raw. The new test fails at the base, where the
+rows store as `etabs.design_results/1`. The assertion of that kind in `tests/workflow/test_etabs_cycle.py` follows
+this spec change: it is the spec change, not a weakened test. Exact files are in the tasks list above.
+
 ## 3. Dependencies
 
 - Runtime: none new (`mcp`, `eng-contract`, `pydantic` as in plan 0002). Development: none new (spec Q4: the committed
@@ -375,6 +404,8 @@ because the dispatch guard raises `ConfigError` for the adapter. Exact files are
 - Ordering (amendment B-736): T13 wires the `etabs-mcp` dispatch in `build_ports` after T3, T5, T6 and T10; it is
   first of the four B-736 wiring tasks, which share `adapters/__init__.py` and land in plan order 0016, 0018, 0017,
   0022.
+- Ordering (amendment B-830): T14 stores the design results as `harness.csi_design_results/1` after T6 (the result
+  readers) and T11 (the cycle's design-results step); T9 runs after T14.
 - Owner decisions that do not block T1 to T7: Q1 to Q8 of the spec (the recommendations are implemented).
 
 ## 4. Verification
