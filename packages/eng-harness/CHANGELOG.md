@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- B-764 (plan 0019 T3): parse Revit-MCP structured reply envelopes, map pinned server warnings and provenance, and convert supported metric suffixes through `eng_contract.units`.
 - B-831 (plan 0016 T14): the ETABS steel and concrete design rows of `etabs_get_design_results` store raw and unchanged as `harness.csi_design_results/1` (never a verdict), so `harness.host_design_verdicts` maps one host verdict per row.
 - B-748 (plan 0019 T2): the packaged `revit-mcp` allowlist (`adapters/revit/_allowlist_mcp.toml`): the closed 31-tool list of spec 0019 section 4.4 with kind, timeout class, effect, action, confirm (approved only on the destructive `revit_apply_document_checkpoint`) and read-back per entry, `units = "none"` throughout, the header pinning the revit-mcp commit `f07b31ec17d8c10f560000f48020027c79f8e858` and the `Revit` role fingerprint over the 31 registry schemas, and the synthetic fake under `tests/fakes/revit_mcp/` serving the documented tool list and the server-info and model-status replies.
 - B-872 (plan 0022 T8): the generic-mcp dispatch in `build_ports`: a `generic-mcp` section loads its reviewed profile and gets a lazy tool port that builds the `GenericToolPort` at its first profiled use from the live `tools/list` (an unprofiled tool is refused from the profile with nothing sent), plus a run host port with no host program whose `preflight` is the profile build check and whose drawing lifecycle methods raise `NotImplementedGap` `G-0022-H1` (`adapters/__init__.py`).
