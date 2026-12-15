@@ -28,7 +28,7 @@ if sys.platform == "win32":
     def test_real_probe_classifies_temp_folder_on_fixed_drive_as_local(tmp_path: Path) -> None:
         api = CtypesWinApi()
         if api.drive_type(tmp_path.anchor) not in (3, 6):  # DRIVE_FIXED / DRIVE_RAMDISK (winbase.h)
-            pytest.skip("pytest temp folder is not on a fixed or ramdisk drive")
+            pytest.skip("pytest temp folder is not on a fixed or ramdisk drive (B-847); expires 2027-12-31")
         assert WindowsProbe(api, {}).classify(tmp_path) is LocationClass.LOCAL
 
     @pytest.mark.windows

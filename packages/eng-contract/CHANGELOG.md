@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix (lane 11, ratchet): the Windows probe temp-folder skip reason carries `(B-847); expires 2027-12-31` (RT002/RT003), and the gate skip count for this package rises to the actual 1.
 - Fix: the Windows location probe classifies a fixed-drive folder as `LOCAL` when `CfGetSyncRootInfoByPath` returns `HRESULT_FROM_WIN32(ERROR_INVALID_FUNCTION)` (0x80070001, winerror.h), which means the Cloud Files filter is not attached to the volume and the volume cannot hold a sync root (lane 8; spec 0001 section 4.5.2 rule 5 deviation, to be added to the spec rule list).
 
 - Basis paths: the last segment of a `basis.design_basis/1` field path may end with one unit suffix of `units.QUANTITY_KINDS` written as the table writes it (`compare.stress_MPa`, `bounds.w_kN_m`, `limits.drift_ratio`); the pattern is built from the table, and the `basis.design_basis-1` schema snapshot is regenerated. Every path valid before stays valid, so the kind stays `/1` in the unreleased 0.1.0 (owner decision OQ-Q44, spec 4.10.2, AC48a; B-464, plan task T19).

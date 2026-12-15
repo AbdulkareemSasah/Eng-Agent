@@ -906,9 +906,9 @@ def test_compare_loads_readback_tolerance_boundary_and_per_field() -> None:
     assert f"reads {beyond}" in bad[0].message
     assert f"requested {wanted}" in bad[0].message
 
-    # wanted == 0 uses scale 1.0 (spec relative tolerance against unit scale when requested is zero)
+    # wanted == 0 must read back exactly zero; no absolute scale is defined (spec 0014)
     zero_req = [{"name": "LE1", "forcesOnSegments": [_seg(1, 0.0)]}]
-    zero_ok = [{"name": "LE1", "forcesOnSegments": [_seg(1, 0.0, n=tol)]}]
+    zero_ok = [{"name": "LE1", "forcesOnSegments": [_seg(1, 0.0, n=0.0)]}]
     assert checks.compare_loads_readback(requested=zero_req, got=zero_ok, tolerance_ratio=tol, connection="CON1") == []
     zero_bad = [{"name": "LE1", "forcesOnSegments": [_seg(1, 0.0, n=math.nextafter(tol, math.inf))]}]
     zero_issues = checks.compare_loads_readback(
@@ -939,6 +939,53 @@ def test_compare_loads_readback_tolerance_boundary_and_per_field() -> None:
         assert len(issues) == 1
         assert issues[0].code == "READBACK_MISMATCH"
         assert f"field {force}" in issues[0].message
+
+
+def test_compare_loads_readback_requested_zero_must_read_back_exactly_zero() -> None:
+    """AC10: a requested zero reads back only as exact zero; no absolute tolerance is defined.
+
+    A small non-zero read-back (1e-6, far inside the old invented ``ratio x 1`` scale) is a
+    `READBACK_MISMATCH`, while the relative comparison for a non-zero request is unchanged.
+    """
+    from eng_harness.adapters.idea import _checks as checks
+
+    zero_req = [{"name": "LE1", "forcesOnSegments": [_seg(1, 0.0)]}]
+    assert (
+        checks.compare_loads_readback(
+            requested=zero_req,
+            got=[{"name": "LE1", "forcesOnSegments": [_seg(1, 0.0, n=0.0)]}],
+            tolerance_ratio=0.01,
+            connection="CON1",
+        )
+        == []
+    )
+    tiny = checks.compare_loads_readback(
+        requested=zero_req,
+        got=[{"name": "LE1", "forcesOnSegments": [_seg(1, 0.0, n=1e-6)]}],
+        tolerance_ratio=0.01,
+        connection="CON1",
+    )
+    assert [issue.code for issue in tiny] == ["READBACK_MISMATCH"]
+    assert "field n reads 1e-06, requested 0.0" in tiny[0].message
+
+    # Relative case unchanged: within ratio x |wanted| passes, beyond it mismatches.
+    nonzero_req = [{"name": "LE1", "forcesOnSegments": [_seg(1, 0.0, n=1000.0)]}]
+    assert (
+        checks.compare_loads_readback(
+            requested=nonzero_req,
+            got=[{"name": "LE1", "forcesOnSegments": [_seg(1, 0.0, n=1005.0)]}],
+            tolerance_ratio=0.01,
+            connection="CON1",
+        )
+        == []
+    )
+    beyond = checks.compare_loads_readback(
+        requested=nonzero_req,
+        got=[{"name": "LE1", "forcesOnSegments": [_seg(1, 0.0, n=1010.000001)]}],
+        tolerance_ratio=0.01,
+        connection="CON1",
+    )
+    assert [issue.code for issue in beyond] == ["READBACK_MISMATCH"]
 
 
 def test_require_confirmed_map_accepts_all_minus_one_signs() -> None:
