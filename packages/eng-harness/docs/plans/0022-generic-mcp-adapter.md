@@ -148,7 +148,7 @@ tasks:
     tests_first:
       - "packages/eng-harness/tests/contract/test_cli_allowlist.py::test_dxf_prep_entries_retired"
     covers: []
-    depends_on: [T5, T6]
+    depends_on: [T5, T6, T10]
   - id: T8
     # Amendment (B-736, documents only): the generic-mcp dispatch branch of build_ports. The four B-736 wiring
     # tasks share adapters/__init__.py and land in plan order 0016, 0018, 0017, 0022, so this task is last.
@@ -167,6 +167,44 @@ tasks:
       - "packages/eng-harness/tests/workflow/adapters/test_generic_build_ports.py::test_generic_host_port_has_no_host_program"
     covers: [AC15, AC16]
     depends_on: [T1, T3, T4]  # T1 profile loader and section; T3 GenericToolPort; T4 reconcile and read-back; external: plan 0017 T15 (safe wiring) lands first
+  - id: T9
+    # Amendment B-871: the drawing-session host port over a profiled file-based server (spec §4.10), closing G-0022-H1.
+    title: Drawing-session host port over a profiled server (closes G-0022-H1)
+    files:
+      - "packages/eng-harness/src/eng_harness/adapters/generic_mcp/_profile.py"  # the [session] table
+      - "packages/eng-harness/src/eng_harness/adapters/generic_mcp/_hostport.py"  # new: the drawing-session host port
+      - "packages/eng-harness/src/eng_harness/adapters/__init__.py"  # the generic branch uses it when the profile has [session]
+      - "packages/eng-harness/src/eng_harness/adapters/generic_mcp/profiles/dxf_mcp.toml"  # its [session] table
+      - "packages/eng-harness/pyproject.toml"  # public_modules entry if the gate needs one for the new module, as T1 did
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/tests/fakes/generic_mcp/**"  # the fake gains a status tool and a save-as tool with the dxf reply shape
+      - "packages/eng-harness/tests/contract/test_generic_profile.py"
+      - "packages/eng-harness/tests/unit/adapters/test_profile.py"
+      - "packages/eng-harness/tests/workflow/adapters/test_generic_session.py"
+      - "packages/eng-harness/tests/workflow/adapters/test_generic_build_ports.py"
+    max_changed_lines: 300
+    max_sessions: 3
+    tests_first:
+      - "packages/eng-harness/tests/workflow/adapters/test_generic_session.py::test_working_copy_opens_copy_with_confirmed_units"
+      - "packages/eng-harness/tests/workflow/adapters/test_generic_session.py::test_import_extension_converts_or_refuses"
+      - "packages/eng-harness/tests/workflow/adapters/test_generic_session.py::test_state_from_status_and_unexpected_reply"
+      - "packages/eng-harness/tests/workflow/adapters/test_generic_session.py::test_save_as_revision_and_restore_hash_check"
+      - "packages/eng-harness/tests/workflow/adapters/test_generic_session.py::test_reopen_after_restart_checks_hash"
+    covers: [AC17, AC18, AC19]
+    depends_on: [T6, T8]
+  - id: T10
+    # Amendment B-871: the fake-host drawing cycle and the spec §12 list in docs/local-testing.md.
+    title: Fake-host drawing cycle and the §12 local-testing list
+    files:
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/docs/local-testing.md"  # the spec §12 L1 to L10 list, each with the exact owner steps
+      - "packages/eng-harness/tests/workflow/test_generic_cycle.py"
+    max_changed_lines: 120
+    max_sessions: 2
+    tests_first:
+      - "packages/eng-harness/tests/workflow/test_generic_cycle.py::test_cycle_steps"
+    covers: [AC20]
+    depends_on: [T9]
 ---
 
 # Implementation plan: generic MCP adapter and the dxf-mcp profile
@@ -187,6 +225,17 @@ the loop on observability (doctor rows, record mode, the build-mismatch engine s
 real profile (`dxf-mcp`, first in the owner's order of work) with its contract tests against the documented
 schemas at the pinned commit. T7 is the owner's live check, which closes the drawing-read half of plan 0002
 T16 and the drawing-routing half of T19b on the recorded replies and retires the CLI `dxf-prep` entries.
+
+Settlement of plan 0021 (amendment B-871): this plan superseded plan 0021 T1, T2 and the ToolPort halves of
+T3 to T6; of the rest, nothing remains to build for 0021 T4 and T5 reader and candidate mappings (reads pass
+through the profile unchanged, spec §4.5 and §7: no canonical model), 0021 T6 edits, batch limit, read-back
+and reconcile (T3 and T4), 0021 T7 conversion hashing (the server reports each output's SHA-256 and size in
+the reply's file provenance, which passes through), the crash matrix (T4 `test_generic_resume.py`), the
+recordings contract tests and the doctor rows (T5), or 0021 T8 (T7); 0021 AC20 (both drawing readers in one
+run) is not carried over, because a `generic-mcp` section refuses `[cli_tools.*]` like every standalone
+branch and T7 retires `dxf-prep`; still to build are T9, the drawing-session host port (0021 T3's HostPort
+half, closing gap `G-0022-H1`), and T10, the fake-host drawing cycle (0021 T7 `test_cycle_steps`) and the
+spec §12 list in `docs/local-testing.md` (T5's prose promised it but its files did not list that document).
 
 Every task is test-first: its first commit is `test:` with the tests in `tests_first`, failing on `build/v1`
 (process/05 §9). Each task adds a `CHANGELOG.md` line. No public module is added (everything is internal), so
@@ -263,6 +312,19 @@ dispatch guard raises `ConfigError` for the adapter. The branch starts no proces
 the drawing lifecycle methods raising `NotImplementedGap` `G-0022-H1` (spec §4.9, amendment B-870). Exact
 files are in the tasks list above.
 
+**T9 Drawing sessions** (spec §4.10, AC17 to AC19; amendment B-871). The profile gains an optional
+`[session]` table naming a profiled file-based server's session tools; with no `[session]` table the run
+host port keeps the `G-0022-H1` gap. The new `_hostport.py` implements the spec 0021 §4.4 Port methods that
+still apply over those tools (working copy with confirmed units or import conversion, status and units,
+check, save-as revision and hash-checked restore, reopen after restart), and the generic branch uses it when
+the profile has `[session]`; the `dxf_mcp.toml` profile gains its table, and the generic fake gains a status
+tool and a save-as tool with the dxf reply shape. Exact files are in the tasks list above.
+
+**T10 Drawing cycle** (spec AC20, §12; amendment B-871). The fake-host drawing cycle through the real engine
+over `build_ports` and the generic fake (open working copy, a write under approval, check, save, close), and
+the spec §12 L1 to L10 list in `docs/local-testing.md`, each with the exact owner steps. T7's live check runs
+only after this task, so its `depends_on` gains T10.
+
 ## 3. Dependencies
 
 - Runtime: none new (`mcp`, `eng-contract`, `pydantic` as in plan 0002); the Q1 validator (`jsonschema`) is a
@@ -277,6 +339,8 @@ files are in the tasks list above.
 - Ordering (amendment B-736): T8 wires the `generic-mcp` dispatch in `build_ports` after T1, T3 and T4 and after
   the plan 0017 wiring task T15; the four B-736 wiring tasks share `adapters/__init__.py` and land in plan order
   0016, 0018, 0017, 0022.
+- Ordering (amendment B-871): T9 edits `adapters/__init__.py` after T8 (its `depends_on` is `[T6, T8]`), T10
+  depends on T9, and T7's `depends_on` gains T10 so the owner's live check runs after the full drawing path exists.
 - Owner decisions that do not block T1 to T6: Q1 to Q7 of the spec (the recommendations are implemented).
 
 ## 4. Verification
@@ -299,4 +363,7 @@ Each task is one squash-merged pull request into `build/v1`; reverting it remove
 changes the `build_ports` adapter selection: its revert restores the CSI-only selection, and the plan 0002
 suite (with the tests T1 adapts) is its regression test. T6's revert removes the profile file and its tests;
 nothing here writes to a host program in CI. A wrong reply field is fixed forward in the profile data; a
-server pin the profile was not tested with is refused by the build check rather than run.
+server pin the profile was not tested with is refused by the build check rather than run. T9's revert removes
+the `[session]` table and the drawing-session host port and restores the `G-0022-H1` gap in the generic
+branch. T10's revert removes only the cycle test and the `docs/local-testing.md` list, leaving the drawing
+path itself in place.

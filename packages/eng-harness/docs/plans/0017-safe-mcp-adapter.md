@@ -299,9 +299,9 @@ tasks:
     # (spec 0010 Q36, spec 0017 AC27, §4.11). T13 creates _tools.py with the composed local; this task adds the
     # allowlisted builders and readers over the merged T6 to T8 modules (no reimplementation). Refactor the T6
     # _edits.py writer into reusable prepare and single-batch-send operations while preserving its existing entrypoints;
-    # only the T6 entrypoints and T14 adapter code invoke the private helpers, never T11. Each write batch is one
+    # only the T6 entrypoints and T14 adapter code invoke the private helpers, never plan 0010 T11. Each write batch is one
     # engine-journaled ctx.tool operation
-    # and receives that call's op_id; no hidden batching or block-minted/manual op_id. T11 validates through T13 state.
+    # and receives that call's op_id; no hidden batching or block-minted/manual op_id. plan 0010 T11 validates through T13 state.
     # Persist the pre-write punch-dimension snapshot through the existing durable ledger pre-image path. The allowlist
     # gains the served entries with the fingerprint re-pinned, and T1's test_core_and_file_entries is extended.
     title: SafeToolPort serving writes, save, analysis and result reads through ctx.tool
@@ -314,6 +314,8 @@ tasks:
       - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_loads.py"  # retain/focus T6 entrypoint and prevalidation coverage
       - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_edits.py"  # retain T6 pattern/combination entrypoint coverage
       - "packages/eng-harness/tests/unit/adapters/test_safe_mcp_allowlist.py"  # extend test_core_and_file_entries with the served tools (spec change, amendment B-735)
+      - "packages/eng-harness/tests/fakes/safe_mcp/schemas.json"  # documented schemas of the served entries at the pinned commit (amendment B-811)
+      - "packages/eng-harness/tests/unit/servers/test_buildcheck.py"  # _SAFE_FINGERPRINT re-pinned with the allowlist (amendment B-811)
       - "packages/eng-harness/CHANGELOG.md"
       - "packages/eng-harness/pyproject.toml"  # R1 entry for the port module (wrong-tool serving is R1, as the CSI tool port)
     max_changed_lines: 300
@@ -466,16 +468,16 @@ existing maximum of 500 rows, in `(joint, pattern)` order, with all input rows v
 (validation, `(joint, pattern)` ordering and ≤500-row chunking without a send) and single-batch send operations that
 take the engine-supplied `op_id`; preserve `SafeEditWriter`'s existing public entrypoints and their behavior by routing
 them through those operations. Private helper calls are limited to those T6 entrypoints and T14 adapter code (`_tools.py`);
-T11 never imports or calls the private helper and cannot supply an `op_id`. T14 serializes one prepared neutral batch
+plan 0010 T11 never imports or calls the private helper and cannot supply an `op_id`. T14 serializes one prepared neutral batch
 with the existing `_item` conversion and sends precisely that batch.
 
-For `safe_assign_joint_loads`, the T11 caller validates the whole typed `JointLoads` payload before the first `ctx.tool`
+For `safe_assign_joint_loads`, the plan 0010 T11 caller validates the whole typed `JointLoads` payload before the first `ctx.tool`
 call using T13's composed state: reject duplicate `(joint, pattern)` keys, reject each missing joint or pattern before
 any batch is sent, retain the per-zero-row `ZERO_LOAD_CLEARED` warning behavior, and retain `JointLoads` schema
 validation of values. It then sorts and slices the neutral rows in `(joint, pattern)` order into batches of at most 500
 without serializing host fields; each batch becomes one `ctx.tool` call. The adapter's private `_edits.py` operation
-performs the existing wire conversion and single-batch send. T11 continues to depend on T14, while T14 does not depend
-on T11, so there is no cycle and no added tool or unsupported prepare-only surface.
+performs the existing wire conversion and single-batch send. plan 0010 T11 continues to depend on T14, while T14 does not depend
+on plan 0010 T11, so there is no cycle and no added tool or unsupported prepare-only surface.
 
 For each assignment batch, capture the pre-write `x_dim_mm` and `y_dim_mm` values by `(joint, pattern)` and durably
 store that snapshot as the ledger pre-image before sending; reconciliation and resume use that recorded pre-image,

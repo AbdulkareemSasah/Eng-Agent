@@ -199,6 +199,7 @@ tasks:
       - "packages/eng-harness/src/eng_harness/tasklog/_check.py"  # TLC008
       - "packages/eng-harness/tests/helpers/tasklog_git.py"
       - "packages/eng-harness/tests/unit/tasklog/test_tasklog_commit.py"
+      - ".gate/ratchet.json"  # amendment B-846: eng-harness noqa +1 for the git runner in _git.py (S603); it runs add, restore --staged and commit with an environment cleared of inherited GIT_* variables (GIT_DIR, GIT_INDEX_FILE, GIT_WORK_TREE, GIT_AUTHOR_*, GIT_COMMITTER_*), which the read-only _worktree._git cannot do, so the commit never reaches the owner's checkout (AC14) and always carries the log identity (AC25); T7b, T8b and T12b reuse it
     max_changed_lines: 280
     max_sessions: 2
     tests_first:
