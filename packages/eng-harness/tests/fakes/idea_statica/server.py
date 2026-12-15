@@ -320,7 +320,6 @@ def _json_copy(value: Any) -> Any:
     return json.loads(json.dumps(value))
 
 
-
 class State:
     """One session, seeded connections/results, joint link and in-memory oplog."""
 
