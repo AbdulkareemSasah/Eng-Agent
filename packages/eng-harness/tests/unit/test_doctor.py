@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+import subprocess
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -1541,3 +1542,382 @@ def test_safe_mcp_checks_and_output(tmp_path: Path) -> None:
         assert code == 1, detail
         assert "fail | safe_get_server_info safe | " in broken, detail
         assert detail in broken, detail
+
+
+def _git_checkout(base: Path) -> tuple[Path, str, str]:
+    """A throwaway revit-mcp checkout: committed `uv.lock`, HEAD, and `versions/2026.toml` (spec 0019 §4.3)."""
+    base.mkdir(parents=True)
+    (base / "uv.lock").write_bytes(b"# revit-mcp uv.lock fixture\n")
+    years = base / "src" / "revit_mcp" / "versions"
+    years.mkdir(parents=True)
+    (years / "2026.toml").write_text("", encoding="utf-8")
+
+    def git(*args: str) -> str:
+        identity = ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"]
+        done = subprocess.run(  # noqa: S603  # B-739: fixture git in the doctor checkout
+            ["git", *identity, *args],  # noqa: S607
+            cwd=base,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return done.stdout.strip()
+
+    git("init", "-q")
+    git("add", "uv.lock")
+    git("commit", "-q", "-m", "pin")
+    return base, git("rev-parse", "HEAD"), _sha(base / "uv.lock")
+
+
+def _write_revit_mcp(
+    path: Path,
+    command: str,
+    checkout: str,
+    commit: str,
+    lock: str,
+    install: str,
+    *,
+    version: str = "1.0.0rc1",
+    host_instance: str | None = None,
+    allow_dirs: tuple[str, ...] = (),
+    timeout_long: int = 600,
+    call_timeout_s: int = 1200,
+) -> None:
+    """Minimal `[servers.revit]` section for revit-mcp (spec 0019 section 4.2)."""
+    args = [
+        "run",
+        "--project",
+        checkout,
+        "revit-mcp",
+        "serve",
+        "--timeout-fast",
+        "10",
+        "--timeout-normal",
+        "60",
+        "--timeout-long",
+        str(timeout_long),
+    ]
+    for directory in allow_dirs:
+        args += ["--allow-dir", directory]
+    lines = [
+        "[servers.revit]",
+        'adapter = "revit-mcp"',
+        f"command = {json.dumps(command)}",
+        f"args = {json.dumps(args)}",
+        f"checkout = {json.dumps(checkout)}",
+        'toolsets = ["core", "read", "structure_read", "families", "file", "edit"]',
+    ]
+    if host_instance is not None:
+        lines.append(f'host_instance = "{host_instance}"')
+    lines += [
+        "audit_log = false",
+        "client_grace_s = 5",
+        "shutdown_grace_s = 1",
+        f'build = {{ server_commit = "{commit}", uv_lock_sha256 = "{lock}", version = "{version}" }}',
+        'host_key = "revit"',
+        "",
+        "[servers.revit.roles.main]",
+        'classes = ["session", "call", "long"]',
+        f"call_timeout_s = {call_timeout_s}",
+        "",
+        "[host_programs.revit]",
+        'executables = ["Revit.exe"]',
+        f"install_dirs = [{json.dumps(install)}]",
+        "",
+    ]
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def _revit_mcp_allowlist() -> Any:
+    """The packaged revit-mcp allowlist, loaded as data (no loader ships in the adapter yet)."""
+    import importlib.resources
+
+    from eng_harness.adapters._allowlist import load_allowlist
+
+    text = (
+        importlib.resources.files("eng_harness.adapters.revit")
+        .joinpath("_allowlist_mcp.toml")
+        .read_text(encoding="utf-8")
+    )
+    return load_allowlist(text, "revit/_allowlist_mcp.toml")
+
+
+def _revit_mcp_status(
+    version: str = "1.0.0rc1", *, pid: int = 4242, year: int = 2026, document: str = "Tower.rvt"
+) -> dict[str, Any]:
+    """A `revit_get_server_info` success envelope in the fake's shape (only what the doctor rows read)."""
+    return {
+        "ok": True,
+        "kind": "revit.server_info/1",
+        "summary": {"count": 1},
+        "data": {
+            "server_version": version,
+            "protocol_version": "1",
+            "toolsets": ["core", "read", "structure_read", "families", "file", "edit"],
+            "connected": True,
+            "instances": [
+                {
+                    "pid": pid,
+                    "revit_year": year,
+                    "addin_version": "1.0.0.0",
+                    "channel": f"revit-mcp-{pid}",
+                    "documents": [],
+                }
+            ],
+            "capabilities": {},
+            "plans_count": 0,
+        },
+        "complete": True,
+        "warnings": [],
+        "provenance": {
+            "tool": "revit-mcp/revit_get_server_info",
+            "tool_version": version,
+            "host": {
+                "program": "Revit",
+                "version": str(year),
+                "pid": pid,
+                "addin_version": "1.0.0.0",
+                "document": document,
+                "model_id": "mdl_fake0001",
+                "model_revision": 41,
+            },
+        },
+    }
+
+
+def _revit_mcp_model_status(document: str = r"C:\models\Tower.rvt") -> dict[str, Any]:
+    """A `revit_get_model_status` success envelope in the fake's shape."""
+    return {
+        "ok": True,
+        "kind": "revit.model_status/1",
+        "summary": {"count": 1},
+        "data": {
+            "connected": True,
+            "model_id": "mdl_fake0001",
+            "document": document,
+            "path": document,
+            "model_revision": 41,
+            "dirty": False,
+            "workshared": False,
+        },
+        "complete": True,
+        "warnings": [],
+        "provenance": {
+            "tool": "revit-mcp/revit_get_model_status",
+            "tool_version": "1.0.0rc1",
+            "host": {"program": "Revit", "version": "2026", "pid": 4242, "document": "Tower.rvt"},
+        },
+    }
+
+
+def test_revit_mcp_checks(tmp_path: Path) -> None:
+    """AC27: the revit-mcp doctor rows for checkout, pin, fingerprint, bound instance, approval mode,
+    allowed dirs, open document and the timeout-long backstop; a fail gives exit 1."""
+    import eng_harness.doctor as doctor
+
+    # The injected allowlist is re-pinned on the throwaway checkout's HEAD, so the pin row compares
+    # the section, the checkout HEAD and the allowlist commit on the same commit (the packaged
+    # allowlist commit itself is checked by the allowlist tests and by `_doctor_allowlist`).
+    checkout, head, lock = _git_checkout(tmp_path / "revit-mcp")
+    allow = _revit_mcp_allowlist().model_copy(update={"sasaah_commit": head})
+    uv = tmp_path / "uv"
+    uv.write_bytes(b"uv-bytes")
+    install = tmp_path / "Revit"
+    install.mkdir()
+    models = tmp_path / "models"
+    models.mkdir()
+    home = tmp_path / "home"
+    (home / ".local" / "state" / "eng" / "locks").mkdir(parents=True)
+    config = tmp_path / "harness.toml"
+    fake = Path(__file__).resolve().parents[1] / "fakes" / "revit_mcp" / "schemas.json"
+    schemas = {tool["name"]: tool["input_schema"] for tool in json.loads(fake.read_text(encoding="utf-8"))["tools"]}
+    _write_revit_mcp(
+        config, str(uv), str(checkout), head, lock, str(install), host_instance="4242", allow_dirs=(str(models),)
+    )
+
+    def which(name: str) -> str | None:
+        return "/usr/bin/uv" if name in {"uv", str(uv)} else None
+
+    def run_with(
+        status: dict[str, Any] | None,
+        tools: Mapping[str, Any],
+        model_status: dict[str, Any] | None = None,
+        *,
+        error: str | None = None,
+    ) -> tuple[int, str]:
+        fact = doctor.RoleFacts(dict(tools), status, error)
+        if model_status is not None and "model_status" in doctor.RoleFacts.__dataclass_fields__:
+            from dataclasses import replace
+
+            fact = replace(fact, model_status=model_status)
+        facts = {("revit", "main"): fact}
+        deps = _deps(
+            doctor,
+            home,
+            which=which,
+            programs=_Dirs({str(install)}),
+            roles=_Roles(facts),
+            allowlist_for=lambda _adapter: allow,
+            inspector=_Procs({}),
+        )
+        return _run(doctor, config, deps, json_output=False, show_paths=False)
+
+    code, table = run_with(_revit_mcp_status(), schemas, _revit_mcp_model_status())
+    assert code == 0, table
+    lines = [line.split(" | ", 2) for line in table.splitlines()]
+    assert [item[1] for item in lines] == [
+        "uv and Python",
+        "server executable revit",
+        "revit-mcp checkout revit",
+        "revit-mcp pinned build revit",
+        "revit_get_server_info revit",
+        "tool-list fingerprint revit/main",
+        "bound instance revit",
+        "approval mode revit",
+        "allowed dirs revit",
+        "open document revit",
+        "revit-mcp call timeout revit",
+        "installed host programs",
+        "integrity level",
+        "workspace",
+        "timeouts",
+        "lock directory",
+        "unreleased tools",
+    ]
+    assert [item[0] for item in lines] == ["ok"] * 12 + ["skip", "ok", "warn", "ok", "ok"]
+    by_name = {name: (row_status, detail) for row_status, name, detail in lines}
+    assert by_name["server executable revit"][0] == "ok"
+    assert ".git" in by_name["revit-mcp checkout revit"][1]
+    assert head[:12] in by_name["revit-mcp pinned build revit"][1]
+    assert lock[:12] in by_name["revit-mcp pinned build revit"][1]
+    assert "1.0.0rc1" in by_name["revit_get_server_info revit"][1]
+    assert by_name["tool-list fingerprint revit/main"] == ("ok", "matches the allowlist")
+    assert "4242" in by_name["bound instance revit"][1]
+    assert "2026" in by_name["bound instance revit"][1]
+    # The approval mode is reported as not reported by the server, never a fail (spec 0019 §4.2 rule 6).
+    assert by_name["approval mode revit"][0] == "ok"
+    assert "not reported by the server" in by_name["approval mode revit"][1]
+    assert "add-in settings" in by_name["approval mode revit"][1]
+    assert "--allow-dir" in by_name["allowed dirs revit"][1]
+    assert "models" in by_name["allowed dirs revit"][1]
+    assert str(models) not in table
+    assert by_name["open document revit"] == ("ok", "base name Tower.rvt")
+    assert r"C:\models\Tower.rvt" not in table
+    assert "call_timeout_s=1200" in by_name["revit-mcp call timeout revit"][1]
+    assert "600" in by_name["revit-mcp call timeout revit"][1]
+    assert str(checkout) not in table
+    assert checkout.name in table
+
+    # No --allow-dir in args: informational, any absolute path is accepted.
+    _write_revit_mcp(config, str(uv), str(checkout), head, lock, str(install), host_instance="4242")
+    code, none_allowed = run_with(_revit_mcp_status(), schemas, _revit_mcp_model_status())
+    assert code == 0
+    assert "ok | allowed dirs revit | none configured: any absolute path is accepted" in none_allowed
+    _write_revit_mcp(
+        config, str(uv), str(checkout), head, lock, str(install), host_instance="4242", allow_dirs=(str(models),)
+    )
+
+    # Backstop: call_timeout_s not greater than --timeout-long warns, exit stays 0.
+    _write_revit_mcp(
+        config,
+        str(uv),
+        str(checkout),
+        head,
+        lock,
+        str(install),
+        host_instance="4242",
+        allow_dirs=(str(models),),
+        call_timeout_s=600,
+    )
+    code, warned = run_with(_revit_mcp_status(), schemas, _revit_mcp_model_status())
+    assert code == 0
+    assert "warn | revit-mcp call timeout revit |" in warned
+    _write_revit_mcp(
+        config, str(uv), str(checkout), head, lock, str(install), host_instance="4242", allow_dirs=(str(models),)
+    )
+
+    # Pinned commit and lock hash against the checkout and the allowlist.
+    _write_revit_mcp(
+        config, str(uv), str(checkout), "0" * 40, lock, str(install), host_instance="4242", allow_dirs=(str(models),)
+    )
+    code, bad_commit = run_with(_revit_mcp_status(), schemas, _revit_mcp_model_status())
+    assert code == 1
+    assert "fail | revit-mcp pinned build revit |" in bad_commit
+    _write_revit_mcp(
+        config, str(uv), str(checkout), head, "0" * 64, str(install), host_instance="4242", allow_dirs=(str(models),)
+    )
+    code, bad_lock = run_with(_revit_mcp_status(), schemas, _revit_mcp_model_status())
+    assert code == 1
+    assert "fail | revit-mcp pinned build revit |" in bad_lock
+    assert "uv.lock" in bad_lock
+    _write_revit_mcp(
+        config, str(uv), str(checkout), head, lock, str(install), host_instance="4242", allow_dirs=(str(models),)
+    )
+
+    # A checkout without .git fails the checkout row.
+    plain = tmp_path / "plain-checkout"
+    plain.mkdir()
+    (plain / "uv.lock").write_bytes((checkout / "uv.lock").read_bytes())
+    _write_revit_mcp(
+        config, str(uv), str(plain), head, lock, str(install), host_instance="4242", allow_dirs=(str(models),)
+    )
+    code, no_git = run_with(_revit_mcp_status(), schemas, _revit_mcp_model_status())
+    assert code == 1
+    assert "fail | revit-mcp checkout revit |" in no_git
+    assert ".git" in no_git
+    _write_revit_mcp(
+        config, str(uv), str(checkout), head, lock, str(install), host_instance="4242", allow_dirs=(str(models),)
+    )
+
+    # The uv command missing.
+    _write_revit_mcp(
+        config,
+        str(tmp_path / "missing-uv"),
+        str(checkout),
+        head,
+        lock,
+        str(install),
+        host_instance="4242",
+        allow_dirs=(str(models),),
+    )
+    code, gone = run_with(_revit_mcp_status(), schemas, _revit_mcp_model_status())
+    assert code == 1
+    assert "fail | server executable revit |" in gone
+    _write_revit_mcp(
+        config, str(uv), str(checkout), head, lock, str(install), host_instance="4242", allow_dirs=(str(models),)
+    )
+
+    # A live server version other than the pin.
+    code, bad_version = run_with(_revit_mcp_status(version="9.9.9"), schemas, _revit_mcp_model_status())
+    assert code == 1
+    assert "fail | revit_get_server_info revit |" in bad_version
+    assert "9.9.9" in bad_version
+
+    # The bound instance pid and Revit year.
+    code, wrong_pid = run_with(_revit_mcp_status(pid=9999), schemas, _revit_mcp_model_status())
+    assert code == 1
+    assert "fail | bound instance revit |" in wrong_pid
+    assert "4242" in wrong_pid
+    code, wrong_year = run_with(_revit_mcp_status(year=2025), schemas, _revit_mcp_model_status())
+    assert code == 1
+    assert "fail | bound instance revit |" in wrong_year
+    assert "versions/2025.toml" in wrong_year
+
+    # The role was not inspected: status, bound instance and open document fail, fingerprint still reads.
+    code, refused = run_with(None, schemas, None, error="the role was not inspected")
+    assert code == 1
+    assert "fail | revit_get_server_info revit | the role was not inspected" in refused
+    assert "fail | bound instance revit | the role was not inspected" in refused
+    assert "fail | open document revit | the role was not inspected" in refused
+    assert "ok | tool-list fingerprint revit/main | matches the allowlist" in refused
+    assert "ok | approval mode revit |" in refused
+
+    # A missing allowlisted tool and a tampered schema fail the fingerprint.
+    kept = {name: schemas[name] for name in allow.tool_names if name != "revit_list_levels"}
+    code, missing = run_with(_revit_mcp_status(), kept, _revit_mcp_model_status())
+    assert code == 1
+    assert "fail | tool-list fingerprint revit/main | allowlisted tool revit_list_levels is not listed" in missing
+    tampered = dict(schemas, revit_list_levels={"type": "object", "properties": {"other": {}}})
+    code, differs = run_with(_revit_mcp_status(), tampered, _revit_mcp_model_status())
+    assert code == 1
+    assert "fail | tool-list fingerprint revit/main | differs from the allowlist" in differs
