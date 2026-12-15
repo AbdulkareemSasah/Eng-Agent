@@ -11,12 +11,15 @@ constants (`--include-unverified`); it carries no call timeout and no audit log.
 The revit-mcp argv (spec 0019 section 4.2 rule 3) is `command`, `args`, `--host-mode attach`, `--host-instance`
 when set, `--toolsets` always, and `--workspace` when set: the server's timeouts are already in `args`, and the
 server has neither `--call-timeout-sec` nor `--audit-log`.
+The sap2000-mcp argv (spec 0018 section 4.1) is `command` plus `args` only: the section's `args` already carry
+`--host-mode launch`, `--toolsets` and the three server timeouts (validated at load), and the real server has
+neither `--call-timeout-sec` nor `--audit-log` (argparse refuses both).
 Errors: none; a section that is not valid is refused when the configuration is loaded.
 """
 
 from pathlib import Path
 
-from eng_harness.servers._config import _REVIT_MCP_ADAPTER, RoleConfig, ServerConfig
+from eng_harness.servers._config import _REVIT_MCP_ADAPTER, _SAP2000_ADAPTER, RoleConfig, ServerConfig
 
 
 def _revit_mcp_argv(config: ServerConfig) -> list[str]:
@@ -40,6 +43,8 @@ def launch_argv(config: ServerConfig, server: str, role_name: str, role: RoleCon
         return _idea_statica_argv(config, run_dir)
     if config.adapter == _REVIT_MCP_ADAPTER:
         return _revit_mcp_argv(config)
+    if config.adapter == _SAP2000_ADAPTER:
+        return [config.command, *config.args]
     argv = [config.command, *config.args, "--call-timeout-sec", str(role.call_timeout_s)]
     if config.audit_log:
         audit = run_dir / "servers" / f"{server}-{role_name}-audit.jsonl"

@@ -1384,6 +1384,22 @@ call_timeout_s = 10
     assert caught.value.key == "servers.sap2000.roles"
 
 
+def test_sap2000_mcp_classical_ini_preset_forbidden(tmp_path: Path) -> None:
+    """Lane 9b: `--allow-classical-ini-preset` rewrites the owner's SAP2000 ini at launch; a section
+    carrying it is refused like the other attach-mode flags of spec 0018 section 4.1 rule 3."""
+    preset = _sap2000(
+        args=(
+            '"sap2000-mcp", "--host-mode", "launch", "--toolsets", "'
+            + _SAP2000_TOOLSETS
+            + '", "--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200", '
+            + '"--allow-classical-ini-preset"'
+        )
+    )
+    with pytest.raises(ConfigError, match="allow-classical-ini-preset") as caught:
+        load_servers_config(_write(tmp_path, preset))
+    assert caught.value.key == "servers.sap2000.args"
+
+
 _GENERIC_COMMIT = "d" * 40
 _GENERIC_LOCK = "e" * 64
 _GENERIC_VERSION = "0.2.0"

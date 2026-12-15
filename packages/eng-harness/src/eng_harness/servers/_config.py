@@ -198,13 +198,15 @@ _SAFE_TIMEOUT_FLAGS = ("--timeout-fast", "--timeout-normal", "--timeout-long")
 # Toolsets the harness never enables (spec 0017 section 4.1 rule 3: sequencing lives in the harness engine).
 _SAFE_REFUSED_TOOLSETS = frozenset({"plans", "view", "host_design"})
 # Flags a sap2000-mcp section must never carry in `args` (spec 0018 section 4.1 rule 3: runs launch what they
-# close, keep the server backup on, and never address an instance the run did not launch or the engineer's own).
+# close, keep the server backup on, and never address an instance the run did not launch or the engineer's own;
+# `--allow-classical-ini-preset` would let the server rewrite the owner's SAP2000 ini at launch).
 _SAP2000_FORBIDDEN_ARGS = (
     "--allow-replace-model",
     "--keep-host-on-exit",
     "--no-backup",
     "--host-instance",
     "--allow-view-on-attached",
+    "--allow-classical-ini-preset",
 )
 # The server-side timeouts travel in `args`, never as section keys, so no server default ever governs a run.
 _SAP2000_TIMEOUT_FLAGS = ("--timeout-fast", "--timeout-normal", "--timeout-long")
