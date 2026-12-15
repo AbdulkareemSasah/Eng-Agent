@@ -72,6 +72,19 @@ def blob_oid(repo: Path, commit: str, relative_path: str) -> str:
     return git(repo, "rev-parse", f"{commit}:{relative_path}").strip()
 
 
+def make_bare_remote(tmp_path: Path, name: str = "origin.git") -> Path:
+    """Create a local bare repository usable as a task-log remote (plan 0015 T8b)."""
+    bare = tmp_path / name
+    git(tmp_path, "init", "--bare", str(bare))
+    return bare
+
+
+def make_push_repo(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """A valid log worktree whose `origin` is a local bare remote holding the integration branch (T8b)."""
+    repo, worktree = make_commit_repo(tmp_path)
+    return repo, worktree, tmp_path / "origin.git"
+
+
 def make_commit_repo(tmp_path: Path) -> tuple[Path, Path]:
     """A valid log worktree plus a `[tasklog]` harness.toml naming it (plan 0015 T8)."""
     repo, worktree = make_log_worktree(tmp_path, "valid")

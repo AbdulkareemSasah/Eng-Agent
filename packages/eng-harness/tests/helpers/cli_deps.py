@@ -28,7 +28,7 @@ from eng_harness import __version__
 from eng_harness.block import ModelFile, Registry, workflow
 from eng_harness.calc import CalcStatus
 from eng_harness.cli import CliDeps, DoctorRunner, main
-from eng_harness.cli._config import HarnessConfig
+from eng_harness.cli._config import HarnessConfig, TasklogSection
 from eng_harness.cli._wiring import RunPortSet, default_engine_factory
 from eng_harness.decisions.interfaces import DecisionAnswer, DecisionCall, PendingAnswer
 from eng_harness.engine import EngineSettings, RunOutcome, RunRequest, RunStatus
@@ -41,6 +41,7 @@ from eng_harness.pages._answers import bound_sha256
 from eng_harness.pages._security import CSRF_FIELD
 from eng_harness.ports import ApprovalRequest, DecisionPort, HostPort, InputAnswer, InputRequest, RunClass, ToolPort
 from eng_harness.providers import DecisionRuntime, assemble_decision_runtime
+from eng_harness.tasklog._runlink import attach_run_quietly
 from helpers.page_client import PageClient
 
 START_MS = 1_767_225_600_000  # 2026-01-01T00:00:00.000Z
@@ -411,6 +412,8 @@ class Rig:
     shown: list[ApprovalRequest] = field(default_factory=list)  # the approvals the real engine presented
     models: list[tuple[Mapping[str, Path], bool]] = field(default_factory=list)  # `files`, `visible` of each build
     doctor: DoctorRunner | None = None
+    task_attached: list[tuple[str, str, bool]] = field(default_factory=list)  # (task, run, opening) attachments seen
+    real_tasklog: bool = False  # attach runs through the real task-log link instead of recording them
 
     @property
     def workspace(self) -> Path:
@@ -461,6 +464,13 @@ class Rig:
             self.log, Host(cast(SeededIdSource, ids), clock, workspace.root / "runs") if self.real_engine else None
         )
 
+    def _task_attach(
+        self, workspace: Path, section: TasklogSection, task_id: str, run_id: str, clock: Clock, ids: IdSource,
+        *, opening: bool = False, workflow: str = "",
+    ) -> None:  # fmt: skip
+        """Record one task-log attachment instead of writing it (the real link is `attach_run_quietly`)."""
+        self.task_attached.append((task_id, run_id, opening))
+
     def _calc(
         self, config: HarnessConfig, workspace: Workspace, store: ResultStore, run_class: RunClass, clock: Any,
         ids: IdSource,
@@ -482,6 +492,7 @@ class Rig:
         }  # fmt: skip
         if self.doctor is not None:
             fields["doctor"] = self.doctor
+        fields["task_attach"] = attach_run_quietly if self.real_tasklog else self._task_attach
         return CliDeps(**(fields | replace))
 
     def main(self, *argv: str, **replace: Any) -> int:
