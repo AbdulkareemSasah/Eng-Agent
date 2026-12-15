@@ -1227,7 +1227,9 @@ _SAP2000_MCP_EXPECTED: dict[str, tuple[str, str, str, str, str, str, str | None]
     "sap_list_tables": ("read", "call", "read", "plain", "never", "ListTablesInput", None),
     "sap_get_table_fields": ("read", "call", "read", "plain", "never", "GetTableFieldsInput", None),
     "sap_read_table": ("read", "call", "read", "plain", "never", "ReadTableInput", None),
-    "sap_export_joint": ("read", "call", "read", "plain", "never", "ExportJointInput", None),
+    # Lane 9b: the real server annotates sap_export_joint as a write (it writes a package and
+    # journals an op_id); the old read entry contradicted the server, so it becomes a write.
+    "sap_export_joint": ("write", "call", "write", "plain", "approved", "ExportJointInput", "joint_package"),
 }
 
 # The `view` toolset of the generated tool reference (spec 0018 section 4.3): never enabled in v1.
