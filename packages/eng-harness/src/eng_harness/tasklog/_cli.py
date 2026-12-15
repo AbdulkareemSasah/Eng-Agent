@@ -6,6 +6,7 @@ Also handoff, add --batch, close and the render stub (spec 0015 4.5.1, AC3, AC15
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import hashlib
 import json
@@ -27,6 +28,15 @@ from eng_harness.cli._exit import ExitCode
 from eng_harness.errors import RunLocked
 from eng_harness.tasklog import _check
 from eng_harness.tasklog._catalog import catalog_status
+from eng_harness.tasklog._git import (
+    CommitError,
+    build_commit_message,
+    create_commit,
+    stage_paths,
+    staged_paths,
+    task_subject,
+    unstage_paths,
+)
 from eng_harness.tasklog._guard import GuardRefusalError, guard_record
 from eng_harness.tasklog._hook import HookInstallError, install_hook, is_hook_in_place, shipped_hook_sha256
 from eng_harness.tasklog._ids import new_need_id, new_task_id
@@ -50,7 +60,7 @@ from eng_harness.tasklog._store import (
     TasklogFullError,
     append_record,
 )
-from eng_harness.tasklog._worktree import _git
+from eng_harness.tasklog._worktree import WorktreeRefusedError, _git, check_log_worktree
 
 __all__ = ["build_parser", "main"]
 
@@ -1207,11 +1217,18 @@ def _cmd_check(
     clock: Clock,
 ) -> int:
     """Handle check command: read-only completeness checks (spec 0015 4.10, AC24, AC39)."""
-    if args.staged or args.unpushed:
-        sys.stderr.write("usage: check --staged and --unpushed are not yet implemented\n")
+    if args.unpushed:
+        sys.stderr.write("usage: check --unpushed is not yet implemented\n")
         return ExitCode.USAGE
     worktree = _worktree_of(cfg, workspace)
     now = _now_utc(clock)
+    if args.staged:
+        try:
+            staged_task = _resolve_task_id(args.task, workspace)
+        except ValueError as err:
+            sys.stderr.write(f"usage: {err}\n")
+            return ExitCode.USAGE
+        return _report_check(args, _check.check_staged(worktree, [staged_task]))
     if args.session is not None:
         if _SINCE_PATTERN.fullmatch(args.session) is None:
             sys.stderr.write("usage: --session takes YYYY-MM-DD or a UTC time\n")
@@ -1230,6 +1247,131 @@ def _cmd_check(
         sys.stderr.write(f"not found: task {task_id}\n")
         return ExitCode.NOT_FOUND
     return _report_check(args, _check.check_task_file(worktree, task_file, now=now))
+
+
+_LOG_FILES = ("records.jsonl", "STORY.md")
+"""The only files of a task folder `commit` stages, in staging order (spec 0015 4.2, 4.7)."""
+_TASK_ID_PATTERN = re.compile(r"task_[0-9A-Z]+")
+"""A task id as it appears in a folder name, so it is safe to use in a glob (spec 0015 4.2)."""
+_OPEN_STATUS = "OPEN"
+"""The subject status of a task that is not yet closed (spec 0015 4.7)."""
+
+
+def _task_folder(worktree: Path, task_id: str) -> Path | None:
+    """The folder `tasklog/tasks/<yyyy>/<mm>/<task_id>` of `task_id`, or None when it does not exist (4.2)."""
+    tasks_dir = worktree / "tasklog" / "tasks"
+    if not tasks_dir.is_dir():
+        return None
+    matches = sorted(path for path in tasks_dir.glob(f"*/*/{task_id}") if path.is_dir())
+    return matches[0] if matches else None
+
+
+def _task_status(folder: Path) -> str | None:
+    """The `task_closed` status of the task in `folder`, or None while it is open (spec 0015 4.7).
+
+    Raises:
+        ValidationError: a stored line is not a valid task record (TLC001).
+    """
+    records_file = folder / "records.jsonl"
+    if not records_file.is_file():
+        return None
+    status: str | None = None
+    for record in _read_task_records(records_file):
+        if isinstance(record, TaskClosed):
+            status = record.status
+    return status
+
+
+def _report_staged_refusal(findings: Sequence[_check.Finding]) -> None:
+    """Write one TLC008 refusal line per finding to stderr (spec 0015 4.10, 6)."""
+    for finding in findings:
+        sys.stderr.write(f"refused: {finding.code} task {finding.task_id}: {finding.detail}\n")
+
+
+def _unstage_quietly(worktree: Path, paths: Sequence[str]) -> None:
+    """Best-effort removal of the paths this command staged, after a refusal left nothing committed (4.7).
+
+    A failure here is suppressed: the refusal already reported is the outcome, and the index keeps what
+    git could not restore.
+    """
+    with contextlib.suppress(CommitError):
+        unstage_paths(worktree, paths)
+
+
+def _cmd_commit(
+    args: argparse.Namespace,
+    workspace: Path,
+    cfg: TasklogSection,
+) -> int:
+    """Handle commit: one log-only commit per named task, in the log worktree only (spec 0015 4.7, AC25).
+
+    Each task's `records.jsonl` and `STORY.md` are staged, TLC008 proves nothing else is staged, and the
+    commit carries the fixed log identity and no log text. Nothing is fetched or pushed, and the owner's
+    main checkout is never switched, staged or changed.
+    """
+    if args.need:
+        sys.stderr.write("usage: commit --need is not yet implemented\n")
+        return ExitCode.USAGE
+    task_ids = list(dict.fromkeys(args.task))
+    if not task_ids:
+        sys.stderr.write("usage: commit takes at least one --task\n")
+        return ExitCode.USAGE
+    worktree = _worktree_of(cfg, workspace)
+    try:
+        check_log_worktree(workspace, worktree, cfg.integration_branch)
+    except WorktreeRefusedError as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    prepared: list[tuple[str, str, list[str]]] = []
+    for task_id in task_ids:
+        if _TASK_ID_PATTERN.fullmatch(task_id) is None:
+            sys.stderr.write(f"not found: task {task_id}\n")
+            return ExitCode.NOT_FOUND
+        folder = _task_folder(worktree, task_id)
+        if folder is None:
+            sys.stderr.write(f"not found: task {task_id}\n")
+            return ExitCode.NOT_FOUND
+        try:
+            status = _task_status(folder)
+        except ValidationError:
+            sys.stderr.write(f"refused: TLC001 task {task_id}: a line is not a valid task record\n")
+            return ExitCode.JOURNAL_INTEGRITY
+        rel_files = [
+            (folder / name).relative_to(worktree).as_posix() for name in _LOG_FILES if (folder / name).is_file()
+        ]
+        if not rel_files:
+            sys.stderr.write(f"refused: task {task_id} has no log files to commit\n")
+            return ExitCode.REFUSED
+        prepared.append((task_id, status or _OPEN_STATUS, rel_files))
+    committed: list[dict[str, str]] = []
+    for task_id, status, rel_files in prepared:
+        findings: tuple[_check.Finding, ...] = _check.check_staged(worktree, [task_id])
+        if findings:
+            _report_staged_refusal(findings)
+            return ExitCode.REFUSED
+        try:
+            stage_paths(worktree, rel_files)
+            findings = _check.check_staged(worktree, [task_id])
+            if findings:
+                _unstage_quietly(worktree, rel_files)
+                _report_staged_refusal(findings)
+                return ExitCode.REFUSED
+            if not any(path in rel_files for path in staged_paths(worktree)):
+                _unstage_quietly(worktree, rel_files)
+                sys.stderr.write(f"refused: task {task_id} has no changes to commit\n")
+                return ExitCode.REFUSED
+            sha = create_commit(worktree, build_commit_message(task_subject(task_id, status)))
+        except CommitError as err:
+            _unstage_quietly(worktree, rel_files)
+            sys.stderr.write(f"refused: {err}\n")
+            return ExitCode.REFUSED
+        committed.append({"task_id": task_id, "status": status, "commit": sha})
+    if args.json:
+        sys.stdout.write(json.dumps({"commits": committed}) + "\n")
+    else:
+        for entry in committed:
+            sys.stdout.write(f"{entry['task_id']} committed {entry['status']} {entry['commit']}\n")
+    return ExitCode.OK
 
 
 def _cmd_render(
@@ -1315,6 +1457,8 @@ def main(
         return _cmd_close(args, effective_ws, cfg, effective_clock)
     if sub == "check":
         return _cmd_check(args, effective_ws, cfg, effective_clock)
+    if sub == "commit":
+        return _cmd_commit(args, effective_ws, cfg)
     if sub == "render":
         return _cmd_render(args, effective_ws, cfg, effective_clock)
     if sub == "install-hook":

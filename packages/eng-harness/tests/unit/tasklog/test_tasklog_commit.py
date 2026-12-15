@@ -122,8 +122,8 @@ def _commit_names(worktree: Path, commit: str) -> list[str]:
 
 
 def _worktree_status(worktree: Path) -> str:
-    """The porcelain status of the log worktree (spec 0015 4.7)."""
-    return git(worktree, "--no-optional-locks", "status", "--porcelain")
+    """The porcelain status of the log worktree, untracked files listed individually (spec 0015 4.7)."""
+    return git(worktree, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all")
 
 
 def test_commit_only_log_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -133,7 +133,7 @@ def test_commit_only_log_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     repo, worktree = make_commit_repo(tmp_path)
     locks = repo / ".eng" / "tasklog" / "locks"
     folder_a = _open_task(worktree, locks, _TASK)
-    folder_b = _open_task(worktree, locks, _TASK_B)
+    _open_task(worktree, locks, _TASK_B)
     (folder_a / "notes.txt").write_text("stray\n", encoding="utf-8")
     (worktree / "tasklog" / "README.md").write_text("Changed by hand\n", encoding="utf-8")
     before_count = git(worktree, "rev-list", "--count", "HEAD").strip()
@@ -154,7 +154,8 @@ def test_commit_only_log_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert f"tasklog/tasks/2026/11/{_TASK_B}/STORY.md" in status
     assert f"tasklog/tasks/2026/11/{_TASK}/notes.txt" in status
     assert "tasklog/README.md" in status
-    assert f"tasklog/tasks/2026/11/{_TASK}/" not in status
+    assert f"tasklog/tasks/2026/11/{_TASK}/records.jsonl" not in status
+    assert f"tasklog/tasks/2026/11/{_TASK}/STORY.md" not in status
     assert main_checkout_state(repo) == before_main
 
 
@@ -181,7 +182,7 @@ def test_commit_message_has_no_log_text(tmp_path: Path, monkeypatch: pytest.Monk
     assert code == ExitCode.OK
     head = git(worktree, "rev-parse", "HEAD").strip()
     message = git(worktree, "log", "-1", "--format=%B", head)
-    assert message == f"docs(tasklog): {_TASK} BLOCKED\n\nAssisted-by: anthropic/claude\n"
+    assert message.rstrip("\n") == f"docs(tasklog): {_TASK} BLOCKED\n\nAssisted-by: anthropic/claude"
     assert _MARKER not in message
     assert git(worktree, "log", "-1", "--format=%an", head).strip() == "eng-agent task log"
     assert git(worktree, "log", "-1", "--format=%ae", head).strip() == "tasklog@localhost"
@@ -261,3 +262,36 @@ def test_check_tlc008(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert codes() == {"TLC008"}
     git(worktree, "restore", "--staged", "--", ".gate/README.md")
     assert codes() == set()
+
+
+def test_commit_unknown_task_not_found(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`commit --task` for a task without a folder exits NOT_FOUND and commits nothing (spec 0015 6)."""
+    isolate_git_env(monkeypatch)
+    cli = _cli_module()
+    repo, worktree = make_commit_repo(tmp_path)
+    before = git(worktree, "rev-parse", "HEAD").strip()
+
+    code = cli.main(["commit", "--task", _TASK], workspace=repo, clock=_CLOCK)
+
+    assert code == ExitCode.NOT_FOUND
+    assert git(worktree, "rev-parse", "HEAD").strip() == before
+
+
+def test_commit_second_run_has_no_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Committing an unchanged task again is refused with exit 3 and no new commit (spec 0015 4.7, 6)."""
+    isolate_git_env(monkeypatch)
+    cli = _cli_module()
+    repo, worktree = make_commit_repo(tmp_path)
+    locks = repo / ".eng" / "tasklog" / "locks"
+    _open_task(worktree, locks, _TASK)
+    assert cli.main(["commit", "--task", _TASK], workspace=repo, clock=_CLOCK) == ExitCode.OK
+    head = git(worktree, "rev-parse", "HEAD").strip()
+
+    code = cli.main(["commit", "--task", _TASK], workspace=repo, clock=_CLOCK)
+
+    assert code == ExitCode.REFUSED
+    assert "has no changes to commit" in capsys.readouterr().err
+    assert git(worktree, "rev-parse", "HEAD").strip() == head
+    assert _worktree_status(worktree) == ""
