@@ -175,8 +175,8 @@ block run by the real engine with the real generic `ToolPort` against the synthe
 ### 3.8 Drawing sessions and the fake-host cycle **[added: B-871]**
 
 - AC17. Given a profile with a `[session]` table (§4.10) and a native-extension file, when `working_copy` runs,
-  then the copy's SHA-256 equals the original's and the copy opens with the engineer-confirmed units
-  **[from 0021 §4.4]**; given an import-extension file, then `import_tool` converts it to a DXF working copy
+  then the copy's SHA-256 equals the original's and the copy opens with no units argument (units are confirmed
+  only by the engineer, through the profiled units write under approval) **[from 0021 §4.4]**; given an import-extension file, then `import_tool` converts it to a DXF working copy
   under approval and that copy opens, and an import extension with no `import_tool`, or any other extension, is
   `NOT_SUPPORTED_BY_VERSION` (gap DW-1 stays) **[from 0021 §4.3, §4.4]**. Tests:
   `tests/workflow/adapters/test_generic_session.py::test_working_copy_opens_copy_with_confirmed_units`,
@@ -477,15 +477,16 @@ port reads only these and stores each reply as evidence; a reply without them is
 Port methods (spec 0021 §4.4 table, carried over where it still applies) **[from 0021]**:
 
 - `working_copy(model_key, folder)`: copy the run's file (`files[model_key]`) into `folder` with SHA-256
-  equality before and after; a native extension opens the copy with `open_tool` and the engineer-confirmed
-  units; an import extension runs `import_tool` on the source to a DXF in `folder` (under approval,
+  equality before and after; a native extension opens the copy with `open_tool` and no units argument (the
+  harness never supplies units: the engineer confirms them through the profiled units write, `dxf_set_drawing_units`
+  for `dxf-mcp`, under approval, and the server refuses writes until then with its `units_confirmed` precondition); an import extension runs `import_tool` on the source to a DXF in `folder` (under approval,
   `confirm` per the profile) and opens that; another extension, or an import extension with no
   `import_tool`, is `NOT_SUPPORTED_BY_VERSION` (gap DW-1 stays). Binds `model_key` to the `drawing_id`;
   identity `derived_from` the original (harness-side record).
 - `locate`, `model_state`: from `status_tool` (called without arguments: at the pinned commit the server
   refuses a `drawing_id` argument with `NOT_FOUND`, see Q9), matched by the bound `drawing_id`; fingerprint
   is the reported `sha256`, revision the reported `revision`; `loaded: false` when it is no longer listed.
-- `read_units`: the status `confirmed_units`; units are engineer-confirmed at open, never guessed.
+- `read_units`: the status `confirmed_units` (none until the engineer has confirmed them); units are never guessed.
 - `check_model`: `check_tool` on the bound drawing with the frozen-basis tolerance where the basis gives
   one; the reply is the evidence (issue codes pass through, no mapping table in v1).
 - `save(model_key, role)`: `save_as_tool` to the run's revision path (never the source path: the server's
