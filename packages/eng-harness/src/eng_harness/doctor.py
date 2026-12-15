@@ -37,6 +37,7 @@ from eng_harness.servers import CallEffect, ServerManager, ServersConfig, load_s
 from eng_harness.servers._buildcheck import (
     CheckoutObserved,
     observe_checkout,
+    safe_checkout_path,
     sap2000_checkout_path,
     tool_list_fingerprint,
 )
@@ -783,14 +784,36 @@ def _sap2000_status(name: str, server: ServerConfig, facts: RoleFacts, no_server
 def _safe_checks(
     name: str, role: str, server: ServerConfig, facts: RoleFacts, allowlist: Allowlist | None, no_servers: bool = False
 ) -> list[Check]:
-    """safe-mcp build, status and fingerprint diagnostics (spec 0017 section 4.9)."""
+    """safe-mcp build, status and fingerprint diagnostics (spec 0017 section 4.9).
+
+    Lane 12: when the section launches through `uv run --project <checkout>`, the pinned-build row also
+    compares that checkout's HEAD and `uv.lock` hash with the pin (spec 0017 section 4.1, AC4), as the
+    revit-mcp and sap2000-mcp rows do; the installed-package form has no checkout to compare.
+    """
     commit = server.build.sasaah_commit
     expected = allowlist.sasaah_commit if allowlist is not None else None
     lock = server.build.uv_lock_sha256
     build = f"commit {commit}, version {server.build.version}, uv_lock {lock[:12] if lock else lock}"
+    pinned_ok = commit == expected
     if commit != expected:
         build += f", expected {expected}" if expected else ", no allowlist is packaged for this adapter"
-    rows = [_row(f"safe-mcp pinned build {name}", "ok" if commit == expected else "fail", build)]
+    checkout_path = safe_checkout_path(server.args)
+    if checkout_path is not None:
+        observed = observe_checkout(checkout_path)
+        if observed.head is None:
+            pinned_ok = False
+            build += ", checkout HEAD cannot be read (no .git)"
+        elif observed.head != commit:
+            pinned_ok = False
+            build += f", checkout HEAD {observed.head} is not the pinned {commit}"
+        if observed.lock_sha256 != lock:
+            pinned_ok = False
+            build += (
+                ", checkout uv.lock differs from the pinned hash"
+                if observed.lock_sha256
+                else (", checkout uv.lock cannot be read")
+            )
+    rows = [_row(f"safe-mcp pinned build {name}", "ok" if pinned_ok else "fail", build)]
     rows.append(_safe_status(name, server, facts, no_servers))
     rows.append(_standalone_fingerprint(name, role, facts, allowlist, no_servers))
     return rows
