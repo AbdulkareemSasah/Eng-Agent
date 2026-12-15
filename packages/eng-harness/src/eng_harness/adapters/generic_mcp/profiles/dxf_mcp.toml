@@ -352,3 +352,14 @@ effect = "write"
 confirm = "never"
 op_id_param = "op_id"
 reconcile_tool = "dxf_reconcile_operation"
+
+[session]
+open_tool = "dxf_open_drawing"
+units_param = "drawing_units"
+close_tool = "dxf_close_drawing"
+status_tool = "dxf_get_model_status"
+check_tool = "dxf_check_model"
+save_as_tool = "dxf_save_drawing_as"
+import_tool = "dxf_import_dwg"
+native_extensions = [".dxf"]
+import_extensions = [".dwg"]
