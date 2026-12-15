@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -13,6 +14,8 @@ from eng_contract.store import LocationClass, ResultStore, Workspace
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from pydantic import JsonValue
+
+from eng_harness.adapters.idea_statica_mcp import _loads as loads
 
 _MODEL = "mdl_01ARZ3NDEKTSV4RRFFQ69G5FAV"
 _GUID = "00000000-0000-0000-0000-000000000001"
@@ -27,6 +30,12 @@ def _store() -> ResultStore:
     workspace = Workspace(root=root, classification=LocationClass.LOCAL)
     clock = FixedClock(_START, 1)
     return ResultStore(workspace, HARNESS_KINDS, SeededIdSource(b"idea-statica-loads-props", clock), clock)
+
+
+def _confirmed_test_map() -> loads.LoadMap:
+    """Test-only data, named as such: the shipped correspondence marked confirmed explicitly."""
+    shipped = loads.load_shipped_map()
+    return replace(shipped, status="confirmed", source="test-only confirmed map (not shipped data)")
 
 
 def _put_row(store: ResultStore, values: tuple[float, ...], *, end: str) -> str:
@@ -90,7 +99,7 @@ def test_structure_preserved(first: tuple[float, ...], second: tuple[float, ...]
     }
     items, _provenance = loads.build_items(
         plan=loads.LoadPlan.model_validate(plan),
-        load_map=loads.load_shipped_map(),
+        load_map=_confirmed_test_map(),
         source=store,
         current_revision=lambda _model_id: 1,
     )
