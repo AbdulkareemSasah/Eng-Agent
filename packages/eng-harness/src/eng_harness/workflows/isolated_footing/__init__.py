@@ -71,7 +71,7 @@ __all__ = [
 ETABS_BUILD = "cfa7b2b0b660bb182163efa8787a02d141de4961"
 """The etabs-mcp build the workflow runs against (the pin of `adapters/etabs_mcp/_allowlist.toml`)."""
 
-SAFE_BUILD = "9fd287cba10718f2b159771a1d44533da87c0aa8"
+SAFE_BUILD = "4e07f758b4088f1cf325133f33654b290b1d5437"
 """The safe-mcp build the SAFE stage runs against (the pin of `adapters/safe_mcp/_allowlist.toml`)."""
 
 
