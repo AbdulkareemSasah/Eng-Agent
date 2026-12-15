@@ -2,12 +2,15 @@
 
 `build_hook_text` assembles the shipped pre-push hook at call time from a fixed header and footer plus the live
 source files of `_pushconf.py` and `_scope.py` next to this module, holding no stored copy of either.
-`install_hook` writes it into `core.hooksPath` (when configured) or the repository's common hooks directory,
-refusing to overwrite a foreign pre-push hook.
+`install_hook` writes the installed form into `core.hooksPath` (when configured) or the repository's common
+hooks directory, refusing to overwrite a foreign pre-push hook. The installed form keeps the shipped body
+under a header that is valid as both POSIX sh and Python and binds the interpreter that ran `install-hook`,
+because on the owner's Windows machine `python3` on PATH may not resolve to a working interpreter.
 """
 
 import hashlib
 import os
+import sys
 from pathlib import Path
 
 from eng_harness.tasklog._worktree import _git
@@ -15,7 +18,10 @@ from eng_harness.tasklog._worktree import _git
 __all__ = [
     "HookInstallError",
     "build_hook_text",
+    "build_installed_hook_text",
+    "hook_in_place_reason",
     "install_hook",
+    "installed_hook_sha256",
     "is_hook_in_place",
     "resolve_hook_path",
     "shipped_hook_sha256",
@@ -157,6 +163,103 @@ def shipped_hook_sha256() -> str:
     return hashlib.sha256(build_hook_text().encode("utf-8")).hexdigest()
 
 
+_UNSAFE_INTERPRETER_CHARS = frozenset({'"', "$", "`", "\\", "\n", "\r"})
+"""Characters that cannot sit safely in the installed header's POSIX-sh double-quoted strings."""
+
+_INSTALLED_FIRST_LINE = "#!/bin/sh"
+"""First line of the installed form: Git for Windows runs the hook through its `sh` (plan 0015 T8h)."""
+
+_POLYGLOT_OPEN_LINE = "''':'"
+"""Second line of the installed form: a no-op for `sh`, the opening of a string literal for Python."""
+
+_POLYGLOT_CLOSE_LINE = "'''"
+"""Last header line of the installed form: closes the Python string literal the header rode in on."""
+
+
+def _interpreter_text(executable: str) -> str:
+    """Return `executable` written with forward slashes, refusing characters unsafe in the sh header.
+
+    Raises:
+        HookInstallError: the converted path is empty or holds a double quote, dollar sign, backtick,
+            backslash (after conversion) or newline.
+    """
+    converted = executable.replace("\\", "/") if os.name == "nt" else executable
+    if not converted or _UNSAFE_INTERPRETER_CHARS.intersection(converted):
+        raise HookInstallError(
+            f"refused: the interpreter path {executable!r} cannot be recorded safely in the pre-push hook"
+        )
+    return converted
+
+
+def _installed_header_lines(interpreter: str) -> list[str]:
+    """The polyglot header lines binding `interpreter` (already validated) for POSIX sh and Python."""
+    return [
+        _INSTALLED_FIRST_LINE,
+        _POLYGLOT_OPEN_LINE,
+        (
+            f'if [ ! -f "{interpreter}" ]; then echo "eng-harness task log: the pre-push hook\'s interpreter '
+            f'{interpreter} is gone; run install-hook again" >&2; exit 1; fi'
+        ),
+        f'exec "{interpreter}" "$0" "$@"',
+        _POLYGLOT_CLOSE_LINE,
+    ]
+
+
+def build_installed_hook_text(interpreter: str | None = None) -> str:
+    """Assemble the installed form of the shipped hook: the shipped body under a polyglot header.
+
+    The header is valid both as POSIX sh and as Python: `sh` runs `:` then `exec`s the interpreter that
+    ran `install-hook` (`sys.executable`, with forward slashes) on the hook file itself with git's
+    arguments and stdin, while Python reads the header lines as a string literal (plan 0015 T8h).
+
+    Raises:
+        HookInstallError: the interpreter path cannot sit safely in the sh double-quoted strings.
+    """
+    bound = _interpreter_text(sys.executable if interpreter is None else interpreter)
+    body = build_hook_text().split("\n", 1)[1]
+    return "\n".join(_installed_header_lines(bound)) + "\n" + body
+
+
+def _parse_installed_hook_text(text: str) -> tuple[str, str] | None:
+    """Return `(interpreter, shipped body)` when `text` is an installed form, else None.
+
+    The interpreter is the one recorded identically in the header's three double-quoted uses; the body
+    is everything after the header, compared by the caller against the shipped body.
+    """
+    lines = text.split("\n")
+    if len(lines) < 6 or lines[0] != _INSTALLED_FIRST_LINE or lines[1] != _POLYGLOT_OPEN_LINE:
+        return None
+    if lines[4] != _POLYGLOT_CLOSE_LINE:
+        return None
+    exec_prefix = 'exec "'
+    exec_suffix = '" "$0" "$@"'
+    if not (lines[3].startswith(exec_prefix) and lines[3].endswith(exec_suffix)):
+        return None
+    interpreter = lines[3][len(exec_prefix) : -len(exec_suffix)]
+    if not interpreter or _UNSAFE_INTERPRETER_CHARS.intersection(interpreter):
+        return None
+    if lines[2] != _installed_header_lines(interpreter)[2]:
+        return None
+    return interpreter, "\n".join(lines[5:])
+
+
+def _shipped_body() -> str:
+    """The shipped hook text after its first line: the body both the shipped and installed forms carry."""
+    return build_hook_text().split("\n", 1)[1]
+
+
+def _is_our_hook(data: bytes) -> bool:
+    """Return whether `data` is the shipped text or an installed form carrying exactly the shipped body."""
+    if data == build_hook_text().encode("utf-8"):
+        return True
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    parsed = _parse_installed_hook_text(text)
+    return parsed is not None and parsed[1] == _shipped_body()
+
+
 def resolve_hook_path(repo: Path) -> Path:
     """Resolve the pre-push hook path: `core.hooksPath` when configured, else `<git-common-dir>/hooks/pre-push`."""
     hooks_cfg = _git(repo, "config", "--get", "core.hooksPath")
@@ -181,36 +284,73 @@ def resolve_hook_path(repo: Path) -> Path:
 
 
 def install_hook(repo: Path) -> Path:
-    """Write the shipped pre-push hook for `repo`, refusing to overwrite a different existing hook (spec 0015 §4.7)."""
+    """Write the installed pre-push hook for `repo`, refusing to overwrite a foreign hook (spec 0015 §4.7).
+
+    The installed form binds the running interpreter (`sys.executable`, with forward slashes); re-running
+    `install-hook` over our own hook — the shipped text or an installed form of the same body — rewrites
+    it in that form, while any other existing hook is refused.
+    """
     hook_path = resolve_hook_path(repo)
-    shipped = build_hook_text().encode("utf-8")
+    installed = build_installed_hook_text().encode("utf-8")
     if hook_path.exists() or hook_path.is_symlink():
         if hook_path.is_file() and not hook_path.is_symlink():
             try:
                 existing = hook_path.read_bytes()
             except OSError as error:
                 raise HookInstallError(f"refused: cannot read existing pre-push hook at {hook_path}") from error
-            if existing == shipped:
+            if _is_our_hook(existing):
+                hook_path.write_bytes(installed)
                 hook_path.chmod(_HOOK_FILE_MODE)
                 return hook_path
         raise HookInstallError(f"refused: existing foreign pre-push hook at {hook_path}")
     hook_path.parent.mkdir(parents=True, exist_ok=True)
-    hook_path.write_bytes(shipped)
+    hook_path.write_bytes(installed)
     hook_path.chmod(_HOOK_FILE_MODE)
     return hook_path
 
 
-def is_hook_in_place(repo: Path) -> bool:
-    """Return whether the installed pre-push hook for `repo` equals the shipped hook text (spec 0015 AC35)."""
+def hook_in_place_reason(repo: Path) -> str | None:
+    """Return why the pre-push hook for `repo` is not in place, or None when it is in place (spec 0015 AC35).
+
+    In place means exactly an installed form whose body equals the current shipped body and whose
+    recorded interpreter exists; on POSIX the hook must also be executable (Git for Windows does not
+    use the exec bit there).
+    """
     try:
         hook_path = resolve_hook_path(repo)
     except HookInstallError:
-        return False
+        return "the pre-push hook path cannot be resolved; run install-hook again"
     if not hook_path.is_file() or hook_path.is_symlink():
-        return False
-    if not os.access(hook_path, os.X_OK):
-        return False
+        return "the shipped pre-push hook is not installed; run install-hook again"
+    if sys.platform != "win32" and not os.access(hook_path, os.X_OK):
+        return "the pre-push hook is not executable; run install-hook again"
     try:
-        return hook_path.read_bytes() == build_hook_text().encode("utf-8")
+        text = hook_path.read_bytes().decode("utf-8")
+    except OSError, UnicodeDecodeError:
+        return "the installed pre-push hook cannot be read; run install-hook again"
+    parsed = _parse_installed_hook_text(text)
+    if parsed is None or parsed[1] != _shipped_body():
+        return "the installed pre-push hook differs from the shipped hook; run install-hook again"
+    if not Path(parsed[0]).is_file():
+        return f"the pre-push hook's interpreter {parsed[0]} is gone; run install-hook again"
+    return None
+
+
+def is_hook_in_place(repo: Path) -> bool:
+    """Return whether the installed pre-push hook for `repo` is an installed form of the shipped hook (AC35)."""
+    return hook_in_place_reason(repo) is None
+
+
+def installed_hook_sha256(repo: Path) -> str | None:
+    """Return the SHA-256 hex digest of the installed pre-push hook file, or None when it cannot be read."""
+    try:
+        hook_path = resolve_hook_path(repo)
+    except HookInstallError:
+        return None
+    if not hook_path.is_file() or hook_path.is_symlink():
+        return None
+    try:
+        data = hook_path.read_bytes()
     except OSError:
-        return False
+        return None
+    return hashlib.sha256(data).hexdigest()

@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import stat
 import subprocess
 from pathlib import Path
 
@@ -72,6 +73,19 @@ def blob_oid(repo: Path, commit: str, relative_path: str) -> str:
     return git(repo, "rev-parse", f"{commit}:{relative_path}").strip()
 
 
+def make_bare_remote(tmp_path: Path, name: str = "origin.git") -> Path:
+    """Create a local bare repository usable as a task-log remote (plan 0015 T8b)."""
+    bare = tmp_path / name
+    git(tmp_path, "init", "--bare", str(bare))
+    return bare
+
+
+def make_push_repo(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """A valid log worktree whose `origin` is a local bare remote holding the integration branch (T8b)."""
+    repo, worktree = make_commit_repo(tmp_path)
+    return repo, worktree, tmp_path / "origin.git"
+
+
 def make_commit_repo(tmp_path: Path) -> tuple[Path, Path]:
     """A valid log worktree plus a `[tasklog]` harness.toml naming it (plan 0015 T8)."""
     repo, worktree = make_log_worktree(tmp_path, "valid")
@@ -99,8 +113,13 @@ def main_checkout_state(repo: Path) -> tuple[str, str, bytes, str]:
 
 
 def remove_loose_object(repo: Path, oid: str) -> None:
-    """Delete the loose object `oid` of a non-bare repository so Git can no longer read its content."""
-    (repo / ".git" / "objects" / oid[:2] / oid[2:]).unlink()
+    """Delete the loose object `oid` of a non-bare repository so Git can no longer read its content.
+
+    Git creates loose objects read-only, so the read-only attribute is cleared first (Windows unlink).
+    """
+    path = repo / ".git" / "objects" / oid[:2] / oid[2:]
+    path.chmod(stat.S_IWRITE | stat.S_IREAD)
+    path.unlink()
 
 
 def add_log_worktree(repo: Path, path: Path, *, sparse: bool = True) -> Path:

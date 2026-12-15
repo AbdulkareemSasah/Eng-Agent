@@ -25,6 +25,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def _shared(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--task", metavar="ID", help="attach the run to this task log task (spec 0015 4.5.3)")
     parser.add_argument("--no-wait", action="store_true", help="never wait for an answer; exit 10 at the first request")
     parser.add_argument("--wait-timeout", type=int, metavar="SECONDS", help="stop waiting for an answer after this")
     parser.add_argument("--no-browser", action="store_true", help="do not open the page")
