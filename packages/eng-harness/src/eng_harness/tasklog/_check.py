@@ -51,6 +51,8 @@ _EN_SUFFIX = "_en"
 """Suffix of the English free-text fields (spec 0015 4.3)."""
 _WITHHELD_MARKER = "<withheld:"
 """Start of the marker that replaces a withheld span (spec 0015 4.4)."""
+_MARKER_FINGERPRINT = 12
+"""Hex digits of the span SHA-256 in a withheld marker (spec 0015 4.4)."""
 _OPEN_WARNING_HOURS = 24
 """Age in hours after which an open task is warned (TLW003, spec 0015 4.10)."""
 _OPEN_WARNING_AGE = datetime.timedelta(hours=_OPEN_WARNING_HOURS)
@@ -119,7 +121,10 @@ def _sha(data: bytes) -> str:
 def _chain(task_id: str, lines: Sequence[bytes], records: Sequence[TaskRecord]) -> list[Finding]:
     """TLC001 for seq and the hash chain; a line named by a later `withheld_after` may chain from its original hash."""
     findings: list[Finding] = []
-    named = {record.target_seq: record for record in records if isinstance(record, WithheldAfter)}
+    named: dict[int, set[str]] = {}
+    for record in records:
+        if isinstance(record, WithheldAfter):
+            named.setdefault(record.target_seq, set()).add(record.line_sha256_before)
     accepted = {_ZERO_SHA256}
     for index, (line, record) in enumerate(zip(lines, records, strict=True)):
         seq = index + SEQ_MIN
@@ -127,9 +132,7 @@ def _chain(task_id: str, lines: Sequence[bytes], records: Sequence[TaskRecord]) 
             findings.append(Finding("TLC001", task_id, f"seq {record.seq} where {seq} is expected"))
         if record.prev_sha256 not in accepted:
             findings.append(Finding("TLC001", task_id, f"seq {seq} does not chain from the line before"))
-        accepted = {_sha(line + _LF)}
-        if seq in named:
-            accepted.add(named[seq].line_sha256_before)
+        accepted = {_sha(line + _LF)} | named.get(seq, set())
     return findings
 
 
@@ -144,17 +147,22 @@ def _field_text(dump: object, dotted: str) -> str | None:
 
 
 def _withheld_findings(task_id: str, records: Sequence[TaskRecord]) -> list[Finding]:
-    """TLC001 for each `withheld_after`: its line must exist and hold the marker in the named field (spec 0015 4.4)."""
+    """TLC001 for each `withheld_after`: its line must exist and hold its marker in the named field (spec 0015 4.4).
+
+    The marker is the exact `<withheld:<rule>:<12 hex of span_sha256>>` of that record, and the target must
+    precede it; the chain half of the check (against `line_sha256_before`) is `_chain`'s.
+    """
     findings: list[Finding] = []
     for record in records:
         if not isinstance(record, WithheldAfter):
             continue
         index = record.target_seq - SEQ_MIN
-        if not 0 <= index < len(records):
+        if record.target_seq >= record.seq or not 0 <= index < len(records):
             findings.append(Finding("TLC001", task_id, f"withheld_after names missing seq {record.target_seq}"))
             continue
+        marker = f"{_WITHHELD_MARKER}{record.rule}:{record.span_sha256[:_MARKER_FINGERPRINT]}>"
         text = _field_text(records[index].model_dump(mode="json"), record.field)
-        if text is None or _WITHHELD_MARKER not in text:
+        if text is None or marker not in text:
             findings.append(Finding("TLC001", task_id, f"seq {record.target_seq} lacks its withheld marker"))
     return findings
 

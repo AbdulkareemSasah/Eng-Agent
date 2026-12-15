@@ -37,6 +37,7 @@ from eng_harness.tasklog._git import (
     staged_paths,
     task_subject,
     unstage_paths,
+    withhold_subject,
 )
 from eng_harness.tasklog._guard import GuardRefusalError, guard_record
 from eng_harness.tasklog._hook import HookInstallError, install_hook, is_hook_in_place, shipped_hook_sha256
@@ -61,6 +62,7 @@ from eng_harness.tasklog._store import (
     TasklogFullError,
     append_record,
 )
+from eng_harness.tasklog._withhold import WithholdError, apply_withhold
 from eng_harness.tasklog._worktree import WorktreeRefusedError, _git, check_log_worktree
 
 __all__ = ["build_parser", "main"]
@@ -1373,6 +1375,93 @@ def _cmd_commit(
     return ExitCode.OK
 
 
+def _cmd_withhold(
+    args: argparse.Namespace,
+    workspace: Path,
+    cfg: TasklogSection,
+    clock: Clock,
+) -> int:
+    """Handle withhold: replace one span after the push, append `withheld_after`, one log-only commit (4.4, AC27).
+
+    The owner's consent is asked out of band before this command runs (spec 0015 4.5.1). `--need` is T12b and
+    is refused as usage here. A refusal after the files were rewritten restores their previous bytes, so a
+    failed withhold commits nothing and leaves the working tree as it found it.
+    """
+    if args.need is not None:
+        sys.stderr.write("usage: withhold --need is not yet implemented\n")
+        return ExitCode.USAGE
+    if args.task is None or args.seq is None or not args.field or not args.rule or args.reason is None:
+        sys.stderr.write("usage: withhold takes --task, --seq, --field, --rule and --reason\n")
+        return ExitCode.USAGE
+    if _TASK_ID_PATTERN.fullmatch(args.task) is None:
+        sys.stderr.write(f"not found: task {args.task}\n")
+        return ExitCode.NOT_FOUND
+    worktree = _worktree_of(cfg, workspace)
+    try:
+        check_log_worktree(workspace, worktree, cfg.integration_branch)
+    except WorktreeRefusedError as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    folder = _task_folder(worktree, args.task)
+    if folder is None:
+        sys.stderr.write(f"not found: task {args.task}\n")
+        return ExitCode.NOT_FOUND
+    findings = _check.check_staged(worktree, [args.task])
+    if findings:
+        _report_staged_refusal(findings)
+        return ExitCode.REFUSED
+    records_file = folder / "records.jsonl"
+    if not records_file.is_file():
+        sys.stderr.write(f"not found: task {args.task}\n")
+        return ExitCode.NOT_FOUND
+    story_file = folder / "STORY.md"
+    before_records = records_file.read_bytes()
+    before_story = story_file.read_bytes() if story_file.is_file() else None
+    try:
+        stored = apply_withhold(
+            records_file,
+            _locks_dir_path(workspace),
+            seq=args.seq,
+            field=args.field,
+            rule=args.rule,
+            reason_en=args.reason,
+            at=_now_utc_str(clock),
+            policy=cfg.policy,
+        )
+    except RunLocked as err:
+        sys.stderr.write(f"locked: {err}\n")
+        return ExitCode.RUN_LOCKED
+    except WithholdError as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    except ValidationError:
+        sys.stderr.write(f"refused: TLC001 task {args.task}: a line is not a valid task record\n")
+        return ExitCode.JOURNAL_INTEGRITY
+    rel_files = [path.relative_to(worktree).as_posix() for path in (records_file, story_file) if path.is_file()]
+    try:
+        stage_paths(worktree, rel_files)
+        findings = _check.check_staged(worktree, [args.task])
+        if findings:
+            raise CommitError("check --staged", int(ExitCode.REFUSED))
+        sha = create_commit(worktree, build_commit_message(withhold_subject(args.task)))
+    except CommitError as err:
+        _unstage_quietly(worktree, rel_files)
+        records_file.write_bytes(before_records)
+        if before_story is None:
+            story_file.unlink(missing_ok=True)
+        else:
+            story_file.write_bytes(before_story)
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    if args.json:
+        sys.stdout.write(
+            json.dumps({"task_id": args.task, "seq": stored.seq, "target_seq": args.seq, "commit": sha}) + "\n"
+        )
+    else:
+        sys.stdout.write(f"{args.task} withheld seq {args.seq} field {args.field} rule {args.rule} {sha}\n")
+    return ExitCode.OK
+
+
 def _cmd_render(
     args: argparse.Namespace,
     workspace: Path,
@@ -1460,6 +1549,8 @@ def main(
         return _cmd_commit(args, effective_ws, cfg)
     if sub == "render":
         return _cmd_render(args, effective_ws, cfg, effective_clock)
+    if sub == "withhold":
+        return _cmd_withhold(args, effective_ws, cfg, effective_clock)
     if sub == "install-hook":
         return _cmd_install_hook(args, effective_ws)
 
