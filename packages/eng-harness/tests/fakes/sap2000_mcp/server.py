@@ -195,8 +195,9 @@ DESTRUCTIVE = frozenset(
         "sap_delete_definitions",
     }
 )
-# Every write tool carries an op_id through the write pipeline (op log and idempotency):
-# required for the batch tools, optional for the file, analysis and design tools.
+# Lane 9b: at the pinned real commit every write's op_id is optional (the server generates a ULID);
+# only sap_reconcile_operation requires one. This set names the tools that carry an op_id through
+# the write pipeline (op log and idempotency).
 REQUIRED_OP_ID = WRITE_TOOLS | {"sap_delete_analysis_results", "sap_reconcile_operation"}
 # Preconditions that differ from the family default (spec 0018 section 4.8; the
 # server's write pipeline). Reads need the model open; item-based writes need the
@@ -208,7 +209,7 @@ _PRECONDITIONS: dict[str, tuple[str, ...]] = {
     "sap_save_model": ("open", "saved", "verified"),
     "sap_save_model_as": ("open", "verified"),
     "sap_export_joint": ("open", "verified"),
-    "sap_run_analysis": ("open", "saved", "verified"),
+    "sap_run_analysis": ("open", "saved", "ascii", "verified"),
     "sap_delete_analysis_results": ("open", "verified"),
     "sap_run_design": ("open", "current", "verified"),
     "sap_get_server_info": (),
@@ -396,11 +397,25 @@ def _require_owned(tool: str) -> None:
         )
 
 
+def _require_ascii_path() -> None:
+    """Raise PRECONDITION_FAILED (model_path_ascii) with no path or a non-ASCII path (lane 9b: the
+    real server requires an ASCII model path before running analysis)."""
+    if STATE.model_path is None or not STATE.model_path.isascii():
+        raise FakeError(
+            "PRECONDITION_FAILED",
+            "Required precondition 'model_path_ascii' is not satisfied.",
+            precondition="model_path_ascii",
+            hint="Save a copy of the model in an ASCII-only path before running analysis.",
+        )
+
+
 def _check_precondition(pre: str, tool: str) -> None:
     if pre == "open":
         _require_open()
     elif pre == "saved":
         _require_saved()
+    elif pre == "ascii":
+        _require_ascii_path()
     elif pre == "current":
         _require_current()
     elif pre == "verified":
@@ -741,15 +756,21 @@ class State:
 STATE = State()
 
 
-def _provenance(tool: str) -> dict[str, Any]:
+def _provenance(tool: str, summary: dict[str, Any] | None = None) -> dict[str, Any]:
     host: dict[str, Any] = {
         "program": PROGRAM,
         "version": VERSION,
         "pid": PID,
         "model_path": STATE.model_path,
         "model_id": STATE.model_id,
-        "model_revision": STATE.model_revision,
     }
+    # Lane 9b: the real server stamps host.model_revision only on writes and on the status and
+    # check reads; plain reads and reconcile omit it (the envelope field is None and excluded).
+    if (summary is not None and "model_revision" in summary) or tool in (
+        "sap_get_model_status",
+        "sap_check_model",
+    ):
+        host["model_revision"] = STATE.model_revision
     return {
         "tool": f"sap2000-mcp/{tool}",
         "tool_version": SERVER_VERSION,
@@ -775,7 +796,7 @@ def _success(
         "data": data,
         "complete": complete,
         "warnings": warnings or [],
-        "provenance": _provenance(tool),
+        "provenance": _provenance(tool, summary),
     }
 
 
@@ -884,13 +905,20 @@ def _precheck(
         )
     op_id = args.get("op_id")
     if not op_id:
-        if tool in REQUIRED_OP_ID:
+        if tool == "sap_reconcile_operation":
             raise FakeError(
                 "INVALID_ARGUMENT",
-                f"Required argument 'op_id' is missing or blank for {tool}.",
-                hint="Pass a caller-generated idempotency key as op_id.",
+                "Required argument 'op_id' is missing or blank for sap_reconcile_operation.",
+                hint="Pass the op_id of the write to reconcile.",
             )
-        return "", {}, None, bool(args.get("dry_run", False))
+        if batch:
+            # Lane 9b: the real server generates a ULID when a write omits op_id ("Omit to let the
+            # server generate a ULID"); the harness keeps sending its own journaled op_id. Minting
+            # into `args` keeps the handler's planning precheck and the pipeline precheck on one id.
+            op_id = _mint_op_id(tool)
+            args["op_id"] = op_id
+        else:
+            return "", {}, None, bool(args.get("dry_run", False))
     op_id = str(op_id)
     inputs = _canon_inputs(args)
     if bool(args.get("dry_run", False)):
@@ -1723,27 +1751,14 @@ def _reconcile(args: dict[str, Any]) -> dict[str, Any]:
     applied: list[dict[str, Any]] = []
     missing: list[dict[str, Any]] = []
     evidence: list[dict[str, Any]] = []
-    for index, item in enumerate(entry["planned_items"]):
+    for item in entry["planned_items"]:
         kind = str(item.get("kind", ""))
         name = str(item.get("name", ""))
         action = str(item.get("action", "modify"))
         found = _exists(kind, name)
         done = (not found) if action in ("delete", "remove") else found
-        evidence.append(
-            {
-                "kind": kind,
-                "name": name,
-                "index": index,
-                "action": action,
-                "present": done,
-                "detail": (
-                    "absent as removed (name check)"
-                    if (done and action in ("delete", "remove"))
-                    else ("present in host (name check)" if done else "missing from host")
-                ),
-            }
-        )
-        (applied if done else missing).append({"kind": kind, "name": name})
+        evidence.append({"kind": kind, "name": name, "action": action, "present": done})
+        (applied if done else missing).append({"kind": kind, "name": name, "action": action})
     if not missing:
         status = "applied"
     elif not applied:
@@ -2731,6 +2746,20 @@ def _get_table_fields(args: dict[str, Any]) -> dict[str, Any]:
 _FIELD_ALIASES = {"Case": "OutputCase", "CaseName": "OutputCase", "LoadCase": "OutputCase"}
 
 
+# The real server's table name columns and declared-unit conversion codes (service/tables.py).
+_NAME_COLUMNS = frozenset({"Joint", "Frame", "Area", "Link", "Cable", "Tendon", "Solid", "Object", "ObjectName", "Point", "Elm"})
+_TABLE_UNIT_CODES: dict[str, tuple[str, str, float]] = {
+    "L": ("mm", "m", 0.001),
+    "L2": ("mm2", "m2", 1.0e-6),
+    "L3": ("mm3", "m3", 1.0e-9),
+    "F": ("kN", "kN", 1.0),
+    "F/L": ("kN/mm", "kN/m", 1000.0),
+    "F/L2": ("kN/mm2", "kPa", 1.0e6),
+    "F*L": ("kN*mm", "kNm", 0.001),
+    "T": ("C", "C", 1.0),
+}
+
+
 def _read_table(args: dict[str, Any]) -> dict[str, Any]:
     """Paged rows from one database table, restoring the hidden display selection."""
     table_key = str(args["table_key"])
@@ -2762,25 +2791,99 @@ def _read_table(args: dict[str, Any]) -> dict[str, Any]:
     else:
         out_columns = columns
         rows = [list(row) for row in all_rows]
+    # Lane 9b: the group, objects and si_units arguments of the real sap_read_table (the harness
+    # sends none today; the fake accepts and applies them like the real server does).
+    group = str(args.get("group") or "")
+    objects = [str(item) for item in (args.get("objects") or [])]
+    si_units = bool(args.get("si_units", False))
+    group_members: set[str] | None = None
+    if group:
+        known = {item["name"]: item for item in STATE.groups}
+        if group not in known:
+            raise FakeError(
+                "NOT_FOUND",
+                f"Group {group!r} was not found.",
+                host_method="GroupDef.GetNameList",
+                details={"group": group},
+            )
+        group_members = {str(name) for name in known[group].get("members", [])}
+    name_columns = [c for c in out_columns if c in _NAME_COLUMNS or c.endswith("Name")]
+    if objects and not name_columns:
+        raise FakeError(
+            "INVALID_ARGUMENT",
+            f"Table {table_key!r} has no object-name column ({', '.join(out_columns)}); "
+            "the objects filter cannot be applied.",
+            details={"table_key": table_key, "objects": objects},
+        )
+    output_filter = {str(c) for c in (args.get("cases") or [])} | {str(c) for c in (args.get("combos") or [])}
+    host_columns = list(resolved.values()) if resolved else out_columns
+    field_units = {field["key"]: field["units"] for field in catalog[table_key][2]}
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        item: dict[str, Any] = dict(zip(out_columns, row, strict=True))
+        if output_filter and "OutputCase" in out_columns and item.get("OutputCase") not in output_filter:
+            continue
+        if objects and not any(item.get(c) in objects for c in name_columns):
+            continue
+        if group_members is not None and name_columns and not any(item.get(c) in group_members for c in name_columns):
+            continue
+        if si_units:
+            for host_key, out_key in zip(host_columns, out_columns, strict=True):
+                spec = _TABLE_UNIT_CODES.get(field_units.get(host_key, ""))
+                if spec is None:
+                    continue
+                value = item.get(out_key)
+                if isinstance(value, str):
+                    try:
+                        numeric = float(value)
+                    except ValueError:
+                        continue
+                    item[out_key] = format(numeric * spec[2], ".10g")
+        items.append(item)
     offset, limit = _check_paging(args)
-    summary, page = _paged([dict(zip(out_columns, row, strict=True)) for row in rows], offset, limit)
+    summary, page = _paged(items, offset, limit)
     summary["table_key"] = table_key
     summary["table_version"] = 1
     summary["record_count"] = len(rows)
+    if output_filter and "OutputCase" in out_columns:
+        summary["output_case_filter"] = sorted(output_filter)
+    if group:
+        summary["group_filter"] = group
+    if objects:
+        summary["object_filter"] = objects
+    column_units: dict[str, str] = {}
+    for host_key, out_key in zip(host_columns, out_columns, strict=True):
+        spec = _TABLE_UNIT_CODES.get(field_units.get(host_key, ""))
+        column_units[out_key] = "" if spec is None else (spec[1] if si_units else spec[0])
     data = {
         "items": page,
         "table_key": table_key,
         "selected_cases": list(args.get("cases") or []),
         "selected_combos": list(args.get("combos") or []),
-        "units": {
-            "system": "host_working_units",
-            "force": "kN",
-            "length": "mm",
-            "temperature": "C",
-            "note": (
-                "Database table values are reported in host working units under the units guard and are not converted."
-            ),
-        },
+        "column_units": column_units,
+        "total_count": summary["total"],
+        "units": (
+            {
+                "system": "si",
+                "force": "kN",
+                "length": "m",
+                "temperature": "C",
+                "note": (
+                    "Numeric values converted on the server from host working "
+                    "units to SI using each column's declared unit; see column_units."
+                ),
+            }
+            if si_units
+            else {
+                "system": "host_working_units",
+                "force": "kN",
+                "length": "mm",
+                "temperature": "C",
+                "note": (
+                    "Database table values are reported in host working units under the units guard and are not converted."
+                ),
+            }
+        ),
     }
     return _success("sap_read_table", summary, data)
 

@@ -128,7 +128,8 @@ def test_envelope_shape(rpc: Rpc) -> None:
     assert host["program"] == "SAP2000"
     assert host["pid"] == 4242
     assert host["model_id"] == "mdl_fake0001"
-    assert host["model_revision"] == 0
+    # Lane 9b: the real server_info provenance carries no model_revision (plain reads omit it).
+    assert "model_revision" not in host
     assert body["provenance"]["tool"] == "sap2000-mcp/sap_get_server_info"
 
 
@@ -326,3 +327,56 @@ def test_paging_and_limit(rpc: Rpc) -> None:
     failed, body = rpc.call("sap_list_joints", limit=5001)
     assert failed
     assert body["error"]["code"] == "LIMIT_EXCEEDED"
+
+
+def test_write_without_op_id_mints_one(rpc: Rpc) -> None:
+    """Lane 9b: at the pinned real commit op_id is optional on writes; the fake mints one, returns
+    it in data, and reconcile finds the write under the minted id with the real report shape."""
+    is_error, body = rpc.call(
+        "sap_define_load_patterns", items=[{"name": "DL9", "pattern_type": "Dead", "self_weight_multiplier_ratio": 1.0}]
+    )
+    assert not is_error
+    minted = body["data"]["op_id"]
+    assert minted
+    assert body["provenance"]["host"]["model_revision"] == body["summary"]["model_revision"]
+    is_error, report = rpc.call("sap_reconcile_operation", op_id=minted)
+    assert not is_error
+    assert report["data"]["status"] == "applied"
+    assert report["data"]["applied_items"] == [{"kind": "load_pattern", "name": "DL9", "action": "create"}]
+    assert report["data"]["evidence"] == [{"kind": "load_pattern", "name": "DL9", "action": "create", "present": True}]
+    _, listing = rpc.call("sap_list_load_patterns")
+    assert "model_revision" not in listing["provenance"]["host"]
+
+
+def test_read_table_filters_and_si_units(rpc: Rpc) -> None:
+    """Lane 9b: sap_read_table gained group, objects and si_units; the fake applies the objects
+    filter, converts L columns to metres under si_units, and refuses an unknown group."""
+    _, rows = rpc.call("sap_read_table", table_key="Joint Coordinates", objects=["J2"])
+    assert [row["Joint"] for row in rows["data"]["items"]] == ["J2"]
+    assert rows["summary"]["object_filter"] == ["J2"]
+    assert rows["data"]["total_count"] == 1
+    _, si = rpc.call("sap_read_table", table_key="Joint Coordinates", si_units=True)
+    by_joint = {row["Joint"]: row for row in si["data"]["items"]}
+    assert by_joint["J2"]["XorR"] == "6"
+    assert si["data"]["column_units"]["XorR"] == "m"
+    assert si["data"]["units"]["system"] == "si"
+    failed, body = rpc.call("sap_read_table", table_key="Joint Coordinates", group="NOPE")
+    assert failed
+    assert body["error"]["code"] == "NOT_FOUND"
+
+
+def test_run_analysis_requires_ascii_path(tmp_path: Path) -> None:
+    """Lane 9b: the real server refuses analysis on a non-ASCII model path (model_path_ascii)."""
+    control = tmp_path / "control.json"
+    control.write_text(
+        json.dumps({"faults": [], "seed": {"model_path": "C:\\modèle\\m.SDB"}}),
+        encoding="utf-8",
+    )
+    client = Rpc(control)
+    try:
+        failed, body = client.call("sap_run_analysis", op_id="op-ascii-1", wait=True)
+    finally:
+        client.close()
+    assert failed
+    assert body["error"]["code"] == "PRECONDITION_FAILED"
+    assert body["error"]["precondition"] == "model_path_ascii"
