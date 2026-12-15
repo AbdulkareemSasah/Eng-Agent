@@ -25,8 +25,16 @@ structural element without a type, a column on no level, zero-length framing, an
 (`revit_create_family_type`, `revit_set_family_type_parameters`, `revit_set_element_parameters`,
 `revit_set_element_type`) against that model: writes mutate the stored types, parameters and
 element types, bump the revision, and answer the real write envelope (``data`` with `model_id`
-and `model_revision`, plus a top-level `changes` block beside `provenance`). Every other
-allowlisted tool is refused with `INVALID_ARGUMENT`.
+and `model_revision`, plus a top-level `changes` block beside `provenance`). Since plan 0019 T10
+every write is journaled by `op_id` (the same key with the same inputs replays the first reply,
+different inputs are `CONFLICT`, as the server journals it) and `revit_reconcile_operation`
+answers `applied`/`not_applied` from that journal (`reason: unknown_op_id` when the server never
+saw the key, also observed); `revit_list_change_records` and `revit_get_change_impact` report the
+journaled writes as extra evidence. Fault injection by environment: `REVIT_MCP_FAKE_TIMEOUT_AFTER_APPLY`
+and `REVIT_MCP_FAKE_TIMEOUT_NO_EFFECT` hold comma-separated tool names; the named fault fires once
+per tool (the write is applied and journaled, then a `TIMEOUT_UNKNOWN_OUTCOME` failure envelope
+answers instead of the reply; or the failure answers `TIMEOUT_NO_EFFECT` before anything is
+applied). Every other allowlisted tool is refused with `INVALID_ARGUMENT`.
 The fake imports no revit-mcp code: every reply shape above is written fresh from the documented
 replies. Documented deviations from the live server: the fake reports its own process pid (the
 real fake host reports the bound instance pid in provenance) where the live server stamps
@@ -85,7 +93,18 @@ _STATE: dict[str, Any] = {
     "checkpoint_seq": 0,
     "open_seq": 0,
     "journal": {},
+    "change_records": [{"id": "cr-1", "reason": "initial issue", "date": "2026-01-01"}],
+    "changed": [],
+    "change_seq": 1,
 }
+
+
+def _fault_tools(name: str) -> set[str]:
+    return {tool.strip() for tool in os.environ.get(name, "").split(",") if tool.strip()}
+
+
+_TIMEOUT_AFTER_APPLY: set[str] = _fault_tools("REVIT_MCP_FAKE_TIMEOUT_AFTER_APPLY")
+_TIMEOUT_NO_EFFECT: set[str] = _fault_tools("REVIT_MCP_FAKE_TIMEOUT_NO_EFFECT")
 _MM_PER_FT = 304.8  # the server converts internal feet to the `_mm` wire fields
 
 # One small fixed model in the documented fake-mode shapes: three levels, two grids, two columns
@@ -325,6 +344,56 @@ def _failure(tool: str, code: str, message: str, *, op_id: str | None = None) ->
     return {"ok": False, "error": error}
 
 
+def _journal_seen(tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
+    """The replayed reply or `CONFLICT` failure for a journaled `op_id`; `None` when unseen or keyless."""
+    op_id = args.get("op_id")
+    if not isinstance(op_id, str) or not op_id:
+        return None
+    seen = _STATE["journal"].get(op_id)
+    if seen is None:
+        return None
+    if seen[0] == json.dumps(args, sort_keys=True):
+        return seen[1]
+    return _failure(tool, "CONFLICT", f"op_id {op_id!r} was already used with different inputs", op_id=op_id)
+
+
+def _record_change(tool: str, op_id: str, body: dict[str, Any]) -> None:
+    """One change record plus its created/updated rows, as reconciliation evidence."""
+    _STATE["change_seq"] += 1
+    _STATE["change_records"].append(
+        {"id": f"cr-{_STATE['change_seq']}", "reason": f"{tool} {op_id}", "date": "2026-01-01"}
+    )
+    changes = body.get("changes") if isinstance(body.get("changes"), dict) else {}
+    for kind in ("created", "updated"):
+        for row in changes.get(kind) or []:
+            if isinstance(row, dict):
+                _STATE["changed"].append({**row, "kind": kind[:-1]})
+    if "document" in (body.get("data") or {}):
+        _STATE["changed"].append({"kind": "document", "tool": tool, "op_id": op_id})
+
+
+def _lost_reply(tool: str, op_id: str) -> dict[str, Any] | None:
+    """The `TIMEOUT_UNKNOWN_OUTCOME` failure of a consumed after-apply fault, else `None`."""
+    if tool not in _TIMEOUT_AFTER_APPLY:
+        return None
+    _TIMEOUT_AFTER_APPLY.discard(tool)
+    return _failure(tool, "TIMEOUT_UNKNOWN_OUTCOME", "reply lost after the write was applied", op_id=op_id)
+
+
+def _no_effect_reply(tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
+    """The `TIMEOUT_NO_EFFECT` failure of a consumed before-apply fault, else `None`."""
+    if tool not in _TIMEOUT_NO_EFFECT:
+        return None
+    _TIMEOUT_NO_EFFECT.discard(tool)
+    op_id = args.get("op_id")
+    return _failure(
+        tool,
+        "TIMEOUT_NO_EFFECT",
+        "the request never started",
+        op_id=op_id if isinstance(op_id, str) else None,
+    )
+
+
 def _paged(tool: str, items: list[dict[str, Any]], args: dict[str, Any]) -> dict[str, Any]:
     """One paged list reply: `offset`/`limit` slice `items` (server default 0/200, ceiling 5000)."""
     offset = int(args.get("offset") or 0)
@@ -505,11 +574,11 @@ def _file_reply(tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
     if not isinstance(op_id, str) or not op_id:
         return _failure(tool, "INVALID_ARGUMENT", "op_id is required")
     key = json.dumps(args, sort_keys=True)
-    seen = _STATE["journal"].get(op_id)
+    seen = _journal_seen(tool, args)
     if seen is not None:
-        if seen[0] == key:
-            return seen[1]
-        return _failure(tool, "CONFLICT", f"op_id {op_id!r} was already used with different inputs", op_id=op_id)
+        return seen
+    if (lost := _no_effect_reply(tool, args)) is not None:
+        return lost
     body: dict[str, Any]
     if tool == "revit_open_document":
         bad = _need_path(tool, args)
@@ -567,7 +636,8 @@ def _file_reply(tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
         _STATE["revision"] += 1
         body = _write_success(tool, {"checkpoint": dict(found)})
     _STATE["journal"][op_id] = (key, body)
-    return body
+    _record_change(tool, op_id, body)
+    return _lost_reply(tool, op_id) or body
 
 
 def _read_reply(tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
@@ -640,12 +710,21 @@ def _read_reply(tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
         return _success(
             tool, {"count": len(MODEL_WARNINGS)}, {"warnings": MODEL_WARNINGS, "total": len(MODEL_WARNINGS)}
         )
+    if tool == "revit_reconcile_operation":
+        return _reconcile_reply(args)
+    if tool == "revit_list_change_records":
+        items = _STATE["change_records"]
+        return _success(tool, {"count": len(items), "total": len(items)}, {"items": items, "total": len(items)})
+    if tool == "revit_get_change_impact":
+        offset = int(args.get("offset") or 0)
+        limit = int(args.get("limit") or 200)
+        page = _STATE["changed"][offset : offset + limit]
+        summary = {"count": len(page), "total": len(_STATE["changed"]), "offset": offset, "limit": limit}
+        return _success(tool, summary, {"changed": page, "total": len(_STATE["changed"])})
     return None
 
 
-def _edit_write_success(
-    tool: str, *, created: list[dict[str, Any]], updated: list[dict[str, Any]]
-) -> dict[str, Any]:
+def _edit_write_success(tool: str, *, created: list[dict[str, Any]], updated: list[dict[str, Any]]) -> dict[str, Any]:
     """One real edit write reply: `revit.write/1` kind, `changes` beside the envelope (observed fake mode)."""
     _STATE["revision"] += 1
     body = _success(
@@ -709,8 +788,8 @@ def _find_type(ref: Any) -> dict[str, Any] | None:
     )
 
 
-def _write_reply(tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
-    """The four write replies of plan 0019 T8; `None` for a tool the fake does not serve."""
+def _apply_write(tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
+    """The four write applications of plan 0019 T8; `None` for a tool the fake does not serve."""
     global _CREATED_COUNT
     items = args.get("items")
     if tool == "revit_create_family_type":
@@ -797,6 +876,61 @@ def _write_reply(tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
             )
         return _edit_write_success(tool, created=[], updated=updated)
     return None
+
+
+def _write_reply(tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
+    """One journaled edit write (plan 0019 T10); `None` for a tool the fake does not serve.
+
+    The same `op_id` with the same inputs replays the first reply without re-applying; with
+    different inputs it is `CONFLICT`. A successful application is journaled before the
+    after-apply fault may lose its reply. Failure replies are never journaled.
+    """
+    if tool not in (
+        "revit_create_family_type",
+        "revit_set_family_type_parameters",
+        "revit_set_element_parameters",
+        "revit_set_element_type",
+    ):
+        return None
+    op_id = args.get("op_id")
+    if not isinstance(op_id, str) or not op_id:
+        return _failure(tool, "INVALID_ARGUMENT", "op_id is required")
+    seen = _journal_seen(tool, args)
+    if seen is not None:
+        return seen
+    if (lost := _no_effect_reply(tool, args)) is not None:
+        return lost
+    body = _apply_write(tool, args)
+    if body is None or not body["ok"]:
+        return body
+    _STATE["journal"][op_id] = (json.dumps(args, sort_keys=True), body)
+    _record_change(tool, op_id, body)
+    return _lost_reply(tool, op_id) or body
+
+
+def _reconcile_reply(args: dict[str, Any]) -> dict[str, Any]:
+    """The documented `revit_reconcile_operation` reply over the write journal (observed fake mode)."""
+    op_id = args.get("op_id")
+    if not isinstance(op_id, str) or not op_id:
+        return _failure("revit_reconcile_operation", "INVALID_ARGUMENT", "op_id is required")
+    seen = _STATE["journal"].get(op_id)
+    if seen is None:
+        data: dict[str, Any] = {
+            "op_id": op_id,
+            "status": "not_applied",
+            "reason": "unknown_op_id",
+            "model_id": _STATE["model_id"],
+            "model_revision": _STATE["revision"],
+        }
+    else:
+        recorded = seen[1].get("data") if isinstance(seen[1].get("data"), dict) else {}
+        data = {
+            "op_id": op_id,
+            "status": "applied",
+            "model_id": recorded.get("model_id") or _STATE["model_id"],
+            "model_revision": recorded.get("model_revision", _STATE["revision"]),
+        }
+    return _success("revit_reconcile_operation", {"op_id": op_id, "status": data["status"]}, data)
 
 
 def _check_model_reply() -> dict[str, Any]:
