@@ -287,3 +287,115 @@ def test_end_to_end_cycle_through_build_ports(
         assert [tool for tool in after_run if tool in order[3:]] == order[3:]
 
     anyio.run(body)
+
+
+def test_readback_tolerance_frozen_after_build_ports(
+    tmp_path: Path,
+    control: Path,
+    store: ResultStore,
+    run_dir: Path,
+    clock: FixedClock,
+    ids: SeededIdSource,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The basis frozen after `build_ports` supplies the tolerance of a later write's read-back.
+
+    `build_ports` runs before the journal header freezes the basis, so the port must hold the
+    `_FrozenTolerance` provider itself, not its (then missing) value. The sent FX is altered by
+    10% in transit: within the frozen 0.25 it reads back, with no tolerance it would be
+    `READBACK_UNAVAILABLE` and with a zero tolerance `READBACK_MISMATCH`.
+    """
+    from eng_contract.envelope import Provenance
+
+    from eng_harness.adapters import _FrozenTolerance
+    from eng_harness.journal import EventType, JournalWriter
+
+    async def body() -> None:
+        original = tmp_path / "model.FDB"
+        original.write_bytes(b"synthetic safe model")
+        ports = _ports(tmp_path, control, store, run_dir, clock, ids, files={"model": original})
+        host = ports.host_port
+        async with ports:
+            copy_key = await host.working_copy("model", tmp_path / "copies")
+            assert _FrozenTolerance(run_dir, store)() is None
+
+            # Freeze the basis in the journal header, after the ports were built (the engine's timing).
+            provenance = Provenance(
+                tool="test/wiring", tool_version="1", inputs={}, started_at=clock.now(), duration_ms=0
+            )
+            basis = {
+                "template": None,
+                "fields": {
+                    "checks.readback_relative_tolerance_ratio": {
+                        "value": 0.25,
+                        "unit": "1",
+                        "source": f"engineer:test@{clock.now()}",
+                        "confirmed": True,
+                        "citation": None,
+                    }
+                },
+            }
+            basis_ref = store.put("basis.design_basis/1", basis, provenance).result_id
+            sha = "a" * 64
+            writer = JournalWriter(run_dir, store, clock, ids)
+            try:
+                writer.append(
+                    EventType.RUN_STARTED,
+                    {
+                        "run_id": run_dir.name,
+                        "workflow": "w",
+                        "block": {"name": "b", "version": "1", "code_sha256": sha},
+                        "input_ref": basis_ref,
+                        "input_sha256": sha,
+                        "basis_ref": basis_ref,
+                        "mode": "work_on_copy",
+                        "run_class": "trial",
+                        "engine_version": "1",
+                        "contract_version": "eng-contract/1",
+                        "settings_sha256": sha,
+                        "servers": [],
+                        "always_ask": [],
+                    },
+                )
+            finally:
+                writer.close()
+            assert _FrozenTolerance(run_dir, store)() == 0.25
+
+            send = ports.servers.call
+
+            async def tampering(server: str, role: str, name: str, arguments: Any, effect: Any) -> Any:
+                if name == "safe_assign_joint_loads":
+                    arguments = dict(arguments)
+                    items = [dict(item) for item in arguments["items"]]
+                    items[0]["fx_kN"] = 11.0
+                    arguments["items"] = items
+                return await send(server, role, name, arguments, effect)
+
+            monkeypatch.setattr(ports.servers, "call", tampering)
+            answer = await ports.tool_port.call(
+                "safe_assign_joint_loads",
+                {
+                    "model": copy_key,
+                    "loads": [
+                        {
+                            "joint": "P1",
+                            "pattern": "Dead",
+                            "FX_kN": 10.0,
+                            "FY_kN": 20.0,
+                            "FZ_kN": -150.0,
+                            "MX_kNm": 1.0,
+                            "MY_kNm": 2.0,
+                            "MZ_kNm": 3.0,
+                        }
+                    ],
+                },
+                op_id=ids.new_ulid(),
+                model=copy_key,
+            )
+        assert isinstance(answer, SuccessEnvelope), answer
+        issues = store.get(answer.result_id).payload["value"]["readback"]["issues"]
+        codes = [issue["code"] for issue in issues]
+        assert "READBACK_UNAVAILABLE" not in codes
+        assert "READBACK_MISMATCH" not in codes
+
+    anyio.run(body)

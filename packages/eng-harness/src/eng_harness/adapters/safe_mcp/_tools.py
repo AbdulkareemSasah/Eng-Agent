@@ -563,7 +563,12 @@ RESULT_READERS: dict[str, Callable[[ParamModel, dict[str, Any]], dict[str, JsonV
 
 
 class SafeToolPort(AdapterToolPort):
-    """`AdapterToolPort` with the journaled `op_id` passed through unchanged and no `target` ever sent."""
+    """`AdapterToolPort` with the journaled `op_id` passed through unchanged and no `target` ever sent.
+
+    `tolerance` supplies the frozen read-back ratio (`checks.readback_relative_tolerance_ratio`); it is
+    evaluated at each post-write read-back and reconcile, so a basis frozen after construction still applies.
+    No provider, or a provider returning `None`, keeps T7's missing-tolerance behavior (never a default).
+    """
 
     def __init__(
         self,
@@ -577,16 +582,16 @@ class SafeToolPort(AdapterToolPort):
         clock: Clock,
         ids: IdSource,
         check: ServerCheck,
-        tolerance_ratio: float | None = None,
+        tolerance: Callable[[], float | None] | None = None,
         errors: SafeErrorMapper | None = None,
         reconciler: _SafeReconciler | None = None,
         **wiring: Any,
     ) -> None:  # fmt: skip
         self._mapper = errors if errors is not None else SafeErrorMapper(ids)
-        self._tolerance_ratio = tolerance_ratio
+        self._tolerance = tolerance
         readers = cast("dict[str, Reader]", RESULT_READERS)
         if reconciler is None:
-            reconciler = _SafeReconciler(tolerance=lambda: tolerance_ratio, ids=ids)
+            reconciler = _SafeReconciler(tolerance=tolerance if tolerance is not None else (lambda: None), ids=ids)
         super().__init__(
             allowlist=tool_allowlist(), config=config, server=server, caller=caller, binder=binder,
             store=store, ledger=ledger, clock=clock, ids=ids, check=check, arg_models=_ARG_MODELS,
@@ -684,7 +689,7 @@ class SafeToolPort(AdapterToolPort):
             checked = await SafeLoadChecker(call=cast(HostCall, self._read_dump), ids=self._ids).check(
                 JointLoads(loads=list(validated.model.loads)),
                 before=before,
-                tolerance_ratio=self._tolerance_ratio,
+                tolerance_ratio=self._tolerance() if self._tolerance is not None else None,
                 locked=locked,
             )
             # `harness.run_output/1` is the `Value` kind (`value` only, extra forbidden), so the

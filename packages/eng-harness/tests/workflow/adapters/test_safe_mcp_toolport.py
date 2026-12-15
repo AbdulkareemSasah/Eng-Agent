@@ -108,7 +108,7 @@ def _port(
         clock=clock,
         ids=ids,
         check=CHECK,
-        tolerance_ratio=_TOL,
+        tolerance=lambda: _TOL,
     )
 
 

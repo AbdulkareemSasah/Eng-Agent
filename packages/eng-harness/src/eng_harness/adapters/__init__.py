@@ -1358,9 +1358,9 @@ def build_ports(
             ids=ids,
             check=check,
             # The basis freezes in the journal header after build_ports runs on a fresh run, so the
-            # frozen tolerance value reaches this port only on resume; a fresh run keeps T7's
-            # missing-tolerance behavior (no engineering value is invented here).
-            tolerance_ratio=_FrozenTolerance(run_dir, store)(),
+            # provider itself is passed and read lazily at each read-back and reconcile (as for CSI);
+            # a missing frozen value keeps T7's missing-tolerance behavior (never a default).
+            tolerance=_FrozenTolerance(run_dir, store),
             errors=SafeErrorMapper(ids),
         )
         return AdapterPorts(safe_tool, host_port, servers)
