@@ -400,7 +400,8 @@ def _check_shared_type(
     actual_uids = {
         str(row["unique_id"])
         for row in elements
-        if row.get("type_id") in actual_ids or str(row.get("type_unique_id") or "") == str(ref.get("unique_id") or "\0")
+        if row.get("element_id") in actual_ids
+        or str(row.get("type_unique_id") or "") == str(ref.get("unique_id") or "\0")
         if isinstance(row.get("unique_id"), str)
     }
     wanted_ids: set[int] = set()
@@ -425,6 +426,16 @@ def _check_shared_type(
             f"expected_instances names {len(wanted_ids) or len(wanted_uids)}",
             field="expected_instances",
         )
+
+
+def _element_target(ref: Mapping[str, Any]) -> WriteTarget:
+    """The write-result target of one wire element reference (its `unique_id` or `element_id`)."""
+    unique_id = ref.get("unique_id")
+    element_id = ref.get("element_id")
+    return WriteTarget(
+        unique_id=unique_id if isinstance(unique_id, str) and unique_id else None,
+        element_id=element_id if isinstance(element_id, int) and not isinstance(element_id, bool) else None,
+    )
 
 
 def _element_row(ref: Mapping[str, Any], elements: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
@@ -531,7 +542,7 @@ def _build(
             raise _invalid("element_ids must be a non-empty list of references", field="element_ids")
         refs = [_element_ref(item, prior) for item in raw_ids]
         _check_batch(refs)
-        targets = [WriteTarget(unique_id=str(item["unique_id"]) if "unique_id" in item else None) for item in refs]
+        targets = [_element_target(item) for item in refs]
         items = [{"element": element_ref, "type": dict(ref)} for element_ref in refs]
         return tool, {"items": items}, warnings, targets
 
@@ -543,7 +554,7 @@ def _build(
     _check_batch(refs)
     per_target = [_parameters_of(_element_row(ref, elements)) for ref in refs]
     entries = _parameter_entries(_single_spec(kwargs), per_target, warnings)
-    targets = [WriteTarget(unique_id=str(item["unique_id"]) if "unique_id" in item else None) for item in refs]
+    targets = [_element_target(item) for item in refs]
     return (
         tool,
         {"items": [{"element": ref, "parameters": entries} for ref in refs]},
