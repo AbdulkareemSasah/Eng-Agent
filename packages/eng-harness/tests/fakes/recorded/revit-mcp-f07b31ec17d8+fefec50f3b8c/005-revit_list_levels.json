@@ -1,0 +1,73 @@
+{
+  "method": "tools/call",
+  "reply": {
+    "content": [
+      {
+        "text": "{\"complete\": true, \"data\": {\"items\": [{\"element_id\": 100001, \"elevation_mm\": 0.0, \"name\": \"L1\", \"unique_id\": \"level-l1\"}, {\"element_id\": 100002, \"elevation_mm\": 3500.0, \"name\": \"L2\", \"unique_id\": \"level-l2\"}, {\"element_id\": 100003, \"elevation_mm\": 7000.0, \"name\": \"L3\", \"unique_id\": \"level-l3\"}], \"limit\": 200, \"offset\": 0, \"total\": 3}, \"kind\": \"revit.list_levels/1\", \"ok\": true, \"provenance\": {\"duration_ms\": 30, \"host\": {\"addin_version\": \"1.0.0.0\", \"document\": \"<model-1>.rvt\", \"model_id\": \"<model-id-1>\", \"model_revision\": 41, \"pid\": 22932, \"program\": \"Revit\", \"version\": \"2026\"}, \"started_at\": \"2026-01-01T00:00:00.000Z\", \"tool\": \"revit-mcp/revit_list_levels\", \"tool_version\": \"1.0.0rc1\"}, \"summary\": {\"count\": 3, \"limit\": 200, \"offset\": 0, \"total\": 3}, \"warnings\": []}",
+        "type": "text"
+      }
+    ],
+    "isError": false,
+    "structuredContent": {
+      "complete": true,
+      "data": {
+        "items": [
+          {
+            "element_id": 100001,
+            "elevation_mm": 0.0,
+            "name": "L1",
+            "unique_id": "level-l1"
+          },
+          {
+            "element_id": 100002,
+            "elevation_mm": 3500.0,
+            "name": "L2",
+            "unique_id": "level-l2"
+          },
+          {
+            "element_id": 100003,
+            "elevation_mm": 7000.0,
+            "name": "L3",
+            "unique_id": "level-l3"
+          }
+        ],
+        "limit": 200,
+        "offset": 0,
+        "total": 3
+      },
+      "kind": "revit.list_levels/1",
+      "ok": true,
+      "provenance": {
+        "duration_ms": 30,
+        "host": {
+          "addin_version": "1.0.0.0",
+          "document": "<model-1>.rvt",
+          "model_id": "<model-id-1>",
+          "model_revision": 41,
+          "pid": 22932,
+          "program": "Revit",
+          "version": "2026"
+        },
+        "started_at": "2026-01-01T00:00:00.000Z",
+        "tool": "revit-mcp/revit_list_levels",
+        "tool_version": "1.0.0rc1"
+      },
+      "summary": {
+        "count": 3,
+        "limit": 200,
+        "offset": 0,
+        "total": 3
+      },
+      "warnings": []
+    }
+  },
+  "request": {
+    "arguments": {
+      "limit": 200,
+      "offset": 0
+    },
+    "name": "revit_list_levels"
+  },
+  "seq": 5,
+  "tool": "revit_list_levels"
+}

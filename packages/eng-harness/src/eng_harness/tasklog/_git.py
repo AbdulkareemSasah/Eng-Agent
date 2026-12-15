@@ -9,7 +9,8 @@ never a shell, through this module's own runner, whose environment has every `GI
 inherited `GIT_DIR`, `GIT_INDEX_FILE` or identity variable can never redirect staging or committing to another
 repository or index, or replace the log identity (AC14, AC25).
 Errors: `CommitError` names the failed git step and its exit code, never file contents.
-Limit: the helper never fetches and never pushes (spec 0015 4.7); callers validate the worktree first.
+Limit: `create_commit` never fetches and never pushes (spec 0015 4.7); the fetch, rebase, push and read
+helpers below exist for `_push.py` (T8b) alone, and callers validate the worktree first.
 """
 
 import os
@@ -24,11 +25,18 @@ __all__ = [
     "LOG_NAME",
     "CommitError",
     "build_commit_message",
+    "commit_meta",
     "create_commit",
+    "fetch_branch",
+    "push_head",
+    "rebase_abort",
+    "rebase_onto",
+    "remote_url",
     "stage_paths",
     "staged_paths",
     "task_subject",
     "triage_subject",
+    "unpushed_commits",
     "unstage_paths",
     "withhold_subject",
 ]
@@ -172,3 +180,61 @@ def create_commit(worktree: Path, message: str) -> str:
     if head.returncode != _GIT_OK:
         raise CommitError("rev-parse HEAD", head.returncode)
     return head.stdout.strip()
+
+
+def remote_url(worktree: Path, remote: str = "origin") -> str | None:
+    """The URL of `remote` in `worktree`, or None when the remote is not configured."""
+    result = _run_git(worktree, "remote", "get-url", remote)
+    if result.returncode != _GIT_OK:
+        return None
+    return result.stdout.strip() or None
+
+
+def fetch_branch(worktree: Path, branch: str, remote: str = "origin") -> subprocess.CompletedProcess[str]:
+    """Fetch exactly `branch` from `remote` and nothing else: `git fetch origin <branch>` (spec 0015 4.7)."""
+    return _run_git(worktree, "fetch", remote, branch)
+
+
+def unpushed_commits(worktree: Path, branch: str, remote: str = "origin") -> tuple[str, ...]:
+    """The commits of `<remote>/<branch>..HEAD`, oldest first (spec 0015 4.10, TLC011).
+
+    Raises:
+        CommitError: the remote-tracking ref cannot be read.
+    """
+    result = _run_git(worktree, "rev-list", "--reverse", f"{remote}/{branch}..HEAD")
+    if result.returncode != _GIT_OK:
+        raise CommitError("rev-list unpushed", result.returncode)
+    return tuple(line.strip() for line in result.stdout.splitlines() if line.strip())
+
+
+def rebase_onto(worktree: Path, upstream: str) -> subprocess.CompletedProcess[str]:
+    """Rebase HEAD onto `upstream` with the log identity as committer; authors are preserved (spec 0015 4.7)."""
+    return _run_git(worktree, "rebase", upstream, identity=True)
+
+
+def rebase_abort(worktree: Path) -> subprocess.CompletedProcess[str]:
+    """Abort an interrupted rebase in `worktree`, restoring the pre-rebase HEAD."""
+    return _run_git(worktree, "rebase", "--abort")
+
+
+def push_head(worktree: Path, branch: str, remote: str = "origin") -> subprocess.CompletedProcess[str]:
+    """Push HEAD to exactly `refs/heads/<branch>` of `remote` (spec 0015 4.7): never `--force`, never `--no-verify`."""
+    return _run_git(worktree, "push", remote, f"HEAD:refs/heads/{branch}")
+
+
+def commit_meta(worktree: Path, commit: str) -> tuple[str, str, str, str, str, int] | None:
+    """`(author name, author email, committer name, committer email, subject, committer epoch)` of `commit`.
+
+    Returns None when git cannot read the commit.
+    """
+    result = _run_git(worktree, "show", "-s", "--format=%an%x00%ae%x00%cn%x00%ce%x00%s%x00%ct", commit)
+    if result.returncode != _GIT_OK:
+        return None
+    fields = result.stdout.rstrip("\n").split("\0")
+    if len(fields) != 6:  # plan 0015 T8b: the six format fields above
+        return None
+    try:
+        epoch = int(fields[5])
+    except ValueError:
+        return None
+    return fields[0], fields[1], fields[2], fields[3], fields[4], epoch

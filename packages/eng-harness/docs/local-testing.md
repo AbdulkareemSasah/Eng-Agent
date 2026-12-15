@@ -182,6 +182,134 @@ Plan 0011 (Revit adapter, T15, spec §12). The owner runs spike S-05 in an atten
 14. **L14** Run the mapping calc on a real ETABS and Revit pair. Check the confirmed offset, tolerance, and ambiguous pairs.
 15. **L15** Run record mode on a copy and have the owner review all recordings before committing them.
 
+## Revit-MCP (plan 0019 T14, spec 0019 §12)
+
+Plan 0019 (revit-mcp adapter; listed by T14, spec §12). Nothing here runs in CI, and nothing here starts
+Revit: the server attaches to the one Revit instance you already have open (with the revit-mcp add-in
+loaded and a model open), and the adapter never starts, exits or closes Revit or a document. Every step
+below runs on a copy of a structural model with columns, framing, levels and grids; only the synthetic
+fake under `tests/fakes/revit_mcp/` has run these checks so far, and no result is claimed until you run
+them.
+
+Install and configure first. The `revit-mcp` checkout sits at the pinned commit
+(`f07b31ec17d8c10f560000f48020027c79f8e858`, server version `1.0.0rc1`) with its `.git` present, `uv` is
+on PATH, and the add-in is installed in Revit. In `harness.toml`:
+
+```toml
+[servers.revit]
+adapter = "revit-mcp"
+command = "<absolute path to uv>"
+args = ["run", "--project", "<absolute path to the revit-mcp checkout>", "revit-mcp", "serve",
+  "--timeout-fast", "<s>", "--timeout-normal", "<s>", "--timeout-long", "<s>",
+  "--allow-dir", "<folder the server may open and save in>"]   # repeat --allow-dir per folder
+checkout = "<absolute path to the revit-mcp checkout>"
+host_instance = "<optional Revit pid>"        # omit to bind the instance the server reports
+toolsets = ["core", "read", "structure_read", "families", "file", "edit"]   # required, six only
+workspace = "<run workspace>"                 # optional
+client_grace_s = <required>
+max_restarts_per_run = 1
+shutdown_grace_s = 10
+build = { server_commit = "<40 hex>", uv_lock_sha256 = "<64 hex of revit-mcp uv.lock>", version = "1.0.0rc1" }
+host_key = "revit"
+audit_log = false
+
+[servers.revit.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = <required, greater than the --timeout-long value in args>
+```
+
+The three `--timeout-*` flags and every `--allow-dir` live in `args`, never as section keys, and no
+timeout has a default. Never put `--host-mode`, `--host-instance`, `--toolsets`, `--workspace`,
+`--plans-dir` or `--include-unverified` in `args` (the adapter builds them from the section, and a live
+run never lists unverified tools), never `--call-timeout-sec` or `--audit-log` (the server has neither),
+and set no `ENG_*` or `REVIT_MCP_*` variable outside the section. `toolsets` is required and always
+passed, because the server default enables the `plans` toolset, which the harness never serves.
+
+Run the doctor first, with Revit open on the copy, from `packages/eng-harness`:
+`uv run --package eng-harness eng-harness doctor`. Expected: every revit-mcp row `ok` — the checkout
+present with `.git`, the pinned build (checkout HEAD, the `uv.lock` hash and the allowlist commit
+against the pin), `revit_get_server_info` at the pinned version, the tool-list fingerprint, the bound
+instance pid with a `src/revit_mcp/versions/<year>.toml` in the checkout for its Revit year, the
+approval-mode row reading "not reported by the server; it lives in the add-in settings in Revit", the
+allowed dirs from your `--allow-dir` flags, the open document's base name, and no warn on the timeout
+row (`call_timeout_s` greater than `--timeout-long`). A `fail` row gives exit 1: fix the pin, the
+instance or the timeouts before any step below. With no Revit instance bound, the instance and document
+rows fail by design.
+
+1. **L1** The live `tools/list` of the `main` role against the allowlist fingerprint (the doctor's
+fingerprint row), plus the real binary in fake mode against the synthetic fake's schemas: run
+`revit-mcp serve --host-mode fake --toolsets core,read,structure_read,families,file,edit` from the
+pinned checkout (through `uv run --project <checkout> revit-mcp serve ...`) and request `tools/list`.
+Expected: the 31 allowlisted tools, each `inputSchema` equal to its entry in
+`tests/fakes/revit_mcp/schemas.json`, and no `plans`, export, delete or move tool served. Record also
+the server and add-in versions, the Revit year, the toolsets on, the approval mode as set in the
+add-in settings, and the allowed dirs.
+2. **L2** Every allowlisted read on the copy (`revit_get_server_info`, `revit_get_model_status`,
+`revit_list_levels`, `revit_list_grids`, `revit_list_structural_columns`,
+`revit_list_structural_framing`, `revit_get_elements`, `revit_get_element_parameters`,
+`revit_get_type_parameters`, `revit_list_family_types`, `revit_list_structural_section_types`,
+`revit_list_worksets`, `revit_get_model_warnings`). Expected: every element carries `unique_id` and a
+64-bit `element_id`; lengths and angles carry `_mm` and `_deg` suffixes; `model_id` is the stamped
+`mdl_...` id; `model_revision` is an integer in the status data and in provenance, whose host block
+names the program, version, pid and add-in version. Record any field the adapter does not yet map.
+3. **L3** `dry_run: true` on a setter (for example `revit_set_element_parameters` on one column).
+Expected: the reply returns the change set it would apply, a re-read shows every value unchanged
+(rollback), and the `dirty` flag is as it was before the call; record both readings.
+4. **L4** The approval, on a destructive checkpoint apply (`revit_apply_document_checkpoint` with
+`confirm: true`) with the add-in approval mode set to `destructive`: answer Yes (the checkpoint is
+applied), then No on a second apply (expected `CONFIRMATION_REQUIRED`, "declined in Revit", nothing
+applied), then give no answer (record when the server timeout fires and what a queued call does
+meanwhile).
+5. **L5** A killed call mid-write: start a setter write and kill the call (close the client, or stop
+the server) after the request is sent. Expected: `TIMEOUT_UNKNOWN_OUTCOME`, then
+`revit_reconcile_operation` with that write's `op_id` settles it as `applied` or `not_applied`, and a
+re-read agrees with the settlement; resending the same `op_id` with the same inputs replays the first
+result instead of applying twice.
+6. **L6** Rotation, section dimensions, base and top, and the level of a column spanning stories, on
+columns of known size and rotation. Expected: `rotation_deg` readable (or recorded `null` where it is
+not), `b_mm` and `h_mm` (or `d_mm`) from `revit_list_structural_section_types` matching the family
+types, base and top from the column record, and the reported level the column's base level.
+7. **L7** The framing `usage` values from `revit_list_structural_framing` across the model's beams and
+braces. Expected: a short distinct-value list to record; the adapter maps framing to `beam` or `brace`
+only from values this step confirms, and otherwise keeps `other`.
+8. **L8** Type assignment (`revit_set_element_type` on one column, on the copy). Expected: the column
+keeps its `unique_id` and `element_id` with the new `type_id`, and joined framing is unchanged.
+9. **L9** Active-document behavior: open a second document in the same Revit, then (a) switch the
+active document between calls (expected: the next write read refuses with `CONFLICT`, `model_open`,
+and nothing is sent), (b) open a copy through the adapter with the second document still open,
+(c) try the open with unsaved changes pending (record the refusal), and (d) point the adapter at a
+workshared file (expected: `PRECONDITION_FAILED`, `model_open`, before any write).
+10. **L10** Save lineage: `revit_save_document` (expected: the stamped `model_id` and the harness
+identity are kept and `model_revision` moves up by one — the adapter's own save, never
+`MODEL_CHANGED_OUTSIDE`), then `revit_save_document_as` to a new path (expected: the same stamp, the
+new file registered `derived_from` the saved-from identity), then an engineer save by hand in Revit
+(expected: the same stamp and identity kept, only the revision moved).
+11. **L11** An engineer edit between two reads: read the state, change one column by hand in Revit,
+read again. Expected: `model_revision` has jumped and the second read reports
+`MODEL_CHANGED_OUTSIDE`; the fingerprint also changes when the edit is inside the read set.
+12. **L12** Your column families: the family and type names, the GUIDs the role map resolves by
+(`guid` and `builtin` references), and the material parameters. Expected: each mapped role resolves on
+every column family in the model, by GUID where you configure one; a `name` reference matches exactly
+one parameter per target or is refused before any call.
+13. **L13** Two Revit instances and `--host-instance`: with two instances open, set `host_instance` to
+one pid. Expected: the bound instance reported by `revit_get_server_info` is that pid (the doctor's
+bound-instance row agrees), a second engine on the same instance gets `HOST_LOCKED`, and no tool on
+the allowlist switches the bound instance.
+14. **L14** The mapping calc on a real ETABS and Revit pair (a copy of each): the confirmed offset and
+tolerance from the design basis, the ambiguous pairs reported as ambiguous (never silently paired),
+and your approval of the map before any write.
+15. **L15** Record mode on a copy, with the record script added later in this lane
+(`acceptance/scripts/record_revit_mcp.py`, following the `--config` and `--model` pattern of
+`record_revit.py`): `uv run python acceptance/scripts/record_revit_mcp.py --config harness.toml --model
+<copy>` from `packages/eng-harness`. Expected: the scenario records against the real server into
+`acceptance/recordings/`; read every recorded file yourself for model titles, paths and user names
+before committing it (`acceptance/recordings/README.md`), then run the recordings contract tests so
+the adapter is checked against the live replies.
+
+Retirement note: the `sasaah-revit-mcp` adapter (plan 0011) stays fully working beside this one until
+the live checks above pass on your machine. A later work item then retires its allowlist, config wiring
+and docs; plan 0019 itself adds without deleting.
+
 ## IDEA StatiCa (plan 0014 T9, spec 0014 §12, spike S-08)
 
 Run these checks in an attended owner session on an anonymized `.ideaCon` copy. Use a separate
@@ -229,3 +357,110 @@ L3. A full run on a copy of a real analysed model: the schedule against the engi
 L4. The SAFE stage on a prepared copy: load import with its replace semantics, analysis, the soil-pressure columns (SAFE L5, L6) and the punching dimensions (SAFE L8), the base-reaction sign (SAFE L7), and the equilibrium check.
 L5. The program comparisons PC-1 of the ACI plan section 4 against SAFE.
 L6. Decision-model suggestions with a real provider after spike S-07 (spec 0009 Q1).
+
+Plan 0015 T14 (task log; spec 0015 sections 4.5 to 4.7 and 4.10). Nothing here runs in CI. The owner runs
+every command himself in PowerShell from the repository root, with a `harness.toml` holding the `[tasklog]`
+section (spec 0015 4.6). In every item, `$tl` means `uv run --package eng-harness python -m eng_harness.tasklog`:
+1. PowerShell said-files (spec 0015 4.5.2, AC3): write the owner's words to a file with the file tool he
+   trusts, or in PowerShell `Set-Content -Encoding utf8 -Path .eng\tasklog\in\said.txt -Value "<owner words>"`,
+   then run `$tl open --said-file .eng\tasklog\in\said.txt --lang ar --title "<title>"`. He should see the task
+   id and the stored text echoed byte-exact (Arabic intact, no `?` runs) with its `text_sha256`. A file holding
+   invalid UTF-8 bytes (for example written by `[IO.File]::WriteAllBytes` with bytes `0xFF 0xFE`) is refused
+   with exit 3 and nothing is written.
+2. The sparse worktree on its local branch (spec 0015 AC13, 4.7): run
+   `git worktree add -b eng-tasklog .eng\tasklog\worktree` from the integration branch, then
+   `git -C .eng\tasklog\worktree sparse-checkout set --no-cone /tasklog/ /.gate/`, and point
+   `[tasklog] worktree` in `harness.toml` at `.eng\tasklog\worktree`. He should see
+   `git -C .eng\tasklog\worktree symbolic-ref HEAD` print `refs/heads/eng-tasklog` with no upstream
+   (`git -C .eng\tasklog\worktree rev-parse --abbrev-ref eng-tasklog@{upstream}` fails), only `tasklog` and
+   `.gate` in that folder, and `$tl status` accepted; the main checkout on its own branch, index and files
+   untouched by every command.
+3. The user-level push file (spec 0015 4.6, AC26): the owner writes
+   `%APPDATA%\eng-harness\tasklog-push.toml` himself holding `push = true`, `integration_branch = "build/v1"`
+   and `remote = "<the origin URL>"`, then runs `$tl status`. He should see `push=True` and his branch in the
+   status line. A copy of that file placed inside the repository and named through `APPDATA` is refused by
+   `$tl push` with exit 3 naming the inside-a-working-tree rule, and nothing is pushed.
+4. `install-hook` by the owner, and the shipped hook's SHA-256 (spec 0015 4.7, AC35): the owner himself runs
+   `$tl install-hook` (never the agent). He should see the hook path and a `sha256=` value; then
+   `(Get-FileHash <hook path> -Algorithm SHA256).Hash` lowercased equals that value and the `hook_sha256`
+   that `$tl status` prints, and `hook_in_place=True`. Running it again over the identical hook succeeds; a
+   different existing `pre-push` hook is refused and left unchanged.
+5. The hook interpreter on Windows (spec 0015 4.7): git runs the shipped `#!/usr/bin/env python3` hook through
+   the `sh` of Git for Windows. The owner runs `sh -c "python3 --version"` (in Git Bash, or the `sh.exe` under
+   his Git install) and should see a real `Python 3.x.y` line, not a shim or store-stub error. Then he makes
+   one log-only commit with `$tl commit --task <id>` and runs `$tl push`: the push succeeds. A mixed commit
+   (one source file changed in the log worktree) pushed by hand with `git push origin HEAD:refs/heads/build/v1`
+   is refused by the hook with `pre-push refused` naming the commit. If the hook cannot start, git fails the
+   push before anything is sent: put a working `python3` first on `PATH` and repeat this item.
+6. The interim push form (spec 0015 4.7, "Before the hook is installed", Q3): while item 4 is not done,
+   `$tl push` refuses for the missing hook and prints no push command. Instead the agent runs the checks
+   (including `$tl check --unpushed`) and prints the one push command for the owner; the owner runs that
+   command himself, in the log worktree, and should see a fast-forward update of `build/v1`. The agent never
+   runs it with the owner's login.
+7. Offline work (spec 0015 4.7, AC26): with the network off (or the remote unreachable), `$tl push` exits 3
+   naming the commits left local, and `$tl status` lists them under `unpushed:`. Logging, `commit` and
+   `check` need no network and keep working. Back online, `$tl push` pushes exactly those commits.
+8. Rotation and `withhold` (spec 0015 4.4, AC27): if a credential is found in a pushed line, the owner rotates
+   that credential at its provider first. Only then, with his consent in the live session, the agent runs
+   `$tl withhold --task <id> --seq <n> --field <f> --rule <r> --reason "<why>"`; the owner should see the one
+   `docs(tasklog): withhold <id>` commit, the `<withheld:<rule>:<12 hex>>` marker in place of the span in
+   `records.jsonl` and STORY.md (the original stays in the private history; never a force push), and
+   `$tl check --task <id>` passing clean. The owner then runs `$tl push` himself through the helper.
+
+Plan 0022 (generic-mcp adapter, dxf-mcp profile; listed by T10, spec 0022 section 12). Nothing here runs in CI, and
+only the synthetic fake has run these. Every item is on COPIES of real drawings (never an original), driven through
+dxf-mcp by the generic adapter over one `[servers.dxf_mcp]` section in `harness.toml`: `adapter = "generic-mcp"`,
+`profile = "dxf_mcp"`, `command` your installed dxf-mcp entry point, `args` with `serve`, the `--toolsets` you enable
+and `--dwg-backend auto`, `client_grace_s` and `shutdown_grace_s` set, the `build` pin copied from the `[build]` table
+of `adapters/generic_mcp/profiles/dxf_mcp.toml` (server commit, `uv_lock_sha256`, version), `host_key = "dxf"`, and
+the single role `[servers.dxf_mcp.roles.main]` with `classes = ["session", "call", "long"]` and its `call_timeout_s`.
+Run `uv run --package eng-harness eng-harness doctor` first (L10) and keep its output with the session evidence.
+Nothing here starts AutoCAD or any other host program for you; where a check says to eyeball a drawing in AutoCAD,
+that is your own session on the copy.
+L1. Server start: start the section as configured, for each enabled toolset selection in turn. Look at the live
+`tools/list` fingerprint per toolset against the profile's, the `--dwg-backend auto` detection result (which
+converter, if any, it found), and the pinned commit and lock hash the build check compares. Record: the fingerprint
+per toolset, the detected converter or its absence, and any tool the live list serves that the profile does not
+declare (or the reverse).
+L2. `dxf_open_drawing` on a copy of a real `.dxf`: open it with the engineer-confirmed `drawing_units`, open the
+same path again, then `dxf_get_model_status`. Look at the `drawing_id` (the second open reuses it), the status
+row's `sha256` and `revision`, and `confirmed_units`. Then edit the copy by hand in your own editor and read the
+status and a list again: look for the `MODEL_CHANGED_OUTSIDE` warning once. Record: both `drawing_id` values, the
+status fields, and whether the outside-edit warning appears exactly once.
+L3. `dxf_check_model` on the same copy: run it with no tolerance, with a `tolerance_mm` of your choosing, and again
+after one edit. Look at the issue codes against the mapping and the `only_new` delta after the edit. Record: the
+codes before and after, and what the tolerance changed.
+L4. Reply fields on the real drawing, eyeballed against the drawing in AutoCAD: one layers read, one entities read
+(the `_*_mm` and `_deg` fields), texts with decode on and off, one table read, and the candidate tools the profile
+does not yet serve (`dxf_find_beam_centrelines`, `dxf_read_grids`, `dxf_find_slab_panels`). Look for uninterpreted
+entities left out with `info` issues. Record: every field name or spelling that differs from the documented reply
+shape, and the candidate tools' reply shapes.
+L5. Save lineage and the working copy: `dxf_save_drawing_as` to the opened source path (expect the refusal), then
+to a fresh revision path; a harness `working_copy` of the copy and a `restore` of the saved file through the
+generic host port. Look at the source-path refusal, the revision the save reports, the working copy's SHA-256
+against the original's, and the restored copy opening with a hash check. Record: the refusal, the revision path
+and its hash, and whether the hashes match.
+L6. A timeout during an edit and during a save: cut the call (let the role time out, or stop the server mid-call),
+then `dxf_reconcile_operation` for that `op_id`, and read the next `dxf_check_model`. Look at each reconciliation
+outcome (`applied`, `not_applied`, `partial`, `unknown`) and whether the check agrees with it. Record: the outcome
+per cut and the check result after it.
+L7. `.dwg` import through the detected converter (AutoCAD or ODA, from L1): `dxf_import_dwg` on a copy of a real
+`.dwg`, in each verify mode the tool offers, then eyeball the converted `.dxf` against the source in AutoCAD
+(your own session), and `dxf_export_dwg` back with verification on. Look at the verification result and any
+geometry or text loss. Record: the converter used, the verify outcomes, and every visible difference. With no
+converter detected, record that the import answers `NOT_SUPPORTED_BY_VERSION` instead.
+L8. `dxf_export_pdf` and `dxf_export_image` on the copy: look at each output against the drawing as shown in
+AutoCAD (layout, extents, text). Record: any clipping, scaling or text difference, per output.
+L9. Record mode on a copy, and your review before any pin: run the L2 to L8 session once more with record mode on
+over this section (the harness recording proxy wraps the section's transport; the run prints the recording
+folder under `acceptance/recordings/generic-mcp-<version>/` and keeps the name mapping in its private run
+folder). Then read every recorded file yourself, tool by tool, against the profile entries and the replies you
+recorded in L1 to L8: field spellings, the sanitizer's placeholders, and any client, project or person name left
+in free text (read `acceptance/recordings/README.md` first; delete the exchange or the recording if in doubt).
+Only after that review may `fingerprint_source` in `adapters/generic_mcp/profiles/dxf_mcp.toml` become
+`recording` with the recorded fingerprint: that is plan 0022 T7, a separate change, not part of this check.
+Record: the exchanges you corrected or deleted, and your go or no-go per tool.
+L10. `uv run --package eng-harness eng-harness doctor` on your machine, with the `[servers.dxf_mcp]` section above:
+look at the entry-point path and `--version` against the pin, the live tool-list fingerprint row, the converter
+probe row, the integrity level, the workspace class, and the single-topology warning for the one role. Record:
+the full doctor output, and any row that disagrees with L1.

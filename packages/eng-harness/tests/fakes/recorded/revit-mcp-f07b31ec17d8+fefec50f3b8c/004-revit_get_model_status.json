@@ -1,0 +1,51 @@
+{
+  "method": "tools/call",
+  "reply": {
+    "content": [
+      {
+        "text": "{\"complete\": true, \"data\": {\"connected\": true, \"dirty\": false, \"document\": \"<model-1>.rvt\", \"model_id\": \"<model-id-1>\", \"model_revision\": 41, \"path\": \"<path>/<model-1>.rvt\", \"workshared\": false}, \"kind\": \"revit.model_status/1\", \"ok\": true, \"provenance\": {\"duration_ms\": 30, \"host\": {\"addin_version\": \"1.0.0.0\", \"document\": \"<model-1>.rvt\", \"model_id\": \"<model-id-1>\", \"model_revision\": 41, \"pid\": 22932, \"program\": \"Revit\", \"version\": \"2026\"}, \"started_at\": \"2026-01-01T00:00:00.000Z\", \"tool\": \"revit-mcp/revit_get_model_status\", \"tool_version\": \"1.0.0rc1\"}, \"summary\": {\"count\": 1}, \"warnings\": []}",
+        "type": "text"
+      }
+    ],
+    "isError": false,
+    "structuredContent": {
+      "complete": true,
+      "data": {
+        "connected": true,
+        "dirty": false,
+        "document": "<model-1>.rvt",
+        "model_id": "<model-id-1>",
+        "model_revision": 41,
+        "path": "<path>/<model-1>.rvt",
+        "workshared": false
+      },
+      "kind": "revit.model_status/1",
+      "ok": true,
+      "provenance": {
+        "duration_ms": 30,
+        "host": {
+          "addin_version": "1.0.0.0",
+          "document": "<model-1>.rvt",
+          "model_id": "<model-id-1>",
+          "model_revision": 41,
+          "pid": 22932,
+          "program": "Revit",
+          "version": "2026"
+        },
+        "started_at": "2026-01-01T00:00:00.000Z",
+        "tool": "revit-mcp/revit_get_model_status",
+        "tool_version": "1.0.0rc1"
+      },
+      "summary": {
+        "count": 1
+      },
+      "warnings": []
+    }
+  },
+  "request": {
+    "arguments": {},
+    "name": "revit_get_model_status"
+  },
+  "seq": 4,
+  "tool": "revit_get_model_status"
+}

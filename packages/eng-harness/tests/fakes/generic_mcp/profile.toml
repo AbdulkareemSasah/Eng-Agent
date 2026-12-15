@@ -1,14 +1,14 @@
 # Test profile driving the synthetic generic-mcp fake (plan 0022 T2; spec 0022 AC14).
 #
-# Eight tools covering every behavior the port relies on: per-key sessions
-# (open/close), paged reads (list/check), op_id idempotency with CONFLICT on
+# Ten tools covering every behavior the port relies on: per-key sessions
+# (open/close/status/save-as), paged reads (list/check), op_id idempotency with CONFLICT on
 # changed inputs, NOT_SUPPORTED_BY_VERSION for the declared-unsupported dwg
 # direction, reconcile by op_id, and the five control faults. The fingerprint
 # is `tool_list_fingerprint` over the input schemas in the sibling
 # schemas.json; `fingerprint_source` stays "synthetic" (never a recording).
 adapter = "generic-mcp"
 server = "test-mcp"
-fingerprint = "7ab31cf9eaeb95e6f063c813ad35695d8d32106146f73f8c397512e0012fc01e"
+fingerprint = "998c226e50ec16a793ca4a53439df1c083902026e5e11f1a354e1c7df765ea49"
 fingerprint_source = "synthetic"
 
 [build]
@@ -66,3 +66,29 @@ name = "test_reconcile_operation"
 kind = "read"
 timeout_class = "fast"
 effect = "read"
+
+[[tool]]
+name = "test_get_model_status"
+kind = "read"
+timeout_class = "fast"
+effect = "read"
+
+[[tool]]
+name = "test_save_drawing_as"
+kind = "session"
+timeout_class = "normal"
+effect = "write"
+confirm = "approved"
+op_id_param = "op_id"
+reconcile_tool = "test_reconcile_operation"
+
+[session]
+open_tool = "test_open_drawing"
+units_param = "drawing_units"
+close_tool = "test_close_drawing"
+status_tool = "test_get_model_status"
+check_tool = "test_check_model"
+save_as_tool = "test_save_drawing_as"
+import_tool = "test_import_drawing"
+native_extensions = [".dxf"]
+import_extensions = [".dwg"]

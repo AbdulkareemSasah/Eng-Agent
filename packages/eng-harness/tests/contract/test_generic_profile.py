@@ -46,3 +46,21 @@ def test_fake_schemas_match_profile() -> None:
     for name, schema in schemas.items():
         assert fake_server.TOOLS[name] == schema
     assert tool_list_fingerprint(schemas) == profile.fingerprint
+
+
+def test_fake_session_table_matches_profile() -> None:
+    """AC17: the fake's `[session]` table names its profiled session tools; it adds no tools, so the
+    pinned fingerprint over the tool schemas is unchanged by the table (spec 0022 section 4.10)."""
+    profile = load_profile(PROFILE.read_text(encoding="utf-8"), "profile.toml")
+    assert profile.session is not None
+    session = profile.session
+    by_name = {tool.name: tool for tool in profile.tools}
+    assert by_name[session.open_tool].kind == "session"
+    assert by_name[session.save_as_tool].kind == "session"
+    assert by_name[session.status_tool].effect == "read"
+    assert by_name[session.check_tool].effect == "read"
+    assert session.import_tool is not None
+    assert by_name[session.import_tool].effect == "write"
+    assert session.close_tool in by_name
+    assert session.units_param == "drawing_units"
+    assert (session.native_extensions, session.import_extensions) == ((".dxf",), (".dwg",))
