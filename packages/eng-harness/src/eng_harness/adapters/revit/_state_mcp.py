@@ -20,8 +20,8 @@ Server-vs-spec shapes observed at the pinned commit (fake-mode replies): grids c
 `GRID_GEOMETRY_UNAVAILABLE` info issue (a zero length would be invented) while staying in the fingerprint
 read set; columns carry no type or level ids,
 so those come from the details and the levels list; a column top point is read only when `top_level` is
-set. Failure replies map minimally here (`HOST_ERROR` with the server `code` as `host_code`); plan 0019
-T4 owns the full error table. Units: suffixed wire fields are already SI (`_mm`, `_deg`); parameter
+set. Failure replies map through `RevitMcpErrorMapper` (plan 0019 T4, spec 0019 section 4.7). Units:
+suffixed wire fields are already SI (`_mm`, `_deg`); parameter
 values convert through `eng_contract.units` from their reported unit. No engineering number is invented:
 dimensions come from replies and tolerances stay in the design basis (T9).
 """
@@ -33,7 +33,8 @@ from dataclasses import dataclass, field
 from pathlib import PureWindowsPath
 from typing import Any, Literal, NoReturn, cast
 
-from eng_contract.errors import ContractError, ContractWarning, ErrorCode
+from eng_contract.errors import ContractError, ContractWarning, ErrorCode, ErrorDetail
+from eng_contract.ids import IdSource, SystemClock, SystemIdSource
 from eng_contract.issues import ModelIssue, Severity
 from eng_contract.kinds.model import (
     Circular,
@@ -49,6 +50,8 @@ from eng_contract.units import UnitError, convert
 from eng_contract.verdicts import Subject, SubjectKind
 from pydantic import BaseModel
 
+from eng_harness.adapters._errors import ErrorReply
+from eng_harness.adapters.revit._errors_mcp import RevitMcpErrorMapper
 from eng_harness.adapters.revit._parameters import ROLE_NAMES, RoleMap
 from eng_harness.adapters.revit._parameters_mcp import match_role_parameter, role_subject, unmapped_role_issue
 from eng_harness.adapters.revit._replies_mcp import parse_revit_mcp_reply
@@ -95,36 +98,58 @@ def _bad_reply(message: str, *, field: str) -> NoReturn:
     raise ContractError(ErrorCode.HOST_ERROR, message, retryable=False, host_code="UNEXPECTED_REPLY", field=field)
 
 
+def _contract_error(detail: ErrorDetail) -> ContractError:
+    """The `ContractError` for a mapped detail, carrying every optional field it sets."""
+    extra: dict[str, Any] = {}
+    for name in (
+        "incident_id",
+        "host_code",
+        "host_method",
+        "precondition",
+        "hint",
+        "op_id",
+        "field",
+        "expected",
+        "received",
+    ):
+        value = getattr(detail, name)
+        if value is not None:
+            extra[name] = value
+    return ContractError(detail.code, detail.message, retryable=detail.retryable, **extra)
+
+
+def _raise_mapped(error: Mapping[str, Any], tool: str, ids: IdSource) -> NoReturn:
+    """Raise the `RevitMcpErrorMapper` contract error for one failure reply (spec 0019 section 4.7)."""
+    code = error.get("code")
+    message = error.get("message")
+    reply = ErrorReply(
+        code=code if isinstance(code, str) else None,
+        message=message if isinstance(message, str) and message else f"{tool} failed",
+        data={key: value for key, value in error.items() if key not in ("code", "message")},
+    )
+    raise _contract_error(RevitMcpErrorMapper(ids).map(reply, effect=CallEffect.READ, tool=tool, op_id=""))
+
+
 async def _invoke(
-    call: HostCall, tool: str, arguments: dict[str, Any]
+    call: HostCall, tool: str, arguments: dict[str, Any], ids: IdSource | None = None
 ) -> tuple[dict[str, Any], tuple[ContractWarning, ...]]:
     """Call one read tool and return its `data` object plus the envelope warnings."""
     raw = await call(tool, arguments, CallEffect.READ)
     parsed = parse_revit_mcp_reply(dict(raw))
     if parsed.raw_error is not None:
-        error = parsed.raw_error
-        code = error.get("code")
-        message = error.get("message")
-        field = error.get("field")
-        raise ContractError(
-            ErrorCode.HOST_ERROR,
-            message if isinstance(message, str) and message else f"{tool} failed",
-            retryable=bool(error.get("retryable")) if isinstance(error.get("retryable"), bool) else False,
-            host_code=code if isinstance(code, str) else "UNEXPECTED_REPLY",
-            field=field if isinstance(field, str) else None,
-        )
+        _raise_mapped(parsed.raw_error, tool, ids if ids is not None else SystemIdSource(SystemClock()))
     if parsed.data is None:  # pragma: no cover - a success reply always carries data
         _bad_reply(f"the {tool} reply carries no data object", field="data")
     return dict(parsed.data), parsed.warnings
 
 
-async def check_active_document(call: HostCall, bound_model_id: str) -> dict[str, Any]:
+async def check_active_document(call: HostCall, bound_model_id: str, ids: IdSource | None = None) -> dict[str, Any]:
     """Read `revit_get_model_status` and require its `model_id` to equal the bound document's (AC11).
 
     Exposed for the write path: a mismatch is `CONFLICT` (`model_open`) and nothing else is sent.
     Returns the model-status data on a match.
     """
-    data, _ = await _invoke(call, "revit_get_model_status", {})
+    data, _ = await _invoke(call, "revit_get_model_status", {}, ids)
     reported = data.get("model_id")
     if not isinstance(reported, str) or reported != bound_model_id:
         raise ContractError(
@@ -161,8 +186,10 @@ class McpStateReader:
         role_map: RoleMap,
         page_limit: int = 200,
         detail_chunk: int = _DETAIL_CHUNK,
+        ids: IdSource | None = None,
     ) -> None:
         self._call = call
+        self._ids = ids if ids is not None else SystemIdSource(SystemClock())
         self._roles = role_map
         self._page_limit = max(1, min(page_limit, _PAGE_CEILING))
         self._detail_chunk = max(1, detail_chunk)
@@ -176,7 +203,7 @@ class McpStateReader:
 
     async def check_active_document(self, bound_model_id: str) -> dict[str, Any]:
         """The write-path check of AC11 over this reader's call."""
-        return await check_active_document(self._call, bound_model_id)
+        return await check_active_document(self._call, bound_model_id, self._ids)
 
     async def read(self, *, bound_model_id: str | None = None) -> StateRead:
         """Read the bound document (or the active one when `bound_model_id` is None), in §4.9 order."""
@@ -273,7 +300,7 @@ class McpStateReader:
         )
 
     async def _invoke(self, tool: str, arguments: dict[str, Any]) -> tuple[dict[str, Any], tuple[ContractWarning, ...]]:
-        data, warnings = await _invoke(self._call, tool, arguments)
+        data, warnings = await _invoke(self._call, tool, arguments, self._ids)
         self._envelope_warnings.extend(warnings)
         return data, warnings
 

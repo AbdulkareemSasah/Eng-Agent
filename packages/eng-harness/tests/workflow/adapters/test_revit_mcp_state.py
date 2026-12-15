@@ -243,6 +243,31 @@ def test_active_document_checked(rpc: Rpc) -> None:
     assert sent == ["revit_get_model_status", "revit_get_model_status"]
 
 
+def test_failure_reply_mapped(rpc: Rpc) -> None:
+    """Fix 2: a failure reply maps through RevitMcpErrorMapper, not the minimal HOST_ERROR fallback."""
+
+    def wrap(tool: str, arguments: dict[str, Any], result: dict[str, Any]) -> dict[str, Any] | None:
+        del arguments
+        if tool != "revit_get_model_status":
+            return None
+        body = {
+            "ok": False,
+            "error": {"code": "HOST_NOT_CONNECTED", "message": "no instance", "retryable": False},
+        }
+        return {"structuredContent": body, "content": result["content"], "isError": True}
+
+    async def call(tool: str, arguments: dict[str, Any], effect: CallEffect) -> dict[str, Any]:
+        del effect
+        result = await anyio.to_thread.run_sync(functools.partial(rpc.call, tool, arguments))
+        wrapped = wrap(tool, arguments, result)
+        return wrapped if wrapped is not None else result
+
+    with pytest.raises(ContractError) as refused:
+        _run(check_active_document(call, _MODEL_ID))
+    assert refused.value.detail.code is ErrorCode.HOST_NOT_CONNECTED
+    assert refused.value.detail.retryable is True
+
+
 def test_neutral_kinds_complete_rows_only(rpc: Rpc) -> None:
     """AC12: complete elements enter frame_placements/sections; incomplete stay in structure with info issues."""
     reader = _reader(rpc)
