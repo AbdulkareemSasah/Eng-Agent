@@ -396,7 +396,7 @@ def test_install_hook_creates_missing_hooks_directory(tmp_path: Path, monkeypatc
     git(repo, "config", "core.hooksPath", "hooks-custom/nested")
     installed = hook_mod.install_hook(repo)
     assert installed.resolve() == (repo / "hooks-custom" / "nested" / "pre-push").resolve()
-    assert installed.read_bytes() == hook_mod.build_hook_text().encode("utf-8")
+    assert installed.read_bytes() == hook_mod.build_installed_hook_text().encode("utf-8")
 
 
 def test_install_hook_refuses_symlink_and_directory_at_hook_path(
@@ -472,3 +472,99 @@ def test_is_hook_in_place_false_when_hook_unreadable(tmp_path: Path, monkeypatch
     installed = hook_mod.install_hook(repo)
     _make_unreadable(monkeypatch, installed)
     assert hook_mod.is_hook_in_place(repo) is False
+
+
+def test_installed_hook_text_binds_interpreter_and_keeps_shipped_body() -> None:
+    """The installed form is a sh/Python polyglot binding `sys.executable` over the exact shipped body.
+
+    The header is valid as POSIX sh and as Python (it parses), the shipped text is unchanged, and its
+    SHA-256 still digests the shipped body (plan 0015 T8h; spec 0015 §4.7 deviation: the installed
+    first line is `#!/bin/sh`, not `#!/usr/bin/env python3`).
+    """
+    hook_mod = _hook_module()
+    installed_text = hook_mod.build_installed_hook_text()
+    shipped_text = hook_mod.build_hook_text()
+    lines = installed_text.split("\n")
+    bound = sys.executable.replace("\\", "/") if os.name == "nt" else sys.executable
+    assert lines[0] == "#!/bin/sh"
+    assert lines[1] == "''':'"
+    assert lines[2] == (
+        f'if [ ! -f "{bound}" ]; then echo "eng-harness task log: the pre-push hook\'s interpreter '
+        f'{bound} is gone; run install-hook again" >&2; exit 1; fi'
+    )
+    assert lines[3] == f'exec "{bound}" "$0" "$@"'
+    assert lines[4] == "'''"
+    assert "\n".join(lines[5:]) == shipped_text.split("\n", 1)[1]
+    assert shipped_text.startswith("#!/usr/bin/env python3\n")
+    # Python reads the header as a string literal; the installed text still parses as a whole.
+    tree = ast.parse(installed_text)
+    assert any(isinstance(node, ast.Import) for node in ast.walk(tree))
+    assert hook_mod.shipped_hook_sha256() == hashlib.sha256(shipped_text.encode("utf-8")).hexdigest()
+
+
+@pytest.mark.parametrize(
+    "unsafe",
+    ['C:/bad"quote/python.exe', "C:/bad$dollar/python.exe", "C:/bad`tick/python.exe", "C:/bad\nnewline/python.exe"],
+)
+def test_build_installed_hook_text_refuses_unsafe_interpreter(unsafe: str) -> None:
+    """An interpreter path that cannot sit in the sh double-quoted header is refused (plan 0015 T8h)."""
+    hook_mod = _hook_module()
+    with pytest.raises(hook_mod.HookInstallError, match="cannot be recorded safely"):
+        hook_mod.build_installed_hook_text(unsafe)
+
+
+def test_install_hook_refuses_unsafe_sys_executable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """install-hook refuses, writing nothing, when the running interpreter path is unsafe for the header."""
+    hook_mod = _hook_module()
+    _setup_git_env(monkeypatch)
+    repo = make_repository(tmp_path / "repo")
+    monkeypatch.setattr(sys, "executable", 'C:/bad"quote/python.exe')
+    with pytest.raises(hook_mod.HookInstallError, match="cannot be recorded safely"):
+        hook_mod.install_hook(repo)
+    assert not (repo / ".git" / "hooks" / "pre-push").exists()
+
+
+def test_hook_refuses_when_recorded_interpreter_is_gone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A recorded interpreter that no longer exists refuses the push with the clear message (T8h).
+
+    Installs the hook, rewrites the recorded interpreter in the file to a missing path, then really
+    pushes a log-only commit to the local bare remote through Git for Windows `sh`: the push is
+    refused naming the missing interpreter, and the hook is not in place with that reason.
+    """
+    hook_mod = _hook_module()
+    _setup_git_env(monkeypatch)
+    repo = make_repository(tmp_path / "repo")
+    bare_remote = tmp_path / "remote.git"
+    git(tmp_path, "init", "--bare", str(bare_remote))
+    git(repo, "remote", "add", "origin", str(bare_remote))
+    git(repo, "push", "origin", f"{INTEGRATION_BRANCH}:{INTEGRATION_BRANCH}")
+    user_conf = tmp_path / "user_conf"
+    push_file = user_conf / "eng-harness" / "tasklog-push.toml"
+    push_file.parent.mkdir(parents=True, exist_ok=True)
+    push_file.write_text(
+        f'push = true\nintegration_branch = "{INTEGRATION_BRANCH}"\nremote = "{bare_remote.as_posix()}"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("APPDATA", str(user_conf))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(user_conf))
+    installed = hook_mod.install_hook(repo)
+    assert hook_mod.is_hook_in_place(repo) is True
+    missing = (tmp_path / "no-such-interpreter" / "python.exe").as_posix()
+    bound = sys.executable.replace("\\", "/") if os.name == "nt" else sys.executable
+    installed.write_bytes(installed.read_bytes().decode("utf-8").replace(bound, missing).encode("utf-8"))
+    assert hook_mod.is_hook_in_place(repo) is False
+    reason = hook_mod.hook_in_place_reason(repo)
+    assert reason is not None
+    assert missing in reason
+    assert "is gone; run install-hook again" in reason
+    assert hook_mod.installed_hook_sha256(repo) == hashlib.sha256(installed.read_bytes()).hexdigest()
+    rec_file = repo / _VALID_RECORDS
+    rec_file.parent.mkdir(parents=True, exist_ok=True)
+    rec_file.write_text('{"seq":1,"kind":"task_opened"}\n', encoding="utf-8")
+    git(repo, "add", _VALID_RECORDS)
+    git(repo, "commit", "-m", "Log-only commit")
+    with pytest.raises(AssertionError) as exc_info:
+        git(repo, "push", "origin", f"HEAD:refs/heads/{INTEGRATION_BRANCH}")
+    failure = str(exc_info.value)
+    assert missing in failure
+    assert "is gone; run install-hook again" in failure

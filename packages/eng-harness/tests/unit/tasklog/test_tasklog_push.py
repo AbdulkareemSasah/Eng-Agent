@@ -7,10 +7,7 @@ and is passed through APPDATA / XDG_CONFIG_HOME, the mechanism the hook tests us
 import datetime
 import hashlib
 import json
-import os
 import shutil
-import stat
-import sys
 from collections.abc import Callable
 from importlib import import_module
 from pathlib import Path
@@ -146,33 +143,6 @@ def _write_push_file(
     return push_file
 
 
-def _python3_shim(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Put the running interpreter first on PATH as `python3`, for the shipped hook's shebang (spec 0015 4.7).
-
-    The hook starts through `#!/usr/bin/env python3` under Git's `sh`; whether that resolves on the owner's
-    machine is the T14 local-testing item, so a test that really pushes supplies a working `python3`.
-    """
-    if os.name == "nt":
-        # A copied venv launcher only finds its home beside a `pyvenv.cfg`, so the shim is a mini venv.
-        shimbin = tmp_path / "shimvenv" / "Scripts"
-        shimbin.mkdir(parents=True, exist_ok=True)
-        target = shimbin / "python3.exe"
-        if not target.exists():
-            shutil.copy(sys.executable, target)
-            shutil.copy(Path(sys.prefix) / "pyvenv.cfg", shimbin.parent / "pyvenv.cfg")
-    else:
-        shimbin = tmp_path / "shimbin"
-        shimbin.mkdir(parents=True, exist_ok=True)
-        target = shimbin / "python3"
-        if not target.exists():
-            try:
-                target.symlink_to(sys.executable)
-            except OSError:
-                shutil.copy(sys.executable, target)
-        target.chmod(target.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("PATH", str(shimbin) + os.pathsep + os.environ.get("PATH", ""))
-
-
 def _install_hook(worktree: Path) -> None:
     """Install the shipped pre-push hook (spec 0015 4.7)."""
     _hook_module().install_hook(worktree)
@@ -276,7 +246,6 @@ def test_push_exact_refspec(
     repo, worktree, bare, locks = _setup(tmp_path, monkeypatch)
     head = _log_commit(cli, repo, worktree, locks)
     _install_hook(worktree)
-    _python3_shim(tmp_path, monkeypatch)
     _write_push_file(tmp_path, monkeypatch, remote=bare.as_posix())
     recorded: list[tuple[str, ...]] = []
     original = gitmod._run_git
@@ -366,7 +335,6 @@ def test_push_rebase_retry_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     advanced = git(repo, "rev-parse", "HEAD").strip()
     git(repo, "push", "origin", f"HEAD:refs/heads/{_BRANCH}")
     _install_hook(worktree)
-    _python3_shim(tmp_path, monkeypatch)
     _write_push_file(tmp_path, monkeypatch, remote=bare.as_posix())
 
     code = cli.main(["push"], workspace=repo, clock=_CLOCK)

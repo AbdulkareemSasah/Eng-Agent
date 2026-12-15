@@ -8,10 +8,6 @@ through the installed hook. The bare remote must end with exactly those log-only
 
 import hashlib
 import json
-import os
-import shutil
-import stat
-import sys
 from collections.abc import Callable
 from importlib import import_module
 from pathlib import Path
@@ -80,32 +76,6 @@ def _write_push_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, remote: Pa
     monkeypatch.setenv("XDG_CONFIG_HOME", str(conf))
 
 
-def _python3_shim(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Put the running interpreter first on PATH as `python3`, for the shipped hook's shebang (spec 0015 4.7).
-
-    The same trick as the T8b push tests: on Windows the shim is a mini venv, because a copied venv
-    launcher only finds its home beside a `pyvenv.cfg`.
-    """
-    if os.name == "nt":
-        shimbin = tmp_path / "shimvenv" / "Scripts"
-        shimbin.mkdir(parents=True, exist_ok=True)
-        target = shimbin / "python3.exe"
-        if not target.exists():
-            shutil.copy(sys.executable, target)
-            shutil.copy(Path(sys.prefix) / "pyvenv.cfg", shimbin.parent / "pyvenv.cfg")
-    else:
-        shimbin = tmp_path / "shimbin"
-        shimbin.mkdir(parents=True, exist_ok=True)
-        target = shimbin / "python3"
-        if not target.exists():
-            try:
-                target.symlink_to(sys.executable)
-            except OSError:
-                shutil.copy(sys.executable, target)
-        target.chmod(target.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("PATH", str(shimbin) + os.pathsep + os.environ.get("PATH", ""))
-
-
 def _render_into(folder: Path) -> None:
     """Write STORY.md from the folder's current records, as `render` would (spec 0015 4.9)."""
     records = [_RECORDS.validate_json(line) for line in (folder / "records.jsonl").read_bytes().split(b"\n") if line]
@@ -171,7 +141,6 @@ def test_tasklog_end_to_end_slice(
     locks = repo / ".eng" / "tasklog" / "locks"
     seed = git(repo, "rev-parse", "HEAD").strip()
     _hook_module().install_hook(worktree)
-    _python3_shim(tmp_path, monkeypatch)
     _write_push_file(tmp_path, monkeypatch, bare)
 
     in_dir = repo / ".eng" / "tasklog" / "in"

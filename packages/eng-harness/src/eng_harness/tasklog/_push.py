@@ -26,7 +26,7 @@ from eng_harness.tasklog._git import (
     remote_url,
     unpushed_commits,
 )
-from eng_harness.tasklog._hook import is_hook_in_place
+from eng_harness.tasklog._hook import hook_in_place_reason
 from eng_harness.tasklog._pushconf import PushConfig
 from eng_harness.tasklog._scope import inspect_commit_scope
 
@@ -117,8 +117,8 @@ def push_log_commits(
     actual_remote = remote_url(worktree, _REMOTE_NAME)
     if actual_remote is None or _normalised_url(actual_remote) != _normalised_url(push_config.remote):
         raise PushRefusedError("remote_mismatch", "the log worktree origin URL differs from the push file remote")
-    if not is_hook_in_place(worktree):
-        raise PushRefusedError("hook_missing", "the shipped pre-push hook is not in place")
+    if (reason := hook_in_place_reason(worktree)) is not None:
+        raise PushRefusedError("hook_missing", f"the shipped pre-push hook is not in place: {reason}")
 
     branch = push_config.integration_branch
     rebased = False

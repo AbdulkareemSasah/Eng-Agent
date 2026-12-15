@@ -46,7 +46,13 @@ from eng_harness.tasklog._git import (
     withhold_subject,
 )
 from eng_harness.tasklog._guard import GuardRefusalError, guard_record, guard_triage_line
-from eng_harness.tasklog._hook import HookInstallError, install_hook, is_hook_in_place, shipped_hook_sha256
+from eng_harness.tasklog._hook import (
+    HookInstallError,
+    hook_in_place_reason,
+    install_hook,
+    installed_hook_sha256,
+    shipped_hook_sha256,
+)
 from eng_harness.tasklog._ids import new_need_id, new_task_id
 from eng_harness.tasklog._needs import (
     NeedSummary,
@@ -526,8 +532,10 @@ def _cmd_status(
     except PushFileError:
         push_allowed = False
 
-    hook_in_place = is_hook_in_place(workspace)
+    hook_reason = hook_in_place_reason(workspace)
+    hook_in_place = hook_reason is None
     hook_sha256 = shipped_hook_sha256()
+    installed_sha256 = installed_hook_sha256(workspace)
     try:
         unpushed = list(unpushed_commits(_worktree_of(cfg, workspace), cfg.integration_branch))
     except CommitError:
@@ -541,6 +549,8 @@ def _cmd_status(
         "integration_branch": cfg.integration_branch,
         "hook_in_place": hook_in_place,
         "hook_sha256": hook_sha256,
+        "installed_hook_sha256": installed_sha256,
+        "hook_reason": hook_reason,
         "unpushed": unpushed,
         "unattached_runs": unattached,
     }
@@ -554,8 +564,11 @@ def _cmd_status(
         sys.stdout.write(
             f"tasklog: open={open_desc} policy={cfg.policy} push={push_allowed}"
             f" branch={cfg.integration_branch} hook_in_place={hook_in_place} hook_sha256={hook_sha256}"
+            f" installed_hook_sha256={installed_sha256 or 'none'}"
             f" unattached_runs={orphans}\n"
         )
+        if hook_reason is not None:
+            sys.stdout.write(f"hook: {hook_reason}\n")
         sys.stdout.write(f"unpushed: {listing}\n")
     return ExitCode.OK
 
