@@ -155,6 +155,15 @@ def test_hint_passes_through() -> None:
     assert _mapper().map(bare, effect=R, tool="etabs_x", op_id="op-9").hint is None
 
 
+def test_host_error_retryable_follows_the_server() -> None:
+    """Lane 9: HOST_ERROR is the contract's depends code; the real server marks its launch failure
+    retryable=True (host/com.py), so the server flag passes through instead of a forced False."""
+    reply = ErrorReply(code="HOST_ERROR", message="Could not start ETABS", data={"retryable": True})
+    assert _mapper().map(reply, effect=W, tool="etabs_open_model", op_id="op-1").retryable is True
+    reply = ErrorReply(code="HOST_ERROR", message="COM refused", data={"retryable": False})
+    assert _mapper().map(reply, effect=W, tool="etabs_open_model", op_id="op-1").retryable is False
+
+
 def test_long_host_fields_are_capped() -> None:
     reply = ErrorReply(code="HOST_ERROR", message="m", data={"host_code": "x" * 300, "host_method": "y" * 300})
     capped = _mapper().map(reply, effect=R, tool="etabs_x", op_id="op-9")
@@ -186,7 +195,11 @@ def test_parse_envelope_error() -> None:
     parsed = parse_etabs_error_reply(_text_result({"ok": False, "error": error}))
     assert parsed is not None
     assert (parsed.code, parsed.message) == ("PRECONDITION_FAILED", error["message"])
-    assert parsed.data == {"precondition": "model_path_ascii", "hint": "Save a copy to an ASCII-only path."}
+    assert parsed.data == {
+        "precondition": "model_path_ascii",
+        "hint": "Save a copy to an ASCII-only path.",
+        "retryable": False,
+    }
     assert _mapper().map(parsed, effect=W, tool="etabs_run_analysis", op_id="op-1").code is C.HOST_ERROR
 
 
