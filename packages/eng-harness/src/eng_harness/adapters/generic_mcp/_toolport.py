@@ -30,7 +30,7 @@ from eng_harness.adapters._args import HostTarget
 from eng_harness.adapters._envelope import make_envelope, parse_reply
 from eng_harness.adapters._ledger import LedgerEntry, WriteLedger
 from eng_harness.adapters.generic_mcp._errors import GenericErrorMapper, parse_generic_error_reply
-from eng_harness.adapters.generic_mcp._profile import GenericProfile, ProfileTool
+from eng_harness.adapters.generic_mcp._profile import GenericProfile, ProfileTool, path_like_params
 from eng_harness.ctx import Preview, PreviewItem
 from eng_harness.errors import ToolFailed
 from eng_harness.ports import Reconciliation, ServerCheck, ToolInfo
@@ -196,6 +196,17 @@ class GenericToolPort:
                 self._validators[tool.name] = validator_for(schema)(schema, format_checker=None)
             except Exception as error:
                 raise ValueError(f"{tool.name}: its inputSchema is not usable: {error}") from error
+            # B-990 (spec 0022 section 4.7): a path-like parameter the profile does not declare is refused
+            # here, where the validators are built from the live schemas, so a new server tool cannot
+            # arrive ungated.
+            for param in path_like_params(schema):
+                if param not in tool.path_params:
+                    raise ContractError(
+                        ErrorCode.INVALID_ARGUMENT,
+                        f"{tool.name}: parameter {param!r} is a path in its inputSchema but is not"
+                        " declared in path_params",
+                        field=param,
+                    )
             properties = schema.get("properties")
             self._inject_op_id[tool.name] = (
                 tool.op_id_param is not None and isinstance(properties, dict) and tool.op_id_param in properties

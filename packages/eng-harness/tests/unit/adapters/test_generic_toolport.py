@@ -218,6 +218,32 @@ def test_construction_refuses_a_tool_without_a_schema(run_dir: Path, store: Resu
         )
 
 
+def test_construction_refuses_an_ungated_path_parameter(
+    run_dir: Path, store: ResultStore, ids: Any, clock: Any
+) -> None:
+    """B-990 (spec 0022 section 4.7): a path-like parameter not declared in `path_params` is refused
+    with `INVALID_ARGUMENT` naming the tool and the parameter, at port build."""
+    schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {"output_path": {"type": "string"}},
+        "additionalProperties": False,
+    }
+    with pytest.raises(ContractError) as caught:
+        _custom(
+            run_dir,
+            store,
+            ids,
+            clock,
+            _READ_TOOL.replace("test_pair", "test_open_out"),
+            {"test_open_out": schema},
+        )
+    detail = caught.value.detail
+    assert detail.code is ErrorCode.INVALID_ARGUMENT
+    assert detail.field == "output_path"
+    assert "test_open_out" in detail.message
+    assert "output_path" in detail.message
+
+
 def test_construction_refuses_an_unusable_schema(run_dir: Path, store: ResultStore, ids: Any, clock: Any) -> None:
     """A schema document the validator cannot read is a wiring error naming the tool."""
     schemas = _schemas() | {"test_add_entities": {"$schema": 5}}

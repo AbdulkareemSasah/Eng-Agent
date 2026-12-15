@@ -24,6 +24,7 @@ __all__ = [
     "ProfileTool",
     "check_profile_schemas",
     "load_profile",
+    "path_like_params",
 ]
 
 _Commit = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
@@ -218,6 +219,48 @@ def load_profile(text: str, source: str) -> GenericProfile:
         return GenericProfile.model_validate(tomllib.loads(text))
     except (tomllib.TOMLDecodeError, ValidationError) as error:
         raise GenericProfileError(f"{source}: {error}") from error
+
+
+_PATH_SUFFIXES = ("path", "paths", "dir", "dirs", "file", "files", "folder", "folders")
+
+
+def _string_typed(schema: Any, depth: int = 0) -> bool:
+    """Whether a JSON-schema fragment admits a string, or an array of strings, at its top level."""
+    if depth > 8 or not isinstance(schema, dict):
+        return False
+    if schema.get("type") == "string":
+        return True
+    if schema.get("type") == "array":
+        items = schema.get("items")
+        if isinstance(items, dict) and _string_typed(items, depth + 1):
+            return True
+        prefix = schema.get("prefixItems")
+        return isinstance(prefix, list) and any(_string_typed(item, depth + 1) for item in prefix)
+    for key in ("anyOf", "oneOf", "allOf"):
+        branches = schema.get(key)
+        if isinstance(branches, list) and any(_string_typed(branch, depth + 1) for branch in branches):
+            return True
+    return False
+
+
+def path_like_params(schema: Any) -> tuple[str, ...]:
+    """The string-typed top-level properties of `schema` whose name marks a file or folder path (B-990).
+
+    A name counts when it ends in `path`, `dir`, `file` or `folder` (or their plurals) and the property
+    admits a string or an array of strings: `path`, `output_path`, `dxf_path`, and `style_profile` (whose
+    string variant is a style-profile file path). A profiled tool must declare every such parameter in
+    `path_params`, so a new server tool cannot arrive ungated.
+    """
+    if not isinstance(schema, dict):
+        return ()
+    properties = schema.get("properties")
+    if not isinstance(properties, dict):
+        return ()
+    return tuple(
+        name
+        for name, sub in properties.items()
+        if isinstance(name, str) and name.lower().endswith(_PATH_SUFFIXES) and _string_typed(sub)
+    )
 
 
 def check_profile_schemas(profile: GenericProfile, schemas: Mapping[str, Any]) -> None:

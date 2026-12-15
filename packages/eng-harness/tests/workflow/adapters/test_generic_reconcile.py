@@ -147,6 +147,7 @@ version = "0.1.0"
 
 [[tool]]
 name = "test_open_drawing"
+path_params = ["path"]
 kind = "session"
 timeout_class = "normal"
 effect = "read"
