@@ -1,8 +1,15 @@
 """Server profiles of the generic MCP adapter (plan 0022 T1; spec 0022 AC1, AC2)."""
 
+from importlib.resources import files
+
 import pytest
 
-from eng_harness.adapters.generic_mcp._profile import GenericProfileError, check_profile_schemas, load_profile
+from eng_harness.adapters.generic_mcp._profile import (
+    GenericProfile,
+    GenericProfileError,
+    check_profile_schemas,
+    load_profile,
+)
 
 COMMIT = "a" * 40
 LOCK = "b" * 64
@@ -298,3 +305,119 @@ def test_check_profile_schemas_rejects_unknown_shapes() -> None:
         check_profile_schemas(profile, {"test_add_entities": {"type": "object"}})
     with pytest.raises(GenericProfileError, match="op_id_param"):
         check_profile_schemas(profile, {"test_add_entities": ["not", "a", "schema"]})
+
+
+DXF_PROFILE = files("eng_harness.adapters.generic_mcp") / "profiles" / "dxf_mcp.toml"
+
+DXF_COMMIT = "2811d7651824d21063d6fc208aa4433722a80826"
+DXF_LOCK = "d17f8e7810ffeee90cde2493dabed728b41cec2d076029f33cd1f038db6b0d0b"
+DXF_VERSION = "0.1.0"
+
+DXF_PLANS_TOOLS = (
+    "dxf_check_plan",
+    "dxf_run_plan",
+    "dxf_save_plan",
+    "dxf_list_plans",
+    "dxf_get_plan",
+    "dxf_delete_plan",
+)
+
+# The two DWG conversions take no op_id and declare no reconcile tool (spec 0022 section 4.7 after B-870).
+DXF_DWG_TOOLS = {"dxf_import_dwg", "dxf_export_dwg"}
+
+DXF_EXPECTED_TOOLS = {
+    "dxf_add_entities",
+    "dxf_add_layouts",
+    "dxf_add_table_rows",
+    "dxf_add_tables",
+    "dxf_apply_block_explosion",
+    "dxf_check_model",
+    "dxf_close_drawing",
+    "dxf_copy_entities",
+    "dxf_create_drawing",
+    "dxf_define_blocks",
+    "dxf_define_dimension_styles",
+    "dxf_define_layers",
+    "dxf_define_linetypes",
+    "dxf_define_text_styles",
+    "dxf_delete_entities",
+    "dxf_export_dwg",
+    "dxf_export_image",
+    "dxf_export_pdf",
+    "dxf_find_closed_outlines",
+    "dxf_find_line_families",
+    "dxf_find_parallel_line_pairs",
+    "dxf_find_tables",
+    "dxf_find_texts_near_points",
+    "dxf_get_block_definition",
+    "dxf_get_drawing_differences",
+    "dxf_get_drawing_extents",
+    "dxf_get_entities",
+    "dxf_get_model_status",
+    "dxf_get_server_info",
+    "dxf_get_table",
+    "dxf_get_texts",
+    "dxf_import_dwg",
+    "dxf_list_blocks",
+    "dxf_list_dimension_styles",
+    "dxf_list_layers",
+    "dxf_list_layouts",
+    "dxf_list_text_styles",
+    "dxf_move_entities",
+    "dxf_open_drawing",
+    "dxf_reconcile_operation",
+    "dxf_replace_region",
+    "dxf_replace_text",
+    "dxf_save_drawing_as",
+    "dxf_set_drawing_units",
+    "dxf_set_entity_properties",
+    "dxf_set_texts",
+}
+
+
+def _dxf_profile() -> GenericProfile:
+    return load_profile(DXF_PROFILE.read_text(encoding="utf-8"), "dxf_mcp.toml")
+
+
+def test_dxf_entries_complete() -> None:
+    """AC13: the dxf-mcp profile serves exactly its 46 entries, each complete, with the pinned build."""
+    profile = _dxf_profile()
+    assert (profile.adapter, profile.server) == ("generic-mcp", "dxf-mcp")
+    assert profile.fingerprint_source == "documented"
+    assert (profile.build.server_commit, profile.build.uv_lock_sha256, profile.build.version) == (
+        DXF_COMMIT,
+        DXF_LOCK,
+        DXF_VERSION,
+    )
+    names = {tool.name for tool in profile.tools}
+    assert names == DXF_EXPECTED_TOOLS
+    assert len(profile.tools) == 46
+    assert not names.intersection(DXF_PLANS_TOOLS)
+    for tool in profile.tools:
+        assert tool.kind in ("read", "write", "session")
+        assert tool.timeout_class in ("fast", "normal", "long")
+        assert tool.effect in ("read", "write")
+        assert tool.confirm is not None
+        assert tool.readback_tool is None
+        if tool.effect == "write" and tool.name not in DXF_DWG_TOOLS:
+            assert tool.op_id_param == "op_id"
+            assert tool.reconcile_tool == "dxf_reconcile_operation"
+        if tool.name in DXF_DWG_TOOLS:
+            assert tool.op_id_param is None
+            assert tool.reconcile_tool is None
+
+
+@pytest.mark.parametrize("name", DXF_PLANS_TOOLS)
+def test_dxf_plans_refused(name: str) -> None:
+    """AC2: a plans-toolset entry on the dxf-mcp profile is refused at load, naming the tool and the toolset."""
+    tools = f"""
+[[tool]]
+name = "{name}"
+kind = "read"
+timeout_class = "fast"
+effect = "read"
+"""
+    text = _profile(tools=tools).replace('server = "test-mcp"', 'server = "dxf-mcp"')
+    with pytest.raises(GenericProfileError, match=name) as caught:
+        load_profile(text, "dxf-mcp.toml")
+    assert "plans" in str(caught.value)
