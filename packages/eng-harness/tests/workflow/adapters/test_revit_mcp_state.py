@@ -164,6 +164,12 @@ def test_kinds_and_ids(rpc: Rpc) -> None:
     ]
     assert re.fullmatch("[0-9a-f]{64}", read.fingerprint or "")
     assert read.model_id == _MODEL_ID
+    # The server sends no grid curve data and no length_mm: no invented zero length (plan 0019 lane fix).
+    assert read.payloads["harness.revit_grids/1"].model_dump(mode="json")["grids"] == []
+    grid_issues = [issue for issue in read.issues if issue.code == "GRID_GEOMETRY_UNAVAILABLE"]
+    assert {issue.subject.id for issue in grid_issues} == {"grid-a", "grid-1"}
+    assert all(issue.severity.value == "info" for issue in grid_issues)
+    assert any("'A'" in issue.message for issue in grid_issues)
 
 
 def test_revision_from_server(rpc: Rpc) -> None:

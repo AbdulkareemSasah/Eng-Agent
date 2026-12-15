@@ -15,8 +15,10 @@ elements: a column without a readable rotation is left out with a `ROTATION_UNAV
 section whose roles are not all mapped with a `SECTION_ROLES_UNMAPPED` info issue; framing `kind` stays
 `other` until the live check confirms the `usage` mapping (Q7).
 
-Server-vs-spec shapes observed at the pinned commit (fake-mode replies): grids carry no curve data, so
-their rows keep null endpoints and a zero length the kind requires; columns carry no type or level ids,
+Server-vs-spec shapes observed at the pinned commit (fake-mode replies): grids carry no curve data and no
+`length_mm`, so a grid without a length stays out of `harness.revit_grids/1` with a
+`GRID_GEOMETRY_UNAVAILABLE` info issue (a zero length would be invented) while staying in the fingerprint
+read set; columns carry no type or level ids,
 so those come from the details and the levels list; a column top point is read only when `top_level` is
 set. Failure replies map minimally here (`HOST_ERROR` with the server `code` as `host_code`); plan 0019
 T4 owns the full error table. Units: suffixed wire fields are already SI (`_mm`, `_deg`); parameter
@@ -243,7 +245,7 @@ class McpStateReader:
         self._wrote_since_read = False
 
         levels = _levels(level_rows)
-        grids = _grids(grid_rows)
+        grids = _grids(grid_rows, issues)
         elements, types = self._structure_rows(
             listed, details, instance_params, type_params, family_types, section_types, level_rows, issues
         )
@@ -593,17 +595,35 @@ def _levels(rows: Sequence[Mapping[str, Any]]) -> RevitLevels:
     return RevitLevels(levels=sorted(built, key=lambda item: (item.elevation_mm, item.element_id)))
 
 
-def _grids(rows: Sequence[Mapping[str, Any]]) -> RevitGrids:
-    """Grid rows; the server sends no curve data, so endpoints stay null and length is the kind's zero."""
+def _grids(rows: Sequence[Mapping[str, Any]], issues: list[ModelIssue]) -> RevitGrids:
+    """Grid rows with curve data; a grid whose reply has no `length_mm` is left out with an info issue.
+
+    The server sends no curve data for grids, and a zero length would be an invented number, so such a
+    grid stays out of `harness.revit_grids/1` (it remains in the fingerprint read set) and is listed as
+    `GRID_GEOMETRY_UNAVAILABLE`, naming the grid.
+    """
     built: list[GridRow] = []
     for row in rows:
+        name = str(row.get("name") or "")
+        length = _num(row.get("length_mm"))
+        if length is None:
+            subject_id = str(row.get("unique_id") or name or row.get("element_id") or "unknown")
+            issues.append(
+                ModelIssue(
+                    severity=Severity.INFO,
+                    code="GRID_GEOMETRY_UNAVAILABLE",
+                    subject=Subject(kind=SubjectKind.GRID_LINE, id=subject_id),
+                    message=f"grid {name!r} carries no length_mm in the reply; left out of harness.revit_grids/1",
+                )
+            )
+            continue
         built.append(
             GridRow(
                 element_id=_int_id(row.get("element_id"), field="element_id"),
-                name=str(row.get("name") or ""),
+                name=name,
                 start=_point_from(row.get("start")),
                 end=_point_from(row.get("end")),
-                length_mm=_num(row.get("length_mm")) or 0.0,
+                length_mm=length,
             )
         )
     return RevitGrids(grids=sorted(built, key=lambda item: item.element_id))
