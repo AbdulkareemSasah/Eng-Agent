@@ -1,5 +1,5 @@
 {
- "safe_mcp_commit": "9fd287cba10718f2b159771a1d44533da87c0aa8",
+ "safe_mcp_commit": "4e07f758b4088f1cf325133f33654b290b1d5437",
  "source": "the tool registry input and output schemas at the pinned commit (plan 0017 section 4.8; verified against the live tools/list fingerprint)",
  "tools": [
   {

@@ -48,7 +48,8 @@ def test_workflow_and_blocks() -> None:
     blocks = {block.name: block for block in discover().blocks}
     flow = blocks.get("isolated_footing_design")
     assert isinstance(flow, WorkflowDef), "isolated_footing_design is not registered as a workflow"
-    assert flow.version == design_isolated_footing.version == 1
+    assert flow.version == 2  # bumped for the re-pinned etabs-mcp build (block lock)
+    assert design_isolated_footing.version == 1
     assert blocks.get("design_isolated_footing") is design_isolated_footing
     assert dict(flow.min_server_builds) == {"etabs_mcp": etabs_mcp_allowlist().sasaah_commit}
     assert flow.copy_on_open is True
@@ -74,4 +75,5 @@ def test_workflow_and_blocks() -> None:
 
     lock = {entry["name"]: entry for entry in load_lock(LOCK_PATH)}
     for block in (flow, design_isolated_footing):
-        assert lock[block.name] == {"name": block.name, "version": 1, "code_sha256": block.code_sha256}
+        # The workflow bumped to 2 for the re-pinned etabs-mcp build (block lock); the design block stays at 1.
+        assert lock[block.name] == {"name": block.name, "version": block.version, "code_sha256": block.code_sha256}
