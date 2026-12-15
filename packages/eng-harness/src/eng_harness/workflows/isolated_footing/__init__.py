@@ -59,7 +59,7 @@ __all__ = [
     "isolated_footing_design",
 ]
 
-ETABS_BUILD = "faa20c88dc3214b8bdac5ef141521ce492dfc1c2"
+ETABS_BUILD = "cfa7b2b0b660bb182163efa8787a02d141de4961"
 """The etabs-mcp build the workflow runs against (the pin of `adapters/etabs_mcp/_allowlist.toml`)."""
 
 

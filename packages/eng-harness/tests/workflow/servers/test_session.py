@@ -950,7 +950,7 @@ def test_idea_listed_run_script_stops_run(tmp_path: Path, launcher: RecordingLau
 # ---- Plan 0016 T3: the etabs-mcp engine stop (AC2) and crash restart (AC6) ----
 
 _ETABS_FAKE = Path(__file__).resolve().parents[2] / "fakes" / "etabs_mcp" / "server.py"
-_ETABS_COMMIT = "faa20c88dc3214b8bdac5ef141521ce492dfc1c2"  # the pinned etabs-mcp commit (plan 0016 T1)
+_ETABS_COMMIT = "cfa7b2b0b660bb182163efa8787a02d141de4961"  # the pinned etabs-mcp commit (plan 0016 T1)
 _ETABS_START = 1_700_000_000_000
 _ETABS_HOST_PID = 4242  # the pid the fake binds (spec 0016 section 4.3: one instance, no target)
 

@@ -1,5 +1,5 @@
 {
- "etabs_mcp_commit": "faa20c88dc3214b8bdac5ef141521ce492dfc1c2",
+ "etabs_mcp_commit": "cfa7b2b0b660bb182163efa8787a02d141de4961",
  "source": "docs/tools.md and the tool registry input schemas at the pinned commit (plan 0016 section 4.9; verified against the live tools/list fingerprint)",
  "tools": [
   {
@@ -7444,6 +7444,12 @@
       "description": "Load combinations to select for result table display (restored after).",
       "title": "Combos"
      },
+     "convert_to_si": {
+      "default": false,
+      "description": "Convert numeric cells from the present units to SI boundary units (mm, kN, kNm, kPa, ...) using each column's reported unit; the converted unit of every column is then reported in column_units. Off by default: output is byte-identical to earlier versions.",
+      "title": "Convert To Si",
+      "type": "boolean"
+     },
      "fields": {
       "anyOf": [
        {
@@ -7473,6 +7479,45 @@
       "title": "Limit",
       "type": "integer"
      },
+     "load_case": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Server-side row filter: keep rows whose output case column equals this.",
+      "title": "Load Case"
+     },
+     "load_combo": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Server-side row filter: keep rows whose output combo column equals this.",
+      "title": "Load Combo"
+     },
+     "object_label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Server-side row filter: keep rows whose label column equals this.",
+      "title": "Object Label"
+     },
      "offset": {
       "default": 0,
       "description": "Zero-based row offset.",
@@ -7495,6 +7540,19 @@
       "default": null,
       "description": "Exact column=value row filter.",
       "title": "Row Filter"
+     },
+     "story": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Server-side row filter: keep rows whose Story column equals this.",
+      "title": "Story"
      },
      "table": {
       "description": "Exact ETABS database table key.",
