@@ -2522,6 +2522,14 @@ def _get_table_fields(args: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+_READ_TABLE_FILTERS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("load_case", "output case", ("outputcase", "case", "loadcase", "loadcasename")),
+    ("load_combo", "output combination", ("outputcombo", "combo", "loadcombo", "combination", "loadcombination")),
+    ("story", "story", ("story",)),
+    ("object_label", "object label", ("label", "objectlabel", "objlabel", "object")),
+)  # the real server's `_ROW_FILTER_COLUMNS` (tools/tables.py), mirrored for lane 9
+
+
 def _read_table(args: dict[str, Any]) -> dict[str, Any]:
     """Read a database table with paging, projection and row filtering."""
     _require_open()
@@ -2554,6 +2562,23 @@ def _read_table(args: dict[str, Any]) -> dict[str, Any]:
             rows = [row for row in rows if (row[index] if index < len(row) else "") == group]
         else:
             rows = []
+    # Lane 9 server-side filters (real `_ROW_FILTER_COLUMNS`): a named filter whose column the table lacks
+    # is INVALID_ARGUMENT; matching is stripped and case-insensitive.
+    for name, label, candidates in _READ_TABLE_FILTERS:
+        wanted = args.get(name)
+        if wanted is None:
+            continue
+        lowered = [c.strip().lower() for c in columns]
+        index = next((lowered.index(c) for c in candidates if c in lowered), None)
+        if index is None:
+            raise FakeError(
+                "INVALID_ARGUMENT",
+                f"Table {table_name!r} has no {label} column to filter {name}={wanted!r}; "
+                f"available columns: {columns}.",
+                hint="Omit the filter or request the full table without field projection.",
+            )
+        target = str(wanted).strip().lower()
+        rows = [row for row in rows if str(row[index] if index < len(row) else "").strip().lower() == target]
     fields = table.get("fields")
     if fields is None:
         column_units: dict[str, str] | None = dict.fromkeys(columns, "")
@@ -2561,26 +2586,29 @@ def _read_table(args: dict[str, Any]) -> dict[str, Any]:
         by_key = {str(f.get("key")): str(f.get("units", "")) for f in fields}
         column_units = {c: by_key.get(c, "") for c in columns}
     page = rows[offset : offset + limit]
-    return _success(
-        "etabs_read_table",
-        {
-            "table": table_name,
-            "count": len(page),
-            "offset": offset,
-            "limit": limit,
-            "total": len(rows),
-            "truncated": (offset + len(page)) < len(rows),
-            "units": STATE.units,
-        },
-        {
-            "table": table_name,
-            "columns": columns,
-            "rows": page,
-            "record_count": len(rows),
-            "units": STATE.units,
-            "column_units": column_units,
-        },
-    )
+    summary: dict[str, Any] = {
+        "table": table_name,
+        "count": len(page),
+        "offset": offset,
+        "limit": limit,
+        "total": len(rows),
+        "truncated": (offset + len(page)) < len(rows),
+        "units": STATE.units,
+    }
+    payload: dict[str, Any] = {
+        "table": table_name,
+        "columns": columns,
+        "rows": page,
+        "record_count": len(rows),
+        "units": STATE.units,
+        "column_units": column_units,
+    }
+    if args.get("convert_to_si"):
+        # The fake's cells are already stored in boundary units, so conversion is the identity here;
+        # the markers match the real reply's converted shape.
+        summary["converted_to_si"] = True
+        payload["converted_to_si"] = True
+    return _success("etabs_read_table", summary, payload)
 
 
 def _define_frame_sections(args: dict[str, Any]) -> dict[str, Any]:

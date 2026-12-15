@@ -300,12 +300,21 @@ class GetTableFieldsArgs(ParamModel):
 
 
 class ReadTableArgs(_CasedArgs):
-    """`etabs_read_table`: the rows of one database table with projection and filtering (raw)."""
+    """`etabs_read_table`: the rows of one database table with projection and filtering (raw).
+
+    The server-side filters and `convert_to_si` are the real server's lane-9 additions (optional,
+    off by default); they pass through unchanged when set.
+    """
 
     table: str = Field(min_length=1)
     fields: list[str] | None = None
     group: str | None = None
     row_filter: dict[str, str] | None = None
+    load_case: str | None = None
+    load_combo: str | None = None
+    story: str | None = None
+    object_label: str | None = None
+    convert_to_si: bool = False
 
 
 ANALYSIS_MODELS: dict[str, type[ParamModel]] = {  # by the allowlist's `args_model`

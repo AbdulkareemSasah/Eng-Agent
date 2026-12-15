@@ -966,6 +966,25 @@ def test_tables_serve_seeds(rpc: Rpc, model_file: Path) -> None:
     assert body["error"]["code"] == "NOT_FOUND"
 
 
+def test_read_table_server_side_filters(rpc: Rpc, model_file: Path) -> None:
+    """Lane 9: the real server's story/label filters keep matching rows (case-insensitive), refuse a
+    filter on a table without the column, and mark a convert_to_si read as converted."""
+    _open(rpc, model_file)
+    rows = rpc.call("etabs_read_table", table="Joint Assignments - Restraints", story="story1")[1]["data"]["rows"]
+    assert rows
+    assert all(row[0] == "Story1" for row in rows)
+    labelled = rpc.call(
+        "etabs_read_table", table="Joint Assignments - Restraints", object_label="p1", convert_to_si=True
+    )[1]
+    assert labelled["data"]["rows"]
+    assert all(row[1] == "P1" for row in labelled["data"]["rows"])
+    assert labelled["data"]["converted_to_si"] is True
+    error, body = rpc.call("etabs_read_table", table="Load Pattern Definitions", load_case="Dead")
+    assert error
+    assert body["error"]["code"] == "INVALID_ARGUMENT"
+    assert "no output case column" in body["error"]["message"]
+
+
 def test_design_results_raw(rpc: Rpc, tmp_path: Path, model_file: Path) -> None:
     seed = {"design_results": {"steel": [{"frame": "B1", "ratio": 0.75, "verdict": "pass"}]}}
     control = tmp_path / "control.json"
