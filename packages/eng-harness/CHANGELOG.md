@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- B-684 (plan 0020 T11): the spec 0020 section 9 modules present on this branch (`adapters/idea_statica_mcp/_errors.py` and `_verdicts.py`) added to `[tool.eng-gate]` `r1_modules` (mutation scope R1), guarded by `test_spec_0020_section_9_modules_in_r1`; `_loads.py`, `_calculate.py`, `_reconcile.py` and `_session_ops.py` follow when their branches merge.
 - B-684 (plan 0020 T10b): the spec 0020 section 12 owner steps L1 to L12 for idea-statica-mcp in `docs/local-testing.md` (pin re-checks, per-route configuration, doctor, recording and log locations).
 - B-684 (plan 0020 T10b): the owner-only idea-statica-mcp record script (`acceptance/scripts/record_idea_statica.py`, record mode on a copy with the probed refusals recorded) and the recordings contract test (`test_adapter_on_recordings`: reply parsing, error mapping and verdict mapping on every committed recording, skipped until the owner records one in spec 0020 section 12).
 - B-684 (plan 0020 T10b): the idea-statica-mcp doctor section (`doctor.py`): the pinned server commit and `uv_lock_sha256`, the parsed `idea_get_server_info` facts (backend, selected version, verified flags, discovered versions), the per-route tool-list fingerprint, the route prerequisites (`legacy21` host instance, `rest` loopback `service_url` or installed service) and the single-role timeout bounds; any failed row exits 1.
