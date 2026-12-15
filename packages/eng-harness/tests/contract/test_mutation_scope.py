@@ -65,12 +65,12 @@ SPEC_0017_SECTION_9 = (
 )
 
 # Spec 0019 section 9: "mutation testing on `_errors_mcp.py`, `_edits_mcp.py`, `_units_mcp.py` and
-# `_reconcile_mcp.py` (R1)". The fourth module is written on another branch; the lead adds
-# "src/eng_harness/adapters/revit/_reconcile_mcp.py" to this tuple (and to r1_modules) after the merge.
+# `_reconcile_mcp.py` (R1)".
 SPEC_0019_SECTION_9 = (
     "src/eng_harness/adapters/revit/_errors_mcp.py",
     "src/eng_harness/adapters/revit/_edits_mcp.py",
     "src/eng_harness/adapters/revit/_units_mcp.py",
+    "src/eng_harness/adapters/revit/_reconcile_mcp.py",
 )
 
 

@@ -97,7 +97,7 @@ r1_modules = [
   "src/eng_harness/adapters/revit/_errors.py", "src/eng_harness/adapters/revit/_edits.py",
   "src/eng_harness/adapters/revit/_units.py",
   "src/eng_harness/adapters/revit/_errors_mcp.py", "src/eng_harness/adapters/revit/_edits_mcp.py",
-  "src/eng_harness/adapters/revit/_units_mcp.py",
+  "src/eng_harness/adapters/revit/_units_mcp.py", "src/eng_harness/adapters/revit/_reconcile_mcp.py",
   "src/eng_harness/adapters/idea/_calculate.py",
   "src/eng_harness/adapters/idea/_reconcile.py",
   "src/eng_harness/adapters/etabs_mcp/_errors.py", "src/eng_harness/adapters/etabs_mcp/_read_state_tool.py",

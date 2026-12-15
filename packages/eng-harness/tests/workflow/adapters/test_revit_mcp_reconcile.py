@@ -492,3 +492,76 @@ def test_reconcile_timeout_unknown(tmp_path: Path) -> None:
         assert "timeout" in str(decision.evidence["server_reconcile"])
     finally:
         rpc.close()
+
+
+def test_not_applied_when_write_never_applied(tmp_path: Path) -> None:
+    """Section 4.10: a write the server never journaled reconciles `not_applied` from both answers."""
+    rpc = Rpc(timeout_no_effect="revit_set_family_type_parameters")
+    try:
+        ledger = WriteLedger(tmp_path / "run")
+        pre_image = _run(
+            _observe(rpc, "revit_set_family_type_parameters", type_id=300001, parameter_name="b", value_mm=450.0)
+        )
+        with pytest.raises(ContractError) as caught:
+            _run(
+                send_edit(
+                    _host_call(rpc),
+                    ledger,
+                    _TARGET,
+                    bound_model_id=_MODEL_ID,
+                    kind="set_family_type_parameters",
+                    prior=_prior(),
+                    op_id="op-never-1",
+                    type_id=300001,
+                    parameter_name="b",
+                    value_mm=450.0,
+                    expected_instances=[2000001],
+                )
+            )
+        assert caught.value.detail.code is ErrorCode.TIMEOUT_NO_EFFECT
+        lost = _lost(
+            "revit_set_family_type_parameters",
+            pre_image=pre_image,
+            type_id=300001,
+            parameter_name="b",
+            value_mm=450.0,
+        )
+        decision = _run(RevitMcpReconciler(tolerance=lambda: _TOLERANCE).decide(lost, _host_read(rpc), "op-never-1"))
+        assert decision.outcome == "not_applied", decision.evidence
+        assert decision.evidence["server"]["status"] == "not_applied"  # type: ignore[index]
+        assert decision.evidence["read_verdict"] == "not_applied"
+    finally:
+        rpc.close()
+
+
+def test_unknown_when_element_missing_after_set_element_type() -> None:
+    """Section 4.10: an element not found by unique_id after set_element_type is `unknown`."""
+    rpc = Rpc()
+    try:
+        lost = _lost(
+            "revit_set_element_type",
+            pre_image=None,
+            element_ids=["uid-gone"],
+            type_id=300005,
+        )
+        decision = _run(RevitMcpReconciler(tolerance=lambda: _TOLERANCE).decide(lost, _host_read(rpc), "op-gone-1"))
+        assert decision.outcome == "unknown", decision.evidence
+        assert decision.evidence["read_verdict"] == "unreadable"
+    finally:
+        rpc.close()
+
+
+def test_save_reconciles_applied_from_server() -> None:
+    """Section 4.10: a lost save defers to the server journal (the dirty flag pre/post is unchanged)."""
+    rpc = Rpc(timeout_after_apply="revit_save_document")
+    try:
+        pre_image = _run(_observe(rpc, "revit_save_document"))
+        body = rpc.call("revit_save_document", {"op_id": "op-save-1"})["structuredContent"]
+        assert body["ok"] is False, body
+        assert body["error"]["code"] == "TIMEOUT_UNKNOWN_OUTCOME", body
+        lost = _lost("revit_save_document", pre_image=pre_image)
+        decision = _run(RevitMcpReconciler(tolerance=lambda: _TOLERANCE).decide(lost, _host_read(rpc), "op-save-1"))
+        assert decision.outcome == "applied", decision.evidence
+        assert decision.evidence["server"]["status"] == "applied"  # type: ignore[index]
+    finally:
+        rpc.close()
