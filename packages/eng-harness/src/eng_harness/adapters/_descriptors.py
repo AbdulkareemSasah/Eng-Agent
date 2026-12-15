@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from eng_harness.servers._config import ReleaseMarked
 
-__all__ = ["NotServedTool", "ToolDescriptor", "UnitHeader", "UnsupportedTool"]
+__all__ = ["NotServedTool", "ToolDescriptor", "UnitHeader", "UnitScale", "UnsupportedTool"]
 
 
 class UnitHeader(BaseModel):
@@ -33,6 +33,22 @@ class UnitHeader(BaseModel):
         if (self.unit_status == "missing") == (self.unit is not None):
             raise ValueError("unit is absent exactly when unit_status is missing")
         return self
+
+
+class UnitScale(BaseModel):
+    """One `[[unit_scale]]` entry (spec 0020 section 4.6): a boundary/internal unit pair and its exact factor.
+
+    `factor` is the server's named constant for the quantity (`host/units.py`: N_PER_KN, NM_PER_KNM,
+    MM_PER_M, PA_PER_MPA, DEG_PER_RAD), stated exactly as the spec states it; its direction follows that
+    constant. No harness conversion invents another factor.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    quantity: str = Field(min_length=1)
+    boundary_unit: str = Field(min_length=1)
+    internal_unit: str = Field(min_length=1)
+    factor: float = Field(gt=0)
 
 
 class UnsupportedTool(BaseModel):

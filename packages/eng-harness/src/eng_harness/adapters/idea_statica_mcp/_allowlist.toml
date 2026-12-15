@@ -174,3 +174,67 @@ reason = "The view toolset is not served by this adapter (spec 0020 section 4.4,
 tool = "idea_export_view_image"
 routes = ["legacy21", "rest"]
 reason = "The view toolset is not served by this adapter (spec 0020 section 4.4, Q4: no workflow consumer)."
+# Unit header (spec 0020 section 4.6): every served load path carries its boundary units, so each read
+# below declares them (`declared`); no entry is `missing`. Factors are the server's named constants
+# (host/units.py at the pin: N_PER_KN, NM_PER_KNM, MM_PER_M, PA_PER_MPA, DEG_PER_RAD = 180/pi), stated
+# exactly as section 4.6 states them, in boundary order force, moment, length, stress, angle.
+[[unit]]
+tool = "idea_list_load_effects"
+field = "force"
+unit = "kN"
+unit_status = "declared"
+[[unit]]
+tool = "idea_list_load_effects"
+field = "moment"
+unit = "kN.m"
+unit_status = "declared"
+[[unit]]
+tool = "idea_get_connection"
+field = "force"
+unit = "kN"
+unit_status = "declared"
+[[unit]]
+tool = "idea_get_connection"
+field = "moment"
+unit = "kN.m"
+unit_status = "declared"
+[[unit]]
+tool = "idea_get_connection"
+field = "length"
+unit = "mm"
+unit_status = "declared"
+[[unit]]
+tool = "idea_get_connection"
+field = "angle"
+unit = "deg"
+unit_status = "declared"
+[[unit]]
+tool = "idea_list_materials"
+field = "stress"
+unit = "MPa"
+unit_status = "declared"
+[[unit_scale]]
+quantity = "force"
+boundary_unit = "kN"
+internal_unit = "N"
+factor = 1000.0
+[[unit_scale]]
+quantity = "moment"
+boundary_unit = "kN.m"
+internal_unit = "N.m"
+factor = 1000.0
+[[unit_scale]]
+quantity = "length"
+boundary_unit = "mm"
+internal_unit = "m"
+factor = 1000.0
+[[unit_scale]]
+quantity = "stress"
+boundary_unit = "MPa"
+internal_unit = "Pa"
+factor = 1000000.0
+[[unit_scale]]
+quantity = "angle"
+boundary_unit = "deg"
+internal_unit = "rad"
+factor = 57.29577951308232

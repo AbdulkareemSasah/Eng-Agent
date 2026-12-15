@@ -15,7 +15,13 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
 
-from eng_harness.adapters._descriptors import NotServedTool, ToolDescriptor, UnitHeader, UnsupportedTool
+from eng_harness.adapters._descriptors import (
+    NotServedTool,
+    ToolDescriptor,
+    UnitHeader,
+    UnitScale,
+    UnsupportedTool,
+)
 from eng_harness.servers._buildcheck import BuildExpectation
 
 __all__ = ["Allowlist", "AllowlistError", "load_allowlist"]
@@ -58,6 +64,7 @@ class Allowlist(BaseModel):
     unsupported: tuple[UnsupportedTool, ...] = ()  # `[[unsupported]]` entries: refused per route, with reason
     not_served: tuple[NotServedTool, ...] = ()  # `[[not_served]]` entries: never served on their routes
     units: tuple[UnitHeader, ...] = Field(default=(), alias="unit")  # the `[[unit]]` array (AC42)
+    unit_scale: tuple[UnitScale, ...] = ()  # `[[unit_scale]]` boundary/internal factors (spec 0020 section 4.6)
     tools: tuple[ToolDescriptor, ...] = Field(alias="tool", min_length=1)  # the `tool` array of the file
     # Every tool name in the file, set when `tools` is filtered to one route; empty means `tools` is the full list.
     _listed: frozenset[str] = PrivateAttr(default_factory=frozenset)
@@ -101,6 +108,9 @@ class Allowlist(BaseModel):
 
     @model_validator(mode="after")
     def _route_fingerprints_and_refusals(self) -> Self:
+        quantities = [scale.quantity for scale in self.unit_scale]
+        for quantity in sorted({name for name in quantities if quantities.count(name) > 1}):
+            raise ValueError(f"unit_scale: quantity {quantity} is listed twice")
         declared = self.routes
         if self.route_fingerprint:
             if declared is None:
