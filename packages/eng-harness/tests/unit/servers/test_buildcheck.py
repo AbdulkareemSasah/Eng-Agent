@@ -353,7 +353,7 @@ def test_etabs_mcp_build_check_pin_mismatches() -> None:
     assert "commit" in wrong_commit.reason.lower()
 
 
-_SAFE_COMMIT = "9fd287cba10718f2b159771a1d44533da87c0aa8"
+_SAFE_COMMIT = "4e07f758b4088f1cf325133f33654b290b1d5437"
 _SAFE_LOCK = "c91dd105848db7fafcd1e9934a22f869d56ee23e8b32e437998534573455a59d"
 _SAFE_VERSION = "0.1.0"
 _SAFE_FINGERPRINT = "790a7e7d6c8cf886a08799525e2802a4db33129144f67d76fd1f8d74e4420e56"

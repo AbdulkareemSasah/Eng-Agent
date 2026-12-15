@@ -12,9 +12,15 @@
 # writes); analysis and design runs carry no `confirm` parameter (T6 and T8). `safe_create_model` opens a blank
 # model and `safe_close_model` replaces the model by blank untitled with no host exit (spec 0017 sections 4.3
 # and 4.4). T1 serves the core and file toolsets only; later tasks add their entries here.
+# Re-pinned 2026-12-15 to the installed build `4e07f758b4088f1cf325133f33654b290b1d5437`: the fingerprint is
+# `tool_list_fingerprint` over the registry input schemas at that commit, dumped with the server's own Python
+# importing the registry only (lead evidence of 2026-12-15, recomputed here). The allowlisted tool surface is
+# identical to the previous pin `9fd287cba10718f2b159771a1d44533da87c0aa8`, so the fingerprint is unchanged;
+# `also_tested_commits` stays empty because identical schemas do not prove the old build's behaviour was tested
+# with this allowlist (the loader would accept the old commit, but nothing here claims it).
 # `tool` is the array of the spec's [[tool]] entries, one inline table per line (tomllib reads TOML 1.0).
 adapter = "safe-mcp"
-sasaah_commit = "9fd287cba10718f2b159771a1d44533da87c0aa8"
+sasaah_commit = "4e07f758b4088f1cf325133f33654b290b1d5437"
 also_tested_commits = []
 # One pinned fingerprint for the served product; the v1 surface below (10 tools: core + file).
 fingerprint = { SAFE = "790a7e7d6c8cf886a08799525e2802a4db33129144f67d76fd1f8d74e4420e56" }
