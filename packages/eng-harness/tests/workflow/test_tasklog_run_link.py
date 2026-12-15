@@ -5,9 +5,13 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+import pytest
+from eng_contract.store import FakeLocationProbe
 from helpers.cli_deps import WORKFLOW, Rig, approves, completes
 from pydantic import TypeAdapter
 
+import eng_harness.cli as cli_mod
+import eng_harness.cli._wiring as wiring_mod
 from eng_harness.cli import ExitCode
 from eng_harness.tasklog._records import RunAttached, TaskRecord
 from eng_harness.tasklog._store import append_record
@@ -17,6 +21,13 @@ _SHA = "a" * 64
 _ZERO_SHA = "0" * 64
 _TASK = "task_01KDVDNA00EEHMW00B9ZA4ZDSH"
 _RECORDS = TypeAdapter(TaskRecord)
+
+
+@pytest.fixture(autouse=True)
+def _local_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Classify the rig workspace as local on every OS (the Windows probe reads the temp folder as unknown here)."""
+    monkeypatch.setattr(cli_mod, "default_location_probe", lambda: FakeLocationProbe())
+    monkeypatch.setattr(wiring_mod, "default_location_probe", lambda: FakeLocationProbe())
 
 
 def _tasklog_config(rig: Rig, *, require_task: bool = True) -> Path:
