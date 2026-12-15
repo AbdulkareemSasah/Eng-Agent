@@ -27,6 +27,7 @@ from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
 from eng_harness.adapters.generic_mcp._profile import GenericProfile, load_profile
 from eng_harness.adapters.idea import idea_allowlist
 from eng_harness.adapters.idea._replies import parse_status as parse_idea_status
+from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
 from eng_harness.adapters.sap2000_mcp import sap2000_mcp_allowlist
 from eng_harness.errors import ToolFailed
 from eng_harness.servers import CallEffect, ServerManager, ServersConfig, load_servers_config
@@ -47,6 +48,8 @@ _IDEA_ADAPTER = "sasaah-idea-mcp"  # spec 0014 §4.2
 _IDEA_STATUS_TOOL = "idea_status"
 _ETABS_ADAPTER = "etabs-mcp"  # spec 0016 section 4.2
 _ETABS_STATUS_TOOL = "etabs_get_server_info"  # the build check status tool (plan 0016 T3)
+_SAFE_ADAPTER = "safe-mcp"  # spec 0017 section 4.1
+_SAFE_STATUS_TOOL = "safe_get_server_info"  # the session-start status tool (spec 0017 section 4.3)
 _SAP2000_ADAPTER = "sap2000-mcp"  # spec 0018 section 4.1
 _SAP2000_STATUS_TOOL = "sap_get_server_info"  # the session-start status tool (spec 0018 section 4.3)
 _GENERIC_ADAPTER = "generic-mcp"  # spec 0022 section 4.1: one adapter for every non-CSI server
@@ -261,6 +264,7 @@ def _doctor_allowlist(adapter: str) -> Allowlist | None:
         "sasaah-csi-mcp": csi_allowlist,
         _IDEA_ADAPTER: idea_allowlist,
         _ETABS_ADAPTER: etabs_mcp_allowlist,
+        _SAFE_ADAPTER: safe_mcp_allowlist,
         _SAP2000_ADAPTER: sap2000_mcp_allowlist,
     }.get(adapter)
     return load() if load is not None else None
@@ -304,9 +308,10 @@ def _collect(config: ServersConfig, deps: DoctorDeps, show: bool, extra: Sequenc
         # A profile is only meaningful on its own adapter; anywhere else the section has no allowlist.
         allow = None if isinstance(looked_up, GenericProfile) else looked_up
         shown, path, title = _shown(server.command, show), Path(server.command), f"server executable {name}"
-        if server.adapter == _SAP2000_ADAPTER:
-            # Spec 0018 section 4.10: the command exists; there is no exe hash, so no digest
-            # is compared (the build row pins the commit instead).
+        if server.adapter in (_SAP2000_ADAPTER, _SAFE_ADAPTER):
+            # Spec 0018 section 4.10 / spec 0017 section 4.1: the command exists (a file or a name
+            # on PATH, such as `uv`); there is no exe hash, so no digest is compared (the build row
+            # pins the commit instead).
             rows.append(_standalone_command(title, shown, path, deps.which))
         elif not path.is_file():
             rows.append(_row(title, "fail", f"{shown} is missing"))
@@ -336,6 +341,11 @@ def _collect(config: ServersConfig, deps: DoctorDeps, show: bool, extra: Sequenc
             # AC20: the standalone pin, server-info and fingerprint rows on the single role.
             role_name = next(iter(server.roles))
             rows.extend(_sap2000_checks(name, role_name, server, facts.get((name, role_name)) or missed, allow))
+            continue
+        if server.adapter == _SAFE_ADAPTER:
+            # Spec 0017 section 4.9: the standalone pin, server-info and fingerprint rows on the single role.
+            role_name = next(iter(server.roles))
+            rows.extend(_safe_checks(name, role_name, server, facts.get((name, role_name)) or missed, allow))
             continue
         if server.adapter == _GENERIC_ADAPTER:
             # AC11: the profiled-server rows replace the CSI fingerprint and flags (the single topology
@@ -554,8 +564,60 @@ def _sap2000_status(name: str, server: ServerConfig, facts: RoleFacts) -> Check:
     )
 
 
+def _safe_checks(
+    name: str, role: str, server: ServerConfig, facts: RoleFacts, allowlist: Allowlist | None
+) -> list[Check]:
+    """safe-mcp build, status and fingerprint diagnostics (spec 0017 section 4.9)."""
+    commit = server.build.sasaah_commit
+    expected = allowlist.sasaah_commit if allowlist is not None else None
+    lock = server.build.uv_lock_sha256
+    build = f"commit {commit}, version {server.build.version}, uv_lock {lock[:12] if lock else lock}"
+    if commit != expected:
+        build += f", expected {expected}" if expected else ", no allowlist is packaged for this adapter"
+    rows = [_row(f"safe-mcp pinned build {name}", "ok" if commit == expected else "fail", build)]
+    rows.append(_safe_status(name, server, facts))
+    rows.append(_standalone_fingerprint(name, role, facts, allowlist))
+    return rows
+
+
+def _safe_status(name: str, server: ServerConfig, facts: RoleFacts) -> Check:
+    """The `safe_get_server_info` row: connected, pinned version, no plans/view/host_design toolset."""
+    title = f"{_SAFE_STATUS_TOOL} {name}"
+    if facts.error is not None or facts.status is None:
+        return _row(title, "fail", facts.error or f"{_SAFE_STATUS_TOOL} gave no JSON object")
+    status = facts.status
+    data = status.get("data")
+    if not isinstance(data, dict) or status.get("ok") is not True:
+        return _row(title, "fail", "the reply is not a success envelope")
+    toolsets = data.get("enabled_toolsets")
+    forbidden = sorted({"plans", "view", "host_design"} & set(toolsets)) if isinstance(toolsets, list) else []
+    problems = [
+        detail
+        for seen, detail in (
+            (data.get("server_name") == "safe-mcp", f"server_name={data.get('server_name')}"),
+            (data.get("connected") is True, f"connected={data.get('connected')}"),
+            (data.get("server_version") == server.build.version, f"server_version={data.get('server_version')}"),
+            (not forbidden, f"forbidden toolsets enabled: {', '.join(forbidden)}"),
+        )
+        if not seen
+    ]
+    if problems:
+        return _row(title, "fail", "; ".join(problems))
+    return _row(
+        title,
+        "ok",
+        f"server_version={data.get('server_version')} connected; "
+        f"toolsets {', '.join(sorted(toolsets)) if isinstance(toolsets, list) else toolsets}",
+    )
+
+
 def _sap2000_fingerprint(name: str, role: str, facts: RoleFacts, allowlist: Allowlist | None) -> Check:
     """The live `tools/list` fingerprint against the allowlist (no read_only flags on this server)."""
+    return _standalone_fingerprint(name, role, facts, allowlist)
+
+
+def _standalone_fingerprint(name: str, role: str, facts: RoleFacts, allowlist: Allowlist | None) -> Check:
+    """The live `tools/list` fingerprint against the allowlist (no read_only flags on these servers)."""
     title = f"tool-list fingerprint {name}/{role}"
     if allowlist is None:
         return _row(title, "fail", "no allowlist is packaged for this adapter")
@@ -773,6 +835,7 @@ async def _gather(config: ServersConfig, run_dir: Path, launcher: ProcessLaunche
         _REVIT_ADAPTER: _REVIT_STATUS_TOOL,
         _IDEA_ADAPTER: _IDEA_STATUS_TOOL,
         _ETABS_ADAPTER: _ETABS_STATUS_TOOL,
+        _SAFE_ADAPTER: _SAFE_STATUS_TOOL,
         _SAP2000_ADAPTER: _SAP2000_STATUS_TOOL,
     }
     pairs = [
