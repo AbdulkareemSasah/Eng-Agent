@@ -172,6 +172,31 @@ block run by the real engine with the real generic `ToolPort` against the synthe
   `NotImplementedGap` with gap id `G-0022-H1` (§4.9) **[added: B-870]**. Test:
   `tests/workflow/adapters/test_generic_build_ports.py::test_generic_host_port_has_no_host_program`.
 
+### 3.8 Drawing sessions and the fake-host cycle **[added: B-871]**
+
+- AC17. Given a profile with a `[session]` table (§4.10) and a native-extension file, when `working_copy` runs,
+  then the copy's SHA-256 equals the original's and the copy opens with the engineer-confirmed units
+  **[from 0021 §4.4]**; given an import-extension file, then `import_tool` converts it to a DXF working copy
+  under approval and that copy opens, and an import extension with no `import_tool`, or any other extension, is
+  `NOT_SUPPORTED_BY_VERSION` (gap DW-1 stays) **[from 0021 §4.3, §4.4]**. Tests:
+  `tests/workflow/adapters/test_generic_session.py::test_working_copy_opens_copy_with_confirmed_units`,
+  `::test_import_extension_converts_or_refuses`.
+- AC18. Given `status_tool` called without arguments, when `locate` or `model_state` runs, then the state is
+  matched by the bound `drawing_id` with the reported `sha256` fingerprint and `revision`, and `loaded: false`
+  when it is no longer listed; a reply without the documented fields is `HOST_ERROR` (`UNEXPECTED_REPLY`).
+  Tests:
+  `tests/workflow/adapters/test_generic_session.py::test_state_from_status_and_unexpected_reply`.
+- AC19. Given `save_as_tool`, when `save` runs, then the drawing saves to the run's revision path (never the
+  source path: the server's `CONFLICT` passes through), journaled like the CSI revisions, and `restore`
+  reopens a saved file with a hash check (spec 0002 §4.5.9), a changed file being `CONFLICT`; after a crash or
+  restart (session epoch changed), the drawing reopens by absolute path with a hash check and a changed file is
+  `CONFLICT`, never adopted **[from 0021 §4.4]**. Tests:
+  `tests/workflow/adapters/test_generic_session.py::test_save_as_revision_and_restore_hash_check`,
+  `::test_reopen_after_restart_checks_hash`.
+- AC20. Given the edit cycle through the real engine over `build_ports` and the generic fake, then the steps
+  run in order: open the working copy, a write under approval, check, save, close. Test:
+  `tests/workflow/test_generic_cycle.py::test_cycle_steps`.
+
 ## 4. Design
 
 ### 4.1 Package layout
@@ -429,6 +454,48 @@ The drawing lifecycle methods (`locate`, `model_state`, `check_model`, `save`, `
 `restore`, `model_files`) raise `NotImplementedGap` with gap id `G-0022-H1` ("drawing sessions through a
 profiled server: spec 0021 §4.3 and §4.4, planned as a later task") **[added: B-870]** (AC16).
 
+### 4.10 Drawing sessions through a profiled file-based server **[added: B-871]** **[from 0021 §4.3, §4.4]**
+
+A profile may carry an optional `[session]` table naming the server's session tools. With no `[session]`
+table the run host port keeps the `G-0022-H1` gap (§4.9); with one, the generic branch gives the
+drawing-session host port of this section instead **[added: B-871]**. Every key names tools that must be
+profiled; the loader gives a load error otherwise. Keys: `open_tool` (kind `session`, takes `path` and a
+units parameter named by `units_param`), `close_tool`, `status_tool` (read; lists the open drawings),
+`check_tool` (read), `save_as_tool` (kind `session`, effect write), optional `import_tool` (write; converts
+a non-native file), `native_extensions` (e.g. `[".dxf"]`) and `import_extensions` (e.g. `[".dwg"]`)
+**[added: B-871]**. For `dxf-mcp`: `dxf_open_drawing` (`drawing_units`), `dxf_close_drawing`,
+`dxf_get_model_status`, `dxf_check_model`, `dxf_save_drawing_as`, `dxf_import_dwg`, `[".dxf"]`, `[".dwg"]`.
+
+Reply fields are the server's documented envelope **[added: B-871]**: the open and save-as replies carry
+`provenance.drawing.drawing_id` and `.revision`; the import reply carries `data.path` (relative to the
+server's workspace), `data.verification` and `provenance.files[]` (name, `sha256`, size) and opens nothing,
+so the host port passes its own absolute `output_path` and then opens that file; the status reply lists
+`data.drawings[]` with `drawing_id`, `name`, `sha256`, `revision`, `dirty`, `confirmed_units`. The host
+port reads only these and stores each reply as evidence; a reply without them is `HOST_ERROR`
+(`UNEXPECTED_REPLY`).
+
+Port methods (spec 0021 §4.4 table, carried over where it still applies) **[from 0021]**:
+
+- `working_copy(model_key, folder)`: copy the run's file (`files[model_key]`) into `folder` with SHA-256
+  equality before and after; a native extension opens the copy with `open_tool` and the engineer-confirmed
+  units; an import extension runs `import_tool` on the source to a DXF in `folder` (under approval,
+  `confirm` per the profile) and opens that; another extension, or an import extension with no
+  `import_tool`, is `NOT_SUPPORTED_BY_VERSION` (gap DW-1 stays). Binds `model_key` to the `drawing_id`;
+  identity `derived_from` the original (harness-side record).
+- `locate`, `model_state`: from `status_tool` (called without arguments: at the pinned commit the server
+  refuses a `drawing_id` argument with `NOT_FOUND`, see Q9), matched by the bound `drawing_id`; fingerprint
+  is the reported `sha256`, revision the reported `revision`; `loaded: false` when it is no longer listed.
+- `read_units`: the status `confirmed_units`; units are engineer-confirmed at open, never guessed.
+- `check_model`: `check_tool` on the bound drawing with the frozen-basis tolerance where the basis gives
+  one; the reply is the evidence (issue codes pass through, no mapping table in v1).
+- `save(model_key, role)`: `save_as_tool` to the run's revision path (never the source path: the server's
+  `CONFLICT` passes through), journaled like the CSI revisions; `restore` reopens a saved file with a hash
+  check (spec 0002 §4.5.9), a changed file is `CONFLICT`.
+- `model_files`: the bound drawing file only (a `.dwg` reads through its converted DXF working copy).
+- `started_instances` empty; `close_started` closes, with `close_tool`, only drawings this run opened.
+- Crash or restart (session epoch changed): reopen by absolute path with a hash check; a changed file is
+  `CONFLICT`, never adopted (0021 AC6).
+
 ## 5. Inputs and outputs
 
 | Name | Type | Unit | Bounds | Ref-capable | Source |
@@ -515,7 +582,8 @@ T1). The `jsonschema` runtime dependency of Q1, if accepted, needs its own packa
 | Q7 | Retirement of the CLI `dxf-prep` entries: right after the live check, or a transition period with both readers | Lead | Retire right after the acceptance record lands: two drawing readers invite addressing the wrong one (spec 0021 Q7, carried over) |
 | Q8 | The three new `read` tools at the pinned commit (`dxf_find_beam_centrelines`, `dxf_read_grids`, `dxf_find_slab_panels`): profile them in v1? **[added: B-870]** | Owner | Keep them unprofiled until the owner reviews a recording of them; then add them as `read` entries |
 | DW-1 | DWG without a detected converter (no AutoCAD, no ODA) | Owner | Stay `NOT_SUPPORTED_BY_VERSION`; a DWG the engine cannot open is never approximated from elsewhere |
-| G-0022-H1 | Drawing sessions through a profiled server: spec 0021 §4.3 and §4.4, planned as a later task **[added: B-870]** | Lead | Build the drawing-session host port of spec 0021 §4.4 over the profile in a follow-up task |
+| G-0022-H1 | Drawing sessions through a profiled server: spec 0021 §4.3 and §4.4, planned as a later task **[added: B-870]** | Lead | Build the drawing-session host port of spec 0021 §4.4 over the profile in a follow-up task; closed by plan task T9 **[added: B-871]** |
+| Q9 | `dxf_get_model_status` documents an optional `drawing_id` but refuses every value with `NOT_FOUND` at the pinned commit (`tools/core.py` `_handle_get_model_status`) **[added: B-871]** | Owner | Fix in dxf-mcp; the harness calls it without arguments until then |
 | A1 | **[added]** `adapters/generic_mcp/` modules; `[servers.<name>]` with `adapter = "generic-mcp"` and `profile`; build pin variants (owner B-691 pin, third-party version plus fingerprint); `single` topology; no canonical argument model; no unit conversion; `plans` refused for `dxf-mcp` | Owner | Accept with this spec |
 
 ## 12. Needs local test
