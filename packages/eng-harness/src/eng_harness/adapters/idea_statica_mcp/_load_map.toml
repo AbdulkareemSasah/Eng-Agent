@@ -1,15 +1,17 @@
 # IDEA StatiCa load map (spec 0020 section 4.7, plan 0020 T7a). Reviewed data.
-# status = "server-documented": the harness adopts the pinned server's rule instead of keeping
-# its own unset map (Q6). The server stores declared member-local internal forces as given, in
-# boundary units kN / kN.m converted to N / N.m with the exact factors of section 4.6 - no sign
-# flip and no axis transform for idea_set_load_effects
-# (idea-statica-mcp@5c154b5ae0a8c4c2052a2f7662b98c3c0a6c2ce1:tools/edit.py `LoadEffectItem`).
-# sign_convention = "unchanged" therefore: forces.member_end/1 component values are sent
-# unchanged under the boundary fields below. Any conversion between ETABS member-end rows and
-# IDEA member-local rows beyond this documented component correspondence is refused as the
-# NOT_IMPLEMENTED gap IG-2S (see _gaps.py); none is invented here. The member-end position is
-# stated per plan entry (0 or 1 only), never derived from the row's `end`.
-status = "server-documented"
+# status = "owner-unconfirmed": the component correspondence below (ETABS forces.member_end/1
+# P_kN, V2_kN, V3_kN, T_kNm, M2_kNm, M3_kNm onto IDEA n_kN, qy_kN, qz_kN, mx_kNm, my_kNm, mz_kNm,
+# unchanged) is an unconfirmed engineering assumption (spec 0020 IG-2, section 12 L4). No document
+# states that correspondence: the server stores declared member-local internal forces as given
+# (idea-statica-mcp@5c154b5ae0a8c4c2052a2f7662b98c3c0a6c2ce1:tools/edit.py `LoadEffectItem`) and
+# applies its section 5.1 conversion only in `idea_apply_joint_loads`, and ETABS local axes 1-2-3
+# and frame-force signs are not shown to equal IDEA's member-local x-y-z convention. The production
+# builder therefore refuses to map forces.member_end/1 components with this packaged map and raises
+# the explicit NOT_IMPLEMENTED gap IG-2 naming L4 (see _gaps.py) until the owner confirms the
+# correspondence in the section 12 L4 live check. A map marked confirmed is test-only data unless
+# the owner confirms it. The member-end position is stated per plan entry (0 or 1 only), never
+# derived from the row's `end`.
+status = "owner-unconfirmed"
 server_commit = "5c154b5ae0a8c4c2052a2f7662b98c3c0a6c2ce1"
 sign_convention = "unchanged"
 

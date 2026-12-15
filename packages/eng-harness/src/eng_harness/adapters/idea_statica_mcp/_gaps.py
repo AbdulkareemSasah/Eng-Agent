@@ -5,12 +5,14 @@ allowlist's unsupported table (the server coverage `gaps.toml` reasons at the pi
 refusal names the same reason the allowlist refusal (`refuse_tool` in the package `__init__`) carries
 as a contract error. Nothing is sent to the host for a gap tool. Units: none.
 
-The one harness-side gap with no server entry is the ETABS-to-IDEA sign/axis conversion for
+The harness-side gaps with no server entry concern the ETABS-to-IDEA load correspondence for
 `idea_set_load_effects`: the server stores declared member-local forces as given, with no sign
 flip (`idea-statica-mcp@5c154b5:tools/edit.py`, `LoadEffectItem` field descriptions), and no
 document states a conversion from ETABS member-end rows to IDEA member-local rows for that tool.
-The load builder therefore sends forces unchanged and refuses any plan that asks for a conversion
-with `raise_sign_conversion_gap` (plan 0020 T7a).
+The packaged load map is therefore `owner-unconfirmed` (spec 0020 IG-2, section 12 L4): the
+production builder refuses to map `forces.member_end/1` components onto IDEA fields with it and
+raises the IG-2 gap (`raise_load_map_gap`). A plan that asks for a sign/axis conversion is refused
+with `raise_sign_conversion_gap` (IG-2S, plan 0020 T7a).
 """
 
 from typing import NoReturn
@@ -19,9 +21,12 @@ from eng_harness.adapters._allowlist import Allowlist
 from eng_harness.errors import NotImplementedGap
 
 __all__ = [
+    "LOAD_MAP_GAP_ID",
+    "LOAD_MAP_GAP_MESSAGE",
     "SIGN_CONVERSION_GAP_ID",
     "SIGN_CONVERSION_GAP_MESSAGE",
     "gap_reason",
+    "raise_load_map_gap",
     "raise_sign_conversion_gap",
     "refuse_tool",
     "unsupported_tools",
@@ -65,6 +70,22 @@ def refuse_tool(tool: str, allowlist: Allowlist) -> NoReturn:
     if reason is None:
         raise KeyError(tool)
     raise NotImplementedGap(f"{tool}: {reason}", evidence=(tool,))
+
+
+LOAD_MAP_GAP_ID = "IG-2"
+"""Gap id of the owner-unconfirmed ETABS-to-IDEA component correspondence (spec 0020 IG-2, section 12 L4)."""
+
+LOAD_MAP_GAP_MESSAGE = (
+    "ETABS forces.member_end/1 to IDEA member-local component correspondence is owner-unconfirmed "
+    "(spec 0020 IG-2, section 12 L4): no document states that P_kN, V2_kN, V3_kN, T_kNm, M2_kNm, "
+    "M3_kNm map unchanged onto n_kN, qy_kN, qz_kN, mx_kNm, my_kNm, mz_kNm, and the owner must "
+    "confirm it in the section 12 L4 live check before production loads are mapped"
+)
+
+
+def raise_load_map_gap() -> NoReturn:
+    """Refuse mapping `forces.member_end/1` components with an unconfirmed load map (gap IG-2, L4)."""
+    raise NotImplementedGap(LOAD_MAP_GAP_MESSAGE, evidence=(LOAD_MAP_GAP_ID,))
 
 
 def raise_sign_conversion_gap() -> NoReturn:

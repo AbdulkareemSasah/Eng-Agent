@@ -10,11 +10,16 @@ server converts them to N and N.m with the exact section 4.6 factors and stores 
 sending, and only force fields are taken from a row - the plan's connection, effect name,
 member and position pass through untouched.
 
-No sign or axis conversion between ETABS member-end forces and IDEA member-local internal
-forces is invented here: the component correspondence of `_load_map.toml` is the documented
-one (spec 0014 section 4.7 field list, server boundary field descriptions) and values are sent
-unchanged. A load map asking for any other `sign_convention` is refused with the explicit
-`NOT_IMPLEMENTED` gap IG-2S (`_gaps.raise_sign_conversion_gap`).
+The component correspondence of `_load_map.toml` (ETABS `forces.member_end/1` fields onto IDEA
+boundary fields, values unchanged) is an unconfirmed engineering assumption: no document states
+it (the server stores IDEA member-local forces as given and converts only in
+`idea_apply_joint_loads`), so the packaged map is `owner-unconfirmed` and the builder refuses to
+map with it, raising the explicit `NOT_IMPLEMENTED` gap IG-2 naming section 12 L4
+(`_gaps.raise_load_map_gap`, spec 0020 IG-2). Only a map marked `confirmed` may be mapped with; in
+production that confirmation is the owner's L4 live check, in tests it is test-only data named as
+such. No sign or axis conversion is invented here either: a load map asking for any other
+`sign_convention` is refused with the explicit `NOT_IMPLEMENTED` gap IG-2S
+(`_gaps.raise_sign_conversion_gap`).
 
 Units: kN and kN.m throughout (boundary units, section 4.6). Errors: `ContractError`
 `INVALID_ARGUMENT` / `OUT_OF_RANGE` / `REF_STALE` / `REF_KIND_MISMATCH` (from ref resolution),
@@ -74,6 +79,7 @@ __all__ = [
     "load_map_file",
     "load_shipped_map",
     "readback_tolerance",
+    "require_confirmed_map",
     "require_server_documented_map",
     "set_load_effects",
     "verify_bundle_fingerprints",
@@ -154,32 +160,35 @@ def load_map_file(path: Path) -> LoadMap:
 
 
 def load_shipped_map() -> LoadMap:
-    """The packaged `_load_map.toml` (`server-documented`, pinned server commit)."""
+    """The packaged `_load_map.toml` (`owner-unconfirmed`, pinned server commit): the builder refuses it."""
     resource = files("eng_harness.adapters.idea_statica_mcp").joinpath("_load_map.toml")
     return _parse_map(tomllib.loads(resource.read_text(encoding="utf-8")), source="idea_statica_mcp/_load_map.toml")
 
 
-def require_server_documented_map(load_map: LoadMap) -> None:
-    """Refuse any map that is not the adopted server rule (AC7).
+def require_confirmed_map(load_map: LoadMap) -> None:
+    """Refuse any load map that may not map `forces.member_end/1` components in production (AC7, IG-2).
 
-    A `sign_convention` other than `unchanged` asks for a conversion no document states for
-    `idea_set_load_effects`: the explicit `NOT_IMPLEMENTED` gap IG-2S names it, nothing sent.
+    The ETABS-to-IDEA component correspondence is owner-unconfirmed (spec 0020 IG-2, section 12
+    L4): a map whose status is not `confirmed` raises the explicit `NOT_IMPLEMENTED` gap IG-2
+    naming L4, and nothing is sent. A `sign_convention` other than `unchanged` asks for a
+    conversion no document states for `idea_set_load_effects`: the explicit `NOT_IMPLEMENTED` gap
+    IG-2S names it, nothing sent.
     """
     if load_map.sign_convention != "unchanged":
         gaps.raise_sign_conversion_gap()
-    if load_map.status != "server-documented":
-        raise ContractError(
-            ErrorCode.INVALID_ARGUMENT,
-            "load map status must be server-documented",
-            field="load_map",
-            received=load_map.status,
-        )
+    if load_map.status != "confirmed":
+        gaps.raise_load_map_gap()
     if not load_map.server_commit:
         raise ContractError(
             ErrorCode.INVALID_ARGUMENT,
             "load map must record the server commit",
             field="load_map",
         )
+
+
+def require_server_documented_map(load_map: LoadMap) -> None:
+    """The former name of `require_confirmed_map` (the packaged map is no longer server-documented)."""
+    require_confirmed_map(load_map)
 
 
 def build_items_from_raw(
@@ -216,9 +225,10 @@ def build_items(
         ContractError: `REF_STALE` / `REF_KIND_MISMATCH` from ref resolution, `INVALID_ARGUMENT`
             for an unmapped member, a malformed row or a duplicate effect name, and
             `OUT_OF_RANGE` for a `position` other than 0 or 1 (the server rule, before sending).
-        NotImplementedGap: a load map requesting a sign/axis conversion (gap IG-2S).
+        NotImplementedGap: a load map requesting a sign/axis conversion (gap IG-2S), or an
+            unconfirmed map that would map `forces.member_end/1` components (gap IG-2, L4).
     """
-    require_server_documented_map(load_map)
+    require_confirmed_map(load_map)
     items: list[LoadEffectItem] = []
     provenance: dict[str, RefInput] = {}
     seen_names: set[str] = set()

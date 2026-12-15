@@ -110,6 +110,14 @@ def _setup(tmp_path: Path, route: str, seed: dict[str, Any] | None = None):
     return cfg, original
 
 
+def _confirmed_test_map() -> loads.LoadMap:
+    """Test-only data, named as such: the shipped correspondence marked confirmed explicitly."""
+    from dataclasses import replace
+
+    shipped = loads.load_shipped_map()
+    return replace(shipped, status="confirmed", source="test-only confirmed map (not shipped data)")
+
+
 def _plan(rid: str) -> loads.LoadPlan:
     return loads.LoadPlan.model_validate(
         {
@@ -139,7 +147,7 @@ def test_set_load_effects_writes_new_file(tmp_path: Path) -> None:
             result = await port.set_load_effects(
                 copy_key,
                 plan=_plan(rid),
-                load_map=loads.load_shipped_map(),
+                load_map=_confirmed_test_map(),
                 source=store,
                 current_revision=lambda _model_id: 1,
                 basis=_basis(),
@@ -189,7 +197,7 @@ def test_readback_mismatch_detected(tmp_path: Path) -> None:
             result = await port.set_load_effects(
                 copy_key,
                 plan=_plan(rid),
-                load_map=loads.load_shipped_map(),
+                load_map=_confirmed_test_map(),
                 source=store,
                 current_revision=lambda _model_id: 1,
                 basis=_basis(),
@@ -344,7 +352,7 @@ def test_check_model_combines_server_and_readback_issues(tmp_path: Path) -> None
             result = await port.set_load_effects(
                 copy_key,
                 plan=_plan(rid),
-                load_map=loads.load_shipped_map(),
+                load_map=_confirmed_test_map(),
                 source=store,
                 current_revision=lambda _model_id: 1,
                 basis=_basis(),

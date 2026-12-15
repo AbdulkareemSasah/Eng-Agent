@@ -1,8 +1,9 @@
 """IDEA StatiCa load plan and builder (plan 0020 T7a; spec 0020 AC7, section 4.7).
 
-The shipped map is `server-documented`: forces go unchanged in kN / kN.m to the server boundary
-fields; refs must be `forces.member_end/1` rows; members resolve through the caller's explicit
-member map; position is 0 or 1 only.
+The packaged map is `owner-unconfirmed`, so these tests pass a map marked confirmed explicitly
+(`_confirmed_test_map`, test-only data named as such): forces go unchanged in kN / kN.m to the
+server boundary fields; refs must be `forces.member_end/1` rows; members resolve through the
+caller's explicit member map; position is 0 or 1 only.
 """
 
 from __future__ import annotations
@@ -78,6 +79,12 @@ def _current(_model_id: str) -> int:
     return 1
 
 
+def _confirmed_test_map() -> loads.LoadMap:
+    """Test-only data, named as such: the shipped correspondence marked confirmed explicitly."""
+    shipped = loads.load_shipped_map()
+    return replace(shipped, status="confirmed", source="test-only confirmed map (not shipped data)")
+
+
 def test_refs_resolved_converted(store: ResultStore) -> None:
     """AC7: refs resolve to host member ids; forces unchanged in kN / kN.m boundary fields."""
     rid_i = _put_row(store, _row(end="i"))
@@ -92,7 +99,7 @@ def test_refs_resolved_converted(store: ResultStore) -> None:
         )
     )
     items, provenance = loads.build_items(
-        plan=plan, load_map=loads.load_shipped_map(), source=store, current_revision=_current
+        plan=plan, load_map=_confirmed_test_map(), source=store, current_revision=_current
     )
     assert len(items) == 2
     first, second = items
@@ -111,16 +118,14 @@ def test_literal_force_refused(store: ResultStore) -> None:
     rid = _put_row(store, _row())
     literal_row = _plan_raw(store, [{"member": "B1", "position": 0, "row": _row()}])
     with pytest.raises(ContractError) as caught:
-        loads.build_items_from_raw(
-            literal_row, load_map=loads.load_shipped_map(), source=store, current_revision=_current
-        )
+        loads.build_items_from_raw(literal_row, load_map=_confirmed_test_map(), source=store, current_revision=_current)
     assert caught.value.detail.code is ErrorCode.INVALID_ARGUMENT
     assert caught.value.detail.field == "row"
 
     literal_field = _plan_raw(store, [{"member": "B1", "position": 0, "row": {"$ref": f"{rid}#/rows/0"}, "P_kN": 10.0}])
     with pytest.raises(ContractError) as caught_field:
         loads.build_items_from_raw(
-            literal_field, load_map=loads.load_shipped_map(), source=store, current_revision=_current
+            literal_field, load_map=_confirmed_test_map(), source=store, current_revision=_current
         )
     assert caught_field.value.detail.code is ErrorCode.INVALID_ARGUMENT
     assert caught_field.value.detail.field == "row"
@@ -135,7 +140,7 @@ def test_stale_ref_refused(store: ResultStore) -> None:
     with pytest.raises(ContractError) as caught:
         loads.build_items(
             plan=plan,
-            load_map=loads.load_shipped_map(),
+            load_map=_confirmed_test_map(),
             source=store,
             current_revision=lambda _model_id: 2,
         )
@@ -154,7 +159,7 @@ def test_unmapped_member_refused(store: ResultStore) -> None:
         )
     )
     with pytest.raises(ContractError) as caught:
-        loads.build_items(plan=plan, load_map=loads.load_shipped_map(), source=store, current_revision=_current)
+        loads.build_items(plan=plan, load_map=_confirmed_test_map(), source=store, current_revision=_current)
     assert caught.value.detail.code is ErrorCode.INVALID_ARGUMENT
     assert caught.value.detail.field == "member_map"
     assert caught.value.detail.received == "B1"
@@ -188,7 +193,7 @@ def test_wrong_kind_and_position_and_sign_gap(store: ResultStore) -> None:
         _plan_raw(store, [{"member": "B1", "position": 0, "row": {"$ref": f"{other}#/rows/0"}}])
     )
     with pytest.raises(ContractError) as caught_kind:
-        loads.build_items(plan=wrong_kind, load_map=loads.load_shipped_map(), source=store, current_revision=_current)
+        loads.build_items(plan=wrong_kind, load_map=_confirmed_test_map(), source=store, current_revision=_current)
     assert caught_kind.value.detail.code is ErrorCode.REF_KIND_MISMATCH
 
     rid = _put_row(store, _row())
@@ -196,14 +201,28 @@ def test_wrong_kind_and_position_and_sign_gap(store: ResultStore) -> None:
         _plan_raw(store, [{"member": "B1", "position": 0.5, "row": {"$ref": f"{rid}#/rows/0"}}])
     )
     with pytest.raises(ContractError) as caught_pos:
-        loads.build_items(plan=fractional, load_map=loads.load_shipped_map(), source=store, current_revision=_current)
+        loads.build_items(plan=fractional, load_map=_confirmed_test_map(), source=store, current_revision=_current)
     assert caught_pos.value.detail.code is ErrorCode.OUT_OF_RANGE
     assert caught_pos.value.detail.field == "position"
 
-    converting = replace(loads.load_shipped_map(), sign_convention="etabs_to_idea/1")
+    converting = replace(_confirmed_test_map(), sign_convention="etabs_to_idea/1")
     plan = loads.LoadPlan.model_validate(
         _plan_raw(store, [{"member": "B1", "position": 0, "row": {"$ref": f"{rid}#/rows/0"}}])
     )
     with pytest.raises(NotImplementedGap) as caught_gap:
         loads.build_items(plan=plan, load_map=converting, source=store, current_revision=_current)
     assert caught_gap.value.evidence == ("IG-2S",)
+
+
+def test_packaged_map_raises_owner_unconfirmed_gap(store: ResultStore) -> None:
+    """IG-2/L4: the packaged map refuses to map forces.member_end/1 components, before sending."""
+    shipped = loads.load_shipped_map()
+    assert shipped.status == "owner-unconfirmed"
+    rid = _put_row(store, _row())
+    plan = loads.LoadPlan.model_validate(
+        _plan_raw(store, [{"member": "B1", "position": 0, "row": {"$ref": f"{rid}#/rows/0"}}])
+    )
+    with pytest.raises(NotImplementedGap) as caught:
+        loads.build_items(plan=plan, load_map=shipped, source=store, current_revision=_current)
+    assert caught.value.evidence == ("IG-2",)
+    assert "L4" in str(caught.value)
