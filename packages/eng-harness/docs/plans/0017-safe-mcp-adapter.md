@@ -297,14 +297,22 @@ tasks:
   - id: T14
     # Amendment (B-735, documents only): SafeToolPort serving the footing stage's tools through ctx.tool
     # (spec 0010 Q36, spec 0017 AC27, §4.11). T13 creates _tools.py with the composed local; this task adds the
-    # allowlisted builders and readers over the merged T6 to T8 modules (no reimplementation). The allowlist gains
-    # the served entries with the fingerprint re-pinned, and T1's test_core_and_file_entries is extended with them.
+    # allowlisted builders and readers over the merged T6 to T8 modules (no reimplementation). Refactor the T6
+    # _edits.py writer into reusable prepare and single-batch-send operations while preserving its existing entrypoints;
+    # only the T6 entrypoints and T14 adapter code invoke the private helpers, never T11. Each write batch is one
+    # engine-journaled ctx.tool operation
+    # and receives that call's op_id; no hidden batching or block-minted/manual op_id. T11 validates through T13 state.
+    # Persist the pre-write punch-dimension snapshot through the existing durable ledger pre-image path. The allowlist
+    # gains the served entries with the fingerprint re-pinned, and T1's test_core_and_file_entries is extended.
     title: SafeToolPort serving writes, save, analysis and result reads through ctx.tool
     files:
-      - "packages/eng-harness/src/eng_harness/adapters/safe_mcp/_tools.py"  # SafeToolPort over the T6 builders, T7 read-back/reconcile and T8 readers; serves the T13 local beside them (the CSI _local pattern)
+      - "packages/eng-harness/src/eng_harness/adapters/safe_mcp/_tools.py"  # SafeToolPort over T6 builders, T7 read-back/reconcile and T8 readers; serves the T13 local
+      - "packages/eng-harness/src/eng_harness/adapters/safe_mcp/_edits.py"  # factor reusable validation/order/batch preparation and one-batch send with supplied op_id; preserve T6 entrypoints
       - "packages/eng-harness/src/eng_harness/adapters/safe_mcp/_allowlist.toml"  # one entry per served tool; fingerprint re-pinned
       - "packages/eng-harness/tests/fakes/safe_mcp/server.py"  # extend only with the shapes its tests need
       - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_toolport.py"  # new: port serving through ctx.tool against the fake
+      - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_loads.py"  # retain/focus T6 entrypoint and prevalidation coverage
+      - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_edits.py"  # retain T6 pattern/combination entrypoint coverage
       - "packages/eng-harness/tests/unit/adapters/test_safe_mcp_allowlist.py"  # extend test_core_and_file_entries with the served tools (spec change, amendment B-735)
       - "packages/eng-harness/CHANGELOG.md"
       - "packages/eng-harness/pyproject.toml"  # R1 entry for the port module (wrong-tool serving is R1, as the CSI tool port)
@@ -313,6 +321,11 @@ tasks:
     tests_first:
       - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_toolport.py::test_write_tools_served"
       - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_toolport.py::test_session_analysis_results_served"
+      - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_toolport.py::test_full_payload_invalid_late_row_sends_no_batch"  # extracted T14 preparation/helper, not T11 implementation
+      - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_toolport.py::test_engine_step_per_batch_uses_journaled_ids"
+      - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_toolport.py::test_batch_op_id_reaches_transport_and_reconcile"
+      - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_toolport.py::test_ledger_append_failure_sends_nothing"
+      - "packages/eng-harness/tests/workflow/adapters/test_safe_mcp_toolport.py::test_uncertain_batch_reconcile_uses_durable_pre_image"
     covers: [AC27]
     depends_on: [T6, T7, T8, T13]  # T6 builders; T7 read-back/reconcile; T8 analysis and result readers; T13 owns _tools.py with the composed local
   - id: T15
@@ -443,13 +456,40 @@ rows. Served through a new `SafeToolPort` as adapter-local (the CSI `_local` pat
 and result reads through the port is plan task T14, which plan 0010 T11 also waits for (spec 0010 Q36).
 
 **T14 ToolPort** (spec 0010 Q36, spec 0017 AC27 and §4.11, amendment B-735). `SafeToolPort` in the `EtabsToolPort`
-pattern over the merged T6 to T8 modules: the arg models, the edit builders, the read-back and reconcile, and the
-analysis and result readers, none reimplemented. It serves `safe_assign_joint_loads` (batched, one ledger `op_id`
-per call) and `safe_define_load_combinations` with the T7 read-back and reconcile, `safe_save_model`,
-`safe_run_analysis` on the long class with `safe_get_analysis_status`, `safe_get_soil_pressures` and
+pattern over the merged T6 to T8 modules: reuse their argument validation, builders, read-back/check and reconciliation
+mappings, analysis and result readers; do not reimplement them or change the public tool surface. A `ctx.tool` write
+step corresponds to exactly one SAFE server write batch and one engine-journaled `op_id`, passed unchanged through the
+adapter transport, SAFE request and `safe_reconcile_operation`; never mint a separate adapter ID, accept a manual ID
+from block code, or hide multiple server batches behind one engine step. Keep `safe_assign_joint_loads` batches at the
+existing maximum of 500 rows, in `(joint, pattern)` order, with all input rows validated before the first send.
+`safe_define_load_combinations` uses the T7 read-back and reconcile. Factor `_edits.py` into private reusable preparation
+(validation, `(joint, pattern)` ordering and ≤500-row chunking without a send) and single-batch send operations that
+take the engine-supplied `op_id`; preserve `SafeEditWriter`'s existing public entrypoints and their behavior by routing
+them through those operations. Private helper calls are limited to those T6 entrypoints and T14 adapter code (`_tools.py`);
+T11 never imports or calls the private helper and cannot supply an `op_id`. T14 serializes one prepared neutral batch
+with the existing `_item` conversion and sends precisely that batch.
+
+For `safe_assign_joint_loads`, the T11 caller validates the whole typed `JointLoads` payload before the first `ctx.tool`
+call using T13's composed state: reject duplicate `(joint, pattern)` keys, reject each missing joint or pattern before
+any batch is sent, retain the per-zero-row `ZERO_LOAD_CLEARED` warning behavior, and retain `JointLoads` schema
+validation of values. It then sorts and slices the neutral rows in `(joint, pattern)` order into batches of at most 500
+without serializing host fields; each batch becomes one `ctx.tool` call. The adapter's private `_edits.py` operation
+performs the existing wire conversion and single-batch send. T11 continues to depend on T14, while T14 does not depend
+on T11, so there is no cycle and no added tool or unsupported prepare-only surface.
+
+For each assignment batch, capture the pre-write `x_dim_mm` and `y_dim_mm` values by `(joint, pattern)` and durably
+store that snapshot as the ledger pre-image before sending; reconciliation and resume use that recorded pre-image,
+never a fresh post-write snapshot substituted as “before”. Use the frozen basis field
+`checks.readback_relative_tolerance_ratio` for T7's existing load and dimension comparisons, including its existing
+missing-tolerance behavior, and the SAFE status `locked` value for the existing `MODEL_LOCKED` check; reuse T7's issue
+mappings and do not loosen comparison rules. A ledger append failure sends no write. The port also serves
+`safe_save_model`, `safe_run_analysis` on the long class with `safe_get_analysis_status`, `safe_get_soil_pressures`,
 `safe_get_base_reactions`, and the T13 composed read as adapter-local. The allowlist gains one entry per served tool
-with the fingerprint re-pinned, and `test_core_and_file_entries` is extended with the new entries. Fake-host
-workflow tests drive the port through `ctx.tool` against the safe-mcp fake.
+with the fingerprint re-pinned, and `test_core_and_file_entries` is extended. T14 workflow tests distinguish whole
+payload validation before any engine step from one engine-journaled ID per transported batch, and cover same-ID
+reconciliation, append failure before send, and durable pre-image retention after an uncertain outcome. Existing T6
+load and pattern/combination tests remain in scope to pin the direct `SafeEditWriter` entrypoints. Keep T15's existing
+order and dependency unchanged.
 
 **T15 CLI wiring** (spec §3.8, AC28; amendment B-736). The `safe-mcp` dispatch branch in `build_ports`, beside
 the CSI and IDEA branches: a server section with `adapter = "safe-mcp"` gets the run host port over the merged T3
