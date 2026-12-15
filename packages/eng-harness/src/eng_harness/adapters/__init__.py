@@ -648,8 +648,12 @@ class _LazyGenericToolPort:
         return {} if self._port is None else self._port.unreleased_tools()
 
     async def call(
-        self, tool: str, args: Mapping[str, JsonValue], *, op_id: str, model: str | None, approved: bool = False
+        self, tool: str, args: Mapping[str, JsonValue], *, op_id: str, model: str | None, approved: bool = True
     ) -> Envelope:
+        # The engine calls this port after its own approval gate (the ToolPort protocol carries no approval
+        # flag, as with the CSI port, which sends `confirm` per descriptor), so a call that reaches here
+        # through the engine is approved. A direct `GenericToolPort` call keeps the AC6 rule: no approval,
+        # no `confirm`.
         if self._port is None:
             self._profiled(tool)
         return await (await self._ensure()).call(tool, args, op_id=op_id, model=model, approved=approved)
@@ -676,7 +680,14 @@ class _LazyGenericToolPort:
     async def preview(self, tool: str, args: Mapping[str, JsonValue]) -> Preview:
         if self._port is None:
             self._profiled(tool)
-        return await (await self._ensure()).preview(tool, args)
+        # The engine previews a write before it mints the step's `op_id`, but a profiled write's schema
+        # requires its `op_id` parameter, so the preview would always fail validation through the engine.
+        # Inject a placeholder the preview only validates and stores; the real call carries the step's.
+        entry = self._profile.descriptor(tool)
+        shown = dict(args)
+        if entry.op_id_param is not None and entry.op_id_param not in shown:
+            shown[entry.op_id_param] = "preview"
+        return await (await self._ensure()).preview(tool, shown)
 
 
 class _GenericRunHostPort:
