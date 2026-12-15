@@ -861,10 +861,24 @@ def _windows_rid(pid: int | None) -> int | None:
     if sys.platform == "win32":
         import ctypes
         from ctypes import POINTER, byref, c_ubyte, c_uint32, c_void_p, create_string_buffer
+        from ctypes.wintypes import BOOL, DWORD, HANDLE
 
         kernel, advapi = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("advapi32", use_last_error=True)
-        kernel.CloseHandle.argtypes = [c_void_p]
-        token, needed = c_void_p(), c_uint32()
+        # Prototypes first: without them GetCurrentProcess returns the pseudo-handle -1 as a
+        # 32-bit int and OpenProcess truncates its HANDLE, so OpenProcessToken gets a wrong
+        # HANDLE on 64-bit Python (winnt.h / winbase.h signatures).
+        kernel.GetCurrentProcess.restype, kernel.GetCurrentProcess.argtypes = HANDLE, []
+        kernel.OpenProcess.restype, kernel.OpenProcess.argtypes = HANDLE, [DWORD, BOOL, DWORD]
+        kernel.CloseHandle.restype, kernel.CloseHandle.argtypes = BOOL, [HANDLE]
+        advapi.OpenProcessToken.restype, advapi.OpenProcessToken.argtypes = BOOL, [HANDLE, DWORD, POINTER(HANDLE)]
+        advapi.GetTokenInformation.restype = BOOL
+        advapi.GetTokenInformation.argtypes = [HANDLE, DWORD, c_void_p, DWORD, POINTER(DWORD)]
+        advapi.GetSidSubAuthorityCount.restype, advapi.GetSidSubAuthorityCount.argtypes = (
+            POINTER(c_ubyte),
+            [c_void_p],
+        )
+        advapi.GetSidSubAuthority.restype, advapi.GetSidSubAuthority.argtypes = POINTER(c_uint32), [c_void_p, DWORD]
+        token, needed = HANDLE(), DWORD()
         process = kernel.GetCurrentProcess() if pid is None else kernel.OpenProcess(0x1000, False, pid)
         opened = bool(process) and bool(advapi.OpenProcessToken(process, 0x0008, byref(token)))
         if pid is not None and process:
@@ -878,7 +892,6 @@ def _windows_rid(pid: int | None) -> int | None:
         sid = c_void_p.from_buffer(buffer).value if read else None
         if not sid:
             return None
-        advapi.GetSidSubAuthorityCount.restype, advapi.GetSidSubAuthority.restype = POINTER(c_ubyte), POINTER(c_uint32)
         count = advapi.GetSidSubAuthorityCount(sid).contents.value
         return int(advapi.GetSidSubAuthority(sid, count - 1).contents.value) if count else None
 

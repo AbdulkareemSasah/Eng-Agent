@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix: `doctor` integrity level on 64-bit Windows: `_windows_rid` declares `restype`/`argtypes` for every ctypes call it uses (HANDLE/DWORD/BOOL from `ctypes.wintypes`, `c_void_p` for PSID), so `GetCurrentProcess` and `OpenProcess` no longer truncate handles before `OpenProcessToken` (lane 8, concern 2).
+
 - Fix: the eng-contract Windows location probe classifies a fixed-drive workspace as `LOCAL` when the Cloud Files filter is not attached to the volume (`ERROR_INVALID_FUNCTION`, 0x80070001), so `doctor` no longer refuses every workspace on the owner's C: drive (lane 8, concern 1; spec 0001 section 4.5.2).
 
 - Task-log push loop has no unreachable exit (draft): `_push.push_log_commits` loops on an attempt counter so the second-rejection refusal after the loop is the natural exit, covered by a new test whose bare remote rejects every push from its `pre-receive` hook (commits stay local, exit 3); the `pragma: no cover` suppression is gone (plan 0015 T8b; spec 0015 AC26, 4.7).

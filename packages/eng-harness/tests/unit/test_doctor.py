@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import re
 import sys
 from collections.abc import Mapping
@@ -1541,3 +1542,14 @@ def test_safe_mcp_checks_and_output(tmp_path: Path) -> None:
         assert code == 1, detail
         assert "fail | safe_get_server_info safe | " in broken, detail
         assert detail in broken, detail
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only: reads the process token integrity level")
+def test_windows_tokens_current_and_of_pid() -> None:
+    """The mandatory integrity RID (winnt.h) of this process, by pseudo-handle and by pid."""
+    import eng_harness.doctor as doctor
+
+    tokens = doctor.WindowsTokens()
+    current = tokens.current()
+    assert current in {0x0000, 0x1000, 0x2000, 0x2100, 0x3000, 0x4000}
+    assert tokens.of_pid(os.getpid()) == current
