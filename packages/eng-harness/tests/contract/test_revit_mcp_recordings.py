@@ -8,7 +8,6 @@ carries the allowlist fingerprint, and no live `model_id`, path or `op_id` survi
 live recording the owner commits under `acceptance/recordings/` runs through the same checks.
 """
 
-import json
 from pathlib import Path
 
 import pytest
@@ -74,9 +73,7 @@ def test_adapter_on_recordings(recording: RecordedHost) -> None:
                 message=str(error.get("message") or "failed"),
                 data={str(k): v for k, v in error.items() if k not in ("code", "message")},
             )
-            detail = RevitMcpErrorMapper(ids).map(
-                reply, effect=CallEffect.READ, tool=exchange.tool, op_id=""
-            )
+            detail = RevitMcpErrorMapper(ids).map(reply, effect=CallEffect.READ, tool=exchange.tool, op_id="")
             assert error.get("code") == "NOT_FOUND", label
             assert detail.code is ErrorCode.NOT_FOUND, label
             continue
@@ -85,7 +82,8 @@ def test_adapter_on_recordings(recording: RecordedHost) -> None:
         if exchange.tool == "revit_get_server_info":
             assert parsed.provenance.host.pid is not None, label
             instances = (parsed.data or {}).get("instances")
-            assert isinstance(instances, list) and instances, label
+            assert isinstance(instances, list), label
+            assert instances, label
             assert parsed.data["server_version"] == "1.0.0rc1", label
         elif exchange.tool == "revit_reconcile_operation":
             assert (parsed.data or {}).get("status") in ("applied", "not_applied"), label

@@ -15,40 +15,39 @@ from eng_harness.servers import ServersConfig
 FAKE_REVIT_MCP = Path(__file__).resolve().parents[2] / "fakes" / "revit_mcp" / "server.py"
 
 
-def make_revit_mcp_config(tmp_path: Path, *, env_extra: dict[str, str] | None = None) -> ServersConfig:
+def make_revit_mcp_config(
+    tmp_path: Path, *, env_extra: dict[str, str] | None = None, host_instance: str | None = None
+) -> ServersConfig:
     """A `ServersConfig` with one `revit` server (the single `main` role) driving the synthetic fake."""
     allowlist = revit_mcp_allowlist()
-    return ServersConfig.model_validate(
-        {
-            "servers": {
-                "revit": {
-                    "adapter": "revit-mcp",
-                    "command": sys.executable,
-                    "args": [
-                        str(FAKE_REVIT_MCP),
-                        "--timeout-fast",
-                        "10",
-                        "--timeout-normal",
-                        "60",
-                        "--timeout-long",
-                        "600",
-                    ],
-                    "checkout": str(tmp_path),
-                    "toolsets": ["core", "read", "structure_read", "families", "file", "edit"],
-                    "env": dict(env_extra or {}),
-                    "audit_log": False,
-                    "client_grace_s": 5,
-                    "max_restarts_per_run": 1,
-                    "shutdown_grace_s": 5,
-                    "build": {
-                        "server_commit": allowlist.sasaah_commit,
-                        "uv_lock_sha256": "8" * 64,
-                        "version": "1.0.0rc1",
-                    },
-                    "host_key": "revit",
-                    "product": "Revit",
-                    "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 30}},
-                }
-            }
-        }
-    )
+    section: dict[str, object] = {
+        "adapter": "revit-mcp",
+        "command": sys.executable,
+        "args": [
+            str(FAKE_REVIT_MCP),
+            "--timeout-fast",
+            "10",
+            "--timeout-normal",
+            "60",
+            "--timeout-long",
+            "600",
+        ],
+        "checkout": str(tmp_path),
+        "toolsets": ["core", "read", "structure_read", "families", "file", "edit"],
+        "env": dict(env_extra or {}),
+        "audit_log": False,
+        "client_grace_s": 5,
+        "max_restarts_per_run": 1,
+        "shutdown_grace_s": 5,
+        "build": {
+            "server_commit": allowlist.sasaah_commit,
+            "uv_lock_sha256": "8" * 64,
+            "version": "1.0.0rc1",
+        },
+        "host_key": "revit",
+        "product": "Revit",
+        "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 30}},
+    }
+    if host_instance is not None:
+        section["host_instance"] = host_instance
+    return ServersConfig.model_validate({"servers": {"revit": section}})

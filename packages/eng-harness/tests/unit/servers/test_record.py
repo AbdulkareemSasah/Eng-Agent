@@ -491,7 +491,8 @@ def test_revit_mcp_sanitized(tmp_path: Path) -> None:
     assert _body(out / names[2]) == {
         "ok": True,
         "data": {"op_id": "<op-1>", "model_id": "<model-id-1>", "status": "applied"},
-        "message": "by <user> on <path>/<file-2> Tower/<model-1>.rvt",  # a spaced path in a sentence is only partly replaced (README)
+        # A spaced path in a sentence is only partly replaced (the recordings README says so).
+        "message": "by <user> on <path>/<file-2> Tower/<model-1>.rvt",
     }
     second = json.loads((out / names[3]).read_text(encoding="utf-8"))
     assert second["request"]["arguments"] == {"op_id": "<op-2>"}

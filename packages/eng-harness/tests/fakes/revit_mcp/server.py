@@ -70,7 +70,7 @@ META: dict[str, dict[str, Any]] = {
 DESCRIPTIONS: dict[str, str] = {t["name"]: t["description"] for t in SCHEMAS["tools"]}
 ANNOTATIONS: dict[str, dict[str, bool]] = {t["name"]: t["annotations"] for t in SCHEMAS["tools"]}
 
-PID = os.getpid()  # the bound instance is this process, as the real fake host reports its own pid
+PID = int(os.environ.get("FAKE_REVIT_PID") or os.getpid())  # the bound instance pid (a test may pin it)
 PROGRAM = "Revit"
 HOST_VERSION = "2026"  # the fake host version reported in provenance and status
 SERVER_VERSION = "1.0.0rc1"  # the server version at the pinned commit
