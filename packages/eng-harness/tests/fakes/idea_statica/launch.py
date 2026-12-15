@@ -26,7 +26,7 @@ from eng_harness.servers import ServerManager, ServersConfig
 from eng_harness.servers._platform import platform_inspector, platform_launcher
 
 FAKE = Path(__file__).resolve().parent / "server.py"
-COMMIT = "5c154b5" + "0" * 33  # the pinned idea-statica-mcp commit (spec 0020 section 1), zero-padded to 40 hex
+COMMIT = "e3a38727" + "0" * 32  # the pinned idea-statica-mcp commit (spec 0020 section 1), zero-padded to 40 hex
 SERVER = "idea"
 ROLE = "main"
 HOST_KEY = "idea"

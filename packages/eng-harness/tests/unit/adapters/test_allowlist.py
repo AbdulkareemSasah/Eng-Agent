@@ -1316,7 +1316,7 @@ _IDEA_STATICA_ROUTES = {"legacy21": "21", "rest": "24"}
 
 
 def _idea_statica_documented() -> dict[str, Any]:
-    """The pinned coverage catalog of the synthetic fake (commit 5c154b5), as reviewed data."""
+    """The pinned coverage catalog of the synthetic fake (commit e3a38727), as reviewed data."""
     raw = json.loads(_IDEA_STATICA_SCHEMAS.read_text(encoding="utf-8"))
     assert isinstance(raw, dict)
     return raw
@@ -1331,7 +1331,7 @@ def test_idea_statica_entries_match_classification() -> None:
     for route, major in _IDEA_STATICA_ROUTES.items():
         allowlist = idea_statica_mcp_allowlist(route)
         assert allowlist.adapter == "idea-statica-mcp"
-        assert allowlist.sasaah_commit == "5c154b5ae0a8c4c2052a2f7662b98c3c0a6c2ce1"
+        assert allowlist.sasaah_commit == "e3a38727f57cf90065d9ad53c26eebced87c615c"
         assert allowlist.routes == ("legacy21", "rest")
         assert allowlist.route == route
         expected = {

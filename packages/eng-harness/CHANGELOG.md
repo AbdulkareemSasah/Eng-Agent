@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Idea-statica-mcp allowlist pins the installed build `e3a38727f57cf90065d9ad53c26eebced87c615c` (lane 8): the header commit and the load-map server commit move to the installed build while both tool-list fingerprints stay unchanged because the served registry schemas and per-version support are identical at the new commit (registry and coverage modules dumped read-only at both commits, lead evidence of 2026-12-15; the previous pin's dump reproduces the old fake catalog exactly); the fake's documented source moves with it, `also_tested_commits` stays empty (identical schemas do not prove the old build's behaviour was tested), and the pinned-commit literals of the build-check, allowlist contract, adapter allowlist and workflow session tests move as data (assertions unchanged).
 - `doctor --no-servers` for `idea-statica-mcp` (lane 8): the `idea_get_server_info` and tool-list fingerprint rows are `skip` with detail `not started (--no-servers)` like the etabs/safe/sap2000/revit-mcp rows; the pinned-build, route and timeout rows still run.
 
 - `doctor --no-servers` (lane 8, concern 3): checks the settings without starting any server or host program; live rows are `skip` with detail `not started (--no-servers)`, static and pinned-build rows still run, and the exit code stays 1 on any `fail`.

@@ -355,7 +355,7 @@ def test_etabs_mcp_build_check_pin_mismatches() -> None:
     assert "commit" in wrong_commit.reason.lower()
 
 
-_IDEA_STATICA_COMMIT = "5c154b5ae0a8c4c2052a2f7662b98c3c0a6c2ce1"
+_IDEA_STATICA_COMMIT = "e3a38727f57cf90065d9ad53c26eebced87c615c"
 _IDEA_STATICA_LOCK = "ea32fd9a434b67fa3870c6c32437b620de4ed8f9b13bae662662082a176132f9"
 _IDEA_STATICA_VERSION = "0.1.0"
 

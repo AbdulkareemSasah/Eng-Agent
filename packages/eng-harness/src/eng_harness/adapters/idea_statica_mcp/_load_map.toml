@@ -3,7 +3,7 @@
 # P_kN, V2_kN, V3_kN, T_kNm, M2_kNm, M3_kNm onto IDEA n_kN, qy_kN, qz_kN, mx_kNm, my_kNm, mz_kNm,
 # unchanged) is an unconfirmed engineering assumption (spec 0020 IG-2, section 12 L4). No document
 # states that correspondence: the server stores declared member-local internal forces as given
-# (idea-statica-mcp@5c154b5ae0a8c4c2052a2f7662b98c3c0a6c2ce1:tools/edit.py `LoadEffectItem`) and
+# (idea-statica-mcp@e3a38727f57cf90065d9ad53c26eebced87c615c:tools/edit.py `LoadEffectItem`) and
 # applies its section 5.1 conversion only in `idea_apply_joint_loads`, and ETABS local axes 1-2-3
 # and frame-force signs are not shown to equal IDEA's member-local x-y-z convention. The production
 # builder therefore refuses to map forces.member_end/1 components with this packaged map and raises
@@ -12,7 +12,7 @@
 # the owner confirms it. The member-end position is stated per plan entry (0 or 1 only), never
 # derived from the row's `end`.
 status = "owner-unconfirmed"
-server_commit = "5c154b5ae0a8c4c2052a2f7662b98c3c0a6c2ce1"
+server_commit = "e3a38727f57cf90065d9ad53c26eebced87c615c"
 sign_convention = "unchanged"
 
 [components.n]
