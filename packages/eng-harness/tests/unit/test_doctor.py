@@ -150,12 +150,27 @@ def _deps(doctor: Any, home: Path, **overrides: Any) -> Any:
 
 
 def _run(
-    doctor: Any, path: Path, deps: Any, *, json_output: bool, show_paths: bool, extra: tuple[Any, ...] = ()
+    doctor: Any,
+    path: Path,
+    deps: Any,
+    *,
+    json_output: bool,
+    show_paths: bool,
+    extra: tuple[Any, ...] = (),
+    no_servers: bool = False,
 ) -> tuple[int, str]:
     from io import StringIO
 
     buf = StringIO()
-    code = doctor.run(path, json_output=json_output, show_paths=show_paths, extra_checks=extra, out=buf, deps=deps)
+    code = doctor.run(
+        path,
+        json_output=json_output,
+        show_paths=show_paths,
+        extra_checks=extra,
+        out=buf,
+        deps=deps,
+        no_servers=no_servers,
+    )
     return code, buf.getvalue()
 
 
@@ -1553,3 +1568,73 @@ def test_windows_tokens_current_and_of_pid() -> None:
     current = tokens.current()
     assert current in {0x0000, 0x1000, 0x2000, 0x2100, 0x3000, 0x4000}
     assert tokens.of_pid(os.getpid()) == current
+
+
+class _NeverRoles:
+    """Fails the test if `doctor --no-servers` starts a server."""
+
+    def inspect(self, config: ServersConfig, run_dir: Path) -> Mapping[tuple[str, str], Any]:
+        raise AssertionError("roles.inspect must not be called with --no-servers")
+
+
+def test_doctor_no_servers(tmp_path: Path) -> None:
+    """Lane 8 concern 3: --no-servers starts nothing, skips live rows, keeps static and pinned rows."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
+
+    allow = etabs_mcp_allowlist()
+    exe = tmp_path / "etabs-mcp"
+    exe.write_bytes(b"server-bytes")
+    install = tmp_path / "ETABS"
+    install.mkdir()
+    home = tmp_path / "home"
+    config = tmp_path / "harness.toml"
+    _write_etabs(config, str(exe), str(install), commit=allow.sasaah_commit, version="0.1.0")
+    deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_NeverRoles(),
+        allowlist_for=lambda _adapter: allow,
+        inspector=_Procs({}),
+    )
+    code, table = _run(doctor, config, deps, json_output=False, show_paths=False, no_servers=True)
+    assert code == 0
+    rows = {name: (state, detail) for state, name, detail in (line.split(" | ", 2) for line in table.splitlines())}
+    # Live rows are skip with the --no-servers detail.
+    for live in ("etabs_get_server_info etabs_mcp", "tool-list fingerprint etabs_mcp/main"):
+        assert rows[live] == ("skip", "not started (--no-servers)")
+    # Static rows still run with their usual verdicts.
+    assert rows["uv and Python"][0] == "ok"
+    assert rows["server executable etabs_mcp"][0] == "ok"
+    assert "no executable hash pinned" in rows["server executable etabs_mcp"][1]
+    assert rows["ETABS pinned build etabs_mcp"][0] == "ok"
+    assert rows["installed host programs"][0] == "ok"
+    assert "present" in rows["installed host programs"][1]
+    for static in ("integrity level", "workspace", "timeouts", "lock directory", "unreleased tools"):
+        assert static in rows
+        assert rows[static][1] != "not started (--no-servers)"
+
+    # The pinned-build row still fails on a wrong server_commit, without live facts.
+    _write_etabs(config, str(exe), str(install), commit="b" * 40, version="0.1.0")
+    code, bad = _run(doctor, config, deps, json_output=False, show_paths=False, no_servers=True)
+    assert code == 1
+    assert "fail | ETABS pinned build etabs_mcp |" in bad
+    assert "skip | etabs_get_server_info etabs_mcp | not started (--no-servers)" in bad
+
+    # CSI: the fingerprint row skips and no host products come from a status tool.
+    csi_exe = tmp_path / "sasaah-csi-mcp"
+    csi_exe.write_bytes(b"server-bytes")
+    _write(config, str(csi_exe), _sha(csi_exe), str(install), [("main", '"session", "call"', 30)])
+    csi_deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_NeverRoles(),
+        allowlist_for=lambda _adapter: _allowlist([_tool("csi_status")], {"csi_status": SCHEMA}),
+        inspector=_Procs({}),
+    )
+    code, csi_table = _run(doctor, config, csi_deps, json_output=False, show_paths=False, no_servers=True)
+    assert code == 0
+    assert "skip | tool-list fingerprint csi/main | not started (--no-servers)" in csi_table
+    assert "installed products" not in csi_table

@@ -73,6 +73,7 @@ _FLAGS = ("read_only", "script_enabled")
 _IDEA_STATUS_FIELDS = ("installed", "service", *_FLAGS)
 _STATUS = frozenset({*_FLAGS, "instances", "current_target"})
 _CSI_STATUS_TOOL = "csi_status"
+_NO_SERVERS_DETAIL = "not started (--no-servers)"  # lane 8 concern 3: live rows under `doctor --no-servers`
 
 
 class Check(BaseModel):
@@ -104,11 +105,13 @@ class RevitChecks:
         server: ServerConfig,
         facts: Mapping[tuple[str, str], RoleFacts],
         show_paths: bool,
+        no_servers: bool = False,
     ) -> None:
         self.name = name
         self._server = server
         self._facts = facts
         self._show_paths = show_paths
+        self._no_servers = no_servers
 
     def checks(self) -> Sequence[Check]:
         write = self._facts.get((self.name, "write")) or RoleFacts({}, None, "the role was not inspected")
@@ -128,6 +131,8 @@ class RevitChecks:
 
     def _pipe_and_bridge(self, status: Mapping[str, Any] | None, error: str | None) -> Check:
         title = f"pipe and bridge {self.name}"
+        if self._no_servers:
+            return _row(title, "skip", _NO_SERVERS_DETAIL)
         pipe = self._server.pipe_name or ""
         if error:
             return _row(title, "fail", error)
@@ -154,6 +159,8 @@ class RevitChecks:
 
     def _destructive_toolset(self, write: RoleFacts) -> Check:
         title = f"destructive toolset {self.name}"
+        if self._no_servers:
+            return _row(title, "skip", _NO_SERVERS_DETAIL)
         if write.error:
             return _row(title, "fail", write.error)
         missing = sorted(_REVIT_DESTRUCTIVE - write.tools.keys())
@@ -165,6 +172,8 @@ class RevitChecks:
 
     def _revit_version(self, status: Mapping[str, Any] | None, error: str | None) -> Check:
         title = f"Revit version {self.name}"
+        if self._no_servers:
+            return _row(title, "skip", _NO_SERVERS_DETAIL)
         if error:
             return _row(title, "fail", error)
         if status is None:
@@ -176,6 +185,8 @@ class RevitChecks:
 
     def _open_document(self, status: Mapping[str, Any] | None, error: str | None) -> Check:
         title = f"open document {self.name}"
+        if self._no_servers:
+            return _row(title, "skip", _NO_SERVERS_DETAIL)
         if error:
             return _row(title, "fail", error)
         if status is None:
@@ -292,9 +303,11 @@ def _standalone_command(title: str, shown: str, path: Path, which: Callable[[str
     return _row(title, "fail", f"{shown} is missing")
 
 
-def _collect(config: ServersConfig, deps: DoctorDeps, show: bool, extra: Sequence[CheckProvider]) -> DoctorReport:
+def _collect(
+    config: ServersConfig, deps: DoctorDeps, show: bool, extra: Sequence[CheckProvider], no_servers: bool = False
+) -> DoctorReport:
     with tempfile.TemporaryDirectory(prefix="eng-doctor-") as folder:
-        facts = deps.roles.inspect(config, Path(folder)) if config.servers else {}
+        facts = deps.roles.inspect(config, Path(folder)) if config.servers and not no_servers else {}
     version = deps.uv_version() if deps.which("uv") else None
     right = deps.implementation == "CPython" and deps.version == _PY
     base = f"{version or 'uv is not on PATH'}; {deps.implementation} {deps.version[0]}.{deps.version[1]}"
@@ -326,26 +339,30 @@ def _collect(config: ServersConfig, deps: DoctorDeps, show: bool, extra: Sequenc
             rows.append(_row(title, "ok" if digest == pin else "fail", f"{shown} SHA-256 {digest} {state} {pin}"))
         if server.adapter == _REVIT_ADAPTER:
             # AC32: Revit checks are a CheckProvider; CSI fingerprint/flags do not apply.
-            revit_providers.append(RevitChecks(name, server, facts, show))
+            revit_providers.append(RevitChecks(name, server, facts, show, no_servers))
             continue
         if server.adapter == _IDEA_ADAPTER:
-            rows.extend(_idea_checks(name, server, facts.get((name, "main")) or missed, allow))
+            rows.extend(_idea_checks(name, server, facts.get((name, "main")) or missed, allow, no_servers))
             continue
         if server.adapter == _ETABS_ADAPTER:
             # AC19: the etabs-mcp rows replace the CSI fingerprint and flags (the single topology
             # serves every class on its one role).
             role = next(iter(server.roles))
-            rows.extend(_etabs_checks(name, role, server, facts.get((name, role)) or missed, allow))
+            rows.extend(_etabs_checks(name, role, server, facts.get((name, role)) or missed, allow, no_servers))
             continue
         if server.adapter == _SAP2000_ADAPTER:
             # AC20: the standalone pin, server-info and fingerprint rows on the single role.
             role_name = next(iter(server.roles))
-            rows.extend(_sap2000_checks(name, role_name, server, facts.get((name, role_name)) or missed, allow))
+            rows.extend(
+                _sap2000_checks(name, role_name, server, facts.get((name, role_name)) or missed, allow, no_servers)
+            )
             continue
         if server.adapter == _SAFE_ADAPTER:
             # Spec 0017 section 4.9: the standalone pin, server-info and fingerprint rows on the single role.
             role_name = next(iter(server.roles))
-            rows.extend(_safe_checks(name, role_name, server, facts.get((name, role_name)) or missed, allow))
+            rows.extend(
+                _safe_checks(name, role_name, server, facts.get((name, role_name)) or missed, allow, no_servers)
+            )
             continue
         if server.adapter == _GENERIC_ADAPTER:
             # AC11: the profiled-server rows replace the CSI fingerprint and flags (the single topology
@@ -353,11 +370,13 @@ def _collect(config: ServersConfig, deps: DoctorDeps, show: bool, extra: Sequenc
             # and from the packaged profiles in production.
             role_name = next(iter(server.roles))
             profile = looked_up if isinstance(looked_up, GenericProfile) else _doctor_profile(server.profile)
-            rows.extend(_generic_checks(name, role_name, server, facts.get((name, role_name)) or missed, profile))
+            rows.extend(
+                _generic_checks(name, role_name, server, facts.get((name, role_name)) or missed, profile, no_servers)
+            )
             continue
         for role in server.roles:
             hit = facts.get((name, role)) or missed
-            rows.append(_fingerprint(name, role, hit, allow))
+            rows.append(_fingerprint(name, role, hit, allow, no_servers))
             if hit.status is not None:
                 statuses.append(hit.status)
     parts, failed = [], False
@@ -409,8 +428,12 @@ def _collect(config: ServersConfig, deps: DoctorDeps, show: bool, extra: Sequenc
     return DoctorReport(checks=tuple(rows))
 
 
-def _fingerprint(server: str, role: str, facts: RoleFacts, allowlist: Allowlist | None) -> Check:
+def _fingerprint(
+    server: str, role: str, facts: RoleFacts, allowlist: Allowlist | None, no_servers: bool = False
+) -> Check:
     name, status = f"tool-list fingerprint {server}/{role}", facts.status
+    if no_servers:
+        return _row(name, "skip", _NO_SERVERS_DETAIL)
     if facts.error:
         return _row(name, "fail", facts.error)
     if status is None:
@@ -430,7 +453,9 @@ def _fingerprint(server: str, role: str, facts: RoleFacts, allowlist: Allowlist 
     return _row(name, "ok", f"matches the allowlist; {body}")
 
 
-def _idea_checks(name: str, server: ServerConfig, facts: RoleFacts, allowlist: Allowlist | None) -> list[Check]:
+def _idea_checks(
+    name: str, server: ServerConfig, facts: RoleFacts, allowlist: Allowlist | None, no_servers: bool = False
+) -> list[Check]:
     """IDEA build, status, route and timeout diagnostics (spec 0014 AC22, §4.2 and §4.3)."""
     commit = server.build.sasaah_commit
     expected = allowlist.sasaah_commit if allowlist is not None else None
@@ -447,6 +472,13 @@ def _idea_checks(name: str, server: ServerConfig, facts: RoleFacts, allowlist: A
         ),
     ]
     status_name = f"{_IDEA_STATUS_TOOL} {name}"
+    if no_servers:
+        return [
+            *rows,
+            _row(status_name, "skip", _NO_SERVERS_DETAIL),
+            _row(f"tool-list fingerprint {name}/main", "skip", _NO_SERVERS_DETAIL),
+            _row(f"IDEA route {name}", "skip", _NO_SERVERS_DETAIL),
+        ]
     if facts.error is not None or facts.status is None:
         return [*rows, _row(status_name, "fail", facts.error or f"{_IDEA_STATUS_TOOL} gave no JSON object")]
     try:
@@ -474,7 +506,7 @@ def _idea_checks(name: str, server: ServerConfig, facts: RoleFacts, allowlist: A
 
 
 def _etabs_checks(
-    name: str, role: str, server: ServerConfig, facts: RoleFacts, allowlist: Allowlist | None
+    name: str, role: str, server: ServerConfig, facts: RoleFacts, allowlist: Allowlist | None, no_servers: bool = False
 ) -> list[Check]:
     """ETABS doctor rows (plan 0016 T7; spec 0016 AC19): pin, live version, tool-list fingerprint.
 
@@ -488,6 +520,12 @@ def _etabs_checks(
         build += f", expected {expected}" if expected else ", no allowlist is packaged for this adapter"
     rows = [_row(f"ETABS pinned build {name}", "ok" if commit == expected else "fail", build)]
     status_name = f"{_ETABS_STATUS_TOOL} {name}"
+    if no_servers:
+        return [
+            *rows,
+            _row(status_name, "skip", _NO_SERVERS_DETAIL),
+            _row(f"tool-list fingerprint {name}/{role}", "skip", _NO_SERVERS_DETAIL),
+        ]
     if facts.error is not None or facts.status is None:
         return [*rows, _row(status_name, "fail", facts.error or f"{_ETABS_STATUS_TOOL} gave no JSON object")]
     version = facts.status.get("version")
@@ -517,7 +555,7 @@ def _etabs_checks(
 
 
 def _sap2000_checks(
-    name: str, role: str, server: ServerConfig, facts: RoleFacts, allowlist: Allowlist | None
+    name: str, role: str, server: ServerConfig, facts: RoleFacts, allowlist: Allowlist | None, no_servers: bool = False
 ) -> list[Check]:
     """sap2000-mcp build, status and fingerprint diagnostics (spec 0018 section 4.10)."""
     commit = server.build.server_commit
@@ -527,14 +565,16 @@ def _sap2000_checks(
     if commit != expected:
         build += f", expected {expected}" if expected else ", no allowlist is packaged for this adapter"
     rows = [_row(f"sap2000-mcp pinned build {name}", "ok" if commit == expected else "fail", build)]
-    rows.append(_sap2000_status(name, server, facts))
-    rows.append(_sap2000_fingerprint(name, role, facts, allowlist))
+    rows.append(_sap2000_status(name, server, facts, no_servers))
+    rows.append(_sap2000_fingerprint(name, role, facts, allowlist, no_servers))
     return rows
 
 
-def _sap2000_status(name: str, server: ServerConfig, facts: RoleFacts) -> Check:
+def _sap2000_status(name: str, server: ServerConfig, facts: RoleFacts, no_servers: bool = False) -> Check:
     """The `sap_get_server_info` row: connected, launch mode, pinned version, no plans or view toolset."""
     title = f"{_SAP2000_STATUS_TOOL} {name}"
+    if no_servers:
+        return _row(title, "skip", _NO_SERVERS_DETAIL)
     if facts.error is not None or facts.status is None:
         return _row(title, "fail", facts.error or f"{_SAP2000_STATUS_TOOL} gave no JSON object")
     status = facts.status
@@ -565,7 +605,7 @@ def _sap2000_status(name: str, server: ServerConfig, facts: RoleFacts) -> Check:
 
 
 def _safe_checks(
-    name: str, role: str, server: ServerConfig, facts: RoleFacts, allowlist: Allowlist | None
+    name: str, role: str, server: ServerConfig, facts: RoleFacts, allowlist: Allowlist | None, no_servers: bool = False
 ) -> list[Check]:
     """safe-mcp build, status and fingerprint diagnostics (spec 0017 section 4.9)."""
     commit = server.build.sasaah_commit
@@ -575,14 +615,16 @@ def _safe_checks(
     if commit != expected:
         build += f", expected {expected}" if expected else ", no allowlist is packaged for this adapter"
     rows = [_row(f"safe-mcp pinned build {name}", "ok" if commit == expected else "fail", build)]
-    rows.append(_safe_status(name, server, facts))
-    rows.append(_standalone_fingerprint(name, role, facts, allowlist))
+    rows.append(_safe_status(name, server, facts, no_servers))
+    rows.append(_standalone_fingerprint(name, role, facts, allowlist, no_servers))
     return rows
 
 
-def _safe_status(name: str, server: ServerConfig, facts: RoleFacts) -> Check:
+def _safe_status(name: str, server: ServerConfig, facts: RoleFacts, no_servers: bool = False) -> Check:
     """The `safe_get_server_info` row: connected, pinned version, no plans/view/host_design toolset."""
     title = f"{_SAFE_STATUS_TOOL} {name}"
+    if no_servers:
+        return _row(title, "skip", _NO_SERVERS_DETAIL)
     if facts.error is not None or facts.status is None:
         return _row(title, "fail", facts.error or f"{_SAFE_STATUS_TOOL} gave no JSON object")
     status = facts.status
@@ -611,14 +653,20 @@ def _safe_status(name: str, server: ServerConfig, facts: RoleFacts) -> Check:
     )
 
 
-def _sap2000_fingerprint(name: str, role: str, facts: RoleFacts, allowlist: Allowlist | None) -> Check:
+def _sap2000_fingerprint(
+    name: str, role: str, facts: RoleFacts, allowlist: Allowlist | None, no_servers: bool = False
+) -> Check:
     """The live `tools/list` fingerprint against the allowlist (no read_only flags on this server)."""
-    return _standalone_fingerprint(name, role, facts, allowlist)
+    return _standalone_fingerprint(name, role, facts, allowlist, no_servers)
 
 
-def _standalone_fingerprint(name: str, role: str, facts: RoleFacts, allowlist: Allowlist | None) -> Check:
+def _standalone_fingerprint(
+    name: str, role: str, facts: RoleFacts, allowlist: Allowlist | None, no_servers: bool = False
+) -> Check:
     """The live `tools/list` fingerprint against the allowlist (no read_only flags on these servers)."""
     title = f"tool-list fingerprint {name}/{role}"
+    if no_servers:
+        return _row(title, "skip", _NO_SERVERS_DETAIL)
     if allowlist is None:
         return _row(title, "fail", "no allowlist is packaged for this adapter")
     if facts.error and not facts.tools:
@@ -656,7 +704,12 @@ def _generic_status_tool(profile: GenericProfile) -> str:
 
 
 def _generic_checks(
-    name: str, role: str, server: ServerConfig, facts: RoleFacts, profile: GenericProfile | None
+    name: str,
+    role: str,
+    server: ServerConfig,
+    facts: RoleFacts,
+    profile: GenericProfile | None,
+    no_servers: bool = False,
 ) -> list[Check]:
     """Profiled-server doctor rows (plan 0022 T5; spec 0022 AC11): pin, live version, tool-list fingerprint.
 
@@ -667,6 +720,12 @@ def _generic_checks(
     """
     if profile is None:
         missed = "no profile is packaged for this adapter"
+        if no_servers:
+            return [
+                _row(f"generic-mcp pinned build {name}", "fail", missed),
+                _row(f"server status {name}", "skip", _NO_SERVERS_DETAIL),
+                _row(f"tool-list fingerprint {name}/{role}", "skip", _NO_SERVERS_DETAIL),
+            ]
         return [
             _row(f"generic-mcp pinned build {name}", "fail", missed),
             _row(f"server status {name}", "fail", missed),
@@ -691,16 +750,18 @@ def _generic_checks(
         build = f"commit {commit}, version {version}, uv_lock {short}"
     detail = build if not problems else f"{build}; {'; '.join(problems)}"
     rows = [_row(f"generic-mcp pinned build {name}", "ok" if not problems else "fail", detail)]
-    rows.append(_generic_status_row(name, facts, profile))
-    rows.append(_generic_fingerprint_row(name, role, facts, profile))
-    rows.append(_generic_converters(name, facts.status))
+    rows.append(_generic_status_row(name, facts, profile, no_servers))
+    rows.append(_generic_fingerprint_row(name, role, facts, profile, no_servers))
+    rows.append(_generic_converters(name, facts.status, no_servers))
     return rows
 
 
-def _generic_status_row(name: str, facts: RoleFacts, profile: GenericProfile) -> Check:
+def _generic_status_row(name: str, facts: RoleFacts, profile: GenericProfile, no_servers: bool = False) -> Check:
     """The live status reply's version against the pin (the profile's first read-kind tool reports it)."""
     tool = _generic_status_tool(profile)
     title = f"{tool} {name}"
+    if no_servers:
+        return _row(title, "skip", _NO_SERVERS_DETAIL)
     if facts.error is not None or facts.status is None:
         return _row(title, "fail", facts.error or f"{title} gave no JSON object")
     data = facts.status.get("data")
@@ -715,9 +776,13 @@ def _generic_status_row(name: str, facts: RoleFacts, profile: GenericProfile) ->
     return _row(title, "ok", f"version {version}; server {data.get('server', data.get('server_name'))}")
 
 
-def _generic_fingerprint_row(name: str, role: str, facts: RoleFacts, profile: GenericProfile) -> Check:
+def _generic_fingerprint_row(
+    name: str, role: str, facts: RoleFacts, profile: GenericProfile, no_servers: bool = False
+) -> Check:
     """The live `tools/list` fingerprint against the profile (no read_only flags on this path)."""
     title = f"tool-list fingerprint {name}/{role}"
+    if no_servers:
+        return _row(title, "skip", _NO_SERVERS_DETAIL)
     if facts.error and not facts.tools:
         return _row(title, "fail", facts.error)
     names = {tool.name for tool in profile.tools}
@@ -730,9 +795,11 @@ def _generic_fingerprint_row(name: str, role: str, facts: RoleFacts, profile: Ge
     return _row(title, "ok", "matches the profile")
 
 
-def _generic_converters(name: str, status: Mapping[str, Any] | None) -> Check:
+def _generic_converters(name: str, status: Mapping[str, Any] | None, no_servers: bool = False) -> Check:
     """The converter probe (spec 0022 AC11): informational, a missing reply or map only warns."""
     title = f"converters {name}"
+    if no_servers:
+        return _row(title, "skip", _NO_SERVERS_DETAIL)
     data = status.get("data") if isinstance(status, dict) else None
     capabilities = data.get("capabilities") if isinstance(data, dict) else None
     if not isinstance(capabilities, dict):
@@ -789,10 +856,11 @@ def _locks(config: ServersConfig, deps: DoctorDeps) -> Check:
 def run(
     config_path: Path | None, *, json_output: bool, show_paths: bool, extra_checks: Sequence[CheckProvider] = (),
     out: TextIO | None = None, deps: DoctorDeps | None = None, env: Mapping[str, str] | None = None,
+    no_servers: bool = False,
 ) -> int:  # fmt: skip
     config = ServersConfig() if config_path is None else load_servers_config(config_path)
     found = deps or default_deps()
-    report = _collect(config, found if env is None else replace(found, env=env), show_paths, extra_checks)
+    report = _collect(config, found if env is None else replace(found, env=env), show_paths, extra_checks, no_servers)
     (out or sys.stdout).write(
         json.dumps({"checks": [c.model_dump() for c in report.checks]}, indent=2) + "\n"
         if json_output

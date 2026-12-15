@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `doctor --no-servers` (lane 8, concern 3): checks the settings without starting any server or host program; live rows are `skip` with detail `not started (--no-servers)`, static and pinned-build rows still run, and the exit code stays 1 on any `fail`.
+
 - Fix: `doctor` integrity level on 64-bit Windows: `_windows_rid` declares `restype`/`argtypes` for every ctypes call it uses (HANDLE/DWORD/BOOL from `ctypes.wintypes`, `c_void_p` for PSID), so `GetCurrentProcess` and `OpenProcess` no longer truncate handles before `OpenProcessToken` (lane 8, concern 2).
 
 - Fix: the eng-contract Windows location probe classifies a fixed-drive workspace as `LOCAL` when the Cloud Files filter is not attached to the volume (`ERROR_INVALID_FUNCTION`, 0x80070001), so `doctor` no longer refuses every workspace on the owner's C: drive (lane 8, concern 1; spec 0001 section 4.5.2).
