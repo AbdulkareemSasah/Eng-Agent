@@ -59,14 +59,22 @@ def iter_events(conn: sqlite3.Connection) -> Iterator[Event]:
         rows = conn.execute(
             "SELECT seq, type, path, attempt, at, payload, payload_sha256, chain_sha256 FROM events ORDER BY seq"
         )
-        for seq, type_, path, attempt, at, payload, digest, chain in rows:
-            prev = chain_hash(prev, seq, type_, path, attempt, at, digest)
-            if seq != expected or chain != prev:
-                raise _damaged(expected)
-            yield Event(seq, EventType(type_), path, attempt, at, _body(seq, type_, payload, digest))
-            expected += 1
+        try:
+            yield from _verified(rows, prev, expected)
+        finally:  # an abandoned cursor keeps the WAL open; Windows then refuses to remove it
+            rows.close()
     except sqlite3.DatabaseError as exc:
         raise JournalIntegrityError(f"journal cannot be read: {exc}") from exc
+
+
+def _verified(rows: sqlite3.Cursor, prev: str, expected: int) -> Iterator[Event]:
+    """Yield the rows of `rows`, verifying the chain; the first bad `seq` is damaged."""
+    for seq, type_, path, attempt, at, payload, digest, chain in rows:
+        prev = chain_hash(prev, seq, type_, path, attempt, at, digest)
+        if seq != expected or chain != prev:
+            raise _damaged(expected)
+        yield Event(seq, EventType(type_), path, attempt, at, _body(seq, type_, payload, digest))
+        expected += 1
 
 
 def _damaged(seq: int) -> JournalIntegrityError:

@@ -191,6 +191,25 @@ def test_user_and_home_default_to_the_environment(tmp_path: Path, monkeypatch: p
     assert saved["request"]["arguments"] == {"p": "<home>", "u": "<user>"}
 
 
+def test_user_and_home_default_to_windows_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without `HOME`/`USER`, the Windows `USERPROFILE`/`USERNAME` defaults apply on every host."""
+    for name in ("HOME", "USER", "LOGNAME"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("USERPROFILE", r"C:\Users\win-user")
+    monkeypatch.setenv("USERNAME", "win-user")
+    run, out = tmp_path / "run", tmp_path / "out"
+    run.mkdir()
+    recording = Recording(out, run, adapter="a", build="b")
+    recording.add(
+        "tools/call",
+        {"name": "t", "arguments": {"p": r"C:\Users\win-user", "u": "win-user"}},
+        result={},
+    )  # fmt: skip
+    recording.finish()
+    saved = json.loads((out / "001-t.json").read_text(encoding="utf-8"))
+    assert saved["request"]["arguments"] == {"p": "<home>", "u": "<user>"}
+
+
 @pytest.mark.parametrize(
     ("raw", "clean"),
     [

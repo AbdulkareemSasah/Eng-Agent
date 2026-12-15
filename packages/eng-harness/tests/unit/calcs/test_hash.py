@@ -56,7 +56,7 @@ def _calc_from(
     module = ModuleType(name)
     if source is not None:
         path = tmp_path / f"{name}.py"
-        path.write_text(source)
+        path.write_bytes(source.encode("utf-8"))  # LF bytes: `write_text` would translate to CRLF on Windows
         module.__file__ = str(path)
     monkeypatch.setitem(sys.modules, name, module)
 
@@ -188,7 +188,7 @@ def _tree(root: Path, files: dict[str, str]) -> None:
     for relative, source in files.items():
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(source)
+        path.write_bytes(source.encode("utf-8"))  # LF bytes, as in `_calc_from`
 
 
 @pytest.mark.parametrize(
@@ -297,6 +297,17 @@ def test_closure_digest_is_of_lf_source(fixtures: ModuleType, tmp_path: Path, mo
     definition = _calc_from(tmp_path, monkeypatch, fixtures, "from eng_harness import b\n", name="tmpmod")
     closure = _hash.module_hashes(definition, root=root)
     assert closure["eng_harness.b"] == hashlib.sha256(b"x = 1\ny = 2\nz = 3\n").hexdigest()
+
+
+def test_own_digest_is_os_independent(fixtures: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The calc's own digest is of the LF-normalized source, whatever line endings its file holds."""
+    root = tmp_path / "eng_harness"
+    root.mkdir()
+    definition = _calc_from(tmp_path, monkeypatch, fixtures, "import os\nx = 1\n", name="tmpmod")
+    lf = _hash.module_hashes(definition, root=root)["tmpmod"]
+    (tmp_path / "tmpmod.py").write_bytes(b"import os\r\nx = 1\r\n")
+    expected = hashlib.sha256(b"import os\nx = 1\n").hexdigest()
+    assert _hash.module_hashes(definition, root=root)["tmpmod"] == lf == expected
 
 
 @pytest.mark.parametrize(
