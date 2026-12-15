@@ -1,6 +1,7 @@
 """Adapters from the engine's ports to host tools: descriptors and allowlists (spec 0002 section 4.5)."""
 
 import hashlib
+import importlib.resources
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -35,6 +36,13 @@ from eng_harness.adapters.etabs_mcp._errors import EtabsErrorMapper
 from eng_harness.adapters.etabs_mcp._reconcile import EtabsReconciler
 from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort, etabs_build_expectation
 from eng_harness.adapters.etabs_mcp._tools import EtabsToolPort
+from eng_harness.adapters.generic_mcp._profile import (
+    GenericProfile,
+    GenericProfileError,
+    check_profile_schemas,
+    load_profile,
+)
+from eng_harness.adapters.generic_mcp._toolport import GenericToolPort
 from eng_harness.adapters.revit._session_ops import RevitHostPort
 from eng_harness.adapters.revit._toolport import _WRITE_RESULT, RevitToolPort
 from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
@@ -46,7 +54,7 @@ from eng_harness.adapters.sap2000_mcp._session_ops import OpenedInstance, SapMcp
 from eng_harness.adapters.sap2000_mcp._state import SapMcpStateReader
 from eng_harness.basis import BasisInvalid, StoreBasisPort
 from eng_harness.ctx import Preview, PreviewItem
-from eng_harness.errors import JournalIntegrityError
+from eng_harness.errors import JournalIntegrityError, NotImplementedGap, ToolFailed
 from eng_harness.journal import JournalReader
 from eng_harness.ports import (
     HostInstance,
@@ -61,6 +69,7 @@ from eng_harness.ports import (
     UnitsState,
 )
 from eng_harness.servers import (
+    BuildPin,
     CallEffect,
     ConfigError,
     ServerConfig,
@@ -69,6 +78,7 @@ from eng_harness.servers import (
     platform_inspector,
     platform_launcher,
 )
+from eng_harness.servers._buildcheck import Observed, check_generic_build
 from eng_harness.servers._guard import ProcessGuard, StartedInstance
 from eng_harness.servers._hostlock import HostLocks, default_lock_dir
 from eng_harness.servers._launcher import ProcessLauncher
@@ -552,6 +562,212 @@ class _SapBinder:
         return None if state is None else state.revision
 
 
+def _generic_profile_text(name: str) -> str:
+    """The text of the reviewed profile `profiles/<name>.toml` (spec 0022 4.2); tests monkeypatch this lookup."""
+    path = importlib.resources.files("eng_harness.adapters.generic_mcp") / "profiles" / f"{name}.toml"
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise GenericProfileError(f"{name}.toml: {error}") from error
+
+
+_GENERIC_GAP = "G-0022-H1"  # drawing sessions through a profiled server (spec 0022 section 4.9)
+
+
+def _generic_gap(method: str) -> NotImplementedGap:
+    """The `NotImplementedGap` of a drawing lifecycle method of the generic run host port (spec 0022 section 4.9)."""
+    return NotImplementedGap(
+        f"{method}: drawing sessions through a profiled server (spec 0021 section 4.3 and 4.4), planned as a"
+        " later task",
+        evidence=(_GENERIC_GAP,),
+    )
+
+
+class _LazyGenericToolPort:
+    """The `ToolPort` of a generic-mcp section, building the real `GenericToolPort` at its first use (spec 0022 4.9).
+
+    An unprofiled tool is answered from the profile with `INVALID_ARGUMENT` and no server is started (AC3).
+    """
+
+    def __init__(
+        self,
+        *,
+        profile: GenericProfile,
+        config: ServersConfig,
+        server: str,
+        role: str,
+        servers: ServerManager,
+        store: ResultStore,
+        ledger: WriteLedger,
+        clock: Clock,
+        ids: IdSource,
+        check: ServerCheck,
+        engine_pid: int,
+    ) -> None:
+        self._profile, self._config = profile, config
+        self._server, self._role, self._servers, self._store = server, role, servers, store
+        self._ledger, self._clock, self._ids, self._check = ledger, clock, ids, check
+        self._engine_pid = engine_pid
+        self._port: GenericToolPort | None = None
+
+    def _profiled(self, tool: str) -> None:
+        try:
+            self._profile.descriptor(tool)
+        except KeyError:
+            raise ContractError(ErrorCode.INVALID_ARGUMENT, f"{tool} is not profiled", field="tool") from None
+
+    async def _ensure(self) -> GenericToolPort:
+        if self._port is None:
+            listed = await self._servers.list_tools(self._server, self._role)
+            schemas = {tool.name: tool.input_schema for tool in listed}
+            check_profile_schemas(self._profile, schemas)
+            # A profiled file-based server has no host instance, so the ledger target names the profiled server
+            # and the journaling engine process.
+            self._port = GenericToolPort(
+                profile=self._profile,
+                schemas=schemas,
+                target=HostTarget(product=self._profile.server, pid=self._engine_pid),
+                config=self._config,
+                server=self._server,
+                caller=self._servers,
+                store=self._store,
+                ledger=self._ledger,
+                clock=self._clock,
+                ids=self._ids,
+                check=self._check,
+            )
+        return self._port
+
+    async def describe(self, tool: str) -> ToolInfo:
+        if self._port is None:
+            self._profiled(tool)
+        return await (await self._ensure()).describe(tool)
+
+    def unreleased_tools(self) -> Mapping[str, str]:
+        return {} if self._port is None else self._port.unreleased_tools()
+
+    async def call(
+        self, tool: str, args: Mapping[str, JsonValue], *, op_id: str, model: str | None, approved: bool = False
+    ) -> Envelope:
+        if self._port is None:
+            self._profiled(tool)
+        return await (await self._ensure()).call(tool, args, op_id=op_id, model=model, approved=approved)
+
+    def supports_reconcile(self, tool: str) -> bool:
+        if self._port is not None:
+            return self._port.supports_reconcile(tool)
+        try:
+            entry = self._profile.descriptor(tool)
+        except KeyError:
+            return False
+        return entry.effect == "write" and entry.reconcile_tool is not None
+
+    async def reconcile(self, tool: str, args: Mapping[str, JsonValue], op_id: str) -> Reconciliation:
+        if self._port is None:
+            self._profiled(tool)
+        return await (await self._ensure()).reconcile(tool, args, op_id)
+
+    async def read_back(self, tool: str, args: Mapping[str, JsonValue]) -> Envelope | None:
+        if self._port is None:
+            self._profiled(tool)
+        return await (await self._ensure()).read_back(tool, args)
+
+    async def preview(self, tool: str, args: Mapping[str, JsonValue]) -> Preview:
+        if self._port is None:
+            self._profiled(tool)
+        return await (await self._ensure()).preview(tool, args)
+
+
+class _GenericRunHostPort:
+    """The run host port of a generic-mcp section: no host program, no machine lock (spec 0022 section 4.9)."""
+
+    def __init__(
+        self,
+        *,
+        profile: GenericProfile,
+        server: str,
+        role: str,
+        servers: ServerManager,
+        command: str,
+        ids: IdSource,
+        pin: BuildPin,
+    ) -> None:
+        self._profile, self._server, self._role = profile, server, role
+        self._servers, self._command, self._ids = servers, command, ids
+        self._pin = pin
+
+    async def preflight(self, min_builds: Mapping[str, str]) -> list[ServerCheck]:
+        """The generic build check against the profile pin, over the live tool list and server info."""
+        try:
+            listed = await self._servers.list_tools(self._server, self._role)
+        except ToolFailed as error:
+            # As in ServerManager.preflight: a start or live-read failure is an unchecked ServerCheck, so the
+            # engine refuses the run with SERVER_CHECK_FAILED instead of crashing.
+            build = f"{(self._pin.sasaah_commit or '')[:12]}+{(self._pin.exe_sha256 or '')[:12]}"
+            return [
+                ServerCheck(
+                    server=self._server,
+                    build=build,
+                    min_build=min_builds.get(self._server, ""),
+                    fingerprint="",
+                    expected_fingerprint="",
+                    ok=False,
+                    reason=error.detail.message,
+                )
+            ]
+        try:
+            exe_sha256 = hashlib.sha256(Path(self._command).read_bytes()).hexdigest()
+        except OSError:
+            exe_sha256 = ""
+        seen = Observed(
+            exe_sha256=exe_sha256,
+            server_info=self._servers.server_info(self._server, self._role),
+            tools={tool.name: tool.input_schema for tool in listed},
+            status={},
+        )
+        return [check_generic_build(self._server, self._profile.build_expectation(), seen)]
+
+    def session_epoch(self, host_key: str) -> int:
+        return self._servers.session_epoch(host_key)
+
+    async def acquire(self, host_key: str) -> HostLease:
+        return HostLease(host_key=host_key, lease_id=self._ids.new_ulid())
+
+    async def release(self, lease: HostLease) -> None:
+        del lease
+
+    async def locate(self, model_key: str) -> HostInstance | None:
+        raise _generic_gap("locate")
+
+    async def model_state(self, model_key: str, instance_id: str) -> HostModelState:
+        raise _generic_gap("model_state")
+
+    async def check_model(self, model_key: str) -> Envelope:
+        raise _generic_gap("check_model")
+
+    async def save(self, model_key: str, role: str) -> SavedModel:
+        raise _generic_gap("save")
+
+    async def read_units(self, model_key: str, instance_id: str) -> UnitsState:
+        raise _generic_gap("read_units")
+
+    async def working_copy(self, model_key: str, folder: Path) -> str:
+        raise _generic_gap("working_copy")
+
+    async def restore(self, model_key: str, saved: SavedModel) -> HostInstance:
+        raise _generic_gap("restore")
+
+    def model_files(self, model_key: str) -> tuple[Path, ...]:
+        raise _generic_gap("model_files")
+
+    async def started_instances(self, host_key: str) -> list[HostInstance]:
+        del host_key
+        return []
+
+    async def close_started(self, host_key: str, instances: Sequence[HostInstance]) -> None:
+        del host_key, instances
+
+
 def _cli_port(
     config: ServersConfig,
     workspace: Workspace,
@@ -622,11 +838,19 @@ def build_ports(
         "sap2000-mcp": lambda _route: sap2000_mcp_allowlist(),
     }
     loaded: dict[str, Allowlist] = {}
+    generic_profiles: dict[str, GenericProfile] = {}
     for name, section in config.servers.items():
         if section.adapter == "generic-mcp":
-            # No allowlist: the profile is the reviewed data (spec 0022 section 4.1). The T3 port loads it for
-            # the dispatch below; until then a generic-mcp section stops at the dispatch guard like the
-            # standalone adapters did in their T1 tasks.
+            # No allowlist: the profile is the reviewed data (spec 0022 section 4.1). The section carries no
+            # server-name field (a product is refused for generic-mcp), so the profile's server name has nothing
+            # to compare against: the file must exist and load (spec 0022 section 4.3 rule 6).
+            if section.profile is None:
+                raise ConfigError(f"servers.{name}.profile", "profile is required for generic-mcp")
+            try:
+                profile_text = _generic_profile_text(section.profile)
+                generic_profiles[name] = load_profile(profile_text, f"{section.profile}.toml")
+            except (GenericProfileError, OSError) as error:
+                raise ConfigError(f"servers.{name}.profile", str(error)) from error
             continue
         if section.adapter not in loaders:
             raise ConfigError(f"servers.{name}.adapter", "this adapter is not implemented")
@@ -635,12 +859,23 @@ def build_ports(
     if len(config.servers) != 1:
         raise ConfigError("servers", "CSI port wiring requires one server section")
     name, section = next(iter(config.servers.items()))
-    if section.adapter not in ("sasaah-csi-mcp", "sasaah-revit-mcp", idea_adapter, "etabs-mcp", "sap2000-mcp"):
-        # Selection is by the section's adapter value; generic profiles stop here until their dispatch is wired.
+    if section.adapter not in (
+        "sasaah-csi-mcp",
+        "sasaah-revit-mcp",
+        idea_adapter,
+        "etabs-mcp",
+        "sap2000-mcp",
+        "generic-mcp",
+    ):
+        # Selection is by the section's adapter value.
         raise ConfigError(f"servers.{name}.adapter", "this adapter is not implemented")
     is_revit = section.adapter == "sasaah-revit-mcp"
     product = section.product  # the server's product profile (spec 0002 4.6, spec 0008 4.1)
-    program = None if is_revit or section.adapter in (idea_adapter, "sap2000-mcp") else config.host_program(product)
+    program = (
+        None
+        if is_revit or section.adapter in (idea_adapter, "sap2000-mcp", "generic-mcp")
+        else config.host_program(product)
+    )
     inspector = inspector if inspector is not None else platform_inspector()
     launcher = launcher if launcher is not None else platform_launcher(inspector)
     cli = _cli_port(config, workspace, run_dir, clock, ids, launcher, inspector)
@@ -674,6 +909,9 @@ def build_ports(
                 destructive_tools=_destructive if _role == "write" else frozenset(),
             )
         servers = ServerManager(config, run_dir, launcher=launcher, helpers=guard, check=_revit_check)
+    elif section.adapter == "generic-mcp":
+        # No CSI check mapping: the generic build check runs in the host port's preflight (spec 0022 section 4.9).
+        servers = ServerManager(config, run_dir, launcher=launcher, helpers=guard)
     else:
         expectations = {key: allowlist.build_expectation() for key, allowlist in loaded.items()}
         if section.adapter == "etabs-mcp":
@@ -835,6 +1073,35 @@ def build_ports(
             reconciler=SapReconciler(),
         )
         return AdapterPorts(sap_tool, host_port, servers)
+    if section.adapter == "generic-mcp":
+        # The generic-mcp dispatch (spec 0022 AC15, AC16, 4.9): lazy profiled port, no-host-program host port.
+        if cli is not None:
+            raise ConfigError("cli_tools", "generic-mcp port wiring does not serve command-line tools")
+        generic_profile = generic_profiles[name]
+        role = next(iter(section.roles))
+        generic_host = _GenericRunHostPort(
+            profile=generic_profile,
+            server=name,
+            role=role,
+            servers=servers,
+            command=section.command,
+            ids=ids,
+            pin=section.build,
+        )
+        generic_tool = _LazyGenericToolPort(
+            profile=generic_profile,
+            config=config,
+            server=name,
+            role=role,
+            servers=servers,
+            store=store,
+            ledger=WriteLedger(run_dir),
+            clock=clock,
+            ids=ids,
+            check=check,
+            engine_pid=engine.pid,
+        )
+        return AdapterPorts(generic_tool, generic_host, servers)
     if program is None:
         raise ConfigError("host_programs", "CSI port wiring requires a host program")
     written, tolerance = WrittenItems(), _FrozenTolerance(run_dir, store)

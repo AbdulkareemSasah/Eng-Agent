@@ -223,7 +223,7 @@ tasks:
     covers: [AC9]
     depends_on: [T7b]
   - id: T8a
-    title: Calculation with op_id and host-verdict reads
+    title: Calculation (no server op_id) and host-verdict reads
     # Supersedes plan 0014 T8 in part: stub refusal becomes positive-shape assertion; the
     # stale precondition guards verdict reads; reconciliation follows in T8b.
     files:
@@ -242,6 +242,7 @@ tasks:
     # Second half of plan 0014 T8: reconcile uses the server op_id plus
     # idea_reconcile_operation probes with the harness read-back authoritative, and unknown
     # never re-runs.
+    # B-783: a calculation has no server op_id; its timeout is TIMEOUT_NO_EFFECT and a status read decides it.
     files:
       - "packages/eng-harness/pyproject.toml"  # public_modules entries (amendment B-356)
       - "packages/eng-harness/CHANGELOG.md"
@@ -425,8 +426,9 @@ basis tolerance.
 **T7c Joint loads and check_model** (AC9). Joint-link sidecar handling with fingerprint
 checks and `check_model` for the adapter.
 
-**T8a Calculation** (AC10, AC11). `idea_run_calculation` with the `wait` flag and `op_id`
-and `idea_get_check_results` with the stale precondition and host verdicts out.
+**T8a Calculation** (AC10, AC11). `idea_run_calculation` with the `wait` flag (the server takes
+no `op_id`; a queued run is decided by `analysis_current`, B-783) and `idea_get_check_results`
+with the stale precondition and host verdicts out.
 
 **T8b Reconciliation** (AC11, AC15 in part). Reconciliation through
 `idea_reconcile_operation` probes with the harness read-back authoritative, and `unknown`
