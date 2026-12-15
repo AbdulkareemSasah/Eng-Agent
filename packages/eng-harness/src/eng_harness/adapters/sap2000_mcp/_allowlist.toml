@@ -11,6 +11,14 @@
 # `confirm` is `approved` on every write (server-side `confirm` where the tool takes one, harness approval everywhere
 # else) and `never` on reads; analysis and design runs are approved writes of the `long` class (T6). T1 serves the v1
 # surface below (63 tools); later tasks wire the readers and ports.
+# Re-pinned 2026-12-15 to the installed build `251c68e8076f1ed6ff6e1de59716d237f124f632`: the fingerprint is
+# `tool_list_fingerprint` over the registry input schemas at that commit, dumped with the server's own Python
+# importing the registry only (lead evidence of 2026-12-15, recomputed here; the dump at the previous pin
+# `09f4038b76bdbabe1b0ce1e1a00a7a94ad568b53` reproduces the previous fingerprint). The schema changes are additive
+# or relaxing for what the harness sends (`op_id` optional on the write tools, `sap_read_table` optional
+# `group`/`objects`/`si_units`, `sap_assign_area_loads` items a union discriminated by `kind` with `area_uniform`
+# unchanged); the harness needs none of the new optional parameters, and the old commit is not equivalent, so
+# `also_tested_commits` stays empty.
 # `tool` is the array of the spec's [[tool]] entries, one inline table per line (tomllib reads TOML 1.0).
 adapter = "sap2000-mcp"
 sasaah_commit = "251c68e8076f1ed6ff6e1de59716d237f124f632"

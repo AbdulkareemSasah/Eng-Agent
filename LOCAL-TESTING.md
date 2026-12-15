@@ -416,6 +416,8 @@ Steps:
    uv run --package eng-harness eng-harness doctor
    ```
 
+   For a safe first check that starts no server and no host program, run `uv run --package eng-harness eng-harness doctor --no-servers` instead: the live rows are `skip` (`not started (--no-servers)`) and every static row still runs.
+
    (Why this form is used: see Open points, item 6.)
 4. Read the table. For the machine-readable form, and to see full paths, the options are `--json` and
    `--show-paths`. By default paths are shown as file names only, which is what you want when pasting to an agent.

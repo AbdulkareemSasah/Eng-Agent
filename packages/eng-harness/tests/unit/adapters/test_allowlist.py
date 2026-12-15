@@ -1311,3 +1311,112 @@ def test_unlisted_tools_refused_for_sap2000_mcp() -> None:
         assert name not in allowlist.tool_names
         with pytest.raises(KeyError, match=name):
             allowlist.descriptor(name)
+
+
+_IDEA_STATICA_SCHEMAS = Path(__file__).resolve().parents[2] / "fakes" / "idea_statica" / "schemas.json"
+_IDEA_STATICA_ROUTES = {"legacy21": "21", "rest": "24"}
+
+
+def _idea_statica_documented() -> dict[str, Any]:
+    """The pinned coverage catalog of the synthetic fake (commit e3a38727), as reviewed data."""
+    raw = json.loads(_IDEA_STATICA_SCHEMAS.read_text(encoding="utf-8"))
+    assert isinstance(raw, dict)
+    return raw
+
+
+def test_idea_statica_entries_match_classification() -> None:
+    """AC2: each route serves exactly the implemented non-view tools of that version, with the
+    classification of the pinned coverage (timeout mapping, confirm on destructive, args model)."""
+    from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist
+
+    documented = {tool["name"]: tool for tool in _idea_statica_documented()["tools"]}
+    for route, major in _IDEA_STATICA_ROUTES.items():
+        allowlist = idea_statica_mcp_allowlist(route)
+        assert allowlist.adapter == "idea-statica-mcp"
+        assert allowlist.sasaah_commit == "e3a38727f57cf90065d9ad53c26eebced87c615c"
+        assert allowlist.routes == ("legacy21", "rest")
+        assert allowlist.route == route
+        expected = {
+            name
+            for name, tool in documented.items()
+            if tool["toolset"] != "view" and tool["support"][major] == "implemented"
+        }
+        assert set(allowlist.tool_names) == expected
+        assert {tool.name for tool in allowlist.tools} == expected
+        for tool in allowlist.tools:
+            covered = documented[tool.name]
+            assert tool.timeout_class == ("long" if covered["timeout_class"] == "long" else "call")
+            assert tool.confirm == ("approved" if covered["annotations"]["destructive"] else "never")
+            assert tool.args_model == covered["input_schema"]["title"]
+            assert tool.result_kind == covered["output_kind"]
+            assert tool.products == ("IDEA",)
+            assert tool.units == "none"
+            assert tool.routes is not None
+            assert route in tool.routes
+            if tool.effect == "write":
+                assert tool.readback is not None
+        # The destructive file operations carry the approval confirm of section 4.4.
+        for name in ("idea_save_project", "idea_close_project"):
+            assert allowlist.descriptor(name).confirm == "approved"
+    assert len(idea_statica_mcp_allowlist("legacy21").tools) == 28  # the 21.x implemented set minus view
+    assert len(idea_statica_mcp_allowlist("rest").tools) == 44  # the 24.x/26.x implemented set
+
+
+def test_idea_statica_unsupported_refused() -> None:
+    """AC2: a tool unsupported on the connected route is refused with NOT_SUPPORTED_BY_VERSION naming
+    the recorded coverage reason, without serving it; the same tool serves on the other route."""
+    from eng_contract.errors import ContractError, ErrorCode
+
+    from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist, refuse_tool
+
+    documented = {tool["name"]: tool for tool in _idea_statica_documented()["tools"]}
+    legacy = idea_statica_mcp_allowlist("legacy21")
+    reason = documented["idea_list_templates"]["unsupported_reason"]["21"]
+    assert reason
+    with pytest.raises(ContractError) as refused:
+        refuse_tool(legacy, "idea_list_templates")
+    assert refused.value.detail.code is ErrorCode.NOT_SUPPORTED_BY_VERSION
+    assert refused.value.detail.field == "tool"
+    assert reason in refused.value.detail.message
+    assert "idea_list_templates" not in legacy.tool_names
+    # Every unsupported non-view tool of the route refuses the same way, with its own reason.
+    for entry in legacy.unsupported:
+        if "legacy21" not in entry.routes:
+            continue
+        with pytest.raises(ContractError) as refused_row:
+            refuse_tool(legacy, entry.tool)
+        assert refused_row.value.detail.code is ErrorCode.NOT_SUPPORTED_BY_VERSION
+        assert entry.reason in refused_row.value.detail.message
+    # The pass/fail split and the library repair are refused on every route.
+    for route in _IDEA_STATICA_ROUTES:
+        allowlist = idea_statica_mcp_allowlist(route)
+        for name in (
+            "idea_apply_pass_fail_split",
+            "idea_apply_library_link_repair",
+            "idea_create_connection_from_joint",
+        ):
+            with pytest.raises(ContractError) as refused_all:
+                refuse_tool(allowlist, name)
+            assert refused_all.value.detail.code is ErrorCode.NOT_SUPPORTED_BY_VERSION
+    # Served on rest, refused tool in hand: the descriptor comes back.
+    assert refuse_tool(idea_statica_mcp_allowlist("rest"), "idea_list_templates").name == "idea_list_templates"
+
+
+def test_idea_statica_view_not_served() -> None:
+    """AC2: view tools and unknown names are refused with INVALID_ARGUMENT and field `tool` on both routes."""
+    from eng_contract.errors import ContractError, ErrorCode
+
+    from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist, refuse_tool
+
+    documented = {tool["name"]: tool for tool in _idea_statica_documented()["tools"]}
+    view = sorted(name for name, tool in documented.items() if tool["toolset"] == "view")
+    assert len(view) == 4
+    for route in _IDEA_STATICA_ROUTES:
+        allowlist = idea_statica_mcp_allowlist(route)
+        for name in (*view, "idea_no_such_tool"):
+            assert name not in allowlist.tool_names
+            with pytest.raises(ContractError) as refused:
+                refuse_tool(allowlist, name)
+            assert refused.value.detail.code is ErrorCode.INVALID_ARGUMENT
+            assert refused.value.detail.field == "tool"
+            assert refused.value.detail.received == name

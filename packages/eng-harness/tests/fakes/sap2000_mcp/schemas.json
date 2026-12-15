@@ -1,6 +1,6 @@
 {
  "sap2000_mcp_commit": "251c68e8076f1ed6ff6e1de59716d237f124f632",
- "source": "sap2000-mcp tool registry at the pinned commit 251c68e8076f1ed6ff6e1de59716d237f124f632 (server 0.1.0): input schemas of the 63 served tools copied unchanged from the real registry dump, with the toolset, timeout class, output kind and annotations each tool is listed with",
+ "source": "sap2000-mcp tool registry at the pinned commit (docs/tools.md, server 0.1.0): input schemas of the 63 served tools, with the toolset, timeout class, output kind and annotations each tool is listed with",
  "tools": [
   {
    "name": "sap_add_areas",
@@ -24,14 +24,6 @@
         "const": "coords",
         "default": "coords",
         "title": "By",
-        "type": "string"
-       },
-       "csys": {
-        "default": "Global",
-        "description": "Existing coordinate system name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Csys",
         "type": "string"
        },
        "name": {
@@ -64,6 +56,14 @@
         "maxLength": 128,
         "minLength": 1,
         "title": "Section",
+        "type": "string"
+       },
+       "csys": {
+        "default": "Global",
+        "description": "Existing coordinate system name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Csys",
         "type": "string"
        }
       },
@@ -126,23 +126,8 @@
      },
      "JointReference": {
       "additionalProperties": false,
-      "description": "Reference to an existing joint by unique program name OR explicit label (§8.2).",
+      "description": "Reference to an existing joint by unique program name OR explicit label (\u00a78.2).",
       "properties": {
-       "label": {
-        "anyOf": [
-         {
-          "maxLength": 128,
-          "minLength": 1,
-          "type": "string"
-         },
-         {
-          "type": "null"
-         }
-        ],
-        "default": null,
-        "description": "Explicit joint label resolved to a unique name via PointObj.GetNameFromLabel (mutually exclusive with name).",
-        "title": "Label"
-       },
        "name": {
         "anyOf": [
          {
@@ -157,6 +142,21 @@
         "default": null,
         "description": "Unique SAP2000 joint name (mutually exclusive with label).",
         "title": "Name"
+       },
+       "label": {
+        "anyOf": [
+         {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit joint label resolved to a unique name via PointObj.GetNameFromLabel (mutually exclusive with name).",
+        "title": "Label"
        }
       },
       "title": "JointReference",
@@ -203,6 +203,13 @@
     "additionalProperties": false,
     "description": "Batch input for `sap_add_areas`.",
     "properties": {
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
      "dry_run": {
       "default": false,
       "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
@@ -232,13 +239,6 @@
       "minItems": 1,
       "title": "Items",
       "type": "array"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
      }
     },
     "required": [
@@ -272,18 +272,6 @@
         "title": "By",
         "type": "string"
        },
-       "csys": {
-        "default": "Global",
-        "description": "Existing coordinate system name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Csys",
-        "type": "string"
-       },
-       "end": {
-        "$ref": "#/$defs/Point3DSpec",
-        "description": "End (J-end) coordinates in mm."
-       },
        "name": {
         "anyOf": [
          {
@@ -299,6 +287,14 @@
         "description": "Optional explicit unique frame name.",
         "title": "Name"
        },
+       "start": {
+        "$ref": "#/$defs/Point3DSpec",
+        "description": "Start (I-end) coordinates in mm."
+       },
+       "end": {
+        "$ref": "#/$defs/Point3DSpec",
+        "description": "End (J-end) coordinates in mm."
+       },
        "section": {
         "description": "Existing frame section property name.",
         "maxLength": 128,
@@ -306,9 +302,13 @@
         "title": "Section",
         "type": "string"
        },
-       "start": {
-        "$ref": "#/$defs/Point3DSpec",
-        "description": "Start (I-end) coordinates in mm."
+       "csys": {
+        "default": "Global",
+        "description": "Existing coordinate system name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Csys",
+        "type": "string"
        }
       },
       "required": [
@@ -370,23 +370,8 @@
      },
      "JointReference": {
       "additionalProperties": false,
-      "description": "Reference to an existing joint by unique program name OR explicit label (§8.2).",
+      "description": "Reference to an existing joint by unique program name OR explicit label (\u00a78.2).",
       "properties": {
-       "label": {
-        "anyOf": [
-         {
-          "maxLength": 128,
-          "minLength": 1,
-          "type": "string"
-         },
-         {
-          "type": "null"
-         }
-        ],
-        "default": null,
-        "description": "Explicit joint label resolved to a unique name via PointObj.GetNameFromLabel (mutually exclusive with name).",
-        "title": "Label"
-       },
        "name": {
         "anyOf": [
          {
@@ -401,6 +386,21 @@
         "default": null,
         "description": "Unique SAP2000 joint name (mutually exclusive with label).",
         "title": "Name"
+       },
+       "label": {
+        "anyOf": [
+         {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit joint label resolved to a unique name via PointObj.GetNameFromLabel (mutually exclusive with name).",
+        "title": "Label"
        }
       },
       "title": "JointReference",
@@ -447,6 +447,13 @@
     "additionalProperties": false,
     "description": "Batch input for `sap_add_frames`.",
     "properties": {
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
      "dry_run": {
       "default": false,
       "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
@@ -476,13 +483,6 @@
       "minItems": 1,
       "title": "Items",
       "type": "array"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
      }
     },
     "required": [
@@ -510,17 +510,28 @@
       "additionalProperties": false,
       "description": "Hydrostatic pressure on an area from water depth below a surface elevation.\n\nPressure varies linearly with depth: p(joint) = unit_weight * depth at\neach corner joint, carried by a named joint pattern (the linear joint\npattern a tank wall needs; a uniform pressure cannot represent it).",
       "properties": {
+       "load_pattern": {
+        "description": "Existing load pattern name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Load Pattern",
+        "type": "string"
+       },
+       "replace": {
+        "default": true,
+        "description": "Replace matching assignments of this kind, or append when false.",
+        "title": "Replace",
+        "type": "boolean"
+       },
+       "kind": {
+        "const": "area_hydrostatic",
+        "default": "area_hydrostatic",
+        "title": "Kind",
+        "type": "string"
+       },
        "area": {
         "$ref": "#/$defs/ObjectNameRef",
         "description": "Existing area unique name."
-       },
-       "csys": {
-        "default": "Global",
-        "description": "Coordinate system name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Csys",
-        "type": "string"
        },
        "direction": {
         "description": "Load direction.",
@@ -544,25 +555,6 @@
         "title": "Joint Pattern",
         "type": "string"
        },
-       "kind": {
-        "const": "area_hydrostatic",
-        "default": "area_hydrostatic",
-        "title": "Kind",
-        "type": "string"
-       },
-       "load_pattern": {
-        "description": "Existing load pattern name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Load Pattern",
-        "type": "string"
-       },
-       "replace": {
-        "default": true,
-        "description": "Replace matching assignments of this kind, or append when false.",
-        "title": "Replace",
-        "type": "boolean"
-       },
        "surface_elevation_mm": {
         "description": "Water surface elevation in millimetres (global Z datum of the area joints).",
         "maximum": 100000000.0,
@@ -578,6 +570,14 @@
         "title": "Unit Weight Kn M3",
         "type": "number",
         "unit": "kN/m3"
+       },
+       "csys": {
+        "default": "Global",
+        "description": "Coordinate system name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Csys",
+        "type": "string"
        }
       },
       "required": [
@@ -595,17 +595,28 @@
       "additionalProperties": false,
       "description": "Uniform area surface pressure.",
       "properties": {
+       "load_pattern": {
+        "description": "Existing load pattern name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Load Pattern",
+        "type": "string"
+       },
+       "replace": {
+        "default": true,
+        "description": "Replace matching assignments of this kind, or append when false.",
+        "title": "Replace",
+        "type": "boolean"
+       },
+       "kind": {
+        "const": "area_uniform",
+        "default": "area_uniform",
+        "title": "Kind",
+        "type": "string"
+       },
        "area": {
         "$ref": "#/$defs/ObjectNameRef",
         "description": "Existing area unique name."
-       },
-       "csys": {
-        "default": "Global",
-        "description": "Coordinate system name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Csys",
-        "type": "string"
        },
        "direction": {
         "description": "Load direction.",
@@ -622,25 +633,6 @@
         "title": "Direction",
         "type": "string"
        },
-       "kind": {
-        "const": "area_uniform",
-        "default": "area_uniform",
-        "title": "Kind",
-        "type": "string"
-       },
-       "load_pattern": {
-        "description": "Existing load pattern name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Load Pattern",
-        "type": "string"
-       },
-       "replace": {
-        "default": true,
-        "description": "Replace matching assignments of this kind, or append when false.",
-        "title": "Replace",
-        "type": "boolean"
-       },
        "value_kPa": {
         "description": "Signed uniform pressure in kPa.",
         "maximum": 1000000.0,
@@ -648,6 +640,14 @@
         "title": "Value Kpa",
         "type": "number",
         "unit": "kPa"
+       },
+       "csys": {
+        "default": "Global",
+        "description": "Coordinate system name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Csys",
+        "type": "string"
        }
       },
       "required": [
@@ -679,6 +679,13 @@
     },
     "additionalProperties": false,
     "properties": {
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
      "dry_run": {
       "default": false,
       "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
@@ -707,13 +714,6 @@
       "minItems": 1,
       "title": "Items",
       "type": "array"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
      }
     },
     "required": [
@@ -741,6 +741,13 @@
       "additionalProperties": false,
       "description": "Assign local axes rotation angle in degrees to one area (`AreaObj.SetLocalAxes`).",
       "properties": {
+       "name": {
+        "description": "Unique SAP2000 area name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
+       },
        "angle_deg": {
         "description": "Local axes rotation angle in degrees (-360..360).",
         "maximum": 360.0,
@@ -748,13 +755,6 @@
         "title": "Angle Deg",
         "type": "number",
         "unit": "deg"
-       },
-       "name": {
-        "description": "Unique SAP2000 area name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Name",
-        "type": "string"
        }
       },
       "required": [
@@ -768,6 +768,13 @@
     "additionalProperties": false,
     "description": "Batch input for `sap_assign_area_local_axes`.",
     "properties": {
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
      "dry_run": {
       "default": false,
       "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
@@ -783,13 +790,6 @@
       "minItems": 1,
       "title": "Items",
       "type": "array"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
      }
     },
     "required": [
@@ -843,6 +843,13 @@
     "additionalProperties": false,
     "description": "Batch input for `sap_assign_area_sections`.",
     "properties": {
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
      "dry_run": {
       "default": false,
       "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
@@ -858,13 +865,6 @@
       "minItems": 1,
       "title": "Items",
       "type": "array"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
      }
     },
     "required": [
@@ -892,13 +892,28 @@
       "additionalProperties": false,
       "description": "Frame distributed load positioned by absolute start and end distances.",
       "properties": {
-       "csys": {
-        "default": "Global",
-        "description": "Coordinate system name.",
+       "load_pattern": {
+        "description": "Existing load pattern name.",
         "maxLength": 128,
         "minLength": 1,
-        "title": "Csys",
+        "title": "Load Pattern",
         "type": "string"
+       },
+       "replace": {
+        "default": true,
+        "description": "Replace matching assignments of this kind, or append when false.",
+        "title": "Replace",
+        "type": "boolean"
+       },
+       "kind": {
+        "const": "frame_distributed_absolute",
+        "default": "frame_distributed_absolute",
+        "title": "Kind",
+        "type": "string"
+       },
+       "frame": {
+        "$ref": "#/$defs/ObjectNameRef",
+        "description": "Existing frame unique name."
        },
        "direction": {
         "description": "Load direction.",
@@ -913,45 +928,6 @@
         ],
         "title": "Direction",
         "type": "string"
-       },
-       "end_mm": {
-        "description": "End distance in millimetres.",
-        "maximum": 100000.0,
-        "minimum": 0.0,
-        "title": "End Mm",
-        "type": "number",
-        "unit": "mm"
-       },
-       "frame": {
-        "$ref": "#/$defs/ObjectNameRef",
-        "description": "Existing frame unique name."
-       },
-       "kind": {
-        "const": "frame_distributed_absolute",
-        "default": "frame_distributed_absolute",
-        "title": "Kind",
-        "type": "string"
-       },
-       "load_pattern": {
-        "description": "Existing load pattern name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Load Pattern",
-        "type": "string"
-       },
-       "replace": {
-        "default": true,
-        "description": "Replace matching assignments of this kind, or append when false.",
-        "title": "Replace",
-        "type": "boolean"
-       },
-       "start_mm": {
-        "description": "Start distance in millimetres.",
-        "maximum": 100000.0,
-        "minimum": 0.0,
-        "title": "Start Mm",
-        "type": "number",
-        "unit": "mm"
        },
        "value1_kN_m": {
         "description": "Load at the start in kN/m.",
@@ -968,6 +944,30 @@
         "title": "Value2 Kn M",
         "type": "number",
         "unit": "kN/m"
+       },
+       "start_mm": {
+        "description": "Start distance in millimetres.",
+        "maximum": 100000.0,
+        "minimum": 0.0,
+        "title": "Start Mm",
+        "type": "number",
+        "unit": "mm"
+       },
+       "end_mm": {
+        "description": "End distance in millimetres.",
+        "maximum": 100000.0,
+        "minimum": 0.0,
+        "title": "End Mm",
+        "type": "number",
+        "unit": "mm"
+       },
+       "csys": {
+        "default": "Global",
+        "description": "Coordinate system name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Csys",
+        "type": "string"
        }
       },
       "required": [
@@ -986,13 +986,28 @@
       "additionalProperties": false,
       "description": "Frame distributed load positioned by relative start and end distances.",
       "properties": {
-       "csys": {
-        "default": "Global",
-        "description": "Coordinate system name.",
+       "load_pattern": {
+        "description": "Existing load pattern name.",
         "maxLength": 128,
         "minLength": 1,
-        "title": "Csys",
+        "title": "Load Pattern",
         "type": "string"
+       },
+       "replace": {
+        "default": true,
+        "description": "Replace matching assignments of this kind, or append when false.",
+        "title": "Replace",
+        "type": "boolean"
+       },
+       "kind": {
+        "const": "frame_distributed_relative",
+        "default": "frame_distributed_relative",
+        "title": "Kind",
+        "type": "string"
+       },
+       "frame": {
+        "$ref": "#/$defs/ObjectNameRef",
+        "description": "Existing frame unique name."
        },
        "direction": {
         "description": "Load direction.",
@@ -1007,43 +1022,6 @@
         ],
         "title": "Direction",
         "type": "string"
-       },
-       "end_ratio": {
-        "description": "End distance as a 0..1 ratio.",
-        "maximum": 1.0,
-        "minimum": 0.0,
-        "title": "End Ratio",
-        "type": "number"
-       },
-       "frame": {
-        "$ref": "#/$defs/ObjectNameRef",
-        "description": "Existing frame unique name."
-       },
-       "kind": {
-        "const": "frame_distributed_relative",
-        "default": "frame_distributed_relative",
-        "title": "Kind",
-        "type": "string"
-       },
-       "load_pattern": {
-        "description": "Existing load pattern name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Load Pattern",
-        "type": "string"
-       },
-       "replace": {
-        "default": true,
-        "description": "Replace matching assignments of this kind, or append when false.",
-        "title": "Replace",
-        "type": "boolean"
-       },
-       "start_ratio": {
-        "description": "Start distance as a 0..1 ratio.",
-        "maximum": 1.0,
-        "minimum": 0.0,
-        "title": "Start Ratio",
-        "type": "number"
        },
        "value1_kN_m": {
         "description": "Load at the start in kN/m.",
@@ -1060,6 +1038,28 @@
         "title": "Value2 Kn M",
         "type": "number",
         "unit": "kN/m"
+       },
+       "start_ratio": {
+        "description": "Start distance as a 0..1 ratio.",
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "title": "Start Ratio",
+        "type": "number"
+       },
+       "end_ratio": {
+        "description": "End distance as a 0..1 ratio.",
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "title": "End Ratio",
+        "type": "number"
+       },
+       "csys": {
+        "default": "Global",
+        "description": "Coordinate system name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Csys",
+        "type": "string"
        }
       },
       "required": [
@@ -1078,13 +1078,28 @@
       "additionalProperties": false,
       "description": "Frame concentrated load positioned by absolute distance.",
       "properties": {
-       "csys": {
-        "default": "Global",
-        "description": "Coordinate system name.",
+       "load_pattern": {
+        "description": "Existing load pattern name.",
         "maxLength": 128,
         "minLength": 1,
-        "title": "Csys",
+        "title": "Load Pattern",
         "type": "string"
+       },
+       "replace": {
+        "default": true,
+        "description": "Replace matching assignments of this kind, or append when false.",
+        "title": "Replace",
+        "type": "boolean"
+       },
+       "kind": {
+        "const": "frame_point_absolute",
+        "default": "frame_point_absolute",
+        "title": "Kind",
+        "type": "string"
+       },
+       "frame": {
+        "$ref": "#/$defs/ObjectNameRef",
+        "description": "Existing frame unique name."
        },
        "direction": {
         "description": "Load direction.",
@@ -1100,6 +1115,14 @@
         "title": "Direction",
         "type": "string"
        },
+       "value_kN": {
+        "description": "Signed concentrated force in kN.",
+        "maximum": 1000000000.0,
+        "minimum": -1000000000.0,
+        "title": "Value Kn",
+        "type": "number",
+        "unit": "kN"
+       },
        "distance_mm": {
         "description": "Distance from end I in millimetres.",
         "maximum": 100000.0,
@@ -1108,36 +1131,13 @@
         "type": "number",
         "unit": "mm"
        },
-       "frame": {
-        "$ref": "#/$defs/ObjectNameRef",
-        "description": "Existing frame unique name."
-       },
-       "kind": {
-        "const": "frame_point_absolute",
-        "default": "frame_point_absolute",
-        "title": "Kind",
-        "type": "string"
-       },
-       "load_pattern": {
-        "description": "Existing load pattern name.",
+       "csys": {
+        "default": "Global",
+        "description": "Coordinate system name.",
         "maxLength": 128,
         "minLength": 1,
-        "title": "Load Pattern",
+        "title": "Csys",
         "type": "string"
-       },
-       "replace": {
-        "default": true,
-        "description": "Replace matching assignments of this kind, or append when false.",
-        "title": "Replace",
-        "type": "boolean"
-       },
-       "value_kN": {
-        "description": "Signed concentrated force in kN.",
-        "maximum": 1000000000.0,
-        "minimum": -1000000000.0,
-        "title": "Value Kn",
-        "type": "number",
-        "unit": "kN"
        }
       },
       "required": [
@@ -1154,13 +1154,28 @@
       "additionalProperties": false,
       "description": "Frame concentrated load positioned by relative distance.",
       "properties": {
-       "csys": {
-        "default": "Global",
-        "description": "Coordinate system name.",
+       "load_pattern": {
+        "description": "Existing load pattern name.",
         "maxLength": 128,
         "minLength": 1,
-        "title": "Csys",
+        "title": "Load Pattern",
         "type": "string"
+       },
+       "replace": {
+        "default": true,
+        "description": "Replace matching assignments of this kind, or append when false.",
+        "title": "Replace",
+        "type": "boolean"
+       },
+       "kind": {
+        "const": "frame_point_relative",
+        "default": "frame_point_relative",
+        "title": "Kind",
+        "type": "string"
+       },
+       "frame": {
+        "$ref": "#/$defs/ObjectNameRef",
+        "description": "Existing frame unique name."
        },
        "direction": {
         "description": "Load direction.",
@@ -1176,36 +1191,6 @@
         "title": "Direction",
         "type": "string"
        },
-       "distance_ratio": {
-        "description": "Distance from end I as a 0..1 ratio.",
-        "maximum": 1.0,
-        "minimum": 0.0,
-        "title": "Distance Ratio",
-        "type": "number"
-       },
-       "frame": {
-        "$ref": "#/$defs/ObjectNameRef",
-        "description": "Existing frame unique name."
-       },
-       "kind": {
-        "const": "frame_point_relative",
-        "default": "frame_point_relative",
-        "title": "Kind",
-        "type": "string"
-       },
-       "load_pattern": {
-        "description": "Existing load pattern name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Load Pattern",
-        "type": "string"
-       },
-       "replace": {
-        "default": true,
-        "description": "Replace matching assignments of this kind, or append when false.",
-        "title": "Replace",
-        "type": "boolean"
-       },
        "value_kN": {
         "description": "Signed concentrated force in kN.",
         "maximum": 1000000000.0,
@@ -1213,6 +1198,21 @@
         "title": "Value Kn",
         "type": "number",
         "unit": "kN"
+       },
+       "distance_ratio": {
+        "description": "Distance from end I as a 0..1 ratio.",
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "title": "Distance Ratio",
+        "type": "number"
+       },
+       "csys": {
+        "default": "Global",
+        "description": "Coordinate system name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Csys",
+        "type": "string"
        }
       },
       "required": [
@@ -1245,6 +1245,13 @@
     },
     "additionalProperties": false,
     "properties": {
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
      "dry_run": {
       "default": false,
       "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
@@ -1281,13 +1288,6 @@
       "minItems": 1,
       "title": "Items",
       "type": "array"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
      }
     },
     "required": [
@@ -1315,6 +1315,13 @@
       "additionalProperties": false,
       "description": "Assign local axes rotation angle in degrees to one frame (`FrameObj.SetLocalAxes`).",
       "properties": {
+       "name": {
+        "description": "Unique SAP2000 frame name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
+       },
        "angle_deg": {
         "description": "Local axes rotation angle in degrees (-360..360).",
         "maximum": 360.0,
@@ -1322,13 +1329,6 @@
         "title": "Angle Deg",
         "type": "number",
         "unit": "deg"
-       },
-       "name": {
-        "description": "Unique SAP2000 frame name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Name",
-        "type": "string"
        }
       },
       "required": [
@@ -1342,6 +1342,13 @@
     "additionalProperties": false,
     "description": "Batch input for `sap_assign_frame_local_axes`.",
     "properties": {
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
      "dry_run": {
       "default": false,
       "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
@@ -1357,13 +1364,6 @@
       "minItems": 1,
       "title": "Items",
       "type": "array"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
      }
     },
     "required": [
@@ -1435,6 +1435,13 @@
     "additionalProperties": false,
     "description": "Batch input for `sap_assign_frame_sections`.",
     "properties": {
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
      "dry_run": {
       "default": false,
       "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
@@ -1450,13 +1457,6 @@
       "minItems": 1,
       "title": "Items",
       "type": "array"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
      }
     },
     "required": [
@@ -1484,13 +1484,28 @@
       "additionalProperties": false,
       "description": "Six-component joint force and moment assignment.",
       "properties": {
-       "csys": {
-        "default": "Global",
-        "description": "Coordinate system name.",
+       "load_pattern": {
+        "description": "Existing load pattern name.",
         "maxLength": 128,
         "minLength": 1,
-        "title": "Csys",
+        "title": "Load Pattern",
         "type": "string"
+       },
+       "replace": {
+        "default": true,
+        "description": "Replace matching assignments of this kind, or append when false.",
+        "title": "Replace",
+        "type": "boolean"
+       },
+       "kind": {
+        "const": "joint_force",
+        "default": "joint_force",
+        "title": "Kind",
+        "type": "string"
+       },
+       "joint": {
+        "$ref": "#/$defs/JointReference",
+        "description": "Existing joint reference."
        },
        "f1_kN": {
         "default": 0.0,
@@ -1519,23 +1534,6 @@
         "type": "number",
         "unit": "kN"
        },
-       "joint": {
-        "$ref": "#/$defs/JointReference",
-        "description": "Existing joint reference."
-       },
-       "kind": {
-        "const": "joint_force",
-        "default": "joint_force",
-        "title": "Kind",
-        "type": "string"
-       },
-       "load_pattern": {
-        "description": "Existing load pattern name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Load Pattern",
-        "type": "string"
-       },
        "m1_kNm": {
         "default": 0.0,
         "description": "Moment about axis 1 in kN*m.",
@@ -1563,11 +1561,13 @@
         "type": "number",
         "unit": "kN*m"
        },
-       "replace": {
-        "default": true,
-        "description": "Replace matching assignments of this kind, or append when false.",
-        "title": "Replace",
-        "type": "boolean"
+       "csys": {
+        "default": "Global",
+        "description": "Coordinate system name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Csys",
+        "type": "string"
        }
       },
       "required": [
@@ -1579,23 +1579,8 @@
      },
      "JointReference": {
       "additionalProperties": false,
-      "description": "Reference to an existing joint by unique program name OR explicit label (§8.2).",
+      "description": "Reference to an existing joint by unique program name OR explicit label (\u00a78.2).",
       "properties": {
-       "label": {
-        "anyOf": [
-         {
-          "maxLength": 128,
-          "minLength": 1,
-          "type": "string"
-         },
-         {
-          "type": "null"
-         }
-        ],
-        "default": null,
-        "description": "Explicit joint label resolved to a unique name via PointObj.GetNameFromLabel (mutually exclusive with name).",
-        "title": "Label"
-       },
        "name": {
         "anyOf": [
          {
@@ -1610,6 +1595,21 @@
         "default": null,
         "description": "Unique SAP2000 joint name (mutually exclusive with label).",
         "title": "Name"
+       },
+       "label": {
+        "anyOf": [
+         {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit joint label resolved to a unique name via PointObj.GetNameFromLabel (mutually exclusive with name).",
+        "title": "Label"
        }
       },
       "title": "JointReference",
@@ -1618,6 +1618,13 @@
     },
     "additionalProperties": false,
     "properties": {
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
      "dry_run": {
       "default": false,
       "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
@@ -1632,13 +1639,6 @@
       "minItems": 1,
       "title": "Items",
       "type": "array"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
      }
     },
     "required": [
@@ -1666,18 +1666,6 @@
       "additionalProperties": false,
       "description": "Assign 6-DOF restraints to one joint (`PointObj.SetRestraint`).",
       "properties": {
-       "dofs": {
-        "anyOf": [
-         {
-          "$ref": "#/$defs/RestraintDofsSpec"
-         },
-         {
-          "type": "null"
-         }
-        ],
-        "default": null,
-        "description": "Explicit 6-DOF restraint booleans (mutually exclusive with preset)."
-       },
        "joint": {
         "$ref": "#/$defs/JointReference",
         "description": "Target joint by unique name or explicit label (converted to unique name)."
@@ -1693,6 +1681,18 @@
         ],
         "default": null,
         "description": "Standard restraint preset (mutually exclusive with dofs)."
+       },
+       "dofs": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/RestraintDofsSpec"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit 6-DOF restraint booleans (mutually exclusive with preset)."
        }
       },
       "required": [
@@ -1703,23 +1703,8 @@
      },
      "JointReference": {
       "additionalProperties": false,
-      "description": "Reference to an existing joint by unique program name OR explicit label (§8.2).",
+      "description": "Reference to an existing joint by unique program name OR explicit label (\u00a78.2).",
       "properties": {
-       "label": {
-        "anyOf": [
-         {
-          "maxLength": 128,
-          "minLength": 1,
-          "type": "string"
-         },
-         {
-          "type": "null"
-         }
-        ],
-        "default": null,
-        "description": "Explicit joint label resolved to a unique name via PointObj.GetNameFromLabel (mutually exclusive with name).",
-        "title": "Label"
-       },
        "name": {
         "anyOf": [
          {
@@ -1734,6 +1719,21 @@
         "default": null,
         "description": "Unique SAP2000 joint name (mutually exclusive with label).",
         "title": "Name"
+       },
+       "label": {
+        "anyOf": [
+         {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Explicit joint label resolved to a unique name via PointObj.GetNameFromLabel (mutually exclusive with name).",
+        "title": "Label"
        }
       },
       "title": "JointReference",
@@ -1743,24 +1743,6 @@
       "additionalProperties": false,
       "description": "Explicit 6-DOF joint restraint flags.",
       "properties": {
-       "r1": {
-        "default": false,
-        "description": "Rotation restraint about local 1 / X.",
-        "title": "R1",
-        "type": "boolean"
-       },
-       "r2": {
-        "default": false,
-        "description": "Rotation restraint about local 2 / Y.",
-        "title": "R2",
-        "type": "boolean"
-       },
-       "r3": {
-        "default": false,
-        "description": "Rotation restraint about local 3 / Z.",
-        "title": "R3",
-        "type": "boolean"
-       },
        "u1": {
         "default": false,
         "description": "Translation restraint along local 1 / X.",
@@ -1777,6 +1759,24 @@
         "default": false,
         "description": "Translation restraint along local 3 / Z.",
         "title": "U3",
+        "type": "boolean"
+       },
+       "r1": {
+        "default": false,
+        "description": "Rotation restraint about local 1 / X.",
+        "title": "R1",
+        "type": "boolean"
+       },
+       "r2": {
+        "default": false,
+        "description": "Rotation restraint about local 2 / Y.",
+        "title": "R2",
+        "type": "boolean"
+       },
+       "r3": {
+        "default": false,
+        "description": "Rotation restraint about local 3 / Z.",
+        "title": "R3",
         "type": "boolean"
        }
       },
@@ -1798,6 +1798,13 @@
     "additionalProperties": false,
     "description": "Batch input for `sap_assign_restraints`.",
     "properties": {
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
      "dry_run": {
       "default": false,
       "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
@@ -1813,13 +1820,6 @@
       "minItems": 1,
       "title": "Items",
       "type": "array"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
      }
     },
     "required": [
@@ -1864,19 +1864,19 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
-     "confirm": {
-      "default": false,
-      "title": "Confirm",
-      "type": "boolean"
+     "op_id": {
+      "title": "Op Id",
+      "type": "string"
      },
      "dry_run": {
       "default": false,
       "title": "Dry Run",
       "type": "boolean"
      },
-     "op_id": {
-      "title": "Op Id",
-      "type": "string"
+     "confirm": {
+      "default": false,
+      "title": "Confirm",
+      "type": "boolean"
      },
      "save": {
       "default": false,
@@ -1903,23 +1903,28 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
-     "confirm": {
-      "default": false,
-      "title": "Confirm",
-      "type": "boolean"
+     "op_id": {
+      "title": "Op Id",
+      "type": "string"
      },
      "dry_run": {
       "default": false,
       "title": "Dry Run",
       "type": "boolean"
      },
-     "op_id": {
-      "title": "Op Id",
-      "type": "string"
+     "confirm": {
+      "default": false,
+      "title": "Confirm",
+      "type": "boolean"
      },
      "template": {
       "default": "blank",
       "title": "Template",
+      "type": "string"
+     },
+     "units": {
+      "default": "kN_m_C",
+      "title": "Units",
       "type": "string"
      },
      "template_params": {
@@ -1934,11 +1939,6 @@
       ],
       "default": null,
       "title": "Template Params"
-     },
-     "units": {
-      "default": "kN_m_C",
-      "title": "Units",
-      "type": "string"
      }
     },
     "title": "CreateModelInput",
@@ -1963,39 +1963,16 @@
       "additionalProperties": false,
       "description": "Axisymmetric solid area section (`PropArea.SetAsolid`).",
       "properties": {
-       "arc_angle_deg": {
-        "description": "Revolved arc angle in degrees (0 < arc <= 360).",
-        "exclusiveMinimum": 0.0,
-        "maximum": 360.0,
-        "title": "Arc Angle Deg",
-        "type": "number",
-        "unit": "deg"
-       },
-       "color": {
-        "default": 0,
-        "description": "Optional RGB display color.",
-        "maximum": 16777215,
-        "minimum": 0,
-        "title": "Color",
-        "type": "integer"
-       },
-       "csys": {
-        "default": "Global",
-        "description": "Reference coordinate system.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Csys",
-        "type": "string"
-       },
-       "incompatible_modes": {
-        "default": true,
-        "description": "Enable incompatible bending modes.",
-        "title": "Incompatible Modes",
-        "type": "boolean"
-       },
        "kind": {
         "const": "asolid",
         "title": "Kind",
+        "type": "string"
+       },
+       "name": {
+        "description": "Unique area section name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Name",
         "type": "string"
        },
        "material": {
@@ -2014,12 +1991,35 @@
         "type": "number",
         "unit": "deg"
        },
-       "name": {
-        "description": "Unique area section name.",
+       "arc_angle_deg": {
+        "description": "Revolved arc angle in degrees (0 < arc <= 360).",
+        "exclusiveMinimum": 0.0,
+        "maximum": 360.0,
+        "title": "Arc Angle Deg",
+        "type": "number",
+        "unit": "deg"
+       },
+       "incompatible_modes": {
+        "default": true,
+        "description": "Enable incompatible bending modes.",
+        "title": "Incompatible Modes",
+        "type": "boolean"
+       },
+       "csys": {
+        "default": "Global",
+        "description": "Reference coordinate system.",
         "maxLength": 128,
         "minLength": 1,
-        "title": "Name",
+        "title": "Csys",
         "type": "string"
+       },
+       "color": {
+        "default": 0,
+        "description": "Optional RGB display color.",
+        "maximum": 16777215,
+        "minimum": 0,
+        "title": "Color",
+        "type": "integer"
        },
        "notes": {
         "default": "",
@@ -2042,40 +2042,10 @@
       "additionalProperties": false,
       "description": "Plane stress or plane strain area section (`PropArea.SetPlane`).",
       "properties": {
-       "color": {
-        "default": 0,
-        "description": "Optional RGB display color.",
-        "maximum": 16777215,
-        "minimum": 0,
-        "title": "Color",
-        "type": "integer"
-       },
-       "incompatible_modes": {
-        "default": true,
-        "description": "Enable incompatible bending modes.",
-        "title": "Incompatible Modes",
-        "type": "boolean"
-       },
        "kind": {
         "const": "plane",
         "title": "Kind",
         "type": "string"
-       },
-       "material": {
-        "description": "Existing material name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Material",
-        "type": "string"
-       },
-       "material_angle_deg": {
-        "default": 0.0,
-        "description": "Material orientation angle in degrees.",
-        "maximum": 360.0,
-        "minimum": -360.0,
-        "title": "Material Angle Deg",
-        "type": "number",
-        "unit": "deg"
        },
        "name": {
         "description": "Unique area section name.",
@@ -2084,11 +2054,11 @@
         "title": "Name",
         "type": "string"
        },
-       "notes": {
-        "default": "",
-        "description": "Optional user notes.",
-        "maxLength": 1024,
-        "title": "Notes",
+       "material": {
+        "description": "Existing material name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Material",
         "type": "string"
        },
        "plane_type": {
@@ -2102,6 +2072,36 @@
         "title": "Thickness Mm",
         "type": "number",
         "unit": "mm"
+       },
+       "material_angle_deg": {
+        "default": 0.0,
+        "description": "Material orientation angle in degrees.",
+        "maximum": 360.0,
+        "minimum": -360.0,
+        "title": "Material Angle Deg",
+        "type": "number",
+        "unit": "deg"
+       },
+       "incompatible_modes": {
+        "default": true,
+        "description": "Enable incompatible bending modes.",
+        "title": "Incompatible Modes",
+        "type": "boolean"
+       },
+       "color": {
+        "default": 0,
+        "description": "Optional RGB display color.",
+        "maximum": 16777215,
+        "minimum": 0,
+        "title": "Color",
+        "type": "integer"
+       },
+       "notes": {
+        "default": "",
+        "description": "Optional user notes.",
+        "maxLength": 1024,
+        "title": "Notes",
+        "type": "string"
        }
       },
       "required": [
@@ -2127,31 +2127,16 @@
       "additionalProperties": false,
       "description": "Shell, plate, or membrane area section (`PropArea.SetShell_1`).",
       "properties": {
-       "bending_thickness_mm": {
-        "description": "Bending thickness in mm.",
-        "exclusiveMinimum": 0.0,
-        "maximum": 100000.0,
-        "title": "Bending Thickness Mm",
-        "type": "number",
-        "unit": "mm"
-       },
-       "color": {
-        "default": 0,
-        "description": "Optional RGB display color.",
-        "maximum": 16777215,
-        "minimum": 0,
-        "title": "Color",
-        "type": "integer"
-       },
-       "include_drilling_dof": {
-        "default": true,
-        "description": "Include drilling degrees of freedom.",
-        "title": "Include Drilling Dof",
-        "type": "boolean"
-       },
        "kind": {
         "const": "shell",
         "title": "Kind",
+        "type": "string"
+       },
+       "name": {
+        "description": "Unique area section name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Name",
         "type": "string"
        },
        "material": {
@@ -2160,6 +2145,26 @@
         "minLength": 1,
         "title": "Material",
         "type": "string"
+       },
+       "shell_type": {
+        "$ref": "#/$defs/ShellType",
+        "description": "Shell formulation type."
+       },
+       "membrane_thickness_mm": {
+        "description": "Membrane thickness in mm.",
+        "exclusiveMinimum": 0.0,
+        "maximum": 100000.0,
+        "title": "Membrane Thickness Mm",
+        "type": "number",
+        "unit": "mm"
+       },
+       "bending_thickness_mm": {
+        "description": "Bending thickness in mm.",
+        "exclusiveMinimum": 0.0,
+        "maximum": 100000.0,
+        "title": "Bending Thickness Mm",
+        "type": "number",
+        "unit": "mm"
        },
        "material_angle_deg": {
         "default": 0.0,
@@ -2170,20 +2175,19 @@
         "type": "number",
         "unit": "deg"
        },
-       "membrane_thickness_mm": {
-        "description": "Membrane thickness in mm.",
-        "exclusiveMinimum": 0.0,
-        "maximum": 100000.0,
-        "title": "Membrane Thickness Mm",
-        "type": "number",
-        "unit": "mm"
+       "include_drilling_dof": {
+        "default": true,
+        "description": "Include drilling degrees of freedom.",
+        "title": "Include Drilling Dof",
+        "type": "boolean"
        },
-       "name": {
-        "description": "Unique area section name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Name",
-        "type": "string"
+       "color": {
+        "default": 0,
+        "description": "Optional RGB display color.",
+        "maximum": 16777215,
+        "minimum": 0,
+        "title": "Color",
+        "type": "integer"
        },
        "notes": {
         "default": "",
@@ -2191,10 +2195,6 @@
         "maxLength": 1024,
         "title": "Notes",
         "type": "string"
-       },
-       "shell_type": {
-        "$ref": "#/$defs/ShellType",
-        "description": "Shell formulation type."
        }
       },
       "required": [
@@ -2225,10 +2225,23 @@
     "additionalProperties": false,
     "description": "Batch input for `sap_define_area_sections`.",
     "properties": {
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
      "dry_run": {
       "default": false,
       "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
       "title": "Dry Run",
+      "type": "boolean"
+     },
+     "replace": {
+      "default": false,
+      "description": "When false (default), defining a name that already exists returns CONFLICT. When true, existing definitions are updated in place.",
+      "title": "Replace",
       "type": "boolean"
      },
      "items": {
@@ -2258,19 +2271,6 @@
       "minItems": 1,
       "title": "Items",
       "type": "array"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
-     },
-     "replace": {
-      "default": false,
-      "description": "When false (default), defining a name that already exists returns CONFLICT. When true, existing definitions are updated in place.",
-      "title": "Replace",
-      "type": "boolean"
      }
     },
     "required": [
@@ -2298,26 +2298,26 @@
       "additionalProperties": false,
       "description": "Beam constraint (`ConstraintDef.SetBeam`).",
       "properties": {
-       "axis": {
-        "$ref": "#/$defs/ConstraintAxis",
-        "default": "x"
-       },
        "constraint_type": {
         "const": "beam",
         "title": "Constraint Type",
-        "type": "string"
-       },
-       "csys": {
-        "default": "Global",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Csys",
         "type": "string"
        },
        "name": {
         "maxLength": 128,
         "minLength": 1,
         "title": "Name",
+        "type": "string"
+       },
+       "axis": {
+        "$ref": "#/$defs/ConstraintAxis",
+        "default": "x"
+       },
+       "csys": {
+        "default": "Global",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Csys",
         "type": "string"
        }
       },
@@ -2337,20 +2337,20 @@
         "title": "Constraint Type",
         "type": "string"
        },
-       "csys": {
-        "default": "Global",
+       "name": {
         "maxLength": 128,
         "minLength": 1,
-        "title": "Csys",
+        "title": "Name",
         "type": "string"
        },
        "dofs": {
         "$ref": "#/$defs/ConstraintDofSpec"
        },
-       "name": {
+       "csys": {
+        "default": "Global",
         "maxLength": 128,
         "minLength": 1,
-        "title": "Name",
+        "title": "Csys",
         "type": "string"
        }
       },
@@ -2376,21 +2376,6 @@
       "additionalProperties": false,
       "description": "Six-DOF constraint participation flags (UX, UY, UZ, RX, RY, RZ).",
       "properties": {
-       "rx": {
-        "default": true,
-        "title": "Rx",
-        "type": "boolean"
-       },
-       "ry": {
-        "default": true,
-        "title": "Ry",
-        "type": "boolean"
-       },
-       "rz": {
-        "default": true,
-        "title": "Rz",
-        "type": "boolean"
-       },
        "ux": {
         "default": true,
         "title": "Ux",
@@ -2405,6 +2390,21 @@
         "default": true,
         "title": "Uz",
         "type": "boolean"
+       },
+       "rx": {
+        "default": true,
+        "title": "Rx",
+        "type": "boolean"
+       },
+       "ry": {
+        "default": true,
+        "title": "Ry",
+        "type": "boolean"
+       },
+       "rz": {
+        "default": true,
+        "title": "Rz",
+        "type": "boolean"
        }
       },
       "title": "ConstraintDofSpec",
@@ -2414,26 +2414,26 @@
       "additionalProperties": false,
       "description": "Rigid diaphragm constraint (`ConstraintDef.SetDiaphragm`).",
       "properties": {
-       "axis": {
-        "$ref": "#/$defs/ConstraintAxis",
-        "default": "z"
-       },
        "constraint_type": {
         "const": "diaphragm",
         "title": "Constraint Type",
-        "type": "string"
-       },
-       "csys": {
-        "default": "Global",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Csys",
         "type": "string"
        },
        "name": {
         "maxLength": 128,
         "minLength": 1,
         "title": "Name",
+        "type": "string"
+       },
+       "axis": {
+        "$ref": "#/$defs/ConstraintAxis",
+        "default": "z"
+       },
+       "csys": {
+        "default": "Global",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Csys",
         "type": "string"
        }
       },
@@ -2453,20 +2453,20 @@
         "title": "Constraint Type",
         "type": "string"
        },
-       "csys": {
-        "default": "Global",
+       "name": {
         "maxLength": 128,
         "minLength": 1,
-        "title": "Csys",
+        "title": "Name",
         "type": "string"
        },
        "dofs": {
         "$ref": "#/$defs/ConstraintDofSpec"
        },
-       "name": {
+       "csys": {
+        "default": "Global",
         "maxLength": 128,
         "minLength": 1,
-        "title": "Name",
+        "title": "Csys",
         "type": "string"
        }
       },
@@ -2486,20 +2486,20 @@
         "title": "Constraint Type",
         "type": "string"
        },
-       "csys": {
-        "default": "Global",
+       "name": {
         "maxLength": 128,
         "minLength": 1,
-        "title": "Csys",
+        "title": "Name",
         "type": "string"
        },
        "dofs": {
         "$ref": "#/$defs/ConstraintDofSpec"
        },
-       "name": {
+       "csys": {
+        "default": "Global",
         "maxLength": 128,
         "minLength": 1,
-        "title": "Name",
+        "title": "Csys",
         "type": "string"
        }
       },
@@ -2519,14 +2519,14 @@
         "title": "Constraint Type",
         "type": "string"
        },
-       "dofs": {
-        "$ref": "#/$defs/ConstraintDofSpec"
-       },
        "name": {
         "maxLength": 128,
         "minLength": 1,
         "title": "Name",
         "type": "string"
+       },
+       "dofs": {
+        "$ref": "#/$defs/ConstraintDofSpec"
        }
       },
       "required": [
@@ -2540,26 +2540,26 @@
       "additionalProperties": false,
       "description": "Plate constraint (`ConstraintDef.SetPlate`).",
       "properties": {
-       "axis": {
-        "$ref": "#/$defs/ConstraintAxis",
-        "default": "z"
-       },
        "constraint_type": {
         "const": "plate",
         "title": "Constraint Type",
-        "type": "string"
-       },
-       "csys": {
-        "default": "Global",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Csys",
         "type": "string"
        },
        "name": {
         "maxLength": 128,
         "minLength": 1,
         "title": "Name",
+        "type": "string"
+       },
+       "axis": {
+        "$ref": "#/$defs/ConstraintAxis",
+        "default": "z"
+       },
+       "csys": {
+        "default": "Global",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Csys",
         "type": "string"
        }
       },
@@ -2574,26 +2574,26 @@
       "additionalProperties": false,
       "description": "Rod constraint (`ConstraintDef.SetRod`).",
       "properties": {
-       "axis": {
-        "$ref": "#/$defs/ConstraintAxis",
-        "default": "x"
-       },
        "constraint_type": {
         "const": "rod",
         "title": "Constraint Type",
-        "type": "string"
-       },
-       "csys": {
-        "default": "Global",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Csys",
         "type": "string"
        },
        "name": {
         "maxLength": 128,
         "minLength": 1,
         "title": "Name",
+        "type": "string"
+       },
+       "axis": {
+        "$ref": "#/$defs/ConstraintAxis",
+        "default": "x"
+       },
+       "csys": {
+        "default": "Global",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Csys",
         "type": "string"
        }
       },
@@ -2613,21 +2613,14 @@
         "title": "Constraint Type",
         "type": "string"
        },
-       "csys": {
-        "default": "Global",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Csys",
-        "type": "string"
-       },
-       "dofs": {
-        "$ref": "#/$defs/ConstraintDofSpec"
-       },
        "name": {
         "maxLength": 128,
         "minLength": 1,
         "title": "Name",
         "type": "string"
+       },
+       "dofs": {
+        "$ref": "#/$defs/ConstraintDofSpec"
        },
        "tolerance_mm": {
         "default": 1.0,
@@ -2637,6 +2630,13 @@
         "title": "Tolerance Mm",
         "type": "number",
         "unit": "mm"
+       },
+       "csys": {
+        "default": "Global",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Csys",
+        "type": "string"
        }
       },
       "required": [
@@ -2650,10 +2650,23 @@
     "additionalProperties": false,
     "description": "Batch input for `sap_define_constraints`.",
     "properties": {
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
      "dry_run": {
       "default": false,
       "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
       "title": "Dry Run",
+      "type": "boolean"
+     },
+     "replace": {
+      "default": false,
+      "description": "When false (default), defining a name that already exists returns CONFLICT. When true, existing definitions are updated in place.",
+      "title": "Replace",
       "type": "boolean"
      },
      "items": {
@@ -2707,19 +2720,6 @@
       "minItems": 1,
       "title": "Items",
       "type": "array"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
-     },
-     "replace": {
-      "default": false,
-      "description": "When false (default), defining a name that already exists returns CONFLICT. When true, existing definitions are updated in place.",
-      "title": "Replace",
-      "type": "boolean"
      }
     },
     "required": [
@@ -2781,12 +2781,12 @@
         "type": "number",
         "unit": "mm"
        },
-       "rx_deg": {
+       "rz_deg": {
         "default": 0.0,
-        "description": "Rotation about X axis in degrees.",
+        "description": "Rotation about Z axis in degrees.",
         "maximum": 360.0,
         "minimum": -360.0,
-        "title": "Rx Deg",
+        "title": "Rz Deg",
         "type": "number",
         "unit": "deg"
        },
@@ -2799,12 +2799,12 @@
         "type": "number",
         "unit": "deg"
        },
-       "rz_deg": {
+       "rx_deg": {
         "default": 0.0,
-        "description": "Rotation about Z axis in degrees.",
+        "description": "Rotation about X axis in degrees.",
         "maximum": 360.0,
         "minimum": -360.0,
-        "title": "Rz Deg",
+        "title": "Rx Deg",
         "type": "number",
         "unit": "deg"
        }
@@ -2819,10 +2819,23 @@
     "additionalProperties": false,
     "description": "Batch input for `sap_define_coordinate_systems`.",
     "properties": {
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
      "dry_run": {
       "default": false,
       "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
       "title": "Dry Run",
+      "type": "boolean"
+     },
+     "replace": {
+      "default": false,
+      "description": "When false (default), defining a name that already exists returns CONFLICT. When true, existing definitions are updated in place.",
+      "title": "Replace",
       "type": "boolean"
      },
      "items": {
@@ -2834,19 +2847,6 @@
       "minItems": 1,
       "title": "Items",
       "type": "array"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
-     },
-     "replace": {
-      "default": false,
-      "description": "When false (default), defining a name that already exists returns CONFLICT. When true, existing definitions are updated in place.",
-      "title": "Replace",
-      "type": "boolean"
      }
     },
     "required": [
@@ -2874,11 +2874,24 @@
       "additionalProperties": false,
       "description": "Single angle frame section (`PropFrame.SetAngle`).",
       "properties": {
+       "kind": {
+        "const": "angle",
+        "title": "Kind",
+        "type": "string"
+       },
        "depth_mm": {
         "description": "Vertical leg length t3 in mm.",
         "exclusiveMinimum": 0.0,
         "maximum": 100000.0,
         "title": "Depth Mm",
+        "type": "number",
+        "unit": "mm"
+       },
+       "width_mm": {
+        "description": "Horizontal leg length t2 in mm.",
+        "exclusiveMinimum": 0.0,
+        "maximum": 100000.0,
+        "title": "Width Mm",
         "type": "number",
         "unit": "mm"
        },
@@ -2890,24 +2903,11 @@
         "type": "number",
         "unit": "mm"
        },
-       "kind": {
-        "const": "angle",
-        "title": "Kind",
-        "type": "string"
-       },
        "vertical_leg_thickness_mm": {
         "description": "Vertical leg thickness tw in mm.",
         "exclusiveMinimum": 0.0,
         "maximum": 100000.0,
         "title": "Vertical Leg Thickness Mm",
-        "type": "number",
-        "unit": "mm"
-       },
-       "width_mm": {
-        "description": "Horizontal leg length t2 in mm.",
-        "exclusiveMinimum": 0.0,
-        "maximum": 100000.0,
-        "title": "Width Mm",
         "type": "number",
         "unit": "mm"
        }
@@ -2926,19 +2926,16 @@
       "additionalProperties": false,
       "description": "Channel frame section (`PropFrame.SetChannel`).",
       "properties": {
+       "kind": {
+        "const": "channel",
+        "title": "Kind",
+        "type": "string"
+       },
        "depth_mm": {
         "description": "Overall depth t3 in mm.",
         "exclusiveMinimum": 0.0,
         "maximum": 100000.0,
         "title": "Depth Mm",
-        "type": "number",
-        "unit": "mm"
-       },
-       "flange_thickness_mm": {
-        "description": "Flange thickness tf in mm.",
-        "exclusiveMinimum": 0.0,
-        "maximum": 100000.0,
-        "title": "Flange Thickness Mm",
         "type": "number",
         "unit": "mm"
        },
@@ -2950,10 +2947,13 @@
         "type": "number",
         "unit": "mm"
        },
-       "kind": {
-        "const": "channel",
-        "title": "Kind",
-        "type": "string"
+       "flange_thickness_mm": {
+        "description": "Flange thickness tf in mm.",
+        "exclusiveMinimum": 0.0,
+        "maximum": 100000.0,
+        "title": "Flange Thickness Mm",
+        "type": "number",
+        "unit": "mm"
        },
        "web_thickness_mm": {
         "description": "Web thickness tw in mm.",
@@ -2978,6 +2978,11 @@
       "additionalProperties": false,
       "description": "Solid circular frame section (`PropFrame.SetCircle`).",
       "properties": {
+       "kind": {
+        "const": "circle",
+        "title": "Kind",
+        "type": "string"
+       },
        "diameter_mm": {
         "description": "Circle diameter t3 in mm.",
         "exclusiveMinimum": 0.0,
@@ -2985,11 +2990,6 @@
         "title": "Diameter Mm",
         "type": "number",
         "unit": "mm"
-       },
-       "kind": {
-        "const": "circle",
-        "title": "Kind",
-        "type": "string"
        }
       },
       "required": [
@@ -3003,21 +3003,6 @@
       "additionalProperties": false,
       "description": "One frame section property definition.",
       "properties": {
-       "color": {
-        "default": 0,
-        "description": "Optional RGB display color.",
-        "maximum": 16777215,
-        "minimum": 0,
-        "title": "Color",
-        "type": "integer"
-       },
-       "material": {
-        "description": "Existing material name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Material",
-        "type": "string"
-       },
        "name": {
         "description": "Unique frame section name.",
         "maxLength": 128,
@@ -3025,11 +3010,11 @@
         "title": "Name",
         "type": "string"
        },
-       "notes": {
-        "default": "",
-        "description": "Optional user notes.",
-        "maxLength": 1024,
-        "title": "Notes",
+       "material": {
+        "description": "Existing material name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Material",
         "type": "string"
        },
        "shape": {
@@ -3082,6 +3067,21 @@
          }
         ],
         "title": "Shape"
+       },
+       "color": {
+        "default": 0,
+        "description": "Optional RGB display color.",
+        "maximum": 16777215,
+        "minimum": 0,
+        "title": "Color",
+        "type": "integer"
+       },
+       "notes": {
+        "default": "",
+        "description": "Optional user notes.",
+        "maxLength": 1024,
+        "title": "Notes",
+        "type": "string"
        }
       },
       "required": [
@@ -3096,13 +3096,10 @@
       "additionalProperties": false,
       "description": "General frame section with explicit geometric properties (`PropFrame.SetGeneral`).",
       "properties": {
-       "area_mm2": {
-        "description": "Cross-sectional area in mm2.",
-        "exclusiveMinimum": 0.0,
-        "maximum": 10000000000.0,
-        "title": "Area Mm2",
-        "type": "number",
-        "unit": "mm2"
+       "kind": {
+        "const": "general",
+        "title": "Kind",
+        "type": "string"
        },
        "depth_mm": {
         "description": "Reference depth t3 in mm.",
@@ -3112,62 +3109,21 @@
         "type": "number",
         "unit": "mm"
        },
-       "i22_mm4": {
-        "description": "Moment of inertia I22 in mm4.",
-        "maximum": 1e+18,
-        "minimum": 0.0,
-        "title": "I22 Mm4",
-        "type": "number",
-        "unit": "mm4"
-       },
-       "i33_mm4": {
-        "description": "Moment of inertia I33 in mm4.",
-        "maximum": 1e+18,
-        "minimum": 0.0,
-        "title": "I33 Mm4",
-        "type": "number",
-        "unit": "mm4"
-       },
-       "kind": {
-        "const": "general",
-        "title": "Kind",
-        "type": "string"
-       },
-       "r22_mm": {
-        "default": 0.0,
-        "description": "Radius of gyration r22 in mm.",
+       "width_mm": {
+        "description": "Reference width t2 in mm.",
+        "exclusiveMinimum": 0.0,
         "maximum": 100000.0,
-        "minimum": 0.0,
-        "title": "R22 Mm",
+        "title": "Width Mm",
         "type": "number",
         "unit": "mm"
        },
-       "r33_mm": {
-        "default": 0.0,
-        "description": "Radius of gyration r33 in mm.",
-        "maximum": 100000.0,
-        "minimum": 0.0,
-        "title": "R33 Mm",
+       "area_mm2": {
+        "description": "Cross-sectional area in mm2.",
+        "exclusiveMinimum": 0.0,
+        "maximum": 10000000000.0,
+        "title": "Area Mm2",
         "type": "number",
-        "unit": "mm"
-       },
-       "s22_mm3": {
-        "default": 0.0,
-        "description": "Section modulus S22 in mm3.",
-        "maximum": 100000000000000.0,
-        "minimum": 0.0,
-        "title": "S22 Mm3",
-        "type": "number",
-        "unit": "mm3"
-       },
-       "s33_mm3": {
-        "default": 0.0,
-        "description": "Section modulus S33 in mm3.",
-        "maximum": 100000000000000.0,
-        "minimum": 0.0,
-        "title": "S33 Mm3",
-        "type": "number",
-        "unit": "mm3"
+        "unit": "mm2"
        },
        "shear_area_2_mm2": {
         "default": 0.0,
@@ -3196,13 +3152,39 @@
         "type": "number",
         "unit": "mm4"
        },
-       "width_mm": {
-        "description": "Reference width t2 in mm.",
-        "exclusiveMinimum": 0.0,
-        "maximum": 100000.0,
-        "title": "Width Mm",
+       "i22_mm4": {
+        "description": "Moment of inertia I22 in mm4.",
+        "maximum": 1e+18,
+        "minimum": 0.0,
+        "title": "I22 Mm4",
         "type": "number",
-        "unit": "mm"
+        "unit": "mm4"
+       },
+       "i33_mm4": {
+        "description": "Moment of inertia I33 in mm4.",
+        "maximum": 1e+18,
+        "minimum": 0.0,
+        "title": "I33 Mm4",
+        "type": "number",
+        "unit": "mm4"
+       },
+       "s22_mm3": {
+        "default": 0.0,
+        "description": "Section modulus S22 in mm3.",
+        "maximum": 100000000000000.0,
+        "minimum": 0.0,
+        "title": "S22 Mm3",
+        "type": "number",
+        "unit": "mm3"
+       },
+       "s33_mm3": {
+        "default": 0.0,
+        "description": "Section modulus S33 in mm3.",
+        "maximum": 100000000000000.0,
+        "minimum": 0.0,
+        "title": "S33 Mm3",
+        "type": "number",
+        "unit": "mm3"
        },
        "z22_mm3": {
         "default": 0.0,
@@ -3221,6 +3203,24 @@
         "title": "Z33 Mm3",
         "type": "number",
         "unit": "mm3"
+       },
+       "r22_mm": {
+        "default": 0.0,
+        "description": "Radius of gyration r22 in mm.",
+        "maximum": 100000.0,
+        "minimum": 0.0,
+        "title": "R22 Mm",
+        "type": "number",
+        "unit": "mm"
+       },
+       "r33_mm": {
+        "default": 0.0,
+        "description": "Radius of gyration r33 in mm.",
+        "maximum": 100000.0,
+        "minimum": 0.0,
+        "title": "R33 Mm",
+        "type": "number",
+        "unit": "mm"
        }
       },
       "required": [
@@ -3238,40 +3238,16 @@
       "additionalProperties": false,
       "description": "Wide-flange / I-section frame section (`PropFrame.SetISection`).",
       "properties": {
-       "bottom_flange_thickness_mm": {
-        "description": "Bottom flange thickness tfb in mm.",
-        "exclusiveMinimum": 0.0,
-        "maximum": 100000.0,
-        "title": "Bottom Flange Thickness Mm",
-        "type": "number",
-        "unit": "mm"
-       },
-       "bottom_flange_width_mm": {
-        "description": "Bottom flange width t2b in mm.",
-        "exclusiveMinimum": 0.0,
-        "maximum": 100000.0,
-        "title": "Bottom Flange Width Mm",
-        "type": "number",
-        "unit": "mm"
+       "kind": {
+        "const": "i_section",
+        "title": "Kind",
+        "type": "string"
        },
        "depth_mm": {
         "description": "Overall depth t3 in mm.",
         "exclusiveMinimum": 0.0,
         "maximum": 100000.0,
         "title": "Depth Mm",
-        "type": "number",
-        "unit": "mm"
-       },
-       "kind": {
-        "const": "i_section",
-        "title": "Kind",
-        "type": "string"
-       },
-       "top_flange_thickness_mm": {
-        "description": "Top flange thickness tf in mm.",
-        "exclusiveMinimum": 0.0,
-        "maximum": 100000.0,
-        "title": "Top Flange Thickness Mm",
         "type": "number",
         "unit": "mm"
        },
@@ -3283,11 +3259,35 @@
         "type": "number",
         "unit": "mm"
        },
+       "top_flange_thickness_mm": {
+        "description": "Top flange thickness tf in mm.",
+        "exclusiveMinimum": 0.0,
+        "maximum": 100000.0,
+        "title": "Top Flange Thickness Mm",
+        "type": "number",
+        "unit": "mm"
+       },
        "web_thickness_mm": {
         "description": "Web thickness tw in mm.",
         "exclusiveMinimum": 0.0,
         "maximum": 100000.0,
         "title": "Web Thickness Mm",
+        "type": "number",
+        "unit": "mm"
+       },
+       "bottom_flange_width_mm": {
+        "description": "Bottom flange width t2b in mm.",
+        "exclusiveMinimum": 0.0,
+        "maximum": 100000.0,
+        "title": "Bottom Flange Width Mm",
+        "type": "number",
+        "unit": "mm"
+       },
+       "bottom_flange_thickness_mm": {
+        "description": "Bottom flange thickness tfb in mm.",
+        "exclusiveMinimum": 0.0,
+        "maximum": 100000.0,
+        "title": "Bottom Flange Thickness Mm",
         "type": "number",
         "unit": "mm"
        }
@@ -3342,6 +3342,11 @@
       "additionalProperties": false,
       "description": "Solid rectangular frame section (`PropFrame.SetRectangle`).",
       "properties": {
+       "kind": {
+        "const": "rectangle",
+        "title": "Kind",
+        "type": "string"
+       },
        "depth_mm": {
         "description": "Section depth t3 in mm.",
         "exclusiveMinimum": 0.0,
@@ -3349,11 +3354,6 @@
         "title": "Depth Mm",
         "type": "number",
         "unit": "mm"
-       },
-       "kind": {
-        "const": "rectangle",
-        "title": "Kind",
-        "type": "string"
        },
        "width_mm": {
         "description": "Section width t2 in mm.",
@@ -3387,15 +3387,15 @@
       "additionalProperties": false,
       "description": "Section Designer section reference (`PropFrame.SetSDSection`).",
       "properties": {
-       "design_type": {
-        "$ref": "#/$defs/SDSectionDesignType",
-        "default": "no_check_design",
-        "description": "Section Designer check/design mode."
-       },
        "kind": {
         "const": "sd_section",
         "title": "Kind",
         "type": "string"
+       },
+       "design_type": {
+        "$ref": "#/$defs/SDSectionDesignType",
+        "default": "no_check_design",
+        "description": "Section Designer check/design mode."
        }
       },
       "required": [
@@ -3408,19 +3408,16 @@
       "additionalProperties": false,
       "description": "Tee frame section (`PropFrame.SetTee`).",
       "properties": {
+       "kind": {
+        "const": "tee",
+        "title": "Kind",
+        "type": "string"
+       },
        "depth_mm": {
         "description": "Overall depth t3 in mm.",
         "exclusiveMinimum": 0.0,
         "maximum": 100000.0,
         "title": "Depth Mm",
-        "type": "number",
-        "unit": "mm"
-       },
-       "flange_thickness_mm": {
-        "description": "Flange thickness tf in mm.",
-        "exclusiveMinimum": 0.0,
-        "maximum": 100000.0,
-        "title": "Flange Thickness Mm",
         "type": "number",
         "unit": "mm"
        },
@@ -3432,10 +3429,13 @@
         "type": "number",
         "unit": "mm"
        },
-       "kind": {
-        "const": "tee",
-        "title": "Kind",
-        "type": "string"
+       "flange_thickness_mm": {
+        "description": "Flange thickness tf in mm.",
+        "exclusiveMinimum": 0.0,
+        "maximum": 100000.0,
+        "title": "Flange Thickness Mm",
+        "type": "number",
+        "unit": "mm"
        },
        "web_thickness_mm": {
         "description": "Web thickness tw in mm.",
@@ -3460,11 +3460,24 @@
       "additionalProperties": false,
       "description": "Hollow rectangular tube/box frame section (`PropFrame.SetTube`).",
       "properties": {
+       "kind": {
+        "const": "tube",
+        "title": "Kind",
+        "type": "string"
+       },
        "depth_mm": {
         "description": "Outside depth t3 in mm.",
         "exclusiveMinimum": 0.0,
         "maximum": 100000.0,
         "title": "Depth Mm",
+        "type": "number",
+        "unit": "mm"
+       },
+       "width_mm": {
+        "description": "Outside width t2 in mm.",
+        "exclusiveMinimum": 0.0,
+        "maximum": 100000.0,
+        "title": "Width Mm",
         "type": "number",
         "unit": "mm"
        },
@@ -3476,24 +3489,11 @@
         "type": "number",
         "unit": "mm"
        },
-       "kind": {
-        "const": "tube",
-        "title": "Kind",
-        "type": "string"
-       },
        "web_thickness_mm": {
         "description": "Web thickness tw in mm.",
         "exclusiveMinimum": 0.0,
         "maximum": 100000.0,
         "title": "Web Thickness Mm",
-        "type": "number",
-        "unit": "mm"
-       },
-       "width_mm": {
-        "description": "Outside width t2 in mm.",
-        "exclusiveMinimum": 0.0,
-        "maximum": 100000.0,
-        "title": "Width Mm",
         "type": "number",
         "unit": "mm"
        }
@@ -3512,10 +3512,23 @@
     "additionalProperties": false,
     "description": "Batch input for `sap_define_frame_sections`.",
     "properties": {
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
      "dry_run": {
       "default": false,
       "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
       "title": "Dry Run",
+      "type": "boolean"
+     },
+     "replace": {
+      "default": false,
+      "description": "When false (default), defining a name that already exists returns CONFLICT. When true, existing definitions are updated in place.",
+      "title": "Replace",
       "type": "boolean"
      },
      "items": {
@@ -3527,19 +3540,6 @@
       "minItems": 1,
       "title": "Items",
       "type": "array"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
-     },
-     "replace": {
-      "default": false,
-      "description": "When false (default), defining a name that already exists returns CONFLICT. When true, existing definitions are updated in place.",
-      "title": "Replace",
-      "type": "boolean"
      }
     },
     "required": [
@@ -3717,53 +3717,10 @@
       "additionalProperties": false,
       "description": "Eurocode 8-2004 response spectrum function (`FuncRS.SetEurocode82004_1`).",
       "properties": {
-       "ag_ratio": {
-        "maximum": 100.0,
-        "minimum": 0.0,
-        "title": "Ag Ratio",
-        "type": "number",
-        "unit": "ratio"
-       },
-       "avg_over_ag_ratio": {
-        "default": 0.9,
-        "exclusiveMinimum": 0.0,
-        "maximum": 100.0,
-        "title": "Avg Over Ag Ratio",
-        "type": "number",
-        "unit": "ratio"
-       },
-       "beta_ratio": {
-        "default": 0.2,
-        "maximum": 100.0,
-        "minimum": 0.0,
-        "title": "Beta Ratio",
-        "type": "number",
-        "unit": "ratio"
-       },
-       "country": {
-        "$ref": "#/$defs/Eurocode8Country",
-        "default": "cen_default"
-       },
-       "damping_ratio": {
-        "default": 0.05,
-        "maximum": 1.0,
-        "minimum": 0.0,
-        "title": "Damping Ratio",
-        "type": "number",
-        "unit": "ratio"
-       },
-       "direction": {
-        "$ref": "#/$defs/Eurocode8Direction",
-        "default": "horizontal"
-       },
        "function_kind": {
         "const": "rs_eurocode8_2004",
         "title": "Function Kind",
         "type": "string"
-       },
-       "ground_type": {
-        "$ref": "#/$defs/Eurocode8GroundType",
-        "default": "C"
        },
        "name": {
         "maxLength": 128,
@@ -3771,11 +3728,26 @@
         "title": "Name",
         "type": "string"
        },
-       "q_ratio": {
-        "default": 1.5,
-        "exclusiveMinimum": 0.0,
+       "country": {
+        "$ref": "#/$defs/Eurocode8Country",
+        "default": "cen_default"
+       },
+       "direction": {
+        "$ref": "#/$defs/Eurocode8Direction",
+        "default": "horizontal"
+       },
+       "spectrum_type": {
+        "$ref": "#/$defs/Eurocode8SpectrumType",
+        "default": "type_1"
+       },
+       "ground_type": {
+        "$ref": "#/$defs/Eurocode8GroundType",
+        "default": "C"
+       },
+       "ag_ratio": {
         "maximum": 100.0,
-        "title": "Q Ratio",
+        "minimum": 0.0,
+        "title": "Ag Ratio",
         "type": "number",
         "unit": "ratio"
        },
@@ -3787,9 +3759,13 @@
         "type": "number",
         "unit": "ratio"
        },
-       "spectrum_type": {
-        "$ref": "#/$defs/Eurocode8SpectrumType",
-        "default": "type_1"
+       "avg_over_ag_ratio": {
+        "default": 0.9,
+        "exclusiveMinimum": 0.0,
+        "maximum": 100.0,
+        "title": "Avg Over Ag Ratio",
+        "type": "number",
+        "unit": "ratio"
        },
        "tb_s": {
         "default": 0.15,
@@ -3814,6 +3790,30 @@
         "title": "Td S",
         "type": "number",
         "unit": "s"
+       },
+       "beta_ratio": {
+        "default": 0.2,
+        "maximum": 100.0,
+        "minimum": 0.0,
+        "title": "Beta Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "q_ratio": {
+        "default": 1.5,
+        "exclusiveMinimum": 0.0,
+        "maximum": 100.0,
+        "title": "Q Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "damping_ratio": {
+        "default": 0.05,
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "title": "Damping Ratio",
+        "type": "number",
+        "unit": "ratio"
        }
       },
       "required": [
@@ -3837,27 +3837,21 @@
       "additionalProperties": false,
       "description": "Response spectrum function loaded from file (`FuncRS.SetFromFile`).",
       "properties": {
-       "abscissa_type": {
-        "$ref": "#/$defs/RSFileAbscissaType",
-        "default": "period"
+       "function_kind": {
+        "const": "rs_from_file",
+        "title": "Function Kind",
+        "type": "string"
        },
-       "damping_ratio": {
-        "default": 0.05,
-        "maximum": 1.0,
-        "minimum": 0.0,
-        "title": "Damping Ratio",
-        "type": "number",
-        "unit": "ratio"
+       "name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
        },
        "file_path": {
         "maxLength": 512,
         "minLength": 1,
         "title": "File Path",
-        "type": "string"
-       },
-       "function_kind": {
-        "const": "rs_from_file",
-        "title": "Function Kind",
         "type": "string"
        },
        "header_lines": {
@@ -3867,11 +3861,17 @@
         "title": "Header Lines",
         "type": "integer"
        },
-       "name": {
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Name",
-        "type": "string"
+       "damping_ratio": {
+        "default": 0.05,
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "title": "Damping Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "abscissa_type": {
+        "$ref": "#/$defs/RSFileAbscissaType",
+        "default": "period"
        }
       },
       "required": [
@@ -3886,38 +3886,20 @@
       "additionalProperties": false,
       "description": "IBC 2012 response spectrum function (`FuncRS.SetIBC2012`).",
       "properties": {
-       "coeff_source": {
-        "$ref": "#/$defs/IBCCoeffSource",
-        "default": "user_defined"
-       },
-       "damping_ratio": {
-        "default": 0.05,
-        "maximum": 1.0,
-        "minimum": 0.0,
-        "title": "Damping Ratio",
-        "type": "number",
-        "unit": "ratio"
-       },
-       "fa_ratio": {
-        "default": 1.0,
-        "exclusiveMinimum": 0.0,
-        "maximum": 100.0,
-        "title": "Fa Ratio",
-        "type": "number",
-        "unit": "ratio"
-       },
        "function_kind": {
         "const": "rs_ibc_2012",
         "title": "Function Kind",
         "type": "string"
        },
-       "fv_ratio": {
-        "default": 1.0,
-        "exclusiveMinimum": 0.0,
-        "maximum": 100.0,
-        "title": "Fv Ratio",
-        "type": "number",
-        "unit": "ratio"
+       "name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
+       },
+       "coeff_source": {
+        "$ref": "#/$defs/IBCCoeffSource",
+        "default": "user_defined"
        },
        "latitude_deg": {
         "default": 0.0,
@@ -3935,29 +3917,25 @@
         "type": "number",
         "unit": "deg"
        },
-       "name": {
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Name",
+       "zip_code": {
+        "default": "",
+        "maxLength": 32,
+        "title": "Zip Code",
         "type": "string"
-       },
-       "s1_ratio": {
-        "default": 0.0,
-        "maximum": 100.0,
-        "minimum": 0.0,
-        "title": "S1 Ratio",
-        "type": "number",
-        "unit": "ratio"
-       },
-       "site_class": {
-        "$ref": "#/$defs/ASCESiteClass",
-        "default": "D"
        },
        "ss_ratio": {
         "default": 0.0,
         "maximum": 100.0,
         "minimum": 0.0,
         "title": "Ss Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "s1_ratio": {
+        "default": 0.0,
+        "maximum": 100.0,
+        "minimum": 0.0,
+        "title": "S1 Ratio",
         "type": "number",
         "unit": "ratio"
        },
@@ -3969,11 +3947,33 @@
         "type": "number",
         "unit": "s"
        },
-       "zip_code": {
-        "default": "",
-        "maxLength": 32,
-        "title": "Zip Code",
-        "type": "string"
+       "site_class": {
+        "$ref": "#/$defs/ASCESiteClass",
+        "default": "D"
+       },
+       "fa_ratio": {
+        "default": 1.0,
+        "exclusiveMinimum": 0.0,
+        "maximum": 100.0,
+        "title": "Fa Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "fv_ratio": {
+        "default": 1.0,
+        "exclusiveMinimum": 0.0,
+        "maximum": 100.0,
+        "title": "Fv Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "damping_ratio": {
+        "default": 0.05,
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "title": "Damping Ratio",
+        "type": "number",
+        "unit": "ratio"
        }
       },
       "required": [
@@ -3987,14 +3987,6 @@
       "additionalProperties": false,
       "description": "User-defined response spectrum function (`FuncRS.SetUser`).",
       "properties": {
-       "damping_ratio": {
-        "default": 0.05,
-        "maximum": 1.0,
-        "minimum": 0.0,
-        "title": "Damping Ratio",
-        "type": "number",
-        "unit": "ratio"
-       },
        "function_kind": {
         "const": "rs_user",
         "title": "Function Kind",
@@ -4005,6 +3997,14 @@
         "minLength": 1,
         "title": "Name",
         "type": "string"
+       },
+       "damping_ratio": {
+        "default": 0.05,
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "title": "Damping Ratio",
+        "type": "number",
+        "unit": "ratio"
        },
        "points": {
         "items": {
@@ -4059,19 +4059,6 @@
       "additionalProperties": false,
       "description": "Cosine time history function (`FuncTH.SetCosine`).",
       "properties": {
-       "amplitude_ratio": {
-        "maximum": 1000.0,
-        "minimum": -1000.0,
-        "title": "Amplitude Ratio",
-        "type": "number",
-        "unit": "ratio"
-       },
-       "cycles": {
-        "maximum": 100000,
-        "minimum": 1,
-        "title": "Cycles",
-        "type": "integer"
-       },
        "function_kind": {
         "const": "th_cosine",
         "title": "Function Kind",
@@ -4095,6 +4082,19 @@
         "minimum": 8,
         "title": "Steps Per Cycle",
         "type": "integer"
+       },
+       "cycles": {
+        "maximum": 100000,
+        "minimum": 1,
+        "title": "Cycles",
+        "type": "integer"
+       },
+       "amplitude_ratio": {
+        "maximum": 1000.0,
+        "minimum": -1000.0,
+        "title": "Amplitude Ratio",
+        "type": "number",
+        "unit": "ratio"
        }
       },
       "required": [
@@ -4121,35 +4121,21 @@
       "additionalProperties": false,
       "description": "Time history function loaded from file (`FuncTH.SetFromFile_1`).",
       "properties": {
-       "dt_s": {
-        "default": 0.01,
-        "exclusiveMinimum": 0.0,
-        "maximum": 10000.0,
-        "title": "Dt S",
-        "type": "number",
-        "unit": "s"
+       "function_kind": {
+        "const": "th_from_file",
+        "title": "Function Kind",
+        "type": "string"
+       },
+       "name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
        },
        "file_path": {
         "maxLength": 512,
         "minLength": 1,
         "title": "File Path",
-        "type": "string"
-       },
-       "fixed_chars": {
-        "default": 10,
-        "maximum": 200,
-        "minimum": 1,
-        "title": "Fixed Chars",
-        "type": "integer"
-       },
-       "free_format": {
-        "default": true,
-        "title": "Free Format",
-        "type": "boolean"
-       },
-       "function_kind": {
-        "const": "th_from_file",
-        "title": "Function Kind",
         "type": "string"
        },
        "header_lines": {
@@ -4159,11 +4145,12 @@
         "title": "Header Lines",
         "type": "integer"
        },
-       "name": {
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Name",
-        "type": "string"
+       "prefix_chars": {
+        "default": 0,
+        "maximum": 1000,
+        "minimum": 0,
+        "title": "Prefix Chars",
+        "type": "integer"
        },
        "points_per_line": {
         "default": 1,
@@ -4172,16 +4159,29 @@
         "title": "Points Per Line",
         "type": "integer"
        },
-       "prefix_chars": {
-        "default": 0,
-        "maximum": 1000,
-        "minimum": 0,
-        "title": "Prefix Chars",
-        "type": "integer"
-       },
        "value_type": {
         "$ref": "#/$defs/THFileValueType",
         "default": "time_and_value"
+       },
+       "free_format": {
+        "default": true,
+        "title": "Free Format",
+        "type": "boolean"
+       },
+       "fixed_chars": {
+        "default": 10,
+        "maximum": 200,
+        "minimum": 1,
+        "title": "Fixed Chars",
+        "type": "integer"
+       },
+       "dt_s": {
+        "default": 0.01,
+        "exclusiveMinimum": 0.0,
+        "maximum": 10000.0,
+        "title": "Dt S",
+        "type": "number",
+        "unit": "s"
        }
       },
       "required": [
@@ -4196,24 +4196,10 @@
       "additionalProperties": false,
       "description": "Ramp time history function (`FuncTH.SetRamp`).",
       "properties": {
-       "amplitude_ratio": {
-        "maximum": 1000.0,
-        "minimum": -1000.0,
-        "title": "Amplitude Ratio",
-        "type": "number",
-        "unit": "ratio"
-       },
        "function_kind": {
         "const": "th_ramp",
         "title": "Function Kind",
         "type": "string"
-       },
-       "max_time_s": {
-        "exclusiveMinimum": 0.0,
-        "maximum": 10000.0,
-        "title": "Max Time S",
-        "type": "number",
-        "unit": "s"
        },
        "name": {
         "maxLength": 128,
@@ -4225,6 +4211,20 @@
         "exclusiveMinimum": 0.0,
         "maximum": 10000.0,
         "title": "Ramp Time S",
+        "type": "number",
+        "unit": "s"
+       },
+       "amplitude_ratio": {
+        "maximum": 1000.0,
+        "minimum": -1000.0,
+        "title": "Amplitude Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "max_time_s": {
+        "exclusiveMinimum": 0.0,
+        "maximum": 10000.0,
+        "title": "Max Time S",
         "type": "number",
         "unit": "s"
        }
@@ -4243,19 +4243,6 @@
       "additionalProperties": false,
       "description": "Sawtooth time history function (`FuncTH.SetSawtooth`).",
       "properties": {
-       "amplitude_ratio": {
-        "maximum": 1000.0,
-        "minimum": -1000.0,
-        "title": "Amplitude Ratio",
-        "type": "number",
-        "unit": "ratio"
-       },
-       "cycles": {
-        "maximum": 100000,
-        "minimum": 1,
-        "title": "Cycles",
-        "type": "integer"
-       },
        "function_kind": {
         "const": "th_sawtooth",
         "title": "Function Kind",
@@ -4280,6 +4267,19 @@
         "title": "Ramp Time S",
         "type": "number",
         "unit": "s"
+       },
+       "cycles": {
+        "maximum": 100000,
+        "minimum": 1,
+        "title": "Cycles",
+        "type": "integer"
+       },
+       "amplitude_ratio": {
+        "maximum": 1000.0,
+        "minimum": -1000.0,
+        "title": "Amplitude Ratio",
+        "type": "number",
+        "unit": "ratio"
        }
       },
       "required": [
@@ -4297,19 +4297,6 @@
       "additionalProperties": false,
       "description": "Sine time history function (`FuncTH.SetSine`).",
       "properties": {
-       "amplitude_ratio": {
-        "maximum": 1000.0,
-        "minimum": -1000.0,
-        "title": "Amplitude Ratio",
-        "type": "number",
-        "unit": "ratio"
-       },
-       "cycles": {
-        "maximum": 100000,
-        "minimum": 1,
-        "title": "Cycles",
-        "type": "integer"
-       },
        "function_kind": {
         "const": "th_sine",
         "title": "Function Kind",
@@ -4333,6 +4320,19 @@
         "minimum": 8,
         "title": "Steps Per Cycle",
         "type": "integer"
+       },
+       "cycles": {
+        "maximum": 100000,
+        "minimum": 1,
+        "title": "Cycles",
+        "type": "integer"
+       },
+       "amplitude_ratio": {
+        "maximum": 1000.0,
+        "minimum": -1000.0,
+        "title": "Amplitude Ratio",
+        "type": "number",
+        "unit": "ratio"
        }
       },
       "required": [
@@ -4350,19 +4350,6 @@
       "additionalProperties": false,
       "description": "Triangular time history function (`FuncTH.SetTriangular`).",
       "properties": {
-       "amplitude_ratio": {
-        "maximum": 1000.0,
-        "minimum": -1000.0,
-        "title": "Amplitude Ratio",
-        "type": "number",
-        "unit": "ratio"
-       },
-       "cycles": {
-        "maximum": 100000,
-        "minimum": 1,
-        "title": "Cycles",
-        "type": "integer"
-       },
        "function_kind": {
         "const": "th_triangular",
         "title": "Function Kind",
@@ -4380,6 +4367,19 @@
         "title": "Period S",
         "type": "number",
         "unit": "s"
+       },
+       "cycles": {
+        "maximum": 100000,
+        "minimum": 1,
+        "title": "Cycles",
+        "type": "integer"
+       },
+       "amplitude_ratio": {
+        "maximum": 1000.0,
+        "minimum": -1000.0,
+        "title": "Amplitude Ratio",
+        "type": "number",
+        "unit": "ratio"
        }
       },
       "required": [
@@ -4428,12 +4428,6 @@
       "additionalProperties": false,
       "description": "Periodic user time history function (`FuncTH.SetUserPeriodic`).",
       "properties": {
-       "cycles": {
-        "maximum": 100000,
-        "minimum": 1,
-        "title": "Cycles",
-        "type": "integer"
-       },
        "function_kind": {
         "const": "th_user_periodic",
         "title": "Function Kind",
@@ -4444,6 +4438,12 @@
         "minLength": 1,
         "title": "Name",
         "type": "string"
+       },
+       "cycles": {
+        "maximum": 100000,
+        "minimum": 1,
+        "title": "Cycles",
+        "type": "integer"
        },
        "points": {
         "items": {
@@ -4493,10 +4493,23 @@
     "additionalProperties": false,
     "description": "Batch input for `sap_define_functions`.",
     "properties": {
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
      "dry_run": {
       "default": false,
       "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
       "title": "Dry Run",
+      "type": "boolean"
+     },
+     "replace": {
+      "default": false,
+      "description": "When false (default), defining a name that already exists returns CONFLICT. When true, existing definitions are updated in place.",
+      "title": "Replace",
       "type": "boolean"
      },
      "items": {
@@ -4570,19 +4583,6 @@
       "minItems": 1,
       "title": "Items",
       "type": "array"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
-     },
-     "replace": {
-      "default": false,
-      "description": "When false (default), defining a name that already exists returns CONFLICT. When true, existing definitions are updated in place.",
-      "title": "Replace",
-      "type": "boolean"
      }
     },
     "required": [
@@ -4610,6 +4610,13 @@
       "additionalProperties": false,
       "description": "One group definition (`GroupDef.SetGroup`).",
       "properties": {
+       "name": {
+        "description": "Unique group name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
+       },
        "color": {
         "default": 0,
         "description": "Optional RGB display color.",
@@ -4617,6 +4624,36 @@
         "minimum": 0,
         "title": "Color",
         "type": "integer"
+       },
+       "for_selection": {
+        "default": true,
+        "description": "Available for object selection.",
+        "title": "For Selection",
+        "type": "boolean"
+       },
+       "for_section_cut": {
+        "default": true,
+        "description": "Available for section cuts.",
+        "title": "For Section Cut",
+        "type": "boolean"
+       },
+       "for_steel_design": {
+        "default": true,
+        "description": "Available for steel design.",
+        "title": "For Steel Design",
+        "type": "boolean"
+       },
+       "for_concrete_design": {
+        "default": true,
+        "description": "Available for concrete design.",
+        "title": "For Concrete Design",
+        "type": "boolean"
+       },
+       "for_static_nl_active_stage": {
+        "default": true,
+        "description": "Available for nonlinear static staged construction.",
+        "title": "For Static Nl Active Stage",
+        "type": "boolean"
        },
        "for_auto_seismic_output": {
         "default": true,
@@ -4630,48 +4667,11 @@
         "title": "For Auto Wind Output",
         "type": "boolean"
        },
-       "for_concrete_design": {
-        "default": true,
-        "description": "Available for concrete design.",
-        "title": "For Concrete Design",
-        "type": "boolean"
-       },
        "for_mass_and_weight": {
         "default": true,
         "description": "Available for mass and weight reporting.",
         "title": "For Mass And Weight",
         "type": "boolean"
-       },
-       "for_section_cut": {
-        "default": true,
-        "description": "Available for section cuts.",
-        "title": "For Section Cut",
-        "type": "boolean"
-       },
-       "for_selection": {
-        "default": true,
-        "description": "Available for object selection.",
-        "title": "For Selection",
-        "type": "boolean"
-       },
-       "for_static_nl_active_stage": {
-        "default": true,
-        "description": "Available for nonlinear static staged construction.",
-        "title": "For Static Nl Active Stage",
-        "type": "boolean"
-       },
-       "for_steel_design": {
-        "default": true,
-        "description": "Available for steel design.",
-        "title": "For Steel Design",
-        "type": "boolean"
-       },
-       "name": {
-        "description": "Unique group name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Name",
-        "type": "string"
        }
       },
       "required": [
@@ -4684,10 +4684,23 @@
     "additionalProperties": false,
     "description": "Batch input for `sap_define_groups`.",
     "properties": {
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
      "dry_run": {
       "default": false,
       "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
       "title": "Dry Run",
+      "type": "boolean"
+     },
+     "replace": {
+      "default": false,
+      "description": "When false (default), defining a name that already exists returns CONFLICT. When true, existing definitions are updated in place.",
+      "title": "Replace",
       "type": "boolean"
      },
      "items": {
@@ -4699,19 +4712,6 @@
       "minItems": 1,
       "title": "Items",
       "type": "array"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
-     },
-     "replace": {
-      "default": false,
-      "description": "When false (default), defining a name that already exists returns CONFLICT. When true, existing definitions are updated in place.",
-      "title": "Replace",
-      "type": "boolean"
      }
     },
     "required": [
@@ -4744,27 +4744,6 @@
         "title": "Case Type",
         "type": "string"
        },
-       "initial_case": {
-        "anyOf": [
-         {
-          "type": "string"
-         },
-         {
-          "type": "null"
-         }
-        ],
-        "default": null,
-        "description": "Optional initial load case.",
-        "title": "Initial Case"
-       },
-       "loads": {
-        "description": "Applied loads for buckling stress stiffening.",
-        "items": {
-         "$ref": "#/$defs/StaticCaseLoadItem"
-        },
-        "title": "Loads",
-        "type": "array"
-       },
        "name": {
         "description": "Unique load case name.",
         "maxLength": 128,
@@ -4779,6 +4758,27 @@
         "minimum": 1,
         "title": "Num Modes",
         "type": "integer"
+       },
+       "loads": {
+        "description": "Applied loads for buckling stress stiffening.",
+        "items": {
+         "$ref": "#/$defs/StaticCaseLoadItem"
+        },
+        "title": "Loads",
+        "type": "array"
+       },
+       "initial_case": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Optional initial load case.",
+        "title": "Initial Case"
        }
       },
       "required": [
@@ -4817,6 +4817,21 @@
         "title": "Case Type",
         "type": "string"
        },
+       "name": {
+        "description": "Unique load case name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
+       },
+       "loads": {
+        "description": "Applied loads in this case.",
+        "items": {
+         "$ref": "#/$defs/StaticCaseLoadItem"
+        },
+        "title": "Loads",
+        "type": "array"
+       },
        "initial_case": {
         "anyOf": [
          {
@@ -4829,21 +4844,6 @@
         "default": null,
         "description": "Optional stiffness-source initial load case.",
         "title": "Initial Case"
-       },
-       "loads": {
-        "description": "Applied loads in this case.",
-        "items": {
-         "$ref": "#/$defs/StaticCaseLoadItem"
-        },
-        "title": "Loads",
-        "type": "array"
-       },
-       "name": {
-        "description": "Unique load case name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Name",
-        "type": "string"
        }
       },
       "required": [
@@ -4875,18 +4875,12 @@
         "title": "Case Type",
         "type": "string"
        },
-       "initial_case": {
-        "anyOf": [
-         {
-          "type": "string"
-         },
-         {
-          "type": "null"
-         }
-        ],
-        "default": null,
-        "description": "Optional stiffness-source initial load case.",
-        "title": "Initial Case"
+       "name": {
+        "description": "Unique load case name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
        },
        "max_modes": {
         "default": 12,
@@ -4904,12 +4898,18 @@
         "title": "Min Modes",
         "type": "integer"
        },
-       "name": {
-        "description": "Unique load case name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Name",
-        "type": "string"
+       "initial_case": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Optional stiffness-source initial load case.",
+        "title": "Initial Case"
        }
       },
       "required": [
@@ -4928,18 +4928,12 @@
         "title": "Case Type",
         "type": "string"
        },
-       "initial_case": {
-        "anyOf": [
-         {
-          "type": "string"
-         },
-         {
-          "type": "null"
-         }
-        ],
-        "default": null,
-        "description": "Optional stiffness-source initial load case.",
-        "title": "Initial Case"
+       "name": {
+        "description": "Unique load case name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
        },
        "max_modes": {
         "default": 12,
@@ -4957,12 +4951,18 @@
         "title": "Min Modes",
         "type": "integer"
        },
-       "name": {
-        "description": "Unique load case name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Name",
-        "type": "string"
+       "initial_case": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Optional stiffness-source initial load case.",
+        "title": "Initial Case"
        }
       },
       "required": [
@@ -4981,10 +4981,20 @@
         "title": "Case Type",
         "type": "string"
        },
-       "geometric_nonlinearity": {
-        "$ref": "#/$defs/GeometricNonlinearity",
-        "default": "none",
-        "description": "Geometric nonlinearity formulation."
+       "name": {
+        "description": "Unique load case name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
+       },
+       "loads": {
+        "description": "Applied loads in this case.",
+        "items": {
+         "$ref": "#/$defs/StaticCaseLoadItem"
+        },
+        "title": "Loads",
+        "type": "array"
        },
        "initial_case": {
         "anyOf": [
@@ -4999,20 +5009,10 @@
         "description": "Optional initial load case to continue from.",
         "title": "Initial Case"
        },
-       "loads": {
-        "description": "Applied loads in this case.",
-        "items": {
-         "$ref": "#/$defs/StaticCaseLoadItem"
-        },
-        "title": "Loads",
-        "type": "array"
-       },
-       "name": {
-        "description": "Unique load case name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Name",
-        "type": "string"
+       "geometric_nonlinearity": {
+        "$ref": "#/$defs/GeometricNonlinearity",
+        "default": "none",
+        "description": "Geometric nonlinearity formulation."
        }
       },
       "required": [
@@ -5031,28 +5031,12 @@
         "title": "Case Type",
         "type": "string"
        },
-       "damping_ratio": {
-        "default": 0.05,
-        "description": "Constant modal damping ratio (0.0 <= zeta <= 1.0).",
-        "maximum": 1.0,
-        "minimum": 0.0,
-        "title": "Damping Ratio",
-        "type": "number",
-        "unit": "ratio"
-       },
-       "directional_combination": {
-        "$ref": "#/$defs/DirectionalCombinationType",
-        "default": "srss",
-        "description": "Directional combination method."
-       },
-       "loads": {
-        "description": "Response spectrum directional excitations.",
-        "items": {
-         "$ref": "#/$defs/ResponseSpectrumLoadItem"
-        },
-        "minItems": 1,
-        "title": "Loads",
-        "type": "array"
+       "name": {
+        "description": "Unique load case name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
        },
        "modal_case": {
         "description": "Existing modal load case name.",
@@ -5066,12 +5050,28 @@
         "default": "cqc",
         "description": "Modal combination method."
        },
-       "name": {
-        "description": "Unique load case name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Name",
-        "type": "string"
+       "directional_combination": {
+        "$ref": "#/$defs/DirectionalCombinationType",
+        "default": "srss",
+        "description": "Directional combination method."
+       },
+       "damping_ratio": {
+        "default": 0.05,
+        "description": "Constant modal damping ratio (0.0 <= zeta <= 1.0).",
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "title": "Damping Ratio",
+        "type": "number",
+        "unit": "ratio"
+       },
+       "loads": {
+        "description": "Response spectrum directional excitations.",
+        "items": {
+         "$ref": "#/$defs/ResponseSpectrumLoadItem"
+        },
+        "minItems": 1,
+        "title": "Loads",
+        "type": "array"
        }
       },
       "required": [
@@ -5087,23 +5087,6 @@
       "additionalProperties": false,
       "description": "One directional excitation inside a response-spectrum load case.",
       "properties": {
-       "angle_deg": {
-        "default": 0.0,
-        "description": "Excitation angle in degrees.",
-        "maximum": 360.0,
-        "minimum": -360.0,
-        "title": "Angle Deg",
-        "type": "number",
-        "unit": "deg"
-       },
-       "csys": {
-        "default": "Global",
-        "description": "Excitation coordinate system.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Csys",
-        "type": "string"
-       },
        "direction": {
         "description": "Excitation degree of freedom.",
         "enum": [
@@ -5132,6 +5115,23 @@
         "title": "Scale Factor Ratio",
         "type": "number",
         "unit": "ratio"
+       },
+       "csys": {
+        "default": "Global",
+        "description": "Excitation coordinate system.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Csys",
+        "type": "string"
+       },
+       "angle_deg": {
+        "default": 0.0,
+        "description": "Excitation angle in degrees.",
+        "maximum": 360.0,
+        "minimum": -360.0,
+        "title": "Angle Deg",
+        "type": "number",
+        "unit": "deg"
        }
       },
       "required": [
@@ -5145,13 +5145,6 @@
       "additionalProperties": false,
       "description": "One load pattern or acceleration entry inside a static or buckling load case.",
       "properties": {
-       "load_name": {
-        "description": "Load pattern name or acceleration axis.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Load Name",
-        "type": "string"
-       },
        "load_type": {
         "default": "load_pattern",
         "description": "Applied load source type.",
@@ -5160,6 +5153,13 @@
          "accel"
         ],
         "title": "Load Type",
+        "type": "string"
+       },
+       "load_name": {
+        "description": "Load pattern name or acceleration axis.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Load Name",
         "type": "string"
        },
        "scale_factor_ratio": {
@@ -5182,10 +5182,23 @@
     "additionalProperties": false,
     "description": "Batch input for `sap_define_load_cases`.",
     "properties": {
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
      "dry_run": {
       "default": false,
       "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
       "title": "Dry Run",
+      "type": "boolean"
+     },
+     "replace": {
+      "default": false,
+      "description": "When false (default), defining a name that already exists returns CONFLICT. When true, existing definitions are updated in place.",
+      "title": "Replace",
       "type": "boolean"
      },
      "items": {
@@ -5227,19 +5240,6 @@
       "minItems": 1,
       "title": "Items",
       "type": "array"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
-     },
-     "replace": {
-      "default": false,
-      "description": "When false (default), defining a name that already exists returns CONFLICT. When true, existing definitions are updated in place.",
-      "title": "Replace",
-      "type": "boolean"
      }
     },
     "required": [
@@ -5279,6 +5279,13 @@
       "additionalProperties": false,
       "description": "One response load combination (`RespCombo.Add` + `SetCaseList`).",
       "properties": {
+       "name": {
+        "description": "Unique combination name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
+       },
        "combo_type": {
         "$ref": "#/$defs/ComboType",
         "default": "linear_add",
@@ -5292,13 +5299,6 @@
         "minItems": 1,
         "title": "Components",
         "type": "array"
-       },
-       "name": {
-        "description": "Unique combination name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Name",
-        "type": "string"
        }
       },
       "required": [
@@ -5349,10 +5349,23 @@
     "additionalProperties": false,
     "description": "Batch input for `sap_define_load_combinations`.",
     "properties": {
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
      "dry_run": {
       "default": false,
       "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
       "title": "Dry Run",
+      "type": "boolean"
+     },
+     "replace": {
+      "default": false,
+      "description": "When false (default), defining a name that already exists returns CONFLICT. When true, existing definitions are updated in place.",
+      "title": "Replace",
       "type": "boolean"
      },
      "items": {
@@ -5364,19 +5377,6 @@
       "minItems": 1,
       "title": "Items",
       "type": "array"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
-     },
-     "replace": {
-      "default": false,
-      "description": "When false (default), defining a name that already exists returns CONFLICT. When true, existing definitions are updated in place.",
-      "title": "Replace",
-      "type": "boolean"
      }
     },
     "required": [
@@ -5404,12 +5404,6 @@
       "additionalProperties": false,
       "description": "One load pattern definition (`LoadPatterns.Add`).",
       "properties": {
-       "add_analysis_case": {
-        "default": false,
-        "description": "Whether SAP2000 should automatically create a matching linear static case.",
-        "title": "Add Analysis Case",
-        "type": "boolean"
-       },
        "name": {
         "description": "Unique load pattern name.",
         "maxLength": 128,
@@ -5429,6 +5423,12 @@
         "title": "Self Weight Multiplier Ratio",
         "type": "number",
         "unit": "ratio"
+       },
+       "add_analysis_case": {
+        "default": false,
+        "description": "Whether SAP2000 should automatically create a matching linear static case.",
+        "title": "Add Analysis Case",
+        "type": "boolean"
        }
       },
       "required": [
@@ -5480,10 +5480,23 @@
     "additionalProperties": false,
     "description": "Batch input for `sap_define_load_patterns`.",
     "properties": {
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
      "dry_run": {
       "default": false,
       "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
       "title": "Dry Run",
+      "type": "boolean"
+     },
+     "replace": {
+      "default": false,
+      "description": "When false (default), defining a name that already exists returns CONFLICT. When true, existing definitions are updated in place.",
+      "title": "Replace",
       "type": "boolean"
      },
      "items": {
@@ -5495,19 +5508,6 @@
       "minItems": 1,
       "title": "Items",
       "type": "array"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
-     },
-     "replace": {
-      "default": false,
-      "description": "When false (default), defining a name that already exists returns CONFLICT. When true, existing definitions are updated in place.",
-      "title": "Replace",
-      "type": "boolean"
      }
     },
     "required": [
@@ -5562,16 +5562,23 @@
       "additionalProperties": false,
       "description": "One mass source definition (`MassSource.SetMassSource`).",
       "properties": {
-       "from_additional_masses": {
-        "default": true,
-        "description": "Include assigned additional masses.",
-        "title": "From Additional Masses",
-        "type": "boolean"
+       "name": {
+        "description": "Unique mass source name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
        },
        "from_elements": {
         "default": true,
         "description": "Include element self-mass in mass source.",
         "title": "From Elements",
+        "type": "boolean"
+       },
+       "from_additional_masses": {
+        "default": true,
+        "description": "Include assigned additional masses.",
+        "title": "From Additional Masses",
         "type": "boolean"
        },
        "from_loads": {
@@ -5593,13 +5600,6 @@
         },
         "title": "Loads",
         "type": "array"
-       },
-       "name": {
-        "description": "Unique mass source name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Name",
-        "type": "string"
        }
       },
       "required": [
@@ -5612,10 +5612,23 @@
     "additionalProperties": false,
     "description": "Batch input for `sap_define_mass_source`.",
     "properties": {
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
      "dry_run": {
       "default": false,
       "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
       "title": "Dry Run",
+      "type": "boolean"
+     },
+     "replace": {
+      "default": false,
+      "description": "When false (default), defining a name that already exists returns CONFLICT. When true, existing definitions are updated in place.",
+      "title": "Replace",
       "type": "boolean"
      },
      "items": {
@@ -5627,19 +5640,6 @@
       "minItems": 1,
       "title": "Items",
       "type": "array"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
-     },
-     "replace": {
-      "default": false,
-      "description": "When false (default), defining a name that already exists returns CONFLICT. When true, existing definitions are updated in place.",
-      "title": "Replace",
-      "type": "boolean"
      }
     },
     "required": [
@@ -5667,45 +5667,16 @@
       "additionalProperties": false,
       "description": "One isotropic material definition in canonical boundary units.",
       "properties": {
-       "color": {
-        "default": 0,
-        "description": "Optional RGB display color.",
-        "maximum": 16777215,
-        "minimum": 0,
-        "title": "Color",
-        "type": "integer"
+       "name": {
+        "description": "Unique material name.",
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
        },
-       "efu_MPa": {
-        "anyOf": [
-         {
-          "exclusiveMinimum": 0.0,
-          "maximum": 10000.0,
-          "type": "number",
-          "unit": "MPa"
-         },
-         {
-          "type": "null"
-         }
-        ],
-        "default": null,
-        "description": "Expected tensile strength Fue in MPa.",
-        "title": "Efu Mpa"
-       },
-       "efy_MPa": {
-        "anyOf": [
-         {
-          "exclusiveMinimum": 0.0,
-          "maximum": 10000.0,
-          "type": "number",
-          "unit": "MPa"
-         },
-         {
-          "type": "null"
-         }
-        ],
-        "default": null,
-        "description": "Expected yield stress Fye in MPa.",
-        "title": "Efy Mpa"
+       "material_type": {
+        "$ref": "#/$defs/MaterialType",
+        "description": "SAP2000 material classification."
        },
        "elastic_modulus_MPa": {
         "description": "Elastic modulus E in MPa.",
@@ -5714,72 +5685,6 @@
         "title": "Elastic Modulus Mpa",
         "type": "number",
         "unit": "MPa"
-       },
-       "fc_MPa": {
-        "anyOf": [
-         {
-          "exclusiveMinimum": 0.0,
-          "maximum": 10000.0,
-          "type": "number",
-          "unit": "MPa"
-         },
-         {
-          "type": "null"
-         }
-        ],
-        "default": null,
-        "description": "Specified concrete compressive strength f'c in MPa.",
-        "title": "Fc Mpa"
-       },
-       "fu_MPa": {
-        "anyOf": [
-         {
-          "exclusiveMinimum": 0.0,
-          "maximum": 10000.0,
-          "type": "number",
-          "unit": "MPa"
-         },
-         {
-          "type": "null"
-         }
-        ],
-        "default": null,
-        "description": "Minimum tensile strength Fu in MPa (steel/rebar/tendon).",
-        "title": "Fu Mpa"
-       },
-       "fy_MPa": {
-        "anyOf": [
-         {
-          "exclusiveMinimum": 0.0,
-          "maximum": 10000.0,
-          "type": "number",
-          "unit": "MPa"
-         },
-         {
-          "type": "null"
-         }
-        ],
-        "default": null,
-        "description": "Minimum yield stress Fy in MPa (steel/rebar/tendon).",
-        "title": "Fy Mpa"
-       },
-       "material_type": {
-        "$ref": "#/$defs/MaterialType",
-        "description": "SAP2000 material classification."
-       },
-       "name": {
-        "description": "Unique material name.",
-        "maxLength": 128,
-        "minLength": 1,
-        "title": "Name",
-        "type": "string"
-       },
-       "notes": {
-        "default": "",
-        "description": "Optional user notes.",
-        "maxLength": 1024,
-        "title": "Notes",
-        "type": "string"
        },
        "poisson_ratio": {
         "description": "Poisson's ratio nu (-1.0 <= nu < 0.5).",
@@ -5804,6 +5709,101 @@
         "title": "Unit Weight Kn M3",
         "type": "number",
         "unit": "kN/m3"
+       },
+       "fc_MPa": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 10000.0,
+          "type": "number",
+          "unit": "MPa"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Specified concrete compressive strength f'c in MPa.",
+        "title": "Fc Mpa"
+       },
+       "fy_MPa": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 10000.0,
+          "type": "number",
+          "unit": "MPa"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Minimum yield stress Fy in MPa (steel/rebar/tendon).",
+        "title": "Fy Mpa"
+       },
+       "fu_MPa": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 10000.0,
+          "type": "number",
+          "unit": "MPa"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Minimum tensile strength Fu in MPa (steel/rebar/tendon).",
+        "title": "Fu Mpa"
+       },
+       "efy_MPa": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 10000.0,
+          "type": "number",
+          "unit": "MPa"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Expected yield stress Fye in MPa.",
+        "title": "Efy Mpa"
+       },
+       "efu_MPa": {
+        "anyOf": [
+         {
+          "exclusiveMinimum": 0.0,
+          "maximum": 10000.0,
+          "type": "number",
+          "unit": "MPa"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "description": "Expected tensile strength Fue in MPa.",
+        "title": "Efu Mpa"
+       },
+       "color": {
+        "default": 0,
+        "description": "Optional RGB display color.",
+        "maximum": 16777215,
+        "minimum": 0,
+        "title": "Color",
+        "type": "integer"
+       },
+       "notes": {
+        "default": "",
+        "description": "Optional user notes.",
+        "maxLength": 1024,
+        "title": "Notes",
+        "type": "string"
        }
       },
       "required": [
@@ -5836,10 +5836,23 @@
     "additionalProperties": false,
     "description": "Batch input for `sap_define_materials`.",
     "properties": {
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
      "dry_run": {
       "default": false,
       "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
       "title": "Dry Run",
+      "type": "boolean"
+     },
+     "replace": {
+      "default": false,
+      "description": "When false (default), defining a name that already exists returns CONFLICT. When true, existing definitions are updated in place.",
+      "title": "Replace",
       "type": "boolean"
      },
      "items": {
@@ -5851,19 +5864,6 @@
       "minItems": 1,
       "title": "Items",
       "type": "array"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
-     },
-     "replace": {
-      "default": false,
-      "description": "When false (default), defining a name that already exists returns CONFLICT. When true, existing definitions are updated in place.",
-      "title": "Replace",
-      "type": "boolean"
      }
     },
     "required": [
@@ -5888,6 +5888,25 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
+     "dry_run": {
+      "default": false,
+      "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
+      "title": "Dry Run",
+      "type": "boolean"
+     },
+     "confirm": {
+      "default": false,
+      "description": "Must be true to confirm deletion of structural objects.",
+      "title": "Confirm",
+      "type": "boolean"
+     },
      "case_name": {
       "anyOf": [
        {
@@ -5902,25 +5921,6 @@
       "default": null,
       "description": "Case whose results are deleted; omit to delete all results.",
       "title": "Case Name"
-     },
-     "confirm": {
-      "default": false,
-      "description": "Must be true to confirm deletion of structural objects.",
-      "title": "Confirm",
-      "type": "boolean"
-     },
-     "dry_run": {
-      "default": false,
-      "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
-      "title": "Dry Run",
-      "type": "boolean"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
      }
     },
     "title": "DeleteAnalysisResultsInput",
@@ -5993,16 +5993,23 @@
     "additionalProperties": false,
     "description": "Batch input for `sap_delete_definitions` (destructive; requires confirm=true).",
     "properties": {
-     "confirm": {
-      "default": false,
-      "description": "Must be true to confirm deletion of definitions.",
-      "title": "Confirm",
-      "type": "boolean"
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
      },
      "dry_run": {
       "default": false,
       "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
       "title": "Dry Run",
+      "type": "boolean"
+     },
+     "confirm": {
+      "default": false,
+      "description": "Must be true to confirm deletion of definitions.",
+      "title": "Confirm",
       "type": "boolean"
      },
      "items": {
@@ -6014,13 +6021,6 @@
       "minItems": 1,
       "title": "Items",
       "type": "array"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
      }
     },
     "required": [
@@ -6045,22 +6045,22 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
-     "confirm": {
-      "default": false,
-      "title": "Confirm",
-      "type": "boolean"
+     "op_id": {
+      "title": "Op Id",
+      "type": "string"
      },
      "dry_run": {
       "default": false,
       "title": "Dry Run",
       "type": "boolean"
      },
+     "confirm": {
+      "default": false,
+      "title": "Confirm",
+      "type": "boolean"
+     },
      "joint": {
       "title": "Joint",
-      "type": "string"
-     },
-     "op_id": {
-      "title": "Op Id",
       "type": "string"
      }
     },
@@ -6105,18 +6105,6 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
-     "label": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Label"
-     },
      "name": {
       "anyOf": [
        {
@@ -6128,6 +6116,18 @@
       ],
       "default": null,
       "title": "Name"
+     },
+     "label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Label"
      }
     },
     "title": "GetAreaDetailsInput",
@@ -6149,17 +6149,11 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
-     "label": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Label"
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
      },
      "limit": {
       "default": 200,
@@ -6168,17 +6162,9 @@
       "title": "Limit",
       "type": "integer"
      },
-     "load_pattern": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Load Pattern"
+     "object_type": {
+      "title": "Object Type",
+      "type": "string"
      },
      "name": {
       "anyOf": [
@@ -6192,15 +6178,29 @@
       "default": null,
       "title": "Name"
      },
-     "object_type": {
-      "title": "Object Type",
-      "type": "string"
+     "label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Label"
      },
-     "offset": {
-      "default": 0,
-      "minimum": 0,
-      "title": "Offset",
-      "type": "integer"
+     "load_pattern": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Load Pattern"
      }
     },
     "required": [
@@ -6255,7 +6255,7 @@
       "default": null,
       "title": "Combos"
      },
-     "groups": {
+     "objects": {
       "anyOf": [
        {
         "items": {
@@ -6268,14 +6268,7 @@
        }
       ],
       "default": null,
-      "title": "Groups"
-     },
-     "limit": {
-      "default": 200,
-      "maximum": 5000,
-      "minimum": 1,
-      "title": "Limit",
-      "type": "integer"
+      "title": "Objects"
      },
      "names": {
       "anyOf": [
@@ -6292,7 +6285,7 @@
       "default": null,
       "title": "Names"
      },
-     "objects": {
+     "groups": {
       "anyOf": [
        {
         "items": {
@@ -6305,13 +6298,22 @@
        }
       ],
       "default": null,
-      "title": "Objects"
+      "title": "Groups"
      },
-     "offset": {
-      "default": 0,
-      "minimum": 0,
-      "title": "Offset",
-      "type": "integer"
+     "steps": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "number"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Steps"
      },
      "step_types": {
       "anyOf": [
@@ -6328,20 +6330,18 @@
       "default": null,
       "title": "Step Types"
      },
-     "steps": {
-      "anyOf": [
-       {
-        "items": {
-         "type": "number"
-        },
-        "type": "array"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Steps"
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
+     "limit": {
+      "default": 200,
+      "maximum": 5000,
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
      }
     },
     "title": "ResultInput",
@@ -6374,13 +6374,6 @@
       "title": "Design Kind",
       "type": "string"
      },
-     "limit": {
-      "default": 200,
-      "maximum": 5000,
-      "minimum": 1,
-      "title": "Limit",
-      "type": "integer"
-     },
      "names": {
       "anyOf": [
        {
@@ -6397,12 +6390,6 @@
       "default": null,
       "title": "Names"
      },
-     "offset": {
-      "default": 0,
-      "minimum": 0,
-      "title": "Offset",
-      "type": "integer"
-     },
      "target": {
       "default": "object",
       "enum": [
@@ -6411,6 +6398,19 @@
       ],
       "title": "Target",
       "type": "string"
+     },
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
+     "limit": {
+      "default": 200,
+      "maximum": 5000,
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
      }
     },
     "required": [
@@ -6435,18 +6435,6 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
-     "label": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Label"
-     },
      "name": {
       "anyOf": [
        {
@@ -6458,6 +6446,18 @@
       ],
       "default": null,
       "title": "Name"
+     },
+     "label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Label"
      }
     },
     "title": "GetFrameDetailsInput",
@@ -6509,7 +6509,7 @@
       "default": null,
       "title": "Combos"
      },
-     "groups": {
+     "objects": {
       "anyOf": [
        {
         "items": {
@@ -6522,14 +6522,7 @@
        }
       ],
       "default": null,
-      "title": "Groups"
-     },
-     "limit": {
-      "default": 200,
-      "maximum": 5000,
-      "minimum": 1,
-      "title": "Limit",
-      "type": "integer"
+      "title": "Objects"
      },
      "names": {
       "anyOf": [
@@ -6546,7 +6539,7 @@
       "default": null,
       "title": "Names"
      },
-     "objects": {
+     "groups": {
       "anyOf": [
        {
         "items": {
@@ -6559,13 +6552,22 @@
        }
       ],
       "default": null,
-      "title": "Objects"
+      "title": "Groups"
      },
-     "offset": {
-      "default": 0,
-      "minimum": 0,
-      "title": "Offset",
-      "type": "integer"
+     "steps": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "number"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Steps"
      },
      "step_types": {
       "anyOf": [
@@ -6582,20 +6584,18 @@
       "default": null,
       "title": "Step Types"
      },
-     "steps": {
-      "anyOf": [
-       {
-        "items": {
-         "type": "number"
-        },
-        "type": "array"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Steps"
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
+     "limit": {
+      "default": 200,
+      "maximum": 5000,
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
      }
     },
     "title": "ResultInput",
@@ -6617,18 +6617,6 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
-     "label": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Label"
-     },
      "name": {
       "anyOf": [
        {
@@ -6640,6 +6628,18 @@
       ],
       "default": null,
       "title": "Name"
+     },
+     "label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Label"
      },
      "story": {
       "default": "",
@@ -6696,7 +6696,7 @@
       "default": null,
       "title": "Combos"
      },
-     "groups": {
+     "objects": {
       "anyOf": [
        {
         "items": {
@@ -6709,14 +6709,7 @@
        }
       ],
       "default": null,
-      "title": "Groups"
-     },
-     "limit": {
-      "default": 200,
-      "maximum": 5000,
-      "minimum": 1,
-      "title": "Limit",
-      "type": "integer"
+      "title": "Objects"
      },
      "names": {
       "anyOf": [
@@ -6733,7 +6726,7 @@
       "default": null,
       "title": "Names"
      },
-     "objects": {
+     "groups": {
       "anyOf": [
        {
         "items": {
@@ -6746,13 +6739,22 @@
        }
       ],
       "default": null,
-      "title": "Objects"
+      "title": "Groups"
      },
-     "offset": {
-      "default": 0,
-      "minimum": 0,
-      "title": "Offset",
-      "type": "integer"
+     "steps": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "number"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Steps"
      },
      "step_types": {
       "anyOf": [
@@ -6769,20 +6771,18 @@
       "default": null,
       "title": "Step Types"
      },
-     "steps": {
-      "anyOf": [
-       {
-        "items": {
-         "type": "number"
-        },
-        "type": "array"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Steps"
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
+     "limit": {
+      "default": 200,
+      "maximum": 5000,
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
      }
     },
     "title": "ResultInput",
@@ -6863,17 +6863,17 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
      "limit": {
       "default": 200,
       "maximum": 5000,
       "minimum": 1,
       "title": "Limit",
-      "type": "integer"
-     },
-     "offset": {
-      "default": 0,
-      "minimum": 0,
-      "title": "Offset",
       "type": "integer"
      },
      "table_key": {
@@ -6903,24 +6903,18 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
      "limit": {
       "default": 200,
       "maximum": 5000,
       "minimum": 1,
       "title": "Limit",
       "type": "integer"
-     },
-     "material": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Material"
      },
      "names": {
       "anyOf": [
@@ -6937,11 +6931,17 @@
       "default": null,
       "title": "Names"
      },
-     "offset": {
-      "default": 0,
-      "minimum": 0,
-      "title": "Offset",
-      "type": "integer"
+     "material": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Material"
      },
      "section_type": {
       "anyOf": [
@@ -6975,6 +6975,12 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
      "limit": {
       "default": 200,
       "maximum": 5000,
@@ -6996,12 +7002,6 @@
       ],
       "default": null,
       "title": "Names"
-     },
-     "offset": {
-      "default": 0,
-      "minimum": 0,
-      "title": "Offset",
-      "type": "integer"
      },
      "section": {
       "anyOf": [
@@ -7035,17 +7035,11 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
-     "constraint_type": {
-      "anyOf": [
-       {
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Constraint Type"
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
      },
      "limit": {
       "default": 200,
@@ -7069,11 +7063,17 @@
       "default": null,
       "title": "Names"
      },
-     "offset": {
-      "default": 0,
-      "minimum": 0,
-      "title": "Offset",
-      "type": "integer"
+     "constraint_type": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Constraint Type"
      }
     },
     "title": "ListConstraintsInput",
@@ -7095,6 +7095,19 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
+     "limit": {
+      "default": 200,
+      "maximum": 5000,
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
      "csys_type": {
       "anyOf": [
        {
@@ -7106,19 +7119,6 @@
       ],
       "default": null,
       "title": "Csys Type"
-     },
-     "limit": {
-      "default": 200,
-      "maximum": 5000,
-      "minimum": 1,
-      "title": "Limit",
-      "type": "integer"
-     },
-     "offset": {
-      "default": 0,
-      "minimum": 0,
-      "title": "Offset",
-      "type": "integer"
      }
     },
     "title": "ListCoordinateSystemsInput",
@@ -7151,17 +7151,17 @@
       "title": "Design Kind",
       "type": "string"
      },
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
      "limit": {
       "default": 200,
       "maximum": 5000,
       "minimum": 1,
       "title": "Limit",
-      "type": "integer"
-     },
-     "offset": {
-      "default": 0,
-      "minimum": 0,
-      "title": "Offset",
       "type": "integer"
      }
     },
@@ -7187,24 +7187,18 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
      "limit": {
       "default": 200,
       "maximum": 5000,
       "minimum": 1,
       "title": "Limit",
       "type": "integer"
-     },
-     "material": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Material"
      },
      "names": {
       "anyOf": [
@@ -7221,11 +7215,17 @@
       "default": null,
       "title": "Names"
      },
-     "offset": {
-      "default": 0,
-      "minimum": 0,
-      "title": "Offset",
-      "type": "integer"
+     "material": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Material"
      },
      "property_type": {
       "anyOf": [
@@ -7259,6 +7259,12 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
      "limit": {
       "default": 200,
       "maximum": 5000,
@@ -7281,11 +7287,17 @@
       "default": null,
       "title": "Names"
      },
-     "offset": {
-      "default": 0,
-      "minimum": 0,
-      "title": "Offset",
-      "type": "integer"
+     "section": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Section"
      },
      "point1": {
       "anyOf": [
@@ -7310,18 +7322,6 @@
       ],
       "default": null,
       "title": "Point2"
-     },
-     "section": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Section"
      }
     },
     "title": "ListFramesInput",
@@ -7343,6 +7343,12 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
      "limit": {
       "default": 200,
       "maximum": 5000,
@@ -7364,12 +7370,6 @@
       ],
       "default": null,
       "title": "Names"
-     },
-     "offset": {
-      "default": 0,
-      "minimum": 0,
-      "title": "Offset",
-      "type": "integer"
      }
     },
     "title": "ListGroupsInput",
@@ -7391,32 +7391,11 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
-     "has_restraint": {
-      "anyOf": [
-       {
-        "type": "boolean"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Has Restraint"
-     },
-     "labels": {
-      "anyOf": [
-       {
-        "items": {
-         "type": "string"
-        },
-        "type": "array"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Labels"
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
      },
      "limit": {
       "default": 200,
@@ -7440,23 +7419,20 @@
       "default": null,
       "title": "Names"
      },
-     "offset": {
-      "default": 0,
-      "minimum": 0,
-      "title": "Offset",
-      "type": "integer"
-     },
-     "x_max_mm": {
+     "labels": {
       "anyOf": [
        {
-        "type": "number"
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
        },
        {
         "type": "null"
        }
       ],
       "default": null,
-      "title": "X Max Mm"
+      "title": "Labels"
      },
      "x_min_mm": {
       "anyOf": [
@@ -7470,7 +7446,7 @@
       "default": null,
       "title": "X Min Mm"
      },
-     "y_max_mm": {
+     "x_max_mm": {
       "anyOf": [
        {
         "type": "number"
@@ -7480,7 +7456,7 @@
        }
       ],
       "default": null,
-      "title": "Y Max Mm"
+      "title": "X Max Mm"
      },
      "y_min_mm": {
       "anyOf": [
@@ -7494,7 +7470,7 @@
       "default": null,
       "title": "Y Min Mm"
      },
-     "z_max_mm": {
+     "y_max_mm": {
       "anyOf": [
        {
         "type": "number"
@@ -7504,7 +7480,7 @@
        }
       ],
       "default": null,
-      "title": "Z Max Mm"
+      "title": "Y Max Mm"
      },
      "z_min_mm": {
       "anyOf": [
@@ -7517,6 +7493,30 @@
       ],
       "default": null,
       "title": "Z Min Mm"
+     },
+     "z_max_mm": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Z Max Mm"
+     },
+     "has_restraint": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Has Restraint"
      }
     },
     "title": "ListJointsInput",
@@ -7538,17 +7538,11 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
-     "case_type": {
-      "anyOf": [
-       {
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Case Type"
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
      },
      "limit": {
       "default": 200,
@@ -7572,11 +7566,17 @@
       "default": null,
       "title": "Names"
      },
-     "offset": {
-      "default": 0,
-      "minimum": 0,
-      "title": "Offset",
-      "type": "integer"
+     "case_type": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Case Type"
      }
     },
     "title": "ListLoadCasesInput",
@@ -7598,17 +7598,11 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
-     "combo_type": {
-      "anyOf": [
-       {
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Combo Type"
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
      },
      "limit": {
       "default": 200,
@@ -7632,11 +7626,17 @@
       "default": null,
       "title": "Names"
      },
-     "offset": {
-      "default": 0,
-      "minimum": 0,
-      "title": "Offset",
-      "type": "integer"
+     "combo_type": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Combo Type"
      }
     },
     "title": "ListLoadCombinationsInput",
@@ -7658,6 +7658,12 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
      "limit": {
       "default": 200,
       "maximum": 5000,
@@ -7679,12 +7685,6 @@
       ],
       "default": null,
       "title": "Names"
-     },
-     "offset": {
-      "default": 0,
-      "minimum": 0,
-      "title": "Offset",
-      "type": "integer"
      },
      "pattern_type": {
       "anyOf": [
@@ -7718,24 +7718,18 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
      "limit": {
       "default": 200,
       "maximum": 5000,
       "minimum": 1,
       "title": "Limit",
       "type": "integer"
-     },
-     "material_type": {
-      "anyOf": [
-       {
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Material Type"
      },
      "names": {
       "anyOf": [
@@ -7752,11 +7746,17 @@
       "default": null,
       "title": "Names"
      },
-     "offset": {
-      "default": 0,
-      "minimum": 0,
-      "title": "Offset",
-      "type": "integer"
+     "material_type": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Material Type"
      }
     },
     "title": "ListMaterialsInput",
@@ -7778,17 +7778,11 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
-     "group": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Group"
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
      },
      "limit": {
       "default": 200,
@@ -7812,11 +7806,17 @@
       "default": null,
       "title": "Names"
      },
-     "offset": {
-      "default": 0,
-      "minimum": 0,
-      "title": "Offset",
-      "type": "integer"
+     "group": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Group"
      }
     },
     "title": "ListSectionCutsInput",
@@ -7838,17 +7838,17 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
      "limit": {
       "default": 200,
       "maximum": 5000,
       "minimum": 1,
       "title": "Limit",
-      "type": "integer"
-     },
-     "offset": {
-      "default": 0,
-      "minimum": 0,
-      "title": "Offset",
       "type": "integer"
      }
     },
@@ -7871,19 +7871,19 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
-     "confirm": {
-      "default": false,
-      "title": "Confirm",
-      "type": "boolean"
+     "op_id": {
+      "title": "Op Id",
+      "type": "string"
      },
      "dry_run": {
       "default": false,
       "title": "Dry Run",
       "type": "boolean"
      },
-     "op_id": {
-      "title": "Op Id",
-      "type": "string"
+     "confirm": {
+      "default": false,
+      "title": "Confirm",
+      "type": "boolean"
      },
      "path": {
       "title": "Path",
@@ -7912,6 +7912,38 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "offset": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+     },
+     "limit": {
+      "default": 200,
+      "maximum": 5000,
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "table_key": {
+      "title": "Table Key",
+      "type": "string"
+     },
+     "field_keys": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Field Keys"
+     },
      "cases": {
       "anyOf": [
        {
@@ -7942,21 +7974,6 @@
       "default": null,
       "title": "Combos"
      },
-     "field_keys": {
-      "anyOf": [
-       {
-        "items": {
-         "type": "string"
-        },
-        "type": "array"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "default": null,
-      "title": "Field Keys"
-     },
      "group": {
       "anyOf": [
        {
@@ -7969,13 +7986,6 @@
       "default": null,
       "description": "Only rows whose object belongs to this group (validated, NOT_FOUND if unknown).",
       "title": "Group"
-     },
-     "limit": {
-      "default": 200,
-      "maximum": 5000,
-      "minimum": 1,
-      "title": "Limit",
-      "type": "integer"
      },
      "objects": {
       "anyOf": [
@@ -7993,21 +8003,11 @@
       "description": "Only rows whose object-name column is one of these object unique names.",
       "title": "Objects"
      },
-     "offset": {
-      "default": 0,
-      "minimum": 0,
-      "title": "Offset",
-      "type": "integer"
-     },
      "si_units": {
       "default": false,
       "description": "Convert numeric values on the server from host working units (kN, mm, C) to SI (kN, m, C; kPa for pressure-like columns). Default false keeps host working-unit values unchanged.",
       "title": "Si Units",
       "type": "boolean"
-     },
-     "table_key": {
-      "title": "Table Key",
-      "type": "string"
      }
     },
     "required": [
@@ -8063,6 +8063,15 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "op_id": {
+      "title": "Op Id",
+      "type": "string"
+     },
+     "wait": {
+      "default": true,
+      "title": "Wait",
+      "type": "boolean"
+     },
      "cases": {
       "anyOf": [
        {
@@ -8077,15 +8086,6 @@
       ],
       "default": null,
       "title": "Cases"
-     },
-     "op_id": {
-      "title": "Op Id",
-      "type": "string"
-     },
-     "wait": {
-      "default": true,
-      "title": "Wait",
-      "type": "boolean"
      }
     },
     "title": "RunAnalysisInput",
@@ -8107,6 +8107,11 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
+     "op_id": {
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
      "design_kind": {
       "enum": [
        "steel",
@@ -8116,11 +8121,6 @@
        "concrete_shell"
       ],
       "title": "Design Kind",
-      "type": "string"
-     },
-     "op_id": {
-      "minLength": 1,
-      "title": "Op Id",
       "type": "string"
      },
      "wait": {
@@ -8151,19 +8151,19 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
-     "confirm": {
-      "default": false,
-      "title": "Confirm",
-      "type": "boolean"
+     "op_id": {
+      "title": "Op Id",
+      "type": "string"
      },
      "dry_run": {
       "default": false,
       "title": "Dry Run",
       "type": "boolean"
      },
-     "op_id": {
-      "title": "Op Id",
-      "type": "string"
+     "confirm": {
+      "default": false,
+      "title": "Confirm",
+      "type": "boolean"
      }
     },
     "title": "SaveModelInput",
@@ -8185,19 +8185,19 @@
    "input_schema": {
     "additionalProperties": false,
     "properties": {
-     "confirm": {
-      "default": false,
-      "title": "Confirm",
-      "type": "boolean"
+     "op_id": {
+      "title": "Op Id",
+      "type": "string"
      },
      "dry_run": {
       "default": false,
       "title": "Dry Run",
       "type": "boolean"
      },
-     "op_id": {
-      "title": "Op Id",
-      "type": "string"
+     "confirm": {
+      "default": false,
+      "title": "Confirm",
+      "type": "boolean"
      },
      "path": {
       "title": "Path",
@@ -8250,6 +8250,13 @@
     },
     "additionalProperties": false,
     "properties": {
+     "op_id": {
+      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Op Id",
+      "type": "string"
+     },
      "dry_run": {
       "default": false,
       "description": "When true, validate all inputs and references and return the planned change set without mutating the model.",
@@ -8264,13 +8271,6 @@
       "minItems": 1,
       "title": "Items",
       "type": "array"
-     },
-     "op_id": {
-      "description": "Idempotency key for this write operation. Omit to let the server generate a ULID. Supply a stable id when you must replay after a timeout: the same op_id with the same inputs replays the stored result, while different inputs return CONFLICT.",
-      "maxLength": 128,
-      "minLength": 1,
-      "title": "Op Id",
-      "type": "string"
      }
     },
     "required": [
