@@ -421,3 +421,16 @@ effect = "read"
     with pytest.raises(GenericProfileError, match=name) as caught:
         load_profile(text, "dxf-mcp.toml")
     assert "plans" in str(caught.value)
+
+
+def test_plans_tool_allowed_under_other_server() -> None:
+    """AC2: the plans refusal names dxf-mcp only; the same tool name under another server loads."""
+    tools = """
+[[tool]]
+name = "dxf_check_plan"
+kind = "read"
+timeout_class = "fast"
+effect = "read"
+"""
+    profile = load_profile(_profile(tools=tools), "test.toml")
+    assert profile.descriptor("dxf_check_plan").name == "dxf_check_plan"
