@@ -34,7 +34,7 @@ from eng_harness.tasklog._records import (
     WithheldAfter,
 )
 
-__all__ = ["GuardRefusalError", "guard_record", "guard_triage_line"]
+__all__ = ["GuardRefusalError", "guard_record"]
 
 FINGERPRINT_DIGITS = 12
 """Hex digits of the span SHA-256 in the marker (spec 0015 4.4; the gate's 12-digit fingerprint)."""
