@@ -99,7 +99,7 @@ def test_generic_section_wires_profiled_port(
             assert (info.name, info.effect, info.host_key) == ("test_list_entities", "read", "test")
             opened = await ports.tool_port.call(
                 "test_open_drawing",
-                {"path": "plan.dxf", "drawing_units": "mm"},
+                {"path": str(run_dir / "plan.dxf"), "drawing_units": "mm"},
                 op_id=ids.new_ulid(),
                 model=None,
             )

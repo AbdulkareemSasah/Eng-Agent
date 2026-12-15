@@ -1,4 +1,4 @@
-"""Synthetic IDEA server contract (spec 0020 AC18; pinned catalog at 5c154b5)."""
+"""Synthetic IDEA server contract (spec 0020 AC18; pinned catalog at e3a38727)."""
 
 import asyncio
 import json
@@ -132,7 +132,9 @@ def test_synthetic_matches_recordings(rpc: Rpc) -> None:
     entries = {name: entries[name] for name in listed}
     for name, entry in entries.items():
         assert listed[name]["inputSchema"] == entry["input_schema"]
-        assert listed[name]["outputSchema"] == entry["output_schema"]
+        # The listed schema is the envelope union with the documented data schema nested
+        # (pinned server `envelope_output_schema`); `schemas.json` holds the data schema itself.
+        assert listed[name]["outputSchema"]["properties"]["data"]["anyOf"][0] == entry["output_schema"]
 
     for call in recording["calls"]:
         body = rpc.call(call["tool"], call["arguments"])
@@ -259,3 +261,185 @@ def test_fault_envelopes(tmp_path: Path) -> None:
         assert closed["data"]["was_dirty"] is True
     finally:
         client.close()
+
+
+_ADAPTER = "idea-statica-mcp"
+_RECORDINGS = PACKAGE / "acceptance" / "recordings"
+
+
+def _committed_recordings() -> list[Path]:
+    """The committed recording folders whose manifest names idea-statica-mcp (spec 0020 AC18)."""
+    from fakes.recorded._checks import committed_recordings
+
+    return [
+        path
+        for path in committed_recordings(_RECORDINGS)
+        if json.loads((path / "manifest.json").read_text(encoding="utf-8")).get("adapter") == _ADAPTER
+    ]
+
+
+def _route_of(host: Any) -> str | None:
+    """The route a recording ran on, from its first successful `idea_get_server_info` backend."""
+    for exchange in host.calls:
+        if exchange.tool != "idea_get_server_info" or not exchange.result or exchange.result.get("isError"):
+            continue
+        body = json.loads(exchange.result["content"][0]["text"])
+        backend = (body.get("data") or {}).get("backend")
+        return backend if backend in ("legacy21", "rest") else None
+    return None
+
+
+def _call_problems(exchange: Any, union: Any, ids: Any, route: str) -> list[str]:
+    """One recorded reply through the adapter: error mapping, reply parsing, verdict mapping (AC18)."""
+    from eng_contract.errors import ContractError, ErrorCode
+
+    from eng_harness.adapters.idea_statica_mcp._errors import (
+        SERVER_ERROR_CODES,
+        IdeaStaticaErrorMapper,
+        parse_idea_statica_error_reply,
+    )
+    from eng_harness.adapters.idea_statica_mcp._replies import (
+        parse_check_results,
+        parse_idea_reply,
+        parse_loads,
+        parse_project,
+        parse_status,
+    )
+    from eng_harness.adapters.idea_statica_mcp._server_info import parse_server_info_reply
+    from eng_harness.adapters.idea_statica_mcp._verdicts import build_verdict_set
+    from eng_harness.servers import CallEffect
+
+    label = f"{exchange.seq} {exchange.tool}"
+    if exchange.tool not in union.tool_names:
+        return [f"{label}: not an allowlisted tool"]
+    if exchange.result is None:
+        return [f"{label}: recorded as a JSON-RPC error {exchange.error}"]
+    if exchange.result.get("isError"):
+        failure = parse_idea_statica_error_reply(exchange.result)
+        assert failure is not None
+        mapped = IdeaStaticaErrorMapper(ids).map(
+            failure,
+            effect=CallEffect(union.descriptor(exchange.tool).effect),
+            tool=exchange.tool,
+            op_id="recorded",
+        )
+        if mapped.code is ErrorCode.INTERNAL and failure.code not in SERVER_ERROR_CODES:
+            return [f"{label}: the host error code {failure.code} is not in the error table"]
+        return []
+    try:
+        parsed = parse_idea_reply(exchange.result)
+        data = parsed.data
+        if exchange.tool == "idea_get_server_info":
+            parse_server_info_reply(parsed.body)
+        elif data is None:
+            return [f"{label}: the success envelope carries no data"]
+        elif exchange.tool == "idea_get_model_status":
+            parse_status(data)
+        elif exchange.tool == "idea_open_project":
+            parse_project(data)
+        elif exchange.tool == "idea_list_load_effects":
+            parse_loads(data)
+        elif exchange.tool == "idea_get_check_results":
+            results = parse_check_results(data)
+            design_code = results.items[0].code if results.items else ""
+            build_verdict_set(results, design_code=design_code or "", route=route, load_map_confirmed=True)
+    except (ContractError, ValueError, KeyError) as error:
+        return [f"{label}: the adapter cannot read the reply: {error}"]
+    return []
+
+
+def _exchange_problems(exchanges: Any, route: str) -> list[str]:
+    """The per-call adapter checks (AC18): error mapping, reply parsing, verdict mapping."""
+    from eng_contract.ids import FixedClock, SeededIdSource
+
+    from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist
+
+    union = idea_statica_mcp_allowlist()
+    clock = FixedClock(1_700_000_000_000, 1)
+    ids = SeededIdSource(b"idea-statica-recordings", clock)
+    found: list[str] = []
+    for exchange in exchanges:
+        if exchange.method == "tools/call":
+            found += _call_problems(exchange, union, ids, route)
+    return found
+
+
+def _problems(host: Any) -> list[str]:
+    """The adapter on one recording (AC18): route fingerprint, errors, replies, verdicts."""
+    from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist
+    from eng_harness.servers._buildcheck import tool_list_fingerprint
+
+    route = _route_of(host)
+    if route is None:
+        return ["no successful idea_get_server_info names the route (legacy21 or rest)"]
+    allow = idea_statica_mcp_allowlist(route)
+    listed = {name: schema for name, schema in host.tool_schemas.items() if name in allow.tool_names}
+    found: list[str] = []
+    if host.manifest["tool_fingerprint"] != tool_list_fingerprint(listed):
+        found.append("the manifest's tool fingerprint is not that of the recorded tool list")
+    if host.manifest["tool_fingerprint"] != allow.tool_fingerprint:
+        found.append("the recorded tool fingerprint is not the route allowlist's")
+    return found + _exchange_problems(host.calls, route)
+
+
+def _synthetic_problems() -> list[str]:
+    """The per-call adapter checks on the fake's `synthetic_recording.json` (AC18 fallback).
+
+    The file holds documented `kind`/`data` records (see `test_synthetic_matches_recordings`), not
+    full envelopes and no manifest or tool list, so the fingerprint checks of a committed recording
+    do not apply; each record's `data` is verbatim the reply the server documented, wrapped in the
+    envelope shape the parsers consume. The route is the backend the opened session reports.
+    """
+    from fakes.recorded._host import Exchange
+
+    recording = json.loads(RECORDING.read_text(encoding="utf-8"))
+    route = next(
+        (
+            backend
+            for call in recording["calls"]
+            if (backend := (call["reply"].get("data") or {}).get("backend")) in ("legacy21", "rest")
+        ),
+        None,
+    )
+    if route is None:
+        return ["the synthetic recording names no route backend (legacy21 or rest)"]
+    exchanges = []
+    for seq, call in enumerate(recording["calls"], start=1):
+        envelope = {
+            "ok": True,
+            "kind": call["reply"]["kind"],
+            "summary": {},
+            "data": call["reply"]["data"],
+            "complete": True,
+            "warnings": [],
+            "provenance": {},
+        }
+        result = {
+            "content": [{"type": "text", "text": json.dumps(envelope)}],
+            "structuredContent": envelope,
+            "isError": False,
+        }
+        exchanges.append(
+            Exchange(
+                seq=seq,
+                method="tools/call",
+                tool=call["tool"],
+                request={"name": call["tool"], "arguments": call["arguments"]},
+                result=result,
+                error=None,
+            )
+        )
+    return _exchange_problems(exchanges, route)
+
+
+def test_adapter_on_recordings() -> None:
+    """AC18: the adapter reads every committed recording; with none committed yet, the fake's
+    `synthetic_recording.json` runs the same per-call checks (spec 0020 section 12)."""
+    from fakes.recorded import RecordedHost
+
+    recordings = _committed_recordings()
+    if recordings:
+        for path in recordings:
+            assert _problems(RecordedHost(path)) == [], path.name
+    else:
+        assert _synthetic_problems() == [], RECORDING.name

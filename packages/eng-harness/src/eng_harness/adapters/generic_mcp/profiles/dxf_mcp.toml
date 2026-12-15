@@ -2,12 +2,11 @@
 # Tool facts are quoted from the documented tool list snapshot at the pinned commit 2811d7651824d21063d6fc208aa4433722a80826
 # (`tests/contract/dxf_mcp_schemas.json`, generated from the server's tool registry):
 # timeout class, read-only annotation, and the `op_id` and `confirm` properties.
-# The six `plans` tools and the three unreviewed read tools (`dxf_find_beam_centrelines`,
-# `dxf_read_grids`, `dxf_find_slab_panels`) are not profiled. `fingerprint_source` is
+# The six `plans` tools are not profiled. `fingerprint_source` is
 # "documented" until the owner's reviewed recording lands (plan 0022 T7), then "recording".
 adapter = "generic-mcp"
 server = "dxf-mcp"
-fingerprint = "b41e9760c8630d8bec18b56c86d63a0f6e8de7df63714d5413c5b557e70082ba"
+fingerprint = "8ceee30653e539f2722b3043deb1826a512ef55426bf79666cb7133d882559d6"
 fingerprint_source = "documented"
 
 [build]
@@ -17,6 +16,7 @@ version = "0.1.0"
 
 [[tool]]
 name = "dxf_add_entities"
+path_params = ["style_profile"]
 kind = "write"
 timeout_class = "normal"
 effect = "write"
@@ -44,6 +44,7 @@ reconcile_tool = "dxf_reconcile_operation"
 
 [[tool]]
 name = "dxf_add_tables"
+path_params = ["style_profile"]
 kind = "write"
 timeout_class = "normal"
 effect = "write"
@@ -101,6 +102,7 @@ reconcile_tool = "dxf_reconcile_operation"
 
 [[tool]]
 name = "dxf_define_dimension_styles"
+path_params = ["style_profile"]
 kind = "write"
 timeout_class = "normal"
 effect = "write"
@@ -110,6 +112,7 @@ reconcile_tool = "dxf_reconcile_operation"
 
 [[tool]]
 name = "dxf_define_layers"
+path_params = ["style_profile"]
 kind = "write"
 timeout_class = "normal"
 effect = "write"
@@ -119,6 +122,7 @@ reconcile_tool = "dxf_reconcile_operation"
 
 [[tool]]
 name = "dxf_define_linetypes"
+path_params = ["style_profile"]
 kind = "write"
 timeout_class = "normal"
 effect = "write"
@@ -128,6 +132,7 @@ reconcile_tool = "dxf_reconcile_operation"
 
 [[tool]]
 name = "dxf_define_text_styles"
+path_params = ["style_profile"]
 kind = "write"
 timeout_class = "normal"
 effect = "write"
@@ -146,6 +151,7 @@ reconcile_tool = "dxf_reconcile_operation"
 
 [[tool]]
 name = "dxf_export_dwg"
+path_params = ["dxf_path", "output_path"]
 kind = "write"
 timeout_class = "long"
 effect = "write"
@@ -159,8 +165,15 @@ effect = "read"
 
 [[tool]]
 name = "dxf_export_pdf"
+path_params = ["output_path"]
 kind = "read"
 timeout_class = "long"
+effect = "read"
+
+[[tool]]
+name = "dxf_find_beam_centrelines"
+kind = "read"
+timeout_class = "normal"
 effect = "read"
 
 [[tool]]
@@ -177,6 +190,12 @@ effect = "read"
 
 [[tool]]
 name = "dxf_find_parallel_line_pairs"
+kind = "read"
+timeout_class = "normal"
+effect = "read"
+
+[[tool]]
+name = "dxf_find_slab_panels"
 kind = "read"
 timeout_class = "normal"
 effect = "read"
@@ -243,6 +262,7 @@ effect = "read"
 
 [[tool]]
 name = "dxf_import_dwg"
+path_params = ["output_path", "path"]
 kind = "write"
 timeout_class = "long"
 effect = "write"
@@ -289,7 +309,14 @@ reconcile_tool = "dxf_reconcile_operation"
 
 [[tool]]
 name = "dxf_open_drawing"
+path_params = ["path"]
 kind = "session"
+timeout_class = "normal"
+effect = "read"
+
+[[tool]]
+name = "dxf_read_grids"
+kind = "read"
 timeout_class = "normal"
 effect = "read"
 
@@ -301,6 +328,7 @@ effect = "read"
 
 [[tool]]
 name = "dxf_replace_region"
+path_params = ["style_profile"]
 kind = "write"
 timeout_class = "normal"
 effect = "write"
@@ -319,6 +347,7 @@ reconcile_tool = "dxf_reconcile_operation"
 
 [[tool]]
 name = "dxf_save_drawing_as"
+path_params = ["path"]
 kind = "session"
 timeout_class = "normal"
 effect = "write"

@@ -19,7 +19,7 @@ from eng_harness.servers._platform import platform_inspector
 from eng_harness.servers._procinfo import ProcessIdentity
 
 CSI_COMMIT = "0" * 40
-ETABS_COMMIT = "faa20c88dc3214b8bdac5ef141521ce492dfc1c2"  # the pinned etabs-mcp commit (plan 0016 T1)
+ETABS_COMMIT = "cfa7b2b0b660bb182163efa8787a02d141de4961"  # the pinned etabs-mcp commit (plan 0016 T1)
 
 
 def _csi_section(product: str, host_key: str) -> dict[str, Any]:

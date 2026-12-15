@@ -2,8 +2,10 @@
 
 import copy
 import hashlib
+import json
 from collections.abc import Callable
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -275,15 +277,15 @@ def test_etabs_mcp_fingerprint_definition() -> None:
     # Pinned etabs-mcp commit, lock hash and server version (verified against the checkout when pinned:
     # the fingerprint below is tool_list_fingerprint over the live tools/list schemas at that commit,
     # with the v1 toolsets and --include-unverified; recompute it the same way when the set changes).
-    assert allowlist.sasaah_commit == "faa20c88dc3214b8bdac5ef141521ce492dfc1c2"
+    assert allowlist.sasaah_commit == "cfa7b2b0b660bb182163efa8787a02d141de4961"
     assert allowlist.also_tested_commits == ()
     assert set(allowlist.fingerprint) == {"ETABS"}
     assert allowlist.fingerprint["ETABS"] == allowlist.tool_fingerprint
-    assert allowlist.tool_fingerprint == "3861c432fcfb4b80c6eea810a3ffd351f1392ac97492c25e15b82861a3231edf"
+    assert allowlist.tool_fingerprint == "5c3d9c2cd0fb19be6a721e4c42b9c43f38ba157747e78b714cf645085d4b2521"
     expectation = allowlist.build_expectation()
     assert (expectation.sasaah_commit, expectation.tool_fingerprint, expectation.product) == (
-        "faa20c88dc3214b8bdac5ef141521ce492dfc1c2",
-        "3861c432fcfb4b80c6eea810a3ffd351f1392ac97492c25e15b82861a3231edf",
+        "cfa7b2b0b660bb182163efa8787a02d141de4961",
+        "5c3d9c2cd0fb19be6a721e4c42b9c43f38ba157747e78b714cf645085d4b2521",
         "ETABS",
     )
     assert expectation.tool_names == {tool.name for tool in allowlist.tools}
@@ -304,7 +306,7 @@ def _etabs_seen(want: BuildExpectation) -> Observed:
 def _etabs_pin() -> BuildPin:
     """A normalized etabs-mcp pin (the config copies the commit and version onto the shared fields)."""
     pin = BuildPin(
-        server_commit="faa20c88dc3214b8bdac5ef141521ce492dfc1c2",
+        server_commit="cfa7b2b0b660bb182163efa8787a02d141de4961",
         uv_lock_sha256="5" * 64,
         version="0.1.0",
     )
@@ -353,10 +355,127 @@ def test_etabs_mcp_build_check_pin_mismatches() -> None:
     assert "commit" in wrong_commit.reason.lower()
 
 
-_SAFE_COMMIT = "9fd287cba10718f2b159771a1d44533da87c0aa8"
+_IDEA_STATICA_COMMIT = "e3a38727f57cf90065d9ad53c26eebced87c615c"
+_IDEA_STATICA_LOCK = "ea32fd9a434b67fa3870c6c32437b620de4ed8f9b13bae662662082a176132f9"
+_IDEA_STATICA_VERSION = "0.1.0"
+
+
+def _idea_statica_schemas(route: str) -> dict[str, Any]:
+    """The documented input schemas of one route's served set, from the synthetic fake catalog."""
+    raw = Path(__file__).resolve().parents[2] / "fakes" / "idea_statica" / "schemas.json"
+    documented = {tool["name"]: tool for tool in json.loads(raw.read_text(encoding="utf-8"))["tools"]}
+    major = "21" if route == "legacy21" else "24"
+    return {
+        name: tool["input_schema"]
+        for name, tool in documented.items()
+        if tool["toolset"] != "view" and tool["support"][major] == "implemented"
+    }
+
+
+def _idea_statica_pin(lock: str | None = _IDEA_STATICA_LOCK) -> BuildPin:
+    """A normalized idea-statica-mcp pin (the config copies commit and version onto the shared fields)."""
+    pin = BuildPin(server_commit=_IDEA_STATICA_COMMIT, uv_lock_sha256=lock, version=_IDEA_STATICA_VERSION)
+    return pin.model_copy(update={"sasaah_commit": pin.server_commit, "server_info_version": pin.version})
+
+
+def _idea_statica_seen(route: str, want: BuildExpectation, **tools_extra: Any) -> Observed:
+    """A started idea-statica-mcp on `route`: handshake version pinned, backend facts unverified."""
+    return Observed(
+        exe_sha256=EXE,
+        server_info=types.Implementation(name="idea-statica-mcp", version=_IDEA_STATICA_VERSION),
+        tools={**_idea_statica_schemas(route), **tools_extra},
+        status={
+            "ok": True,
+            "kind": "idea.server_info/1",
+            "data": {
+                "server_name": "idea-statica-mcp",
+                "server_version": _IDEA_STATICA_VERSION,
+                "python_version": "synthetic",
+                "host_mode": route,
+                "enabled_toolsets": ["core"],
+                "backend": route,
+                "selected_version": "21.1" if route == "legacy21" else "24.1",
+                "verified": False,
+                "discovered_versions": [],
+                "capabilities": {},
+                "license": "unknown",
+            },
+        },
+    )
+
+
+def test_idea_statica_pins() -> None:
+    """AC3: the IDEA pins hold as recorded per route (commit, lock, version, backend, fingerprint over the
+    served set); verified flags are recorded, not required; a listed refused or unknown tool fails."""
+    from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist
+
+    for route, fingerprint in (
+        ("legacy21", "c14075f577e5791d35606473fcf7529be63c8d90c0ed0eb96e18ae00b8b1f62c"),
+        ("rest", "3071d0c433955f4d3c242ddefe9163050d433a2fa15fa787225695d4769dfd88"),
+    ):
+        allowlist = idea_statica_mcp_allowlist(route)
+        assert allowlist.sasaah_commit == _IDEA_STATICA_COMMIT
+        assert allowlist.tool_fingerprint == fingerprint
+        want = allowlist.build_expectation()
+        assert want.status_tool == "idea_get_server_info"
+        assert (want.route, want.expected_backend, want.product) == (route, route, "IDEA")
+        assert "idea_list_windows" in want.refused_names  # the view toolset is never served
+        checked = check_build("idea", _idea_statica_pin(), want, _idea_statica_seen(route, want), product="IDEA")
+        assert checked.ok is True
+        assert checked.reason is None
+        assert checked.build == f"{_IDEA_STATICA_COMMIT[:12]}+{_IDEA_STATICA_LOCK[:12]}"
+        assert checked.fingerprint == checked.expected_fingerprint == fingerprint
+
+    legacy = idea_statica_mcp_allowlist("legacy21").build_expectation()
+    seen = _idea_statica_seen("legacy21", legacy)
+
+    # Wrong commit, missing lock and wrong version each fail with their reason.
+    wrong_commit = _idea_statica_pin().model_copy(update={"server_commit": OTHER_COMMIT, "sasaah_commit": OTHER_COMMIT})
+    failed = check_build("idea", wrong_commit, legacy, seen, product="IDEA")
+    assert failed.ok is False
+    assert failed.reason is not None
+    assert "commit" in failed.reason.lower()
+    missing_lock = check_build("idea", _idea_statica_pin(lock=None), legacy, seen, product="IDEA")
+    assert missing_lock.ok is False
+    assert missing_lock.reason is not None
+    assert "uv_lock_sha256" in missing_lock.reason
+    wrong_version = check_build(
+        "idea",
+        _idea_statica_pin().model_copy(update={"version": "0.2.0", "server_info_version": "0.2.0"}),
+        legacy,
+        seen,
+        product="IDEA",
+    )
+    assert wrong_version.ok is False
+    assert wrong_version.reason is not None
+    assert "serverinfo" in wrong_version.reason.lower()
+
+    # A backend that is not the recorded route backend fails; verified false alone never does (above).
+    wrong_status = {**seen.status, "data": {**seen.status["data"], "backend": "rest"}}
+    wrong_backend = replace(seen, status=wrong_status)
+    failed_backend = check_build("idea", _idea_statica_pin(), legacy, wrong_backend, product="IDEA")
+    assert failed_backend.ok is False
+    assert failed_backend.reason is not None
+    assert "backend" in failed_backend.reason
+
+    # A listed unsupported-for-route tool and a listed unknown tool each fail the check.
+    unsupported = _idea_statica_seen("legacy21", legacy, idea_list_templates={"type": "object"})
+    failed_unsupported = check_build("idea", _idea_statica_pin(), legacy, unsupported, product="IDEA")
+    assert failed_unsupported.ok is False
+    assert failed_unsupported.reason is not None
+    assert "idea_list_templates" in failed_unsupported.reason
+    assert "unsupported" in failed_unsupported.reason
+    unknown = _idea_statica_seen("legacy21", legacy, idea_bogus_tool={"type": "object"})
+    failed_unknown = check_build("idea", _idea_statica_pin(), legacy, unknown, product="IDEA")
+    assert failed_unknown.ok is False
+    assert failed_unknown.reason is not None
+    assert "idea_bogus_tool" in failed_unknown.reason
+
+
+_SAFE_COMMIT = "4e07f758b4088f1cf325133f33654b290b1d5437"
 _SAFE_LOCK = "c91dd105848db7fafcd1e9934a22f869d56ee23e8b32e437998534573455a59d"
 _SAFE_VERSION = "0.1.0"
-_SAFE_FINGERPRINT = "790a7e7d6c8cf886a08799525e2802a4db33129144f67d76fd1f8d74e4420e56"
+_SAFE_FINGERPRINT = "c9b2b46ee7829033c5ce5f1d19f8acf88264f192b465b986e7a34d0ef50c1387"
 
 
 def _safe_seen(want: BuildExpectation) -> Observed:
