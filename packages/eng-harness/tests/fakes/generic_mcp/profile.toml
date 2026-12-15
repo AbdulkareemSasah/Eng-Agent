@@ -81,3 +81,14 @@ effect = "write"
 confirm = "approved"
 op_id_param = "op_id"
 reconcile_tool = "test_reconcile_operation"
+
+[session]
+open_tool = "test_open_drawing"
+units_param = "drawing_units"
+close_tool = "test_close_drawing"
+status_tool = "test_get_model_status"
+check_tool = "test_check_model"
+save_as_tool = "test_save_drawing_as"
+import_tool = "test_import_drawing"
+native_extensions = [".dxf"]
+import_extensions = [".dwg"]

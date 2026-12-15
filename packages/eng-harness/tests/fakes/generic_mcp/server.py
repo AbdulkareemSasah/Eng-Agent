@@ -565,7 +565,9 @@ def _handle_import(args: dict[str, Any]) -> dict[str, Any]:
         source = Path(str(args["path"]))
         content = source.read_bytes() if source.is_file() else b"0\nSECTION\n2\nHEADER\n-converted-\n0\nEOF\n"
         destination = Path(str(args["output_path"]))
-        replayed = _journaled("test_import_drawing", "", op_id, _input_hash("test_import_drawing", args)) if op_id else None
+        replayed = (
+            _journaled("test_import_drawing", "", op_id, _input_hash("test_import_drawing", args)) if op_id else None
+        )
         if replayed is not None:
             return replayed
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -639,9 +641,7 @@ def _handle_status(args: dict[str, Any]) -> dict[str, Any]:
         }
         for session in STATE.sessions.values()
     ]
-    return _success(
-        "test_get_model_status", {"count": len(drawings)}, {"drawings": drawings}
-    )
+    return _success("test_get_model_status", {"count": len(drawings)}, {"drawings": drawings})
 
 
 def _handle_save_as(args: dict[str, Any]) -> dict[str, Any]:
@@ -649,7 +649,11 @@ def _handle_save_as(args: dict[str, Any]) -> dict[str, Any]:
     session = _require_open(str(args["drawing_id"]))
     drawing_id = str(session["drawing_id"])
     op_id = str(args.get("op_id", ""))
-    replayed = _journaled("test_save_drawing_as", drawing_id, op_id, _input_hash("test_save_drawing_as", args)) if op_id else None
+    replayed = (
+        _journaled("test_save_drawing_as", drawing_id, op_id, _input_hash("test_save_drawing_as", args))
+        if op_id
+        else None
+    )
     if replayed is not None:
         return replayed
     destination = Path(str(args["path"]))

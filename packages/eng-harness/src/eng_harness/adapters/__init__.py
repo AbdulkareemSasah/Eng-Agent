@@ -36,6 +36,7 @@ from eng_harness.adapters.etabs_mcp._errors import EtabsErrorMapper
 from eng_harness.adapters.etabs_mcp._reconcile import EtabsReconciler
 from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort, etabs_build_expectation
 from eng_harness.adapters.etabs_mcp._tools import EtabsToolPort
+from eng_harness.adapters.generic_mcp._hostport import GenericSessionHostPort
 from eng_harness.adapters.generic_mcp._profile import (
     GenericProfile,
     GenericProfileError,
@@ -1079,7 +1080,7 @@ def build_ports(
             raise ConfigError("cli_tools", "generic-mcp port wiring does not serve command-line tools")
         generic_profile = generic_profiles[name]
         role = next(iter(section.roles))
-        generic_host = _GenericRunHostPort(
+        gap_host = _GenericRunHostPort(
             profile=generic_profile,
             server=name,
             role=role,
@@ -1088,6 +1089,28 @@ def build_ports(
             ids=ids,
             pin=section.build,
         )
+        if generic_profile.session is None:
+            generic_host: HostPort = gap_host
+        else:
+            # A profile with a `[session]` table gets the drawing-session host port (spec 0022 4.10,
+            # closing G-0022-H1), sharing the gap port's preflight; without one the gap port stands.
+            generic_host = GenericSessionHostPort(
+                profile=generic_profile,
+                server=name,
+                role=role,
+                servers=servers,
+                preflight=gap_host.preflight,
+                ids=ids,
+                identity=IdentityStore(workspace=workspace, states=states, ids=ids),
+                clock=clock,
+                store=store,
+                check=check,
+                run_dir=run_dir,
+                files=files or {},
+                host_key=section.host_key,
+                ledger=WriteLedger(run_dir),
+                target=HostTarget(product=generic_profile.server, pid=engine.pid),
+            )
         generic_tool = _LazyGenericToolPort(
             profile=generic_profile,
             config=config,

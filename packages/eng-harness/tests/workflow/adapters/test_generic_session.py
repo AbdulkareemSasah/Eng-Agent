@@ -151,8 +151,8 @@ def test_import_extension_converts_or_refuses(
     notes.write_bytes(b"notes")
 
     async def refused() -> None:
-        profile_text = (FAKE / "profile.toml").read_text(encoding="utf-8").replace(
-            'import_tool = "test_import_drawing"\n', ""
+        profile_text = (
+            (FAKE / "profile.toml").read_text(encoding="utf-8").replace('import_tool = "test_import_drawing"\n', "")
         )
         ports = _build(
             monkeypatch,
@@ -176,8 +176,15 @@ def test_import_extension_converts_or_refuses(
 
     async def converts() -> None:
         ports = _build(
-            monkeypatch, tmp_path, control, store, run_dir / "converted", ids, clock,
-            files={"plan": dwg}, label="converted",
+            monkeypatch,
+            tmp_path,
+            control,
+            store,
+            run_dir / "converted",
+            ids,
+            clock,
+            files={"plan": dwg},
+            label="converted",
         )
         async with ports:
             folder = tmp_path / "attempt-converted"
