@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- B-293 (plan 0013 T14): the column report sections in `report/_column_design.py` (columns and verdict sources, the size chain, the frame-element map, the Revit plan and read-back, the unsaved-document notice and the draft marks; registered from `report/_sections.py` and `eng_harness.report` as the footing sections are), `audit_verdict_sources` beside the edit cycle's `audit_value_sources`, and the column section of `docs/local-testing.md` (spec 0013 section 12, items 1 to 8).
 - B-291 (plan 0013 T12): the `column_design` workflow part 2 (steps 11 to 14 and the design record: the proposal request, `harness.section_round` per dimension, `harness.column_section_match`, the batched `column_design.member_action` decisions, `harness.column_change_set`, the edit cycle's `apply_change_set` writing `frame_section` items on etabs-mcp after deleting the analysis results, and `harness.column_design_record/1` stored before `finish` and returned in `record`).
 - B-290 (plan 0013 T11): the `column_design` workflow part 1 (definition with table A basis fields, the etabs-mcp pin and `etabs_delete_analysis_results` always-ask, scope and layout requests, and the review cycle steps 1 to 10 and 15 over etabs-mcp: `read_state`, selection, `run_and_summarize` without its engineer turn, frame forces, demands, code-pack batch checks, review, column engineer turn, promotion and sign-off with `record: null`).
 
