@@ -306,3 +306,53 @@ def test_status_revision_lifecycle(tmp_path: Path) -> None:
             assert port.last_status.model_id == first.model_id
 
     anyio.run(body)
+
+
+def test_hostport_file_methods(tmp_path: Path) -> None:
+    """Section 4.10: acquire/locate/model_state/read_units/save/restore/save_as/started (T6)."""
+    _ctl, cfg, _copy_path = _setup(tmp_path, "rest", [])
+
+    async def body() -> None:
+        async with _fake_manager(cfg, tmp_path) as mgr:
+            # The port binds the engineer's original; working_copy stages the run copy.
+            original = tmp_path / "joint.ideaCon"
+            port = _port(tmp_path, mgr, "rest", {"m": original})
+            lease = await port.acquire("idea")
+            assert lease.host_key == "idea"
+            copy_key = await port.working_copy("m", tmp_path / "run" / "copies2")
+            await port.release(lease)
+
+            instance = await port.open(copy_key)
+            held = await port.locate(copy_key)
+            assert held is not None
+            assert held.instance_id == instance.instance_id
+            assert await port.locate("m") is None  # the original itself is not open
+            state = await port.model_state(copy_key, instance.instance_id)
+            assert state.loaded is True
+            assert state.file_sha256 == _sha(port.model_files(copy_key)[0])
+            units = await port.read_units(copy_key, instance.instance_id)
+            assert units.loaded is True
+            assert units.present == "kN,kN.m,mm,MPa,deg"
+
+            saved = await port.save(copy_key, "baseline")
+            assert saved.file_sha256 == state.file_sha256
+            restored = await port.restore(copy_key, saved)
+            assert restored.instance_id == instance.instance_id
+            wrong = saved.model_copy(update={"file_sha256": "0" * 64})
+            with pytest.raises(ContractError) as caught_restore:
+                await port.restore(copy_key, wrong)
+            assert caught_restore.value.detail.code is ErrorCode.CONFLICT
+
+            target, data = await port.save_as(copy_key)
+            assert data["destination_path"].endswith(".ideaCon")
+            assert target.resolve() != port.model_files("m")[0].resolve()
+            assert target.is_file()
+            assert port.identity_store.resolve(target).model_id == saved.model_id
+
+            started = await port.started_instances("idea")
+            assert len(started) == 1
+            assert started[0].pid is not None
+            assert started[0].pid >= 1
+            assert started[0].program == "idea"
+
+    anyio.run(body)

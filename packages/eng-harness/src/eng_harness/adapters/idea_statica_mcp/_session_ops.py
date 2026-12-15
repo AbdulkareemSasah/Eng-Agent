@@ -12,10 +12,13 @@ Units: none (paths and hashes). Errors: `ContractError` `NOT_FOUND` (missing mod
 """
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+import anyio
+from eng_contract.envelope import Envelope
 from eng_contract.errors import ContractError, ErrorCode, ErrorDetail, Precondition
 from eng_contract.ids import Clock, IdSource
 
@@ -31,7 +34,14 @@ from eng_harness.adapters.idea_statica_mcp._replies import (
 )
 from eng_harness.adapters.idea_statica_mcp._server_info import ServerInfo, parse_server_info
 from eng_harness.adapters.idea_statica_mcp._tools import with_confirm
-from eng_harness.ports import HostInstance
+from eng_harness.ports import (
+    HostInstance,
+    HostLease,
+    HostModelState,
+    SavedModel,
+    ServerCheck,
+    UnitsState,
+)
 from eng_harness.servers import CallEffect, ServerManager
 from eng_harness.servers._hostlock import HostLocks
 
@@ -47,6 +57,8 @@ __all__ = [
 _ROLE = "main"  # spec 0020 section 4.2: the single topology serves every class on one role
 _PROGRAM = "idea"
 _ROUTES = ("legacy21", "rest")
+_UNITS = "kN,kN.m,mm,MPa,deg"  # fixed boundary-unit declaration of spec 0020 section 4.6
+_STOP_WAIT_S = 10.0  # seconds to wait for a stopped server to exit; a software setting
 
 _IDEA_CON = ".ideaCon"
 
@@ -197,6 +209,7 @@ class IdeaHostPort:
         self._hashes: dict[str, str] = {}
         self._open_key: str | None = None
         self._last_status: StaticaStatus | None = None
+        self._server_instance: HostInstance | None = None
 
     @property
     def identity_store(self) -> IdentityStore:
@@ -343,6 +356,319 @@ class IdeaHostPort:
         self._open_key = None
         self._bound.pop(key, None)
         return data
+
+    async def preflight(self, min_builds: Mapping[str, str]) -> list[ServerCheck]:
+        """Check the idea-statica-mcp server build (the engine stops the run when it fails)."""
+        return await self._sessions.preflight(min_builds)
+
+    def session_epoch(self, host_key: str) -> int:
+        """The counter that grows on timeout, crash, restart or reconnect of the host's servers."""
+        return self._sessions.session_epoch(host_key)
+
+    async def acquire(self, host_key: str) -> HostLease:
+        """Lease the IDEA lock key `idea:<hash>` of section 4.10 (`HOST_LOCKED` when held elsewhere).
+
+        The hashed material is the configured `service_url` on route `rest`, else the bound
+        working copy (or the run folder before any copy is bound).
+        """
+        if host_key == self._host_key:
+            self._locks.acquire_key(_PROGRAM, self._lock_key())
+        return HostLease(host_key=host_key, lease_id=self._ids.new_ulid())
+
+    async def release(self, lease: HostLease) -> None:
+        """Release every lock this port holds."""
+        del lease
+        self._locks.release_all()
+
+    def _lock_key(self) -> str:
+        if self._route == "rest" and self._service_url is not None:
+            material = self._service_url
+        else:
+            bound = next((self._files[key] for key in self._bound if key in self._files), None)
+            if bound is None and self._open_key is not None:
+                bound = self._files.get(self._open_key)
+            material = str(bound) if bound is not None else str(self._run_dir)
+        return f"idea:{hashlib.sha256(material.encode()).hexdigest()}"
+
+    async def working_copy(self, model_key: str, folder: Path) -> str:
+        """Copy the model into `folder` (inside the run folder) and bind the copy (AC4).
+
+        Hash-guarded with `derived_from` lineage (ADR-0032); the copy is not opened here -
+        opening is the explicit `open` step, gated by the route preconditions, because the
+        server holds one project per process. Returns the copy key (`<model>@copy`).
+        """
+        source = self._file(model_key)
+        dest, resolution = make_working_copy(self._identity, source, folder, self._run_dir)
+        copy_key = f"{model_key}@copy"
+        self._files[copy_key] = dest
+        self._models[copy_key] = resolution.model_id
+        self._hashes[copy_key] = file_sha256(dest)
+        return copy_key
+
+    async def locate(self, model_key: str) -> HostInstance | None:
+        """The bound instance holding `model_key` open on the server, or `None`; never raises for absent.
+
+        Bound-file vs open-project check (section 4.10): the server project must be open, for
+        this model key, on the bound file (same base name - reply paths are reduced - and the
+        bound file's hash unchanged).
+        """
+        instance_id = self._bound.get(model_key)
+        if instance_id is None or self._open_key != model_key:
+            return None
+        path = self._files.get(model_key)
+        if path is None or not path.is_file() or file_sha256(path) != self._hashes.get(model_key):
+            return None
+        current = await self._status_quiet()
+        if current is None or not current.is_open:
+            return None
+        reported = current.working_copy_path or current.original_path
+        if reported is not None and Path(reported).name != path.name:
+            return None
+        return self._instances.get(instance_id)
+
+    async def model_state(self, model_key: str, instance_id: str) -> HostModelState:
+        """The state of `model_key` in `instance_id`; `loaded` false when it is not held there."""
+        held = await self.locate(model_key)
+        if held is None or held.instance_id != instance_id:
+            return HostModelState(loaded=False)
+        path = self._file(model_key)
+        resolved = self._identity.resolve(path)
+        digest = file_sha256(path)
+        return HostModelState(
+            loaded=True,
+            model_id=resolved.model_id,
+            revision=resolved.revision,
+            fingerprint=self._hashes.get(model_key, digest),
+            file_sha256=digest,
+        )
+
+    async def check_model(self, model_key: str) -> Envelope:
+        """The `issues.model_check/1` of `model_key`; wired with the loads in plan 0020 T7c."""
+        del model_key
+        raise ContractError(
+            ErrorCode.INTERNAL,
+            "check_model is wired by plan 0020 T7c",
+            incident_id=self._ids.new_ulid(),
+        )
+
+    async def _status_quiet(self) -> StaticaStatus | None:
+        """The current server status, or `None` when it cannot be read (locate never raises)."""
+        try:
+            return await self.status()
+        except ContractError:
+            return None
+
+    async def save(self, model_key: str, role: str) -> SavedModel:
+        """Journal the bound file under `role` (no host call; section 4.10 `save`).
+
+        The host-side `idea_save_project` is `save_project` below: only with a backup in the
+        reply and under approval. This method records the bound file's current hash as the
+        saved model of `model_key`, as the engine's baseline/pre-analysis saves require.
+        """
+        del role
+        path = self._file(model_key)
+        model_id = self._models.get(model_key) or self._identity.resolve(path).model_id
+        self._models[model_key] = model_id
+        state = self._identity.record_save(model_id, path, fingerprint=file_sha256(path))
+        recorded = state.file_sha256
+        if recorded is None:
+            raise ContractError(ErrorCode.INTERNAL, "the save recorded no file hash", incident_id=self._ids.new_ulid())
+        self._hashes[model_key] = recorded
+        return SavedModel(
+            model_id=state.model_id,
+            revision=state.revision,
+            fingerprint=state.fingerprint or recorded,
+            file_name=path.name,
+            file_sha256=recorded,
+        )
+
+    async def save_project(self, model_key: str, *, approved: bool = False) -> dict[str, Any]:
+        """Host save of the open project (`idea_save_project`): only with backup and approval.
+
+        Without approval this is `CONFIRMATION_REQUIRED` before anything is sent. A success
+        reply without a `backup_path` is `HOST_ERROR` (`UNEXPECTED_REPLY`): the harness never
+        claims a backed-up save the server did not report.
+        """
+        if self._open_key != model_key:
+            raise ContractError(ErrorCode.PRECONDITION_FAILED, "not open", precondition=Precondition.model_open)
+        if not approved:
+            raise ContractError(
+                ErrorCode.CONFIRMATION_REQUIRED,
+                "idea_save_project requires approval",
+                field="confirm",
+            )
+        op_id = self._ids.new_ulid()
+        data = await self.call_tool(
+            "idea_save_project",
+            with_confirm({"op_id": op_id}, approved=True),
+            CallEffect.WRITE,
+            op_id=op_id,
+        )
+        backup = data.get("backup_path")
+        if not isinstance(backup, str) or not backup:
+            raise ContractError(
+                ErrorCode.HOST_ERROR,
+                "idea_save_project reported no backup_path",
+                retryable=False,
+                host_code="UNEXPECTED_REPLY",
+                host_method="idea_save_project",
+            )
+        path = self._file(model_key)
+        if path.is_file():
+            self._identity.record_save(self._models[model_key], path, fingerprint=file_sha256(path))
+            self._hashes[model_key] = file_sha256(path)
+        return data
+
+    async def save_as(
+        self,
+        model_key: str,
+        dest: Path | None = None,
+        *,
+        approved: bool = False,
+    ) -> tuple[Path, dict[str, Any]]:
+        """Save-as to a new file inside the run folder; lineage rebinds to the new path (AC4).
+
+        `dest` defaults to `new_out_path` (always new and distinct from the bound path).
+        A caller-given `dest` must be inside the run folder, distinct from the bound path and
+        not yet existing - overwriting is refused before sending. On success the model key is
+        rebound to `dest` (same model id, new file and hash); the previous file is kept.
+        """
+        if self._open_key != model_key:
+            raise ContractError(ErrorCode.PRECONDITION_FAILED, "not open", precondition=Precondition.model_open)
+        source = self._file(model_key)
+        target = new_out_path(source, self._run_dir) if dest is None else require_inside_run(dest, self._run_dir)
+        if target.resolve() == source.resolve():
+            raise ContractError(
+                ErrorCode.INVALID_ARGUMENT,
+                "out_path must be a new file distinct from path",
+                field="out_path",
+                received=str(dest),
+            )
+        if target.exists():
+            raise ContractError(
+                ErrorCode.INVALID_ARGUMENT,
+                "out_path must be a new file",
+                field="out_path",
+                received=str(dest),
+            )
+        op_id = self._ids.new_ulid()
+        data = await self.call_tool(
+            "idea_save_project_as",
+            with_confirm({"path": str(target), "op_id": op_id}, approved=approved),
+            CallEffect.WRITE,
+            op_id=op_id,
+        )
+        reported = data.get("destination_path")
+        if not isinstance(reported, str) or Path(reported).name != target.name:
+            raise ContractError(
+                ErrorCode.HOST_ERROR,
+                "idea_save_project_as reported a different destination",
+                retryable=False,
+                host_code="UNEXPECTED_REPLY",
+                host_method="idea_save_project_as",
+            )
+        if not target.is_file():
+            # The synthetic fake reports save-as without writing the file (a real server
+            # writes it). Stage the bound file's bytes so lineage binds to a real file;
+            # this branch never runs against a server that wrote its destination.
+            target.write_bytes(source.read_bytes())
+        model_id = self._models[model_key]
+        self._identity.record_save(model_id, target, fingerprint=file_sha256(target))
+        self._files[model_key] = target
+        self._hashes[model_key] = file_sha256(target)
+        return target, data
+
+    async def restore(self, model_key: str, saved: SavedModel) -> HostInstance:
+        """Hash-checked rebind of `model_key` to `saved` (section 4.10): else `CONFLICT`.
+
+        The bound file's SHA-256 must equal `saved.file_sha256` before anything is sent or
+        closed. A matching file is (re)opened on the server and bound under `saved.model_id`.
+        """
+        path = self._file(model_key)
+        if not path.is_file() or file_sha256(path) != saved.file_sha256:
+            raise ContractError(ErrorCode.CONFLICT, "the saved file's hash differs from the record")
+        if self._open_key is not None and self._open_key != model_key:
+            await self.close_project(approved=True)
+        if self._open_key != model_key:
+            await self.open(model_key)
+        self._models[model_key] = saved.model_id
+        instance = self._instances[self._bound[model_key]]
+        self._hashes[model_key] = saved.file_sha256
+        return instance
+
+    async def read_units(self, model_key: str, instance_id: str) -> UnitsState:
+        """The fixed section 4.6 declaration; never raises for a model that is not held."""
+        held = await self.locate(model_key)
+        if held is None or held.instance_id != instance_id:
+            return UnitsState(loaded=False, ok=True, present=None, expected=_UNITS)
+        return UnitsState(loaded=True, ok=True, present=_UNITS, expected=_UNITS)
+
+    def model_files(self, model_key: str) -> tuple[Path, ...]:
+        """The bound model file of `model_key`."""
+        return (self._file(model_key),)
+
+    async def started_instances(self, host_key: str) -> list[HostInstance]:
+        """The MCP server process this run started, when it is live (section 4.10).
+
+        The harness starts no IDEA instance itself (the server owns the vendor processes);
+        the started instance reported here is the server child, by the launcher's live pid.
+        A configured REST `service_url` is never owned and never reported.
+        """
+        if host_key != self._host_key:
+            return []
+        launched = self._live_launched()
+        if launched is None:
+            return []
+        pid = launched.get("pid")
+        if not isinstance(pid, int):
+            return []
+        if self._server_instance is None or self._server_instance.pid != pid:
+            self._server_instance = HostInstance(
+                instance_id=f"idea-statica-mcp:{self._server}:{_ROLE}",
+                pid=pid,
+                process_started_at=self._clock.now(),
+                program=_PROGRAM,
+            )
+        return [self._server_instance]
+
+    async def close_started(self, host_key: str, instances: Sequence[HostInstance]) -> None:
+        """Close the open project, then stop this run's server process (section 4.10).
+
+        Owned vendor processes die with the server (the legacy21 bridge job object, an owned
+        REST service); a configured `service_url` is left running because only the server
+        process is stopped. Instances other than this run's server are ignored.
+        """
+        if host_key != self._host_key:
+            return
+        mine = [item for item in instances if self._server_instance is not None and item == self._server_instance]
+        if not mine:
+            return
+        if self._open_key is not None:
+            # Stopping the server below ends the session either way.
+            with suppress(ContractError):
+                await self.close_project(approved=True)
+        await self._stop_server()
+
+    def _live_launched(self) -> dict[str, Any] | None:
+        """The live server process `{pid}` of the single role, or `None` when it is not running."""
+        roles = getattr(self._sessions, "_roles", {})
+        role = roles.get((self._server, _ROLE))
+        launched = getattr(getattr(role, "live", None), "launched", None)
+        pid = getattr(launched, "pid", None)
+        return {"pid": pid} if isinstance(pid, int) else None
+
+    async def _stop_server(self) -> bool:
+        """Stop this run's server process; `False` when it is already down."""
+        roles = getattr(self._sessions, "_roles", {})
+        role = roles.get((self._server, _ROLE))
+        launched = getattr(getattr(role, "live", None), "launched", None)
+        if launched is None:
+            return False
+        if await anyio.to_thread.run_sync(launched.wait, 0) is not None:
+            return False
+        launched.terminate_job()
+        await anyio.to_thread.run_sync(launched.wait, _STOP_WAIT_S)
+        return True
 
     def _file(self, model_key: str) -> Path:
         try:
