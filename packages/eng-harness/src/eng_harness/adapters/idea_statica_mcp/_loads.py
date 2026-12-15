@@ -24,35 +24,55 @@ and `NotImplementedGap` for a conversion request. Nothing is sent by the builder
 from __future__ import annotations
 
 import tomllib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from eng_contract.envelope import RefInput
 from eng_contract.errors import ContractError, ErrorCode
+from eng_contract.issues import ModelIssue, Severity
+from eng_contract.kinds.basis import DesignBasis
 from eng_contract.kinds.forces import MemberEndForce
 from eng_contract.params import ParamModel
 from eng_contract.refs import RecordSource, Ref, RefRule, resolve_ref
+from eng_contract.verdicts import Subject, SubjectKind
 from pydantic import Field, ValidationError
 
 from eng_harness.adapters.idea_statica_mcp import _gaps as gaps
+from eng_harness.adapters.idea_statica_mcp._replies import (
+    StaticaLoadEffect,
+    StaticaLoadPage,
+    StaticaLoadSegment,
+    parse_loads,
+)
 from eng_harness.adapters.idea_statica_mcp._tools import LoadEffectItem
+from eng_harness.servers import CallEffect
+
+if TYPE_CHECKING:
+    from eng_harness.adapters.idea_statica_mcp._session_ops import IdeaHostPort
 
 __all__ = [
     "COMPONENT_FIELDS",
     "FORCE_COMPONENTS",
+    "TOLERANCE_FIELD",
     "LoadEffectPlan",
     "LoadEntryPlan",
     "LoadMap",
     "LoadMapComponent",
     "LoadPlan",
+    "SetLoadEffectsResult",
     "build_items",
     "build_items_from_raw",
+    "canonical_effects",
+    "canonical_segment",
+    "compare_readback",
     "load_map_file",
     "load_shipped_map",
+    "readback_tolerance",
     "require_server_documented_map",
+    "set_load_effects",
 ]
 
 # Spec 0014 section 4.7 component list: IDEA component -> forces.member_end/1 CSI field.
@@ -340,3 +360,201 @@ def _refuse_literal_rows(plan: Mapping[str, Any]) -> None:
                     "literal force fields on a load entry are refused",
                     field="row",
                 )
+
+
+# --- set_load_effects with read-back (plan 0020 T7b; spec 0020 AC8, AC13) ---
+
+TOLERANCE_FIELD = "checks.readback_relative_tolerance_ratio"
+"""The frozen basis field carrying the read-back tolerance ratio; no default number exists."""
+
+
+@dataclass(frozen=True, slots=True)
+class SetLoadEffectsResult:
+    """Outcome of one `idea_set_load_effects` write and its read-back (AC8).
+
+    `issues` carries the read-back issues (empty on a clean read-back, `READBACK_MISMATCH` /
+    `READBACK_UNAVAILABLE` otherwise); the write's server `model_revision` is kept verbatim.
+    """
+
+    op_id: str
+    items: tuple[LoadEffectItem, ...]
+    read_back: tuple[dict[str, Any], ...]
+    issues: tuple[ModelIssue, ...]
+    tolerance_ratio: float | None
+    model_revision: int | None
+    provenance: Mapping[str, RefInput]
+
+
+def readback_tolerance(basis: DesignBasis) -> float | None:
+    """The confirmed `checks.readback_relative_tolerance_ratio` of `basis`, else `None` (no default)."""
+    field = basis.fields.get(TOLERANCE_FIELD)
+    if field is None or not field.confirmed:
+        return None
+    value = field.value
+    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
+
+
+def canonical_segment(segment: StaticaLoadSegment) -> dict[str, Any]:
+    """One read-back segment in the requested boundary vocabulary (kN / kN.m, AC13)."""
+    return {
+        "member_id": segment.member_id,
+        "position": segment.position,
+        "n_kN": segment.nx_kn,
+        "qy_kN": segment.vy_kn,
+        "qz_kN": segment.vz_kn,
+        "mx_kNm": segment.mx_knm,
+        "my_kNm": segment.my_knm,
+        "mz_kNm": segment.mz_knm,
+    }
+
+
+def canonical_effects(page: StaticaLoadPage) -> tuple[dict[str, Any], ...]:
+    """Every effect of a load page in canonical boundary units (AC13)."""
+    return tuple(
+        {
+            "name": effect.name,
+            "connection_id": effect.connection_id,
+            "segments": [canonical_segment(segment) for segment in effect.segments],
+        }
+        for effect in page.items
+    )
+
+
+def compare_readback(
+    requested: Sequence[LoadEffectItem],
+    page: StaticaLoadPage,
+    *,
+    tolerance_ratio: float | None,
+    connection_id: str,
+) -> list[ModelIssue]:
+    """Read-back issues for the written items (AC8); `READBACK_UNAVAILABLE` without a tolerance.
+
+    The first read-back effect of each name governs (the server replaces same-name effects, so
+    a name reads back once). A field differs when its absolute error exceeds the relative
+    tolerance times the requested magnitude (1.0 as the scale for a requested zero).
+    """
+    subject = Subject(kind=SubjectKind.JOINT, id=connection_id, station_mm=None, case=None)
+    if tolerance_ratio is None or tolerance_ratio <= 0:
+        return [
+            ModelIssue(
+                severity=Severity.ERROR,
+                code="READBACK_UNAVAILABLE",
+                subject=subject,
+                message=f"no read-back tolerance ({TOLERANCE_FIELD})",
+            )
+        ]
+    got_by_name: dict[str, StaticaLoadEffect] = {}
+    for effect in page.items:
+        got_by_name.setdefault(effect.name, effect)
+    issues: list[ModelIssue] = []
+    for item in requested:
+        seen = got_by_name.get(item.load_effect_name)
+        segment = None
+        if seen is not None:
+            segment = next(
+                (
+                    row
+                    for row in seen.segments
+                    if row.member_id == item.member_id and float(row.position) == float(item.position)
+                ),
+                None,
+            )
+        if seen is None or segment is None:
+            issues.append(
+                ModelIssue(
+                    severity=Severity.ERROR,
+                    code="READBACK_MISMATCH",
+                    subject=subject,
+                    message=(
+                        f"effect {item.load_effect_name!r} member {item.member_id} "
+                        f"position {item.position} is absent on read-back"
+                    ),
+                )
+            )
+            continue
+        got = canonical_segment(segment)
+        for component in FORCE_COMPONENTS:
+            boundary = _BOUNDARY_FIELDS[component]
+            wanted = float(getattr(item, boundary))
+            actual = float(got[boundary])
+            scale = abs(wanted) if wanted != 0.0 else 1.0
+            if abs(actual - wanted) > tolerance_ratio * scale:
+                issues.append(
+                    ModelIssue(
+                        severity=Severity.ERROR,
+                        code="READBACK_MISMATCH",
+                        subject=subject,
+                        message=(
+                            f"effect {item.load_effect_name!r} member {item.member_id} "
+                            f"position {item.position} field {boundary} reads {actual}, requested {wanted}"
+                        ),
+                    )
+                )
+    return issues
+
+
+async def set_load_effects(
+    *,
+    port: IdeaHostPort,
+    plan: LoadPlan,
+    load_map: LoadMap,
+    source: RecordSource,
+    current_revision: Callable[[str], int | None],
+    basis: DesignBasis,
+    op_id: str,
+) -> SetLoadEffectsResult:
+    """Write the plan's loads with `op_id`, then read them back and compare (AC8).
+
+    The write goes to `idea_set_load_effects`; the read-back through
+    `idea_list_load_effects` (all pages) is compared within the basis tolerance
+    `checks.readback_relative_tolerance_ratio` read from `basis` - no default number is
+    invented. A mismatch does not hide the write: it is returned as read-back issues for
+    `check_model` to surface, and the engine reconciles the write rather than keeping it
+    silently (spec 0020 section 4.8).
+    """
+    items, provenance = build_items(plan=plan, load_map=load_map, source=source, current_revision=current_revision)
+    payload = {
+        "items": [_item_payload(item) for item in items],
+        "op_id": op_id,
+    }
+    data = await port.call_tool("idea_set_load_effects", payload, CallEffect.WRITE, op_id=op_id)
+    revision = data.get("model_revision")
+    page = await _read_all_loads(port, plan.connection_id)
+    tolerance = readback_tolerance(basis)
+    issues = compare_readback(items, page, tolerance_ratio=tolerance, connection_id=plan.connection_id)
+    return SetLoadEffectsResult(
+        op_id=op_id,
+        items=tuple(items),
+        read_back=canonical_effects(page),
+        issues=tuple(issues),
+        tolerance_ratio=tolerance,
+        model_revision=revision if isinstance(revision, int) and not isinstance(revision, bool) else None,
+        provenance=provenance,
+    )
+
+
+def _item_payload(item: LoadEffectItem) -> dict[str, Any]:
+    """One item's wire payload; an integral position goes as a JSON integer (server writes int)."""
+    payload = item.model_dump(mode="json", by_alias=True)
+    if float(item.position).is_integer():
+        payload["position"] = int(item.position)
+    return payload
+
+
+async def _read_all_loads(port: IdeaHostPort, connection_id: str) -> StaticaLoadPage:
+    """Every `idea_list_load_effects` page for one connection, merged in page order."""
+    merged: list[StaticaLoadEffect] = []
+    offset = 0
+    total = 0
+    while True:
+        data = await port.call_tool(
+            "idea_list_load_effects",
+            {"connection_id": connection_id, "limit": 500, "offset": offset},
+            CallEffect.READ,
+        )
+        page = parse_loads(data)
+        merged.extend(page.items)
+        total = page.total
+        if not page.has_more or len(merged) >= total:
+            return StaticaLoadPage(items=merged, total=total, offset=0, limit=max(1, len(merged)), has_more=False)
+        offset += page.limit

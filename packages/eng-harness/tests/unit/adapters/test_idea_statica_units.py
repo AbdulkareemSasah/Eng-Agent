@@ -52,3 +52,91 @@ def test_declared_units_and_status() -> None:
         routed = idea_statica_mcp_allowlist(route)
         assert routed.descriptor("idea_list_load_effects").unit_header == header
         assert routed.unit_scale == allowlist.unit_scale
+
+
+def test_read_back_loads_canonical() -> None:
+    """AC13/AC8: read-back segments map to canonical kN / kN.m; tolerance comes from the basis."""
+    from eng_contract.kinds.basis import BasisField, DesignBasis
+
+    from eng_harness.adapters.idea_statica_mcp import _loads as loads
+    from eng_harness.adapters.idea_statica_mcp._replies import parse_loads
+    from eng_harness.adapters.idea_statica_mcp._tools import LoadEffectItem
+
+    page = parse_loads(
+        {
+            "items": [
+                {
+                    "name": "LE1",
+                    "id": None,
+                    "active": True,
+                    "segments": [
+                        {
+                            "member_id": 7,
+                            "position": 0,
+                            "nx_kN": 10.0,
+                            "vy_kN": 1.0,
+                            "vz_kN": -2.0,
+                            "mx_kNm": 0.5,
+                            "my_kNm": 3.0,
+                            "mz_kNm": -4.0,
+                        }
+                    ],
+                    "connection_id": "00000000-0000-0000-0000-000000000001",
+                    "connection_name": "synthetic-connection",
+                    "segment_count": 1,
+                }
+            ],
+            "total": 1,
+            "offset": 0,
+            "limit": 200,
+            "has_more": False,
+        }
+    )
+    canonical = loads.canonical_effects(page)
+    assert canonical[0]["name"] == "LE1"
+    segment = canonical[0]["segments"][0]
+    # Read-back vocabulary (nx/vy/vz) becomes the requested canonical vocabulary, values unchanged.
+    assert segment == {
+        "member_id": 7,
+        "position": 0,
+        "n_kN": 10.0,
+        "qy_kN": 1.0,
+        "qz_kN": -2.0,
+        "mx_kNm": 0.5,
+        "my_kNm": 3.0,
+        "mz_kNm": -4.0,
+    }
+
+    item = LoadEffectItem(
+        connection_id="00000000-0000-0000-0000-000000000001",
+        load_effect_name="LE1",
+        member_id=7,
+        position=0,
+        n_kN=10.0,
+        qy_kN=1.0,
+        qz_kN=-2.0,
+        mx_kNm=0.5,
+        my_kNm=3.0,
+        mz_kNm=-4.0,
+    )
+    assert loads.compare_readback([item], page, tolerance_ratio=0.001, connection_id=item.connection_id) == []
+    mismatched = loads.compare_readback([item], page, tolerance_ratio=0.0, connection_id=item.connection_id)
+    assert [issue.code for issue in mismatched] == ["READBACK_UNAVAILABLE"]
+
+    def _basis(value: object, *, confirmed: bool = True) -> DesignBasis:
+        return DesignBasis(
+            template=None,
+            fields={
+                "checks.readback_relative_tolerance_ratio": BasisField(
+                    value=value,
+                    unit="1",
+                    source="engineer:test@2026-01-01T00:00:00.000Z",
+                    confirmed=confirmed,
+                    citation=None,
+                )
+            },
+        )
+
+    assert loads.readback_tolerance(_basis(0.002)) == 0.002
+    assert loads.readback_tolerance(_basis(0.002, confirmed=False)) is None
+    assert loads.readback_tolerance(DesignBasis(template=None, fields={})) is None

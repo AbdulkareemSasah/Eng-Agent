@@ -14,6 +14,7 @@ Units: none (paths and hashes). Errors: `ContractError` `NOT_FOUND` (missing mod
 import hashlib
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +60,18 @@ _PROGRAM = "idea"
 _ROUTES = ("legacy21", "rest")
 _UNITS = "kN,kN.m,mm,MPa,deg"  # fixed boundary-unit declaration of spec 0020 section 4.6
 _STOP_WAIT_S = 10.0  # seconds to wait for a stopped server to exit; a software setting
+
+
+@dataclass(frozen=True, slots=True)
+class _LoadsIntegrity:
+    """Last `set_load_effects` record kept for `check_model` (spec 0020 sections 4.7, 4.10)."""
+
+    requested: tuple[Mapping[str, Any], ...]
+    got: tuple[Mapping[str, Any], ...]
+    tolerance_ratio: float | None
+    connection: str
+    issues: tuple[Any, ...]
+
 
 _IDEA_CON = ".ideaCon"
 
@@ -210,6 +223,7 @@ class IdeaHostPort:
         self._open_key: str | None = None
         self._last_status: StaticaStatus | None = None
         self._server_instance: HostInstance | None = None
+        self._loads_integrity: dict[str, _LoadsIntegrity] = {}
 
     @property
     def identity_store(self) -> IdentityStore:
@@ -577,6 +591,54 @@ class IdeaHostPort:
         self._files[model_key] = target
         self._hashes[model_key] = file_sha256(target)
         return target, data
+
+    async def set_load_effects(
+        self,
+        model_key: str,
+        *,
+        plan: Any,
+        load_map: Any,
+        source: Any,
+        current_revision: Any,
+        basis: Any,
+        op_id: str | None = None,
+    ) -> Any:
+        """Write loads through `_loads.set_load_effects` and remember the read-back (AC8).
+
+        The read-back issues and the requested/got effects are kept per model key so
+        `check_model` (T7c) returns the server issues plus these harness read-back issues.
+        Requires this model key to be the open project (`PRECONDITION_FAILED`, model_open).
+        """
+        from eng_harness.adapters.idea_statica_mcp import _loads as loads
+
+        if self._open_key != model_key:
+            raise ContractError(ErrorCode.PRECONDITION_FAILED, "not open", precondition=Precondition.model_open)
+        result = await loads.set_load_effects(
+            port=self,
+            plan=plan,
+            load_map=load_map,
+            source=source,
+            current_revision=current_revision,
+            basis=basis,
+            op_id=op_id or self._ids.new_ulid(),
+        )
+        self._loads_integrity[model_key] = _LoadsIntegrity(
+            requested=tuple(dict(item.model_dump(mode="json", by_alias=True)) for item in result.items),
+            got=tuple(dict(effect) for effect in result.read_back),
+            tolerance_ratio=result.tolerance_ratio,
+            connection=plan.connection_id,
+            issues=tuple(result.issues),
+        )
+        return result
+
+    def readback_issues(self, model_key: str) -> tuple[Any, ...]:
+        """The read-back issues of the last `set_load_effects` of `model_key` (empty when none)."""
+        held = self._loads_integrity.get(model_key)
+        return () if held is None else held.issues
+
+    def last_set_loads(self, model_key: str) -> _LoadsIntegrity | None:
+        """The integrity record of the last `set_load_effects` of `model_key`, or `None`."""
+        return self._loads_integrity.get(model_key)
 
     async def restore(self, model_key: str, saved: SavedModel) -> HostInstance:
         """Hash-checked rebind of `model_key` to `saved` (section 4.10): else `CONFLICT`.
