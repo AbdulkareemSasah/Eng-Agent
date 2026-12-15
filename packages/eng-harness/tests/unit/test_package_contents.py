@@ -86,6 +86,17 @@ def test_sap2000_fake_not_shipped(tmp_path: Path) -> None:
     assert not [n for n in names if {"tests", "fakes", "sap2000_mcp"} <= set(n.split("/"))]
 
 
+def test_revit_mcp_no_fakes_shipped(tmp_path: Path) -> None:
+    """AC25 (plan 0019 T2): the synthetic revit-mcp fake under tests/ is never part of the built wheel."""
+    fake = PACKAGE_ROOT / "tests" / "fakes" / "revit_mcp"
+    assert (fake / "server.py").is_file()
+    assert (fake / "schemas.json").is_file()
+    names = _built_wheel_names(tmp_path)
+    assert "eng_harness/adapters/revit/_allowlist_mcp.toml" in names
+    # All three components: the shipped adapter package also names revit.
+    assert not [n for n in names if {"tests", "fakes", "revit_mcp"} <= set(n.split("/"))]
+
+
 def test_generic_fake_not_shipped(tmp_path: Path) -> None:
     """AC14 (plan 0022 T2): the synthetic generic-mcp fake under tests/ is never part of the built wheel."""
     fake = PACKAGE_ROOT / "tests" / "fakes" / "generic_mcp"

@@ -1,0 +1,1110 @@
+{
+ "revit_mcp_commit": "f07b31ec17d8c10f560000f48020027c79f8e858",
+ "source": "revit-mcp tool registry at the pinned commit (version 1.0.0rc1): the 31 input schemas below are copied unchanged from ToolDef.input_schema, obtained by running the checkout's existing venv python (PYTHONDONTWRITEBYTECODE=1, working directory outside the checkout) and reading revit_mcp.tools.registry.all_defs(); toolset, server timeout class, output kind, summary and annotations are the registry/server _meta values for the same tools. No server code is copied (ADR-0037 item 3); this file is the documented interface, as tests/fakes/sap2000_mcp/schemas.json is for sap2000-mcp.",
+ "tools": [
+  {
+   "name": "revit_apply_document_checkpoint",
+   "toolset": "file",
+   "timeout_class": "normal",
+   "output_kind": "revit.write/1",
+   "annotations": {
+    "read_only_hint": false,
+    "destructive_hint": true,
+    "idempotent_hint": true,
+    "open_world_hint": false
+   },
+   "description": "Restore a checkpoint (destructive: later state is lost).",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "checkpoint": {
+      "type": "object"
+     },
+     "op_id": {
+      "type": "string",
+      "description": "Idempotency key: same inputs replay, different inputs conflict."
+     },
+     "dry_run": {
+      "type": "boolean",
+      "description": "Preview the change set inside a rolled-back group.",
+      "default": false
+     },
+     "confirm": {
+      "type": "boolean",
+      "description": "Required for destructive tools, with in-Revit approval.",
+      "default": false
+     }
+    },
+    "required": [
+     "checkpoint",
+     "op_id"
+    ],
+    "additionalProperties": false
+   },
+   "destructive": true,
+   "read_only": false
+  },
+  {
+   "name": "revit_check_model",
+   "toolset": "core",
+   "timeout_class": "normal",
+   "output_kind": "revit.check_model/1",
+   "annotations": {
+    "read_only_hint": true,
+    "destructive_hint": false,
+    "idempotent_hint": false,
+    "open_world_hint": false
+   },
+   "description": "Model integrity findings for the fixed \u00a712 code list; never judges code compliance.",
+   "input_schema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": true
+  },
+  {
+   "name": "revit_create_family_type",
+   "toolset": "families",
+   "timeout_class": "long",
+   "output_kind": "revit.write/1",
+   "annotations": {
+    "read_only_hint": false,
+    "destructive_hint": false,
+    "idempotent_hint": true,
+    "open_world_hint": false
+   },
+   "description": "Duplicate a family's parameter set under a new type name.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "family": {
+         "type": "object"
+        },
+        "name": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "family",
+        "name"
+       ]
+      }
+     },
+     "op_id": {
+      "type": "string",
+      "description": "Idempotency key: same inputs replay, different inputs conflict."
+     },
+     "dry_run": {
+      "type": "boolean",
+      "default": false
+     },
+     "confirm": {
+      "type": "boolean",
+      "default": false
+     }
+    },
+    "required": [
+     "items",
+     "op_id"
+    ],
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": false
+  },
+  {
+   "name": "revit_find_elements",
+   "toolset": "read",
+   "timeout_class": "normal",
+   "output_kind": "revit.find_elements/1",
+   "annotations": {
+    "read_only_hint": true,
+    "destructive_hint": false,
+    "idempotent_hint": false,
+    "open_world_hint": false
+   },
+   "description": "Search elements by name and parameter values within the filters.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "category": {
+      "description": "{\"builtin\": ...} (a BuiltInCategory name) or {\"name\": ...}.",
+      "type": "object"
+     },
+     "level": {
+      "description": "{\"unique_id\": ...} or {\"name\": ...}.",
+      "type": "object"
+     },
+     "name_contains": {
+      "type": "string"
+     },
+     "parameter": {
+      "type": "object",
+      "properties": {
+       "parameter": {
+        "description": "{\"builtin\": ...}, {\"guid\": ...} or {\"name\": ...} (\u00a79.3).",
+        "type": "object"
+       },
+       "value_equals": {
+        "description": "Required value to compare against (string, number or boolean)."
+       }
+      },
+      "additionalProperties": false
+     },
+     "offset": {
+      "type": "integer",
+      "description": "Zero-based start within total.",
+      "default": 0
+     },
+     "limit": {
+      "type": "integer",
+      "description": "Rows to return (default 200, ceiling 5000).",
+      "default": 200
+     }
+    },
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": true
+  },
+  {
+   "name": "revit_get_change_impact",
+   "toolset": "file",
+   "timeout_class": "normal",
+   "output_kind": "revit.get_change_impact/1",
+   "annotations": {
+    "read_only_hint": true,
+    "destructive_hint": false,
+    "idempotent_hint": false,
+    "open_world_hint": false
+   },
+   "description": "Elements the server created, for a change survey.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "offset": {
+      "type": "integer",
+      "description": "Zero-based start within total.",
+      "default": 0
+     },
+     "limit": {
+      "type": "integer",
+      "description": "Rows to return (default 200, ceiling 5000).",
+      "default": 200
+     }
+    },
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": true
+  },
+  {
+   "name": "revit_get_element_parameters",
+   "toolset": "read",
+   "timeout_class": "normal",
+   "output_kind": "revit.get_element_parameters/1",
+   "annotations": {
+    "read_only_hint": true,
+    "destructive_hint": false,
+    "idempotent_hint": false,
+    "open_world_hint": false
+   },
+   "description": "Every parameter of one element, with metric values.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "element": {
+      "description": "{\"unique_id\": ...} or {\"element_id\": ...} (64-bit).",
+      "type": "object"
+     }
+    },
+    "required": [
+     "element"
+    ],
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": true
+  },
+  {
+   "name": "revit_get_elements",
+   "toolset": "read",
+   "timeout_class": "normal",
+   "output_kind": "revit.get_elements/1",
+   "annotations": {
+    "read_only_hint": true,
+    "destructive_hint": false,
+    "idempotent_hint": false,
+    "open_world_hint": false
+   },
+   "description": "Full detail for an explicit batch of elements, with metric parameters.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "elements": {
+      "type": "array",
+      "items": {
+       "description": "{\"unique_id\": ...} or {\"element_id\": ...} (64-bit).",
+       "type": "object"
+      }
+     }
+    },
+    "required": [
+     "elements"
+    ],
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": true
+  },
+  {
+   "name": "revit_get_model_status",
+   "toolset": "core",
+   "timeout_class": "fast",
+   "output_kind": "revit.model_status/1",
+   "annotations": {
+    "read_only_hint": true,
+    "destructive_hint": false,
+    "idempotent_hint": false,
+    "open_world_hint": false
+   },
+   "description": "Active document identity (model_id), path, revision, dirty flag, worksharing state, and active view.",
+   "input_schema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": true
+  },
+  {
+   "name": "revit_get_model_warnings",
+   "toolset": "read",
+   "timeout_class": "fast",
+   "output_kind": "revit.get_model_warnings/1",
+   "annotations": {
+    "read_only_hint": true,
+    "destructive_hint": false,
+    "idempotent_hint": false,
+    "open_world_hint": false
+   },
+   "description": "Live model warnings, grouped by description.",
+   "input_schema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": true
+  },
+  {
+   "name": "revit_get_project_units",
+   "toolset": "file",
+   "timeout_class": "normal",
+   "output_kind": "revit.get_project_units/1",
+   "annotations": {
+    "read_only_hint": true,
+    "destructive_hint": false,
+    "idempotent_hint": false,
+    "open_world_hint": false
+   },
+   "description": "The project display units.",
+   "input_schema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": true
+  },
+  {
+   "name": "revit_get_server_info",
+   "toolset": "core",
+   "timeout_class": "fast",
+   "output_kind": "revit.server_info/1",
+   "annotations": {
+    "read_only_hint": true,
+    "destructive_hint": false,
+    "idempotent_hint": false,
+    "open_world_hint": false
+   },
+   "description": "Server, add-in and Revit versions; enabled toolsets; connection state; running instances; capability flags; saved plan count.",
+   "input_schema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": true
+  },
+  {
+   "name": "revit_get_type_parameters",
+   "toolset": "read",
+   "timeout_class": "normal",
+   "output_kind": "revit.get_type_parameters/1",
+   "annotations": {
+    "read_only_hint": true,
+    "destructive_hint": false,
+    "idempotent_hint": false,
+    "open_world_hint": false
+   },
+   "description": "Every parameter of an element type, directly or via an element.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "element": {
+      "description": "{\"unique_id\": ...} or {\"element_id\": ...} (64-bit).",
+      "type": "object"
+     },
+     "type": {
+      "description": "{\"unique_id\": ...} or {\"family\": ..., \"type\": ...}.",
+      "type": "object"
+     }
+    },
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": true
+  },
+  {
+   "name": "revit_list_change_records",
+   "toolset": "file",
+   "timeout_class": "normal",
+   "output_kind": "revit.list_change_records/1",
+   "annotations": {
+    "read_only_hint": true,
+    "destructive_hint": false,
+    "idempotent_hint": false,
+    "open_world_hint": false
+   },
+   "description": "Change records of the model.",
+   "input_schema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": true
+  },
+  {
+   "name": "revit_list_document_checkpoints",
+   "toolset": "file",
+   "timeout_class": "normal",
+   "output_kind": "revit.list_document_checkpoints/1",
+   "annotations": {
+    "read_only_hint": true,
+    "destructive_hint": false,
+    "idempotent_hint": false,
+    "open_world_hint": false
+   },
+   "description": "Saved checkpoints with their revisions.",
+   "input_schema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": true
+  },
+  {
+   "name": "revit_list_elements",
+   "toolset": "read",
+   "timeout_class": "normal",
+   "output_kind": "revit.list_elements/1",
+   "annotations": {
+    "read_only_hint": true,
+    "destructive_hint": false,
+    "idempotent_hint": false,
+    "open_world_hint": false
+   },
+   "description": "Elements filtered by category, level, family or type; deterministic paging.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "category": {
+      "description": "{\"builtin\": ...} (a BuiltInCategory name) or {\"name\": ...}.",
+      "type": "object"
+     },
+     "level": {
+      "description": "{\"unique_id\": ...} or {\"name\": ...}.",
+      "type": "object"
+     },
+     "type": {
+      "description": "{\"unique_id\": ...} or {\"family\": ..., \"type\": ...}.",
+      "type": "object"
+     },
+     "offset": {
+      "type": "integer",
+      "description": "Zero-based start within total.",
+      "default": 0
+     },
+     "limit": {
+      "type": "integer",
+      "description": "Rows to return (default 200, ceiling 5000).",
+      "default": 200
+     }
+    },
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": true
+  },
+  {
+   "name": "revit_list_families",
+   "toolset": "families",
+   "timeout_class": "normal",
+   "output_kind": "revit.list_families/1",
+   "annotations": {
+    "read_only_hint": true,
+    "destructive_hint": false,
+    "idempotent_hint": false,
+    "open_world_hint": false
+   },
+   "description": "Loaded families with category and type counts; deterministic paging.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "category": {
+      "type": "object",
+      "description": "{\"builtin\": ...} or {\"name\": ...} to filter."
+     },
+     "offset": {
+      "type": "integer",
+      "description": "Zero-based start within total.",
+      "default": 0
+     },
+     "limit": {
+      "type": "integer",
+      "description": "Rows to return (default 200, ceiling 5000).",
+      "default": 200
+     }
+    },
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": true
+  },
+  {
+   "name": "revit_list_family_types",
+   "toolset": "families",
+   "timeout_class": "normal",
+   "output_kind": "revit.list_family_types/1",
+   "annotations": {
+    "read_only_hint": true,
+    "destructive_hint": false,
+    "idempotent_hint": false,
+    "open_world_hint": false
+   },
+   "description": "Family types, optionally filtered to one family; deterministic paging.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "family": {
+      "type": "object",
+      "description": "{\"name\": ...} to filter to one family."
+     },
+     "offset": {
+      "type": "integer",
+      "description": "Zero-based start within total.",
+      "default": 0
+     },
+     "limit": {
+      "type": "integer",
+      "description": "Rows to return (default 200, ceiling 5000).",
+      "default": 200
+     }
+    },
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": true
+  },
+  {
+   "name": "revit_list_grids",
+   "toolset": "read",
+   "timeout_class": "normal",
+   "output_kind": "revit.list_grids/1",
+   "annotations": {
+    "read_only_hint": true,
+    "destructive_hint": false,
+    "idempotent_hint": false,
+    "open_world_hint": false
+   },
+   "description": "Grids in deterministic order.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "offset": {
+      "type": "integer",
+      "description": "Zero-based start within total.",
+      "default": 0
+     },
+     "limit": {
+      "type": "integer",
+      "description": "Rows to return (default 200, ceiling 5000).",
+      "default": 200
+     }
+    },
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": true
+  },
+  {
+   "name": "revit_list_levels",
+   "toolset": "read",
+   "timeout_class": "normal",
+   "output_kind": "revit.list_levels/1",
+   "annotations": {
+    "read_only_hint": true,
+    "destructive_hint": false,
+    "idempotent_hint": false,
+    "open_world_hint": false
+   },
+   "description": "Levels with metric elevations, in deterministic order.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "offset": {
+      "type": "integer",
+      "description": "Zero-based start within total.",
+      "default": 0
+     },
+     "limit": {
+      "type": "integer",
+      "description": "Rows to return (default 200, ceiling 5000).",
+      "default": 200
+     }
+    },
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": true
+  },
+  {
+   "name": "revit_list_structural_columns",
+   "toolset": "structure_read",
+   "timeout_class": "normal",
+   "output_kind": "revit.list_structural_columns/1",
+   "annotations": {
+    "read_only_hint": true,
+    "destructive_hint": false,
+    "idempotent_hint": false,
+    "open_world_hint": false
+   },
+   "description": "Structural columns with base/top levels, offsets, position and rotation.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "level": {
+      "description": "{\"unique_id\": ...} or {\"name\": ...}.",
+      "type": "object"
+     },
+     "type": {
+      "description": "{\"unique_id\": ...} or {\"family\": ..., \"type\": ...}.",
+      "type": "object"
+     },
+     "offset": {
+      "type": "integer",
+      "description": "Zero-based start within total.",
+      "default": 0
+     },
+     "limit": {
+      "type": "integer",
+      "description": "Rows to return (default 200, ceiling 5000).",
+      "default": 200
+     }
+    },
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": true
+  },
+  {
+   "name": "revit_list_structural_framing",
+   "toolset": "structure_read",
+   "timeout_class": "normal",
+   "output_kind": "revit.list_structural_framing/1",
+   "annotations": {
+    "read_only_hint": true,
+    "destructive_hint": false,
+    "idempotent_hint": false,
+    "open_world_hint": false
+   },
+   "description": "Beams, braces and joists with endpoints, level and structural usage.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "level": {
+      "description": "{\"unique_id\": ...} or {\"name\": ...}.",
+      "type": "object"
+     },
+     "type": {
+      "description": "{\"unique_id\": ...} or {\"family\": ..., \"type\": ...}.",
+      "type": "object"
+     },
+     "usage": {
+      "type": "string",
+      "description": "One of girder, joist, purlin, brace, other, horizontal_bracing, kicker_bracing, automatic, truss_chord, truss_web."
+     },
+     "offset": {
+      "type": "integer",
+      "description": "Zero-based start within total.",
+      "default": 0
+     },
+     "limit": {
+      "type": "integer",
+      "description": "Rows to return (default 200, ceiling 5000).",
+      "default": 200
+     }
+    },
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": true
+  },
+  {
+   "name": "revit_list_structural_section_types",
+   "toolset": "structure_read",
+   "timeout_class": "normal",
+   "output_kind": "revit.list_structural_section_types/1",
+   "annotations": {
+    "read_only_hint": true,
+    "destructive_hint": false,
+    "idempotent_hint": false,
+    "open_world_hint": false
+   },
+   "description": "Section shapes and dimensions from structural family types.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "family": {
+      "type": "string",
+      "description": "Family name filter."
+     },
+     "shape": {
+      "type": "string",
+      "description": "One of round, rectangular, rectangular_bar, unknown."
+     },
+     "offset": {
+      "type": "integer",
+      "description": "Zero-based start within total.",
+      "default": 0
+     },
+     "limit": {
+      "type": "integer",
+      "description": "Rows to return (default 200, ceiling 5000).",
+      "default": 200
+     }
+    },
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": true
+  },
+  {
+   "name": "revit_list_worksets",
+   "toolset": "read",
+   "timeout_class": "normal",
+   "output_kind": "revit.list_worksets/1",
+   "annotations": {
+    "read_only_hint": true,
+    "destructive_hint": false,
+    "idempotent_hint": false,
+    "open_world_hint": false
+   },
+   "description": "Worksets of the model.",
+   "input_schema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": true
+  },
+  {
+   "name": "revit_open_document",
+   "toolset": "file",
+   "timeout_class": "long",
+   "output_kind": "revit.write/1",
+   "annotations": {
+    "read_only_hint": false,
+    "destructive_hint": false,
+    "idempotent_hint": true,
+    "open_world_hint": false
+   },
+   "description": "Open a model path and make it active.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "Absolute model path to open."
+     },
+     "op_id": {
+      "type": "string",
+      "description": "Idempotency key: same inputs replay, different inputs conflict."
+     },
+     "dry_run": {
+      "type": "boolean",
+      "description": "Preview the change set inside a rolled-back group.",
+      "default": false
+     },
+     "confirm": {
+      "type": "boolean",
+      "description": "Required for destructive tools, with in-Revit approval.",
+      "default": false
+     }
+    },
+    "required": [
+     "path",
+     "op_id"
+    ],
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": false
+  },
+  {
+   "name": "revit_reconcile_operation",
+   "toolset": "core",
+   "timeout_class": "fast",
+   "output_kind": "revit.reconcile/1",
+   "annotations": {
+    "read_only_hint": true,
+    "destructive_hint": false,
+    "idempotent_hint": false,
+    "open_world_hint": false
+   },
+   "description": "Settle an op_id after a timeout: applied or not_applied, with evidence.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "op_id": {
+      "type": "string",
+      "description": "Idempotency key to settle: applied or not_applied."
+     }
+    },
+    "required": [
+     "op_id"
+    ],
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": true
+  },
+  {
+   "name": "revit_save_document",
+   "toolset": "file",
+   "timeout_class": "normal",
+   "output_kind": "revit.write/1",
+   "annotations": {
+    "read_only_hint": false,
+    "destructive_hint": false,
+    "idempotent_hint": true,
+    "open_world_hint": false
+   },
+   "description": "Save the active document (dirty goes false).",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "op_id": {
+      "type": "string",
+      "description": "Idempotency key: same inputs replay, different inputs conflict."
+     },
+     "dry_run": {
+      "type": "boolean",
+      "description": "Preview the change set inside a rolled-back group.",
+      "default": false
+     },
+     "confirm": {
+      "type": "boolean",
+      "description": "Required for destructive tools, with in-Revit approval.",
+      "default": false
+     }
+    },
+    "required": [
+     "op_id"
+    ],
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": false
+  },
+  {
+   "name": "revit_save_document_as",
+   "toolset": "file",
+   "timeout_class": "long",
+   "output_kind": "revit.write/1",
+   "annotations": {
+    "read_only_hint": false,
+    "destructive_hint": false,
+    "idempotent_hint": true,
+    "open_world_hint": false
+   },
+   "description": "Save the active document under a new path.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "Absolute path to save under."
+     },
+     "op_id": {
+      "type": "string",
+      "description": "Idempotency key: same inputs replay, different inputs conflict."
+     },
+     "dry_run": {
+      "type": "boolean",
+      "description": "Preview the change set inside a rolled-back group.",
+      "default": false
+     },
+     "confirm": {
+      "type": "boolean",
+      "description": "Required for destructive tools, with in-Revit approval.",
+      "default": false
+     }
+    },
+    "required": [
+     "path",
+     "op_id"
+    ],
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": false
+  },
+  {
+   "name": "revit_save_document_checkpoint",
+   "toolset": "file",
+   "timeout_class": "normal",
+   "output_kind": "revit.write/1",
+   "annotations": {
+    "read_only_hint": false,
+    "destructive_hint": false,
+    "idempotent_hint": true,
+    "open_world_hint": false
+   },
+   "description": "Checkpoint the current revision under a name.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "op_id": {
+      "type": "string",
+      "description": "Idempotency key: same inputs replay, different inputs conflict."
+     },
+     "dry_run": {
+      "type": "boolean",
+      "description": "Preview the change set inside a rolled-back group.",
+      "default": false
+     },
+     "confirm": {
+      "type": "boolean",
+      "description": "Required for destructive tools, with in-Revit approval.",
+      "default": false
+     }
+    },
+    "required": [
+     "op_id"
+    ],
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": false
+  },
+  {
+   "name": "revit_set_element_parameters",
+   "toolset": "edit",
+   "timeout_class": "long",
+   "output_kind": "revit.write/1",
+   "annotations": {
+    "read_only_hint": false,
+    "destructive_hint": false,
+    "idempotent_hint": true,
+    "open_world_hint": false
+   },
+   "description": "Set instance parameter values in bulk (\u00a79.3 refs, metric values).",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "element": {
+         "description": "{\"unique_id\": ...} or {\"element_id\": ...} (64-bit).",
+         "type": "object"
+        },
+        "parameters": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "parameter": {
+            "type": "object",
+            "description": "{\"builtin\": ...}, {\"guid\": ...} or {\"name\": ...}."
+           },
+           "value": {
+            "description": "string, number or boolean."
+           },
+           "unit": {
+            "type": "string",
+            "description": "Unit symbol, e.g. mm."
+           }
+          },
+          "required": [
+           "parameter",
+           "value"
+          ]
+         }
+        }
+       }
+      }
+     },
+     "op_id": {
+      "type": "string",
+      "description": "Idempotency key: same inputs replay, different inputs conflict."
+     },
+     "dry_run": {
+      "type": "boolean",
+      "default": false
+     },
+     "confirm": {
+      "type": "boolean",
+      "default": false
+     }
+    },
+    "required": [
+     "items",
+     "op_id"
+    ],
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": false
+  },
+  {
+   "name": "revit_set_element_type",
+   "toolset": "edit",
+   "timeout_class": "long",
+   "output_kind": "revit.write/1",
+   "annotations": {
+    "read_only_hint": false,
+    "destructive_hint": false,
+    "idempotent_hint": true,
+    "open_world_hint": false
+   },
+   "description": "Change element types in bulk, by unique id or family and type names.",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "element": {
+         "description": "{\"unique_id\": ...} or {\"element_id\": ...} (64-bit).",
+         "type": "object"
+        },
+        "type": {
+         "description": "{\"unique_id\": ...} or {\"family\": ..., \"type\": ...}.",
+         "type": "object"
+        }
+       }
+      }
+     },
+     "op_id": {
+      "type": "string",
+      "description": "Idempotency key: same inputs replay, different inputs conflict."
+     },
+     "dry_run": {
+      "type": "boolean",
+      "default": false
+     },
+     "confirm": {
+      "type": "boolean",
+      "default": false
+     }
+    },
+    "required": [
+     "items",
+     "op_id"
+    ],
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": false
+  },
+  {
+   "name": "revit_set_family_type_parameters",
+   "toolset": "families",
+   "timeout_class": "long",
+   "output_kind": "revit.write/1",
+   "annotations": {
+    "read_only_hint": false,
+    "destructive_hint": false,
+    "idempotent_hint": true,
+    "open_world_hint": false
+   },
+   "description": "Set type parameter values in bulk (\u00a79.3 refs).",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "type": {
+         "description": "{\"unique_id\": ...} or {\"family\": ..., \"type\": ...}.",
+         "type": "object"
+        },
+        "parameters": {
+         "type": "array",
+         "items": {
+          "type": "object"
+         }
+        }
+       },
+       "required": [
+        "type",
+        "parameters"
+       ]
+      }
+     },
+     "op_id": {
+      "type": "string",
+      "description": "Idempotency key: same inputs replay, different inputs conflict."
+     },
+     "dry_run": {
+      "type": "boolean",
+      "default": false
+     },
+     "confirm": {
+      "type": "boolean",
+      "default": false
+     }
+    },
+    "required": [
+     "items",
+     "op_id"
+    ],
+    "additionalProperties": false
+   },
+   "destructive": false,
+   "read_only": false
+  }
+ ]
+}
