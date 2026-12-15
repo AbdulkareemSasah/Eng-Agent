@@ -28,7 +28,8 @@ from eng_harness.adapters._toolport import Binding
 from eng_harness.adapters.csi._errors import CsiErrorMapper
 from eng_harness.ports import ServerCheck
 from eng_harness.servers import CallEffect, ServerManager, ServersConfig
-from eng_harness.servers._launcher import LaunchedProcess, LaunchSpec, PosixLauncher
+from eng_harness.servers._launcher import LaunchedProcess, LaunchSpec
+from eng_harness.servers._platform import platform_inspector, platform_launcher
 
 from .test_csi_session_ops import ConfigFactory
 
@@ -66,11 +67,11 @@ SEED = {
 
 
 class SpyLauncher:
-    """The POSIX launcher that remembers each process's specification."""
+    """The platform launcher that remembers each process's specification."""
 
     def __init__(self) -> None:
         self.specs: list[LaunchSpec] = []
-        self._inner = PosixLauncher()
+        self._inner = platform_launcher(platform_inspector())
 
     def start(self, spec: LaunchSpec) -> LaunchedProcess:
         self.specs.append(spec)
