@@ -25,7 +25,8 @@ applied), ``timeout_after_apply`` (a write applies, is journaled, then fails
 ``TIMEOUT_UNKNOWN_OUTCOME`` carrying the ``op_id``), ``crash_during_call``
 (the process exits before applying), ``units_left_changed`` (open sessions go
 unverified, with optional ``units``), ``changed_outside`` (the next read of an
-open drawing carries ``MODEL_CHANGED_OUTSIDE`` once). With ``persist_model``
+open drawing carries ``MODEL_CHANGED_OUTSIDE`` once), ``bad_status_reply``
+(the status tool answers without its ``drawings`` rows). With ``persist_model``
 the sessions and the journal are written back to the control file after every
 call, so a crash-matrix restart reconciles through the same file. The fake
 never touches a host program and imports no server code: every reply shape
@@ -74,7 +75,7 @@ STARTED_AT = "2026-01-01T00:00:00.000Z"  # the fake reports a fixed envelope tim
 MAX_LIMIT = 5000  # every list tool refuses a larger limit with LIMIT_EXCEEDED
 MAX_WRITE_BATCH = 5000  # every item-based write refuses a larger batch with LIMIT_EXCEEDED
 MAX_OPEN = 8  # at most 8 drawings stay open (the server's drawing store)
-WRITE_TOOLS = frozenset({"test_add_entities", "test_import_drawing"})
+WRITE_TOOLS = frozenset({"test_add_entities", "test_import_drawing", "test_save_drawing_as"})
 
 
 class FakeError(Exception):
@@ -337,7 +338,7 @@ def _take_changed_warning(session: dict[str, Any]) -> list[dict[str, Any]]:
     return []
 
 
-def _provenance(tool: str, drawing_id: str | None) -> dict[str, Any]:
+def _provenance(tool: str, drawing_id: str | None, files: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     drawing: dict[str, Any] | None = None
     if drawing_id is not None:
         session = STATE.sessions[drawing_id]
@@ -351,7 +352,7 @@ def _provenance(tool: str, drawing_id: str | None) -> dict[str, Any]:
     return {
         "drawing": drawing,
         "duration_ms": 0,
-        "files": [],
+        "files": files or [],
         "started_at": STARTED_AT,
         "tool": f"{SERVER_NAME}/{tool}",
         "tool_version": VERSION,
@@ -366,28 +367,36 @@ def _success(
     *,
     complete: bool = True,
     warnings: list[dict[str, Any]] | None = None,
+    files: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     return {
         "complete": complete,
         "data": data,
         "kind": KINDS[tool],
         "ok": True,
-        "provenance": _provenance(tool, drawing_id),
+        "provenance": _provenance(tool, drawing_id, files),
         "summary": summary,
         "warnings": warnings or [],
     }
 
 
 def _open_session(path: str, units: str | None, verified: bool) -> dict[str, Any]:
-    """Open ``path`` or reuse its session; at most 8 drawings stay open."""
+    """Open ``path`` or reuse its session; at most 8 drawings stay open.
+
+    A re-open that supplies units confirms them on the reused session (the
+    engineer-confirmed-units path of the harness session tests).
+    """
     session = STATE.find_by_path(path)
     if session is not None:
+        if units is not None:
+            session["units"], session["verified"] = units, verified
         return session
     if len(STATE.sessions) >= MAX_OPEN:
         raise FakeError("LIMIT_EXCEEDED", "Maximum open drawings reached.")
     drawing_id = STATE.mint_drawing()
     session = {
         "changed": False,
+        "dirty": False,
         "drawing_id": drawing_id,
         "entities": _seed_entities(),
         "path": path,
@@ -398,6 +407,23 @@ def _open_session(path: str, units: str | None, verified: bool) -> dict[str, Any
     }
     STATE.sessions[drawing_id] = session
     return session
+
+
+def _drawing_bytes(session: dict[str, Any]) -> bytes:
+    """The bytes a save or conversion of ``session`` writes: its file's, or a synthetic DXF body."""
+    path = Path(str(session["path"]))
+    if path.is_file():
+        return path.read_bytes()
+    return b"0\nSECTION\n2\nHEADER\n9\n-ACADVER\n1\nAC1032\n0\nENDSEC\n0\nEOF\n"
+
+
+def _session_sha256(session: dict[str, Any]) -> str:
+    """The SHA-256 the status tool reports: the session file's hash when it is on disk."""
+    path = Path(str(session["path"]))
+    if path.is_file():
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    seed = f"{session['path']}:{session['revision']}".encode()
+    return hashlib.sha256(seed).hexdigest()
 
 
 def _change_set(drawing_id: str, revision: int, added: list[dict[str, Any]], *, dry_run: bool) -> dict[str, Any]:
@@ -500,6 +526,7 @@ def _handle_add(args: dict[str, Any]) -> dict[str, Any]:
         )
     added = [{"handle": STATE.mint_handle(), **item} for item in items]
     session["entities"].extend(added)
+    session["dirty"] = True
     session["revision"] = int(session["revision"]) + 1
     change_set = _change_set(drawing_id, int(session["revision"]), added, dry_run=False)
     body = _success(
@@ -519,14 +546,54 @@ def _handle_add(args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _handle_import(args: dict[str, Any]) -> dict[str, Any]:
-    """Import a drawing file; the dwg direction has no converter and is unsupported."""
-    if args.get("source_format") == "dwg":
+    """Import a drawing file; the dwg direction has no converter and is unsupported.
+
+    With ``output_path`` the import converts to that DXF file and answers in
+    the documented import shape (``data.path``, ``data.verification`` and the
+    output in ``provenance.files``), as the dxf-mcp import does; without it
+    the legacy session-opening shape stands for the older callers.
+    """
+    if args.get("source_format") == "dwg" and "output_path" not in args:
         raise FakeError(
             "NOT_SUPPORTED_BY_VERSION",
             "source_format 'dwg' needs a converter and none is detected.",
             hint="Import a DXF working copy instead.",
         )
     _require_confirm("test_import_drawing", args)
+    if "output_path" in args:
+        op_id = str(args.get("op_id", ""))
+        source = Path(str(args["path"]))
+        content = source.read_bytes() if source.is_file() else b"0\nSECTION\n2\nHEADER\n-converted-\n0\nEOF\n"
+        destination = Path(str(args["output_path"]))
+        replayed = _journaled("test_import_drawing", "", op_id, _input_hash("test_import_drawing", args)) if op_id else None
+        if replayed is not None:
+            return replayed
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(content)
+        session = _open_session(str(destination), None, False)
+        drawing_id = str(session["drawing_id"])
+        digest = hashlib.sha256(content).hexdigest()
+        body = _success(
+            "test_import_drawing",
+            {"drawing_id": drawing_id, "path": str(destination), "revision": session["revision"]},
+            {
+                "drawing_id": drawing_id,
+                "path": str(destination),
+                "revision": session["revision"],
+                "verification": {"ok": True, "sha256": digest},
+            },
+            drawing_id,
+            files=[{"name": destination.name, "sha256": digest, "size": len(content)}],
+        )
+        if op_id:
+            STATE.journal[op_id] = {
+                "body": body,
+                "drawing_id": drawing_id,
+                "input_hash": _input_hash("test_import_drawing", args),
+                "revision": session["revision"],
+                "tool": "test_import_drawing",
+            }
+        return body
     op_id = str(args["op_id"])
     session = _open_session(str(args["path"]), "dxf", True)
     drawing_id = str(session["drawing_id"])
@@ -547,6 +614,74 @@ def _handle_import(args: dict[str, Any]) -> dict[str, Any]:
         "revision": session["revision"],
         "tool": "test_import_drawing",
     }
+    return body
+
+
+def _handle_status(args: dict[str, Any]) -> dict[str, Any]:
+    """List the open drawings (spec 0022 section 4.10); a ``drawing_id`` argument is refused, as at the pin."""
+    if "drawing_id" in args:
+        raise FakeError(
+            "NOT_FOUND",
+            f"Drawing '{args['drawing_id']}' was not found.",
+            field="drawing_id",
+            received=args["drawing_id"],
+        )
+    if STATE.pop_fault("test_get_model_status", {"bad_status_reply"}) is not None:
+        return _success("test_get_model_status", {}, {})
+    drawings = [
+        {
+            "confirmed_units": session["units"],
+            "dirty": bool(session.get("dirty", False)),
+            "drawing_id": session["drawing_id"],
+            "name": Path(str(session["path"])).name,
+            "revision": session["revision"],
+            "sha256": _session_sha256(session),
+        }
+        for session in STATE.sessions.values()
+    ]
+    return _success(
+        "test_get_model_status", {"count": len(drawings)}, {"drawings": drawings}
+    )
+
+
+def _handle_save_as(args: dict[str, Any]) -> dict[str, Any]:
+    """Save an open drawing to a new path; the open source path itself is ``CONFLICT``."""
+    session = _require_open(str(args["drawing_id"]))
+    drawing_id = str(session["drawing_id"])
+    op_id = str(args.get("op_id", ""))
+    replayed = _journaled("test_save_drawing_as", drawing_id, op_id, _input_hash("test_save_drawing_as", args)) if op_id else None
+    if replayed is not None:
+        return replayed
+    destination = Path(str(args["path"]))
+    if destination.resolve() == Path(str(session["path"])).resolve():
+        raise FakeError(
+            "CONFLICT",
+            "The save destination is the opened source path.",
+            field="path",
+            received=str(destination),
+            hint="Save to a new revision path inside the run.",
+        )
+    content = _drawing_bytes(session)
+    digest = hashlib.sha256(content).hexdigest()
+    if args.get("dry_run") is not True:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(content)
+        session["dirty"] = False
+    body = _success(
+        "test_save_drawing_as",
+        {"drawing_id": drawing_id, "path": str(destination), "revision": session["revision"], "sha256": digest},
+        {"drawing_id": drawing_id, "path": str(destination), "revision": session["revision"]},
+        drawing_id,
+        files=[{"name": destination.name, "sha256": digest, "size": len(content)}],
+    )
+    if op_id and args.get("dry_run") is not True:
+        STATE.journal[op_id] = {
+            "body": body,
+            "drawing_id": drawing_id,
+            "input_hash": _input_hash("test_save_drawing_as", args),
+            "revision": session["revision"],
+            "tool": "test_save_drawing_as",
+        }
     return body
 
 
@@ -581,11 +716,13 @@ _HANDLERS = {
     "test_add_entities": _handle_add,
     "test_check_model": _handle_check,
     "test_close_drawing": _handle_close,
+    "test_get_model_status": _handle_status,
     "test_get_server_info": _handle_info,
     "test_import_drawing": _handle_import,
     "test_list_entities": _handle_list,
     "test_open_drawing": _handle_open,
     "test_reconcile_operation": _handle_reconcile,
+    "test_save_drawing_as": _handle_save_as,
 }
 
 
