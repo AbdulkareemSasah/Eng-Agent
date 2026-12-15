@@ -129,8 +129,9 @@ def test_cycle_steps(tmp_path: Path, control: Path, monkeypatch: Any, ids: Seede
         )
         async with ports:
             # Working copy first: hash-equal copy opened with no units argument. It sits outside the run
-            # folder, which the engine creates (and refuses to reuse) at start.
-            copy_key = await ports.host_port.working_copy("m", tmp_path / "attempt")
+            # folder, which the engine creates (and refuses to reuse) at start, but inside the workspace
+            # root the B-990 path gate allows.
+            copy_key = await ports.host_port.working_copy("m", workspace.root / "attempt")
             copy_path = ports.host_port.model_files(copy_key)[0]
             assert copy_path.read_bytes() == DXF_BYTES
             assert hashlib.sha256(copy_path.read_bytes()).hexdigest() == hashlib.sha256(DXF_BYTES).hexdigest()
