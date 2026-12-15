@@ -12,8 +12,9 @@ The revit-mcp argv (spec 0019 section 4.2 rule 3) is `command`, `args`, `--host-
 when set, `--toolsets` always, and `--workspace` when set: the server's timeouts are already in `args`, and the
 server has neither `--call-timeout-sec` nor `--audit-log`.
 The sap2000-mcp argv (spec 0018 section 4.1) is `command` plus `args` only: the section's `args` already carry
-`--host-mode launch`, `--toolsets` and the three server timeouts (validated at load), and the real server has
-neither `--call-timeout-sec` nor `--audit-log` (argparse refuses both).
+`--host-mode launch`, `--toolsets`, the three server timeouts and `--include-unverified` (validated at load;
+without the flag the server lists only verified tools, and none is verified at the pinned commit), and the real
+server has neither `--call-timeout-sec` nor `--audit-log` (argparse refuses both).
 Errors: none; a section that is not valid is refused when the configuration is loaded.
 """
 

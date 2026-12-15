@@ -207,6 +207,7 @@ _SAP2000_FORBIDDEN_ARGS = (
     "--host-instance",
     "--allow-view-on-attached",
     "--allow-classical-ini-preset",
+    "--no-include-unverified",
 )
 # The server-side timeouts travel in `args`, never as section keys, so no server default ever governs a run.
 _SAP2000_TIMEOUT_FLAGS = ("--timeout-fast", "--timeout-normal", "--timeout-long")
@@ -454,6 +455,14 @@ class ServerConfig(_Model):
             for flag in _SAP2000_TIMEOUT_FLAGS:
                 if not _flag_present(value, flag):
                     raise ValueError(f"args must contain {flag} (no server default ever governs a run)")
+            if "--include-unverified" not in value:
+                # The server lists only verified tools without it, and no sap2000-mcp tool is verified
+                # at the pinned commit, so a section without the flag gets an empty tools/list and
+                # every run stops at the build check (lane 9b, observed on the real server).
+                raise ValueError(
+                    "args must contain --include-unverified (the server lists only verified tools "
+                    "without it, and none is verified at the pinned commit)"
+                )
         if adapter == _IDEA_STATICA_ADAPTER:
             _idea_statica_args(value)
         if adapter == _GENERIC_ADAPTER:

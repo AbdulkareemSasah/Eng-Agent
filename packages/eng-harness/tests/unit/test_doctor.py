@@ -928,6 +928,7 @@ def _write_sap2000_mcp(path: Path, command: str, commit: str, lock: str, version
         "30",
         "--timeout-long",
         "60",
+        "--include-unverified",
     ]
     path.write_text(
         "\n".join(
