@@ -1,9 +1,12 @@
-"""AC22: cut the engine around Revit dispatch, then resume against the persisted fake document."""
+"""AC22: cut the engine around Revit dispatch, then resume against the persisted fake document.
 
+The cut runs in a spawned worker (`replay._revit_worker`, under its runtime name): Windows has
+no `fork`, so the worker rebuilds the rig over the seeded folder instead of inheriting it.
+"""
+
+import importlib
 import json
 import multiprocessing
-import os
-import traceback
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -13,123 +16,23 @@ import anyio
 import pytest
 from eng_contract.envelope import FailureEnvelope
 from eng_contract.ids import SeededIdSource
-from eng_contract.refs import Ref, parse_ref
-from eng_contract.store import LocationClass, Workspace
+from eng_contract.refs import Ref
 from eng_contract.units import convert
-from fakes.ports import FakeApprovalPort, FakeCalcPort, FakeInputPort
 from workflow.adapters import _revit_edit_helpers as fake
 from workflow.adapters.test_revit_toolport import _DUPLICATE, _SET, _VALUE_MM, _Rig, _short_write_timeout
-from workflows.chain import Step, chain
 
-from eng_harness.adapters import _RevitRunHostPort, _RevitRunToolPort, build_ports
+from eng_harness.adapters import _RevitRunHostPort
 from eng_harness.adapters.revit._session_ops import RevitHostPort
-from eng_harness.basis import StoreBasisPort
-from eng_harness.block import Registry
-from eng_harness.engine import Engine, EnginePorts, EngineSettings, PermissionMode, RunRequest, RunStatus
+from eng_harness.engine import PermissionMode, RunRequest, RunStatus
 from eng_harness.journal import JournalReader
 from eng_harness.journal import _events as ev
-from eng_harness.ports import ApprovalAnswer, ApprovalRequest, HostLease, RunClass
-from eng_harness.servers import ServersConfig
+from eng_harness.ports import RunClass
+
+worker = importlib.import_module("replay._revit_worker")
+"""The crash worker under its runtime name: a static import would give the file a second module name for mypy."""
 
 _CRASHED = 71
 _DETAIL_CHARS = 1500
-
-
-class _Approve(FakeApprovalPort):
-    async def present(self, request: ApprovalRequest) -> None:
-        await super().present(request)
-        self.script(request.request_id, ApprovalAnswer(
-            request_id=request.request_id, shown_sha256=request.shown_sha256, decision="approve", by="engineer:test"
-        ))  # fmt: skip
-
-
-async def _run(
-    rig: _Rig, config: ServersConfig, request: RunRequest, steps: list[Step], cut: str | None, before: bool
-) -> tuple[RunStatus, list[str]]:
-    workspace = Workspace(root=rig.root / "ws", classification=LocationClass.LOCAL)
-    assert request.run_id is not None
-    run_dir = workspace.root / "runs" / request.run_id  # created by the engine: a start refuses an existing folder
-    ports = build_ports(
-        config, workspace, rig.store, run_dir, rig.clock, rig.ids,
-        files={"m": rig.original}, lock_dir=rig.root / "locks", launcher=fake.RecordingLauncher(),
-    )  # fmt: skip
-    send = ports.servers.call
-    call = ports.tool_port.call
-    tool_port = ports.tool_port
-    host_port = ports.host_port
-    assert isinstance(tool_port, _RevitRunToolPort)
-    assert isinstance(host_port, _RevitRunHostPort)
-    acquire = host_port.acquire
-    reconcile = tool_port.reconcile
-    inputs = FakeInputPort()
-
-    async def acquire_with_working_copy(host_key: str) -> HostLease:
-        lease = await acquire(host_key)
-        try:
-            # In approve_each_write, the fixture supplies the working copy once the run exists and owns the host.
-            assert run_dir.is_dir()
-            assert await host_port.working_copy("m", run_dir / "copies") == "m@copy"
-        except BaseException:
-            await host_port.release(lease)
-            raise
-        return lease
-
-    async def reconcile_and_check(tool: str, args: Any, op_id: str) -> Any:
-        entry = tool_port._revit_ledger.find(op_id)
-        assert entry is not None
-        assert entry.pre_image_ref is not None
-        record_id, _ = parse_ref(entry.pre_image_ref)
-        original = rig.store.get(record_id).producer.host
-        assert original is not None
-        before = host_port.revision(original.model_id)
-        result = await reconcile(tool, args, op_id)
-        after = host_port.revision(original.model_id)
-        if result.outcome == "applied":
-            assert after == original.model_revision + 1
-        else:
-            assert after == before == original.model_revision
-        return result
-
-    async def dispatch(server: str, role: str, tool: str, *args: Any, **kwargs: Any) -> Any:
-        if tool in {_SET, _DUPLICATE}:
-            if before and tool == cut:
-                os._exit(_CRASHED)
-            with (rig.root / "dispatches").open("a", encoding="utf-8") as log:
-                log.write(tool + "\n")
-        return await send(server, role, tool, *args, **kwargs)
-
-    async def call_then_cut(tool: str, *args: Any, **kwargs: Any) -> Any:
-        result = await call(tool, *args, **kwargs)
-        if tool == cut:
-            os._exit(_CRASHED)
-        return result
-
-    patch = pytest.MonkeyPatch()
-    patch.setattr(ports.servers, "call", dispatch)
-    patch.setattr(ports.tool_port, "call", call_then_cut)
-    patch.setattr(tool_port, "reconcile", reconcile_and_check)
-    if cut is not None:
-        patch.setattr(host_port, "acquire", acquire_with_working_copy)
-    engine = Engine(
-        workspace, Registry([chain(steps)]),
-        EnginePorts(ports.tool_port, ports.host_port, FakeCalcPort(RunClass.TRIAL, []),
-                    StoreBasisPort(rig.store), _Approve(), inputs),
-        rig.store, EngineSettings(), rig.clock, rig.ids,
-    )  # fmt: skip
-    try:
-        async with ports:
-            if cut is not None:
-                assert not run_dir.exists()
-                result = await engine.start(request)
-                raise AssertionError(f"engine stopped before the cut at {cut}: {result}")
-            result = await engine.resume(request.run_id)
-    except BaseException:
-        # The forked engine's failure reaches the parent's assertion message through this file.
-        (rig.root / "child-error.txt").write_text(traceback.format_exc(), encoding="utf-8")
-        raise
-    finally:
-        patch.undo()
-    return result.status, [item.kind for item in inputs.presented]
 
 
 @pytest.mark.parametrize(
@@ -169,20 +72,21 @@ def test_crash_matrix(tmp_path: Path, fault: str, applied: bool, cut: str, outco
         workflow="chain", input={}, basis_ref=header.basis_ref, mode=PermissionMode.APPROVE_EACH_WRITE,
         run_class=RunClass.TRIAL, run_id=f"run_{rig.ids.new_ulid()}",
     )  # fmt: skip
-    worker = multiprocessing.get_context("fork").Process(
-        target=anyio.run, args=(_run, rig, config, request, steps, cut, fault == "before_dispatch")
+    child = multiprocessing.get_context("spawn").Process(
+        target=worker.crash_child,
+        args=(tmp_path, faults, rig.clock, rig.ids, request, steps, cut, fault == "before_dispatch"),
     )
-    worker.start()
+    child.start()
     try:
-        worker.join(timeout=120)
+        child.join(timeout=120)
         failure = tmp_path / "child-error.txt"
         detail = failure.read_text(encoding="utf-8")[-_DETAIL_CHARS:] if failure.is_file() else "no traceback"
-        assert worker.exitcode == _CRASHED, f"engine did not reach the crash point: {detail}"
+        assert child.exitcode == _CRASHED, f"engine did not reach the crash point: {detail}"
     finally:
-        if worker.is_alive():
-            worker.kill()
-            worker.join()
-        worker.close()
+        if child.is_alive():
+            child.kill()
+            child.join()
+        child.close()
     data = json.loads(rig.control.read_text(encoding="utf-8"))
     assert data["faults"] == [], "the selected fake fault must have fired before the cut"
     (width,) = [p for p in data["model"]["elements"][0]["parameters"] if p["name"] == "b"]
@@ -192,7 +96,7 @@ def test_crash_matrix(tmp_path: Path, fault: str, applied: bool, cut: str, outco
         data["faults"].append({"fault": "lost_pipe", "tool": "revit_get_element_parameters", "seconds": 20.0})
         rig.control.write_text(json.dumps(data), encoding="utf-8")
     rig.ids = SeededIdSource(b"revit-resume", rig.clock)
-    status, requests = anyio.run(_run, rig, config, request, steps, None, False)
+    status, requests = anyio.run(worker._run, rig, config, request, steps, None, False)
     with closing(JournalReader(tmp_path / "ws" / "runs" / str(request.run_id))) as reader:
         events = reader.events()
     starts = [e for e in events if isinstance(e.payload, ev.StepStarted) and e.payload.name in {_SET, _DUPLICATE}]
