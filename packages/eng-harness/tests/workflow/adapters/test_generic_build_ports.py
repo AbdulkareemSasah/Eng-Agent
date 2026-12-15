@@ -66,9 +66,7 @@ def _build(
         raising=False,
     )
     workspace = Workspace(root=tmp_path / "ws-build", classification=LocationClass.LOCAL)
-    return build_ports(
-        _config(control), workspace, store, run_dir, clock, ids, lock_dir=tmp_path / "locks"
-    )
+    return build_ports(_config(control), workspace, store, run_dir, clock, ids, lock_dir=tmp_path / "locks")
 
 
 def _payload(store: ResultStore, envelope: SuccessEnvelope) -> Any:
