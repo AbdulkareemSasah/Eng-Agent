@@ -52,7 +52,7 @@ from eng_harness.engine import (
 from eng_harness.journal import JournalReader
 from eng_harness.journal import _events as ev
 from eng_harness.ports import ApprovalAnswer, ApprovalRequest, InputAnswer, InputRequest, RunClass
-from eng_harness.servers._launcher import PosixLauncher
+from eng_harness.servers._platform import platform_inspector, platform_launcher
 from workflow.adapters.test_readback import _seeded
 
 MODEL_KEY = "m"
@@ -138,7 +138,7 @@ class Stand:
         """The production CSI ports of the run over the fake server process (enter with `async with`)."""
         return build_ports(
             config(self.control), self.workspace, self.store, self.run_dir, self.clock, self.ids,
-            inspector=Inspector(self.control), launcher=PosixLauncher(), lock_dir=self.root / "locks",
+            inspector=Inspector(self.control), launcher=platform_launcher(platform_inspector()),
             files={MODEL_KEY: self.original, self.original.name: self.original},
         )  # fmt: skip
 
