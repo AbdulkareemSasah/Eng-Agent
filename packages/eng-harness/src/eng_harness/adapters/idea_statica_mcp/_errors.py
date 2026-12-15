@@ -10,7 +10,16 @@ only on `HOST_ERROR` and `HOST_BUSY` (the only codes the contract allows them on
 caller's `op_id`. A reply that is neither a valid failure envelope nor a code the contract twins is
 `INTERNAL` with a new incident id; no precondition outside the contract vocabulary is invented. `HOST_ERROR`
 is never retryable (spec 0020 section 4.8); every other code takes its retryable flag from the contract
-retry rules (`eng_contract.errors.RETRY_RULES`), which the server mirrors. Units: none. Errors: none raised.
+retry rules (`eng_contract.errors.RETRY_RULES`), which the server mirrors.
+
+Timeouts (spec 0020 section 4.8, AC15): the server pre-splits its own timeouts (a non-mutating call answers
+`TIMEOUT_NO_EFFECT`, a mutating call `TIMEOUT_UNKNOWN_OUTCOME` with its `op_id`), and those pass through the
+table above. A client-side timeout that never reached the server as a reply is mapped by `timeout_detail`:
+a read and `idea_run_calculation` (non-mutating in the server, no server `op_id`, B-783) give
+`TIMEOUT_NO_EFFECT`; every other write gives `TIMEOUT_UNKNOWN_OUTCOME` with the caller's `op_id`. After any
+timeout the host is wedged for that model (`apply_timeout` on the shared `HostHealth`): a write is decided by
+reconciling its `op_id`, a calculation by a status read (`clear_wedged_after_status_read`); the server itself
+answers `HOST_WEDGED` until the stuck call returns. Units: none. Errors: none raised.
 """
 
 import logging
@@ -23,15 +32,19 @@ from eng_contract.ids import IdSource
 from eng_contract.mcp import extract_raw_reply
 from pydantic import JsonValue
 
-from eng_harness.adapters._errors import ErrorReply
+from eng_harness.adapters._errors import ErrorReply, HostHealth
 from eng_harness.servers import CallEffect
 
 __all__ = [
+    "CALCULATION_TOOL",
     "IDEA_STATICA_ERROR_TABLE",
     "LICENSE_SEAT_HINT",
     "SERVER_ERROR_CODES",
     "IdeaStaticaErrorMapper",
+    "apply_timeout",
+    "clear_wedged_after_status_read",
     "parse_idea_statica_error_reply",
+    "timeout_detail",
 ]
 
 _LOG = logging.getLogger(__name__)
@@ -215,3 +228,67 @@ class IdeaStaticaErrorMapper:
                 extra["host_method"] = host_method
         retryable = False if code is ErrorCode.HOST_ERROR else None
         return ContractError(code, shown, retryable=retryable, **extra).detail
+
+
+CALCULATION_TOOL = "idea_run_calculation"
+"""The one analysis tool: non-mutating in the server and without a server `op_id` (B-783, spec 0020 AC11)."""
+
+
+def timeout_detail(*, tool: str, effect: CallEffect, op_id: str) -> ErrorDetail:
+    """The contract error of a client-side timeout of `tool` that never arrived as a server reply (AC15).
+
+    A read gives `TIMEOUT_NO_EFFECT`; `idea_run_calculation` gives `TIMEOUT_NO_EFFECT` whatever its call
+    effect, because the server runs it as a non-mutating call and takes no `op_id`; any other write
+    (`idea_set_load_effects`, `idea_apply_joint_loads`, every other mutating tool) gives
+    `TIMEOUT_UNKNOWN_OUTCOME` carrying the caller's `op_id` for reconciliation.
+    """
+    if tool == CALCULATION_TOOL:
+        return ContractError(
+            ErrorCode.TIMEOUT_NO_EFFECT,
+            f"{tool} timed out; the outcome is unknown until a status read decides it "
+            "and it is never re-run automatically",
+        ).detail
+    if effect is CallEffect.READ:
+        return ContractError(
+            ErrorCode.TIMEOUT_NO_EFFECT,
+            f"{tool} timed out before taking effect",
+        ).detail
+    return ContractError(
+        ErrorCode.TIMEOUT_UNKNOWN_OUTCOME,
+        f"{tool} timed out; the outcome is unknown until op_id {op_id} is reconciled",
+        op_id=op_id[:_MAX],
+    ).detail
+
+
+def apply_timeout(
+    health: HostHealth,
+    host_key: str,
+    *,
+    tool: str,
+    effect: CallEffect,
+    op_id: str,
+    bump_epoch: bool = False,
+) -> ErrorDetail:
+    """`timeout_detail` for `tool`, with the host wedged for this model (`host_key`) until it is decided.
+
+    A write is decided by reconciling its `op_id` (`HostHealth.reconciled`); a calculation timeout is
+    decided by a status read (`clear_wedged_after_status_read`). `bump_epoch` is for a timeout the adapter
+    observes itself, where the session did not already increase the epoch (spec 0002 section 4.5.6).
+    """
+    detail = timeout_detail(tool=tool, effect=effect, op_id=op_id)
+    health.mark_wedged(host_key, op_id, bump_epoch=bump_epoch)
+    return detail
+
+
+def clear_wedged_after_status_read(health: HostHealth, host_key: str) -> bool:
+    """Free a wedged host once a status read has decided the outstanding timeout; True when one was wedged.
+
+    Status reads are never refused while wedged, so a calculation timeout (`TIMEOUT_NO_EFFECT`, decided by
+    `analysis_current` on `idea_get_model_status`) clears here; a write timeout still needs reconciliation
+    of its `op_id`, which the caller runs instead of calling this.
+    """
+    op_id = health.wedged(host_key)
+    if op_id is None:
+        return False
+    health.reconciled(op_id)
+    return True
