@@ -155,11 +155,14 @@ class GenericSessionHostPort:
         return parse_reply(dumped)
 
     async def _write(self, tool: str, args: dict[str, Any]) -> dict[str, JsonValue]:
-        """Call a write session tool: journal the `op_id` before the send, `confirm` per the profile.
+        """Call a write session tool: journal the `op_id` before the send, and send no `confirm`.
 
-        The host port serves engine lifecycle steps (working copy, save), so a tool whose profile
-        entry needs `confirm = "approved"` is sent `confirm: true` here, as the tool port sends it
-        under an approval; the ledger hash covers the arguments with the `op_id`, not the confirm.
+        The host port serves engine lifecycle steps (working copy, save), so it never holds an
+        approval. Its own writes never need to overwrite: the import targets a fresh `.dxf` in the
+        working folder and the save-as a fresh revision path, both checked absent before the send.
+        Sending `confirm: true` here would let the server overwrite a file without approval, so no
+        `confirm` is sent at all, whatever the profile entry declares. The ledger hash covers the
+        arguments with the `op_id`.
         """
         entry = self._profile.descriptor(tool)
         sent = dict(args)
@@ -182,8 +185,6 @@ class GenericSessionHostPort:
                 raise ContractError(
                     ErrorCode.INTERNAL, f"{tool} not sent, ledger: {error}", incident_id=self._ids.new_ulid()
                 ) from error
-        if entry.confirm == "approved":
-            sent["confirm"] = True
         return await self._call(tool, sent, op_id)
 
     @staticmethod

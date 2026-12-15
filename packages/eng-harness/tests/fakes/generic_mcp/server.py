@@ -19,7 +19,8 @@ the environment variable ``GENERIC_MCP_FAKE_CONTROL``::
 
     {"faults": [{"fault": "timeout_before_apply", "tool": "test_add_entities"}], "seed": {...}}
 
-A fault fires once and is removed from the file. Faults:
+Every received call is appended to the control file's ``calls`` list (tool and arguments), so a test
+can assert what the fake received. A fault fires once and is removed from the file. Faults:
 ``timeout_before_apply`` (the call fails ``TIMEOUT_NO_EFFECT``, nothing
 applied), ``timeout_after_apply`` (a write applies, is journaled, then fails
 ``TIMEOUT_UNKNOWN_OUTCOME`` carrying the ``op_id``), ``crash_during_call``
@@ -199,6 +200,15 @@ class State:
             if session["path"] == path:
                 return session
         return None
+
+    def record_call(self, tool: str, args: dict[str, Any]) -> None:
+        """Append one received call (tool and arguments) to the control file's `calls` list."""
+        if not CONTROL:
+            return
+        path = Path(CONTROL)
+        data = json.loads(path.read_text())
+        data.setdefault("calls", []).append({"tool": tool, "args": dict(args)})
+        path.write_text(json.dumps(data))
 
     def persist(self) -> None:
         """Write the sessions and the journal back to the control file (crash-matrix restarts)."""
@@ -559,7 +569,6 @@ def _handle_import(args: dict[str, Any]) -> dict[str, Any]:
             "source_format 'dwg' needs a converter and none is detected.",
             hint="Import a DXF working copy instead.",
         )
-    _require_confirm("test_import_drawing", args)
     if "output_path" in args:
         op_id = str(args.get("op_id", ""))
         source = Path(str(args["path"]))
@@ -570,6 +579,10 @@ def _handle_import(args: dict[str, Any]) -> dict[str, Any]:
         )
         if replayed is not None:
             return replayed
+        # A conversion to a fresh output file overwrites nothing, so it needs no confirm; only an
+        # import that would overwrite an existing file does (the host port's own writes are fresh).
+        if destination.exists():
+            _require_confirm("test_import_drawing", args)
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(content)
         session = _open_session(str(destination), None, False)
@@ -596,6 +609,7 @@ def _handle_import(args: dict[str, Any]) -> dict[str, Any]:
                 "tool": "test_import_drawing",
             }
         return body
+    _require_confirm("test_import_drawing", args)
     op_id = str(args["op_id"])
     session = _open_session(str(args["path"]), "dxf", True)
     drawing_id = str(session["drawing_id"])
@@ -732,6 +746,7 @@ _HANDLERS = {
 
 def _call(name: str, args: dict[str, Any]) -> dict[str, Any]:
     """Run one tool with the timeout, crash, units and outside-change faults armed."""
+    STATE.record_call(name, args)
     if name not in TOOLS:
         raise FakeError("INVALID_ARGUMENT", f"Unknown tool: {name}.")
     _check_args(name, args)

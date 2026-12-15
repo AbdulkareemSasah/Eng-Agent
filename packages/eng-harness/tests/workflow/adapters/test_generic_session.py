@@ -354,3 +354,39 @@ def test_reopen_after_restart_checks_hash(
             assert changed.value.detail.code is ErrorCode.CONFLICT
 
     anyio.run(body)
+
+
+def _fake_calls(control: Path, tool: str) -> list[dict[str, Any]]:
+    """The calls the fake recorded for `tool` in its control file (tests/fakes/generic_mcp/server.py)."""
+    calls = json.loads(control.read_text(encoding="utf-8")).get("calls", [])
+    return [call for call in calls if call["tool"] == tool]
+
+
+def test_host_port_writes_carry_no_confirm(
+    tmp_path: Path,
+    control: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    store: ResultStore,
+    run_dir: Path,
+    ids: SeededIdSource,
+    clock: FixedClock,
+) -> None:
+    """The host port's own writes send no `confirm`: the import to a fresh `.dxf` and the save-as to the
+    fresh revision path carry no `confirm` argument, even though the save-as profile entry declares
+    `confirm = "approved"` (no approval is in hand at the host port)."""
+    dwg = tmp_path / "src" / "plan.dwg"
+    dwg.parent.mkdir(parents=True)
+    dwg.write_bytes(b"fake-dwg-bytes")
+
+    async def body() -> None:
+        ports = _build(monkeypatch, tmp_path, control, store, run_dir, ids, clock, files={"plan": dwg})
+        async with ports:
+            copy_key = await ports.host_port.working_copy("plan", tmp_path / "attempt")
+            saved = await ports.host_port.save(copy_key, "revision")
+            assert saved.file_name
+
+    anyio.run(body)
+    (import_call,) = _fake_calls(control, "test_import_drawing")
+    assert "confirm" not in import_call["args"]
+    (save_call,) = _fake_calls(control, "test_save_drawing_as")
+    assert "confirm" not in save_call["args"]
