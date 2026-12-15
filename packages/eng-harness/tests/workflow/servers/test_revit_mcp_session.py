@@ -48,8 +48,21 @@ def _checkout(base: Path, *, git: bool = True) -> tuple[Path, str]:
     return base, _git(base, "rev-parse", "HEAD")
 
 
-def _section(checkout: str, commit: str, lock_sha: str) -> ServerConfig:
+def _section(
+    checkout: str,
+    commit: str,
+    lock_sha: str,
+    *,
+    host_instance: str | None = None,
+    workspace: str | None = None,
+    toolsets: str = '["core", "read", "structure_read"]',
+) -> ServerConfig:
     """The `[servers.revit]` section of spec 0019 section 4.2, loaded through the configuration."""
+    extra = ""
+    if host_instance is not None:
+        extra += f'host_instance = "{host_instance}"\n'
+    if workspace is not None:
+        extra += f'workspace = "{workspace}"\n'
     text = f"""
 [servers.revit]
 adapter = "revit-mcp"
@@ -57,8 +70,8 @@ command = "/usr/bin/uv"
 args = ["run", "--project", "{checkout}", "revit-mcp", "serve",
   "--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "600"]
 checkout = "{checkout}"
-toolsets = ["core", "read", "structure_read"]
-client_grace_s = 5
+toolsets = {toolsets}
+{extra}client_grace_s = 5
 build = {{ server_commit = "{commit}", uv_lock_sha256 = "{lock_sha}", version = "{_VERSION}" }}
 host_key = "revit"
 audit_log = false
@@ -167,3 +180,43 @@ def test_revit_mcp_argv(tmp_path: Path) -> None:
     ]
     assert "--call-timeout-sec" not in argv
     assert "--audit-log" not in argv
+
+
+def test_argv_toolsets_instance_workspace(tmp_path: Path) -> None:
+    """B-761: argv order is host-mode, host-instance (when set), toolsets, workspace (when set); never plans-dir."""
+    base = ["/usr/bin/uv", "run", "--project", "/opt/revit-mcp", "revit-mcp", "serve",
+            "--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "600"]
+    plain = _section("/opt/revit-mcp", _COMMIT, _LOCK_SHA)
+    assert launch_argv(plain, "revit", "main", plain.roles["main"], tmp_path) == [
+        *base, "--host-mode", "attach", "--toolsets", "core,read,structure_read",
+    ]
+    full = _section("/opt/revit-mcp", _COMMIT, _LOCK_SHA, host_instance="4242", workspace="/opt/ws")
+    argv = launch_argv(full, "revit", "main", full.roles["main"], tmp_path)
+    assert argv == [
+        *base,
+        "--host-mode", "attach",
+        "--host-instance", "4242",
+        "--toolsets", "core,read,structure_read",
+        "--workspace", "/opt/ws",
+    ]
+    assert "--call-timeout-sec" not in argv
+    assert "--audit-log" not in argv
+    assert "--plans-dir" not in argv
+
+
+def test_versions_under_package(tmp_path: Path) -> None:
+    """B-761: Revit years live under src/revit_mcp/versions/; an unsupported year names that path."""
+    from eng_harness.servers._buildcheck import check_revit_mcp_build, observe_checkout
+
+    checkout, commit = _checkout(tmp_path / "revit-mcp")
+    server = _section(checkout.as_posix(), commit, _LOCK_SHA)
+    years_dir = checkout / "src" / "revit_mcp" / "versions"
+    years_dir.mkdir(parents=True)
+    (years_dir / "2026.toml").write_text("", encoding="utf-8")
+    want = _expectation(commit)
+
+    ok = check_revit_mcp_build("revit", server.build, want, _seen(), observe_checkout(checkout), year=2026)
+    assert ok.ok is True, ok.reason
+
+    refused = check_revit_mcp_build("revit", server.build, want, _seen(), observe_checkout(checkout), year=2025)
+    assert "src/revit_mcp/versions/2025.toml" in _refused(refused)
