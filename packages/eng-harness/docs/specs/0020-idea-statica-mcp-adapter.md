@@ -143,8 +143,8 @@ the real `ToolPort` and `HostPort` against it.
 ### 3.3 Loads by reference
 
 - AC7. Given a load plan with `$ref`s to `forces.member_end/1` rows, when the plan is built
-  for `idea_set_load_effects`, then member references resolve to host member ids, forces convert
-  kN to N and kN·m to N·m with the exact factors of §4.6, and anything else (literal forces,
+  for `idea_set_load_effects`, then member references resolve to host member ids, forces are sent unchanged in the server's boundary units kN and kN·m (the server converts them to N and N·m
+  with the exact factors of §4.6) **[changed: B-780]**, and anything else (literal forces,
   stale or wrong-kind refs, unmapped members) is refused before sending. Tests:
   `tests/unit/adapters/test_idea_statica_loads.py::test_refs_resolved_converted`,
   `::test_literal_force_refused`, `::test_stale_ref_refused`, `::test_unmapped_member_refused`
@@ -229,8 +229,8 @@ the real `ToolPort` and `HostPort` against it.
 
 ### 4.1 Layout
 
-The adapter lives in `packages/eng-harness/src/eng_harness/adapters/idea/`, replacing the
-modules of spec 0014 in place: `_allowlist.toml`, `_tools.py`, `_errors.py`, `_replies.py`,
+The adapter lives in the new package `packages/eng-harness/src/eng_harness/adapters/idea_statica_mcp/`, beside the
+spec 0014 modules in `adapters/idea/`, which stay untouched until the retirement of AC20 **[changed: B-780]**: `_allowlist.toml`, `_tools.py`, `_errors.py`, `_replies.py`,
 `_session_ops.py`, `_toolport.py`, `_reconcile.py`, `_calculate.py`, `_checks.py`, `_loads.py`,
 `_gaps.py`, `_verdicts.py`, `_load_map.toml`, plus `_server_info.py` **[added]** (server-info
 and coverage-fingerprint parsing) and `_ledger.py` (durable write targets, kept from T9a).
@@ -326,7 +326,7 @@ original and `idea_close_project` while dirty; `dry_run` previews with zero host
 
 `_replies.py` parses the server envelopes: path reduction to base names, `TEXT_LIMIT` cut,
 `parse_status/project/loading/check_raw` into `harness.idea_*/1`. There is no stub to guard:
-the server has no offline fallback, so the 0014 stub markers are deleted and AC10 asserts the
+the server has no offline fallback, so the 0014 stub markers are not carried over **[changed: B-780]** and AC10 asserts the
 positive shape instead. `_verdicts.py` keeps the 0014 rules unchanged: host-only
 `verdicts.set/1`, `source: host`, `ratio` from the host value with limit 1.0, statuses
 `PASS`/`FAIL`/`ERROR`/`NOT_APPLICABLE` mapped without upgrade, governing check from the
@@ -358,11 +358,15 @@ fingerprints and the typical-connection single-joint refusal.
 
 ### 4.8 Errors and timeouts
 
+Every `idea-statica-mcp` error code passes through to the same contract code with the same retryable flag
+(`HOST_BUSY`, `HOST_WEDGED`, `HOST_LOCKED`, `UNIT_MISMATCH` included), except the rows below **[changed: B-780]**.
+
 | Server signal | Contract error code | Fields |
 |---|---|---|
 | No open project (`MODEL_OPEN`) | `PRECONDITION_FAILED` | `precondition: model_open` |
 | Unknown connection GUID (incl. numeric ids) | `NOT_FOUND` (`HOST_ERROR` with `CHANNEL_FAULTED` stays a host fault below) | `field: identifier` |
 | Service unreachable, REST start failed, license seat refused | `HOST_NOT_CONNECTED` | `retryable`, seat hint |
+| License seat missing on REST (`PRECONDITION_FAILED` with `precondition: license_seat`) **[changed: B-780]** | `HOST_NOT_CONNECTED` | `retryable`, seat hint |
 | Tool unsupported on the connected version | `NOT_SUPPORTED_BY_VERSION` | reason from `gaps.toml` |
 | Hidden tool called | `NOT_FOUND` | hint to enable the toolset |
 | Validation failure | `INVALID_ARGUMENT` / `OUT_OF_RANGE` / `LIMIT_EXCEEDED` | `field` |
@@ -382,8 +386,9 @@ reconcile decides. `idea_calculate`-style always-unknown has no equivalent: prob
 
 ### 4.9 Licensing
 
-The server reports license state in the host selection (`selection.license`) and treats seat
-statuses as connection failures. The adapter maps every seat refusal to `HOST_NOT_CONNECTED`
+The server reports license state in the host selection (`selection.license`); its REST backend reports a missing
+seat as `PRECONDITION_FAILED` with `precondition: license_seat`, which the contract has no precondition for
+**[changed: B-780]**. The adapter maps every seat refusal to `HOST_NOT_CONNECTED`
 with a hint naming the seat, retryable only after the owner frees a seat; hangs stay bounded
 by the backstop and resolve as timeouts above. No seat is ever acquired or held by the
 harness beyond the open project.

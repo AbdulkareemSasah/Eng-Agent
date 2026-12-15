@@ -16,11 +16,13 @@ and 11: one generic adapter (`adapter = "generic-mcp"`) serves every non-CSI MCP
 through a reviewed server profile. The CSI adapters stay as they are. The `dxf-mcp` profile is the first one,
 to prove the framework. Tool facts come from a read-only reading of the `dxf-mcp` checkout
 (the sibling checkout `../dxf-mcp`, read-only): `README.md`, `docs/tools.md` (generated from
-the tool registry, 52 tools in seven toolsets), `src/dxf_mcp/` (`config.py`, `registry.py`, `responses.py`,
+the tool registry, 55 tools in seven toolsets) **[changed: B-870]**, `src/dxf_mcp/` (`config.py`, `registry.py`, `responses.py`,
 `server.py`, `executor.py`, `tools/read.py`, `tools/file.py`, `tools/convert.py`, `tools/define.py`,
 `tools/edit_add.py`, `tools/edit_modify.py`, `tools/export_image.py`, `tools/plans.py`, `tools/core.py`,
 `safety/identity.py`, `safety/session.py`, `safety/ledger.py`, `safety/paths.py`, `safety/write_safety.py`).
-Timeout classes and annotations below are quoted from `docs/tools.md` at the read commit. The contract API is
+Timeout classes and annotations below are quoted from `docs/tools.md` at the read commit
+`2811d7651824d21063d6fc208aa4433722a80826` (branch `feat/dxf-mcp-v1`, version `0.1.0`, `uv.lock`
+SHA-256 `d17f8e7810ffeee90cde2493dabed728b41cec2d076029f33cd1f038db6b0d0b`) **[changed: B-870]**. The contract API is
 [eng-contract spec 0001](../../../eng-contract/docs/specs/0001-eng-contract-0.1.md)
 ("contract §n"); the engine ports are in [spec 0001](0001-engine.md) ("engine §n"). Everything here that needs
 the real server is "needs local test" (§12). Details the architecture leaves open are marked **[added]** and
@@ -47,7 +49,7 @@ so the framework is proven against a real server before the other two specs are 
 |---|---|---|
 | 0002 framework (config, build check, allowlist, ledger, reconciliation, journal, record mode, doctor) | Product- and server-neutral except the host-instance lock, the launch/attach lifecycle and reconciliation by reading | Reused unchanged; this spec adds the profile file and the generic ToolPort, and removes the per-server argument models |
 | CSI adapter pattern (`adapters/etabs_mcp/_allowlist.toml`, `_errors.py`, `_toolport.py`) | The allowlist shape (header with pinned fingerprint, entries with kind, timeout class, effect, action, confirm, readback, products), the escape-hatch deny list, the `KeyError`-to-`INVALID_ARGUMENT` refusal | The profile file reuses the shape, minus the CSI-only `args_model` mapping; the generic ToolPort reuses the refusal |
-| `dxf-mcp` catalog (`docs/tools.md`, generated) | 52 tools in seven toolsets (`core` 4, `read` 18, `file` 3, `convert` 4, `define` 5, `edit` 12, `plans` 6); every quantity unit-suffixed; every tool annotated `readOnly`/`destructive`/`idempotent`; server timeout classes `fast`/`normal`/`long` (config defaults 10 s, 60 s, 600 s; conversion 120 s) | The profile is chosen tool by tool (§4.7); `plans` is never enabled |
+| `dxf-mcp` catalog (`docs/tools.md`, generated) | 55 tools in seven toolsets (`core` 4, `read` 21, `file` 3, `convert` 4, `define` 5, `edit` 12, `plans` 6) at commit `2811d7651824d21063d6fc208aa4433722a80826` **[changed: B-870]**; every quantity unit-suffixed; every tool annotated `readOnly`/`destructive`/`idempotent`; server timeout classes `fast`/`normal`/`long` (config defaults 10 s, 60 s, 600 s; conversion 120 s) | The profile is chosen tool by tool (§4.7); `plans` is never enabled |
 | `dxf-mcp` safety layer (`safety/identity.py`, `session.py`, `ledger.py`, `paths.py`, `write_safety.py`, `server.py`, `executor.py`) | `drawing_id` sessions (cap 8, `LIMIT_EXCEEDED`), file fingerprints, write-ahead op ledger with `op_id` idempotency, `applied`/`not_applied`/`unknown` reconciliation, allowed-dirs path gate, `op_id` extracted from params when present | The harness consumes the drawing identity, passes its `op_id` through, and stores the server's reconcile report as evidence (§4.5); **[from 0021]** |
 | S-12 inventory and the 0002 gaps | H-G8 names the unrouted drawing entries; the DXF start lives in 0002 AC31/AC32 | §11 says which half this work replaces after the live recording (drawing reads and routing), same split as spec 0021 §11 |
 
@@ -68,7 +70,8 @@ block run by the real engine with the real generic `ToolPort` against the synthe
 - AC2. Given a profile that names a script runner, evaluator, arbitrary forwarder, generic setter or table
   write, when loaded, then it is refused at load through the existing deny patterns (the `_DENY` pattern of
   `_allowlist.py` and the `_ESCAPE_MARKERS` of `_config.py`); a `plans`-toolset entry on the `dxf-mcp` profile
-  is refused the same way. Tests:
+  is refused the same way **[changed: B-870]**: the loader refuses the six `plans` tool names listed in §4.7 on
+  a profile whose `server` is `dxf-mcp`. Tests:
   `tests/unit/adapters/test_profile.py::test_escape_hatches_refused`,
   `::test_dxf_plans_refused`.
 - AC3. Given the loaded profile, when a tool outside it is described or called, then the port answers
@@ -136,7 +139,9 @@ block run by the real engine with the real generic `ToolPort` against the synthe
 - AC13. Given the `dxf-mcp` profile of §4.7, when loaded, then every entry carries kind, server timeout class,
   effect, confirm, the `op_id` parameter name for writes, the reconcile tool and the read-back tool (empty
   where the server has none); the six `plans` tools are absent; a contract test holds every entry equal to
-  the documented schemas at the pinned commit. Tests:
+  the documented schemas in the snapshot `tests/contract/dxf_mcp_schemas.json` at the pinned commit
+  (timeout class, effect from `readOnly`, `op_id_param` if and only if the schema has `op_id`, `confirm`
+  per §4.7) **[changed: B-870]**. Tests:
   `tests/unit/adapters/test_profile.py::test_dxf_entries_complete`,
   `tests/contract/test_dxf_profile.py::test_profile_schemas_match_documented`.
 
@@ -157,6 +162,15 @@ block run by the real engine with the real generic `ToolPort` against the synthe
   Tests:
   `tests/workflow/adapters/test_generic_build_ports.py::test_generic_section_wires_profiled_port`,
   `::test_unprofiled_tool_refused_through_build_ports`.
+- AC16. Given a `generic-mcp` server section, when `build_ports` runs, then it starts no process; the tool port
+  builds the `GenericToolPort` at its first `describe` or `call`, from the live `tools/list`
+  (`ServerManager.list_tools`) after `check_profile_schemas`; and the run host port has no host program
+  (spec 0021 §4.3 carried over): `preflight` is the `ServerManager` build check against the profile pin,
+  `session_epoch` is the `ServerManager`'s, `acquire` and `release` take no machine lock (a lease only),
+  `started_instances` is empty and `close_started` does nothing. The drawing lifecycle methods (`locate`,
+  `model_state`, `check_model`, `save`, `read_units`, `working_copy`, `restore`, `model_files`) raise
+  `NotImplementedGap` with gap id `G-0022-H1` (§4.9) **[added: B-870]**. Test:
+  `tests/workflow/adapters/test_generic_build_ports.py::test_generic_host_port_has_no_host_program`.
 
 ## 4. Design
 
@@ -177,7 +191,7 @@ stays beside it in `_profile.py`. The shape:
 adapter = "generic-mcp"
 server = "dxf-mcp"                      # the MCP server name, for messages and provenance
 fingerprint = "<64 hex>"                # tool-list fingerprint over the profiled tools
-fingerprint_source = "recording"        # "recording" once a reviewed recording exists
+fingerprint_source = "documented"       # "documented" (documented schemas at the pinned commit, before any recording), "recording" once a reviewed recording exists, or "synthetic" (test fakes only) **[changed: B-870]**
 
 [build.owner]                           # owner servers: the B-691 pin
 server_commit = "<40 hex>"
@@ -209,7 +223,8 @@ Rules:
    (one `main` role serving `session`, `call` and `long`), because the server process holds the open state.
 4. `confirm` reuses the `ToolDescriptor.confirm` values. Every write defaults to `approved` unless the owner
    declares otherwise in the profile (ADR-0038 item 6): `confirm: true` is sent only under an approval. Reads
-   are `never`.
+   are `never`. A profile may declare `never` on a write whose schema has no `confirm` parameter; the loader
+   does not check this in v1 **[changed: B-870]**.
 5. `op_id_param` names the tool's idempotency parameter. The loader checks it against the tool's
    `inputSchema` at load: a name the schema lacks is a load error. Absent means the tool takes no idempotency
    key and a lost write reconciles to `unknown`.
@@ -220,6 +235,9 @@ Rules:
    (the `dxf-mcp` case, §4.5).
 8. The file holds no secrets and no paths: startup (command, args, env, toolsets) and roles stay in
    `harness.toml` under `[servers.<name>]`, owned by `servers/_config.py`.
+9. `fingerprint_source` is `"documented"` (the fingerprint over the documented input schemas at the pinned
+   commit, before any recording), `"recording"` (once a reviewed recording exists) or `"synthetic"` (test
+   fakes only). The `dxf-mcp` profile starts as `"documented"` **[changed: B-870]**.
 
 ### 4.3 `harness.toml`: the profiled server section
 
@@ -266,8 +284,9 @@ The profile loader (`adapters/generic_mcp/_profile.py`) validates the TOML again
 any server starts. Unknown keys are refused (extras forbidden). Every tool name is checked against the
 escape-hatch deny list: the `_DENY` pattern of `adapters/_allowlist.py` and the `_ESCAPE_MARKERS` of
 `servers/_config.py` are reused, not copied. A profiled name matching a deny entry or marker is a load error,
-exactly as for the CSI allowlist. The `plans` toolset of `dxf-mcp` is refused at load (AC2): sequencing lives
-in the harness engine (ADR-0037 decision 7). A tool outside the loaded profile gives `INVALID_ARGUMENT`
+exactly as for the CSI allowlist. The `plans` toolset of `dxf-mcp` is refused at load (AC2): the loader refuses
+the six `plans` tool names listed in §4.7 on a profile whose `server` is `dxf-mcp` **[changed: B-870]**;
+sequencing lives in the harness engine (ADR-0037 decision 7). A tool outside the loaded profile gives `INVALID_ARGUMENT`
 from `describe` and `call`, and nothing is sent (AC3) — the same answer as `Allowlist.descriptor` raising
 `KeyError` in the CSI `ToolPort`.
 
@@ -329,23 +348,41 @@ land, the interim rows hold (spec 0021 §4.8 pattern).
 
 The first profile (`profiles/dxf_mcp.toml`) serves the 46 tools the drawing workflows need: every toolset
 except `plans` (6 tools refused at load: `dxf_check_plan`, `dxf_run_plan`, `dxf_save_plan`, `dxf_list_plans`,
-`dxf_get_plan`, `dxf_delete_plan`). Toolset, timeout class and annotations are quoted from the generated
-`docs/tools.md` at the read commit. Every write carries `op_id_param = "op_id"` (the server extracts `op_id`
-from params when present: `server.py`, `executor.py`), `reconcile_tool = "dxf_reconcile_operation"` (which
-takes `op_id` with an optional `drawing_id`: `tools/core.py`), and no `readback_tool`: the read-back runs at
-the next `check_model` (spec 0021 §4.6 pattern). Every write is `confirm = "approved"` (ADR-0038 item 6);
-every read is `confirm = "never"`. Kind is `session` for open, close, create and save_as, else `read` or
-`write` by annotation (`readOnly=False` means `effect = "write"`).
+`dxf_get_plan`, `dxf_delete_plan`), and except the three new `read` tools at the pinned commit
+(`dxf_find_beam_centrelines`, `dxf_read_grids`, `dxf_find_slab_panels`), which stay unprofiled in v1
+**[changed: B-870]** (see Q8 in §11). Toolset, timeout class and annotations are quoted from the generated
+`docs/tools.md` at the read commit. Every write except `dxf_import_dwg` and `dxf_export_dwg` carries
+`op_id_param = "op_id"` (the server extracts `op_id` from params when present: `server.py`, `executor.py`)
+and `reconcile_tool = "dxf_reconcile_operation"` (which takes `op_id` with an optional `drawing_id`:
+`tools/core.py`), and no `readback_tool`: the read-back runs at the next `check_model` (spec 0021 §4.6
+pattern). Those two conversions have no `op_id` parameter in their `inputSchema`, so they carry no
+`op_id_param` and no `reconcile_tool`, and a lost conversion reconciles to `unknown` (consistent with Q6)
+**[changed: B-870]**. Only six writes take a `confirm` parameter (`dxf_save_drawing_as`, `dxf_import_dwg`,
+`dxf_export_dwg`, `dxf_delete_entities`, `dxf_apply_block_explosion`, `dxf_replace_region`); every other
+write's schema has `additionalProperties: false` and no `confirm`, so sending `confirm: true` there is
+refused by the server. The rule is `confirm = "approved"` on exactly those six writes and
+`confirm = "never"` on every other write and on every read **[changed: B-870]** (ADR-0038 item 6). The
+approval gate is the engine's, by the tool's effect; the profile's `confirm` only says when the `confirm`
+argument is sent, as `ToolDescriptor.confirm` does for the CSI path. `dxf_export_pdf` is a read
+(`readOnly=True`) that also takes `confirm` (overwrite an existing output file): it stays `never`, so an
+existing output is refused, never overwritten. Kind is `session` for open, close, create and save_as, else
+`read` or `write` by annotation (`readOnly=False` means `effect = "write"`). The contract test source is a
+snapshot `tests/contract/dxf_mcp_schemas.json` of the server's documented tool list at the pinned commit
+(every tool's name, toolset, timeout class, annotations and `inputSchema`, generated from the server's tool
+registry by the lead and committed as test data) **[changed: B-870]**. The profile's `fingerprint` is
+`tool_list_fingerprint` over the 46 profiled tools' schemas in that snapshot; its `[build]` is the owner pin
+above (commit `2811d7651824d21063d6fc208aa4433722a80826`, version `0.1.0`, `uv.lock` SHA-256
+`d17f8e7810ffeee90cde2493dabed728b41cec2d076029f33cd1f038db6b0d0b`).
 
 | Tools | Kind | Effect | Server timeout class | Confirm |
 |---|---|---|---|---|
 | `dxf_get_server_info`, `dxf_get_model_status`, `dxf_check_model`, `dxf_reconcile_operation` (core) | read | read | fast, fast, normal, fast | never |
 | `dxf_open_drawing`, `dxf_close_drawing` | session | read | normal | never |
 | `dxf_list_layers`, `dxf_list_blocks`, `dxf_list_layouts`, `dxf_list_text_styles`, `dxf_list_dimension_styles`, `dxf_get_drawing_extents`, `dxf_get_entities`, `dxf_get_texts`, `dxf_get_block_definition`, `dxf_find_tables`, `dxf_get_table`, `dxf_get_drawing_differences`, `dxf_find_line_families`, `dxf_find_closed_outlines`, `dxf_find_parallel_line_pairs`, `dxf_find_texts_near_points` (read) | read | read | normal | never |
-| `dxf_create_drawing`, `dxf_save_drawing_as`, `dxf_set_drawing_units` (file) | session | write | fast, normal, fast | approved |
+| `dxf_create_drawing`, `dxf_save_drawing_as`, `dxf_set_drawing_units` (file) | session, session, write | write | fast, normal, fast | never, approved, never **[changed: B-870]** |
 | `dxf_import_dwg`, `dxf_export_dwg`, `dxf_export_pdf`, `dxf_export_image` (convert) | write, write, read, read | write, write, read, read | long | approved on the writes, never on the reads |
-| `dxf_define_layers`, `dxf_define_text_styles`, `dxf_define_dimension_styles`, `dxf_define_linetypes`, `dxf_define_blocks` (define) | write | write | normal | approved |
-| `dxf_add_entities`, `dxf_add_tables`, `dxf_add_table_rows`, `dxf_add_layouts`, `dxf_move_entities`, `dxf_copy_entities`, `dxf_delete_entities`, `dxf_set_entity_properties`, `dxf_apply_block_explosion`, `dxf_set_texts`, `dxf_replace_text`, `dxf_replace_region` (edit) | write | write | normal | approved |
+| `dxf_define_layers`, `dxf_define_text_styles`, `dxf_define_dimension_styles`, `dxf_define_linetypes`, `dxf_define_blocks` (define) | write | write | normal | never **[changed: B-870]** |
+| `dxf_add_entities`, `dxf_add_tables`, `dxf_add_table_rows`, `dxf_add_layouts`, `dxf_move_entities`, `dxf_copy_entities`, `dxf_delete_entities`, `dxf_set_entity_properties`, `dxf_apply_block_explosion`, `dxf_set_texts`, `dxf_replace_text`, `dxf_replace_region` (edit) | write | write | normal | approved only on `dxf_delete_entities`, `dxf_apply_block_explosion`, `dxf_replace_region`; never on the others **[changed: B-870]** |
 
 What spec 0021 decides and survives **[from 0021]**: the drawing identity (one `drawing_id` per open path,
 file hash and revision recorded, second open of the same path reuses it); the allowed-dirs path gate (the
@@ -378,6 +415,19 @@ two and a mismatch is fixed in the fake first (AC14).
 the live tool-list fingerprint per enabled toolset, the detected converters for `dxf-mcp` (informational:
 absence only warns, DXF needs none), the integrity level and the workspace class; a second role still warns
 for the `single` topology (AC11).
+
+### 4.9 The generic-mcp run host port (`build_ports`) **[added: B-870]**
+
+`build_ports` starts no process for a `generic-mcp` section. The `generic-mcp` branch gives a tool port that
+builds the `GenericToolPort` at its first `describe` or `call`, from the live `tools/list`
+(`ServerManager.list_tools`), after `check_profile_schemas`. It also gives a run host port with no host
+program (spec 0021 §4.3 carried over **[from 0021]**): `preflight` is the `ServerManager` build check against
+the profile pin, `session_epoch` is the `ServerManager`'s, `acquire` and `release` take no machine lock (a
+lease only), `started_instances` is empty and `close_started` does nothing.
+
+The drawing lifecycle methods (`locate`, `model_state`, `check_model`, `save`, `read_units`, `working_copy`,
+`restore`, `model_files`) raise `NotImplementedGap` with gap id `G-0022-H1` ("drawing sessions through a
+profiled server: spec 0021 §4.3 and §4.4, planned as a later task") **[added: B-870]** (AC16).
 
 ## 5. Inputs and outputs
 
@@ -463,7 +513,9 @@ T1). The `jsonschema` runtime dependency of Q1, if accepted, needs its own packa
 | Q5 | Third-party onboarding: who reviews the first recording and pins the fingerprint | Owner | The owner reviews the first recording tool by tool before any pin (ADR-0038 item 6); no workflow addresses the server before that pin |
 | Q6 | Conversion in flight at a timeout stays `unknown` despite the file-hash evidence (0002 H-G7 pattern) | Owner | Keep `unknown` until the live check proves the hash evidence settles every cut-off direction; then amend this spec |
 | Q7 | Retirement of the CLI `dxf-prep` entries: right after the live check, or a transition period with both readers | Lead | Retire right after the acceptance record lands: two drawing readers invite addressing the wrong one (spec 0021 Q7, carried over) |
+| Q8 | The three new `read` tools at the pinned commit (`dxf_find_beam_centrelines`, `dxf_read_grids`, `dxf_find_slab_panels`): profile them in v1? **[added: B-870]** | Owner | Keep them unprofiled until the owner reviews a recording of them; then add them as `read` entries |
 | DW-1 | DWG without a detected converter (no AutoCAD, no ODA) | Owner | Stay `NOT_SUPPORTED_BY_VERSION`; a DWG the engine cannot open is never approximated from elsewhere |
+| G-0022-H1 | Drawing sessions through a profiled server: spec 0021 §4.3 and §4.4, planned as a later task **[added: B-870]** | Lead | Build the drawing-session host port of spec 0021 §4.4 over the profile in a follow-up task |
 | A1 | **[added]** `adapters/generic_mcp/` modules; `[servers.<name>]` with `adapter = "generic-mcp"` and `profile`; build pin variants (owner B-691 pin, third-party version plus fingerprint); `single` topology; no canonical argument model; no unit conversion; `plans` refused for `dxf-mcp` | Owner | Accept with this spec |
 
 ## 12. Needs local test
