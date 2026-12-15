@@ -233,8 +233,10 @@ def test_checks_and_output(tmp_path: Path) -> None:
     assert [(c.name, c.status) for c in report.checks] == [(item[1], item[0]) for item in lines]
     assert str(exe) not in text
     code, shown = _run(doctor, config, deps, json_output=True, show_paths=True)
-    assert str(exe) in shown
-    assert str(install) in shown
+    assert code == 0
+    shown_report = doctor.DoctorReport.model_validate_json(shown)
+    assert any(str(exe) in check.detail for check in shown_report.checks)
+    assert any(str(install) in check.detail for check in shown_report.checks)
 
     _write(config, str(exe), "c" * 64, str(install), [("main", '"session", "call"', 30), ("long", '"long"', 900)])
     code, bad = _run(doctor, config, deps, json_output=True, show_paths=False)
@@ -1370,3 +1372,172 @@ effect = "write"
         "writes.toml",
     )
     assert doctor._generic_status_tool(writes_only) == "test_write_only"
+
+
+def _write_safe_mcp(path: Path, command: str, commit: str, lock: str, version: str, install: str) -> None:
+    """Minimal `[servers.safe]` section (spec 0017 section 4.1)."""
+    args = [
+        "--host-mode",
+        "launch",
+        "--toolsets",
+        "core,read,file,define,edit,loads,analysis,results,tables",
+        "--timeout-fast",
+        "5",
+        "--timeout-normal",
+        "30",
+        "--timeout-long",
+        "60",
+    ]
+    path.write_text(
+        "\n".join(
+            [
+                "[servers.safe]",
+                'adapter = "safe-mcp"',
+                f"command = {json.dumps(command)}",
+                f"args = {json.dumps(args)}",
+                "audit_log = false",
+                "client_grace_s = 5",
+                "shutdown_grace_s = 1",
+                (f'build = {{ server_commit = "{commit}", uv_lock_sha256 = "{lock}", version = "{version}" }}'),
+                'host_key = "safe"',
+                "",
+                "[servers.safe.roles.main]",
+                'classes = ["session", "call", "long"]',
+                "call_timeout_s = 30",
+                "",
+                "[host_programs.safe]",
+                'executables = ["SAFE.exe"]',
+                f"install_dirs = [{json.dumps(install)}]",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+
+def _safe_status_envelope(
+    version: str = "0.1.0",
+    *,
+    connected: bool = True,
+    server_name: str = "safe-mcp",
+    toolsets: list[str] | None = None,
+) -> dict[str, Any]:
+    """A `safe_get_server_info` success envelope in the fake's `_server_info` shape."""
+    enabled = (
+        toolsets
+        if toolsets is not None
+        else ["core", "read", "file", "define", "edit", "loads", "analysis", "results", "tables"]
+    )
+    return {
+        "ok": True,
+        "kind": "safe.server_info/1",
+        "summary": {"server_version": version, "connected": connected},
+        "data": {
+            "server_name": server_name,
+            "server_version": version,
+            "enabled_toolsets": enabled,
+            "connected": connected,
+            "adapter": "com",
+            "host": {"program": "SAFE", "version": "22.0.0", "pid": 4242},
+            "capabilities": {},
+            "running_instances": [{"pid": 4242, "version": "22.0.0"}],
+            "saved_plans_count": 0,
+        },
+        "complete": True,
+        "warnings": [],
+        "provenance": {"tool": "safe-mcp/test", "host": {"program": "SAFE", "pid": 4242}},
+    }
+
+
+def test_safe_mcp_checks_and_output(tmp_path: Path) -> None:
+    """Spec 0017 section 4.9: the safe-mcp doctor rows for the pinned build, server info and fingerprint."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
+
+    allow = safe_mcp_allowlist()
+    # The command is an absolute `uv` path found through the injected `which`, not a file on disk
+    # (spec 0017 section 4.1: `command` is `uv` or an installed entry point on PATH).
+    uv_command = str(tmp_path / "uv")
+    install = tmp_path / "SAFE"
+    install.mkdir()
+    home = tmp_path / "home"
+    lock_dir = home / ".local" / "state" / "eng" / "locks"
+    lock_dir.mkdir(parents=True)
+    config = tmp_path / "harness.toml"
+    fake = Path(__file__).resolve().parents[1] / "fakes" / "safe_mcp" / "schemas.json"
+    schemas = {tool["name"]: tool["input_schema"] for tool in json.loads(fake.read_text(encoding="utf-8"))["tools"]}
+    _write_safe_mcp(config, uv_command, allow.sasaah_commit, "8" * 64, "0.1.0", str(install))
+
+    def which(name: str) -> str | None:
+        return "/usr/bin/uv" if name in {"uv", uv_command} else None
+
+    def run_with(
+        status: dict[str, Any] | None, tools: Mapping[str, Any], *, error: str | None = None
+    ) -> tuple[int, str]:
+        facts = {("safe", "main"): doctor.RoleFacts(dict(tools), status, error)}
+        deps = _deps(
+            doctor,
+            home,
+            which=which,
+            programs=_Dirs({str(install)}),
+            roles=_Roles(facts),
+            allowlist_for=lambda _adapter: allow,
+            inspector=_Procs({}),
+        )
+        return _run(doctor, config, deps, json_output=False, show_paths=False)
+
+    assert doctor._SAFE_STATUS_TOOL == "safe_get_server_info"
+    doctor_allowlist = doctor._doctor_allowlist("safe-mcp")
+    assert doctor_allowlist is not None
+    assert doctor_allowlist.sasaah_commit == allow.sasaah_commit
+
+    code, table = run_with(_safe_status_envelope(), schemas)
+    assert code == 0
+    rows = [line.split(" | ") for line in table.splitlines()]
+    names = [row[1] for row in rows]
+    assert "safe-mcp pinned build safe" in names
+    assert "safe_get_server_info safe" in names
+    assert "tool-list fingerprint safe/main" in names
+    by_name = {row[1]: row[0] for row in rows}
+    assert by_name["server executable safe"] == "ok"
+    assert "matches the allowlist" in table
+
+    _write_safe_mcp(config, uv_command, "0" * 40, "8" * 64, "0.1.0", str(install))
+    code, bad_commit = run_with(_safe_status_envelope(), schemas)
+    assert code == 1
+    assert "fail | safe-mcp pinned build safe |" in bad_commit
+    _write_safe_mcp(config, uv_command, allow.sasaah_commit, "8" * 64, "0.1.0", str(install))
+
+    kept = {name: schemas[name] for name in allow.tool_names if name != "safe_save_model"}
+    code, missing = run_with(_safe_status_envelope(), kept)
+    assert code == 1
+    assert "fail | tool-list fingerprint safe/main | allowlisted tool safe_save_model is not listed" in missing
+
+    extra = dict(schemas, safe_extra_tool=SCHEMA)
+    code, with_extra = run_with(_safe_status_envelope(), extra)
+    assert code == 0
+    assert "ok | tool-list fingerprint safe/main | matches the allowlist" in with_extra
+
+    tampered = dict(schemas, safe_save_model={"type": "object", "properties": {"other": {}}})
+    code, differs = run_with(_safe_status_envelope(), tampered)
+    assert code == 1
+    assert "fail | tool-list fingerprint safe/main | differs from the allowlist" in differs
+
+    code, failed = run_with(None, {}, error="the role was not inspected")
+    assert code == 1
+    assert "fail | tool-list fingerprint safe/main | the role was not inspected" in failed
+    assert "fail | safe_get_server_info safe | the role was not inspected" in failed
+
+    for status, detail in (
+        (_safe_status_envelope(connected=False), "connected=False"),
+        (_safe_status_envelope(version="9.9.9"), "server_version=9.9.9"),
+        (_safe_status_envelope(server_name="other-mcp"), "server_name=other-mcp"),
+        (_safe_status_envelope(toolsets=["core", "plans"]), "plans"),
+        (_safe_status_envelope(toolsets=["core", "view"]), "view"),
+        (_safe_status_envelope(toolsets=["core", "host_design"]), "host_design"),
+        (dict(_safe_status_envelope(), ok=False), "not a success envelope"),
+    ):
+        code, broken = run_with(status, schemas)
+        assert code == 1, detail
+        assert "fail | safe_get_server_info safe | " in broken, detail
+        assert detail in broken, detail
