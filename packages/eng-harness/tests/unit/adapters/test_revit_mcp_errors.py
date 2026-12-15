@@ -531,8 +531,6 @@ def test_write_certainty_default_branch_not_applied(code: ErrorCode) -> None:
 
 
 def test_write_certainty_precondition_failed_code_default_not_applied() -> None:
-    detail = ContractError(
-        C.PRECONDITION_FAILED, "m", retryable=False, precondition=Precondition.model_open
-    ).detail
+    detail = ContractError(C.PRECONDITION_FAILED, "m", retryable=False, precondition=Precondition.model_open).detail
     assert write_certainty(detail, effect=W) == "not_applied"
     assert write_certainty(detail, effect=R) is None
