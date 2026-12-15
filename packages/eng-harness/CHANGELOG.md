@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- B-684 (plan 0020 T5): the idea-statica-mcp host-verdict mapping (`adapters/idea_statica_mcp/_verdicts.py`): the spec 0014 rules reparsed from the new check-results shape — host-only `verdicts.set/1`, `ratio` from the host value at limit 1.0, no status upgrade, governing from the highest ratio, kernel messages verbatim, empty results to `PRECONDITION_FAILED`, zero-with-pass to the engineer.
 - B-684 (plan 0020 T5): idea-statica-mcp reply parsing (`adapters/idea_statica_mcp/_replies.py`): the success envelope and the model-status, project-open, loading-list and check-results data as typed server shapes, with paths reduced to base names, texts cut at 500 and kernel messages verbatim; no stub guard, any other shape is `HOST_ERROR` (`UNEXPECTED_REPLY`).
 - B-684 (plan 0020 T4): idea-statica-mcp licensing outcomes on the synthetic fake (`tests/workflow/adapters/test_idea_statica_license.py`): a seat refusal on either route maps to `HOST_NOT_CONNECTED` naming the seat, and a hung write stays bounded by the harness backstop as `TIMEOUT_UNKNOWN_OUTCOME`.
 - B-684 (plan 0020 T4): idea-statica-mcp client-side timeouts (`timeout_detail`/`apply_timeout` in `adapters/idea_statica_mcp/_errors.py`): a read and `idea_run_calculation` give `TIMEOUT_NO_EFFECT`, a write gives `TIMEOUT_UNKNOWN_OUTCOME` with its `op_id`, and the host stays wedged for that model until reconcile or a deciding status read.
