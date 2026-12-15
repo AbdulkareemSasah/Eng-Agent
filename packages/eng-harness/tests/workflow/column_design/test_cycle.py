@@ -1,11 +1,44 @@
-"""Review-only run against the etabs-mcp fake process (spec 0013 AC15, WS steps 1-10 and 15, B-830)."""
+"""Review cycles against the etabs-mcp fake process (spec 0013 AC15-AC17, AC20, AC22; WS steps 1-15, B-830).
+
+Hand derivation of the failing-column scenario (synthetic seed in conftest.py): Failing is ConcSq 500x500 mm
+with the usual layout (4+4 tied bars of 314 mm2, d' = 50 mm), so Ag = 250000 mm2 and Ast = 3768 mm2. Its one
+ULS row has host P = -5500 kN, so Pu = 5500 kN (E3), M3 = 60 kNm, M2 = 0, lu = 3000 mm, k = 1.0, fc = 30 MPa,
+fy = 420 MPa. Maximum axial (Eq. 22.4.2.2; tied alpha = 0.80, phi = 0.65): Po = (0.85*30*(250000-3768) +
+420*3768) * 0.001 = 7861.5 kN and phi*Pn,max = 0.65*0.80*Po = 4088 kN < 5500 kN: FAIL at 500x500. At ConcBig
+650x650 (Ag = 422500 mm2, same layout): Po = (25.5*(422500-3768) + 420*3768) * 0.001 = 12260 kN and
+phi*Pn,max = 6375 kN > 5500 kN: PASS. Slenderness: k*lu/(0.30*h) = 3000/150 = 20 <= 22 at 500 mm (and smaller
+at 650 mm), so neither strength check stops at gap G-2. The column still carries CW-G1 (E8), so its column
+status stays NEEDS_ENGINEER; the passing is the member transition FAIL -> PASS in the review changes.
+"""
+
+import json
+from typing import Any
 
 from eng_contract.verdicts import VerdictStatus
 
 from eng_harness.engine import RunStatus
 from eng_harness.journal import _events as ev
+from eng_harness.kinds.column_design import ColumnReview
 
-from .conftest import CHECKS, STEEL, STEEL_RATIO, ColumnStand, calc_result, calc_results, review, run_columns
+from .conftest import (
+    BIG_SECTION,
+    CHECKS,
+    FAILING,
+    LAYOUT,
+    LAYOUT_BIG,
+    STEEL,
+    STEEL_RATIO,
+    ColumnStand,
+    DesignScript,
+    calc_result,
+    calc_results,
+    hand_assign,
+    hand_define_and_assign,
+    rect_proposal,
+    review,
+    run_columns,
+    run_design,
+)
 
 _TRACKED = {
     "etabs_read_model_state",
@@ -27,7 +60,12 @@ def test_review_only_cycle(column_stand: ColumnStand) -> None:
     output = outcome.output.model_dump(mode="json")
     assert output["signed"] is True
     assert output["cycles"] == 1
-    assert output["record"] is None
+    # Q20 as amended by T12: the completed run returns the stored design record, not null any more.
+    assert isinstance(output["record"], dict)
+    record = column_stand.store.payload(output["record"]["$ref"])
+    assert record["changed"] == []
+    assert record["fingerprint"] == output["accepted_revision"]["fingerprint"]
+    assert record["file_sha256"] == output["accepted_revision"]["file_sha256"]
     review_result = calc_result(column_stand, "harness.column_review")
     assert {"$ref": review_result.ref} in output["summaries"]
 
@@ -89,11 +127,188 @@ def test_review_only_cycle(column_stand: ColumnStand) -> None:
     assert "etabs_get_frame_forces" in middle
     assert "harness.column_demands" in middle
     assert middle.index("etabs_get_frame_forces") < middle.index("harness.column_demands")
+    # T12 adds the acceptance read for the design record between the turn and promotion.
     assert milestones[review_idx:] == [
         "harness.column_review",
         "column_design_engineer_turn",
+        "etabs_read_model_state",
         "promotion",
         "promoted",
         "sign_off",
         "signed_off",
     ]
+
+
+def _frame_section(stand: ColumnStand, frame_id: str) -> str:
+    """The section the fake currently holds for one frame."""
+    for row in stand.model()["frames"]:
+        if row["name"] == frame_id:
+            return str(row["section"])
+    raise AssertionError(frame_id)
+
+
+def _reviews(stand: ColumnStand) -> list[ColumnReview]:
+    return [ColumnReview.model_validate(payload) for payload in stand.results("harness.column_review")]
+
+
+def test_revise_applies_section(column_stand: ColumnStand) -> None:
+    """AC16: a matched proposal is approved, written and read back PASS; the next review shows the member passing."""
+    outcome = run_design(
+        column_stand,
+        DesignScript(
+            frames=[FAILING],
+            layouts=[LAYOUT, LAYOUT_BIG],
+            turns=["revise", "accept"],
+            proposals=[[rect_proposal(FAILING, 650.0)]],
+            # The column status is NEEDS_ENGINEER (CW-G1, Q19), so no rule answers the member action.
+            member_choices=[["change_section"]],
+        ),
+    )
+    assert outcome.status is RunStatus.COMPLETED, outcome
+    assert outcome.output is not None
+    output = outcome.output.model_dump(mode="json")
+    assert output["cycles"] == 2
+    assert output["record"] is not None
+
+    (generated,) = column_stand.results("harness.column_change_set")
+    assert generated["items"] == [{"id": FAILING, "kind": "frame_section", "frames": [FAILING], "section": BIG_SECTION}]
+    assert generated["issues"] == []
+    assert _frame_section(column_stand, FAILING) == BIG_SECTION
+    # The fake records the port's dry run and the real write of the one item: two calls.
+    assert len(column_stand.calls("etabs_assign_frame_sections")) == 2
+    readbacks = column_stand.results("harness.readback_check")
+    assert readbacks[-1]["status"] == "PASS"
+
+    first, second = _reviews(column_stand)
+    (row,) = first.columns
+    # Code FAIL under the CW-G1 column status NEEDS_ENGINEER (Q19).
+    assert (row.frame_id, row.status, row.code_status) == (FAILING, VerdictStatus.NEEDS_ENGINEER, VerdictStatus.FAIL)
+    newly = {(change.frame_id, change.source.value, change.check_id) for change in second.changes.newly_passing}
+    assert (FAILING, "code_pack", "aci318_14.22_4_2_1.max_axial_strength") in newly
+
+
+def test_missing_section_then_hand_edit(column_stand: ColumnStand) -> None:
+    """AC17: no matching section writes nothing and shows CW-G3; the hand-defined section then matches."""
+    outcome = run_design(
+        column_stand,
+        DesignScript(
+            frames=[FAILING],
+            layouts=[LAYOUT, LAYOUT_BIG],
+            turns=["revise", "hand_edit", "revise", "accept"],
+            proposals=[[rect_proposal(FAILING, 700.0)], [rect_proposal(FAILING, 700.0)]],
+            # Cycle 1: FAIL without a match reaches the engineer. Cycle 3: the hand-assigned column is
+            # NEEDS_ENGINEER (CW-G1) with a match, which no rule answers either.
+            member_choices=[["change_section"], ["change_section"]],
+            on_hand_edit=lambda stand: hand_define_and_assign(stand, FAILING, "Conc700", 700.0),
+        ),
+    )
+    assert outcome.status is RunStatus.COMPLETED, outcome
+    assert outcome.output is not None
+    assert outcome.output.model_dump(mode="json")["cycles"] == 4
+
+    first_set, second_set = column_stand.results("harness.column_change_set")
+    assert first_set["items"] == []
+    assert first_set["issues"] == [{"frame_id": FAILING, "code": "NOT_IMPLEMENTED", "gap": "CW-G3"}]
+    assert second_set["items"] == [{"id": FAILING, "kind": "frame_section", "frames": [FAILING], "section": "Conc700"}]
+    assert second_set["issues"] == []
+    # One assign in the whole run (the fake's dry run plus the real write): the matched cycle only;
+    # the CW-G3 cycle wrote nothing.
+    assert len(column_stand.calls("etabs_assign_frame_sections")) == 2
+    assert _frame_section(column_stand, FAILING) == "Conc700"
+
+    diffs = column_stand.results("harness.model_diff")
+    shown = json.dumps(diffs[2]["changes"])
+    assert FAILING in shown
+    assert "Conc700" in shown
+
+
+def test_hand_edit_kept_and_flagged(column_stand: ColumnStand) -> None:
+    """AC20: a hand edit between cycles is in the diff, warns in the check and rides the approval preview."""
+    outcome = run_design(
+        column_stand,
+        DesignScript(
+            frames=[FAILING],
+            layouts=[LAYOUT, LAYOUT_BIG],
+            turns=["hand_edit", "revise", "accept"],
+            proposals=[[rect_proposal(FAILING, 650.0)]],
+            member_choices=[["change_section"]],
+            on_hand_edit=lambda stand: hand_assign(stand, FAILING, BIG_SECTION),
+        ),
+    )
+    assert outcome.status is RunStatus.COMPLETED, outcome
+    assert outcome.output is not None
+
+    diffs = calc_results(column_stand, "harness.model_diff")
+    second_diff = column_stand.store.payload(diffs[1].ref)
+    assert FAILING in json.dumps(second_diff["changes"])
+
+    checks = column_stand.results("harness.change_set_check")
+    assert any(issue["code"] == "CONFLICTS_WITH_ENGINEER_CHANGE" for payload in checks for issue in payload["issues"])
+    previews = [
+        column_stand.store.payload(event.payload.preview_ref)
+        for event in column_stand.events()
+        if isinstance(event.payload, ev.ApprovalRequested) and event.payload.kind == "change_set"
+    ]
+    assert {"$ref": diffs[1].ref} in [preview["diff_ref"] for preview in previews]
+    # The hand edit is kept: the apply writes the same section back and read-back passes.
+    assert _frame_section(column_stand, FAILING) == BIG_SECTION
+    assert column_stand.results("harness.readback_check")[-1]["status"] == "PASS"
+
+
+def test_design_record(column_stand: ColumnStand) -> None:
+    """AC22: the accepted, promoted run stores the record before `finish`, with the changed frame and refs."""
+    outcome = run_design(
+        column_stand,
+        DesignScript(
+            frames=[FAILING],
+            layouts=[LAYOUT, LAYOUT_BIG],
+            turns=["revise", "accept"],
+            proposals=[[rect_proposal(FAILING, 650.0)]],
+            member_choices=[["change_section"]],
+        ),
+    )
+    assert outcome.status is RunStatus.COMPLETED, outcome
+    assert outcome.output is not None
+    output = outcome.output.model_dump(mode="json")
+    record_ref = str(output["record"]["$ref"])
+    assert column_stand.store.get(record_ref).kind == "harness.column_design_record/1"
+    record: dict[str, Any] = column_stand.store.payload(record_ref)
+    assert record["fingerprint"] == output["accepted_revision"]["fingerprint"]
+    assert record["fingerprint"].startswith("fp1:")
+    assert record["file_sha256"] == output["accepted_revision"]["file_sha256"]
+    assert len(record["file_sha256"]) == 64
+    assert record["revision"] == _snapshot_name(column_stand)
+    assert record["changed"] == [{"frame_id": FAILING, "from_section": "ConcSq", "to_section": BIG_SECTION}]
+    assert record["selection"] == calc_results(column_stand, "harness.column_select")[-1].ref
+    assert record["review"] == calc_results(column_stand, "harness.column_review")[-1].ref
+
+    events = column_stand.events()
+    record_at = next(
+        index
+        for index, event in enumerate(events)
+        if isinstance(event.payload, ev.StepStarted) and event.payload.name == "harness.column_design_record"
+    )
+    signoff_at = next(
+        index
+        for index, event in enumerate(events)
+        if isinstance(event.payload, ev.ApprovalRequested) and event.payload.kind == "sign_off"
+    )
+    assert record_at < signoff_at
+
+
+def _snapshot_name(stand: ColumnStand) -> str:
+    """The saved_file name of the last snapshot save in the journal (the acceptance snapshot)."""
+    paths = {
+        event.path
+        for event in stand.events()
+        if isinstance(event.payload, ev.StepStarted) and event.payload.name == "etabs_save_model"
+    }
+    name: str | None = None
+    for event in stand.events():
+        row = event.payload
+        if isinstance(row, ev.StepCompleted) and event.path in paths and row.result is not None:
+            saved = row.result.summary.get("saved_file")
+            if isinstance(saved, dict):
+                name = str(saved["name"])
+    assert name is not None, "no snapshot save in the journal"
+    return name

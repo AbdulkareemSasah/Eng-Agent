@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- B-291 (plan 0013 T12): the `column_design` workflow part 2 (steps 11 to 14 and the design record: the proposal request, `harness.section_round` per dimension, `harness.column_section_match`, the batched `column_design.member_action` decisions, `harness.column_change_set`, the edit cycle's `apply_change_set` writing `frame_section` items on etabs-mcp after deleting the analysis results, and `harness.column_design_record/1` stored before `finish` and returned in `record`).
 - B-290 (plan 0013 T11): the `column_design` workflow part 1 (definition with table A basis fields, the etabs-mcp pin and `etabs_delete_analysis_results` always-ask, scope and layout requests, and the review cycle steps 1 to 10 and 15 over etabs-mcp: `read_state`, selection, `run_and_summarize` without its engineer turn, frame forces, demands, code-pack batch checks, review, column engineer turn, promotion and sign-off with `record: null`).
 
 - B-764 (plan 0019 T3): parse Revit-MCP structured reply envelopes, map pinned server warnings and provenance, and convert supported metric suffixes through `eng_contract.units`.

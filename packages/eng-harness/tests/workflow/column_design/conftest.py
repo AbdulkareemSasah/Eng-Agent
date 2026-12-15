@@ -8,9 +8,10 @@ basis values are chosen so each named column makes its spec 0013 AC18 case true 
 import json
 import os
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pydantic import JsonValue
@@ -27,11 +28,14 @@ from eng_harness.journal import _events as ev
 from eng_harness.kinds.column_design import ColumnReview
 from eng_harness.ports import ApprovalAnswer, ApprovalRequest, InputAnswer, InputRequest, RunClass
 
-from ..edit_cycle.conftest import VALUES, Stand, _warm_coverage_multiline_maps, build_stand, is_d3
+from ..edit_cycle.conftest import BY, VALUES, Stand, _warm_coverage_multiline_maps, build_stand, is_d3
 
 COMBINATION = "ULS"
 STEEL = "Steel"
 CONCRETE = ("Biaxial", "Slender", "Tension", "Circular", "Concrete")
+FAILING = "Failing"
+FAILING2 = "Failing2"
+BIG_SECTION = "ConcBig"
 CHECKS = (
     "aci318_14.22_4_2_1.max_axial_strength",
     "aci318_14.22_4_1_1.axial_flexure_uniaxial",
@@ -46,6 +50,11 @@ LAYOUT: dict[str, JsonValue] = {
     "A_bar": {"source": "input", "value": 314.0, "unit": "mm2"},
     "d_prime": {"source": "input", "value": 50.0, "unit": "mm"},
 }
+LAYOUT_BIG: dict[str, JsonValue] = {**LAYOUT, "section": BIG_SECTION}
+FAILING_P_KN = -5500.0
+"""Synthetic host P of the failing columns (Pu = 5500 kN by E3): above phi*Pn,max 4088 kN of ConcSq and
+below about 6375 kN of ConcBig (hand-derived in `test_cycle.py`), so the axial check fails at 500x500 and
+passes at 650x650."""
 MODEL_KEY = "original.EDB"
 
 
@@ -119,11 +128,14 @@ def _seed() -> dict[str, Any]:
         _column("Tension", 18000.0, 3000.0, "ConcSq", joints),
         _column("Circular", 24000.0, 3000.0, "ConcRound", joints),
         _column("Concrete", 30000.0, 3000.0, "ConcSq", joints),
+        _column(FAILING, 36000.0, 3000.0, "ConcSq", joints),
+        _column(FAILING2, 42000.0, 3000.0, "ConcSq", joints),
     ]
     seed["frame_sections"] = [
         {"name": "SteelSq", "type": "Rectangular", "material": "S355", "dims_mm": {"d": 500.0, "b": 500.0}},
         {"name": "ConcSq", "type": "Rectangular", "material": "C30", "dims_mm": {"d": 500.0, "b": 500.0}},
         {"name": "ConcRound", "type": "Circular", "material": "C30", "dims_mm": {"D": 500.0}},
+        {"name": BIG_SECTION, "type": "Rectangular", "material": "C30", "dims_mm": {"d": 650.0, "b": 650.0}},
     ]
     seed["materials"] = [
         {
@@ -155,6 +167,8 @@ def _seed() -> dict[str, Any]:
             _forces("Tension", 800.0, 0.0, -60.0),
             _forces("Circular", -800.0, 0.0, -60.0),
             _forces("Concrete", -800.0, 0.0, -60.0),
+            _forces(FAILING, FAILING_P_KN, 0.0, -60.0),
+            _forces(FAILING2, FAILING_P_KN, 0.0, -60.0),
         ],
         "etabs_get_story_drifts": [
             {
@@ -314,6 +328,8 @@ def column_stand(tmp_path: Path) -> ColumnStand:
                     "modeling.section_increment_mm": (50.0, "mm"),
                     "modeling.section_rounding": ("up", None),
                     "attempts.column_inputs": (2, None),
+                    # Synthetic: the AC17 hand-edit script needs four cycles (revise, hand edit, revise, accept).
+                    "attempts.cycles": (6, None),
                 },
             )
         )
@@ -323,6 +339,12 @@ def column_stand(tmp_path: Path) -> ColumnStand:
 
 def run_columns(stand: ColumnStand, *, include_concrete: bool) -> RunOutcome:
     """Run the shipped `column_design` workflow over the fake and answer every pause."""
+    frames = [STEEL, *CONCRETE] if include_concrete else [STEEL]
+    return run_design(stand, DesignScript(frames=frames, turns=["accept"]))
+
+
+def run_design(stand: ColumnStand, script: DesignScript) -> RunOutcome:
+    """Run the shipped `column_design` workflow answering every pause from `script` (plan 0013 T12)."""
     from eng_harness.rules import column_design as rules
     from eng_harness.workflows import column_design as package
     from eng_harness.workflows import model_edit_cycle as edit_package
@@ -333,29 +355,111 @@ def run_columns(stand: ColumnStand, *, include_concrete: bool) -> RunOutcome:
     assert "column_design" in definitions, "column_design is missing from shipped block discovery"
     flow = definitions["column_design"]
     assert isinstance(flow, WorkflowDef)
-    return stand.play(flow, _responder(include_concrete=include_concrete))
+    return stand.play(flow, _scripted(script))
 
 
-def _responder(
-    *, include_concrete: bool
+def rect_proposal(frame_id: str, mm: float) -> dict[str, Any]:
+    """One synthetic proposal row: a square required size, an engineer input value with unit (spec 0013 4.3)."""
+    size = {"source": "input", "value": mm, "unit": "mm"}
+    return {"frame_id": frame_id, "required": {"b": size, "h": dict(size)}}
+
+
+def hand_assign(stand: Stand, frame_id: str, section: str) -> None:
+    """Assign a frame to an existing section on the fake between cycles, as the engineer would by hand."""
+
+    def edit(model: dict[str, Any]) -> None:
+        for row in model["frames"]:
+            if row["name"] == frame_id:
+                row["section"] = section
+
+    stand.hand_edit(edit)
+
+
+def hand_define_and_assign(stand: Stand, frame_id: str, section_name: str, dim_mm: float) -> None:
+    """Define a square concrete section on the fake and assign the frame to it, by hand between cycles."""
+
+    def edit(model: dict[str, Any]) -> None:
+        model["frame_sections"].append(
+            {
+                "name": section_name,
+                "type": "Rectangular",
+                "material": "C30",
+                # The persisted snapshot holds canonical metres (the fake converts seeds on load).
+                "dims": {"d": dim_mm / 1000.0, "b": dim_mm / 1000.0},
+            }
+        )
+        for row in model["frames"]:
+            if row["name"] == frame_id:
+                row["section"] = section_name
+
+    stand.hand_edit(edit)
+
+
+@dataclass
+class DesignScript:
+    """The engineer's scripted answers of one run (plan 0013 T12): consumed in order, never repeated."""
+
+    frames: list[str]
+    layouts: list[dict[str, Any]] = field(default_factory=lambda: [LAYOUT])
+    turns: list[str] = field(default_factory=list)
+    proposals: list[list[dict[str, Any]]] = field(default_factory=list)
+    member_choices: list[list[str]] = field(default_factory=list)
+    on_hand_edit: Callable[[Stand], None] | None = None
+
+
+def _scripted(
+    script: DesignScript,
 ) -> Callable[[Stand, InputRequest | ApprovalRequest], InputAnswer | ApprovalAnswer]:
-    """Approve promotion and sign-off; answer scope, layouts, D-3 (continue) and the column turn (accept)."""
+    """Approve every approval; answer scope, layouts, proposals, turns and member actions from the script."""
+    turns = list(script.turns)
+    proposals = list(script.proposals)
+    members = list(script.member_choices)
 
     def respond(stand: Stand, request: InputRequest | ApprovalRequest) -> InputAnswer | ApprovalAnswer:
         if isinstance(request, ApprovalRequest):
-            assert request.kind in {"promotion", "sign_off"}, request
             return stand.approve(request)
         properties = request.fields_schema["properties"]
         assert isinstance(properties, dict)
         if request.kind == "block":
             if "scope" in properties:
-                frames: list[JsonValue] = [STEEL, *CONCRETE] if include_concrete else [STEEL]
                 return stand.give(
                     request,
-                    {"scope": {"frames": frames, "combinations": [COMBINATION], "special_seismic": False}},
+                    {
+                        "scope": {
+                            "frames": list(script.frames),
+                            "combinations": [COMBINATION],
+                            "special_seismic": False,
+                        }
+                    },
                 )
-            assert "layouts" in properties, request
-            return stand.give(request, {"layouts": {"sections": [LAYOUT]}})
+            if "layouts" in properties:
+                return stand.give(request, {"layouts": {"sections": script.layouts}})
+            assert "proposals" in properties, request
+            assert proposals, "no scripted proposals left for the proposal request"
+            return stand.give(request, {"proposals": {"columns": proposals.pop(0)}})
+        options = {
+            option
+            for prop in properties.values()
+            if isinstance(prop, dict)
+            for option in (cast(list[str], prop.get("enum") or ()))
+        }
+        if {"accept", "revise", "hand_edit"} <= options:
+            assert turns, "no scripted engineer turn left"
+            choice = turns.pop(0)
+            if choice == "hand_edit" and script.on_hand_edit is not None:
+                script.on_hand_edit(stand)
+            return stand.choose(request, choice)
+        if {"keep", "change_section", "refer_to_engineer"} <= options:
+            names = [name for name, prop in properties.items() if isinstance(prop, dict) and prop.get("enum")]
+            assert members, "no scripted member choices left for the batched screen"
+            choices = members.pop(0)
+            assert len(choices) == len(names), (names, choices)
+            return InputAnswer(
+                request_id=request.request_id,
+                shown_sha256=request.fields_schema_sha256,
+                choices=dict(zip(names, choices, strict=True)),
+                by=BY,
+            )
         if is_d3(request):
             return stand.choose(request, "continue")
         return stand.choose(request, "accept")
