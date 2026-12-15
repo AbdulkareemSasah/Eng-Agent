@@ -1,6 +1,7 @@
 """Behaviours of the synthetic idea-statica-mcp fake (plan 0020 T2b), as a real process."""
 
 import asyncio
+import hashlib
 import json
 import os
 import sys
@@ -287,14 +288,18 @@ def joint_link(sources: list[dict[str, Any]] | None = None, typical: bool | None
 
 
 def test_joint_link_rules(control: Path, project: str, tmp_path: Path) -> None:
-    """Missing link, typical single-joint and fingerprint refusals; set/get roundtrip."""
+    """Missing link NOT_FOUND, typical single-joint refusal, stale only in check_model."""
     client = Rpc(control, argv_for("legacy21"))
     try:
         open_project(client, project)
-        is_error, body = client.call("idea_apply_joint_loads", connection_id=GUID)
+        is_error, body = client.call("idea_apply_joint_loads", connection_id=GUID, op_id="op-nolink")
         assert is_error is True
-        assert body["error"]["code"] == "CONFLICT"
-        assert "sasaah-link" in body["error"]["message"]
+        assert body["error"] == {
+            "code": "NOT_FOUND",
+            "message": f"Joint link sidecar does not exist: {project}.sasaah-link.json",
+            "hint": "The project is not linked to an ETABS joint bundle.",
+            "retryable": False,
+        }
 
         link = joint_link()
         is_error, body = client.call("idea_set_joint_link", connection_id="other-guid", link=link, confirm=True)
@@ -344,10 +349,45 @@ def test_joint_link_rules(control: Path, project: str, tmp_path: Path) -> None:
             confirm=True,
             op_id="op-fingerprint",
         )
-        is_error, body = client.call("idea_apply_joint_loads", connection_id=GUID, bundle_paths=[str(bundle)])
+        checked = client.ok("idea_check_model")
+        assert checked["issues"] == [
+            {
+                "severity": "warning",
+                "code": "JOINT_LINK_STALE",
+                "subject": {"kind": "joint_bundle", "id": "J1"},
+                "message": (
+                    "Joint bundle for joint 'J1' changed on disk (SHA-256 mismatch with recorded link fingerprint)."
+                ),
+            }
+        ]
+        applied = client.ok(
+            "idea_apply_joint_loads",
+            connection_id=GUID,
+            bundle_paths=[str(bundle)],
+            op_id="op-apply-fresh",
+        )
+        assert applied["replayed"] is False
+        fresh = hashlib.sha256(bundle.read_bytes()).hexdigest()
+        got_after = client.ok("idea_get_joint_link", connection_id=GUID)
+        assert got_after["link"]["sources"][0]["bundle_sha256"] == fresh
+        assert client.ok("idea_check_model")["issues"] == []
+
+        set_faults(control, [{"fault": "timeout_after_apply", "tool": "idea_apply_joint_loads"}])
+        is_error, body = client.call(
+            "idea_apply_joint_loads",
+            connection_id=GUID,
+            bundle_paths=[str(bundle)],
+            op_id="op-apply-timeout",
+        )
         assert is_error is True
-        assert body["error"]["code"] == "CONFLICT"
-        assert "fingerprint" in body["error"]["message"].lower()
+        assert body["error"]["code"] == "TIMEOUT_UNKNOWN_OUTCOME"
+        assert body["error"]["op_id"] == "op-apply-timeout"
+        is_error, body = client.call("idea_list_connections")
+        assert is_error is True
+        assert body["error"]["code"] == "HOST_WEDGED"
+        assert body["error"]["retryable"] is True
+        reconciled = client.ok("idea_reconcile_operation", op_id="op-apply-timeout")
+        assert reconciled["verdict"] == "applied"
     finally:
         client.close()
 
@@ -357,14 +397,24 @@ def test_calculation_and_seeded_results(control: Path, project: str) -> None:
     client = Rpc(control, argv_for("legacy21"))
     try:
         open_project(client, project)
-        queued = client.ok("idea_run_calculation", wait=False, op_id="op-calc")
+        is_error, body = client.call("idea_run_calculation", wait=True, op_id="op-calc")
+        assert is_error is True
+        assert body["error"] == {
+            "code": "INVALID_ARGUMENT",
+            "message": "Extra inputs are not permitted",
+            "field": "op_id",
+            "retryable": False,
+        }
+
+        queued = client.ok("idea_run_calculation", wait=False)
         assert queued["status"] == "queued"
         assert queued["completed"] is False
         assert queued["pending_connections"] == [GUID]
-        assert queued["op_id"] == "op-calc"
+        assert "op_id" not in queued
 
         done = client.ok("idea_run_calculation", wait=True)
         assert done["status"] == "completed"
+        assert "op_id" not in done
         assert done["connections"][0]["identifier"] == GUID
 
         results = client.ok("idea_get_check_results")
@@ -420,11 +470,42 @@ def test_control_faults(control: Path, project: str) -> None:
         assert is_error is True
         assert body["error"]["code"] == "TIMEOUT_UNKNOWN_OUTCOME"
         assert body["error"]["op_id"] == "op-before"
+        is_error, body = client.call("idea_list_load_effects")
+        assert is_error is True
+        assert body["error"]["code"] == "HOST_WEDGED"
+        assert body["error"]["retryable"] is True
         assert client.ok("idea_list_load_effects")["total"] == 0
         reconciled = client.ok("idea_reconcile_operation", op_id="op-before")
         assert reconciled["verdict"] == "not_applied"
         assert reconciled["missing_ids"] == ["never-applied"]
         assert client.ok("idea_get_model_status")["model_revision"] == 0
+    finally:
+        client.close()
+
+
+def test_calculation_timeout_and_one_wedged_call(control: Path, project: str) -> None:
+    """Calc timeouts are TIMEOUT_NO_EFFECT/calculate, then one HOST_WEDGED, then clear."""
+    client = Rpc(control, argv_for("legacy21"))
+    try:
+        open_project(client, project)
+        for fault in ("calculation_timeout", "timeout_before_apply", "timeout_after_apply"):
+            before = client.ok("idea_get_model_status")
+            set_faults(control, [{"fault": fault, "tool": "idea_run_calculation"}])
+            is_error, body = client.call("idea_run_calculation", wait=True)
+            assert is_error is True, fault
+            assert body["error"]["code"] == "TIMEOUT_NO_EFFECT"
+            assert body["error"]["retryable"] is True
+            assert body["error"]["host_method"] == "calculate"
+            assert "op_id" not in body["error"]
+            assert client.ok("idea_get_model_status") == before
+            is_error, body = client.call("idea_list_connections")
+            assert is_error is True
+            assert body["error"]["code"] == "HOST_WEDGED"
+            assert body["error"]["retryable"] is True
+            assert client.ok("idea_list_connections")["total"] == 1
+        done = client.ok("idea_run_calculation", wait=True)
+        assert done["status"] == "completed"
+        assert "op_id" not in done
     finally:
         client.close()
 

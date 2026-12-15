@@ -233,6 +233,11 @@ def test_fault_envelopes(tmp_path: Path) -> None:
         assert body["error"]["retryable"] is False
         assert json.loads(control.read_text(encoding="utf-8"))["faults"] == []
 
+        body, is_error = client.call_full("idea_reconcile_operation", {"op_id": "op-fault-2"})
+        assert is_error is True
+        assert body["error"]["code"] == "HOST_WEDGED"
+        assert body["error"]["retryable"] is True
+
         reconciled = client.call("idea_reconcile_operation", {"op_id": "op-fault-2"})
         assert reconciled["data"]["tool"] == "idea_set_load_effects"
         assert reconciled["data"]["verdict"] == "applied"

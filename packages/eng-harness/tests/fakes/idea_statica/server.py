@@ -18,26 +18,35 @@ are sentinels, never engineering numbers. Shape sources
   ``src/idea_statica_mcp/safety/idempotency.py:21-27,95-126``.
 - Reconcile verdicts: ``src/idea_statica_mcp/safety/reconcile.py:22-27,58-80,104-141`` and
   ``src/idea_statica_mcp/tools/core.py:317-344``.
-- Joint links: ``src/idea_statica_mcp/tools/link.py:273-355``,
-  ``src/idea_statica_mcp/service/member_rules.py:508-520``,
-  ``src/idea_statica_mcp/joint/link.py:19,56-58,125-195,315-340``,
-  ``src/idea_statica_mcp/tools/read.py:258-330,1465-1545``.
-- Calculation and results: ``src/idea_statica_mcp/tools/analysis.py:81-99,148-190``,
+- Joint links: ``src/idea_statica_mcp/tools/link.py:273-355,399-403,443-456`` (apply
+  records a fresh bundle fingerprint), ``src/idea_statica_mcp/service/member_rules.py:508-520``,
+  ``src/idea_statica_mcp/joint/link.py:19,56-58,125-195,315-340`` (no stored link is
+  ``NOT_FOUND`` at ``:315-323``), ``src/idea_statica_mcp/tools/read.py:258-330,1465-1545``.
+- Stale fingerprint report: ``src/idea_statica_mcp/service/model_check.py:442-455``
+  (``JOINT_LINK_STALE`` warning issue, only from ``idea_check_model``).
+- Calculation and results: ``src/idea_statica_mcp/tools/analysis.py:44-61,81-99,148-190,217-223``
+  (only ``connection_ids``/``wait``, no ``op_id`` field, non-mutating ``calculate``),
   ``src/idea_statica_mcp/tools/results.py:51-63,101-204``.
-- Timeouts: ``src/idea_statica_mcp/host/worker.py:292-310`` (reads
-  ``TIMEOUT_NO_EFFECT``, writes ``TIMEOUT_UNKNOWN_OUTCOME`` with ``host_method``).
+- Argument validation: ``src/idea_statica_mcp/server.py:60-78,181-185`` (an unknown
+  field such as ``op_id`` on calculation is ``INVALID_ARGUMENT``).
+- Timeouts: ``src/idea_statica_mcp/host/worker.py:169-178,292-330`` (non-mutating calls
+  ``TIMEOUT_NO_EFFECT``, mutating calls ``TIMEOUT_UNKNOWN_OUTCOME``, then
+  ``HOST_WEDGED``).
 - REST license seat: ``src/idea_statica_mcp/host/rest/client.py:150-165``.
 
 Documented deviations from the live server: tools the fake lists but does not simulate
 answer ``HOST_ERROR`` with ``host_code`` ``FAKE_NOT_SIMULATED`` instead of driving a
-host; ``idea_apply_joint_loads`` refuses a bundle fingerprint mismatch with ``CONFLICT``
-(the server records a fresh fingerprint and only ``idea_check_model`` warns stale,
-``service/model_check.py:442-455``); with no stored link it answers ``CONFLICT`` naming
-the missing sidecar where the server answers ``NOT_FOUND`` (spec 0020 AC9); a queued
-calculation carries ``op_id`` only when the caller supplied one (the server queued
-shape has none); faults come from the JSON control file named by
-``STATICA_FAKE_CONTROL``. Seed keys: ``connections``, ``check_items``,
-``check_connections``, ``kernel_messages``, ``joint_link``, ``loads``.
+host; after a calculation or write timeout the session answers exactly one host call
+with ``HOST_WEDGED`` and then clears (the server wedges until the stuck call returns
+or the bridge is killed, ``host/worker.py:321-330``), and ``idea_get_server_info`` /
+``idea_get_model_status`` are not host calls so they never consume that wedged call;
+``timeout_before_apply``, ``timeout_after_apply`` and ``calculation_timeout`` aimed at
+``idea_run_calculation`` all collapse to the non-mutating ``TIMEOUT_NO_EFFECT`` with no
+effect and no ``op_id`` (calculation has no oplog entry in the server); a
+``read_timeout`` fault answers ``TIMEOUT_NO_EFFECT`` without wedging the next call;
+faults come from the JSON control file named by ``STATICA_FAKE_CONTROL``. Seed keys:
+``connections``, ``check_items``, ``check_connections``, ``kernel_messages``,
+``joint_link``, ``loads``.
 """
 
 import asyncio
@@ -335,6 +344,7 @@ class State:
         self._effected_ops: set[str] = set()
         self.op_counter = 0
         self.zero_next = False
+        self.wedged = False
 
     def _seed_connections(self) -> list[dict[str, Any]]:
         seeded = self.seed.get("connections")
@@ -445,6 +455,7 @@ class State:
         self.dirty = self.analysis = False
         self.loads = []
         self.connections = self._seed_connections()
+        self.wedged = False
 
     def status(self) -> dict[str, Any]:
         backend, version = self.backend_version()
@@ -521,8 +532,6 @@ class State:
             return [str(args.get("path") or args.get("out_path"))]
         if name == "idea_export_report":
             return [str(args.get("out_path"))]
-        if name == "idea_run_calculation":
-            return [c["identifier"] for c in self._calc_targets(args)]
         return []
 
     def present_ids(self, record: dict[str, Any]) -> set[str]:
@@ -534,9 +543,6 @@ class State:
             return {self.sidecar_path()} if self.link_op_id == op_id else set()
         if tool == "idea_apply_joint_loads":
             return {str(record["planned"][0])} if record["planned"] and self.apply_op_id == op_id else set()
-        if tool == "idea_run_calculation":
-            current = record["revision_before"] == self.revision
-            return set(record["planned"]) if self.analysis and current else set()
         if tool in WRITE_TOOLS:
             return set(record["planned"]) if op_id in self._effected_ops else set()
         return set()
@@ -766,9 +772,33 @@ class State:
             return reply
         elif name == "idea_check_model":
             self.require_open()
+            issues: list[dict[str, Any]] = []
+            if self.joint_link is not None:
+                for source in self.effective_sources(self.joint_link):
+                    recorded = source.get("bundle_sha256")
+                    raw_path = str(source.get("bundle_path") or "")
+                    if not recorded or not raw_path.strip():
+                        continue
+                    bundle = Path(raw_path)
+                    if not bundle.is_file():
+                        continue
+                    current = hashlib.sha256(bundle.read_bytes()).hexdigest()
+                    if current.lower() != str(recorded).lower():
+                        joint = source.get("joint") or "unknown"
+                        issues.append(
+                            {
+                                "severity": "warning",
+                                "code": "JOINT_LINK_STALE",
+                                "subject": {"kind": "joint_bundle", "id": joint},
+                                "message": (
+                                    f"Joint bundle for joint '{joint}' changed on disk "
+                                    "(SHA-256 mismatch with recorded link fingerprint)."
+                                ),
+                            }
+                        )
             self.dirty = False
             data = {
-                "issues": [],
+                "issues": issues,
                 "not_evaluated": [],
                 "checked_connections": len(self.connections),
                 "dirty_cleared": True,
@@ -862,25 +892,6 @@ class State:
             targets = self._calc_targets(args)
             if not targets:
                 raise FakeError("NOT_FOUND", "No connections exist in the open project to calculate.")
-            supplied_op = args.get("op_id")
-            op_id = self.resolve_op_id(args) if supplied_op is not None or apply_only else None
-            if apply_only:
-                digest = self.input_hash(name, args)
-                record_op = op_id or self.resolve_op_id(args)
-                self.analysis = True
-                self.oplog[record_op] = {
-                    "op_id": record_op,
-                    "tool": name,
-                    "input_hash": digest,
-                    "status": "unknown",
-                    "revision_before": self.revision,
-                    "revision_after": None,
-                    "planned": [c["identifier"] for c in targets],
-                    "host_ids": [c["identifier"] for c in targets],
-                    "result": None,
-                }
-                self._effected_ops.add(record_op)
-                raise AppliedTimeoutError(record_op)
             if not bool(args.get("wait", True)):
                 data = {
                     "status": "queued",
@@ -889,19 +900,6 @@ class State:
                     "connections": [],
                     "pending_connections": [c["identifier"] for c in targets],
                 }
-                if op_id is not None:
-                    data["op_id"] = op_id
-                    self.oplog[op_id] = {
-                        "op_id": op_id,
-                        "tool": name,
-                        "input_hash": self.input_hash(name, args),
-                        "status": "applied",
-                        "revision_before": self.revision,
-                        "revision_after": self.revision,
-                        "planned": [c["identifier"] for c in targets],
-                        "host_ids": [c["identifier"] for c in targets],
-                        "result": json.loads(json.dumps(data)),
-                    }
             else:
                 self.analysis = True
                 kernel = [
@@ -929,8 +927,6 @@ class State:
                     ],
                     "pending_connections": [],
                 }
-                if op_id is not None:
-                    data["op_id"] = op_id
         elif name == "idea_get_check_results":
             self.require_open()
             if not self.analysis:
@@ -1096,12 +1092,9 @@ class State:
             self.require_open()
             if self.joint_link is None:
                 raise FakeError(
-                    "CONFLICT",
-                    f"No stored joint link for connection {args.get('connection_id')!r}: "
-                    f"joint-link sidecar {self.sidecar_path()!r} is missing; "
-                    "call idea_set_joint_link first.",
-                    field="connection_id",
-                    hint="Store a joint link with idea_set_joint_link before applying joint loads.",
+                    "NOT_FOUND",
+                    f"Joint link sidecar does not exist: {self.sidecar_path()}",
+                    hint="The project is not linked to an ETABS joint bundle.",
                 )
             link = self.joint_link
             if link.get("connection_id") != args.get("connection_id"):
@@ -1143,31 +1136,18 @@ class State:
                     field="member_rules",
                     hint="Provide member_rules to resolve IDEA members consistently across joints.",
                 )
-            expected = args.get("bundle_sha256") or args.get("expected_sha256")
-            for raw_path, source in zip(raw_paths, sources, strict=True):
-                recorded = source.get("bundle_sha256")
-                current: str | None = None
-                bundle = Path(raw_path)
-                if bundle.is_file():
-                    current = hashlib.sha256(bundle.read_bytes()).hexdigest()
-                wanted_hash = str(expected) if expected else (str(recorded) if recorded else None)
-                if wanted_hash and current is not None and current.lower() != wanted_hash.lower():
-                    raise FakeError(
-                        "CONFLICT",
-                        f"Bundle fingerprint mismatch for joint {source.get('joint')!r}: "
-                        "SHA-256 mismatch with recorded link fingerprint.",
-                        field="bundle_paths",
-                    )
-                if wanted_hash and current is None and recorded and str(expected):
-                    raise FakeError(
-                        "CONFLICT",
-                        f"Bundle fingerprint mismatch for joint {source.get('joint')!r}: "
-                        "SHA-256 mismatch with recorded link fingerprint.",
-                        field="bundle_paths",
-                    )
 
             def apply_joint(op_id: str) -> list[str]:
                 self.apply_op_id = op_id
+                stored_sources = link.get("sources")
+                if isinstance(stored_sources, list):
+                    for source, raw_path in zip(stored_sources, raw_paths, strict=False):
+                        if not isinstance(source, dict):
+                            continue
+                        source["bundle_path"] = raw_path
+                        bundle = Path(raw_path)
+                        if bundle.is_file():
+                            source["bundle_sha256"] = hashlib.sha256(bundle.read_bytes()).hexdigest()
                 return [str(args.get("connection_id"))]
 
             data = self.execute_write(
@@ -1354,6 +1334,25 @@ class State:
                             "Field required",
                             field=str(required),
                         )
+            if name == "idea_run_calculation" and entry is not None:
+                allowed = set((entry["input_schema"].get("properties") or {}).keys())
+                for key in args:
+                    if key not in allowed:
+                        raise FakeError(
+                            "INVALID_ARGUMENT",
+                            "Extra inputs are not permitted",
+                            field=key,
+                        )
+            if self.wedged and name not in {"idea_get_server_info", "idea_get_model_status"}:
+                self.wedged = False
+                operation = "calculate" if name == "idea_run_calculation" else name
+                raise FakeError(
+                    "HOST_WEDGED",
+                    f"Cannot execute '{operation}': host session is wedged after a prior timeout. "
+                    "Wait for the in-flight call to return or recover by terminating the bridge.",
+                    host_method=operation,
+                    retryable=True,
+                )
             if self.pop_fault(name, {"crash_during_call"}) is not None:
                 os._exit(1)
             hang = self.pop_fault(name, {"license_hang"})
@@ -1367,7 +1366,21 @@ class State:
                 raise self.immediate_fault(immediate, name)
             if name == "idea_open_project" and self.pop_fault(name, {"zero_connections"}):
                 self.zero_next = True
-            is_write = name in WRITE_TOOLS or name == "idea_run_calculation"
+            if (
+                name == "idea_run_calculation"
+                and self.pop_fault(name, {"timeout_before_apply", "timeout_after_apply", "calculation_timeout"})
+                is not None
+            ):
+                self.require_open()
+                self.wedged = True
+                raise FakeError(
+                    "TIMEOUT_NO_EFFECT",
+                    "Host operation 'calculate' timed out; "
+                    "session is now HOST_WEDGED until the call returns or the bridge is killed.",
+                    host_method="calculate",
+                    retryable=True,
+                )
+            is_write = name in WRITE_TOOLS
             if is_write and self.pop_fault(name, {"timeout_before_apply"}) is not None:
                 self.require_open()
                 op_id = self.resolve_op_id(args)
@@ -1382,6 +1395,7 @@ class State:
                     "host_ids": self.planned_ids(name, args),
                     "result": None,
                 }
+                self.wedged = True
                 raise FakeError(
                     "TIMEOUT_UNKNOWN_OUTCOME",
                     f"Host operation '{name}' timed out before applying; reconcile before retrying.",
@@ -1392,12 +1406,14 @@ class State:
                 try:
                     self.dispatch(name, args, apply_only=True)
                 except AppliedTimeoutError as applied:
+                    self.wedged = True
                     raise FakeError(
                         "TIMEOUT_UNKNOWN_OUTCOME",
                         f"Host operation '{name}' timed out while executing; reconcile before retrying.",
                         host_method=name,
                         op_id=applied.op_id,
                     ) from applied
+                self.wedged = True  # pragma: no cover - apply_only always raises or errors
                 raise FakeError(  # pragma: no cover - apply_only always raises or errors
                     "TIMEOUT_UNKNOWN_OUTCOME",
                     f"Host operation '{name}' timed out while executing; reconcile before retrying.",
