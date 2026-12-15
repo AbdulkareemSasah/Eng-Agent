@@ -13,7 +13,10 @@ from eng_contract.errors import ContractError, ErrorCode
 from eng_contract.params import ParamModel
 from pydantic import Field, JsonValue
 
+from eng_harness.adapters._descriptors import ToolDescriptor
+
 __all__ = [
+    "LOCAL_TOOLS",
     "ChangeElementTypeArgs",
     "ConnectionStatusArgs",
     "DuplicateFamilyTypeArgs",
@@ -49,6 +52,25 @@ _VALUE_TYPES: frozenset[str] = frozenset({"string", "integer", "double", "elemen
 _LengthUnit = Literal["mm", "internal"]
 _LENGTH_UNITS: frozenset[str] = frozenset({"mm", "internal"})
 _TARGETS: frozenset[str] = frozenset({"instance", "type"})
+
+
+def _local(name: str, args_model: str) -> ToolDescriptor:
+    return ToolDescriptor(
+        name=name,
+        kind="read",
+        timeout_class="call",
+        effect="read",
+        action="plain",
+        args_model=args_model,
+        units="none",
+        confirm="never",
+        products=("read", "write"),
+    )  # fmt: skip
+
+
+LOCAL_TOOLS = (  # adapter-local (plan 0013 T13 R3, R8): not in the server's tool list, so not in the allowlist file
+    _local("revit_read_model_state", "ModelArgs"),
+)
 
 
 class ConnectionStatusArgs(ParamModel):

@@ -2,11 +2,13 @@
 
 Test code, never shipped. Every model, basis and geometry value below is synthetic and labelled as a test input; no
 case reproduces a project. The stand runs the real engine, the real calcs, the real decision cascade and the real
-points and rules over an in-memory tool and host port: `build_ports` wires one server section, and the Revit port has
-no composed state-read tool, so the two fake servers cannot be wired into one engine run today (see the T13 report).
-The port serves the spec section 4.6 tool names, stores the composed reads as the neutral kinds, resolves the Revit
-write references like `RevitToolPort` (element rows, type rows, write-result targets, length references) and applies
-the writes to its synthetic Revit state. Declined dialogs and silent no-ops are faults the scenario selects.
+points and rules over an in-memory tool and host port: `build_ports` wires one server section, so the two fake
+servers cannot be wired into one engine run today. The port serves the spec section 4.6 tool names, resolves the
+Revit write references like `RevitToolPort` (element rows, type rows, write-result targets, length references) and
+applies the writes to its synthetic Revit state. The Revit composed read is the real one
+(`adapters/revit/_read_state_tool.read_model_state` over the merged reader) fed by a stand `HostCall` that answers
+the reader's host tools from the synthetic state; the ETABS composed read, the Revit writes and the host replies
+stay faked here. Declined dialogs and silent no-ops are faults the scenario selects.
 """
 
 import asyncio
@@ -28,6 +30,8 @@ from eng_harness._calc._approvals import ApprovalsFile
 from eng_harness._calc._port import CalcSettings, HarnessCalcPort
 from eng_harness._kinds import HARNESS_KINDS
 from eng_harness.adapters._envelope import make_envelope
+from eng_harness.adapters.revit._parameters import load_role_map
+from eng_harness.adapters.revit._read_state_tool import read_model_state
 from eng_harness.basis import StoreBasisPort
 from eng_harness.block import Registry
 from eng_harness.calcs import REGISTRY
@@ -115,6 +119,20 @@ ETABS_PARTS = (
     ("restraints", "model.joint_restraints/1"),
 )
 """The composed `etabs_read_model_state` parts (spec 0016 section 4.10)."""
+
+_ROLE_MAP = {
+    FAMILY: {
+        "section_b": {"name": "section_b", "status": "candidate"},
+        "section_h": {"name": "section_h", "status": "candidate"},
+        "section_D": {"name": "section_D", "status": "candidate"},
+        "rotation": {"name": "rotation", "status": "candidate"},
+        "material": {"name": "material", "status": "candidate"},
+    }
+}
+"""The stand family role map for the real composed Revit read (parameter names are the role names here)."""
+
+_LENGTH_SPEC = "autodesk.spec.aec:length-2.0.0"  # the packaged specs table's length identifier (feet raw)
+_FT_PER_MM = 1.0 / 304.8  # synthetic conversion to the reader's internal feet; values are test inputs in mm
 
 BASIS_VALUES: dict[str, tuple[JsonValue, str | None]] = {  # synthetic test inputs, confirmed in the stand
     "compare.length_mm": (5.0, "mm"),
@@ -354,18 +372,22 @@ class RevitStandHost:
         handler = {
             "etabs_read_model_state": self._etabs_read,
             "revit_open_model": self._revit_open,
-            "revit_read_model_state": self._revit_read,
             "revit_duplicate_family_type": self._duplicate,
             "revit_change_element_type": self._change,
             "revit_set_type_parameter_values": self._set_type,
-        }[tool]
+        }.get(tool)
         declined = tool == "revit_change_element_type" and any(
             str(self._value(ref)["unique_id"]) in self._decline
             for ref in cast(Sequence[Any], args.get("element_ids") or [])
         )
         if info.effect == "write" and tool != "revit_open_model" and not declined:
             self._bump(str(args.get("model")))
-        envelope = handler(dict(args), op_id)
+        # The Revit composed read is the real async reader over the stand HostCall; the rest stay sync handlers.
+        envelope = (
+            await self._revit_read(dict(args), op_id)
+            if tool == "revit_read_model_state"
+            else handler(dict(args), op_id)
+        )  # type: ignore[operator]
         if envelope.ok and info.effect == "write":
             self._succeeded.add(op_id)
         return envelope
@@ -393,69 +415,135 @@ class RevitStandHost:
             {},
         )
 
-    def _structure_payload(self) -> dict[str, JsonValue]:
-        by_id = {row["type_id"]: row for row in self._types}
-        elements: list[JsonValue] = []
-        for row in sorted(self._elements, key=lambda item: item["unique_id"]):
-            elements.append(
-                {
-                    "unique_id": row["unique_id"],
-                    "element_id": row["element_id"],
-                    "category": "column",
-                    "family": FAMILY,
-                    "type_id": row["type_id"],
-                    "type_name": row["type_name"],
-                    "level_id": 100,
-                    "level_name": "Level 1",
-                    "location_kind": "curve",
-                    "i": row["i"],
-                    "j": row["j"],
-                    "rotation_deg": row["rotation_deg"],
-                    "parameters": {},
-                }
-            )
-        types: list[JsonValue] = []
-        for row in sorted(self._types, key=lambda item: item["type_id"]):
-            instances = sorted(el["element_id"] for el in self._elements if el["type_id"] == row["type_id"])
-            types.append(
-                {
-                    "type_id": row["type_id"],
-                    "family": row["family"],
-                    "name": row["name"],
-                    "instance_ids": instances,
-                    "parameters": {role: {"value": value, "unit": "mm"} for role, value in row["parameters"].items()},
-                }
-            )
-        del by_id
-        return {"elements": elements, "types": types}
+    @staticmethod
+    def _mcp(body: Mapping[str, JsonValue]) -> dict[str, Any]:
+        """One stand host reply in the dumped MCP result shape the merged reader parses."""
+        return {"content": [{"type": "text", "text": json.dumps(dict(body))}], "isError": False}
 
-    def _revit_read(self, args: Mapping[str, JsonValue], op_id: str) -> Envelope:
+    @staticmethod
+    def _length_rows(parameters: Mapping[str, float]) -> list[dict[str, Any]]:
+        """Host parameter rows for the stand type roles: raw feet, converted back to millimetres by the reader."""
+        return [
+            {
+                "name": role,
+                "rawValue": value * _FT_PER_MM,
+                "displayValue": f"{value} mm",
+                "specId": _LENGTH_SPEC,
+                "builtInParameter": role.upper(),
+                "storageType": "Double",
+                "isReadOnly": False,
+            }
+            for role, value in sorted(parameters.items())
+        ]
+
+    async def _revit_host_call(self, tool: str, arguments: dict[str, Any], effect: Any) -> dict[str, Any]:
+        """The stand `HostCall` of the real composed read: reader tools answered from the synthetic state."""
+        del effect
+        types = {row["type_id"]: row for row in self._types}
+        elements = sorted(self._elements, key=lambda item: item["unique_id"])
+        if tool == "revit_get_model_metadata":
+            body: dict[str, JsonValue] = {
+                "path": REVIT_NAME,
+                "title": "revit-synthetic",
+                "is_workshared": False,
+                "revit_version": "2026",
+            }
+        elif tool == "revit_list_levels":
+            body = {"levels": [{"element_id": 100, "name": "Level 1", "elevation_mm": 0.0}]}
+        elif tool == "revit_list_grids":
+            body = {"grids": []}
+        elif tool == "revit_list_elements":
+            listed = [
+                {"element_id": row["element_id"]}
+                for row in elements
+                if arguments.get("category") == "OST_StructuralColumns"
+            ]
+            body = {"items": listed}
+        elif tool == "revit_get_element_details":
+            wanted = {int(item) for item in cast(list[Any], arguments.get("elementIds") or [])}
+            body = {
+                "items": [
+                    {
+                        "element_id": row["element_id"],
+                        "unique_id": row["unique_id"],
+                        "category": "OST_StructuralColumns",
+                        "family": FAMILY,
+                        "type_id": row["type_id"],
+                        "type_name": types[row["type_id"]]["name"],
+                        "level_id": 100,
+                        "level_name": "Level 1",
+                        "location_kind": "curve",
+                        "i": row["i"],
+                        "j": row["j"],
+                    }
+                    for row in elements
+                    if row["element_id"] in wanted
+                ]
+            }
+        elif tool == "revit_get_element_parameters":
+            wanted = {int(item) for item in cast(list[Any], arguments.get("elementIds") or [])}
+            rotation = {
+                "name": "rotation",
+                "rawValue": 0.0,
+                "displayValue": "0",
+                "specId": "",
+                "builtInParameter": "STRUCTURAL_BEND_DIR_ANGLE",
+                "storageType": "Double",
+                "isReadOnly": False,
+            }
+            body = {
+                "items": [
+                    {"id": row["element_id"], "parameters": [rotation]}
+                    for row in elements
+                    if row["element_id"] in wanted
+                ]
+            }
+        elif tool == "revit_get_type_parameters":
+            wanted = {int(item) for item in cast(list[Any], arguments.get("typeIds") or [])}
+            body = {
+                "items": [
+                    {"id": row["type_id"], "parameters": self._length_rows(row["parameters"])}
+                    for row in sorted(self._types, key=lambda item: item["type_id"])
+                    if row["type_id"] in wanted
+                ]
+            }
+        elif tool == "revit_list_family_types_in_family":
+            body = {
+                "items": [
+                    {
+                        "type_id": row["type_id"],
+                        "family": row["family"],
+                        "name": row["name"],
+                        "instance_ids": sorted(
+                            el["element_id"] for el in self._elements if el["type_id"] == row["type_id"]
+                        ),
+                        "parameters": self._length_rows(row["parameters"]),
+                    }
+                    for row in sorted(self._types, key=lambda item: item["type_id"])
+                    if row["family"] == arguments.get("family_name")
+                ]
+            }
+        elif tool == "revit_list_worksets":
+            body = {"items": []}
+        elif tool == "revit_connection_status":
+            body = {"catalog_version": "synthetic", "ping_status": "ok"}
+        else:  # pragma: no cover - the reader names no other tool
+            body = {}
+        return self._mcp(body)
+
+    async def _revit_read(self, args: Mapping[str, JsonValue], op_id: str) -> Envelope:
+        """The real composed read over the stand `HostCall`, stored as its own results like the port stores them."""
         del op_id
         key = str(args["model"])
-        structure = self._save_result(
-            "sasaah-revit-mcp/revit_read_model_state", "harness.revit_structure/1", self._structure_payload(), key, {}
+        parts = await read_model_state(
+            self._revit_host_call, bound_path=Path(REVIT_NAME), role_map=load_role_map(_ROLE_MAP)
         )
-        frames: list[JsonValue] = [
-            {
-                "id": row["unique_id"],
-                "kind": "column",
-                "section": f"{FAMILY}: {row['type_name']}",
-                "i": row["i"],
-                "j": row["j"],
-                "story": "S1",
-                "rotation_deg": row["rotation_deg"],
-            }
-            for row in sorted(self._elements, key=lambda item: item["unique_id"])
-        ]
-        placements = self._save_result(
-            "sasaah-revit-mcp/revit_read_model_state", "model.frame_placements/1", {"frames": frames}, key, {}
-        )
+        summary: dict[str, JsonValue] = {}
+        for part_key, kind, payload in parts:
+            stored = self._save_result("sasaah-revit-mcp/revit_read_model_state", kind, payload, key, {})
+            summary[part_key] = stored.result_id
         return self._save_result(
-            "sasaah-revit-mcp/revit_read_model_state",
-            "harness.run_output/1",
-            {"value": {}},
-            key,
-            {"structure": structure.result_id, "frames": placements.result_id},
+            "sasaah-revit-mcp/revit_read_model_state", "harness.run_output/1", {"value": {}}, key, summary
         )
 
     def _write_result(
