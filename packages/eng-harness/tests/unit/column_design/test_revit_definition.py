@@ -17,14 +17,14 @@ SPEC_FIELDS = (  # spec 0013 4.7 table B: path, kind, unit
 
 
 def test_revit_workflow_definition() -> None:
-    """AC1: version 1, table B fields, both pins, copy on open, `approve_each_write` only, in the block lock."""
+    """AC1: version 2 (the block lock bump after the no-literal fix), table B fields, both pins, copy on open."""
     from eng_harness.adapters.revit import revit_allowlist
     from eng_harness.block import discover, load_lock
     from eng_harness.workflows.column_design import ColumnRevitInput, ColumnRevitOutput, column_revit_update
     from eng_harness.workflows.isolated_footing import ETABS_BUILD
 
     assert isinstance(column_revit_update, WorkflowDef)
-    assert (column_revit_update.name, column_revit_update.version) == ("column_revit_update", 1)
+    assert (column_revit_update.name, column_revit_update.version) == ("column_revit_update", 2)
     assert tuple((f.path, f.kind, f.unit) for f in column_revit_update.basis_fields) == SPEC_FIELDS
     assert column_revit_update.required_basis == tuple(path for path, _, _ in SPEC_FIELDS)
     assert all(f.required and f.min is None and f.max is None for f in column_revit_update.basis_fields)
@@ -42,5 +42,5 @@ def test_revit_workflow_definition() -> None:
     import eng_harness.block as block_module
 
     lock = load_lock(Path(block_module.__file__).resolve().parent / "blocks.lock.json")
-    assert ("column_revit_update", 1) in [(e["name"], e["version"]) for e in lock]
+    assert ("column_revit_update", 2) in [(e["name"], e["version"]) for e in lock]
     assert "column_revit_update" in {b.name for b in discover().blocks}

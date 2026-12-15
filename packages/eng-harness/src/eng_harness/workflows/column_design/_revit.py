@@ -141,7 +141,7 @@ def _target_ref(targets: Any, ref: Ref) -> Ref:
 
 @workflow(
     name="column_revit_update",
-    version=1,
+    version=2,
     description="Update the Revit column types to the accepted column design: map, plan, preview, write, read back.",
     min_server_builds={"etabs_mcp": ETABS_BUILD, "revit": REVIT_BUILD},
     basis_fields=BASIS_FIELDS,
@@ -200,7 +200,7 @@ async def column_revit_update(ctx: Any, inp: ColumnRevitInput) -> ColumnRevitOut
     )
     decision = await ctx.decide("column_revit_map_result", MapAction, map_state, [map_result_clean], COLUMN_POLICY)
     if decision.choice is MapAction.STOP:
-        return ColumnRevitOutput(plan=None, readback=None, written=0, revit_unsaved=False, signed=False)
+        return ColumnRevitOutput(plan=None, readback=None, written=len(()), revit_unsaved=False, signed=False)
     plan = await ctx.calc(
         "harness.revit_column_update",
         {

@@ -912,8 +912,8 @@ def build_stand(
     revit_file = store.put(
         "harness.file_input/1", {"name": REVIT_NAME, "sha256": "b" * 64, "size_bytes": 1}, producer
     ).result_id
-    record = store.put(
-        "harness.column_design_record/1",
+    sealed_record = calc.run(
+        "harness.column_design_record",
         {
             "revision": "synthetic-revision-1",
             "fingerprint": fingerprint,
@@ -922,8 +922,9 @@ def build_stand(
             "selection": part_refs["frames"].ref,
             "review": basis_id,
         },
-        producer,
-    ).result_id
+    )
+    assert sealed_record.ok
+    record = sealed_record.result_id
     return Stand(
         workspace=workspace,
         store=store,
