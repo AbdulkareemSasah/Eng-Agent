@@ -4,7 +4,8 @@ Purpose: map a sap2000-mcp error reply to a contract error. Units: none. Errors:
 code the contract has no twin for, or a `PRECONDITION_FAILED` whose precondition is missing or unknown is
 `INTERNAL` with a new incident id. Interim (the eng-contract minor for `server_owned_instance` has not landed):
 `PRECONDITION_FAILED` with `model_unlocked` is `HOST_LOCKED` and with `host_owned` or `host_visible` is
-`CONFLICT`, until the minor completes the specified `PRECONDITION_FAILED` mapping.
+`CONFLICT`, until the minor completes the specified `PRECONDITION_FAILED` mapping; with `model_path_ascii`
+(which the contract does not name) it is `HOST_ERROR` with the precondition in `host_code`, as on etabs-mcp.
 
 The server vocabulary is the closed 17-code set of `kinds/envelope.py` (every code twins the contract by name, so
 the table passes all of them through); `HOST_ERROR` carries the COM fault in `host_code`/`host_method` and is
@@ -118,6 +119,9 @@ class SapErrorMapper:
             code = ErrorCode.HOST_LOCKED  # interim; PRECONDITION_FAILED after the eng-contract minor
         elif reply.code == "PRECONDITION_FAILED" and precondition in ("host_owned", "host_visible"):
             code = ErrorCode.CONFLICT  # interim; PRECONDITION_FAILED after the eng-contract minor
+        elif reply.code == "PRECONDITION_FAILED" and precondition == "model_path_ascii":
+            code = ErrorCode.HOST_ERROR  # interim; the contract names no model_path_ascii precondition
+            extra["host_code"] = precondition
         elif reply.code == "PRECONDITION_FAILED" and precondition in _CONTRACT_PRECONDITIONS:
             code = ErrorCode.PRECONDITION_FAILED
             extra["precondition"] = _CONTRACT_PRECONDITIONS[precondition]
