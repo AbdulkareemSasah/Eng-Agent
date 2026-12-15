@@ -28,6 +28,7 @@ from eng_contract.envelope import (
 )
 from eng_contract.errors import ContractError, ErrorCode
 from eng_contract.ids import Clock, IdSource
+from eng_contract.kinds.verdicts import VerdictSet
 from eng_contract.params import InputPolicy
 from eng_contract.refs import RefRule, parse_ref, resolve_ref
 from eng_contract.store import ResultStore
@@ -37,6 +38,7 @@ from sbc304_2018 import check_id_for
 from structural_codes import BatchItem, Mode, evaluate_batch
 from structural_codes.content_hash import content_hash
 from structural_codes.lifecycle import resolve_state
+from structural_codes.notes import render_html
 from structural_codes.pack import Registry
 
 from eng_harness.calc import CalcStatus
@@ -96,6 +98,19 @@ def _batch_item(k: int, raw: JsonValue) -> BatchItem:
     except ValidationError as exc:
         raise _invalid(f"invalid subject: {exc.errors()[0]['msg'][:200]}", f"items[{k}].subject") from exc
     return BatchItem(subject, raw["inputs"])
+
+
+def render_note_html(payload: VerdictSet, result_id: str) -> str:
+    """Render one calculation note for `payload` as a self-contained HTML document.
+
+    Wraps `Registry.discover()` and `render_html(payload, registry=..., result_id=...)`: every
+    engineering value comes from `payload`; the discovered registry supplies titles and clause
+    numbers only.
+
+    Raises:
+        ContractError: `NOT_FOUND` when a trace names a check the discovered registry does not hold.
+    """
+    return render_html(payload, registry=Registry.discover(), result_id=result_id)
 
 
 class CodePackRoute:

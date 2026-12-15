@@ -17,6 +17,7 @@ INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF  # fileapi.h, GetFileAttributesW failure
 # winnt.h: FILE_ATTRIBUTE_PINNED, _UNPINNED, _RECALL_ON_OPEN and _RECALL_ON_DATA_ACCESS
 _CLOUD_ATTRIBUTES = 0x00080000 | 0x00100000 | 0x00040000 | 0x00400000
 S_OK, ERROR_MORE_DATA, ERROR_CLOUD_FILE_NOT_UNDER_SYNC_ROOT = 0, 234, 390  # winerror.h, "System Error Codes"
+ERROR_INVALID_FUNCTION = 1  # winerror.h, "System Error Codes"
 _ONEDRIVE_VARIABLES = ("OneDrive", "OneDriveCommercial", "OneDriveConsumer")
 
 
@@ -67,7 +68,13 @@ class WindowsProbe:
         status = self._api.sync_root_status(str(local))
         if status in (S_OK, hresult_from_win32(ERROR_MORE_DATA)):
             return LocationClass.CLOUD_SYNCED
-        if status is None or status == hresult_from_win32(ERROR_CLOUD_FILE_NOT_UNDER_SYNC_ROOT):
+        if status in {
+            None,
+            hresult_from_win32(ERROR_CLOUD_FILE_NOT_UNDER_SYNC_ROOT),
+            # winerror.h ERROR_INVALID_FUNCTION: the Cloud Files filter is not attached to
+            # the volume, so the volume cannot hold a sync root (same meaning as above).
+            hresult_from_win32(ERROR_INVALID_FUNCTION),
+        }:
             return LocationClass.LOCAL
         return LocationClass.UNKNOWN
 

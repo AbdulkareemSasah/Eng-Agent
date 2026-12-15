@@ -22,6 +22,7 @@ ATTR_RECALL_ON_DATA_ACCESS = 0x00400000
 S_OK = 0
 HR_MORE_DATA = 0x800700EA  # HRESULT_FROM_WIN32(ERROR_MORE_DATA = 234)
 HR_NOT_UNDER_SYNC_ROOT = 0x80070186  # HRESULT_FROM_WIN32(ERROR_CLOUD_FILE_NOT_UNDER_SYNC_ROOT = 390)
+HR_INVALID_FUNCTION = 0x80070001  # HRESULT_FROM_WIN32(ERROR_INVALID_FUNCTION = 1)
 HR_ACCESS_DENIED = 0x80070005
 E_FAIL = 0x80004005
 
@@ -70,6 +71,7 @@ def test_hresult_from_win32() -> None:
         (S_OK, LocationClass.CLOUD_SYNCED),
         (HR_MORE_DATA, LocationClass.CLOUD_SYNCED),
         (HR_NOT_UNDER_SYNC_ROOT, LocationClass.LOCAL),
+        (HR_INVALID_FUNCTION, LocationClass.LOCAL),
         (None, LocationClass.LOCAL),  # cldapi.dll or its entry point is missing
         (HR_ACCESS_DENIED, LocationClass.UNKNOWN),
         (E_FAIL, LocationClass.UNKNOWN),

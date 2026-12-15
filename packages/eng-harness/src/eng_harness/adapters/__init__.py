@@ -11,8 +11,11 @@ from typing import Any, Self
 from eng_contract.envelope import Envelope, HostInfo, LiteralInput, RefInput, SuccessEnvelope
 from eng_contract.errors import ContractError, ErrorCode, Precondition
 from eng_contract.ids import Clock, IdSource, ModelId, Timestamp
+from eng_contract.issues import CheckModelSummary, ModelIssue, Severity
+from eng_contract.kinds.issues import ModelCheck
 from eng_contract.refs import parse_ref
 from eng_contract.store import ModelStateStore, ResultStore, Workspace
+from eng_contract.verdicts import Subject, SubjectKind
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
 from eng_harness._kinds import HARNESS_KINDS
@@ -52,6 +55,15 @@ from eng_harness.adapters.revit import revit_mcp_allowlist
 from eng_harness.adapters.revit._session_ops import RevitHostPort
 from eng_harness.adapters.revit._toolport import _WRITE_RESULT, RevitToolPort
 from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
+from eng_harness.adapters.safe_mcp._checks import invoke_tool as _safe_invoke_tool
+from eng_harness.adapters.safe_mcp._checks import map_check_issues as _safe_map_check_issues
+from eng_harness.adapters.safe_mcp._checks import soil_issues as _safe_soil_issues
+from eng_harness.adapters.safe_mcp._errors import SafeErrorMapper
+from eng_harness.adapters.safe_mcp._session_ops import OpenedInstance as _SafeOpenedInstance
+from eng_harness.adapters.safe_mcp._session_ops import SafeMcpSession
+from eng_harness.adapters.safe_mcp._session_ops import WorkingCopy as _SafeWorkingCopy
+from eng_harness.adapters.safe_mcp._state import SafeStateReader
+from eng_harness.adapters.safe_mcp._tools import SafeToolPort
 from eng_harness.adapters.sap2000_mcp import sap2000_mcp_allowlist
 from eng_harness.adapters.sap2000_mcp._edits import SapToolPort
 from eng_harness.adapters.sap2000_mcp._errors import SapErrorMapper
@@ -568,6 +580,246 @@ class _SapBinder:
         return None if state is None else state.revision
 
 
+class SafeRunHostPort:
+    """Run HostPort glue over the SAFE session and state reader (spec 0017 AC28)."""
+
+    def __init__(
+        self,
+        *,
+        identity: IdentityStore,
+        states: ModelStateStore,
+        sessions: ServerManager,
+        inspector: ProcessInspector,
+        locks: HostLocks,
+        clock: Clock,
+        ids: IdSource,
+        run_dir: Path,
+        files: Mapping[str, Path],
+        server: str,
+        config: ServerConfig,
+        visible: bool,
+        store: ResultStore,
+        check: ServerCheck,
+    ) -> None:
+        self._identity, self._states, self._sessions, self._ids = identity, states, sessions, ids
+        self._clock, self._server, self._host_key, self._locks = clock, server, config.host_key, locks
+        self._store, self._check = store, check
+        self._files = {key: path.resolve() for key, path in files.items()}
+        self._opened: dict[str, _SafeWorkingCopy] = {}
+        self._bound: dict[str, _SafeOpenedInstance] = {}
+        self._session = SafeMcpSession(
+            sessions=sessions,
+            guard=ProcessGuard(inspector, run_dir, host_exes=["SAFE.exe"]),
+            inspector=inspector,
+            locks=locks,
+            ids=ids,
+            server=server,
+            visible=visible,
+        )
+
+        async def call(tool: str, arguments: dict[str, Any], effect: CallEffect) -> Mapping[str, Any]:
+            result = await sessions.call(server, "main", tool, arguments, effect)
+            return result.model_dump(by_alias=True, mode="json")
+
+        self._call = call
+        self._reader = SafeStateReader(call=call, ids=ids)
+
+    async def preflight(self, min_builds: Mapping[str, str]) -> list[ServerCheck]:
+        return await self._sessions.preflight(min_builds)
+
+    def session_epoch(self, host_key: str) -> int:
+        return self._sessions.session_epoch(host_key)
+
+    async def acquire(self, host_key: str) -> HostLease:
+        if host_key == self._host_key:
+            instances = {item.instance_id: item for item in self._bound.values()}
+            for instance in instances.values():
+                if self._session.alive(instance):
+                    self._locks.acquire("SAFE", ProcessIdentity(instance.pid, instance.started_at, instance.exe_name))
+        return HostLease(host_key=host_key, lease_id=self._ids.new_ulid())
+
+    async def release(self, lease: HostLease) -> None:
+        self._locks.release_all()
+
+    async def working_copy(self, model_key: str, folder: Path) -> str:
+        source = self._files[model_key]
+        self._identity.resolve(source)
+        opened = await self._session.working_copy(source, folder, self._clock.now())
+        copy_key = f"{model_key}@copy"
+        self._bound[copy_key] = opened.instance
+        self._bound["__host__"] = opened.instance
+        self._opened[copy_key] = opened
+        self._files[copy_key] = opened.path
+        return f"{model_key}@copy"
+
+    async def ensure_launched(self) -> _SafeOpenedInstance:
+        instance = self._bound.get("__host__")
+        if instance is not None and self._session.owns(instance) and self._session.alive(instance):
+            return instance
+        instance = await self._session.launch(self._clock.now())
+        self._bound["__host__"] = instance
+        return instance
+
+    def owns(self, instance_id: str) -> bool:
+        return any(
+            item.instance_id == instance_id and self._session.owns(item) and self._session.alive(item)
+            for item in self._bound.values()
+        )
+
+    async def locate(self, model_key: str) -> HostInstance | None:
+        instance = self._bound.get(model_key)
+        return (
+            None
+            if instance is None or not self._session.alive(instance)
+            else HostInstance(
+                instance_id=instance.instance_id,
+                pid=instance.pid,
+                process_started_at=instance.observed_at,
+                program="SAFE",
+            )
+        )
+
+    async def model_state(self, model_key: str, instance_id: str) -> HostModelState:
+        instance = self._bound.get(model_key)
+        if instance is None or instance.instance_id != instance_id:
+            return HostModelState(loaded=False)
+        read = await self._reader.read()
+        resolution = self._identity.resolve(self._files[model_key])
+        return HostModelState(
+            loaded=True,
+            model_id=resolution.model_id,
+            revision=resolution.revision,
+            fingerprint=read.fingerprint,
+            file_sha256=hashlib.sha256(self._files[model_key].read_bytes()).hexdigest(),
+        )
+
+    async def check_model(self, model_key: str) -> Envelope:
+        if model_key not in self._bound:
+            raise ContractError(ErrorCode.PRECONDITION_FAILED, "not open", precondition=Precondition.model_open)
+        started = self._clock.now()
+        reply = await _safe_invoke_tool(self._call, self._ids, "safe_check_model", {})
+        issues = _safe_map_check_issues(reply["data"].get("issues"))
+        details = await _safe_invoke_tool(self._call, self._ids, "safe_get_area_details", {})
+        issues.extend(_safe_soil_issues(details["data"].get("items")))
+        status = await _safe_invoke_tool(self._call, self._ids, "safe_get_model_status", {})
+        if status["data"].get("locked") is True:
+            issues.append(
+                ModelIssue(
+                    severity=Severity.INFO,
+                    code="MODEL_LOCKED",
+                    subject=Subject(kind=SubjectKind.MODEL, id="model"),
+                    message="the model is locked",
+                )
+            )
+        summary = CheckModelSummary(
+            errors=sum(1 for issue in issues if issue.severity is Severity.ERROR),
+            warnings=sum(1 for issue in issues if issue.severity is Severity.WARNING),
+            infos=sum(1 for issue in issues if issue.severity is Severity.INFO),
+            clean=not any(issue.severity is Severity.ERROR for issue in issues),
+        )
+        return make_envelope(
+            self._store,
+            tool="safe-mcp/safe_check_model",
+            kind="issues.model_check/1",
+            payload=ModelCheck(summary=summary, issues=issues).model_dump(mode="json"),
+            summary={},
+            reply={"ok": True},
+            check=self._check,
+            host=None,
+            inputs={},
+            started_at=started,
+            duration_ms=0,
+        )
+
+    async def save(self, model_key: str, role: str) -> SavedModel:
+        await self._session.save()
+        path = self._files[model_key]
+        read = await self._reader.read()
+        state = self._identity.record_save(self._identity.resolve(path).model_id, path, read.fingerprint)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        return SavedModel(
+            model_id=state.model_id,
+            revision=state.revision,
+            fingerprint=read.fingerprint,
+            file_sha256=digest,
+            file_name=path.name,
+        )
+
+    async def read_units(self, model_key: str, instance_id: str) -> UnitsState:
+        instance = self._bound.get(model_key)
+        loaded = instance is not None and instance.instance_id == instance_id
+        if not loaded:
+            return UnitsState(loaded=False, ok=True, present=None, expected="")
+        present = (await self._reader.read()).status.units
+        expected = self._opened[model_key].units
+        return UnitsState(loaded=True, ok=present == expected, present=present, expected=expected)
+
+    async def restore(self, model_key: str, saved: SavedModel) -> HostInstance:
+        instance = await self._session.restore(
+            self._files[model_key], saved.file_sha256, self._bound.get(model_key), self._clock.now()
+        )
+        self._bound[model_key] = instance
+        self._bound["__host__"] = instance
+        return HostInstance(
+            instance_id=instance.instance_id,
+            pid=instance.pid,
+            process_started_at=instance.observed_at,
+            program="SAFE",
+        )
+
+    def model_files(self, model_key: str) -> tuple[Path, ...]:
+        return (self._files[model_key],)
+
+    async def started_instances(self, host_key: str) -> list[HostInstance]:
+        if host_key != self._host_key:
+            return []
+        instances: dict[str, HostInstance] = {}
+        for key, opened in self._bound.items():
+            if self._session.owns(opened) and (instance := await self.locate(key)) is not None:
+                instances[instance.instance_id] = instance
+        return list(instances.values())
+
+    async def close_started(self, host_key: str, instances: Sequence[HostInstance]) -> None:
+
+        if host_key != self._host_key:
+            return
+        requested = {instance.instance_id for instance in instances}
+        opened = [item for item in self._bound.values() if item.instance_id in requested]
+        await self._session.close(
+            [
+                StartedInstance(pid=item.pid, started_at=item.started_at, program=item.exe_name, visible=item.visible)
+                for item in opened
+            ]
+        )
+
+
+class _SafeBinder:
+    """Tool model binding over the run's SAFE HostPort."""
+
+    def __init__(self, host: SafeRunHostPort, states: ModelStateStore, host_key: str, product: str) -> None:
+        self._host, self._states, self._host_key, self._product = host, states, host_key, product
+
+    async def binding(self, host_key: str, model: str | None, descriptor: ToolDescriptor) -> Binding:
+        del descriptor
+        if host_key != self._host_key:
+            raise _not_open()
+        if model is not None:
+            held = await self._host.locate(model)
+            if held is None or held.pid is None:
+                raise _not_open()
+            target_pid = held.pid
+            owned = self._host.owns(held.instance_id)
+        else:
+            instance = await self._host.ensure_launched()
+            target_pid = instance.pid
+            owned = self._host.owns(instance.instance_id)
+        return Binding(target=HostTarget(product=self._product, pid=target_pid), owned=owned)
+
+    def revision(self, model_id: str) -> int | None:
+        state = self._states.get(model_id)
+        return None if state is None else state.revision
+
+
 class _RevitMcpBinder:
     """Tool model binding over the run's revit-mcp HostPort (spec 0019 section 4.12).
 
@@ -881,8 +1133,7 @@ def build_ports(
         "sasaah-revit-mcp": lambda _route: revit_allowlist(),
         # The etabs-mcp section loads its allowlist here; its ports are wired by the dispatch below (spec 0016 T13).
         "etabs-mcp": lambda _route: etabs_mcp_allowlist(),
-        # The T3 to T8 ports wire the dispatch below this selection; until then a safe-mcp section loads its
-        # allowlist here and the dispatch guard below reports the adapter not yet implemented (spec 0017 T1).
+        # The safe-mcp section loads its allowlist here; its ports are wired by the dispatch below (spec 0017 T15).
         "safe-mcp": lambda _route: safe_mcp_allowlist(),
         # The T3 to T8 ports wire the dispatch below this selection; until then a sap2000-mcp section loads its
         # allowlist here and the dispatch guard below reports the adapter not yet implemented (spec 0018 T1).
@@ -920,6 +1171,7 @@ def build_ports(
         idea_adapter,
         "etabs-mcp",
         "sap2000-mcp",
+        "safe-mcp",
         "revit-mcp",
         "generic-mcp",
         "idea-statica-mcp",
@@ -930,7 +1182,8 @@ def build_ports(
     product = section.product  # the server's product profile (spec 0002 4.6, spec 0008 4.1)
     program = (
         None
-        if is_revit or section.adapter in (idea_adapter, "sap2000-mcp", "revit-mcp", "generic-mcp", "idea-statica-mcp")
+        if is_revit
+        or section.adapter in (idea_adapter, "sap2000-mcp", "safe-mcp", "revit-mcp", "generic-mcp", "idea-statica-mcp")
         else config.host_program(product)
     )
     inspector = inspector if inspector is not None else platform_inspector()
@@ -979,6 +1232,8 @@ def build_ports(
             expectations[name] = _replace(
                 sap2000_mcp_allowlist().build_expectation(), status_tool="sap_get_server_info"
             )
+        if section.adapter == "safe-mcp":
+            expectations[name] = _replace(safe_mcp_allowlist().build_expectation(), status_tool="safe_get_server_info")
         if section.adapter == "revit-mcp":
             # The revit-mcp build check reads `revit_get_server_info` (spec 0019 section 4.3).
             expectations[name] = _replace(
@@ -1175,6 +1430,43 @@ def build_ports(
             reconciler=SapReconciler(),
         )
         return AdapterPorts(sap_tool, host_port, servers)
+    if section.adapter == "safe-mcp":
+        if cli is not None:
+            raise ConfigError("cli_tools", "safe-mcp port wiring does not serve command-line tools")
+        safe_host = SafeRunHostPort(
+            identity=IdentityStore(workspace=workspace, states=states, ids=ids),
+            states=states,
+            sessions=servers,
+            inspector=inspector,
+            locks=locks,
+            clock=clock,
+            ids=ids,
+            run_dir=run_dir,
+            files=files or {},
+            server=name,
+            config=section,
+            visible=visible,
+            store=store,
+            check=check,
+        )
+        host_port = safe_host
+        safe_tool = SafeToolPort(
+            binder=_SafeBinder(safe_host, states, section.host_key, product),
+            config=config,
+            server=name,
+            caller=servers,
+            store=store,
+            ledger=WriteLedger(run_dir),
+            clock=clock,
+            ids=ids,
+            check=check,
+            # The basis freezes in the journal header after build_ports runs on a fresh run, so the
+            # provider itself is passed and read lazily at each read-back and reconcile (as for CSI);
+            # a missing frozen value keeps T7's missing-tolerance behavior (never a default).
+            tolerance=_FrozenTolerance(run_dir, store),
+            errors=SafeErrorMapper(ids),
+        )
+        return AdapterPorts(safe_tool, host_port, servers)
     if section.adapter == "revit-mcp":
         # The revit-mcp dispatch (spec 0019 section 4.12): the MCP host port (never starts Revit)
         # and the tool port on the shared AdapterToolPort framework; the sasaah-revit-mcp branch

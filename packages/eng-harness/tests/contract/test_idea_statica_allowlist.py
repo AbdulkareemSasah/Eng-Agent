@@ -53,7 +53,7 @@ def test_fingerprint_from_coverage() -> None:
 
     documented = {tool["name"]: tool for tool in _documented()["tools"]}
     full = idea_statica_mcp_allowlist()
-    assert full.sasaah_commit == "5c154b5ae0a8c4c2052a2f7662b98c3c0a6c2ce1"
+    assert full.sasaah_commit == "e3a38727f57cf90065d9ad53c26eebced87c615c"
     for route, majors in ROUTES.items():
         allowlist = idea_statica_mcp_allowlist(route)
         schemas = {name: documented[name]["input_schema"] for name in allowlist.tool_names}
