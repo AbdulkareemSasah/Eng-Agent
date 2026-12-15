@@ -9,24 +9,31 @@ revit-mcp envelope shape: a success envelope (``ok``, ``kind``, ``summary``, ``d
 ``isError`` with the failure envelope on failure.
 
 Served replies: ``revit_get_server_info`` and ``revit_get_model_status`` (the documented T2
-replies) and, since plan 0019 T6, the read tools the state reader calls (`revit_list_levels`,
+replies), since plan 0019 T6 the read tools the state reader calls (`revit_list_levels`,
 `revit_list_grids`, `revit_list_structural_columns`, `revit_list_structural_framing`,
 `revit_get_elements`, `revit_get_element_parameters`, `revit_get_type_parameters`,
 `revit_list_family_types`, `revit_list_structural_section_types`, `revit_list_worksets`,
-`revit_get_model_warnings`) over one small fixed model, in the server's real fake-mode shapes
-(observed from the pinned server's `--host-mode fake` replies; no server code is copied). Paged
-lists honour `offset`/`limit`. Every other allowlisted tool is refused with `INVALID_ARGUMENT`.
+`revit_get_model_warnings`) over one small fixed model, and since plan 0019 T7 the file tools
+(`revit_open_document`, `revit_save_document`, `revit_save_document_as`,
+`revit_save_document_checkpoint`, `revit_apply_document_checkpoint`,
+`revit_list_document_checkpoints`) over a small stateful document session, all in the server's
+real fake-mode shapes (observed from the pinned server's `--host-mode fake` replies over one
+persistent stdio session; no server code is copied). Paged lists honour `offset`/`limit`. Every
+other allowlisted tool is refused with `INVALID_ARGUMENT`.
 The fake imports no revit-mcp code: every reply shape above is written fresh from the documented
-replies. Documented deviations from the live server: the fake reports its own fixed instance
-(pid 4242, channel ``revit-mcp-4242``, ``model_id`` ``mdl_fake0001``) where the live server stamps
+replies. Documented deviations from the live server: the fake reports its own process pid (the
+real fake host reports the bound instance pid in provenance) where the live server stamps
 ``mdl_<ULID>`` for the bound Revit instance; ``capabilities`` is empty; the envelope timestamp and
-duration are fixed. The unreadable-rotation column carries ``rotation_deg: null`` where the live
-schema types the field as a number, so a reader can leave its neutral row out (plan 0019 T6).
+duration are fixed. ``revit_save_document`` keeps the revision (spec 0019 AC22) where the real
+fake host increments it on every write. The unreadable-rotation column carries
+``rotation_deg: null`` where the live schema types the field as a number, so a reader can leave
+its neutral row out (plan 0019 T6).
 """
 
 import asyncio
 import json
-from pathlib import Path
+import os
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from mcp import types
@@ -46,7 +53,7 @@ META: dict[str, dict[str, Any]] = {
 DESCRIPTIONS: dict[str, str] = {t["name"]: t["description"] for t in SCHEMAS["tools"]}
 ANNOTATIONS: dict[str, dict[str, bool]] = {t["name"]: t["annotations"] for t in SCHEMAS["tools"]}
 
-PID = 4242  # the bound instance; the fake serves one instance with no target (spec 0019 section 4.2)
+PID = os.getpid()  # the bound instance is this process, as the real fake host reports its own pid
 PROGRAM = "Revit"
 HOST_VERSION = "2026"  # the fake host version reported in provenance and status
 SERVER_VERSION = "1.0.0rc1"  # the server version at the pinned commit
@@ -56,6 +63,20 @@ TOOLSETS = ("core", "read", "structure_read", "families", "file", "edit")
 MODEL_ID = "mdl_fake0001"  # the live server stamps mdl_<ULID>; the fake stamps a fixed id
 MODEL_REVISION = 41
 DOCUMENT = "tower.rvt"
+# The one stateful document session of plan 0019 T7 (the real fake host keeps the same fields
+# across one serve session; each `call` of the real binary is a fresh session of its own).
+_STATE: dict[str, Any] = {
+    "model_id": MODEL_ID,
+    "revision": MODEL_REVISION,
+    "title": DOCUMENT,
+    "path": "C:\\models\\tower.rvt",
+    "dirty": False,
+    "workshared": False,
+    "checkpoints": [],
+    "checkpoint_seq": 0,
+    "open_seq": 0,
+    "journal": {},
+}
 _MM_PER_FT = 304.8  # the server converts internal feet to the `_mm` wire fields
 
 # One small fixed model in the documented fake-mode shapes: three levels, two grids, two columns
@@ -237,20 +258,36 @@ MODEL_WARNINGS: list[dict[str, Any]] = [
 ]
 
 
-def _host() -> dict[str, Any]:
+_TITLE = object()  # sentinel: provenance document is the current document title string
+
+
+def _document_object() -> dict[str, Any]:
+    """The document item of the file-tool replies (`{title, path, model_id, active, dirty}`)."""
+    return {
+        "title": _STATE["title"],
+        "path": _STATE["path"],
+        "model_id": _STATE["model_id"],
+        "active": True,
+        "dirty": _STATE["dirty"],
+    }
+
+
+def _host(document: Any = _TITLE) -> dict[str, Any]:
     """The provenance host block of the documented replies."""
     return {
         "program": PROGRAM,
         "version": HOST_VERSION,
         "pid": PID,
         "addin_version": "1.0.0.0",
-        "document": DOCUMENT,
-        "model_id": MODEL_ID,
-        "model_revision": MODEL_REVISION,
+        "document": _STATE["title"] if document is _TITLE else document,
+        "model_id": _STATE["model_id"],
+        "model_revision": _STATE["revision"],
     }
 
 
-def _success(tool: str, summary: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
+def _success(
+    tool: str, summary: dict[str, Any], data: dict[str, Any], *, host_document: Any = _TITLE
+) -> dict[str, Any]:
     """One documented success envelope (``revit.<suffix>/1`` kind from ``schemas.json``)."""
     return {
         "ok": True,
@@ -262,16 +299,20 @@ def _success(tool: str, summary: dict[str, Any], data: dict[str, Any]) -> dict[s
         "provenance": {
             "tool": f"revit-mcp/{tool}",
             "tool_version": SERVER_VERSION,
-            "host": _host(),
+            "host": _host(host_document),
             "started_at": STARTED_AT,
             "duration_ms": 30,
         },
     }
 
 
-def _failure(tool: str, code: str, message: str) -> dict[str, Any]:
-    """One documented failure envelope for a tool the fake does not serve."""
-    return {"ok": False, "error": {"code": code, "message": message, "retryable": False}}
+def _failure(tool: str, code: str, message: str, *, op_id: str | None = None) -> dict[str, Any]:
+    """One documented failure envelope; `tool` is kept for the call sites that name it."""
+    del tool
+    error: dict[str, Any] = {"code": code, "message": message, "retryable": False}
+    if op_id is not None:
+        error["op_id"] = op_id
+    return {"ok": False, "error": error}
 
 
 def _paged(tool: str, items: list[dict[str, Any]], args: dict[str, Any]) -> dict[str, Any]:
@@ -306,15 +347,15 @@ def _server_info() -> dict[str, Any]:
 
 
 def _model_status() -> dict[str, Any]:
-    """The documented ``revit_get_model_status`` reply over the fixed fake document."""
+    """The documented ``revit_get_model_status`` reply over the current fake document."""
     data = {
         "connected": True,
-        "model_id": MODEL_ID,
-        "document": DOCUMENT,
-        "path": "C:\\models\\tower.rvt",
-        "model_revision": MODEL_REVISION,
-        "dirty": False,
-        "workshared": False,
+        "model_id": _STATE["model_id"],
+        "document": _STATE["title"],
+        "path": _STATE["path"],
+        "model_revision": _STATE["revision"],
+        "dirty": _STATE["dirty"],
+        "workshared": _STATE["workshared"],
     }
     return _success("revit_get_model_status", {"count": 1}, data)
 
@@ -396,6 +437,126 @@ def _type_summary(type_row: dict[str, Any]) -> dict[str, Any]:
         "name": type_row["name"],
         "category": type_row["category"],
     }
+
+
+def _write_success(tool: str, extra: dict[str, Any]) -> dict[str, Any]:
+    """One documented write envelope: summary/data carry the change counts and the payload, the
+    envelope also carries the top-level ``changes`` object the pinned server sends on writes."""
+    summary = {"created": 0, "updated": 0, "deleted": 0, "model_revision": _STATE["revision"], **extra}
+    data = {"model_id": _STATE["model_id"], "model_revision": _STATE["revision"], **extra}
+    body = _success(tool, summary, data, host_document=_document_object())
+    body["changes"] = {"created": [], "updated": [], "deleted": [], **extra, "model_revision": _STATE["revision"]}
+    return body
+
+
+def _need_path(tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
+    """The failure envelope when `path` is not a non-empty string, else `None`."""
+    value = args.get("path")
+    if not isinstance(value, str) or not value:
+        return {
+            "ok": False,
+            "error": {
+                "code": "INVALID_ARGUMENT",
+                "message": "path is required",
+                "field": "path",
+                "expected": "absolute path",
+                "received": value,
+                "retryable": False,
+                "op_id": args.get("op_id"),
+            },
+        }
+    del tool
+    return None
+
+
+def _file_reply(tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
+    """The documented file-tool replies of plan 0019 T7 over the stateful session; `None` otherwise.
+
+    Revision moves mirror the pinned fake host over one persistent session (open, save-as,
+    checkpoint save and apply each increment it) except `revit_save_document`, which keeps the
+    revision (spec 0019 AC22). Save-as keeps the stamped `model_id`; open mints a new one. The
+    same `op_id` with the same arguments replays the first reply; with different arguments it is
+    `CONFLICT`, as the server journals it.
+    """
+    if tool == "revit_list_document_checkpoints":
+        items = [dict(row) for row in _STATE["checkpoints"]]
+        return _success(
+            tool, {"count": len(items), "total": len(items)}, {"items": items, "total": len(items)}, host_document=None
+        )
+    if tool not in (
+        "revit_open_document",
+        "revit_save_document",
+        "revit_save_document_as",
+        "revit_save_document_checkpoint",
+        "revit_apply_document_checkpoint",
+    ):
+        return None
+    op_id = args.get("op_id")
+    if not isinstance(op_id, str) or not op_id:
+        return _failure(tool, "INVALID_ARGUMENT", "op_id is required")
+    key = json.dumps(args, sort_keys=True)
+    seen = _STATE["journal"].get(op_id)
+    if seen is not None:
+        if seen[0] == key:
+            return seen[1]
+        return _failure(tool, "CONFLICT", f"op_id {op_id!r} was already used with different inputs", op_id=op_id)
+    body: dict[str, Any]
+    if tool == "revit_open_document":
+        bad = _need_path(tool, args)
+        if bad is not None:
+            return bad
+        _STATE["open_seq"] += 1
+        _STATE["model_id"] = f"mdl_fake{_STATE['open_seq'] + 1:04d}"
+        _STATE["path"] = args["path"]
+        _STATE["title"] = PureWindowsPath(str(args["path"])).name
+        _STATE["revision"] += 1
+        body = _write_success(tool, {"document": _document_object()})
+        _STATE["dirty"] = True  # the pinned fake host reports the opened document dirty in status
+    elif tool == "revit_save_document":
+        _STATE["dirty"] = False
+        body = _write_success(tool, {"document": _document_object()})
+    elif tool == "revit_save_document_as":
+        bad = _need_path(tool, args)
+        if bad is not None:
+            return bad
+        source = Path(str(_STATE["path"]))
+        if source.is_file():
+            dest = Path(str(args["path"]))
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(source.read_bytes())
+        _STATE["path"] = args["path"]
+        _STATE["title"] = PureWindowsPath(str(args["path"])).name
+        _STATE["dirty"] = False
+        _STATE["revision"] += 1
+        body = _write_success(tool, {"document": _document_object()})
+    elif tool == "revit_save_document_checkpoint":
+        _STATE["checkpoint_seq"] += 1
+        checkpoint = {
+            "id": f"cp-{_STATE['checkpoint_seq']}",
+            "name": args.get("name") or f"checkpoint-{_STATE['checkpoint_seq']}",
+            "revision": _STATE["revision"],
+        }
+        _STATE["checkpoints"].append(checkpoint)
+        _STATE["revision"] += 1
+        body = _write_success(tool, {"checkpoint": {"id": checkpoint["id"], "name": checkpoint["name"]}})
+    else:  # revit_apply_document_checkpoint
+        if args.get("confirm") is not True:
+            return _failure(tool, "CONFIRMATION_REQUIRED", "confirm: true is required", op_id=op_id)
+        ref = args.get("checkpoint")
+        found = next(
+            (
+                row
+                for row in _STATE["checkpoints"]
+                if isinstance(ref, dict) and (row["id"] == ref.get("id") or row["name"] == ref.get("name"))
+            ),
+            None,
+        )
+        if found is None:
+            return _failure(tool, "NOT_FOUND", f"checkpoint {ref} was not found", op_id=op_id)
+        _STATE["revision"] += 1
+        body = _write_success(tool, {"checkpoint": dict(found)})
+    _STATE["journal"][op_id] = (key, body)
+    return body
 
 
 def _read_reply(tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
@@ -516,6 +677,9 @@ async def on_call_tool(ctx: ServerRequestContext[Any], params: types.CallToolReq
             _failure(params.name, "INVALID_ARGUMENT", f"unknown tool {params.name!r}"),
             error=True,
         )
+    file_body = _file_reply(params.name, dict(params.arguments or {}))
+    if file_body is not None:
+        return _reply(file_body, error=not file_body["ok"])
     body = _read_reply(params.name, dict(params.arguments or {}))
     if body is not None:
         return _reply(body, error=not body["ok"])
@@ -523,8 +687,7 @@ async def on_call_tool(ctx: ServerRequestContext[Any], params: types.CallToolReq
         _failure(
             params.name,
             "INVALID_ARGUMENT",
-            f"{params.name} is not served by the synthetic fake yet (plan 0019 T6 serves the "
-            "state-reader read tools only)",
+            f"{params.name} is not served by the synthetic fake yet",
         ),
         error=True,
     )
