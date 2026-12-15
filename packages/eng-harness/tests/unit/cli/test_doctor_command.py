@@ -20,6 +20,7 @@ def test_exit_code_passthrough() -> None:
         show_paths: bool,
         out: TextIO | None = None,
         env: Mapping[str, str] | None = None,
+        no_servers: bool = False,
     ) -> int:
         calls.append(
             {
@@ -62,6 +63,7 @@ def test_doctor_receives_config_path_and_environment(tmp_path: Path) -> None:
         show_paths: bool,
         out: TextIO | None = None,
         env: Mapping[str, str] | None = None,
+        no_servers: bool = False,
     ) -> int:
         seen.append((config_path, env))
         return 0
@@ -101,6 +103,7 @@ def test_doctor_receives_config_path_and_environment(tmp_path: Path) -> None:
         show_paths: bool,
         out: TextIO | None = None,
         env: Mapping[str, str] | None = None,
+        no_servers: bool = False,
     ) -> int:
         raise ConfigError("servers.csi", "missing executable")
 

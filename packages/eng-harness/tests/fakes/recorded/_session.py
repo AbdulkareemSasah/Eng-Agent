@@ -19,7 +19,8 @@ from mcp.client.stdio import get_default_environment
 
 from eng_harness.adapters.csi._state import CsiStateReader
 from eng_harness.servers import CallEffect, Recording, RecordMode
-from eng_harness.servers._launcher import JobPolicy, LaunchSpec, PosixLauncher
+from eng_harness.servers._launcher import JobPolicy, LaunchSpec
+from eng_harness.servers._platform import platform_inspector, platform_launcher
 from eng_harness.servers._session import reply_body
 from eng_harness.servers._transport import ProcessTransport
 
@@ -201,7 +202,7 @@ async def fake_client(
         env={**get_default_environment(), "SASAAH_CSI_FAKE_CONTROL": str(control)},
         cwd=run_dir, stderr_path=run_dir / "servers" / "fake.stderr.log", job=JobPolicy.SERVER,
     )  # fmt: skip
-    transport = ProcessTransport(PosixLauncher().start(spec), grace_s=5.0)
+    transport = ProcessTransport(platform_launcher(platform_inspector()).start(spec), grace_s=5.0)
     async with Client(
         transport if recording is None else RecordMode(transport, recording), mode="legacy", cache=None,
         read_timeout_seconds=None,
@@ -331,7 +332,7 @@ async def revit_fake_client(
         env={**get_default_environment(), "SASAAH_REVIT_FAKE_CONTROL": str(control)},
         cwd=run_dir, stderr_path=run_dir / "servers" / "revit-fake.stderr.log", job=JobPolicy.SERVER,
     )  # fmt: skip
-    transport = ProcessTransport(PosixLauncher().start(spec), grace_s=5.0)
+    transport = ProcessTransport(platform_launcher(platform_inspector()).start(spec), grace_s=5.0)
     async with Client(
         transport if recording is None else RecordMode(transport, recording), mode="legacy", cache=None,
         read_timeout_seconds=None,

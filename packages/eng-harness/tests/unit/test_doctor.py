@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -150,12 +151,27 @@ def _deps(doctor: Any, home: Path, **overrides: Any) -> Any:
 
 
 def _run(
-    doctor: Any, path: Path, deps: Any, *, json_output: bool, show_paths: bool, extra: tuple[Any, ...] = ()
+    doctor: Any,
+    path: Path,
+    deps: Any,
+    *,
+    json_output: bool,
+    show_paths: bool,
+    extra: tuple[Any, ...] = (),
+    no_servers: bool = False,
 ) -> tuple[int, str]:
     from io import StringIO
 
     buf = StringIO()
-    code = doctor.run(path, json_output=json_output, show_paths=show_paths, extra_checks=extra, out=buf, deps=deps)
+    code = doctor.run(
+        path,
+        json_output=json_output,
+        show_paths=show_paths,
+        extra_checks=extra,
+        out=buf,
+        deps=deps,
+        no_servers=no_servers,
+    )
     return code, buf.getvalue()
 
 
@@ -1544,6 +1560,87 @@ def test_safe_mcp_checks_and_output(tmp_path: Path) -> None:
         assert detail in broken, detail
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only: reads the process token integrity level")
+def test_windows_tokens_current_and_of_pid() -> None:
+    """The mandatory integrity RID (winnt.h) of this process, by pseudo-handle and by pid."""
+    import eng_harness.doctor as doctor
+
+    tokens = doctor.WindowsTokens()
+    current = tokens.current()
+    assert current in {0x0000, 0x1000, 0x2000, 0x2100, 0x3000, 0x4000}
+    assert tokens.of_pid(os.getpid()) == current
+
+
+class _NeverRoles:
+    """Fails the test if `doctor --no-servers` starts a server."""
+
+    def inspect(self, config: ServersConfig, run_dir: Path) -> Mapping[tuple[str, str], Any]:
+        raise AssertionError("roles.inspect must not be called with --no-servers")
+
+
+def test_doctor_no_servers(tmp_path: Path) -> None:
+    """Lane 8 concern 3: --no-servers starts nothing, skips live rows, keeps static and pinned rows."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
+
+    allow = etabs_mcp_allowlist()
+    exe = tmp_path / "etabs-mcp"
+    exe.write_bytes(b"server-bytes")
+    install = tmp_path / "ETABS"
+    install.mkdir()
+    home = tmp_path / "home"
+    config = tmp_path / "harness.toml"
+    _write_etabs(config, str(exe), str(install), commit=allow.sasaah_commit, version="0.1.0")
+    deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_NeverRoles(),
+        allowlist_for=lambda _adapter: allow,
+        inspector=_Procs({}),
+    )
+    code, table = _run(doctor, config, deps, json_output=False, show_paths=False, no_servers=True)
+    assert code == 0
+    rows = {name: (state, detail) for state, name, detail in (line.split(" | ", 2) for line in table.splitlines())}
+    # Live rows are skip with the --no-servers detail.
+    for live in ("etabs_get_server_info etabs_mcp", "tool-list fingerprint etabs_mcp/main"):
+        assert rows[live] == ("skip", "not started (--no-servers)")
+    # Static rows still run with their usual verdicts.
+    assert rows["uv and Python"][0] == "ok"
+    assert rows["server executable etabs_mcp"][0] == "ok"
+    assert "no executable hash pinned" in rows["server executable etabs_mcp"][1]
+    assert rows["ETABS pinned build etabs_mcp"][0] == "ok"
+    assert rows["installed host programs"][0] == "ok"
+    assert "present" in rows["installed host programs"][1]
+    for static in ("integrity level", "workspace", "timeouts", "lock directory", "unreleased tools"):
+        assert static in rows
+        assert rows[static][1] != "not started (--no-servers)"
+
+    # The pinned-build row still fails on a wrong server_commit, without live facts.
+    _write_etabs(config, str(exe), str(install), commit="b" * 40, version="0.1.0")
+    code, bad = _run(doctor, config, deps, json_output=False, show_paths=False, no_servers=True)
+    assert code == 1
+    assert "fail | ETABS pinned build etabs_mcp |" in bad
+    assert "skip | etabs_get_server_info etabs_mcp | not started (--no-servers)" in bad
+
+    # CSI: the fingerprint row skips and no host products come from a status tool.
+    csi_exe = tmp_path / "sasaah-csi-mcp"
+    csi_exe.write_bytes(b"server-bytes")
+    _write(config, str(csi_exe), _sha(csi_exe), str(install), [("main", '"session", "call"', 30)])
+    csi_deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_NeverRoles(),
+        allowlist_for=lambda _adapter: _allowlist([_tool("csi_status")], {"csi_status": SCHEMA}),
+        inspector=_Procs({}),
+    )
+    code, csi_table = _run(doctor, config, csi_deps, json_output=False, show_paths=False, no_servers=True)
+    assert code == 0
+    assert "skip | tool-list fingerprint csi/main | not started (--no-servers)" in csi_table
+    assert "installed products" not in csi_table
+
+
 def _git_checkout(base: Path) -> tuple[Path, str, str]:
     """A throwaway revit-mcp checkout: committed `uv.lock`, HEAD, and `versions/2026.toml` (spec 0019 §4.3)."""
     base.mkdir(parents=True)
@@ -1923,6 +2020,56 @@ def test_revit_mcp_checks(tmp_path: Path) -> None:
     assert "fail | tool-list fingerprint revit/main | differs from the allowlist" in differs
 
 
+def test_revit_mcp_no_servers(tmp_path: Path) -> None:
+    """revit-mcp under --no-servers: inspector never called, live rows skip, pinned build still runs."""
+    import eng_harness.doctor as doctor
+
+    checkout, head, lock = _git_checkout(tmp_path / "revit-mcp")
+    allow = _revit_mcp_allowlist().model_copy(update={"sasaah_commit": head})
+    uv = tmp_path / "uv"
+    uv.write_bytes(b"uv-bytes")
+    install = tmp_path / "Revit"
+    install.mkdir()
+    models = tmp_path / "models"
+    models.mkdir()
+    home = tmp_path / "home"
+    (home / ".local" / "state" / "eng" / "locks").mkdir(parents=True)
+    config = tmp_path / "harness.toml"
+    _write_revit_mcp(
+        config, str(uv), str(checkout), head, lock, str(install), host_instance="4242", allow_dirs=(str(models),)
+    )
+
+    def which(name: str) -> str | None:
+        return "/usr/bin/uv" if name in {"uv", str(uv)} else None
+
+    deps = _deps(
+        doctor,
+        home,
+        which=which,
+        programs=_Dirs({str(install)}),
+        roles=_NeverRoles(),
+        allowlist_for=lambda _adapter: allow,
+        inspector=_Procs({}),
+    )
+    code, table = _run(doctor, config, deps, json_output=False, show_paths=False, no_servers=True)
+    assert code == 0, table
+    rows = {name: (state, detail) for state, name, detail in (line.split(" | ", 2) for line in table.splitlines())}
+    for live in (
+        "revit_get_server_info revit",
+        "tool-list fingerprint revit/main",
+        "bound instance revit",
+        "open document revit",
+    ):
+        assert rows[live] == ("skip", "not started (--no-servers)"), live
+    assert rows["revit-mcp pinned build revit"][0] == "ok"
+    assert head[:12] in rows["revit-mcp pinned build revit"][1]
+    assert lock[:12] in rows["revit-mcp pinned build revit"][1]
+    assert rows["revit-mcp checkout revit"][0] == "ok"
+    assert rows["approval mode revit"][0] == "ok"
+    assert "--allow-dir" in rows["allowed dirs revit"][1]
+    assert rows["revit-mcp call timeout revit"][0] == "ok"
+
+
 _IDEA_STATICA_LOCK = "ea32fd9a434b67fa3870c6c32437b620de4ed8f9b13bae662662082a176132f9"
 
 
@@ -2232,3 +2379,44 @@ def test_idea_statica_section(tmp_path: Path) -> None:
     code, gone = _run(doctor, config, deps, json_output=False, show_paths=False)
     assert code == 1
     assert "fail | server executable idea |" in gone
+
+
+def test_idea_statica_no_servers(tmp_path: Path) -> None:
+    """idea-statica-mcp under --no-servers: inspector never called, live rows skip, pinned build still runs."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist
+
+    allow = idea_statica_mcp_allowlist("legacy21")
+    exe = tmp_path / "idea-statica-mcp"
+    exe.write_bytes(b"synthetic idea-statica-mcp server")
+    install = tmp_path / "IDEA"
+    install.mkdir()
+    home = tmp_path / "home"
+    (home / ".local" / "state" / "eng" / "locks").mkdir(parents=True)
+    config = tmp_path / "harness.toml"
+    _write_idea_statica(
+        config,
+        str(exe),
+        str(install),
+        route="legacy21",
+        commit=allow.sasaah_commit,
+        host_instance="21.1",
+        service_url=None,
+    )
+    deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_NeverRoles(),
+        allowlist_for=lambda _adapter: allow,
+        inspector=_Procs({}),
+    )
+    code, table = _run(doctor, config, deps, json_output=False, show_paths=False, no_servers=True)
+    assert code == 0, table
+    rows = {name: (state, detail) for state, name, detail in (line.split(" | ", 2) for line in table.splitlines())}
+    for live in ("idea_get_server_info idea", "tool-list fingerprint idea/main"):
+        assert rows[live] == ("skip", "not started (--no-servers)"), live
+    assert rows["idea-statica-mcp pinned build idea"][0] == "ok"
+    assert allow.sasaah_commit in rows["idea-statica-mcp pinned build idea"][1]
+    assert rows["idea-statica-mcp route idea"][0] == "ok"
+    assert rows["idea-statica-mcp timeout idea"][1] != "not started (--no-servers)"

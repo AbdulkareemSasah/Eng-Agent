@@ -11,12 +11,20 @@
 # `confirm` is `approved` on every write (server-side `confirm` where the tool takes one, harness approval everywhere
 # else) and `never` on reads; analysis and design runs are approved writes of the `long` class (T6). T1 serves the v1
 # surface below (63 tools); later tasks wire the readers and ports.
+# Re-pinned 2026-12-15 to the installed build `251c68e8076f1ed6ff6e1de59716d237f124f632`: the fingerprint is
+# `tool_list_fingerprint` over the registry input schemas at that commit, dumped with the server's own Python
+# importing the registry only (lead evidence of 2026-12-15, recomputed here; the dump at the previous pin
+# `09f4038b76bdbabe1b0ce1e1a00a7a94ad568b53` reproduces the previous fingerprint). The schema changes are additive
+# or relaxing for what the harness sends (`op_id` optional on the write tools, `sap_read_table` optional
+# `group`/`objects`/`si_units`, `sap_assign_area_loads` items a union discriminated by `kind` with `area_uniform`
+# unchanged); the harness needs none of the new optional parameters, and the old commit is not equivalent, so
+# `also_tested_commits` stays empty.
 # `tool` is the array of the spec's [[tool]] entries, one inline table per line (tomllib reads TOML 1.0).
 adapter = "sap2000-mcp"
-sasaah_commit = "09f4038b76bdbabe1b0ce1e1a00a7a94ad568b53"
+sasaah_commit = "251c68e8076f1ed6ff6e1de59716d237f124f632"
 also_tested_commits = []
 # One pinned fingerprint for the served product; the v1 surface below (63 tools).
-fingerprint = { SAP2000 = "d6ffe4bc717513fe15eb53edc5e0283af1c5cc0f9b023505c2732bf264bc2d3f" }
+fingerprint = { SAP2000 = "60e6ab46d20e584ec22192ce8b8a74d687861300d87c280f7f661c33dbfb9429" }
 fingerprint_source = "s12-inventory"
 tool = [
   { name = "sap_get_server_info", kind = "session", timeout_class = "session", effect = "read", action = "plain", args_model = "GetServerInfoInput", units = "none", confirm = "never", products = ["SAP2000"] },

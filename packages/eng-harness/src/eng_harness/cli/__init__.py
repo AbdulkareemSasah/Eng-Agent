@@ -129,6 +129,7 @@ class DoctorRunner(Protocol):
         show_paths: bool,
         out: TextIO | None = None,
         env: Mapping[str, str] | None = None,
+        no_servers: bool = False,
     ) -> int:
         """Run the checks and return the exit code."""
         ...

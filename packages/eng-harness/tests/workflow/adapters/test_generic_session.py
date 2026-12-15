@@ -99,7 +99,7 @@ def test_working_copy_opens_copy_with_confirmed_units(
     async def body() -> None:
         ports = _build(monkeypatch, tmp_path, control, store, run_dir, ids, clock, files={"plan": source})
         async with ports:
-            folder = tmp_path / "attempt"
+            folder = run_dir / "attempt"
             copy_key = await ports.host_port.working_copy("plan", folder)
             assert copy_key == "plan@copy"
             copy_path = ports.host_port.model_files(copy_key)[0]

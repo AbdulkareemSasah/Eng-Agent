@@ -18,13 +18,13 @@ from pathlib import Path
 from typing import Any
 
 # The pinned sap2000-mcp repository commit (server 0.1.0; `sap2000-mcp --version`).
-_PINNED_COMMIT = "09f4038b76bdbabe1b0ce1e1a00a7a94ad568b53"
+_PINNED_COMMIT = "251c68e8076f1ed6ff6e1de59716d237f124f632"
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 FAKE = PACKAGE_ROOT / "tests" / "fakes" / "sap2000_mcp"
 SCHEMAS = FAKE / "schemas.json"
 # `tool_list_fingerprint` over the served tools' input schemas at the pinned commit.
-_PINNED_FINGERPRINT = "d6ffe4bc717513fe15eb53edc5e0283af1c5cc0f9b023505c2732bf264bc2d3f"
+_PINNED_FINGERPRINT = "60e6ab46d20e584ec22192ce8b8a74d687861300d87c280f7f661c33dbfb9429"
 
 # Exactly the served tools of spec 0018 section 4.3 (the reference's serve set at the pinned commit).
 _SERVED = frozenset(

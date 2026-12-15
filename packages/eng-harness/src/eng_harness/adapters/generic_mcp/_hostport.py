@@ -27,6 +27,7 @@ from eng_harness.adapters._ledger import LedgerEntry, WriteLedger
 from eng_harness.adapters.csi._revisions import Revisions
 from eng_harness.adapters.generic_mcp._errors import GenericErrorMapper, parse_generic_error_reply
 from eng_harness.adapters.generic_mcp._profile import GenericProfile
+from eng_harness.adapters.generic_mcp._toolport import check_path_value
 from eng_harness.errors import ToolFailed
 from eng_harness.ports import HostInstance, HostLease, HostModelState, SavedModel, ServerCheck, UnitsState
 from eng_harness.servers import CallEffect, ServerManager
@@ -321,6 +322,10 @@ class GenericSessionHostPort:
                 )
         elif suffix in session.import_extensions and session.import_tool is not None:
             destination = folder / source.with_suffix(".dxf").name
+            # B-990: `source` is the engine-bound input file and `folder` the engine-supplied
+            # working-copy folder (under the run folder in a real run), never caller arguments:
+            # both reach the server read through its own `--allow-dir` confinement. The revision
+            # target `save` generates under the run folder is gated below.
             if destination.exists():
                 raise ContractError(
                     ErrorCode.CONFLICT, "the converted working copy already exists", received=destination.name
@@ -448,6 +453,8 @@ class GenericSessionHostPort:
         copies = self._run_dir / "copies"
         copies.mkdir(parents=True, exist_ok=True)
         target = self._revisions.target(binding.file)
+        # B-990: the revision target this port generates must resolve inside the run folder.
+        check_path_value(tool, "path", str(target.resolve(strict=False)), (self._run_dir.resolve(strict=False),))
         body = await self._write(tool, {"drawing_id": binding.drawing_id, "path": str(target)})
         drawing_id, revision = self._provenance_drawing(body, tool)
         if drawing_id != binding.drawing_id:

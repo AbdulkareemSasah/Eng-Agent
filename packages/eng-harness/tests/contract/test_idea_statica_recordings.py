@@ -1,4 +1,4 @@
-"""Synthetic IDEA server contract (spec 0020 AC18; pinned catalog at 5c154b5)."""
+"""Synthetic IDEA server contract (spec 0020 AC18; pinned catalog at e3a38727)."""
 
 import asyncio
 import json
