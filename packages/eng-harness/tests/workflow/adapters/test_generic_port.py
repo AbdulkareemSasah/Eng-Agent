@@ -93,6 +93,7 @@ class Rig:
         ids: SeededIdSource,
         clock: Any,
     ) -> None:
+        self.run_dir = run_dir
         self.ledger = WriteLedger(run_dir)
         self.caller = SpyCaller(manager, self.ledger)
         self.store, self.ids = store, ids
@@ -117,6 +118,7 @@ class Rig:
                 ok=True,
                 reason=None,
             ),
+            allowed_roots=(run_dir,),
         )
 
 
@@ -125,8 +127,10 @@ def _payload(rig: Rig, envelope: SuccessEnvelope) -> Any:
     return rig.store.payload(envelope.result_id)
 
 
-async def _open(rig: Rig, path: str = "plan.dxf") -> str:
+async def _open(rig: Rig, path: str | None = None) -> str:
     """Open a drawing through the port; fail the test on anything but success."""
+    if path is None:
+        path = str(rig.run_dir / "plan.dxf")
     envelope = await rig.port.call(
         "test_open_drawing", {"path": path, "drawing_units": "mm"}, op_id=rig.ids.new_ulid(), model=None
     )
@@ -174,7 +178,13 @@ def test_valid_arguments_passed(
             rig = Rig(config, manager, store, run_dir, ids, clock)
             drawing_id = await _open(rig)
             assert rig.caller.calls == [
-                ("test", "main", "test_open_drawing", {"path": "plan.dxf", "drawing_units": "mm"}, CallEffect.READ)
+                (
+                    "test",
+                    "main",
+                    "test_open_drawing",
+                    {"path": str(run_dir / "plan.dxf"), "drawing_units": "mm"},
+                    CallEffect.READ,
+                )
             ]
             listed = await rig.port.call(
                 "test_list_entities",

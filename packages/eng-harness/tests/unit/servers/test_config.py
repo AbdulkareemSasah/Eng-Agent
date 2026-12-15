@@ -1505,6 +1505,20 @@ call_timeout_s = 10
             _generic(args='"serve", "--toolsets", "core,plans", "--dwg-backend", "auto"'),
             "servers.dxf_mcp.args",
         ),
+        # B-990: the launcher owns the dxf-mcp `--allow-dir` confinement; the section may not carry
+        # it in args (either spelling) nor as DXF_ALLOWED_DIRS in env.
+        (
+            _generic(args='"serve", "--allow-dir", "/opt/elsewhere"'),
+            "servers.dxf_mcp.args",
+        ),
+        (
+            _generic(args='"serve", "--allow-dir=/opt/elsewhere"'),
+            "servers.dxf_mcp.args",
+        ),
+        (
+            _generic(extra='env = { DXF_ALLOWED_DIRS = "/opt/elsewhere" }'),
+            "servers.dxf_mcp.env",
+        ),
         (
             _generic(build=f'build = {{ server_commit = "{_GENERIC_COMMIT}", version = "{_GENERIC_VERSION}" }}'),
             "servers.dxf_mcp",

@@ -131,5 +131,7 @@ def compare_loads_readback(
 
 
 def _differs(wanted: float, actual: float, tolerance_ratio: float) -> bool:
-    scale = abs(wanted) if wanted != 0.0 else 1.0
-    return abs(actual - wanted) > tolerance_ratio * scale
+    # Only a relative tolerance is defined (spec 0014); a requested zero must read back exactly zero.
+    if wanted == 0.0:
+        return actual != 0.0
+    return abs(actual - wanted) > tolerance_ratio * abs(wanted)

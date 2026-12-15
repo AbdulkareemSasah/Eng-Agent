@@ -1,12 +1,10 @@
 """`ServerManager` construction defaults (lane 7): without a launcher it holds the platform launcher."""
 
-import os
 from pathlib import Path
 
 import pytest
 
-from eng_harness.servers import ServerManager, ServersConfig, platform_inspector, platform_launcher
-from eng_harness.servers._procinfo import PosixProcessInspector
+from eng_harness.servers import ServerManager, ServersConfig, _session, platform_inspector, platform_launcher
 
 
 def test_default_launcher_is_the_platform_launcher(tmp_path: Path) -> None:
@@ -15,15 +13,21 @@ def test_default_launcher_is_the_platform_launcher(tmp_path: Path) -> None:
     assert type(manager._launcher) is type(platform_launcher(platform_inspector()))
 
 
-@pytest.mark.skipif(os.name != "nt", reason="only Windows has no /proc to touch")
-def test_default_construction_does_not_build_the_posix_inspector(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """On Windows construction must not build `PosixProcessInspector`, which reads `/proc/.../boot_id`."""
+def test_default_launcher_comes_from_the_platform_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without `launcher`, the manager holds exactly the factory's return on every OS."""
+    sentinel_inspector = object()
+    sentinel_launcher = object()
+    seen: list[object] = []
 
-    def _refuse(self: PosixProcessInspector) -> None:
-        raise AssertionError("construction touched the POSIX inspector (and /proc)")
+    def _inspector() -> object:
+        return sentinel_inspector
 
-    monkeypatch.setattr(PosixProcessInspector, "__init__", _refuse)
+    def _launcher(inspector: object) -> object:
+        seen.append(inspector)
+        return sentinel_launcher
+
+    monkeypatch.setattr(_session, "platform_inspector", _inspector)
+    monkeypatch.setattr(_session, "platform_launcher", _launcher)
     manager = ServerManager(ServersConfig(), tmp_path)
-    assert type(manager._launcher) is type(platform_launcher(platform_inspector()))
+    assert manager._launcher is sentinel_launcher
+    assert seen == [sentinel_inspector]

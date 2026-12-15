@@ -55,6 +55,47 @@ def test_audit_log_default_and_off(tmp_path: Path) -> None:
     ]
 
 
+def test_dxf_mcp_argv_allow_dirs(tmp_path: Path) -> None:
+    """B-990 (spec 0022 section 4.7): a dxf-mcp generic section always gets `--allow-dir` for the run
+    folder and the workspace; a non-dxf generic section's argv is unchanged."""
+    from eng_harness.servers._launch_args import launch_argv
+
+    def section(profile: str) -> str:
+        return f"""
+[servers.dxf]
+adapter = "generic-mcp"
+command = "/opt/dxf-mcp"
+args = ["serve", "--toolsets", "core"]
+client_grace_s = 5
+build = {{ server_commit = "{COMMIT}", uv_lock_sha256 = "{SHA}", version = "0.1.0" }}
+host_key = "dxf"
+profile = "{profile}"
+[servers.dxf.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 10
+"""
+
+    run_dir = tmp_path / "run"
+    workspace = tmp_path / "ws"
+    dxf = load_servers_config(_write(tmp_path, section("dxf_mcp"))).servers["dxf"]
+    assert launch_argv(dxf, "dxf", "main", dxf.roles["main"], run_dir, workspace=workspace) == [
+        "/opt/dxf-mcp",
+        "serve",
+        "--toolsets",
+        "core",
+        "--call-timeout-sec",
+        "10",
+        "--audit-log",
+        str(run_dir / "servers" / "dxf-main-audit.jsonl"),
+        "--allow-dir",
+        str(run_dir),
+        "--allow-dir",
+        str(workspace),
+    ]
+    other = load_servers_config(_write(tmp_path, section("test_fake"))).servers["dxf"]
+    assert "--allow-dir" not in launch_argv(other, "dxf", "main", other.roles["main"], run_dir, workspace=workspace)
+
+
 def test_idea_argv_has_no_audit_log(tmp_path: Path) -> None:
     """Spec 0014 AC1: the IDEA argv never carries --audit-log; the section's folder and loopback URL are passed."""
     from eng_harness.servers._launch_args import launch_argv

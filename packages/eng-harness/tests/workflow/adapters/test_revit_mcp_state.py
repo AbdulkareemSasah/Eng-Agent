@@ -172,6 +172,46 @@ def test_kinds_and_ids(rpc: Rpc) -> None:
     assert any("'A'" in issue.message for issue in grid_issues)
 
 
+def test_column_missing_offsets_leave_endpoints_unknown(rpc: Rpc) -> None:
+    """The revit-mcp schema requires both offsets: a missing one leaves that endpoint unknown, never 0 mm.
+
+    A legitimate 0.0 offset still yields both points (the fake model).
+    """
+
+    def wrap_missing(field: str, *, strip_point: bool) -> Any:
+        def wrap(tool: str, arguments: dict[str, Any], result: dict[str, Any]) -> dict[str, Any] | None:
+            del arguments
+            body = json.loads(json.dumps(result["structuredContent"]))
+            changed = False
+            if tool == "revit_list_structural_columns":
+                for item in body["data"]["items"]:
+                    item.pop(field, None)
+                changed = True
+            if strip_point and tool == "revit_get_elements":
+                # No detail point: the reader must fall back to position, level and base offset.
+                for item in body["data"]["items"]:
+                    item.get("location", {}).pop("point_mm", None)
+                changed = True
+            return {"structuredContent": body, "content": result["content"], "isError": False} if changed else None
+
+        return wrap
+
+    def column(read: Any) -> dict[str, Any]:
+        structure = read.payloads["harness.revit_structure/1"].model_dump(mode="json")
+        return next(row for row in structure["elements"] if row["unique_id"] == "uid-test-col1")
+
+    baseline = column(_run(_reader(rpc).read(bound_model_id=_MODEL_ID)))
+    assert baseline["i"] == {"x_mm": 0.0, "y_mm": 0.0, "z_mm": 0.0}
+    assert baseline["j"] == {"x_mm": 0.0, "y_mm": 0.0, "z_mm": 3500.0}
+
+    no_base = column(_run(_reader(rpc, wrap=wrap_missing("base_offset_mm", strip_point=True)).read()))
+    assert no_base["i"] is None
+
+    no_top = column(_run(_reader(rpc, wrap=wrap_missing("top_offset_mm", strip_point=False)).read()))
+    assert no_top["i"] is not None
+    assert no_top["j"] is None
+
+
 def test_revision_from_server(rpc: Rpc) -> None:
     """AC8/§4.9: the revision is the server's model_revision; a jump with no adapter write is reported."""
     bumps = {"count": 0}

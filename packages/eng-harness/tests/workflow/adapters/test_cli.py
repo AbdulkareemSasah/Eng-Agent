@@ -66,20 +66,37 @@ class Rig:
 def rig(tmp_path: Path) -> Rig:
     from eng_harness._kinds import HARNESS_KINDS
     from eng_harness.adapters.cli import CLI_KINDS, CliToolPort
-    from eng_harness.servers._launcher import PosixLauncher
+    from eng_harness.servers._platform import platform_inspector, platform_launcher
 
     tools = tmp_path / "tools"
     shutil.copytree(FAKES, tools)
-    shell = tmp_path / "pwsh"  # takes the PowerShell switches, runs the script in Python
-    shell.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{tools / "pwsh.py"}" "$@"\n')
-    shell.chmod(shell.stat().st_mode | stat.S_IXUSR)
+    if sys.platform == "win32":
+        # The real shell takes the PowerShell switches; each script is a wrapper that runs `pwsh.py`.
+        shell_name = shutil.which("pwsh") or shutil.which("powershell") or "pwsh"
+    else:
+        shell = tmp_path / "pwsh"  # takes the PowerShell switches, runs the script in Python
+        shell.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{tools / "pwsh.py"}" "$@"\n')
+        shell.chmod(shell.stat().st_mode | stat.S_IXUSR)
+        shell_name = str(shell)
+
+    def script_path(script: str) -> str:
+        if sys.platform != "win32":
+            return str(tools / script)
+        ps1 = tools / f"{Path(script).stem}.ps1"
+        ps1.write_text(
+            f'& "{sys.executable}" "{tools / "pwsh.py"}" -NoProfile -NonInteractive -File "{tools / script}" @args\n'
+            "exit $LASTEXITCODE\n",
+            encoding="utf-8",
+        )
+        return str(ps1)
+
     artifact = tmp_path / "prep.exe"
     artifact.write_bytes(b"cached-cli-v1")
     pin = {"path": str(artifact), "sha256": _sha(artifact)}
 
     def entry(script: str, outputs: list[str], timeout_s: int = 20) -> dict[str, Any]:
         return {
-            "shell": str(shell), "script": str(tools / script), "outputs": outputs, "timeout_s": timeout_s,
+            "shell": shell_name, "script": script_path(script), "outputs": outputs, "timeout_s": timeout_s,
             "build_artifacts": [pin],
         }  # fmt: skip
 
@@ -97,7 +114,7 @@ def rig(tmp_path: Path) -> Rig:
     workspace = Workspace(root=tmp_path / "ws", classification=LocationClass.LOCAL)
     store = ResultStore(workspace, HARNESS_KINDS.extend(CLI_KINDS), ids, clock)
     run_dir = tmp_path / "run"
-    launcher = PosixLauncher()
+    launcher = platform_launcher(platform_inspector())
     port = CliToolPort(config=config, store=store, launcher=launcher, run_dir=run_dir, clock=clock)
     return Rig(port, launcher, config, store, tmp_path, run_dir, tools, artifact)
 

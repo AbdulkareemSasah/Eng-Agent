@@ -28,6 +28,7 @@ _SAFE_PRODUCT = "SAFE"  # the one product the safe-mcp server drives (spec 0017 
 _SAP2000_ADAPTER = "sap2000-mcp"  # spec 0018 section 4.1
 _SAP2000_PRODUCT = "SAP2000"  # the one product the sap2000-mcp server drives (spec 0018 section 4.1)
 _GENERIC_ADAPTER = "generic-mcp"  # spec 0022 section 4.2: one adapter for every non-CSI server
+_DXF_PROFILE = "dxf_mcp"  # the packaged profile stem whose server is dxf-mcp (B-990)
 _IDEA_ADAPTER = "sasaah-idea-mcp"  # spec 0014 section 4.2
 _IDEA_ROUTES = ("native", "rest")
 _IDEA_ARG = "--disable-script"  # the one argument the section may carry; the adapter adds the rest from the keys
@@ -258,6 +259,10 @@ class ServerConfig(_Model):
     """One `[servers.<name>]` section."""
 
     adapter: str
+    # The reviewed server profile (spec 0022 section 4.3): required for generic-mcp, refused for other
+    # adapters. Declared before `args`/`env` so their validators can refuse a dxf-mcp section's own
+    # `--allow-dir`/`DXF_ALLOWED_DIRS` (B-990); the launcher owns the server's confinement.
+    profile: str | None = Field(default=None, validate_default=True)
     command: str
     args: tuple[str, ...] = ()
     env: Mapping[str, str] = Field(default_factory=dict)
@@ -270,8 +275,6 @@ class ServerConfig(_Model):
     # spec 0019 section 4.2: the revit-mcp checkout the build check reads (HEAD and uv.lock); revit-mcp only
     checkout: str | None = Field(default=None, validate_default=True)
     pipe_name: str | None = Field(default=None, validate_default=True)
-    # The reviewed server profile (spec 0022 section 4.3): required for generic-mcp, refused for other adapters.
-    profile: str | None = Field(default=None, validate_default=True)
     # The host product (spec 0008 4.1): required for CSI; defaults to IDEA or Revit for their adapters.
     # A generic-mcp section names no product (the profile names the server).
     product: str = Field(default="", validate_default=True)
@@ -413,6 +416,13 @@ class ServerConfig(_Model):
                 raise ValueError(f"argument {name} is forbidden (adapter-only or enables an escape hatch)")
             if adapter == _REVIT_MCP_ADAPTER and name in _REVIT_MCP_FORBIDDEN_ARGS:
                 raise ValueError(f"argument {name} is forbidden for {_REVIT_MCP_ADAPTER} (spec 0019 section 4.2)")
+            # B-990: the launcher adds `--allow-dir` for the run folder and workspace itself; a dxf-mcp
+            # section may not widen or replace its own confinement through `args`.
+            if adapter == _GENERIC_ADAPTER and info.data.get("profile") == _DXF_PROFILE and name == "--allow-dir":
+                raise ValueError(
+                    "argument --allow-dir is forbidden in args for dxf-mcp "
+                    "(the launcher adds --allow-dir for the run folder and workspace)"
+                )
             if adapter == _ETABS_ADAPTER and name == "--allow-replace-model":
                 raise ValueError(
                     "argument --allow-replace-model is forbidden "
@@ -483,6 +493,12 @@ class ServerConfig(_Model):
         if _ADAPTER_ONLY_ENV in names:
             raise ValueError(f"{_ADAPTER_ONLY_ENV} is set by the adapter only")
         adapter = info.data.get("adapter")
+        # B-990: `DXF_ALLOWED_DIRS` is the env spelling of the launcher-owned `--allow-dir` confinement.
+        if adapter == _GENERIC_ADAPTER and info.data.get("profile") == _DXF_PROFILE and "DXF_ALLOWED_DIRS" in names:
+            raise ValueError(
+                "env DXF_ALLOWED_DIRS is forbidden for dxf-mcp "
+                "(the launcher adds --allow-dir for the run folder and workspace)"
+            )
         if adapter == _IDEA_ADAPTER:
             for name in names:
                 if name.startswith(_IDEA_ENV_PREFIXES):
