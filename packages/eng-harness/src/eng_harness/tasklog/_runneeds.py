@@ -51,7 +51,26 @@ _CALC_CODES = frozenset({"CALC_NOT_APPROVED", "CALC_WITHDRAWN"})
 """Failure codes that map to `calc_not_approved` (spec 0015 4.8)."""
 _TOOL_FIELD = "tool"
 """The failure field that maps `INVALID_ARGUMENT` to `tool_not_on_allowlist` (spec 0002 section 6)."""
-_ESCALATION_CATEGORIES = {"unhandled_error": "harness_defect", "host_state_mismatch": "host_limitation"}
+_Category = Literal[
+    "no_workflow",
+    "tool_not_on_allowlist",
+    "no_edit_kind",
+    "not_implemented",
+    "no_calc",
+    "calc_not_approved",
+    "no_code_pack_check",
+    "host_limitation",
+    "server_limitation",
+    "value_without_source",
+    "harness_unavailable",
+    "harness_defect",
+    "other",
+]
+"""A `not_found` category of the record model (spec 0015 4.3); callers pass only these values."""
+_ESCALATION_CATEGORIES: dict[str, _Category] = {
+    "unhandled_error": "harness_defect",
+    "host_state_mismatch": "host_limitation",
+}
 """Escalation reasons that map to a need category (spec 0015 4.8)."""
 
 
@@ -84,7 +103,9 @@ def _message_of(payload: ev.StepFailed) -> str:
 class _Needs:
     """Builds `not_found` records for one task, numbering needs after the ones already stored."""
 
-    def __init__(self, task_id: str, at: str, policy: str, existing: Sequence[TaskRecord]) -> None:
+    def __init__(
+        self, task_id: str, at: str, policy: Literal["full", "sanitized"], existing: Sequence[TaskRecord]
+    ) -> None:
         """Start after the task's stored needs, so a re-attachment never reuses a need id (spec 0015 4.2)."""
         self._task_id, self._at, self._policy = task_id, at, policy
         self._ordinal = sum(1 for record in existing if isinstance(record, NotFound)) + _FIRST_NEED
@@ -92,7 +113,7 @@ class _Needs:
 
     def add(
         self,
-        category: str,
+        category: _Category,
         need_en: str,
         *,
         run_id: str,
@@ -112,12 +133,12 @@ class _Needs:
                 seq=SEQ_MIN,
                 at=self._at,
                 by=_BY,
-                policy=self._policy,  # type: ignore[arg-type]
+                policy=self._policy,
                 redactions=[],
                 prev_sha256=_ZERO_SHA256,
                 kind="not_found",
                 need_id=new_need_id(self._task_id, self._ordinal),
-                category=category,  # type: ignore[arg-type]
+                category=category,
                 need_en=truncate(need_en, MESSAGE_CAP),
                 target=target,
                 gap_id=gap_id,
@@ -210,7 +231,7 @@ def _from_check(needs: _Needs, event: Event, run_id: str, store: ResultStore) ->
         if issue.code not in ("NOT_IMPLEMENTED", "SOURCE_MISSING"):
             continue
         kind = kinds.get(issue.item_id)
-        category = "not_implemented" if issue.code == "NOT_IMPLEMENTED" else "value_without_source"
+        category: _Category = "not_implemented" if issue.code == "NOT_IMPLEMENTED" else "value_without_source"
         need_en = (
             "A change-set item is not implemented."
             if category == "not_implemented"
@@ -234,7 +255,7 @@ def _from_check(needs: _Needs, event: Event, run_id: str, store: ResultStore) ->
         )
 
 
-def _from_escalation(needs: _Needs, event: Event, run_id: str, policy: str) -> None:
+def _from_escalation(needs: _Needs, event: Event, run_id: str, policy: Literal["full", "sanitized"]) -> None:
     """The need of one `run_escalated` event, when its reason maps to one (spec 0015 4.8)."""
     payload = event.payload
     if not isinstance(payload, ev.RunEscalated):
@@ -256,7 +277,7 @@ def _from_escalation(needs: _Needs, event: Event, run_id: str, policy: str) -> N
 def derive_needs(
     task_id: str,
     at: str,
-    policy: str,
+    policy: Literal["full", "sanitized"],
     reader: JournalReader,
     store: ResultStore,
     existing: Sequence[TaskRecord],
