@@ -202,7 +202,7 @@ def tool_allowlist() -> Allowlist:
 
 def _raised(detail: ErrorDetail) -> ContractError:
     """The `ContractError` of a mapped host failure (the generic port's read path)."""
-    names = ("incident_id", "host_code", "host_method", "precondition", "field")
+    names = ("incident_id", "host_code", "host_method", "precondition", "field", "expected", "received")
     extra = {name: value for name in names if (value := getattr(detail, name)) is not None}
     return ContractError(detail.code, detail.message, retryable=detail.retryable, **extra)
 

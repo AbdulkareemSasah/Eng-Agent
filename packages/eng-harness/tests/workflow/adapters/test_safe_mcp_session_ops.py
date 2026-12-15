@@ -272,8 +272,10 @@ def test_interim_precondition_mapping() -> None:
     assert ascii_detail.code is ErrorCode.INVALID_ARGUMENT
     assert ascii_detail.field == "model"
     host_detail = _mapped("PRECONDITION_FAILED", precondition="host_visible")
-    assert host_detail.code is ErrorCode.HOST_ERROR
-    assert host_detail.host_code == "host_visible"
+    # Spec 0017 section 4.7: host_visible is unreachable with the v1 allowlist; if ever seen it is
+    # INTERNAL with an incident id (lane 12; the interim HOST_ERROR mapping is gone).
+    assert host_detail.code is ErrorCode.INTERNAL
+    assert host_detail.incident_id
 
 
 def test_unmapped_replies_are_internal_with_incident() -> None:
@@ -301,6 +303,20 @@ def test_carried_fields() -> None:
     assert _mapped("NOT_FOUND", field="row").field == "row"
     assert isinstance(_mapped("NOT_FOUND").retryable, bool)
     assert _mapped("TIMEOUT_UNKNOWN_OUTCOME").op_id == "op-1"
+
+
+def test_server_retryable_expected_and_received_survive() -> None:
+    """Lane 12 (review 6.2): the server's retryable flag decides a HOST_ERROR (its transient COM
+    codes can be retryable), and structured expected/received reach the contract detail."""
+    retryable = _mapped("HOST_ERROR", retryable=True)
+    assert retryable.retryable is True
+    assert _mapped("HOST_ERROR", retryable=False).retryable is False
+    detail = _mapped("LIMIT_EXCEEDED", expected=5000, received=6000)
+    assert detail.expected == {"value": 5000}  # wrapped as the object the contract requires
+    assert detail.received == 6000
+    structured = _mapped("OUT_OF_RANGE", expected={"max": 10}, received={"got": 99})
+    assert structured.expected == {"max": 10}
+    assert structured.received == {"got": 99}
 
 
 def test_parse_ignores_success() -> None:

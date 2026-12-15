@@ -543,7 +543,7 @@ class SafeStateReader:
             detail = SafeErrorMapper(self._ids).map(reply, effect=CallEffect.READ, tool=tool, op_id="")
             extra = {
                 name: getattr(detail, name)
-                for name in ("incident_id", "host_code", "host_method", "precondition", "hint", "field", "op_id")
+                for name in ("incident_id", "host_code", "host_method", "precondition", "hint", "field", "op_id", "expected", "received")
                 if getattr(detail, name) is not None
             }
             raise ContractError(detail.code, detail.message, retryable=detail.retryable, **extra)
