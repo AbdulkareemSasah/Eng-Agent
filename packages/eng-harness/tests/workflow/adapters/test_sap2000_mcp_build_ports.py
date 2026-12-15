@@ -10,8 +10,9 @@ from eng_contract.ids import FixedClock, SeededIdSource
 from eng_contract.store import LocationClass, ResultStore, Workspace
 
 from eng_harness.adapters import build_ports
+from eng_harness.servers import ServersConfig
 from eng_harness.servers._platform import platform_inspector, platform_launcher
-from workflow.adapters._sap2000_mcp_case import SapLaunchInspector, make_sap2000_config
+from workflow.adapters._sap2000_mcp_case import SapLaunchInspector, make_sap2000_config, section_dict
 
 
 def test_sap2000_section_wires_host_and_tool_ports(
@@ -90,5 +91,85 @@ def test_write_tool_served_through_build_ports(
             )
         assert isinstance(answer, SuccessEnvelope), answer
         assert any(call["tool"] == "sap_define_load_patterns" for call in json.loads(control.read_text())["calls"])
+
+    anyio.run(body)
+
+
+# The real sap2000-mcp pin of lane 9b (commit 251c68e..., its uv.lock SHA-256): the shared case
+# config carries a shape-only pin because its suites never run a build-checked preflight.
+_SAP2000_REAL_COMMIT = "251c68e8076f1ed6ff6e1de59716d237f124f632"
+_SAP2000_REAL_LOCK = "4306a23fc1a7441b51113589a7fdead85ee1367f50e41716a60e94605cdde07e"
+
+
+def _pinned_config(tmp_path: Path, control: Path) -> ServersConfig:
+    """The case config with the real build pin, so the preflight build check can pass."""
+    data = section_dict(make_sap2000_config(tmp_path, control).servers["sap2000"])
+    data["build"] = {
+        "server_commit": _SAP2000_REAL_COMMIT,
+        "uv_lock_sha256": _SAP2000_REAL_LOCK,
+        "version": "0.1.0",
+    }
+    return ServersConfig.model_validate({"servers": {"sap2000": data}})
+
+
+def test_end_to_end_slice_through_build_ports(
+    tmp_path: Path,
+    control: Path,
+    store: ResultStore,
+    run_dir: Path,
+    clock: FixedClock,
+    ids: SeededIdSource,
+) -> None:
+    """Lane 9b: one slice on Windows through `build_ports` against the synthetic fake: preflight,
+    working copy, state read, one write with typed read-back, check and save."""
+
+    async def body() -> None:
+        control.write_text(json.dumps({"faults": [], "seed": {}}), encoding="utf-8")
+        source = tmp_path / "model.SDB"
+        source.write_bytes(b"model-v1")
+        inspector = SapLaunchInspector(control)
+        engine = platform_inspector().identity(os.getpid())
+        assert engine is not None
+        inspector.running[os.getpid()] = engine
+        workspace = Workspace(root=tmp_path / "ws", classification=LocationClass.LOCAL)
+        ports = build_ports(
+            _pinned_config(tmp_path, control),
+            workspace,
+            store,
+            run_dir,
+            clock,
+            ids,
+            inspector=inspector,
+            launcher=platform_launcher(platform_inspector()),
+            lock_dir=tmp_path / "locks",
+            files={"model": source},
+        )
+        async with ports:
+            checks = await ports.host_port.preflight({})
+            assert checks and all(check.ok for check in checks), checks
+            copy_key = await ports.host_port.working_copy("model", run_dir / "copies")
+            instance = await ports.host_port.locate(copy_key)
+            assert instance is not None
+            state = await ports.host_port.model_state(copy_key, instance.instance_id)
+            assert state.loaded and len(state.fingerprint) == 64
+            answer = await ports.tool_port.call(
+                "sap_define_load_patterns",
+                {
+                    "model": "model",
+                    "items": [{"name": "DL", "pattern_type": "dead", "self_weight_multiplier_ratio": 1.0}],
+                },
+                op_id=ids.new_ulid(),
+                model=None,
+            )
+            assert isinstance(answer, SuccessEnvelope), answer
+            payload = answer.data["value"]
+            assert isinstance(payload, dict)
+            read_back = payload["read_back"]
+            assert isinstance(read_back, list) and read_back[0]["name"] == "DL"
+            checked = await ports.host_port.check_model(copy_key)
+            assert checked.kind == "issues.model_check/1"
+            saved = await ports.host_port.save(copy_key, "main")
+            assert len(saved.fingerprint) == 64 and saved.file_name == "model.SDB"
+            assert source.read_bytes() == b"model-v1"  # only the working copy was written
 
     anyio.run(body)
