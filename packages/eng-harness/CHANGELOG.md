@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- B-684 (plan 0020 T4): the idea-statica-mcp error table (`adapters/idea_statica_mcp/_errors.py`): every server code passes through to the same contract code with the contract retryable rule, the REST license-seat precondition maps to `HOST_NOT_CONNECTED` with a seat hint, `host_code`/`host_method` are carried only on `HOST_ERROR`/`HOST_BUSY`, `op_id` is carried on `TIMEOUT_UNKNOWN_OUTCOME`, and a reply that is no valid failure envelope is `INTERNAL` with an incident id.
+
 - B-764 (plan 0019 T3): parse Revit-MCP structured reply envelopes, map pinned server warnings and provenance, and convert supported metric suffixes through `eng_contract.units`.
 - B-831 (plan 0016 T14): the ETABS steel and concrete design rows of `etabs_get_design_results` store raw and unchanged as `harness.csi_design_results/1` (never a verdict), so `harness.host_design_verdicts` maps one host verdict per row.
 - B-748 (plan 0019 T2): the packaged `revit-mcp` allowlist (`adapters/revit/_allowlist_mcp.toml`): the closed 31-tool list of spec 0019 section 4.4 with kind, timeout class, effect, action, confirm (approved only on the destructive `revit_apply_document_checkpoint`) and read-back per entry, `units = "none"` throughout, the header pinning the revit-mcp commit `f07b31ec17d8c10f560000f48020027c79f8e858` and the `Revit` role fingerprint over the 31 registry schemas, and the synthetic fake under `tests/fakes/revit_mcp/` serving the documented tool list and the server-info and model-status replies.
