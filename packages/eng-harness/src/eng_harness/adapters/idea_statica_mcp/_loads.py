@@ -461,7 +461,8 @@ def compare_readback(
 
     The first read-back effect of each name governs (the server replaces same-name effects, so
     a name reads back once). A field differs when its absolute error exceeds the relative
-    tolerance times the requested magnitude (1.0 as the scale for a requested zero).
+    tolerance times the requested magnitude; a requested zero differs unless it reads back
+    exactly zero, because the specs define only a relative tolerance (no absolute scale).
     """
     subject = Subject(kind=SubjectKind.JOINT, id=connection_id, station_mm=None, case=None)
     if tolerance_ratio is None or tolerance_ratio <= 0:
@@ -507,8 +508,8 @@ def compare_readback(
             boundary = _BOUNDARY_FIELDS[component]
             wanted = float(getattr(item, _ATTRIBUTE_FIELDS[component]))
             actual = float(got[boundary])
-            scale = abs(wanted) if wanted != 0.0 else 1.0
-            if abs(actual - wanted) > tolerance_ratio * scale:
+            differs = actual != 0.0 if wanted == 0.0 else abs(actual - wanted) > tolerance_ratio * abs(wanted)
+            if differs:
                 issues.append(
                     ModelIssue(
                         severity=Severity.ERROR,
