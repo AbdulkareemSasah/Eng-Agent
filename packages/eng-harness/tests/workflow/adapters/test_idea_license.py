@@ -6,7 +6,6 @@ backstop (`call_timeout_s + client_grace_s`). The mapper adds a "license seat" h
 
 import hashlib
 import json
-import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -16,13 +15,14 @@ import pytest
 from eng_contract.errors import ErrorCode
 from eng_contract.ids import FixedClock, SeededIdSource
 from fakes.sasaah_idea.test_server import make_ideacon
+from helpers.server_wrapper import server_wrapper
 
 from eng_harness.adapters._errors import ErrorReply, parse_error_reply
 from eng_harness.adapters.idea import idea_allowlist
 from eng_harness.adapters.idea._errors import IdeaErrorMapper
 from eng_harness.errors import ToolFailed
 from eng_harness.servers import CallEffect, ServerManager, ServersConfig
-from eng_harness.servers._launcher import PosixLauncher
+from eng_harness.servers._platform import platform_inspector, platform_launcher
 
 # Backstop must leave room for the MCP handshake under load, yet stay far below the hang sleep (30 s).
 CALL_TIMEOUT_S = 5
@@ -31,10 +31,10 @@ BACKSTOP_S = CALL_TIMEOUT_S + CLIENT_GRACE_S
 
 
 class RecordingLauncher:
-    """POSIX launcher that records started processes."""
+    """Platform launcher that records started processes."""
 
     def __init__(self) -> None:
-        self._inner = PosixLauncher()
+        self._inner = platform_launcher(platform_inspector())
 
     def start(self, spec: Any) -> Any:
         return self._inner.start(spec)
@@ -44,12 +44,7 @@ def _idea_config(tmp_path: Path, control: Path) -> ServersConfig:
     fake = Path(__file__).resolve().parents[2] / "fakes" / "sasaah_idea" / "server.py"
     if not control.exists():
         control.write_text(json.dumps({"faults": [], "seed": {}}), encoding="utf-8")
-    wrapper = tmp_path / "sasaah-idea-mcp"
-    wrapper.write_text(
-        f'#!/bin/sh\nexport SASAAH_IDEA_FAKE_CONTROL="{control}"\nexec "{sys.executable}" "{fake}" "$@"\n',
-        encoding="utf-8",
-    )
-    wrapper.chmod(0o755)
+    wrapper = server_wrapper(tmp_path, "sasaah-idea-mcp", fake, {"SASAAH_IDEA_FAKE_CONTROL": str(control)})
     exe = hashlib.sha256(wrapper.read_bytes()).hexdigest()
     allowlist = idea_allowlist()
     return ServersConfig.model_validate(
