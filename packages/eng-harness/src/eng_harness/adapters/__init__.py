@@ -54,7 +54,7 @@ from eng_harness.adapters.sap2000_mcp._session_ops import OpenedInstance, SapMcp
 from eng_harness.adapters.sap2000_mcp._state import SapMcpStateReader
 from eng_harness.basis import BasisInvalid, StoreBasisPort
 from eng_harness.ctx import Preview, PreviewItem
-from eng_harness.errors import JournalIntegrityError, NotImplementedGap
+from eng_harness.errors import JournalIntegrityError, NotImplementedGap, ToolFailed
 from eng_harness.journal import JournalReader
 from eng_harness.ports import (
     HostInstance,
@@ -69,6 +69,7 @@ from eng_harness.ports import (
     UnitsState,
 )
 from eng_harness.servers import (
+    BuildPin,
     CallEffect,
     ConfigError,
     ServerConfig,
@@ -601,10 +602,12 @@ class _LazyGenericToolPort:
         clock: Clock,
         ids: IdSource,
         check: ServerCheck,
+        engine_pid: int,
     ) -> None:
         self._profile, self._config = profile, config
         self._server, self._role, self._servers, self._store = server, role, servers, store
         self._ledger, self._clock, self._ids, self._check = ledger, clock, ids, check
+        self._engine_pid = engine_pid
         self._port: GenericToolPort | None = None
 
     def _profiled(self, tool: str) -> None:
@@ -618,11 +621,12 @@ class _LazyGenericToolPort:
             listed = await self._servers.list_tools(self._server, self._role)
             schemas = {tool.name: tool.input_schema for tool in listed}
             check_profile_schemas(self._profile, schemas)
-            # No host instance exists to bind here; the ledger target names the profiled server.
+            # A profiled file-based server has no host instance, so the ledger target names the profiled server
+            # and the journaling engine process.
             self._port = GenericToolPort(
                 profile=self._profile,
                 schemas=schemas,
-                target=HostTarget(product=self._profile.server, pid=4242),
+                target=HostTarget(product=self._profile.server, pid=self._engine_pid),
                 config=self._config,
                 server=self._server,
                 caller=self._servers,
@@ -678,15 +682,39 @@ class _GenericRunHostPort:
     """The run host port of a generic-mcp section: no host program, no machine lock (spec 0022 section 4.9)."""
 
     def __init__(
-        self, *, profile: GenericProfile, server: str, role: str, servers: ServerManager, command: str, ids: IdSource
+        self,
+        *,
+        profile: GenericProfile,
+        server: str,
+        role: str,
+        servers: ServerManager,
+        command: str,
+        ids: IdSource,
+        pin: BuildPin,
     ) -> None:
         self._profile, self._server, self._role = profile, server, role
         self._servers, self._command, self._ids = servers, command, ids
+        self._pin = pin
 
     async def preflight(self, min_builds: Mapping[str, str]) -> list[ServerCheck]:
         """The generic build check against the profile pin, over the live tool list and server info."""
-        del min_builds
-        listed = await self._servers.list_tools(self._server, self._role)
+        try:
+            listed = await self._servers.list_tools(self._server, self._role)
+        except ToolFailed as error:
+            # As in ServerManager.preflight: a start or live-read failure is an unchecked ServerCheck, so the
+            # engine refuses the run with SERVER_CHECK_FAILED instead of crashing.
+            build = f"{(self._pin.sasaah_commit or '')[:12]}+{(self._pin.exe_sha256 or '')[:12]}"
+            return [
+                ServerCheck(
+                    server=self._server,
+                    build=build,
+                    min_build=min_builds.get(self._server, ""),
+                    fingerprint="",
+                    expected_fingerprint="",
+                    ok=False,
+                    reason=error.detail.message,
+                )
+            ]
         try:
             exe_sha256 = hashlib.sha256(Path(self._command).read_bytes()).hexdigest()
         except OSError:
@@ -1052,7 +1080,13 @@ def build_ports(
         generic_profile = generic_profiles[name]
         role = next(iter(section.roles))
         generic_host = _GenericRunHostPort(
-            profile=generic_profile, server=name, role=role, servers=servers, command=section.command, ids=ids
+            profile=generic_profile,
+            server=name,
+            role=role,
+            servers=servers,
+            command=section.command,
+            ids=ids,
+            pin=section.build,
         )
         generic_tool = _LazyGenericToolPort(
             profile=generic_profile,
@@ -1065,6 +1099,7 @@ def build_ports(
             clock=clock,
             ids=ids,
             check=check,
+            engine_pid=engine.pid,
         )
         return AdapterPorts(generic_tool, generic_host, servers)
     if program is None:

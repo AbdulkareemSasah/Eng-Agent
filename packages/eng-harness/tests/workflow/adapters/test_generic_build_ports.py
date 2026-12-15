@@ -26,14 +26,14 @@ from eng_harness.servers import ServersConfig
 FAKE = Path(__file__).resolve().parents[2] / "fakes" / "generic_mcp"
 
 
-def _config(control: Path) -> ServersConfig:
+def _config(control: Path, command: str | None = None) -> ServersConfig:
     """One generic-mcp section with the single `main` role driving the fake (spec 0022 section 4.3)."""
     return ServersConfig.model_validate(
         {
             "servers": {
                 "test": {
                     "adapter": "generic-mcp",
-                    "command": sys.executable,
+                    "command": command if command is not None else sys.executable,
                     "args": [str(FAKE / "server.py")],
                     "env": {"GENERIC_MCP_FAKE_CONTROL": str(control)},
                     "client_grace_s": 5,
@@ -57,6 +57,7 @@ def _build(
     run_dir: Path,
     ids: SeededIdSource,
     clock: FixedClock,
+    config: ServersConfig | None = None,
 ) -> Any:
     """`build_ports` over the fake section, with the profile lookup pointed at the fake's test profile."""
     monkeypatch.setattr(
@@ -66,7 +67,15 @@ def _build(
         raising=False,
     )
     workspace = Workspace(root=tmp_path / "ws-build", classification=LocationClass.LOCAL)
-    return build_ports(_config(control), workspace, store, run_dir, clock, ids, lock_dir=tmp_path / "locks")
+    return build_ports(
+        config if config is not None else _config(control),
+        workspace,
+        store,
+        run_dir,
+        clock,
+        ids,
+        lock_dir=tmp_path / "locks",
+    )
 
 
 def _payload(store: ResultStore, envelope: SuccessEnvelope) -> Any:
@@ -189,5 +198,39 @@ def test_generic_host_port_has_no_host_program(
                 await ports.host_port.locate("plan.dxf")
             assert gap.value.evidence == ("G-0022-H1",)
             assert gap.value.code.value == "NOT_IMPLEMENTED"
+
+    anyio.run(body)
+
+
+def test_generic_preflight_start_failure_is_unchecked(
+    tmp_path: Path,
+    control: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    store: ResultStore,
+    run_dir: Path,
+    ids: SeededIdSource,
+    clock: FixedClock,
+) -> None:
+    """A server that cannot start is one unchecked `ServerCheck` (`ok=False` with the reason), not an exception."""
+
+    async def body() -> None:
+        ports = _build(
+            monkeypatch,
+            tmp_path,
+            control,
+            store,
+            run_dir,
+            ids,
+            clock,
+            config=_config(control, command=str(tmp_path / "no-such-command")),
+        )
+        async with ports:
+            [check] = await ports.host_port.preflight({"test": "minimum-build"})
+            assert check.server == "test"
+            assert check.ok is False
+            assert check.reason
+            assert "cannot start" in check.reason
+            assert check.min_build == "minimum-build"
+            assert check.fingerprint == check.expected_fingerprint == ""
 
     anyio.run(body)
