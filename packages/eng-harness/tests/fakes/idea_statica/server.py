@@ -320,6 +320,33 @@ def _json_copy(value: Any) -> Any:
     return json.loads(json.dumps(value))
 
 
+def _listed_output_schema(entry: dict[str, Any]) -> dict[str, Any]:
+    """The envelope-wrapped output schema the pinned server lists (``envelope_output_schema``, envelope.py:258).
+
+    The server lists the union envelope schema with the tool's data schema under `data`, because its
+    structured content is the whole envelope; the bare data schema in schemas.json would make a
+    validating client reject every success reply. `$defs` move to the wrapper root so `$ref`s resolve.
+    """
+    data_schema = _json_copy(entry["output_schema"])
+    defs = data_schema.pop("$defs", None) if isinstance(data_schema, dict) else None
+    schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "ok": {"type": "boolean"},
+            "kind": {"type": "string"},
+            "summary": {"type": "object"},
+            "data": data_schema,
+            "complete": {"type": "boolean"},
+            "warnings": {"type": "array"},
+            "provenance": {"type": "object"},
+        },
+        "required": ["ok", "kind", "data"],
+    }
+    if isinstance(defs, dict) and defs:
+        schema["$defs"] = defs
+    return schema
+
+
 class State:
     """One session, seeded connections/results, joint link and in-memory oplog."""
 
@@ -1446,7 +1473,7 @@ async def on_list_tools(
                 name=name,
                 description=f"Documented IDEA StatiCa {name} shape.",
                 input_schema=entry["input_schema"],
-                output_schema=entry["output_schema"],
+                output_schema=_listed_output_schema(entry),
                 annotations=types.ToolAnnotations(
                     read_only_hint=bool(annotations.get("read_only", False)),
                     destructive_hint=bool(annotations.get("destructive", False)),

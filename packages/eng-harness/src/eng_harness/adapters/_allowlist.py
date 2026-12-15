@@ -197,10 +197,20 @@ class Allowlist(BaseModel):
     def build_expectation(self) -> BuildExpectation:
         """What the build check compares a started server with (spec 0002 section 4.3.4)."""
         status_tool = "csi_status"
+        route: str | None = None
+        refused: frozenset[str] = frozenset()
         if self.adapter == "sasaah-idea-mcp":
             status_tool = "idea_status"
         elif self.adapter == "idea-statica-mcp":
             status_tool = "idea_get_server_info"
+            route = self._route
+            if route is not None:
+                refused = frozenset(
+                    {
+                        *(e.tool for e in self.unsupported if route in e.routes),
+                        *(e.tool for e in self.not_served if route in e.routes),
+                    }
+                )
         return BuildExpectation(
             self.sasaah_commit,
             self.also_tested_commits,
@@ -208,6 +218,9 @@ class Allowlist(BaseModel):
             self.tool_names,
             self.product,
             status_tool=status_tool,
+            route=route,
+            expected_backend=route,
+            refused_names=refused,
         )
 
     def unreleased_tools(self) -> dict[str, str]:
