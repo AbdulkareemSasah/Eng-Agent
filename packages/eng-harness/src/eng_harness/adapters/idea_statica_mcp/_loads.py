@@ -63,16 +63,20 @@ __all__ = [
     "LoadMapComponent",
     "LoadPlan",
     "SetLoadEffectsResult",
+    "apply_joint_loads",
     "build_items",
     "build_items_from_raw",
     "canonical_effects",
     "canonical_segment",
     "compare_readback",
+    "get_joint_link",
+    "link_sources",
     "load_map_file",
     "load_shipped_map",
     "readback_tolerance",
     "require_server_documented_map",
     "set_load_effects",
+    "verify_bundle_fingerprints",
 ]
 
 # Spec 0014 section 4.7 component list: IDEA component -> forces.member_end/1 CSI field.
@@ -558,3 +562,97 @@ async def _read_all_loads(port: IdeaHostPort, connection_id: str) -> StaticaLoad
         if not page.has_more or len(merged) >= total:
             return StaticaLoadPage(items=merged, total=total, offset=0, limit=max(1, len(merged)), has_more=False)
         offset += page.limit
+
+
+# --- Joint loads (plan 0020 T7c; spec 0020 AC9, section 4.7) ---
+
+
+def link_sources(link: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The effective bundle sources of a stored joint link (server `effective_sources` rule).
+
+    A link with `sources` lists each joint's bundle; a single-joint link without `sources`
+    resolves to one source carrying the top-level `member_map` and no recorded fingerprint.
+    """
+    sources = link.get("sources")
+    if isinstance(sources, list) and sources:
+        return [dict(source) for source in sources if isinstance(source, Mapping)]
+    raw_source = link.get("source")
+    source: Mapping[str, Any] = raw_source if isinstance(raw_source, Mapping) else {}
+    return [
+        {
+            "bundle_path": "",
+            "joint": str(source.get("joint") or "unknown"),
+            "member_map": link.get("member_map", []),
+            "bundle_sha256": None,
+        }
+    ]
+
+
+def verify_bundle_fingerprints(link: Mapping[str, Any], bundle_paths: Sequence[str | Path] = ()) -> None:
+    """Refuse a bundle whose SHA-256 differs from the link's recorded fingerprint (AC9).
+
+    Bundles are matched to sources by index (the server's own order); a source without a
+    recorded fingerprint has nothing to compare. A mismatch is `CONFLICT` before anything is
+    sent - the server records a fresh fingerprint on apply and reports a stale one only in
+    `idea_check_model`, so this harness check is the only pre-send guard (B-783).
+    """
+    from eng_harness.adapters.idea_statica_mcp._session_ops import file_sha256
+
+    for index, source in enumerate(link_sources(link)):
+        recorded = source.get("bundle_sha256")
+        if not recorded:
+            continue
+        raw_path = bundle_paths[index] if index < len(bundle_paths) else source.get("bundle_path", "")
+        path = Path(str(raw_path))
+        if not str(raw_path):
+            continue  # no bundle to compare for this source; the server refuses or applies
+        actual = file_sha256(path)
+        if actual.lower() != str(recorded).lower():
+            raise ContractError(
+                ErrorCode.CONFLICT,
+                f"bundle {path.name} SHA-256 differs from the joint link fingerprint",
+                field="bundle_paths",
+                received=path.name,
+            )
+
+
+async def get_joint_link(port: IdeaHostPort, connection_id: str) -> dict[str, Any]:
+    """The stored joint link of one connection (`idea_get_joint_link` data)."""
+    return await port.call_tool("idea_get_joint_link", {"connection_id": connection_id}, CallEffect.READ)
+
+
+async def apply_joint_loads(
+    *,
+    port: IdeaHostPort,
+    connection_id: str,
+    bundle_paths: Sequence[str | Path] | None = None,
+    combos: Sequence[str] | None = None,
+    member_rules: Sequence[Any] | None = None,
+    screening: bool | None = None,
+    op_id: str,
+) -> dict[str, Any]:
+    """Apply linked joint bundle loads (`idea_apply_joint_loads`) with the stored link (AC9).
+
+    The stored link is read first (`idea_get_joint_link`) and every bundle fingerprint is
+    verified against it before sending; a mismatch is `CONFLICT` and nothing is sent. With
+    no stored link the call is still sent and the server's `NOT_FOUND` names the missing
+    link (B-783). A single-joint update against a typical connection is refused by the
+    server (`service/member_rules.py` rule, mirrored by the fake).
+    """
+    link_data = await get_joint_link(port, connection_id)
+    link = link_data.get("link")
+    if link_data.get("linked") is True and isinstance(link, Mapping):
+        verify_bundle_fingerprints(link, tuple(bundle_paths or ()))
+    arguments: dict[str, Any] = {"connection_id": connection_id, "op_id": op_id}
+    if bundle_paths is not None:
+        arguments["bundle_paths"] = [str(path) for path in bundle_paths]
+    if combos is not None:
+        arguments["combos"] = list(combos)
+    if member_rules is not None:
+        arguments["member_rules"] = [
+            rule.model_dump(mode="json", by_alias=True) if hasattr(rule, "model_dump") else dict(rule)
+            for rule in member_rules
+        ]
+    if screening is not None:
+        arguments["screening"] = screening
+    return await port.call_tool("idea_apply_joint_loads", arguments, CallEffect.WRITE, op_id=op_id)

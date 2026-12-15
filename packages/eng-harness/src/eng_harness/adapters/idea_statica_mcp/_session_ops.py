@@ -22,6 +22,7 @@ import anyio
 from eng_contract.envelope import Envelope
 from eng_contract.errors import ContractError, ErrorCode, ErrorDetail, Precondition
 from eng_contract.ids import Clock, IdSource
+from eng_contract.store import ResultStore
 
 from eng_harness.adapters._errors import ErrorReply
 from eng_harness.adapters._identity import IdentityStore, Resolution
@@ -197,6 +198,7 @@ class IdeaHostPort:
         service_url: str | None = None,
         server: str = "idea",
         host_key: str = "idea",
+        store: ResultStore | None = None,
     ) -> None:
         if route not in _ROUTES:
             raise ContractError(
@@ -224,6 +226,7 @@ class IdeaHostPort:
         self._last_status: StaticaStatus | None = None
         self._server_instance: HostInstance | None = None
         self._loads_integrity: dict[str, _LoadsIntegrity] = {}
+        self._store = store
 
     @property
     def identity_store(self) -> IdentityStore:
@@ -457,12 +460,81 @@ class IdeaHostPort:
         )
 
     async def check_model(self, model_key: str) -> Envelope:
-        """The `issues.model_check/1` of `model_key`; wired with the loads in plan 0020 T7c."""
-        del model_key
-        raise ContractError(
-            ErrorCode.INTERNAL,
-            "check_model is wired by plan 0020 T7c",
-            incident_id=self._ids.new_ulid(),
+        """The `issues.model_check/1` of `model_key`: server issues plus read-back issues (AC8, AC9).
+
+        The server `idea_check_model` set (including its stale-link warnings) is combined with
+        the harness read-back issues remembered from the last `set_load_effects` of this model;
+        the summary is recomputed from the combined set (`_checks.check_issues`).
+        """
+        from eng_contract.envelope import HostInfo, Provenance, make_success
+        from eng_contract.kinds.issues import ModelCheck
+
+        from eng_harness.adapters.idea_statica_mcp._checks import check_issues
+
+        if self._store is None:
+            raise ContractError(ErrorCode.INTERNAL, "no result store for check_model", incident_id=self._ids.new_ulid())
+        if self._open_key != model_key:
+            raise ContractError(ErrorCode.PRECONDITION_FAILED, "not open", precondition=Precondition.model_open)
+        started = self._clock.now()
+        began = self._clock.now_ms()
+        data = await self.call_tool("idea_check_model", {}, CallEffect.READ)
+        summary, issues = check_issues(data, self.readback_issues(model_key))
+        payload = ModelCheck(summary=summary, issues=issues).model_dump(mode="json")
+        path = self._file(model_key)
+        resolved = self._identity.resolve(path)
+        host = HostInfo(
+            program=_PROGRAM,
+            version="",
+            model_id=resolved.model_id,
+            model_revision=resolved.revision,
+        )
+        producer = Provenance(
+            tool="harness/check_model",
+            tool_version="1",
+            host=host,
+            inputs={},
+            started_at=started,
+            duration_ms=self._clock.now_ms() - began,
+        )
+        record = self._store.put("issues.model_check/1", payload, producer)
+        return make_success(record, summary.model_dump(mode="json"), [])
+
+    async def get_joint_link(self, connection_id: str) -> dict[str, Any]:
+        """The stored joint link of one connection (`idea_get_joint_link` data, AC9)."""
+        from eng_harness.adapters.idea_statica_mcp import _loads as loads
+
+        if self._open_key is None:
+            raise ContractError(ErrorCode.PRECONDITION_FAILED, "not open", precondition=Precondition.model_open)
+        return await loads.get_joint_link(self, connection_id)
+
+    async def apply_joint_loads(
+        self,
+        model_key: str,
+        *,
+        connection_id: str,
+        bundle_paths: Sequence[str | Path] | None = None,
+        combos: Sequence[str] | None = None,
+        member_rules: Sequence[Any] | None = None,
+        screening: bool | None = None,
+        op_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Apply linked joint bundle loads through `_loads.apply_joint_loads` (AC9).
+
+        Requires this model key to be the open project. The bundle fingerprint check runs
+        before anything is sent; with no stored link the server's `NOT_FOUND` propagates.
+        """
+        from eng_harness.adapters.idea_statica_mcp import _loads as loads
+
+        if self._open_key != model_key:
+            raise ContractError(ErrorCode.PRECONDITION_FAILED, "not open", precondition=Precondition.model_open)
+        return await loads.apply_joint_loads(
+            port=self,
+            connection_id=connection_id,
+            bundle_paths=bundle_paths,
+            combos=combos,
+            member_rules=member_rules,
+            screening=screening,
+            op_id=op_id or self._ids.new_ulid(),
         )
 
     async def _status_quiet(self) -> StaticaStatus | None:

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import anyio
+import pytest
 from eng_contract.envelope import HostInfo, Provenance
 from eng_contract.ids import FixedClock, SeededIdSource
 from eng_contract.kinds.basis import BasisField, DesignBasis
@@ -80,7 +81,9 @@ def _basis() -> DesignBasis:
     )
 
 
-def _port(tmp_path: Path, manager: Any, route: str, files: dict[str, Path]) -> IdeaHostPort:
+def _port(
+    tmp_path: Path, manager: Any, route: str, files: dict[str, Path], store: ResultStore | None = None
+) -> IdeaHostPort:
     clock = FixedClock(_START)
     ids = SeededIdSource(b"idea-statica-loads", clock)
     workspace = Workspace(root=tmp_path / "ws", classification=LocationClass.LOCAL)
@@ -95,6 +98,7 @@ def _port(tmp_path: Path, manager: Any, route: str, files: dict[str, Path]) -> I
         files=files,
         route=route,
         service_url="http://127.0.0.1:5000" if route == "rest" else None,
+        store=store,
     )
 
 
@@ -196,5 +200,165 @@ def test_readback_mismatch_detected(tmp_path: Path) -> None:
             # The issue is remembered for check_model, not silently kept (AC8).
             remembered = port.readback_issues(copy_key)
             assert [issue.code for issue in remembered] == ["READBACK_MISMATCH"]
+
+    anyio.run(body)
+
+
+def _link(bundle: Path, sha256: str, *, typical: bool) -> dict[str, Any]:
+    member_map = [
+        {
+            "beam_segment_id": 1,
+            "direction": [1.0, 0.0, 0.0],
+            "frame": "B1",
+            "idea_member": 1,
+            "bearing": False,
+            "position": 1.0,
+        }
+    ]
+    return {
+        "schema": "sasaah.idea-link/1",
+        "idea_file": "joint.ideaCon",
+        "connection_id": _GUID,
+        "member_map": member_map,
+        "typical": typical,
+        "sources": [{"joint": "J1", "bundle_path": str(bundle), "bundle_sha256": sha256, "member_map": member_map}],
+    }
+
+
+def _sha256(data: bytes) -> str:
+    import hashlib
+
+    return hashlib.sha256(data).hexdigest()
+
+
+def test_joint_link_required(tmp_path: Path) -> None:
+    """AC9: apply without a stored link is the server's NOT_FOUND naming the missing sidecar."""
+    from eng_contract.errors import ContractError, ErrorCode
+
+    cfg, original = _setup(tmp_path, "legacy21")
+
+    async def body() -> None:
+        async with _fake_manager(cfg, tmp_path) as mgr:
+            port = _port(tmp_path, mgr, "legacy21", {"m": original})
+            copy_key = await port.working_copy("m", tmp_path / "run" / "copies")
+            await port.open(copy_key)
+            with pytest.raises(ContractError) as caught:
+                await port.apply_joint_loads(copy_key, connection_id=_GUID)
+            assert caught.value.detail.code is ErrorCode.NOT_FOUND
+            assert "sidecar" in caught.value.detail.message.lower()
+
+    anyio.run(body)
+
+
+def test_single_joint_typical_refused(tmp_path: Path) -> None:
+    """AC9: a single-joint update against a typical connection is refused by the server."""
+    from eng_contract.errors import ContractError, ErrorCode
+
+    bundle = tmp_path / "bundle-j1.json"
+    bundle.write_bytes(b"synthetic joint bundle j1")
+    cfg, original = _setup(
+        tmp_path, "rest", seed={"joint_link": _link(bundle, _sha256(bundle.read_bytes()), typical=True)}
+    )
+
+    async def body() -> None:
+        async with _fake_manager(cfg, tmp_path) as mgr:
+            port = _port(tmp_path, mgr, "rest", {"m": original})
+            copy_key = await port.working_copy("m", tmp_path / "run" / "copies")
+            await port.open(copy_key)
+            with pytest.raises(ContractError) as caught:
+                await port.apply_joint_loads(
+                    copy_key, connection_id=_GUID, bundle_paths=[bundle], op_id="op-joint-typical"
+                )
+            assert caught.value.detail.code is ErrorCode.CONFLICT
+            assert (await port.status()).model_revision == 0
+
+    anyio.run(body)
+
+
+def test_bundle_fingerprint_mismatch(tmp_path: Path) -> None:
+    """AC9: a changed bundle is refused by the harness with CONFLICT before sending."""
+    from eng_contract.errors import ContractError, ErrorCode
+
+    bundle = tmp_path / "bundle-j1.json"
+    bundle.write_bytes(b"synthetic joint bundle j1")
+    cfg, original = _setup(
+        tmp_path, "legacy21", seed={"joint_link": _link(bundle, _sha256(bundle.read_bytes()), typical=False)}
+    )
+
+    async def body() -> None:
+        async with _fake_manager(cfg, tmp_path) as mgr:
+            port = _port(tmp_path, mgr, "legacy21", {"m": original})
+            copy_key = await port.working_copy("m", tmp_path / "run" / "copies")
+            await port.open(copy_key)
+            applied = await port.apply_joint_loads(
+                copy_key, connection_id=_GUID, bundle_paths=[bundle], op_id="op-joint-1"
+            )
+            assert applied["op_id"] == "op-joint-1"
+            assert (await port.status()).model_revision == 1
+
+            bundle.write_bytes(b"synthetic joint bundle j1 TAMPERED")
+            with pytest.raises(ContractError) as caught:
+                await port.apply_joint_loads(copy_key, connection_id=_GUID, bundle_paths=[bundle], op_id="op-joint-2")
+            assert caught.value.detail.code is ErrorCode.CONFLICT
+            assert caught.value.detail.field == "bundle_paths"
+            # Nothing was sent: the revision did not move.
+            assert (await port.status()).model_revision == 1
+
+    anyio.run(body)
+
+
+def test_check_model_combines_server_and_readback_issues(tmp_path: Path) -> None:
+    """Section 4.10: check_model = server idea_check_model issues plus read-back issues."""
+    seeded_wrong = {
+        "connection_id": _GUID,
+        "load_effect_name": "LE1",
+        "member_id": 1,
+        "position": 0,
+        "n_kN": 999.0,
+        "qy_kN": 1.0,
+        "qz_kN": -2.0,
+        "mx_kNm": 0.5,
+        "my_kNm": 3.0,
+        "mz_kNm": -4.0,
+    }
+    bundle = tmp_path / "bundle-j1.json"
+    bundle.write_bytes(b"synthetic joint bundle j1")
+    cfg, original = _setup(
+        tmp_path,
+        "legacy21",
+        seed={
+            "loads": [seeded_wrong],
+            "joint_link": _link(bundle, _sha256(bundle.read_bytes()), typical=False),
+        },
+    )
+    store = _store(tmp_path)
+    rid = _row_ref(store)
+
+    async def body() -> None:
+        async with _fake_manager(cfg, tmp_path) as mgr:
+            port = _port(tmp_path, mgr, "legacy21", {"m": original}, store=store)
+            copy_key = await port.working_copy("m", tmp_path / "run" / "copies")
+            await port.open(copy_key)
+            # The bundle changes on disk: only idea_check_model reports it stale (AC9).
+            bundle.write_bytes(b"synthetic joint bundle j1 CHANGED")
+            result = await port.set_load_effects(
+                copy_key,
+                plan=_plan(rid),
+                load_map=loads.load_shipped_map(),
+                source=store,
+                current_revision=lambda _model_id: 1,
+                basis=_basis(),
+                op_id="op-check-1",
+            )
+            assert [issue.code for issue in result.issues] == ["READBACK_MISMATCH"]
+
+            checked = await port.check_model(copy_key)
+            assert checked.data is not None
+            assert isinstance(checked.data, dict)
+            codes = [issue["code"] for issue in checked.data["issues"]]
+            assert "JOINT_LINK_STALE" in codes
+            assert "READBACK_MISMATCH" in codes
+            assert checked.data["summary"]["clean"] is False
+            assert checked.data["summary"]["errors"] >= 1
 
     anyio.run(body)
