@@ -1,4 +1,7 @@
-"""Calc `harness.expected_effects` v1: what the accepted items of a resolved change set should do (spec 0007 4.4.2).
+"""Calc `harness.expected_effects` v2: what the accepted items of a resolved change set should do (spec 0007 4.4.2).
+
+Version 2 (plan 0013 T12) also takes a generated change set (`harness.generated_change_set/1`) beside the
+engineer answer; the output for the inputs version 1 took is unchanged.
 
 Purpose: project each accepted item onto the model as `set`, `add` and `remove` effects on the reported key of spec 0003
 4.7 D2 (list name included), so that the read-back check (spec 0003 4.8) explains every change of a correct write by an
@@ -30,6 +33,7 @@ from eng_harness.calc import CalcInput, InputMeta, TraceBuilder, calc
 from eng_harness.calcs._compare import as_fraction
 from eng_harness.calcs.edit_cycle.change_set_check import ANSWER_FIELD
 from eng_harness.kinds.calcs import Effect
+from eng_harness.kinds.column_design import GeneratedChangeSet
 from eng_harness.kinds.edit_cycle import ChangeSetCheck, ResolvedItem
 from eng_harness.workflows.model_edit_cycle._change_set import ChangeSetDraft
 
@@ -57,7 +61,12 @@ class EffectsInput(CalcInput):
 
     check: ChangeSetCheck = _ref("harness.change_set_check/1")
     approval_items: list[str]
-    change_set: ChangeSetDraft = _ref("basis.engineer_input/1")
+    change_set: ChangeSetDraft | GeneratedChangeSet = eng_param(
+        ...,
+        ref_capable=True,
+        ref_kinds={"basis.engineer_input/1", "harness.generated_change_set/1"},
+        engineering_quantity=True,
+    )
     sections: Sections | None = _ref(_SECTIONS, None)
     loads: LoadSet = _ref(_LOADS)
     restraints: JointRestraints = _ref(_JOINTS)
@@ -227,7 +236,7 @@ def _numbered(effects: list[Effect]) -> list[Effect]:
 
 @calc(
     id="harness.expected_effects",
-    version=1,
+    version=2,
     output_kind="harness.expected_effects/1",
     title="Expected effects of the accepted items of a resolved change set",
     method_source="eng-harness spec 0007 §4.4.2; 18 §4 step 6",
@@ -267,4 +276,5 @@ def expected_effects(inp: EffectsInput, meta: InputMeta, trace: TraceBuilder) ->
     formula = "one effect per target and property of each accepted item, sorted by section, key and pointer"
     trace.step("effects", len(effects), formula=formula, source="spec 0007 4.4.2", uses=["items", *projection.traced])
     trace.output("effects")
-    return EffectsBody(change_set=f"{refs['change_set']}#/{ANSWER_FIELD}", model_id=model_id, effects=effects)
+    suffix = "" if meta.refs["change_set"].kind == "harness.generated_change_set/1" else f"#/{ANSWER_FIELD}"
+    return EffectsBody(change_set=f"{refs['change_set']}{suffix}", model_id=model_id, effects=effects)

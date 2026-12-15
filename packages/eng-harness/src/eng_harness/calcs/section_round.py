@@ -1,13 +1,17 @@
-"""Calc 5, section size rounding `harness.section_round` v1 (spec 0003 4.10, rules N1 to N4).
+"""Calc 5, section size rounding `harness.section_round` v2 (spec 0003 4.10, rules N1 to N4).
 
 Purpose: 11 §4: a new section size is the output of this calc or an engineer input, never a decision. The required
 size is rounded up to the smallest multiple of the basis increment that is not below it.
-Inputs: `required` (a length in mm > 0, by reference to a calc output or an engineer input) and `basis`
+Inputs: `required` (a length in mm > 0, by reference to a calc output or an engineer input: a quantity object, or
+since version 2 a bare number in mm, which is how a reference reaches an engineer input's canonical number and a
+basis field's value) and `basis`
 (`modeling.section_increment_mm`, `modeling.section_rounding`). No `compare.*` field is read.
 Units: mm; exact fractions of the stored binary values, the size converted to float once (N2); no allowance (Q14).
 Errors: `ContractError` `INVALID_ARGUMENT` (with `field`) for a basis given without a record and for a basis field
 missing, unconfirmed or of the wrong type; `OUT_OF_RANGE` for an increment not > 0 (the bound of `required` is applied
 by `validate_input`); `NotImplementedGap` CG-2 for a rule other than `up` (N4).
+Version 2 (plan 0013 T12): `required` also accepts a bare number in mm; the output for every input version 1
+accepted is unchanged (the golden cases are unchanged).
 """
 
 from fractions import Fraction
@@ -39,7 +43,7 @@ _INC = INCREMENT.replace(".", "_")
 class RoundInput(CalcInput):
     """The required size and the design basis."""
 
-    required: Quantity = eng_param(
+    required: Quantity | float = eng_param(
         unit=LOWER.unit, gt=LOWER.value, bounds_source=LOWER.source, ref_capable=True, engineering_quantity=True
     )
     basis: DesignBasis = eng_param(ref_capable=True, ref_kinds={"basis.design_basis/1"}, engineering_quantity=True)
@@ -75,7 +79,7 @@ def _field(basis: DesignBasis, path: str, basis_id: str, trace: TraceBuilder) ->
 
 @calc(
     id="harness.section_round",
-    version=1,
+    version=2,
     output_kind="harness.section_size/1",
     title="Section size rounded up to the basis increment",
     method_source="eng-harness spec 0003 §4.10 (N1 to N4); 13 §2 modeling; 11 §4",
@@ -99,9 +103,10 @@ def section_round(inp: RoundInput, meta: InputMeta, trace: TraceBuilder) -> Roun
     if value <= LOWER.value:
         bound = {"exclusive_min": LOWER.value, "unit": LOWER.unit}
         raise _refuse(INCREMENT, "must be > 0", ErrorCode.OUT_OF_RANGE, expected=bound, received=value)
+    required = inp.required if isinstance(inp.required, Quantity) else Quantity(float(inp.required), unit=LOWER.unit)
     ref = meta.refs.get("required")
-    trace.input("required", inp.required.value, unit=LOWER.unit, ref=None if ref is None else ref.result_id)
-    r, i = Fraction(inp.required.value), Fraction(value)
+    trace.input("required", required.value, unit=LOWER.unit, ref=None if ref is None else ref.result_id)
+    r, i = Fraction(required.value), Fraction(value)
     n = ceil(r / i)  # Fraction.__ceil__: integer arithmetic, exact
     size = float(n * i)
     trace.step("ratio", float(r / i), formula="r / i on exact fractions", source="§4.10 N1", uses=["required", _INC])
@@ -111,7 +116,7 @@ def section_round(inp: RoundInput, meta: InputMeta, trace: TraceBuilder) -> Roun
     )
     trace.output("size")
     return RoundBody(
-        required=inp.required,
+        required=required,
         increment=Quantity(value=float(value), unit=LOWER.unit),
         multiple=n,
         size=Quantity(value=size, unit=LOWER.unit),

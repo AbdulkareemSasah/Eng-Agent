@@ -31,6 +31,15 @@
     ],
     "harness.revit_column_readback": [
       "before"
+    ],
+    "harness.column_demands": [
+      "combinations",
+      "layouts",
+      "materials",
+      "sections"
+    ],
+    "harness.column_section_match": [
+      "sections"
     ]
   },
   "never": [
