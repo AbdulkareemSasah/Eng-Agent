@@ -69,7 +69,7 @@ from eng_harness.adapters.sap2000_mcp import sap2000_mcp_allowlist
 from eng_harness.adapters.sap2000_mcp._edits import SapToolPort
 from eng_harness.adapters.sap2000_mcp._errors import SapErrorMapper
 from eng_harness.adapters.sap2000_mcp._reconcile import SapReconciler
-from eng_harness.adapters.sap2000_mcp._session_ops import OpenedInstance, SapMcpSession, WorkingCopy
+from eng_harness.adapters.sap2000_mcp._session_ops import OpenedInstance, SapMcpSession, WorkingCopy, server_workspace
 from eng_harness.adapters.sap2000_mcp._state import ModelCheck as SapMcpModelCheck
 from eng_harness.adapters.sap2000_mcp._state import SapMcpStateReader
 from eng_harness.basis import BasisInvalid, StoreBasisPort
@@ -394,6 +394,7 @@ class SapRunHostPort:
             ids=ids,
             server=server,
             visible=visible,
+            workspace=server_workspace(config.args),
         )
 
         async def call(tool: str, arguments: dict[str, Any], effect: CallEffect) -> Mapping[str, Any]:

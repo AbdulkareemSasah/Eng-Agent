@@ -12,7 +12,9 @@ unchanged: the fake stores and returns the suffixed values it is given and conve
 host works in kN/mm/C, so the documented suffixes name the values as given).
 
 Second bind: the first process holds ``<control-dir>/sap2000-mcp-fake.lock`` with its pid; a second
-process whose owner pid is still alive answers every call with ``HOST_LOCKED``. Faults come from the
+process whose owner pid is still alive answers every call with ``HOST_LOCKED``. At startup it also
+writes the real server's per-instance lock record (`instance-<pid>.lock.json` under the
+``--workspace`` in its argv) naming its own pid as ``server_pid``. Faults come from the
 JSON control file named by the environment variable ``SAP2000_MCP_FAKE_CONTROL``::
 
     {"faults": [{"fault": "timeout_before_apply", "tool": "sap_save_model"}], "seed": {...}}
@@ -40,6 +42,7 @@ import json
 import math
 import os
 import re
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -4645,6 +4648,37 @@ async def _call_async(name: str, args: dict[str, Any]) -> dict[str, Any]:
     return _call(name, args)
 
 
+def _workspace_arg() -> str | None:
+    """The `--workspace` value in this process's argv (both spellings), or `None`."""
+    argv = sys.argv[1:]
+    for index, arg in enumerate(argv):
+        if arg == "--workspace" and index + 1 < len(argv):
+            return argv[index + 1]
+        if arg.startswith("--workspace="):
+            return arg.partition("=")[2]
+    return None
+
+
+def _write_instance_lock() -> None:
+    """Write the per-instance lock record the real server writes at bind (`safety/lock.py`).
+
+    `<workspace>/.eng/state/locks/instance-<pid>.lock.json` with `host_pid`, this server's
+    `server_pid`, `acquired_at` and `host_mode`; nothing is written without a `--workspace`.
+    """
+    workspace = _workspace_arg()
+    if workspace is None:
+        return
+    path = Path(workspace) / ".eng" / "state" / "locks" / f"instance-{PID}.lock.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    record = {
+        "host_pid": PID,
+        "server_pid": os.getpid(),
+        "acquired_at": STARTED_AT,
+        "host_mode": "launch",
+    }
+    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+
+
 async def main() -> None:
     """Serve over stdio until the client closes the pipe."""
     # Lane 9b: the real serverInfo is name "sap2000-mcp" at the pinned server version; the build
@@ -4652,6 +4686,7 @@ async def main() -> None:
     server: Server[Any] = Server(
         "sap2000-mcp", version=SERVER_VERSION, on_list_tools=on_list_tools, on_call_tool=on_call_tool
     )
+    _write_instance_lock()  # the real server takes its instance lock at bind, before serving
     async with stdio_server() as (read_stream, write_stream):
         await server.run(read_stream, write_stream, server.create_initialization_options())
 

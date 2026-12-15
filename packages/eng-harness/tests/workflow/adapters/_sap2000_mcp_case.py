@@ -1,9 +1,10 @@
 """Shared fake-host harness of the sap2000-mcp session, isolation and guard tests (plan 0018 T3).
 
 The SAP2000 fake runs as a real server process through the harness launcher (spec 0018 section 4.11,
-route A). The inspector learns the bound pid from the fake's call record in the control file, so the
-session confirms the launched instance by before/after snapshot exactly as against the live server
-(spec 0018 section 4.2). This module is test-only: it is never packaged.
+route A). The inspector learns the bound pid from the fake's call record in the control file and the
+fake server's pid from the fake's own lock file, so the session confirms the bound pid and its start
+time against the fake server exactly as against the live server (spec 0018 section 4.2). This module
+is test-only: it is never packaged.
 """
 
 import json
@@ -90,12 +91,20 @@ def section_dict(section: Any) -> dict[str, Any]:
 
 
 class SapLaunchInspector:
-    """Processes the fake has bound, read from its call record; `terminate` removes a matching one."""
+    """Processes the fake has bound, read from its call record; `terminate` removes a matching one.
+
+    The bound host's `started_at` is `host_started_at` and the fake server process's (learned from
+    the fake's own `<control-dir>/sap2000-mcp-fake.lock`, the pid it writes there) is
+    `server_started_at`; both default to comparable numbers with the host the newer, so a test can
+    make the host older than the server by setting `host_started_at` before the launch.
+    """
 
     def __init__(self, control: Path) -> None:
         self._control = control
         self.running: dict[int, ProcessIdentity] = {}
         self.terminated: list[ProcessIdentity] = []
+        self.host_started_at = "2000"  # after the server's, like a host the server just launched
+        self.server_started_at = "1000"
 
     def _ingest(self) -> None:
         data = json.loads(self._control.read_text())
@@ -106,12 +115,28 @@ class SapLaunchInspector:
             pid = call.get("pid")
             assert isinstance(pid, int)
             if pid not in self.running:
-                self.running[pid] = ProcessIdentity(pid, f"launched-{pid}", SAP2000_EXE)
+                self.running[pid] = ProcessIdentity(pid, self.host_started_at, SAP2000_EXE)
+
+    def _fake_owner(self) -> int | None:
+        """The fake server's pid from its own lock file, or `None` before its first call."""
+        lock = self._control.parent / "sap2000-mcp-fake.lock"
+        try:
+            return int(lock.read_text().strip())
+        except OSError, ValueError:
+            return None
 
     def identity(self, pid: int) -> ProcessIdentity | None:
-        """The running process with `pid`."""
+        """The running process with `pid`: a bound host, or the fake server process itself.
+
+        The launched pid is the venv interpreter shim while the fake runs as its child, so any pid
+        that is not a bound host answers as the server process while the fake's lock is held.
+        """
         self._ingest()
-        return self.running.get(pid)
+        if pid in self.running:
+            return self.running[pid]
+        if self._fake_owner() is not None:
+            return ProcessIdentity(pid, self.server_started_at, "python.exe")
+        return None
 
     def alive(self, identity: ProcessIdentity) -> bool:
         """True when pid and start time match a process the fake bound and this inspector has not ended."""
@@ -120,7 +145,13 @@ class SapLaunchInspector:
         return found is not None and found.started_at == identity.started_at
 
     def children(self, pid: int) -> list[ProcessIdentity]:
-        """The fake's host processes have no children."""
+        """The fake server process as the launched shim's child; a bound host has no children."""
+        self._ingest()
+        if pid in self.running:
+            return []
+        owner = self._fake_owner()
+        if owner is not None and owner != pid:
+            return [ProcessIdentity(owner, self.server_started_at, "python.exe")]
         return []
 
     def snapshot(self, exe_names: list[str]) -> list[ProcessIdentity]:
