@@ -149,7 +149,7 @@ def test_cycle_steps(tmp_path: Path, control: Path, monkeypatch: Any, ids: Seede
                 sent.append((tool, journaled))
                 return await original_call(server, role, tool, arguments, effect)
 
-            ports.servers.call = spy  # type: ignore[method-assign]
+            monkeypatch.setattr(ports.servers, "call", spy)
             revision_path = run_dir / "saved" / "plan-saved.dxf"
             engine = Engine(
                 workspace,
