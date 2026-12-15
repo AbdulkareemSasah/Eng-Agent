@@ -665,7 +665,8 @@ def _write_etabs(
                 "[servers.etabs_mcp]",
                 'adapter = "etabs-mcp"',
                 f"command = {json.dumps(command)}",
-                'args = ["serve", "--toolsets", "core,read"]',
+                'args = ["serve", "--toolsets", "core,read", "--timeout-fast", "10", "--timeout-normal", "60", '
+                '"--timeout-long", "7200"]',
                 "client_grace_s = 5",
                 "max_restarts_per_run = 1",
                 "shutdown_grace_s = 5",

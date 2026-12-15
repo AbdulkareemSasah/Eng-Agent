@@ -20,6 +20,9 @@ _ADAPTER_ONLY_ENV = "SASAAH_CSI_CALL_TIMEOUT_SEC"
 _CSI_ADAPTER = "sasaah-csi-mcp"
 _ETABS_ADAPTER = "etabs-mcp"  # spec 0016 section 4.2
 _ETABS_PRODUCT = "ETABS"  # the one product the etabs-mcp server drives (spec 0016 section 4.2)
+# The three server timeouts travel in `args`, never as section keys, so no server default ever governs a run
+# (spec 0016 section 4.2 rule 1).
+_ETABS_TIMEOUT_FLAGS = ("--timeout-fast", "--timeout-normal", "--timeout-long")
 _SAFE_ADAPTER = "safe-mcp"  # spec 0017 section 4.1
 _SAFE_PRODUCT = "SAFE"  # the one product the safe-mcp server drives (spec 0017 section 4.1)
 _SAP2000_ADAPTER = "sap2000-mcp"  # spec 0018 section 4.1
@@ -424,6 +427,9 @@ class ServerConfig(_Model):
                 raise ValueError("args must not enable the plans toolset (sequencing lives in the harness engine)")
             if _flag_present(value, "--host-instance") and _flag_value(value, "--host-mode") == "launch":
                 raise ValueError("args must not carry --host-instance in launch mode (attach by pid only)")
+            for flag in _ETABS_TIMEOUT_FLAGS:
+                if not _flag_present(value, flag):
+                    raise ValueError(f"args must contain {flag} (no server default ever governs a run)")
         if adapter == _SAFE_ADAPTER:
             toolsets = _flag_value(value, "--toolsets")
             if not toolsets:

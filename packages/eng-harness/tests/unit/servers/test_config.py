@@ -735,7 +735,8 @@ call_timeout_s = 10
 
 def _etabs(
     *,
-    args: str = '"serve", "--toolsets", "core,read"',
+    args: str = '"serve", "--toolsets", "core,read", "--timeout-fast", "10", "--timeout-normal", "60", '
+    '"--timeout-long", "7200"',
     extra: str = "",
     roles: str | None = None,
     build: str | None = None,
@@ -764,7 +765,17 @@ def test_etabs_mcp_server_section(tmp_path: Path) -> None:
     server = load_servers_config(_write(tmp_path, _etabs())).servers["etabs_mcp"]
     assert (server.adapter, server.product, server.host_key) == ("etabs-mcp", "ETABS", "etabs")
     assert server.command == "/opt/etabs-mcp/etabs-mcp"
-    assert server.args == ("serve", "--toolsets", "core,read")
+    assert server.args == (
+        "serve",
+        "--toolsets",
+        "core,read",
+        "--timeout-fast",
+        "10",
+        "--timeout-normal",
+        "60",
+        "--timeout-long",
+        "7200",
+    )
     assert (server.build.server_commit, server.build.uv_lock_sha256, server.build.version) == (
         _ETABS_COMMIT,
         _ETABS_LOCK,
@@ -780,13 +791,22 @@ def test_etabs_mcp_server_section(tmp_path: Path) -> None:
     )
     # Attach is the server default: --host-instance without --host-mode attaches by pid.
     attached = load_servers_config(
-        _write(tmp_path, _etabs(args='"serve", "--toolsets", "core,read", "--host-instance", "4242"'))
+        _write(
+            tmp_path,
+            _etabs(
+                args='"serve", "--toolsets", "core,read", "--timeout-fast", "10", "--timeout-normal", "60", '
+                '"--timeout-long", "7200", "--host-instance", "4242"'
+            ),
+        )
     ).servers["etabs_mcp"]
     assert attached.args[-1] == "4242"
     explicit = load_servers_config(
         _write(
             tmp_path,
-            _etabs(args='"serve", "--toolsets", "core,read", "--host-mode", "attach", "--host-instance", "4242"'),
+            _etabs(
+                args='"serve", "--toolsets", "core,read", "--timeout-fast", "10", "--timeout-normal", "60", '
+                '"--timeout-long", "7200", "--host-mode", "attach", "--host-instance", "4242"'
+            ),
         )
     ).servers["etabs_mcp"]
     assert explicit.args[-1] == "4242"
@@ -794,6 +814,7 @@ def test_etabs_mcp_server_section(tmp_path: Path) -> None:
 
 _ETABS_FORBIDDEN = [
     (_etabs(extra='toolsets = ["core", "plans"]'), "servers.etabs_mcp.toolsets", "plans"),
+    (_etabs(args='"serve", "--toolsets", "core,read"'), "servers.etabs_mcp.args", "--timeout-fast"),
     (_etabs(args='"serve", "--toolsets", "core,read,plans"'), "servers.etabs_mcp.args", "plans"),
     (_etabs(args='"serve", "--toolsets=core,plans"'), "servers.etabs_mcp.args", "plans"),
     (_etabs(args='"serve", "--toolsets", "--host-mode", "launch"'), "servers.etabs_mcp.args", "--toolsets"),

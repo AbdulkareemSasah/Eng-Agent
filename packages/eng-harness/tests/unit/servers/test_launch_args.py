@@ -105,7 +105,8 @@ def test_etabs_argv_has_no_call_timeout_or_audit(tmp_path: Path) -> None:
 [servers.etabs_mcp]
 adapter = "etabs-mcp"
 command = "/opt/etabs-mcp"
-args = ["serve", "--toolsets", "core,read", "--host-mode", "launch", "--timeout-long", "7200"]
+args = ["serve", "--toolsets", "core,read", "--host-mode", "launch", "--timeout-fast", "10",
+        "--timeout-normal", "60", "--timeout-long", "7200"]
 client_grace_s = 5
 build = {{ server_commit = "{COMMIT}", uv_lock_sha256 = "{SHA}", version = "0.1.0" }}
 host_key = "etabs"
@@ -124,6 +125,10 @@ call_timeout_s = 90
         "core,read",
         "--host-mode",
         "launch",
+        "--timeout-fast",
+        "10",
+        "--timeout-normal",
+        "60",
         "--timeout-long",
         "7200",
         "--include-unverified",
