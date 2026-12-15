@@ -72,6 +72,32 @@ def blob_oid(repo: Path, commit: str, relative_path: str) -> str:
     return git(repo, "rev-parse", f"{commit}:{relative_path}").strip()
 
 
+def make_commit_repo(tmp_path: Path) -> tuple[Path, Path]:
+    """A valid log worktree plus a `[tasklog]` harness.toml naming it (plan 0015 T8)."""
+    repo, worktree = make_log_worktree(tmp_path, "valid")
+    (repo / "harness.toml").write_text(
+        f'[tasklog]\nworktree = "{worktree.as_posix()}"\n'
+        'integration_branch = "build/v1"\n'
+        'policy = "full"\n'
+        "require_task = true\n",
+        encoding="utf-8",
+    )
+    return repo, worktree
+
+
+def main_checkout_state(repo: Path) -> tuple[str, str, bytes, str]:
+    """HEAD, branch, main index bytes and porcelain status of the owner's checkout (spec 0015 AC14)."""
+    index = Path(git(repo, "rev-parse", "--git-path", "index").strip())
+    if not index.is_absolute():
+        index = repo / index
+    return (
+        git(repo, "rev-parse", "HEAD"),
+        git(repo, "symbolic-ref", "HEAD"),
+        index.read_bytes(),
+        git(repo, "--no-optional-locks", "status", "--porcelain"),
+    )
+
+
 def remove_loose_object(repo: Path, oid: str) -> None:
     """Delete the loose object `oid` of a non-bare repository so Git can no longer read its content."""
     (repo / ".git" / "objects" / oid[:2] / oid[2:]).unlink()

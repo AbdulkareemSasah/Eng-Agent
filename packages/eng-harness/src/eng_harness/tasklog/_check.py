@@ -2,9 +2,10 @@
 
 Purpose: `check_task_file` runs the task-level rules over one `records.jsonl` (chain and seq, the request, missing
 capabilities, closed tasks, STORY.md, the guard re-run, the number and encoding warnings and the open-task age),
-`check_session` runs TLC005 over the tasks opened since a date, and `close_refusals` gives the TLC002 and TLC004
-refusals that `close` applies to the records it is about to close. Checks are read-only and return `Finding`s; a
-finding names a rule, a task and a short reason, never the text of a record.
+`check_session` runs TLC005 over the tasks opened since a date, `check_staged` runs TLC008 over the staged paths,
+and `close_refusals` gives the TLC002 and TLC004 refusals that `close` applies to the records it is about to close.
+Checks are read-only and return `Finding`s; a finding names a rule, a task and a short reason, never the text of a
+record.
 Units: `seq` counts from `SEQ_MIN`; times are timezone-aware UTC datetimes.
 Errors: none raised for a failed check; an unreadable line is a TLC001 finding.
 Limit: the append-only comparison with the worktree's HEAD is not implemented here. `_worktree._git` returns text
@@ -34,8 +35,9 @@ from eng_harness.tasklog._records import (
     WithheldAfter,
 )
 from eng_harness.tasklog._render import render_story
+from eng_harness.tasklog._worktree import _git
 
-__all__ = ["Finding", "check_session", "check_task_file", "close_refusals", "task_files"]
+__all__ = ["Finding", "check_session", "check_staged", "check_task_file", "close_refusals", "task_files"]
 
 _LF = b"\n"
 """Line terminator of the log files (spec 0015 4.2)."""
@@ -65,6 +67,14 @@ _NUMBER_IN_TEXT = re.compile(r"\b\d+(?:\.\d+)?\s?(?:%|[A-Za-z]+)|\b\d+\.\d+\b")
 """A digit followed by a unit token, or a decimal number (TLW001, spec 0015 4.3 numbers rule)."""
 _RECORDS = TypeAdapter(TaskRecord)
 """Validates task-record lines (spec 0015 4.3)."""
+_STAGED_TASK_PATH = re.compile(
+    r"tasklog/tasks/[0-9]{4}/[0-9]{2}/(task_[0-9A-Z]+)/(?:records\.jsonl|STORY\.md)", re.ASCII
+)
+"""A staged path of one named task folder: its `records.jsonl` or `STORY.md` only (TLC008, spec 0015 4.10)."""
+_STAGED_ANY_TASK = re.compile(r"tasklog/tasks/[0-9]{4}/[0-9]{2}/(task_[0-9A-Z]+)/", re.ASCII)
+"""The task folder a staged path belongs to, when it sits under `tasklog/tasks/` (TLC008, spec 0015 4.10)."""
+_GIT_OK = 0
+"""Exit code of a successful git invocation."""
 
 
 @dataclass(frozen=True)
@@ -290,6 +300,37 @@ def check_session(worktree: Path, since: str) -> tuple[Finding, ...]:
         if any(isinstance(record, TaskClosed | Handoff) for record in records):
             continue
         findings.append(Finding("TLC005", task_id, "opened in the session, neither closed nor handed off"))
+    return tuple(findings)
+
+
+def _staged_task_id(path: str, named: Sequence[str]) -> str:
+    """The task a staged `path` belongs to: its folder's task, else the first named task, else empty (TLC008)."""
+    match = _STAGED_ANY_TASK.match(path)
+    if match is not None:
+        return match.group(1)
+    return named[0] if named else ""
+
+
+def check_staged(worktree: Path, task_ids: Sequence[str]) -> tuple[Finding, ...]:
+    """TLC008: only the named tasks' log files under `tasklog/` are staged in the worktree (spec 0015 4.10).
+
+    An empty index passes. A staged path outside a named task folder, or a file of a named task folder that is
+    neither `records.jsonl` nor `STORY.md`, is one finding naming the path, never its contents.
+    """
+    result = _git(worktree, "diff", "--cached", "--name-only", "-z")
+    if result.returncode != _GIT_OK:
+        first = task_ids[0] if task_ids else ""
+        return (Finding("TLC008", first, "staged changes cannot be read"),)
+    findings: list[Finding] = []
+    named = set(task_ids)
+    for path in result.stdout.split("\0"):
+        if not path:
+            continue
+        match = _STAGED_TASK_PATH.fullmatch(path)
+        if match is None or match.group(1) not in named:
+            findings.append(
+                Finding("TLC008", _staged_task_id(path, task_ids), f"staged path is not a named task log: {path}")
+            )
     return tuple(findings)
 
 

@@ -921,7 +921,7 @@ _ETABS_EXPECTED: dict[str, tuple[str, str, str, str, str, str | None, str | None
     "etabs_set_run_cases": ("write", "call", "write", "plain", "never", None, "run_flags"),
     "etabs_delete_analysis_results": ("write", "call", "write", "unlock", "approved", None, "locked"),
     "etabs_run_design": ("design", "long", "write", "design", "never", None, "design_results"),
-    "etabs_get_design_results": ("read", "call", "read", "plain", "never", None, None),
+    "etabs_get_design_results": ("read", "call", "read", "plain", "never", "harness.csi_design_results/1", None),
     "etabs_get_shear_wall_design_results": ("read", "call", "read", "plain", "never", None, None),
     "etabs_get_slab_design_results": ("read", "call", "read", "plain", "never", None, None),
     "etabs_list_design_combinations": ("read", "call", "read", "plain", "never", None, None),

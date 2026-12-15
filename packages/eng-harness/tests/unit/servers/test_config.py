@@ -1662,3 +1662,26 @@ def test_revit_mcp_forbidden_options(tmp_path: Path) -> None:
         with pytest.raises(ConfigError, match=match) as caught:
             load_servers_config(_write(tmp_path, text))
         assert caught.value.key == key, text
+
+
+def test_revit_mcp_toolsets_and_instance(tmp_path: Path) -> None:
+    """B-761: empty toolsets refused; a pid host_instance accepted, a non-pid refused; workspace is revit-mcp only."""
+    for text in (
+        _revit_mcp(toolsets="[]"),
+        _revit_mcp().replace('toolsets = ["core", "read", "structure_read"]\n', ""),
+    ):
+        with pytest.raises(ConfigError, match="toolsets") as caught:
+            load_servers_config(_write(tmp_path, text))
+        assert caught.value.key == "servers.revit.toolsets", text
+    server = load_servers_config(
+        _write(tmp_path, _revit_mcp(extra='host_instance = "4242"\nworkspace = "/opt/ws"'))
+    ).servers["revit"]
+    assert server.host_instance == "4242"
+    assert server.workspace == "/opt/ws"
+    for extra in ('host_instance = "abc"', 'host_instance = "0"', 'host_instance = "-1"', 'workspace = "relative/ws"'):
+        with pytest.raises(ConfigError) as caught:
+            load_servers_config(_write(tmp_path, _revit_mcp(extra=extra)))
+        assert caught.value.key in ("servers.revit.host_instance", "servers.revit.workspace"), extra
+    with pytest.raises(ConfigError) as caught:
+        load_servers_config(_write(tmp_path, _minimal(extra='workspace = "/opt/ws"')))
+    assert caught.value.key == "servers.csi.workspace"

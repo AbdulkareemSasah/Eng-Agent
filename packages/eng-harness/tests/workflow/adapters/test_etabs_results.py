@@ -11,7 +11,7 @@ a missing module fails the test.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from eng_contract.envelope import FailureEnvelope, SuccessEnvelope
@@ -92,6 +92,64 @@ DESIGN_STEEL = [
         "verdict": "Pass",
     },  # the `verdict` key is stripped by the host: design stays raw, never a verdict
 ]
+DESIGN_STEEL_ROWS = [
+    {
+        "frame": "F1",
+        "section": "C40x40",
+        "combo": "ULS",
+        "station_mm": 0.0,
+        "ratio": 0.82,
+        "verdict": "Pass",
+    },
+    {
+        "frame": "F2",
+        "section": "C40x40",
+        "combo": "ULS",
+        "station_mm": 0.0,
+        "ratio": 1.25,
+        "verdict": "Fail",
+    },
+]  # synthetic rows: one ratio under the test limit 1.0 and one over it, verdict keys stripped by the fake
+DESIGN_CONCRETE_ROWS = [
+    {
+        "frame": "F1",
+        "section": "C40x40",
+        "combo": "ULS",
+        "station_mm": 0.0,
+        "top_area_mm2": 800.0,
+        "bot_area_mm2": 800.0,
+        "verdict": "Pass",
+    },
+]
+DESIGN_STEEL_STORED = [
+    {
+        "frame": "F1",
+        "section": "C40x40",
+        "combo": "ULS",
+        "station_mm": 0.0,
+        "ratio": 0.82,
+        "source": "host",
+    },
+    {
+        "frame": "F2",
+        "section": "C40x40",
+        "combo": "ULS",
+        "station_mm": 0.0,
+        "ratio": 1.25,
+        "source": "host",
+    },
+]  # the fake strips verdict keys and tags each row `source: host`; the reader stores the rows unchanged
+DESIGN_CONCRETE_STORED = [
+    {
+        "frame": "F1",
+        "section": "C40x40",
+        "combo": "ULS",
+        "station_mm": 0.0,
+        "top_area_mm2": 800.0,
+        "bot_area_mm2": 800.0,
+        "source": "host",
+    },
+]
 
 
 def _seed_results() -> dict[str, Any]:
@@ -109,6 +167,17 @@ def _seed_results() -> dict[str, Any]:
         },
         "design_results": {"steel": [dict(row) for row in DESIGN_STEEL], "concrete": []},
         "design_combos": {"steel": ["ULS"], "concrete": ["ULS"]},
+    }
+
+
+def _seed_design_kinds() -> dict[str, Any]:
+    """`_seed_results` with synthetic steel and concrete design rows for AC28."""
+    return {
+        **_seed_results(),
+        "design_results": {
+            "steel": [dict(row) for row in DESIGN_STEEL_ROWS],
+            "concrete": [dict(row) for row in DESIGN_CONCRETE_ROWS],
+        },
     }
 
 
@@ -238,8 +307,9 @@ def test_design_results_raw(
             model="m",
         )
         assert isinstance(rows, SuccessEnvelope), rows
-        assert rows.kind == "harness.run_output/1"
-        (row,) = _value(rows)["data"]["items"]
+        assert rows.kind == "harness.csi_design_results/1"
+        stored: Any = rows.data
+        (row,) = stored["rows"]
         assert row["source"] == "host"
         assert row["frame"] == "F1"
         assert row["ratio"] == 0.82
@@ -264,6 +334,111 @@ def test_design_results_raw(
         assert caught.value.evidence == ("EG-1",)
 
     _run(tmp_path, control, store, run_dir, clock, ids, _seed_results(), body)
+
+
+def test_design_results_stored_as_csi_rows(
+    tmp_path: Path,
+    control: Path,
+    store: ResultStore,
+    run_dir: Path,
+    clock: FixedClock,
+    ids: SeededIdSource,
+) -> None:
+    """AC28: design rows store raw as `harness.csi_design_results/1` and feed `host_design_verdicts` per row."""
+    from eng_harness.adapters.etabs_mcp._tools import RESULT_READERS
+
+    assert "etabs_get_design_results" in RESULT_READERS
+
+    async def body(rig: Rig) -> None:
+        from eng_contract.envelope import Provenance
+
+        from eng_harness._calc._approvals import ApprovalsFile
+        from eng_harness._calc._port import CalcSettings, HarnessCalcPort
+        from eng_harness.calcs import REGISTRY
+        from eng_harness.calcs.edit_cycle.host_design_verdicts import BASIS_FIELDS
+        from eng_harness.kinds.csi import CsiRows
+        from eng_harness.ports import RunClass
+
+        producer = Provenance(
+            tool="test/etabs-results", tool_version="1", inputs={}, started_at=clock.now(), duration_ms=0
+        )
+        basis = store.put(
+            "basis.design_basis/1",
+            {
+                "template": None,
+                "fields": {
+                    "limits.ratio_limit_ratio": {
+                        "value": 1.0,
+                        "unit": "1",
+                        "source": "engineer:test@2026-01-01T00:00:00.000Z",
+                        "confirmed": True,
+                        "citation": None,
+                    }
+                },
+            },
+            producer,
+        )
+        approvals = ApprovalsFile.model_validate({"schema": 1, "approvals": [], "withdrawn": []})
+        calc = HarnessCalcPort(
+            REGISTRY,
+            approvals,
+            store,
+            CalcSettings(max_items=100),
+            RunClass.TRIAL,
+            clock,
+            ids,
+            basis_fields={"harness.host_design_verdicts": BASIS_FIELDS},
+        )
+
+        def verdicts_of(ref: str, kind: str) -> list[dict[str, Any]]:
+            verdicts = calc.run(
+                "harness.host_design_verdicts",
+                {"results": {"$ref": ref}, "kind": kind, "basis": {"$ref": basis.result_id}},
+            )
+            assert isinstance(verdicts, SuccessEnvelope), verdicts
+            assert verdicts.kind == "harness.host_design_verdicts/1"
+            stored: Any = store.payload(verdicts.result_id)["verdicts"]
+            assert isinstance(stored, list)
+            return stored
+
+        steel = await rig.port.call(
+            "etabs_get_design_results",
+            {"model": "m", "kind": "steel"},
+            op_id="op-dr-steel",
+            model="m",
+        )
+        assert isinstance(steel, SuccessEnvelope), steel
+        assert steel.kind == "harness.csi_design_results/1"
+        assert store.get(steel.result_id).kind == "harness.csi_design_results/1"
+        assert steel.data == {"rows": DESIGN_STEEL_STORED}
+        CsiRows.model_validate(steel.data)
+        for row in DESIGN_STEEL_STORED:
+            assert not any(key.lower() in ("pass", "fail", "status_ok", "verdict", "ok_ratio") for key in row)
+        steel_verdicts = verdicts_of(steel.result_id, "steel")
+        assert [v["status"] for v in steel_verdicts] == ["PASS", "FAIL"]
+        assert [(v["subject"]["id"], v["subject"]["case"], v["ratio"], v["ratio_limit"]) for v in steel_verdicts] == [
+            ("F1", "ULS", 0.82, 1.0),
+            ("F2", "ULS", 1.25, 1.0),
+        ]
+        assert [v["source"] for v in steel_verdicts] == ["host", "host"]
+
+        concrete = await rig.port.call(
+            "etabs_get_design_results",
+            {"model": "m", "kind": "concrete"},
+            op_id="op-dr-concrete",
+            model="m",
+        )
+        assert isinstance(concrete, SuccessEnvelope), concrete
+        assert concrete.kind == "harness.csi_design_results/1"
+        assert concrete.data == {"rows": DESIGN_CONCRETE_STORED}
+        CsiRows.model_validate(concrete.data)
+        concrete_verdicts = verdicts_of(concrete.result_id, "concrete")
+        assert [v["status"] for v in concrete_verdicts] == ["NEEDS_ENGINEER"]
+        assert [v["ratio"] for v in concrete_verdicts] == [None]
+        assert concrete_verdicts[0]["subject"]["id"] == "F1"
+        assert concrete_verdicts[0]["ratio_limit"] == 1.0
+
+    _run(tmp_path, control, store, run_dir, clock, ids, _seed_design_kinds(), body)
 
 
 def test_read_timeout_has_no_effect(
@@ -391,6 +566,20 @@ def test_result_mappers() -> None:
     with pytest.raises(ContractError) as caught:
         drifts(_body("story_drifts", [{**DRIFTS[0], "drift_ratio": -0.1}]), binding, drift_args)
     assert caught.value.detail.host_code == "UNEXPECTED_REPLY"
+
+    design = tools.RESULT_READERS["etabs_get_design_results"]
+    design_args = tools.GetDesignResultsArgs(model="m", kind="steel")
+    design_payload, _ = design(_body("design_results", DESIGN_STEEL), binding, design_args)
+    assert design_payload == {"rows": DESIGN_STEEL}
+    bad_bodies: list[dict[str, Any]] = [
+        {"ok": True, "kind": "etabs.design_results/1", "data": {}},
+        _body("design_results", cast(Any, ["not-a-row"])),
+    ]
+    for bad_body in bad_bodies:
+        with pytest.raises(ContractError) as caught:
+            design(bad_body, binding, design_args)
+        assert caught.value.detail.code is ErrorCode.HOST_ERROR
+        assert caught.value.detail.host_code == "UNEXPECTED_REPLY"
 
 
 def test_design_combinations_builder() -> None:
