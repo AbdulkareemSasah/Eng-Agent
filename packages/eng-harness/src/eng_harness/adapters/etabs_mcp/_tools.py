@@ -406,8 +406,23 @@ def _design_combinations(model: ListDesignCombinationsArgs, binding: Binding) ->
     return {"kind": model.kind}
 
 
+def _read_table(model: ReadTableArgs, binding: Binding) -> dict[str, JsonValue]:
+    """`etabs_read_table`: `convert_to_si` goes out only when asked.
+
+    The real server's `ReadTableInput.convert_to_si` defaults to `False`
+    (`tools/tables.py` at the pin), so sending `False` would only restate the
+    server default; omit it unless the caller asked for the conversion.
+    """
+    del binding
+    sent = {key: value for key, value in model.model_dump(mode="json").items() if key != "model" and value is not None}
+    if sent.get("convert_to_si") is not True:
+        sent.pop("convert_to_si", None)
+    return sent
+
+
 READ_BUILDERS: dict[str, Builder] = {
     "etabs_list_design_combinations": _builder(ListDesignCombinationsArgs, _design_combinations),
+    "etabs_read_table": _builder(ReadTableArgs, _read_table),
 }  # every other read sends its canonical arguments unchanged (`_send_all`)
 
 
