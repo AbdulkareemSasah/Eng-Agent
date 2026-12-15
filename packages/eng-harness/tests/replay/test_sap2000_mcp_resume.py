@@ -6,7 +6,7 @@ block. The next call restarts only the lost role against the persisted snapshot,
 of the cut `op_id` answers `NOT_FOUND` (nothing was ever applied under it), the write is sent
 once more with the same `op_id`, and the cycle completes without a repeated write. The closing
 write goes through the production tool port, so the T5 modules stay in this test's path.
-On machines without /proc these tests fail; the lead runs them on Linux.
+Runs on Linux and on Windows through the platform launcher (lane 7 fixtures).
 """
 
 import json
@@ -134,7 +134,12 @@ def test_crash_matrix(tmp_path: Path, store: ResultStore, cut: str) -> None:
             assert next(row for row in forces.rows if row.member == "F1").P_kN == -12.5
 
             frames = await call("sap_list_frames", {}, CallEffect.READ)
-            listed = frames.get("data")
+            reply = extract_raw_reply(frames)
+            assert not reply.is_error, cut
+            assert len(reply.json_texts) == 1, cut
+            body = reply.json_texts[0]
+            assert isinstance(body, dict), cut
+            listed = body.get("data")
             assert isinstance(listed, dict)
             items = listed.get("items")
             assert isinstance(items, list)
@@ -148,6 +153,15 @@ def test_crash_matrix(tmp_path: Path, store: ResultStore, cut: str) -> None:
             assert source.read_bytes() == b"model-v1"
 
             # The production port still writes after the crash and restart (the T5 path).
+            # Analysis locked the model, so the results go first (the documented unlock step).
+            unlocked = await manager.call(
+                "sap2000",
+                "main",
+                "sap_delete_analysis_results",
+                {"op_id": "op-unlock-1", "confirm": True},
+                CallEffect.WRITE,
+            )
+            assert not unlocked.is_error, cut
             port = _port(
                 _Binder(), case.make_sap2000_config(tmp_path, control), manager, store, tmp_path / "run", clock, ids
             )

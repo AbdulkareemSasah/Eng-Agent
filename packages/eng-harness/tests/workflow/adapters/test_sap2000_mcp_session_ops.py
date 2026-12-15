@@ -318,6 +318,12 @@ def test_interim_precondition_mapping() -> None:
     assert _mapped("PRECONDITION_FAILED", precondition="model_unlocked").code is ErrorCode.HOST_LOCKED
     assert _mapped("PRECONDITION_FAILED", precondition="host_owned").code is ErrorCode.CONFLICT
     assert _mapped("PRECONDITION_FAILED", precondition="host_visible").code is ErrorCode.CONFLICT
+    # Lane 9b: the real server emits model_path_ascii (run analysis on a non-ASCII model path); the
+    # contract names no such precondition, so it maps as on etabs-mcp (HOST_ERROR, precondition kept).
+    path_ascii = _mapped("PRECONDITION_FAILED", precondition="model_path_ascii")
+    assert path_ascii.code is ErrorCode.HOST_ERROR
+    assert path_ascii.host_code == "model_path_ascii"
+    assert path_ascii.retryable is False
 
 
 def test_unmapped_replies_are_internal_with_incident() -> None:

@@ -13,6 +13,7 @@ from eng_contract.errors import ContractError, ErrorCode, Precondition
 from eng_contract.ids import Clock, IdSource, ModelId, Timestamp
 from eng_contract.issues import CheckModelSummary, ModelIssue, Severity
 from eng_contract.kinds.issues import ModelCheck
+from eng_contract.kinds.issues import ModelCheck as ContractModelCheck
 from eng_contract.refs import parse_ref
 from eng_contract.store import ModelStateStore, ResultStore, Workspace
 from eng_contract.verdicts import Subject, SubjectKind
@@ -69,6 +70,7 @@ from eng_harness.adapters.sap2000_mcp._edits import SapToolPort
 from eng_harness.adapters.sap2000_mcp._errors import SapErrorMapper
 from eng_harness.adapters.sap2000_mcp._reconcile import SapReconciler
 from eng_harness.adapters.sap2000_mcp._session_ops import OpenedInstance, SapMcpSession, WorkingCopy
+from eng_harness.adapters.sap2000_mcp._state import ModelCheck as SapMcpModelCheck
 from eng_harness.adapters.sap2000_mcp._state import SapMcpStateReader
 from eng_harness.basis import BasisInvalid, StoreBasisPort
 from eng_harness.ctx import Preview, PreviewItem
@@ -452,7 +454,10 @@ class SapRunHostPort:
             else HostInstance(
                 instance_id=instance.instance_id,
                 pid=instance.pid,
-                process_started_at=instance.started_at,
+                # Lane 9b: process_started_at is the observed-at Timestamp (as on every sibling
+                # adapter); the inspector's OS start string (FILETIME digits, "<boot>:<start>")
+                # is not a Timestamp and never validated here.
+                process_started_at=instance.observed_at,
                 program="SAP2000",
             )
         )
@@ -476,11 +481,24 @@ class SapRunHostPort:
             raise ContractError(ErrorCode.PRECONDITION_FAILED, "not open", precondition=Precondition.model_open)
         started = self._clock.now()
         read = await self._reader.read()
-        payload = read.payloads["harness.model_check/1"].model_dump(mode="json")
+        # Lane 9b: the HostPort check envelope is the registered issues.model_check/1 (ports.py);
+        # the sap finding list (harness.model_check/1) is not in any harness registry, so storing
+        # it raised KindNotRegistered on every live run. The issues already are contract
+        # ModelIssues; the summary recounts them (clean means no errors, as the contract defines).
+        sap_check = read.payloads["harness.model_check/1"]
+        if not isinstance(sap_check, SapMcpModelCheck):
+            raise ContractError(ErrorCode.HOST_ERROR, "the sap check payload is not a sap ModelCheck")
+        errors = sum(issue.severity is Severity.ERROR for issue in sap_check.issues)
+        warnings = sum(issue.severity is Severity.WARNING for issue in sap_check.issues)
+        infos = sum(issue.severity is Severity.INFO for issue in sap_check.issues)
+        payload = ContractModelCheck(
+            summary=CheckModelSummary(errors=errors, warnings=warnings, infos=infos, clean=errors == 0),
+            issues=sap_check.issues,
+        ).model_dump(mode="json")
         return make_envelope(
             self._store,
             tool="sap2000-mcp/sap_check_model",
-            kind="harness.model_check/1",
+            kind="issues.model_check/1",
             payload=payload,
             summary={},
             reply={"ok": True},
@@ -523,7 +541,7 @@ class SapRunHostPort:
         return HostInstance(
             instance_id=instance.instance_id,
             pid=instance.pid,
-            process_started_at=instance.started_at,
+            process_started_at=instance.observed_at,  # lane 9b: see locate() above
             program="SAP2000",
         )
 
