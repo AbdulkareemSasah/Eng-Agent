@@ -208,6 +208,102 @@ The recorder stages its own copy and writes the name mapping in its private run 
 for client, project, and person identifiers before committing the recordings. Then run
 `uv run pytest tests/contract/test_idea_recordings.py -m recorded`.
 
+## IDEA StatiCa with idea-statica-mcp (plan 0020 T10b, spec 0020 §12)
+
+Run these checks in an attended owner session with a licensed IDEA StatiCa install, on an anonymized `.ideaCon`
+copy per step (never the original). Keep one log per session day at
+`packages/eng-harness/acceptance/logs/idea-statica-2026-12-<day>.md`: paste the doctor output and the command
+each step ran, what you looked at, the values or error texts you compared, and the outcome per item. Recordings
+the steps produce go under `acceptance/recordings/idea-statica-mcp-<build>/` after your review
+(`acceptance/recordings/README.md`); the log names the committed folder.
+
+One `[servers.idea]` section per route (`legacy21` and `rest` are different configurations, never `auto`):
+`adapter = "idea-statica-mcp"`, `command` = the absolute path of the installed `idea-statica-mcp` entry point,
+`args = ["--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"]` (the named server defaults,
+stated explicitly; size `--timeout-long` and the role's `call_timeout_s` from the calculation time L6 measures),
+`toolsets` = `core, file, read, edit, link, analysis, results` on `legacy21` and those plus `define` on `rest`,
+`host_instance` = the IDEA 21.x install directory or version on `legacy21`, `service_url` = a loopback URL on
+`rest` only when no service is installed, `audit_log = false`, `host_key = "idea"`, one `main` role with classes
+`["session", "call", "long"]`, and `[host_programs.idea]`. At the start of each route's session run
+`uv run --package eng-harness eng-harness --config <route-config> doctor` from `packages/eng-harness` and paste
+the output into the log: every row must be `ok` (the timeout rows warn) before you drive IDEA.
+
+- **L1 (the pin).** In the idea-statica-mcp checkout run `git status`, `git rev-parse HEAD` and
+  `Get-FileHash .\uv.lock -Algorithm SHA256`. The candidate pin to re-check is server commit
+  `5c154b5ae0a8c4c2052a2f7662b98c3c0a6c2ce1` on a dirty tree (four modified files) with `uv.lock` SHA-256
+  `ea32fd9a434b67fa3870c6c32437b620de4ed8f9b13bae662662082a176132f9`: a dirty tree or a different hash means the
+  pin is not yet clean, and recording against it proves nothing until the owner names the clean commit and the
+  allowlist and both configurations are re-pinned to it (a lead task, not a session edit). Then run the entry
+  point with `--version`, `--list-tools` and `--list-tools --include-unverified` once per installed IDEA version
+  (21.x, 24.x, 26.x as available), and again as `uv run --project <checkout> idea-statica-mcp` with the same
+  flags: both launch forms must answer. Record in the log: the clean commit, the lock hash, the version string,
+  the listed-tool count with and without `--include-unverified` per version (28 served on `legacy21`, 44 on
+  `rest`, the `view` toolset never served), and which launch forms answered.
+- **L2 (open, save, close).** On a copy, run
+  `uv run python acceptance/scripts/record_idea_statica.py --config <route-config> --model <copy.ideaCon>` and
+  keep its run folder. Look at the recorded exchanges (`idea_open_project`, the second open refused with
+  `CONFLICT`, the save without `confirm` refused, the confirmed save, the close) and, next to the copy, the
+  backup file the confirmed save wrote: open the copy and the backup in IDEA StatiCa and confirm they are the
+  same model. Repeat the script once in the same server process shape (run it again against a second copy) to
+  see repeated open/close behave. Record the model and backup file names and SHA-256 hashes before and after
+  (`Get-FileHash`), the backup contents verdict, and the two refusal codes.
+- **L3 (status lifecycle).** From the L2 recording and one hand session in the IDEA UI: note `model_revision`,
+  `dirty` and `analysis_current` on open; make one edit in the UI and save the copy by hand, then read the status
+  again (a second record run on the same copy); run the calculation (L6) and read the status once more. Confirm
+  `model_id` is stable, the revision bumps once per applied write, `dirty` clears only at `idea_check_model`,
+  `analysis_current` clears on every write, and the outside-change warning appears after your hand save. Record
+  the status reply at each point.
+- **L4 (loads by reference).** The record script writes no loads: put the reference load into the copy in the
+  IDEA UI (or by IOM import), then run the record script and read its `idea_list_load_effects` exchange against
+  the UI and against an IOM export of the same copy: units (kN, kN·m), member mapping, the sign rule (IG-2),
+  zero-effect handling, and what `forcesPercentageOnSegments`, `position` and `beamSegmentId` identify (IG-8,
+  IG-9). When the adapter's load write is wired (plan 0020 T7/T9), repeat the step with `idea_set_load_effects`
+  by reference instead of the UI and compare the read-back. Record the UI value, the IOM value and the reply
+  value side by side per load effect; any disagreement stops the session here.
+- **L5 (joint link).** On a copy with a joint bundle: store the joint link (UI or `idea_set_joint_link`), read
+  it back with `idea_get_joint_link`, and apply the matching bundle with `idea_apply_joint_loads`; then change
+  one bundle byte and apply again (the harness refuses with `CONFLICT` before sending, or the server reports
+  the stale fingerprint only in `idea_check_model` — whichever the live server does, record it), and try a
+  single-joint update against a typical connection (refused). Record the sidecar file the server wrote, the
+  bundle fingerprint in it, and each reply.
+- **L6 (calculation and verdicts).** Run the record script with `--calculate` on a copy with at least two
+  connections, once per route. Compare `idea_get_check_results` with the IDEA UI: the governing check and its
+  ratio, a zero or absent value beside a true status, the kernel messages verbatim, and the stale-results
+  refusal recorded before the calculation ran. Record the UI governing value and the reply's governing item per
+  connection, the elapsed calculation time (it sizes `--timeout-long` and `call_timeout_s` in both
+  configurations), and commit the reviewed recording, then run
+  `uv run pytest tests/contract/test_idea_statica_recordings.py::test_adapter_on_recordings` from
+  `packages/eng-harness`.
+- **L7 (timeouts and reconcile).** On a throwaway copy config only, set `--timeout-normal` (and for the
+  calculation `--timeout-long`) below the time the step in L6 took, then run the record script with
+  `--calculate`: record the error code and `op_id` (a write timeout is `TIMEOUT_UNKNOWN_OUTCOME`, a calculation
+  timeout `TIMEOUT_NO_EFFECT`), then decide the outcome with `idea_reconcile_operation` or a status read and
+  confirm nothing was written twice. In Task Manager, confirm the server's bridge or service child processes
+  are gone after the script ends. Restore the timeouts afterwards. Record the elapsed time, the codes, the
+  reconcile verdict and the process check.
+- **L8 (unsupported refusals).** Call one tool the pinned coverage marks unsupported on the connected version
+  (for example `idea_export_report` on `legacy21`) and one tool of a toolset that is not enabled (for example a
+  `view` tool): record the exact error code and message for each (`NOT_SUPPORTED_BY_VERSION` naming the reason,
+  `NOT_FOUND` for the hidden tool). Repeat on the other route if it is installed.
+- **L9 (licensing).** With no license seat free (sign out of the license, or use the machine that has none),
+  open the copy and run a calculation: record the exact error text, the elapsed time, and that the call ended
+  within the configured `call_timeout_s` instead of hanging. Free a seat again and confirm the same steps then
+  succeed.
+- **L10 (REST route).** Run the L2/L6 steps twice on `rest` copies: once with no `service_url` key (the server
+  auto-starts the installed Connection service) and once with `service_url` pointing at a service you started
+  yourself. After each script ends, check Task Manager: the auto-started service is stopped, your own service
+  is still running. Then export IOM from one copy and import it into a new copy (`idea_export_iom`,
+  `idea_import_iom`) and confirm the new copy opens with the same connections. Record which form each run used
+  and the process check after each.
+- **L11 (report, stiffness, templates on 24/26).** On a 24.x or 26.x copy: export a report
+  (`idea_export_report`) and open the produced file, read `idea_get_connection_stiffness`, export a connection
+  template (`idea_export_connection_template`) and list the templates (`idea_list_templates`). Record the
+  output file names and sizes and the stiffness reply.
+- **L12 (IOM create on 21.x).** On IDEA 21.1: create a project from IOM (`idea_create_project` /
+  `idea_import_iom`, the server's `CreateConProjFromIOM` path) into an empty folder and open the produced file
+  in the 21.1 UI; then try creating a project with no IOM input and record the refusal
+  (`NOT_SUPPORTED_BY_VERSION`). Record the produced file name and that the UI opened it.
+
 Plan 0009 T10b (providers; spec 0009 AC31 to AC35, AC45, AC48). Needs the owner's keyring and a local model endpoint; only the fakes have run these:
 26. `uv run python -m eng_harness.providers check` with the owner's keys in the keyring: one line per configured provider (`ok` with its latency, or the error code), no key or endpoint printed, and a non-zero exit when one fails.
 27. A shadow run whose released point has an evaluation record that no longer matches the provider's model version: the release is dropped (`provider_changed`), the point stays in shadow, and the run header lists the drop under `dropped_releases`.
