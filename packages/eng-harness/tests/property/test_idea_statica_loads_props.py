@@ -110,7 +110,7 @@ def test_structure_preserved(first: tuple[float, ...], second: tuple[float, ...]
         assert item.member_id == host_id
         assert item.position == position
         # Forces unchanged in kN / kN.m under the server boundary fields (AC7, B-780).
-        assert (item.n_kN, item.qy_kN, item.qz_kN) == (values[0], values[1], values[2])
-        assert (item.mx_kNm, item.my_kNm, item.mz_kNm) == (values[3], values[4], values[5])
+        assert (item.n_kn, item.qy_kn, item.qz_kn) == (values[0], values[1], values[2])
+        assert (item.mx_knm, item.my_knm, item.mz_knm) == (values[3], values[4], values[5])
         assert item.abs_position == 0.0
         assert item.force_in == 0

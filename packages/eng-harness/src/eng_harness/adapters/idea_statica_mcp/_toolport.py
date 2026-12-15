@@ -645,7 +645,7 @@ class IdeaStaticaToolPort(AdapterToolPort):
             binding = await self._binder.binding(self._host_key(), key, descriptor)
         sent: dict[str, Any] = {
             field: value
-            for field, value in validated.model.model_dump(mode="json", exclude_none=True).items()
+            for field, value in validated.model.model_dump(mode="json", by_alias=True, exclude_none=True).items()
             if field != "model"
         }
         effect = CallEffect.WRITE if descriptor.effect == "write" else CallEffect.READ
@@ -844,7 +844,13 @@ class IdeaStaticaToolPort(AdapterToolPort):
         binding = await self._binder.binding(self._host_key(), key, descriptor)
         canonical = self._store_result(
             descriptor,
-            {"value": validated.model.model_dump(mode="json", exclude_none=True) if validated is not None else {}},
+            {
+                "value": (
+                    validated.model.model_dump(mode="json", by_alias=True, exclude_none=True)
+                    if validated is not None
+                    else {}
+                )
+            },
             host=binding.host,
             inputs=validated.inputs if validated is not None else {},
             started=started,

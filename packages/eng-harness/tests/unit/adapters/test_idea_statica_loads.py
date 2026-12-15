@@ -105,11 +105,11 @@ def test_refs_resolved_converted(store: ResultStore) -> None:
     first, second = items
     assert (first.connection_id, first.load_effect_name) == (_GUID, "LE1")
     assert (first.member_id, first.position) == (7, 0.0)
-    assert (first.n_kN, first.qy_kN, first.qz_kN) == (10.0, 1.0, -2.0)
-    assert (first.mx_kNm, first.my_kNm, first.mz_kNm) == (0.5, 3.0, -4.0)
+    assert (first.n_kn, first.qy_kn, first.qz_kn) == (10.0, 1.0, -2.0)
+    assert (first.mx_knm, first.my_knm, first.mz_knm) == (0.5, 3.0, -4.0)
     assert (second.member_id, second.position) == (7, 1.0)
-    assert (second.n_kN, second.qy_kN, second.qz_kN) == (-10.0, -1.0, 2.0)
-    assert (second.mx_kNm, second.my_kNm, second.mz_kNm) == (-0.5, -3.0, 4.0)
+    assert (second.n_kn, second.qy_kn, second.qz_kn) == (-10.0, -1.0, 2.0)
+    assert (second.mx_knm, second.my_knm, second.mz_knm) == (-0.5, -3.0, 4.0)
     assert set(provenance) == {"effects.LE1.entries.0.row", "effects.LE1.entries.1.row"}
 
 

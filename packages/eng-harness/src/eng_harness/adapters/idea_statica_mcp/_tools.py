@@ -7,13 +7,11 @@ an approval (`with_confirm`, AC4). Units: load-effect forces are the server boun
 Errors: pydantic `ValidationError` (extra fields forbidden).
 """
 
-# ruff: noqa: N815  # field names are the server's fixed unit-suffixed wire names (n_kN, mx_kNm)
-
 from collections.abc import Mapping
 from typing import Annotated, Any, Literal
 
-from eng_contract.params import ParamModel, eng_param
-from pydantic import Field, JsonValue
+from eng_contract.params import ParamModel, ParamSpec
+from pydantic import ConfigDict, Field, JsonValue
 
 __all__ = [
     "ARGS_MODELS",
@@ -84,18 +82,24 @@ class CheckModelInput(ParamModel):
 
 
 class LoadEffectItem(ParamModel):
-    """One `idea_set_load_effects` item: member-end internal forces in kN and kN.m, stored as given."""
+    """One `idea_set_load_effects` item: member-end internal forces in kN and kN.m, stored as given.
+
+    The attributes are snake_case; the server's fixed unit-suffixed wire names (`n_kN`, `mx_kNm`, ...)
+    are the pydantic aliases, so serialization by alias keeps the wire payload byte-identical.
+    """
+
+    model_config = ConfigDict(populate_by_name=True)
 
     connection_id: str = Field(pattern=_GUID)
     load_effect_name: str
     member_id: int = Field(gt=0)
     position: float = Field(ge=0, le=1)
-    n_kN: float = eng_param(unit="kN")
-    qy_kN: float = eng_param(unit="kN")
-    qz_kN: float = eng_param(unit="kN")
-    mx_kNm: float = eng_param(unit="kN.m")
-    my_kNm: float = eng_param(unit="kN.m")
-    mz_kNm: float = eng_param(unit="kN.m")
+    n_kn: float = Field(alias="n_kN", json_schema_extra=ParamSpec(unit="kN"))
+    qy_kn: float = Field(alias="qy_kN", json_schema_extra=ParamSpec(unit="kN"))
+    qz_kn: float = Field(alias="qz_kN", json_schema_extra=ParamSpec(unit="kN"))
+    mx_knm: float = Field(alias="mx_kNm", json_schema_extra=ParamSpec(unit="kN.m"))
+    my_knm: float = Field(alias="my_kNm", json_schema_extra=ParamSpec(unit="kN.m"))
+    mz_knm: float = Field(alias="mz_kNm", json_schema_extra=ParamSpec(unit="kN.m"))
     abs_position: float = 0.0
     force_in: int = 0
 

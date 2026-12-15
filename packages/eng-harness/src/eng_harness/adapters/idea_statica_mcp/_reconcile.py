@@ -398,7 +398,7 @@ class _HostReadCaller:
 
 def _sent_from_model(model: Any) -> list[dict[str, Any]] | None:
     """The sent load-effect items of a lost write's canonical model, or `None` when unreadable."""
-    dump = model.model_dump(mode="json") if hasattr(model, "model_dump") else model
+    dump = model.model_dump(mode="json", by_alias=True) if hasattr(model, "model_dump") else model
     if not isinstance(dump, Mapping):
         return None
     items = dump.get("items") or dump.get("load_effects")

@@ -103,7 +103,18 @@ _BOUNDARY_FIELDS: Mapping[str, str] = {
     "my": "my_kNm",
     "mz": "mz_kNm",
 }
-_LITERAL_FORCE_KEYS = frozenset(COMPONENT_FIELDS.values()) | frozenset(_BOUNDARY_FIELDS.values())
+# The `LoadEffectItem` attribute behind each boundary (wire) field: snake_case names, aliases aside.
+_ATTRIBUTE_FIELDS: Mapping[str, str] = {
+    "n": "n_kn",
+    "qy": "qy_kn",
+    "qz": "qz_kn",
+    "mx": "mx_knm",
+    "my": "my_knm",
+    "mz": "mz_knm",
+}
+_LITERAL_FORCE_KEYS = (
+    frozenset(COMPONENT_FIELDS.values()) | frozenset(_BOUNDARY_FIELDS.values()) | frozenset(_ATTRIBUTE_FIELDS.values())
+)
 _MEMBER_END_KIND = "forces.member_end/1"
 _GUID = r"^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$"
 
@@ -494,7 +505,7 @@ def compare_readback(
         got = canonical_segment(segment)
         for component in FORCE_COMPONENTS:
             boundary = _BOUNDARY_FIELDS[component]
-            wanted = float(getattr(item, boundary))
+            wanted = float(getattr(item, _ATTRIBUTE_FIELDS[component]))
             actual = float(got[boundary])
             scale = abs(wanted) if wanted != 0.0 else 1.0
             if abs(actual - wanted) > tolerance_ratio * scale:
