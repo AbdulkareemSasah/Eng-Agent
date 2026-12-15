@@ -202,13 +202,16 @@ _SAFE_TIMEOUT_FLAGS = ("--timeout-fast", "--timeout-normal", "--timeout-long")
 # Toolsets the harness never enables (spec 0017 section 4.1 rule 3: sequencing lives in the harness engine).
 _SAFE_REFUSED_TOOLSETS = frozenset({"plans", "view", "host_design"})
 # Flags a sap2000-mcp section must never carry in `args` (spec 0018 section 4.1 rule 3: runs launch what they
-# close, keep the server backup on, and never address an instance the run did not launch or the engineer's own).
+# close, keep the server backup on, and never address an instance the run did not launch or the engineer's own;
+# `--allow-classical-ini-preset` would let the server rewrite the owner's SAP2000 ini at launch).
 _SAP2000_FORBIDDEN_ARGS = (
     "--allow-replace-model",
     "--keep-host-on-exit",
     "--no-backup",
     "--host-instance",
     "--allow-view-on-attached",
+    "--allow-classical-ini-preset",
+    "--no-include-unverified",
 )
 # The server-side timeouts travel in `args`, never as section keys, so no server default ever governs a run.
 _SAP2000_TIMEOUT_FLAGS = ("--timeout-fast", "--timeout-normal", "--timeout-long")
@@ -455,6 +458,12 @@ class ServerConfig(_Model):
                 if not _flag_present(value, flag):
                     raise ValueError(f"args must contain {flag} (no server default ever governs a run)")
         if adapter == _SAP2000_ADAPTER:
+            for flag in ("--toolsets", "--host-mode", *_SAP2000_TIMEOUT_FLAGS):
+                occurrences = sum(1 for arg in value if arg == flag or arg.startswith(flag + "="))
+                if occurrences > 1:
+                    # This validator reads the first occurrence while the server's argparse takes the
+                    # last, so a repeated flag could smuggle a different value past the checks below.
+                    raise ValueError(f"args must not repeat {flag} (the validator reads the first, argparse the last)")
             toolsets = _flag_value(value, "--toolsets")
             if not toolsets:
                 # Without --toolsets the server default enables the plans toolset, which the harness never serves.
@@ -468,6 +477,14 @@ class ServerConfig(_Model):
             for flag in _SAP2000_TIMEOUT_FLAGS:
                 if not _flag_present(value, flag):
                     raise ValueError(f"args must contain {flag} (no server default ever governs a run)")
+            if "--include-unverified" not in value:
+                # The server lists only verified tools without it, and no sap2000-mcp tool is verified
+                # at the pinned commit, so a section without the flag gets an empty tools/list and
+                # every run stops at the build check (lane 9b, observed on the real server).
+                raise ValueError(
+                    "args must contain --include-unverified (the server lists only verified tools "
+                    "without it, and none is verified at the pinned commit)"
+                )
         if adapter == _IDEA_STATICA_ADAPTER:
             _idea_statica_args(value)
         if adapter == _GENERIC_ADAPTER:

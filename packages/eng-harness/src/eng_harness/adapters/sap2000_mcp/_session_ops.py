@@ -1,7 +1,8 @@
 """SAP2000 launch, open, save and restore on the single main role (plan 0018 T3; spec 0018 4.2, AC6 to AC8).
 
 One server process drives one SAP2000 instance for its whole life: no tool takes a `target`, so the
-session learns the bound pid from `sap_get_server_info`, confirms it by before/after snapshot,
+session learns the bound pid from `sap_get_server_info` (the real server launches its instance at bind,
+before it serves anything, so no before/after process diff can confirm it; spec 0018 section 4.2),
 locks it, and records the launch in the guard. `working_copy` copies the `.SDB` bytes (a hash-equal
 copy), opens the copy, and records the present units with the server's own model id as evidence
 only (ADR-0032 stays authoritative). Every write carries a fresh ledger `op_id` through to the
@@ -82,10 +83,18 @@ class SapMcpSession:
         return self._inspector.alive(ProcessIdentity(instance.pid, instance.started_at, instance.exe_name))
 
     async def launch(self, observed_at: Timestamp) -> OpenedInstance:
-        """Bind the server's instance: snapshot, read its pid, confirm it, lock it, record the launch."""
-        before = self._guard.snapshot()
+        """Bind the server's instance: read its pid, confirm it through the inspector, lock and record it.
+
+        Lane 9b: the real server launches its host at bind, before serving (the preflight has usually
+        started it already), so the pid is already running when this reads it; confirming the named
+        pid itself, not a before/after diff, is what spec 0018 section 4.2 prescribes.
+        """
         pid = _bound_pid(await self._call("sap_get_server_info", {}, CallEffect.READ))
-        found = self._guard.identify_launch(before, named_pid=pid)
+        found = self._inspector.identity(pid)
+        if found is None or found.exe_name.casefold() != _EXE.casefold():
+            raise ContractError(
+                ErrorCode.CONFLICT, f"launched instance not identified: pid {pid} is not a running SAP2000"
+            )
         self._locks.acquire(_PROGRAM, found)
         self._guard.record_launch(self._sessions, found, visible=self._visible, server=self._server, role=_ROLE)
         return OpenedInstance(

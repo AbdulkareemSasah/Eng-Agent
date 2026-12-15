@@ -34,7 +34,12 @@ from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
 from eng_harness.adapters.sap2000_mcp import sap2000_mcp_allowlist
 from eng_harness.errors import ToolFailed
 from eng_harness.servers import CallEffect, ServerManager, ServersConfig, load_servers_config
-from eng_harness.servers._buildcheck import CheckoutObserved, observe_checkout, tool_list_fingerprint
+from eng_harness.servers._buildcheck import (
+    CheckoutObserved,
+    observe_checkout,
+    sap2000_checkout_path,
+    tool_list_fingerprint,
+)
 from eng_harness.servers._config import ServerConfig, _flag_value
 from eng_harness.servers._hostlock import default_lock_dir
 from eng_harness.servers._launcher import ProcessLauncher
@@ -706,14 +711,36 @@ def _etabs_checks(
 def _sap2000_checks(
     name: str, role: str, server: ServerConfig, facts: RoleFacts, allowlist: Allowlist | None, no_servers: bool = False
 ) -> list[Check]:
-    """sap2000-mcp build, status and fingerprint diagnostics (spec 0018 section 4.10)."""
+    """sap2000-mcp build, status and fingerprint diagnostics (spec 0018 section 4.10).
+
+    Lane 9b: when the section launches through `uv run --project <checkout>`, the pinned-build row also
+    compares that checkout's HEAD and `uv.lock` hash with the pin (spec 0018 section 4.1, Q8), as the
+    revit-mcp rows do; the installed-package form has no checkout to compare.
+    """
     commit = server.build.server_commit
     expected = allowlist.sasaah_commit if allowlist is not None else None
     lock = server.build.uv_lock_sha256
     build = f"commit {commit}, version {server.build.version}, uv_lock {lock[:12] if lock else lock}"
+    pinned_ok = commit == expected
     if commit != expected:
         build += f", expected {expected}" if expected else ", no allowlist is packaged for this adapter"
-    rows = [_row(f"sap2000-mcp pinned build {name}", "ok" if commit == expected else "fail", build)]
+    checkout_path = sap2000_checkout_path(server.args)
+    if checkout_path is not None:
+        observed = observe_checkout(checkout_path)
+        if observed.head is None:
+            pinned_ok = False
+            build += ", checkout HEAD cannot be read (no .git)"
+        elif observed.head != commit:
+            pinned_ok = False
+            build += f", checkout HEAD {observed.head} is not the pinned {commit}"
+        if observed.lock_sha256 != lock:
+            pinned_ok = False
+            build += (
+                ", checkout uv.lock differs from the pinned hash"
+                if observed.lock_sha256
+                else (", checkout uv.lock cannot be read")
+            )
+    rows = [_row(f"sap2000-mcp pinned build {name}", "ok" if pinned_ok else "fail", build)]
     rows.append(_sap2000_status(name, server, facts, no_servers))
     rows.append(_sap2000_fingerprint(name, role, facts, allowlist, no_servers))
     return rows

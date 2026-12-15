@@ -825,3 +825,68 @@ def test_revit_mcp_pins() -> None:
     assert failed.ok is False
     assert failed.reason is not None
     assert "fingerprint" in failed.reason.lower()
+
+
+_SAP2000_MCP_TOOLS: dict[str, Any] = {
+    "sap_get_server_info": {"type": "object"},
+    "sap_read_table": {"type": "object"},
+}
+
+
+def test_sap2000_mcp_pins() -> None:
+    """Lane 9b (spec 0018 section 4.1, Q8): the sap2000-mcp build check names the first cause of a mismatch
+    (checkout HEAD, the uv.lock hash, the server version, the tool list, the fingerprint), labels the build
+    with the commit and lock hash, and with no checkout (the installed-package form) runs the shared checks."""
+    from eng_harness.servers._buildcheck import CheckoutObserved, check_sap2000_mcp_build, sap2000_checkout_path
+
+    pin = BuildPin(server_commit=_REVIT_MCP_COMMIT, uv_lock_sha256=_REVIT_MCP_LOCK, version=_REVIT_MCP_VERSION)
+    pin = pin.model_copy(update={"sasaah_commit": pin.server_commit, "server_info_version": pin.version})
+    want = BuildExpectation(
+        sasaah_commit=_REVIT_MCP_COMMIT,
+        also_tested_commits=(),
+        tool_fingerprint=tool_list_fingerprint(_SAP2000_MCP_TOOLS),
+        tool_names=frozenset(_SAP2000_MCP_TOOLS),
+        product="SAP2000",
+        status_tool="sap_get_server_info",
+    )
+    seen = Observed(
+        exe_sha256="",
+        server_info=types.Implementation(name="sap2000-mcp", version=_REVIT_MCP_VERSION),
+        tools=_SAP2000_MCP_TOOLS,
+        status={},
+    )
+    checkout = CheckoutObserved(head=_REVIT_MCP_COMMIT, lock_sha256=_REVIT_MCP_LOCK, years=frozenset())
+    ok = check_sap2000_mcp_build("sap2000", pin, want, seen, checkout)
+    assert ok.ok is True
+    assert ok.reason is None
+    assert ok.build == f"{_REVIT_MCP_COMMIT[:12]}+{_REVIT_MCP_LOCK[:12]}"
+    wrong_version = replace(seen, server_info=types.Implementation(name="sap2000-mcp", version="0.2.0"))
+    missing_tool = replace(seen, tools={"sap_get_server_info": {"type": "object"}})
+    mismatches: list[tuple[str, CheckoutObserved, Observed, str]] = [
+        ("HEAD", replace(checkout, head=OTHER_COMMIT), seen, "head"),
+        ("no .git", replace(checkout, head=None), seen, ".git"),
+        ("uv.lock", replace(checkout, lock_sha256="0" * 64), seen, "uv.lock"),
+        ("version", checkout, wrong_version, "serverinfo"),
+        ("tool", checkout, missing_tool, "sap_read_table"),
+    ]
+    for label, observed_checkout, observed_server, keyword in mismatches:
+        failed = check_sap2000_mcp_build("sap2000", pin, want, observed_server, observed_checkout)
+        assert failed.ok is False, label
+        assert failed.reason is not None, label
+        assert keyword in failed.reason.lower(), label
+    stale = replace(want, tool_fingerprint="0" * 64)
+    failed = check_sap2000_mcp_build("sap2000", pin, stale, seen, checkout)
+    assert failed.ok is False
+    assert failed.reason is not None
+    assert "fingerprint" in failed.reason.lower()
+    # No checkout (installed-package form): the shared checks still run, and the version still fails.
+    unchecked = check_sap2000_mcp_build("sap2000", pin, want, seen, None)
+    assert unchecked.ok is True
+    failed = check_sap2000_mcp_build("sap2000", pin, want, wrong_version, None)
+    assert failed.ok is False
+    assert failed.reason is not None
+    assert "serverinfo" in failed.reason.lower()
+    # The checkout is the `--project` value of `uv run --project <checkout> sap2000-mcp`, either spelling.
+    assert sap2000_checkout_path(("run", "--project", "/srv/sap2000-mcp", "sap2000-mcp")) == Path("/srv/sap2000-mcp")
+    assert sap2000_checkout_path(("run", "--project=/srv/sap2000-mcp", "sap2000-mcp")) == Path("/srv/sap2000-mcp")
+    assert sap2000_checkout_path(("sap2000-mcp", "--host-mode", "launch")) is None

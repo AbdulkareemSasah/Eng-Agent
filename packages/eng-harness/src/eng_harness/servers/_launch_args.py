@@ -16,6 +16,10 @@ it): the server lists only `verified` tools without it, and no allowlisted tool 
 live `tools/list` would show the core toolset only and the build check would stop every run. The server's CLI
 has neither `--call-timeout-sec` nor `--audit-log` (its timeouts travel in `args`), so appending either would
 fail its argument parsing at startup; the role's `call_timeout_s` still bounds the client's wait.
+The sap2000-mcp argv (spec 0018 section 4.1) is `command` plus `args` only: the section's `args` already carry
+`--host-mode launch`, `--toolsets`, the three server timeouts and `--include-unverified` (validated at load;
+without the flag the server lists only verified tools, and none is verified at the pinned commit), and the real
+server has neither `--call-timeout-sec` nor `--audit-log` (argparse refuses both).
 Errors: none; a section that is not valid is refused when the configuration is loaded.
 """
 
@@ -26,6 +30,7 @@ from eng_harness.servers._config import (
     _ETABS_ADAPTER,
     _GENERIC_ADAPTER,
     _REVIT_MCP_ADAPTER,
+    _SAP2000_ADAPTER,
     RoleConfig,
     ServerConfig,
 )
@@ -70,6 +75,8 @@ def launch_argv(
         if "--include-unverified" not in config.args:
             argv.append("--include-unverified")
         return argv
+    if config.adapter == _SAP2000_ADAPTER:
+        return [config.command, *config.args]
     argv = [config.command, *config.args, "--call-timeout-sec", str(role.call_timeout_s)]
     if config.audit_log:
         audit = run_dir / "servers" / f"{server}-{role_name}-audit.jsonl"
