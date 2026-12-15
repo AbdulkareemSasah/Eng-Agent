@@ -229,3 +229,52 @@ L3. A full run on a copy of a real analysed model: the schedule against the engi
 L4. The SAFE stage on a prepared copy: load import with its replace semantics, analysis, the soil-pressure columns (SAFE L5, L6) and the punching dimensions (SAFE L8), the base-reaction sign (SAFE L7), and the equilibrium check.
 L5. The program comparisons PC-1 of the ACI plan section 4 against SAFE.
 L6. Decision-model suggestions with a real provider after spike S-07 (spec 0009 Q1).
+
+Plan 0015 T14 (task log; spec 0015 sections 4.5 to 4.7 and 4.10). Nothing here runs in CI. The owner runs
+every command himself in PowerShell from the repository root, with a `harness.toml` holding the `[tasklog]`
+section (spec 0015 4.6). In every item, `$tl` means `uv run --package eng-harness python -m eng_harness.tasklog`:
+1. PowerShell said-files (spec 0015 4.5.2, AC3): write the owner's words to a file with the file tool he
+   trusts, or in PowerShell `Set-Content -Encoding utf8 -Path .eng\tasklog\in\said.txt -Value "<owner words>"`,
+   then run `$tl open --said-file .eng\tasklog\in\said.txt --lang ar --title "<title>"`. He should see the task
+   id and the stored text echoed byte-exact (Arabic intact, no `?` runs) with its `text_sha256`. A file holding
+   invalid UTF-8 bytes (for example written by `[IO.File]::WriteAllBytes` with bytes `0xFF 0xFE`) is refused
+   with exit 3 and nothing is written.
+2. The sparse worktree on its local branch (spec 0015 AC13, 4.7): run
+   `git worktree add -b eng-tasklog .eng\tasklog\worktree` from the integration branch, then
+   `git -C .eng\tasklog\worktree sparse-checkout set --no-cone /tasklog/ /.gate/`, and point
+   `[tasklog] worktree` in `harness.toml` at `.eng\tasklog\worktree`. He should see
+   `git -C .eng\tasklog\worktree symbolic-ref HEAD` print `refs/heads/eng-tasklog` with no upstream
+   (`git -C .eng\tasklog\worktree rev-parse --abbrev-ref eng-tasklog@{upstream}` fails), only `tasklog` and
+   `.gate` in that folder, and `$tl status` accepted; the main checkout on its own branch, index and files
+   untouched by every command.
+3. The user-level push file (spec 0015 4.6, AC26): the owner writes
+   `%APPDATA%\eng-harness\tasklog-push.toml` himself holding `push = true`, `integration_branch = "build/v1"`
+   and `remote = "<the origin URL>"`, then runs `$tl status`. He should see `push=True` and his branch in the
+   status line. A copy of that file placed inside the repository and named through `APPDATA` is refused by
+   `$tl push` with exit 3 naming the inside-a-working-tree rule, and nothing is pushed.
+4. `install-hook` by the owner, and the shipped hook's SHA-256 (spec 0015 4.7, AC35): the owner himself runs
+   `$tl install-hook` (never the agent). He should see the hook path and a `sha256=` value; then
+   `(Get-FileHash <hook path> -Algorithm SHA256).Hash` lowercased equals that value and the `hook_sha256`
+   that `$tl status` prints, and `hook_in_place=True`. Running it again over the identical hook succeeds; a
+   different existing `pre-push` hook is refused and left unchanged.
+5. The hook interpreter on Windows (spec 0015 4.7): git runs the shipped `#!/usr/bin/env python3` hook through
+   the `sh` of Git for Windows. The owner runs `sh -c "python3 --version"` (in Git Bash, or the `sh.exe` under
+   his Git install) and should see a real `Python 3.x.y` line, not a shim or store-stub error. Then he makes
+   one log-only commit with `$tl commit --task <id>` and runs `$tl push`: the push succeeds. A mixed commit
+   (one source file changed in the log worktree) pushed by hand with `git push origin HEAD:refs/heads/build/v1`
+   is refused by the hook with `pre-push refused` naming the commit. If the hook cannot start, git fails the
+   push before anything is sent: put a working `python3` first on `PATH` and repeat this item.
+6. The interim push form (spec 0015 4.7, "Before the hook is installed", Q3): while item 4 is not done,
+   `$tl push` refuses for the missing hook and prints no push command. Instead the agent runs the checks
+   (including `$tl check --unpushed`) and prints the one push command for the owner; the owner runs that
+   command himself, in the log worktree, and should see a fast-forward update of `build/v1`. The agent never
+   runs it with the owner's login.
+7. Offline work (spec 0015 4.7, AC26): with the network off (or the remote unreachable), `$tl push` exits 3
+   naming the commits left local, and `$tl status` lists them under `unpushed:`. Logging, `commit` and
+   `check` need no network and keep working. Back online, `$tl push` pushes exactly those commits.
+8. Rotation and `withhold` (spec 0015 4.4, AC27): if a credential is found in a pushed line, the owner rotates
+   that credential at its provider first. Only then, with his consent in the live session, the agent runs
+   `$tl withhold --task <id> --seq <n> --field <f> --rule <r> --reason "<why>"`; the owner should see the one
+   `docs(tasklog): withhold <id>` commit, the `<withheld:<rule>:<12 hex>>` marker in place of the span in
+   `records.jsonl` and STORY.md (the original stays in the private history; never a force push), and
+   `$tl check --task <id>` passing clean. The owner then runs `$tl push` himself through the helper.
