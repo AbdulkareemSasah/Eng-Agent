@@ -388,7 +388,9 @@ def _collect(
             if isinstance(allow, Allowlist) and server.route is not None and allow.route != server.route:
                 allow = idea_statica_mcp_allowlist(server.route)
             role_name = next(iter(server.roles))
-            rows.extend(_idea_statica_checks(name, role_name, server, facts.get((name, role_name)) or missed, allow))
+            rows.extend(
+                _idea_statica_checks(name, role_name, server, facts.get((name, role_name)) or missed, allow, no_servers)
+            )
             continue
         if server.adapter == _REVIT_MCP_ADAPTER:
             # AC27: the checkout, pin, server-info, fingerprint, bound-instance, approval-mode,
@@ -542,7 +544,7 @@ def _idea_checks(
 
 
 def _idea_statica_checks(
-    name: str, role: str, server: ServerConfig, facts: RoleFacts, allowlist: Allowlist | None
+    name: str, role: str, server: ServerConfig, facts: RoleFacts, allowlist: Allowlist | None, no_servers: bool = False
 ) -> list[Check]:
     """idea-statica-mcp doctor rows (plan 0020 T10b; spec 0020 AC19, section 4.3).
 
@@ -559,17 +561,21 @@ def _idea_statica_checks(
     if commit != expected:
         build += f", expected {expected}" if expected else ", no allowlist is packaged for this adapter"
     rows = [_row(f"idea-statica-mcp pinned build {name}", "ok" if commit == expected and lock else "fail", build)]
-    status_row, info = _idea_statica_status(name, server, facts)
+    status_row, info = _idea_statica_status(name, server, facts, no_servers)
     rows.append(status_row)
-    rows.append(_standalone_fingerprint(name, role, facts, allowlist))
+    rows.append(_standalone_fingerprint(name, role, facts, allowlist, no_servers))
     rows.append(_idea_statica_route(name, server, info))
     rows.append(_idea_statica_timeout(name, role, server))
     return rows
 
 
-def _idea_statica_status(name: str, server: ServerConfig, facts: RoleFacts) -> tuple[Check, ServerInfo | None]:
+def _idea_statica_status(
+    name: str, server: ServerConfig, facts: RoleFacts, no_servers: bool = False
+) -> tuple[Check, ServerInfo | None]:
     """The `idea_get_server_info` row: parsed backend facts against the pin and the configured route."""
     title = f"{_IDEA_STATICA_STATUS_TOOL} {name}"
+    if no_servers:
+        return _row(title, "skip", _NO_SERVERS_DETAIL), None
     if facts.error is not None or facts.status is None:
         return _row(title, "fail", facts.error or f"{_IDEA_STATICA_STATUS_TOOL} gave no JSON object"), None
     if isinstance(facts.status.get("data"), dict) and facts.status.get("ok") is not True:

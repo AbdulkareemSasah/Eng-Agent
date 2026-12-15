@@ -2379,3 +2379,44 @@ def test_idea_statica_section(tmp_path: Path) -> None:
     code, gone = _run(doctor, config, deps, json_output=False, show_paths=False)
     assert code == 1
     assert "fail | server executable idea |" in gone
+
+
+def test_idea_statica_no_servers(tmp_path: Path) -> None:
+    """idea-statica-mcp under --no-servers: inspector never called, live rows skip, pinned build still runs."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist
+
+    allow = idea_statica_mcp_allowlist("legacy21")
+    exe = tmp_path / "idea-statica-mcp"
+    exe.write_bytes(b"synthetic idea-statica-mcp server")
+    install = tmp_path / "IDEA"
+    install.mkdir()
+    home = tmp_path / "home"
+    (home / ".local" / "state" / "eng" / "locks").mkdir(parents=True)
+    config = tmp_path / "harness.toml"
+    _write_idea_statica(
+        config,
+        str(exe),
+        str(install),
+        route="legacy21",
+        commit=allow.sasaah_commit,
+        host_instance="21.1",
+        service_url=None,
+    )
+    deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_NeverRoles(),
+        allowlist_for=lambda _adapter: allow,
+        inspector=_Procs({}),
+    )
+    code, table = _run(doctor, config, deps, json_output=False, show_paths=False, no_servers=True)
+    assert code == 0, table
+    rows = {name: (state, detail) for state, name, detail in (line.split(" | ", 2) for line in table.splitlines())}
+    for live in ("idea_get_server_info idea", "tool-list fingerprint idea/main"):
+        assert rows[live] == ("skip", "not started (--no-servers)"), live
+    assert rows["idea-statica-mcp pinned build idea"][0] == "ok"
+    assert allow.sasaah_commit in rows["idea-statica-mcp pinned build idea"][1]
+    assert rows["idea-statica-mcp route idea"][0] == "ok"
+    assert rows["idea-statica-mcp timeout idea"][1] != "not started (--no-servers)"

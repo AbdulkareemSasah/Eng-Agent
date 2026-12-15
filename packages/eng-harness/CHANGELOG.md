@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `doctor --no-servers` for `idea-statica-mcp` (lane 8): the `idea_get_server_info` and tool-list fingerprint rows are `skip` with detail `not started (--no-servers)` like the etabs/safe/sap2000/revit-mcp rows; the pinned-build, route and timeout rows still run.
+
 - `doctor --no-servers` (lane 8, concern 3): checks the settings without starting any server or host program; live rows are `skip` with detail `not started (--no-servers)`, static and pinned-build rows still run, and the exit code stays 1 on any `fail`.
 
 - Fix: `doctor` integrity level on 64-bit Windows: `_windows_rid` declares `restype`/`argtypes` for every ctypes call it uses (HANDLE/DWORD/BOOL from `ctypes.wintypes`, `c_void_p` for PSID), so `GetCurrentProcess` and `OpenProcess` no longer truncate handles before `OpenProcessToken` (lane 8, concern 2).
