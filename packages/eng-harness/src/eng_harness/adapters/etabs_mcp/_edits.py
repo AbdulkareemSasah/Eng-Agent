@@ -129,16 +129,50 @@ class DefineAreaSectionsArgs(_Named):
 
 
 class DefineMaterialsArgs(_Named):
-    """`etabs_define_materials`: the server enforces the per-type design values (N-1)."""
+    """`etabs_define_materials`: the server enforces the per-type design values (N-1).
+
+    Every value the server requires explicitly per material type is carried here (and only
+    sent when set): concrete needs `fc_mpa`, `is_lightweight`, `fcs_factor`, the curve types
+    and strains and `friction_angle_deg`; steel and rebar need `fy_mpa`, `fu_mpa`, the expected
+    strengths and their curve strains; every type needs `thermal_expansion`. The server refuses
+    a missing one by name and never invents it, so the presets stay the caller's to supply.
+    """
 
     material_type: MaterialType
     e_mpa: float = eng_param(unit="MPa", ref_capable=True, engineering_quantity=True)
     poisson_ratio: float = eng_param(unit="1", ref_capable=True, engineering_quantity=True)
     unit_weight_kn_m3: float = eng_param(unit="kN/m3", ref_capable=True, engineering_quantity=True)
+    thermal_expansion: float | None = eng_param(
+        default=None, unit="degC", ref_capable=True, engineering_quantity=True
+    )
     fy_mpa: float | None = eng_param(default=None, unit="MPa", ref_capable=True, engineering_quantity=True)
     fu_mpa: float | None = eng_param(default=None, unit="MPa", ref_capable=True, engineering_quantity=True)
+    efy_mpa: float | None = eng_param(default=None, unit="MPa", ref_capable=True, engineering_quantity=True)
+    efu_mpa: float | None = eng_param(default=None, unit="MPa", ref_capable=True, engineering_quantity=True)
     fc_mpa: float | None = eng_param(default=None, unit="MPa", ref_capable=True, engineering_quantity=True)
     is_lightweight: bool | None = None
+    fcs_factor: float | None = eng_param(default=None, unit="1", ref_capable=True, engineering_quantity=True)
+    ss_type: str | None = None
+    sshys_type: str | None = None
+    strain_at_fc_ratio: float | None = eng_param(
+        default=None, unit="1", ref_capable=True, engineering_quantity=True
+    )
+    strain_ultimate_ratio: float | None = eng_param(
+        default=None, unit="1", ref_capable=True, engineering_quantity=True
+    )
+    strain_hardening_ratio: float | None = eng_param(
+        default=None, unit="1", ref_capable=True, engineering_quantity=True
+    )
+    strain_at_max_stress_ratio: float | None = eng_param(
+        default=None, unit="1", ref_capable=True, engineering_quantity=True
+    )
+    strain_rupture_ratio: float | None = eng_param(
+        default=None, unit="1", ref_capable=True, engineering_quantity=True
+    )
+    friction_angle_deg: float | None = eng_param(
+        default=None, unit="deg", ref_capable=True, engineering_quantity=True
+    )
+    use_caltrans_ss_defaults: bool | None = None
 
 
 class DefineFrameSectionReinforcementArgs(ParamModel):
@@ -501,10 +535,23 @@ def _material(model: DefineMaterialsArgs) -> _Args:
                     "e_MPa": _qty(model.e_mpa),
                     "poisson_ratio": _qty(model.poisson_ratio),
                     "unit_weight_kN_m3": _qty(model.unit_weight_kn_m3),
+                    "thermal_expansion": _qty(model.thermal_expansion),
                     "fy_MPa": _qty(model.fy_mpa),
                     "fu_MPa": _qty(model.fu_mpa),
+                    "efy_MPa": _qty(model.efy_mpa),
+                    "efu_MPa": _qty(model.efu_mpa),
                     "fc_MPa": _qty(model.fc_mpa),
                     "is_lightweight": model.is_lightweight,
+                    "fcs_factor": _qty(model.fcs_factor),
+                    "ss_type": model.ss_type,
+                    "sshys_type": model.sshys_type,
+                    "strain_at_fc_ratio": _qty(model.strain_at_fc_ratio),
+                    "strain_ultimate_ratio": _qty(model.strain_ultimate_ratio),
+                    "strain_hardening_ratio": _qty(model.strain_hardening_ratio),
+                    "strain_at_max_stress_ratio": _qty(model.strain_at_max_stress_ratio),
+                    "strain_rupture_ratio": _qty(model.strain_rupture_ratio),
+                    "friction_angle_deg": _qty(model.friction_angle_deg),
+                    "use_caltrans_ss_defaults": model.use_caltrans_ss_defaults,
                 }
             )
         ]

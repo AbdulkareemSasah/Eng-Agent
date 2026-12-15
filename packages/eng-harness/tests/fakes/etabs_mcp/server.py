@@ -1057,6 +1057,7 @@ def _execute_write(
     preconditions: tuple[str, ...] = ("open", "unlocked", "verified"),
     destructive: bool = False,
     apply: Any = None,
+    validate: Any = None,
 ) -> dict[str, Any]:
     """The generic write pipeline: limits, confirm, validate, journal, preconditions, apply.
 
@@ -1083,6 +1084,8 @@ def _execute_write(
             f"Destructive operation {tool!r} requires confirm=true.",
             hint="Pass confirm=true after reviewing (or run with dry_run=true).",
         )
+    if validate is not None:
+        validate()
     dry_run = bool(args.get("dry_run", False))
     inputs = _canon_inputs(args)
     if dry_run:
@@ -2663,6 +2666,64 @@ def _define_area_sections(args: dict[str, Any]) -> dict[str, Any]:
     return _execute_write("etabs_define_area_sections", args, op_id=op_id, planned=planned, apply=_apply)
 
 
+# N-1 required-explicit wire fields per material type (the real server's
+# `host/port.py` MATERIAL_REQUIRED_PARAMS, named by their wire fields) plus the
+# always-required thermal coefficient, checked after the per-type set.
+_MATERIAL_REQUIRED: dict[str, tuple[str, ...]] = {
+    "Concrete": (
+        "fc_MPa",
+        "is_lightweight",
+        "fcs_factor",
+        "ss_type",
+        "sshys_type",
+        "strain_at_fc_ratio",
+        "strain_ultimate_ratio",
+        "friction_angle_deg",
+    ),
+    "Steel": (
+        "fy_MPa",
+        "fu_MPa",
+        "efy_MPa",
+        "efu_MPa",
+        "ss_type",
+        "sshys_type",
+        "strain_hardening_ratio",
+        "strain_at_max_stress_ratio",
+        "strain_rupture_ratio",
+    ),
+    "Rebar": (
+        "fy_MPa",
+        "fu_MPa",
+        "efy_MPa",
+        "efu_MPa",
+        "ss_type",
+        "sshys_type",
+        "strain_hardening_ratio",
+        "strain_ultimate_ratio",
+        "use_caltrans_ss_defaults",
+    ),
+}
+
+
+def _validate_materials(items: list[dict[str, Any]]) -> None:
+    """Refuse an item missing an explicit engineering value, naming the first gap (N-1)."""
+    for item in items:
+        material_type = str(item.get("material_type", ""))
+        for field in _MATERIAL_REQUIRED.get(material_type, ()):
+            if item.get(field) is None:
+                raise FakeError(
+                    "INVALID_ARGUMENT",
+                    f"Material {item.get('name')!r} ({material_type}) requires explicit "
+                    f"{field!r}; refusing to invent it.",
+                )
+        if item.get("thermal_expansion") is None:
+            raise FakeError(
+                "INVALID_ARGUMENT",
+                f"Material {item.get('name')!r} ({material_type}) requires explicit "
+                "'thermal_expansion' (SetMPIsotropic A); refusing to invent it.",
+            )
+
+
 def _define_materials(args: dict[str, Any]) -> dict[str, Any]:
     """Define materials with typed stiffness and strength (R-1 omissions warn on read-back)."""
     op_id = str(args["op_id"])
@@ -2693,7 +2754,14 @@ def _define_materials(args: dict[str, Any]) -> dict[str, Any]:
         wanted = {str(i["name"]) for i in items}
         return [_material_entry(m)[0] for m in STATE.materials if m["name"] in wanted]
 
-    env = _execute_write("etabs_define_materials", args, op_id=op_id, planned=planned, apply=_apply_and_read)
+    env = _execute_write(
+        "etabs_define_materials",
+        args,
+        op_id=op_id,
+        planned=planned,
+        apply=_apply_and_read,
+        validate=lambda: _validate_materials(items),
+    )
     if not args.get("dry_run"):
         missing = [e.get("name", "?") for e in env["data"]["change_set"]["read_back"] if "e_MPa" not in e]
         if missing:

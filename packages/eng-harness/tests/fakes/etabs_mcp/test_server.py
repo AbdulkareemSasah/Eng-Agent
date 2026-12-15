@@ -229,7 +229,15 @@ def test_model_locked_after_analysis(rpc: Rpc, model_file: Path) -> None:
                 "e_MPa": 30000.0,
                 "poisson_ratio": 0.2,
                 "unit_weight_kN_m3": 25.0,
+                "thermal_expansion": 0.00001,
                 "fc_MPa": 40.0,
+                "is_lightweight": False,
+                "fcs_factor": 1.0,
+                "ss_type": "parametric_mander",
+                "sshys_type": "concrete",
+                "strain_at_fc_ratio": 0.002,
+                "strain_ultimate_ratio": 0.0038,
+                "friction_angle_deg": 30.0,
             }
         ],
     )[0]
@@ -245,7 +253,15 @@ def test_model_locked_after_analysis(rpc: Rpc, model_file: Path) -> None:
                 "e_MPa": 30000.0,
                 "poisson_ratio": 0.2,
                 "unit_weight_kN_m3": 25.0,
+                "thermal_expansion": 0.00001,
                 "fc_MPa": 45.0,
+                "is_lightweight": False,
+                "fcs_factor": 1.0,
+                "ss_type": "parametric_mander",
+                "sshys_type": "concrete",
+                "strain_at_fc_ratio": 0.002,
+                "strain_ultimate_ratio": 0.0038,
+                "friction_angle_deg": 30.0,
             }
         ],
     )
@@ -268,7 +284,15 @@ def test_model_locked_after_analysis(rpc: Rpc, model_file: Path) -> None:
                 "e_MPa": 30000.0,
                 "poisson_ratio": 0.2,
                 "unit_weight_kN_m3": 25.0,
+                "thermal_expansion": 0.00001,
                 "fc_MPa": 45.0,
+                "is_lightweight": False,
+                "fcs_factor": 1.0,
+                "ss_type": "parametric_mander",
+                "sshys_type": "concrete",
+                "strain_at_fc_ratio": 0.002,
+                "strain_ultimate_ratio": 0.0038,
+                "friction_angle_deg": 30.0,
             }
         ],
     )[0]
@@ -357,8 +381,16 @@ def test_material_round_trip(rpc: Rpc, model_file: Path) -> None:
                 "e_MPa": 210000.0,
                 "poisson_ratio": 0.3,
                 "unit_weight_kN_m3": 78.5,
+                "thermal_expansion": 0.00001,
                 "fy_MPa": 460.0,
                 "fu_MPa": 540.0,
+                "efy_MPa": 550.0,
+                "efu_MPa": 715.0,
+                "ss_type": "parametric_simple",
+                "sshys_type": "isotropic",
+                "strain_hardening_ratio": 0.01,
+                "strain_at_max_stress_ratio": 0.02,
+                "strain_rupture_ratio": 0.1,
             }
         ],
     )[0]
@@ -377,6 +409,50 @@ def test_material_round_trip(rpc: Rpc, model_file: Path) -> None:
     assert body["warnings"] == []
 
 
+def test_define_materials_requires_explicit_values(rpc: Rpc, model_file: Path) -> None:
+    """Lane 9: the real server's N-1 rule refuses a material missing a per-type explicit value,
+    naming the first missing field, and never invents it (concrete and steel and thermal)."""
+    _open(rpc, model_file)
+    concrete = {
+        "name": "N1",
+        "material_type": "Concrete",
+        "e_MPa": 30000.0,
+        "poisson_ratio": 0.2,
+        "unit_weight_kN_m3": 25.0,
+        "thermal_expansion": 0.00001,
+        "fc_MPa": 40.0,
+    }
+    error, body = rpc.call("etabs_define_materials", op_id="n1", items=[concrete])
+    assert error
+    assert body["error"]["code"] == "INVALID_ARGUMENT"
+    assert "'is_lightweight'" in body["error"]["message"]
+    steel = {
+        "name": "N2",
+        "material_type": "Steel",
+        "e_MPa": 210000.0,
+        "poisson_ratio": 0.3,
+        "unit_weight_kN_m3": 78.5,
+        "fy_MPa": 355.0,
+        "fu_MPa": 490.0,
+        "thermal_expansion": 0.000012,
+    }
+    error, body = rpc.call("etabs_define_materials", op_id="n2", items=[steel])
+    assert error
+    assert body["error"]["code"] == "INVALID_ARGUMENT"
+    assert "'efy_MPa'" in body["error"]["message"]
+    other = {
+        "name": "N3",
+        "material_type": "Other",
+        "e_MPa": 1000.0,
+        "poisson_ratio": 0.2,
+        "unit_weight_kN_m3": 10.0,
+    }
+    error, body = rpc.call("etabs_define_materials", op_id="n3", items=[other])
+    assert error
+    assert body["error"]["code"] == "INVALID_ARGUMENT"
+    assert "'thermal_expansion'" in body["error"]["message"]
+
+
 def test_timeout_before_apply_changes_nothing(rpc: Rpc, control: Path, model_file: Path) -> None:
     _open(rpc, model_file)
     _fault(control, "timeout_before_apply", tool="etabs_define_materials")
@@ -390,7 +466,15 @@ def test_timeout_before_apply_changes_nothing(rpc: Rpc, control: Path, model_fil
                 "e_MPa": 30000.0,
                 "poisson_ratio": 0.2,
                 "unit_weight_kN_m3": 25.0,
+                "thermal_expansion": 0.00001,
                 "fc_MPa": 40.0,
+                "is_lightweight": False,
+                "fcs_factor": 1.0,
+                "ss_type": "parametric_mander",
+                "sshys_type": "concrete",
+                "strain_at_fc_ratio": 0.002,
+                "strain_ultimate_ratio": 0.0038,
+                "friction_angle_deg": 30.0,
             }
         ],
     )
@@ -417,7 +501,15 @@ def test_timeout_after_apply_reconciles(rpc: Rpc, control: Path, model_file: Pat
                 "e_MPa": 30000.0,
                 "poisson_ratio": 0.2,
                 "unit_weight_kN_m3": 25.0,
+                "thermal_expansion": 0.00001,
                 "fc_MPa": 40.0,
+                "is_lightweight": False,
+                "fcs_factor": 1.0,
+                "ss_type": "parametric_mander",
+                "sshys_type": "concrete",
+                "strain_at_fc_ratio": 0.002,
+                "strain_ultimate_ratio": 0.0038,
+                "friction_angle_deg": 30.0,
             }
         ],
     )
@@ -447,7 +539,15 @@ def test_reconcile_partial(rpc: Rpc, model_file: Path) -> None:
                 "e_MPa": 30000.0,
                 "poisson_ratio": 0.2,
                 "unit_weight_kN_m3": 25.0,
+                "thermal_expansion": 0.00001,
                 "fc_MPa": 40.0,
+                "is_lightweight": False,
+                "fcs_factor": 1.0,
+                "ss_type": "parametric_mander",
+                "sshys_type": "concrete",
+                "strain_at_fc_ratio": 0.002,
+                "strain_ultimate_ratio": 0.0038,
+                "friction_angle_deg": 30.0,
             },
             {
                 "name": "C50",
@@ -455,7 +555,15 @@ def test_reconcile_partial(rpc: Rpc, model_file: Path) -> None:
                 "e_MPa": 30000.0,
                 "poisson_ratio": 0.2,
                 "unit_weight_kN_m3": 25.0,
+                "thermal_expansion": 0.00001,
                 "fc_MPa": 50.0,
+                "is_lightweight": False,
+                "fcs_factor": 1.0,
+                "ss_type": "parametric_mander",
+                "sshys_type": "concrete",
+                "strain_at_fc_ratio": 0.002,
+                "strain_ultimate_ratio": 0.0038,
+                "friction_angle_deg": 30.0,
             },
         ],
     )[0]
@@ -488,7 +596,15 @@ def test_op_id_replay_and_conflict(rpc: Rpc, model_file: Path) -> None:
                 "e_MPa": 30000.0,
                 "poisson_ratio": 0.2,
                 "unit_weight_kN_m3": 25.0,
+                "thermal_expansion": 0.00001,
                 "fc_MPa": 40.0,
+                "is_lightweight": False,
+                "fcs_factor": 1.0,
+                "ss_type": "parametric_mander",
+                "sshys_type": "concrete",
+                "strain_at_fc_ratio": 0.002,
+                "strain_ultimate_ratio": 0.0038,
+                "friction_angle_deg": 30.0,
             }
         ],
     }
@@ -507,7 +623,15 @@ def test_op_id_replay_and_conflict(rpc: Rpc, model_file: Path) -> None:
                 "e_MPa": 31000.0,
                 "poisson_ratio": 0.2,
                 "unit_weight_kN_m3": 25.0,
+                "thermal_expansion": 0.00001,
                 "fc_MPa": 40.0,
+                "is_lightweight": False,
+                "fcs_factor": 1.0,
+                "ss_type": "parametric_mander",
+                "sshys_type": "concrete",
+                "strain_at_fc_ratio": 0.002,
+                "strain_ultimate_ratio": 0.0038,
+                "friction_angle_deg": 30.0,
             }
         ],
     )
@@ -550,7 +674,15 @@ def test_units_left_changed(rpc: Rpc, control: Path, model_file: Path) -> None:
                 "e_MPa": 30000.0,
                 "poisson_ratio": 0.2,
                 "unit_weight_kN_m3": 25.0,
+                "thermal_expansion": 0.00001,
                 "fc_MPa": 40.0,
+                "is_lightweight": False,
+                "fcs_factor": 1.0,
+                "ss_type": "parametric_mander",
+                "sshys_type": "concrete",
+                "strain_at_fc_ratio": 0.002,
+                "strain_ultimate_ratio": 0.0038,
+                "friction_angle_deg": 30.0,
             }
         ],
     )
@@ -579,7 +711,15 @@ def test_dry_run_changes_nothing(rpc: Rpc, model_file: Path) -> None:
                 "e_MPa": 30000.0,
                 "poisson_ratio": 0.2,
                 "unit_weight_kN_m3": 25.0,
+                "thermal_expansion": 0.00001,
                 "fc_MPa": 40.0,
+                "is_lightweight": False,
+                "fcs_factor": 1.0,
+                "ss_type": "parametric_mander",
+                "sshys_type": "concrete",
+                "strain_at_fc_ratio": 0.002,
+                "strain_ultimate_ratio": 0.0038,
+                "friction_angle_deg": 30.0,
             }
         ],
     )
@@ -598,7 +738,15 @@ def test_dry_run_changes_nothing(rpc: Rpc, model_file: Path) -> None:
                 "e_MPa": 30000.0,
                 "poisson_ratio": 0.2,
                 "unit_weight_kN_m3": 25.0,
+                "thermal_expansion": 0.00001,
                 "fc_MPa": 40.0,
+                "is_lightweight": False,
+                "fcs_factor": 1.0,
+                "ss_type": "parametric_mander",
+                "sshys_type": "concrete",
+                "strain_at_fc_ratio": 0.002,
+                "strain_ultimate_ratio": 0.0038,
+                "friction_angle_deg": 30.0,
             }
         ],
     )[0]
