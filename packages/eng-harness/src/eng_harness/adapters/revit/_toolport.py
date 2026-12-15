@@ -6,7 +6,9 @@ Caller arguments carry references (amendment B-617): `element_ids` selects whole
 Resolved before the host request; the durable ledger target is the pipe and the bound document (Q10);
 `expected_instances` is required and non-empty with an exact-set check (Q11). Attended writes use
 T9's mapping and read-back helpers with T10's `RevitReconciler`; the shared PID `HostTarget`
-contract stays for `Binding`, following IDEA B-612 Q13.
+contract stays for `Binding`, following IDEA B-612 Q13. The adapter-local `revit_read_model_state`
+composed read (`_read_state_tool`, plan 0013 T13 R3, R8) is served beside the port dispatch over the
+merged state reader, its descriptor added to the port's allowlist by `_local` beside the packaged tools.
 """
 
 from __future__ import annotations
@@ -37,6 +39,8 @@ from eng_harness.adapters.revit import _tools as _host_tools
 from eng_harness.adapters.revit._checks import WrittenItems, expect_write
 from eng_harness.adapters.revit._edits import build_edit_args, check_active_document, verify_unique_ids
 from eng_harness.adapters.revit._errors import RevitErrorMapper
+from eng_harness.adapters.revit._parameters import load_role_map
+from eng_harness.adapters.revit._read_state_tool import READ_TOOLS, ModelArgs, read_model_state
 from eng_harness.adapters.revit._reconcile import RevitReconciler
 from eng_harness.adapters.revit._replies import parse_revit_reply
 from eng_harness.adapters.revit._state import LIST_LIMIT
@@ -171,6 +175,7 @@ _MODELS: Mapping[str, type[ParamModel]] = {
     "ListWorksetsArgs": _host_tools.ListWorksetsArgs,
     "GetModelWarningsSummaryArgs": _host_tools.GetModelWarningsSummaryArgs,
     "OpenModelArgs": _host_tools.OpenModelArgs,
+    "ModelArgs": ModelArgs,
 }
 
 
@@ -343,6 +348,10 @@ class RevitToolPort(AdapterToolPort):
         tolerance: Callable[[], float | None],
     ) -> None:
         # Bypass the PID-ledger base initializer (IDEA B-612 Q13): dispatch is Revit-specific (Q10).
+        # The adapter-local composed read is not in the allowlist file; add its descriptor beside the
+        # packaged tools, as the etabs-mcp and CSI ports add their `_local` tools (plan 0013 T13 R3, R8).
+        if all(tool.name not in READ_TOOLS for tool in allowlist.tools):
+            allowlist = allowlist.model_copy(update={"tools": (*allowlist.tools, *_host_tools.LOCAL_TOOLS)})
         self._config, self._allowlist, self._server, self._caller = config, allowlist, server, caller
         self._store, self._clock, self._ids, self._check, self._models = store, clock, ids, check, _MODELS
         self._health, self._errors = HostHealth(), RevitErrorMapper(ids)
@@ -871,12 +880,61 @@ class RevitToolPort(AdapterToolPort):
         return self._store_result(tool, _RUN_OUTPUT, {"value": observed}, binding.host, provenance, self._timing())
 
     async def call(self, tool: str, args: _Obj, *, op_id: str, model: str | None) -> Envelope:
-        """Call `tool`; a write is evidenced and ledgered before it is sent (Q10)."""
+        """Call `tool`; a write is evidenced and ledgered before it is sent (Q10).
+
+        The adapter-local composed read is served beside the port dispatch, so a read failure reaches the
+        caller unchanged, never through the lost-write wedging of `_call` (the etabs-mcp `_read_parts` pattern).
+        """
         descriptor = self._find(tool)
         try:
+            if tool in READ_TOOLS:
+                return await self._read_parts(descriptor, args, model)
             return await self._call(descriptor, args, op_id, model)
         except (ContractError, ToolFailed) as error:
             return make_failure(error.detail)
+
+    async def _read_dump(self, tool: str, arguments: dict[str, Any], effect: CallEffect) -> dict[str, Any]:
+        """A read on the `call` role as its dumped result, for the state reader to parse itself.
+
+        Host failures are mapped as `_read` maps them; a `RESPONSE_TOO_LARGE` text reply carries no
+        structured error here, so the reader raises its `LIMIT_EXCEEDED` narrowing error unchanged.
+        """
+        role = next(name for name, item in self._config.servers[self._server].roles.items() if "call" in item.classes)
+        try:
+            result = await self._caller.call(self._server, role, tool, arguments, effect)
+        except ToolFailed as error:
+            raise _raised(error.detail) from error
+        dumped = result.model_dump(by_alias=True, mode="json")
+        if (failure := parse_error_reply(dumped)) is not None:
+            mapper = self._errors
+            if mapper is None:
+                raise ContractError(ErrorCode.INTERNAL, "no Revit error mapping", incident_id=self._ids.new_ulid())
+            raise _raised(mapper.map(failure, effect=effect, tool=tool, op_id=""))
+        return dumped
+
+    async def _read_parts(self, descriptor: ToolDescriptor, args: _Obj, model: str | None) -> Envelope:
+        """The adapter-local composed read: each part stored as its own result, the answer's summary their refs."""
+        section = self._config.servers[self._server]
+        self._health.check(section.host_key)
+        timing = self._timing()
+        validated = validate_call(ModelArgs, args, source=self._store, current_revision=self._host.revision)
+        key = _model_key(dict(args), model)
+        binding = await self._host.binding(section.host_key, key, descriptor)
+        bound = self._bound_path(key)
+        parts = await read_model_state(
+            self._read_dump,
+            bound_path=bound,
+            role_map=load_role_map(section.parameters),
+        )
+        refs: dict[str, JsonValue] = {
+            part_key: self._store_result(
+                descriptor.name, kind, payload, binding.host, dict(validated.inputs), timing
+            ).result_id
+            for part_key, kind, payload in parts
+        }
+        return self._store_result(
+            descriptor.name, _RUN_OUTPUT, {"value": {}}, binding.host, dict(validated.inputs), timing, summary=refs
+        )
 
     async def _call(self, descriptor: ToolDescriptor, args: _Obj, op_id: str, model: str | None) -> Envelope:
         host_key = self._config.servers[self._server].host_key

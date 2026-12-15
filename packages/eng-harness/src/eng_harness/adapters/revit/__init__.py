@@ -3,8 +3,9 @@
 from importlib.resources import files
 
 from eng_harness.adapters._allowlist import Allowlist, load_allowlist
+from eng_harness.adapters.revit._tools import LOCAL_TOOLS
 
-__all__ = ["revit_allowlist"]
+__all__ = ["revit_allowlist", "revit_tool_allowlist"]
 
 
 def revit_allowlist(*, role: str | None = None) -> Allowlist:
@@ -18,3 +19,14 @@ def revit_allowlist(*, role: str | None = None) -> Allowlist:
     if role is not None:
         return load_allowlist(text, source, product=role)
     return load_allowlist(text, source)
+
+
+def revit_tool_allowlist() -> Allowlist:
+    """The packaged Revit allowlist plus the adapter-local composed read (plan 0013 T13 R3, R8).
+
+    The local tool is not in the server's tool list, so it stays out of `_allowlist.toml` and out of the
+    role fingerprints `revit_allowlist` carries; the tool port's allowlist adds it beside the packaged tools
+    (the etabs-mcp and CSI `_local` pattern).
+    """
+    full = revit_allowlist()
+    return full.model_copy(update={"tools": (*full.tools, *LOCAL_TOOLS)})

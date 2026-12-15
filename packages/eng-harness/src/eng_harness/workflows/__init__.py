@@ -25,4 +25,5 @@ SHIPPED = (
     _edit.sign_off_run,
     _column.column_design,
     _column.column_cycle_once,
+    _column.column_revit_update,
 )

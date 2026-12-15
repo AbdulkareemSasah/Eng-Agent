@@ -1,6 +1,7 @@
 """The `column_design` workflow (spec 0013 4.2, 4.6, 4.7; plan 0013 T11 and T12, B-830): the definition,
 table A basis fields, the review cycles of steps 3 to 10, proposals and apply of steps 11 to 14 after a
-`revise` turn, and step 15 with the design record stored before `finish`. Step errors of the ctx calls
+`revise` turn, and step 15 with the design record stored before `finish`; the Revit update run
+`column_revit_update` (T13) is exported from `_revit`. Step errors of the ctx calls
 reach the engine unchanged.
 """
 
@@ -30,6 +31,11 @@ from eng_harness.workflows.column_design._requests import (
     ColumnScopeRequest,
     request_refusal,
 )
+from eng_harness.workflows.column_design._revit import (
+    ColumnRevitInput,
+    ColumnRevitOutput,
+    column_revit_update,
+)
 from eng_harness.workflows.isolated_footing import ETABS_BUILD
 from eng_harness.workflows.model_edit_cycle import BASIS_FIELDS as _EDIT_FIELDS
 from eng_harness.workflows.model_edit_cycle import AcceptedRevision, FinishInput, finish
@@ -41,9 +47,12 @@ __all__ = [
     "ColumnDesignOutput",
     "ColumnLayoutRequest",
     "ColumnProposalRequest",
+    "ColumnRevitInput",
+    "ColumnRevitOutput",
     "ColumnScopeRequest",
     "column_cycle_once",
     "column_design",
+    "column_revit_update",
     "request_refusal",
 ]
 

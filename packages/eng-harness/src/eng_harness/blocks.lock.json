@@ -12,7 +12,12 @@
   {
     "name": "column_design",
     "version": 2,
-    "code_sha256": "3a4919a8f8a2a51c9d66162810117d76e0dc1c624e297bfbb70f9ba8e941fe2d"
+    "code_sha256": "bfe4bda5e214bb023a06a8168554f3e3dc0ff4058722a5c3b011f547b5de119c"
+  },
+  {
+    "name": "column_revit_update",
+    "version": 1,
+    "code_sha256": "201d872f3fe01b340f699b2c85faefac3cc2c42d59e8bf231c9827180fe4cce5"
   },
   {
     "name": "design_isolated_footing",
