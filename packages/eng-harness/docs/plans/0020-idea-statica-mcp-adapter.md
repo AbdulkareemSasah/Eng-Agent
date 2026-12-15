@@ -46,6 +46,7 @@ tasks:
   - id: T2b
     title: Synthetic IDEA fake faults (stale precondition, unsupported errors) and packaging check
     # Second half of plan 0014 T2: fault envelopes plus the check that the fake is not shipped.
+    # B-780: the packaging test passes at the base (the fake exists since T2a), so it lands with the code (TF004, D-37).
     files:
       - "packages/eng-harness/tests/fakes/idea_statica/**"
       - "packages/eng-harness/tests/contract/test_idea_statica_recordings.py"
@@ -53,7 +54,7 @@ tasks:
     max_changed_lines: 200
     max_sessions: 2
     tests_first:
-      - "packages/eng-harness/tests/unit/test_package_contents.py::test_idea_statica_fake_not_shipped"
+      - "packages/eng-harness/tests/contract/test_idea_statica_recordings.py::test_fault_envelopes"
     covers: [AC18]
     depends_on: [T2a]
   - id: T3a
@@ -63,10 +64,10 @@ tasks:
     files:
       - "packages/eng-harness/pyproject.toml"  # public_modules entries (amendment B-356)
       - "packages/eng-harness/CHANGELOG.md"
-      - "packages/eng-harness/src/eng_harness/adapters/idea/__init__.py"
-      - "packages/eng-harness/src/eng_harness/adapters/idea/_allowlist.toml"
-      - "packages/eng-harness/src/eng_harness/adapters/idea/_tools.py"
-      - "packages/eng-harness/src/eng_harness/adapters/idea/_server_info.py"
+      - "packages/eng-harness/src/eng_harness/adapters/idea_statica_mcp/__init__.py"
+      - "packages/eng-harness/src/eng_harness/adapters/idea_statica_mcp/_allowlist.toml"
+      - "packages/eng-harness/src/eng_harness/adapters/idea_statica_mcp/_tools.py"
+      - "packages/eng-harness/src/eng_harness/adapters/idea_statica_mcp/_server_info.py"
       - "packages/eng-harness/src/eng_harness/adapters/_allowlist.py"
       - "packages/eng-harness/tests/unit/adapters/test_allowlist.py"
       - "packages/eng-harness/tests/unit/adapters/test_idea_statica_args.py"
@@ -108,7 +109,7 @@ tasks:
     files:
       - "packages/eng-harness/pyproject.toml"  # public_modules entries (amendment B-356)
       - "packages/eng-harness/CHANGELOG.md"
-      - "packages/eng-harness/src/eng_harness/adapters/idea/_errors.py"
+      - "packages/eng-harness/src/eng_harness/adapters/idea_statica_mcp/_errors.py"
       - "packages/eng-harness/tests/unit/adapters/test_idea_statica_errors.py"
       - "packages/eng-harness/tests/unit/adapters/test_idea_statica_timeouts.py"
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_license.py"
@@ -128,8 +129,8 @@ tasks:
     files:
       - "packages/eng-harness/pyproject.toml"  # public_modules entries (amendment B-356)
       - "packages/eng-harness/CHANGELOG.md"
-      - "packages/eng-harness/src/eng_harness/adapters/idea/_replies.py"
-      - "packages/eng-harness/src/eng_harness/adapters/idea/_verdicts.py"
+      - "packages/eng-harness/src/eng_harness/adapters/idea_statica_mcp/_replies.py"
+      - "packages/eng-harness/src/eng_harness/adapters/idea_statica_mcp/_verdicts.py"
       - "packages/eng-harness/tests/unit/adapters/test_idea_statica_verdicts.py"
       - "packages/eng-harness/tests/golden/test_idea_statica_verdicts.py"
       - "packages/eng-harness/tests/property/test_idea_statica_verdicts_props.py"
@@ -148,8 +149,8 @@ tasks:
     files:
       - "packages/eng-harness/pyproject.toml"  # public_modules entries (amendment B-356)
       - "packages/eng-harness/CHANGELOG.md"
-      - "packages/eng-harness/src/eng_harness/adapters/idea/_session_ops.py"
-      - "packages/eng-harness/src/eng_harness/adapters/idea/_gaps.py"
+      - "packages/eng-harness/src/eng_harness/adapters/idea_statica_mcp/_session_ops.py"
+      - "packages/eng-harness/src/eng_harness/adapters/idea_statica_mcp/_gaps.py"
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_session_ops.py"
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_gaps.py"
     max_changed_lines: 350
@@ -172,8 +173,8 @@ tasks:
     files:
       - "packages/eng-harness/pyproject.toml"  # public_modules entries (amendment B-356)
       - "packages/eng-harness/CHANGELOG.md"
-      - "packages/eng-harness/src/eng_harness/adapters/idea/_load_map.toml"
-      - "packages/eng-harness/src/eng_harness/adapters/idea/_loads.py"
+      - "packages/eng-harness/src/eng_harness/adapters/idea_statica_mcp/_load_map.toml"
+      - "packages/eng-harness/src/eng_harness/adapters/idea_statica_mcp/_loads.py"
       - "packages/eng-harness/tests/unit/adapters/test_idea_statica_loads.py"
       - "packages/eng-harness/tests/property/test_idea_statica_loads_props.py"
     max_changed_lines: 250
@@ -192,7 +193,7 @@ tasks:
     files:
       - "packages/eng-harness/pyproject.toml"  # public_modules entries (amendment B-356)
       - "packages/eng-harness/CHANGELOG.md"
-      - "packages/eng-harness/src/eng_harness/adapters/idea/_loads.py"
+      - "packages/eng-harness/src/eng_harness/adapters/idea_statica_mcp/_loads.py"
       - "packages/eng-harness/tests/unit/adapters/test_idea_statica_units.py"
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_loads.py"
     max_changed_lines: 200
@@ -206,12 +207,12 @@ tasks:
   - id: T7c
     title: Joint loads, sidecar fingerprint checks and check_model
     # Last part of plan 0014 T7: the joint-link sidecar with fingerprint checks, check_model
-    # for the adapter, and deletion of the old synthetic map fixture.
+    # for the adapter (the old synthetic map fixture stays until T12).
     files:
       - "packages/eng-harness/pyproject.toml"  # public_modules entries (amendment B-356)
       - "packages/eng-harness/CHANGELOG.md"
-      - "packages/eng-harness/src/eng_harness/adapters/idea/_loads.py"
-      - "packages/eng-harness/src/eng_harness/adapters/idea/_checks.py"
+      - "packages/eng-harness/src/eng_harness/adapters/idea_statica_mcp/_loads.py"
+      - "packages/eng-harness/src/eng_harness/adapters/idea_statica_mcp/_checks.py"
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_loads.py"
     max_changed_lines: 200
     max_sessions: 2
@@ -228,7 +229,7 @@ tasks:
     files:
       - "packages/eng-harness/pyproject.toml"  # public_modules entries (amendment B-356)
       - "packages/eng-harness/CHANGELOG.md"
-      - "packages/eng-harness/src/eng_harness/adapters/idea/_calculate.py"
+      - "packages/eng-harness/src/eng_harness/adapters/idea_statica_mcp/_calculate.py"
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_calculate.py"
     max_changed_lines: 200
     max_sessions: 2
@@ -244,7 +245,7 @@ tasks:
     files:
       - "packages/eng-harness/pyproject.toml"  # public_modules entries (amendment B-356)
       - "packages/eng-harness/CHANGELOG.md"
-      - "packages/eng-harness/src/eng_harness/adapters/idea/_reconcile.py"
+      - "packages/eng-harness/src/eng_harness/adapters/idea_statica_mcp/_reconcile.py"
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_reconcile.py"
     max_changed_lines: 200
     max_sessions: 2
@@ -258,9 +259,9 @@ tasks:
     # Supersedes plan 0014 T9a in part: same port shape; native/rest dispatch becomes
     # legacy21/rest dispatch; calculation and reconcile wiring follow in T9b.
     files:
-      - "packages/eng-harness/src/eng_harness/adapters/idea/_toolport.py"
-      - "packages/eng-harness/src/eng_harness/adapters/idea/_ledger.py"
-      - "packages/eng-harness/src/eng_harness/adapters/__init__.py"  # only the IDEA dispatch in build_ports
+      - "packages/eng-harness/src/eng_harness/adapters/idea_statica_mcp/_toolport.py"
+      - "packages/eng-harness/src/eng_harness/adapters/idea_statica_mcp/_ledger.py"
+      - "packages/eng-harness/src/eng_harness/adapters/__init__.py"  # only the idea-statica-mcp dispatch in build_ports
       - "packages/eng-harness/CHANGELOG.md"
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_toolport.py"
     max_changed_lines: 250
@@ -276,7 +277,7 @@ tasks:
     # reconciler for supports_reconcile and reconcile, with op_id settlement through the
     # server reconcile tool.
     files:
-      - "packages/eng-harness/src/eng_harness/adapters/idea/_toolport.py"
+      - "packages/eng-harness/src/eng_harness/adapters/idea_statica_mcp/_toolport.py"
       - "packages/eng-harness/CHANGELOG.md"
       - "packages/eng-harness/tests/workflow/adapters/test_idea_statica_toolport.py"
     max_changed_lines: 200
@@ -292,7 +293,7 @@ tasks:
     # resume restores the journaled binding; doctor and recordings follow in T10b.
     files:
       - "packages/eng-harness/CHANGELOG.md"
-      - "packages/eng-harness/src/eng_harness/adapters/idea/_session_ops.py"  # only persistence and restoration of bindings and file hashes
+      - "packages/eng-harness/src/eng_harness/adapters/idea_statica_mcp/_session_ops.py"  # only persistence and restoration of bindings and file hashes
       - "packages/eng-harness/tests/workflow/test_idea_statica_cycle.py"
       - "packages/eng-harness/tests/replay/test_idea_statica_resume.py"
     max_changed_lines: 250
@@ -309,6 +310,7 @@ tasks:
     # contract tests, the doctor section, and the §12 steps L1 to L12 in docs/local-testing.md.
     # If another plan's task has not created docs/local-testing.md, T10b creates it with the
     # IDEA part only.
+    # B-780: test_synthetic_matches_recordings passes since T2a, dropped from tests_first (TF004, D-37).
     files:
       - "packages/eng-harness/pyproject.toml"  # public_modules entry for eng_harness.doctor (amendment B-356)
       - "packages/eng-harness/CHANGELOG.md"
@@ -321,7 +323,6 @@ tasks:
     max_sessions: 2
     tests_first:
       - "packages/eng-harness/tests/contract/test_idea_statica_recordings.py::test_adapter_on_recordings"
-      - "packages/eng-harness/tests/contract/test_idea_statica_recordings.py::test_synthetic_matches_recordings"
       - "packages/eng-harness/tests/unit/test_doctor.py::test_idea_statica_section"
     covers: [AC18, AC19]
     depends_on: [T10a]
@@ -373,7 +374,7 @@ tables (T4, T5), then the session and the one write family the workflows need (T
 T7c), then calculation glue (T8a, T8b). T9a and T9b assemble the ports. T10a runs the cycles
 and the crash matrix; T10b runs the recorded-reply tests and writes the local-test steps.
 T11 holds the mutation scope. T12 is the owner's live session and the retirement of the old
-adapter. Every task stays at or under 250 counted lines (lead review of B-684).
+adapter. The new modules live in `adapters/idea_statica_mcp/` beside the old `adapters/idea/` (B-780). Every task stays at or under 250 counted lines (lead review of B-684).
 
 ## 2. Tasks
 
@@ -415,7 +416,8 @@ preconditions, single-open `CONFLICT`, dirty-close confirm, `acquire`, `locate`,
 `NotImplementedGap` entries.
 
 **T7a Load plan** (AC7). The load plan and builder against the adopted server §5.1 rule
-with harness ref guards. The old synthetic map fixture is deleted.
+with harness ref guards. The old synthetic map fixture is not reused;
+it stays with the old adapter until T12.
 
 **T7b set_load_effects** (AC8, AC13 in part). `set_load_effects` with read-back inside the
 basis tolerance.
