@@ -72,7 +72,12 @@ class ProfileBuild(_Model):
 
 
 class ProfileTool(_Model):
-    """One `[[tool]]` entry: the framework facts about a profiled tool (spec 0022 section 4.2)."""
+    """One `[[tool]]` entry: the framework facts about a profiled tool (spec 0022 section 4.2).
+
+    `path_params` names the tool's arguments that are file or folder paths (spec 0022 section 4.7, B-990):
+    the port gates every declared path argument to the run folder and the workspace, and refuses a tool
+    whose live `inputSchema` carries an undeclared path-like parameter.
+    """
 
     name: _Name
     kind: Literal["read", "write", "session"]  # analysis and design kinds stay CSI-only in v1 (a load error)
@@ -82,9 +87,12 @@ class ProfileTool(_Model):
     op_id_param: str | None = Field(default=None, min_length=1)  # writes only: the idempotency parameter name
     reconcile_tool: _Name | None = None  # writes only: must be a profiled read tool
     readback_tool: _Name | None = None  # writes only: must be a profiled tool
+    path_params: tuple[str, ...] = ()  # the arguments that are file or folder paths (B-990)
 
     @model_validator(mode="after")
     def _defaults_and_write_only_keys(self) -> Self:
+        if len(set(self.path_params)) != len(self.path_params):
+            raise ValueError("path_params lists a parameter twice")
         if self.effect == "read":
             if self.op_id_param is not None or self.reconcile_tool is not None or self.readback_tool is not None:
                 raise ValueError("op_id_param, reconcile_tool and readback_tool are only for a write tool")
