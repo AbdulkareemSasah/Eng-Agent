@@ -76,9 +76,11 @@ def convert_read_fields(fields: Mapping[str, Any]) -> tuple[dict[str, Any], tupl
 
 def encode_write_value(field: str, value: float, source_unit: str) -> dict[str, float]:
     """Convert one write value from the caller's unit to the supported metric suffix unit."""
+    # An unsupported suffix wins over a shorter supported one it ends with
+    # (``_kN_m3`` over ``_m3``), as on the read path.
+    suffix = next((item for item in _UNSUPPORTED_SUFFIXES if field.endswith(item)), None)
     unit = _unit_for_field(field)
-    if unit is None:
-        suffix = next((item for item in _UNSUPPORTED_SUFFIXES if field.endswith(item)), None)
+    if suffix is not None or unit is None:
         detail = f"suffix {suffix} on field {field!r}" if suffix else f"field {field!r}"
         raise NotImplementedGap(
             f"Revit-MCP write unit mapping is not implemented for {detail}", evidence=(_GAP_ID, field)

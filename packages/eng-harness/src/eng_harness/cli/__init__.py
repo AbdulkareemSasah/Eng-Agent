@@ -23,7 +23,7 @@ from eng_harness.block import Registry, WorkflowDef
 from eng_harness.block import discover as discover_workflows
 from eng_harness.calcs import REGISTRY as CALC_REGISTRY
 from eng_harness.calcs.model_diff import BASIS_FIELDS as MODEL_DIFF_BASIS_FIELDS
-from eng_harness.cli._config import HarnessConfig, load_config, resolve_config_path
+from eng_harness.cli._config import HarnessConfig, TasklogSection, load_config, resolve_config_path
 from eng_harness.cli._encoding import configure_streams
 from eng_harness.cli._exit import ExitCode
 from eng_harness.cli._opener import open_address, write_to_terminal
@@ -46,6 +46,7 @@ from eng_harness.providers import (
     load_providers_config,
 )
 from eng_harness.servers import ConfigError, servers_config
+from eng_harness.tasklog._runlink import attach_run_quietly
 
 Handler = Callable[[Namespace, "CliDeps"], int]
 
@@ -104,6 +105,17 @@ type DecisionAssembler = Callable[
 ]
 type DecisionPortFactory = Callable[[DecisionRuntime, HarnessConfig, Workspace, Clock, IdSource], DecisionPort]
 type BasisFieldsOf = Callable[[WorkflowDef[Any, Any]], Sequence[FieldSpec]]
+
+
+class TaskAttacher(Protocol):
+    """Attaches a run to its task log task at start and at exit, never failing the run (spec 0015 4.5.3)."""
+
+    def __call__(
+        self, workspace: Path, section: TasklogSection, task_id: str, run_id: str, clock: Clock, ids: IdSource,
+        *, opening: bool = False, workflow: str = "",
+    ) -> None:  # fmt: skip
+        """Attach `run_id` to `task_id` in `workspace`; `opening` marks the snapshot before its journal exists."""
+        ...
 
 
 class DoctorRunner(Protocol):
@@ -230,6 +242,8 @@ class CliDeps:
         basis_fields_of: Returns the workflow's `FieldSpec` sequence for step 3; defaults to the workflow's
             `basis_fields`.
         doctor: Runs `eng-harness doctor`; defaults to `eng_harness.doctor.run`.
+        task_attach: Attaches runs to task-log tasks at start and exit; defaults to the task-log link.
+            `None` (or no `[tasklog]` section) attaches nothing.
     """
 
     stdout: TextIO = field(default_factory=lambda: sys.stdout)
@@ -259,6 +273,7 @@ class CliDeps:
     decision_port_factory: DecisionPortFactory | None = build_cascade
     basis_fields_of: BasisFieldsOf | None = workflow_basis_fields
     doctor: DoctorRunner = doctor_run
+    task_attach: TaskAttacher | None = attach_run_quietly
 
 
 def main(argv: Sequence[str] | None = None, *, deps: CliDeps | None = None) -> int:
@@ -305,5 +320,5 @@ def main(argv: Sequence[str] | None = None, *, deps: CliDeps | None = None) -> i
 __all__ = [
     "BasisFieldsOf", "CalcPortFactory", "CliDeps", "ConfigError", "DecisionAssembler", "DecisionPortFactory",
     "DoctorRunner", "ExitCode", "HarnessConfig", "HostedPorts", "PortBuilder", "ProvidersLoader", "RunCalcPort",
-    "RunPorts", "build_calc_port", "build_run_ports", "main",
+    "RunPorts", "TaskAttacher", "build_calc_port", "build_run_ports", "main",
 ]  # fmt: skip

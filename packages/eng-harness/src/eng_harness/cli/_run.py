@@ -63,6 +63,7 @@ from eng_harness.ports import DecisionPort, ProgressSink, RunClass
 from eng_harness.progress import ExpectedTimes, Heartbeat, Mode, ProgressRenderer, TerminalProgress
 from eng_harness.report import ReportError, build_report, write_report
 from eng_harness.servers import ConfigError
+from eng_harness.tasklog._runlink import refusal_text, resolve_task_id
 from eng_harness.templates import ResolvedTemplate, TemplateRepository, TemplateSource, resolve
 from eng_harness.templates._yaml import load_strict
 
@@ -115,6 +116,26 @@ def _say(deps: CliDeps, text: str) -> None:
     deps.stderr.write(f"eng-harness: {sanitize_terminal(text)}\n")
 
 
+def _link_start(
+    deps: CliDeps, config: HarnessConfig, workspace: Workspace, task_id: str | None, cell: RunIdCell, workflow: str
+) -> None:
+    """Attach the run to its task once the run id exists (spec 0015 4.5.3); a no-op without a `[tasklog]` section."""
+    if task_id is None or deps.task_attach is None or config.tasklog is None or cell.run_id is None:
+        return
+    deps.task_attach(
+        workspace.root, config.tasklog, task_id, cell.run_id, deps.clock, deps.ids, opening=True, workflow=workflow
+    )
+
+
+def _link_exit(
+    deps: CliDeps, config: HarnessConfig, workspace: Workspace, task_id: str | None, cell: RunIdCell
+) -> None:
+    """Attach the run to its task at exit, every outcome included (spec 0015 4.5.3); never changes the outcome."""
+    if task_id is None or deps.task_attach is None or config.tasklog is None or cell.run_id is None:
+        return
+    deps.task_attach(workspace.root, config.tasklog, task_id, cell.run_id, deps.clock, deps.ids)
+
+
 def _command(args: Namespace, deps: CliDeps, *, resume: bool) -> int:
     registry, port_builder, calc_factory = deps.workflow_registry, deps.port_builder, deps.calc_port_factory
     assembler, decision_factory, policies = deps.decision_assembler, deps.decision_port_factory, deps.point_policies
@@ -137,6 +158,11 @@ def _command(args: Namespace, deps: CliDeps, *, resume: bool) -> int:
     if valid_id:  # before step 1 and before installing signal handler: a file written later is kept (spec 4.4.8)
         remove_stop(workspace.root / "runs" / args.run_id)
     config: HarnessConfig = args.config_data
+    task_id = resolve_task_id(config.tasklog, getattr(args, "task", None), deps.environ, workspace.root)
+    refusal = refusal_text(config.tasklog, task_id)
+    if refusal is not None:  # before any run folder exists (spec 0015 4.5.3, AC28)
+        _say(deps, refusal)
+        return ExitCode.USAGE
     cell = RunIdCell(workspace.root / "runs", args.run_id if valid_id else None)
     store = ResultStore(workspace, HARNESS_KINDS, deps.ids, deps.clock)
     try:
@@ -149,6 +175,7 @@ def _command(args: Namespace, deps: CliDeps, *, resume: bool) -> int:
                 cell.fill(run_id)
                 _announce_run_id(args, deps, run_id)
                 plan = _run_plan(args, deps, registry, config, run_id)
+            _link_start(deps, config, workspace, task_id, cell, plan.workflow)
             answers = _answers(args, config, plan, resume=resume)
             try:
                 built = port_builder(
@@ -197,6 +224,8 @@ def _command(args: Namespace, deps: CliDeps, *, resume: bool) -> int:
         return refused.code
     except Exception as error:
         return _failed(deps, error)
+    finally:
+        _link_exit(deps, config, workspace, task_id, cell)
 
 
 @dataclass(frozen=True)

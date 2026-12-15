@@ -713,10 +713,10 @@ class ServerConfig(_Model):
 
     @model_validator(mode="after")
     def _revit_parameters(self) -> Self:
-        """Role map is Revit-only; load-time rules of spec 0011 §4.8 / AC33 run through `_parameters`."""
-        if self.parameters and self.adapter != _REVIT_ADAPTER:
+        """Role map is Revit-only (both Revit adapters); the 0011 §4.8 / AC33 rules run through `_parameters`."""
+        if self.parameters and self.adapter not in (_REVIT_ADAPTER, _REVIT_MCP_ADAPTER):
             raise ValueError("parameters is only for the Revit adapter")
-        if self.adapter == _REVIT_ADAPTER and self.parameters:
+        if self.adapter in (_REVIT_ADAPTER, _REVIT_MCP_ADAPTER) and self.parameters:
             from eng_harness.adapters.revit._parameters import load_role_map
 
             load_role_map(self.parameters, key="servers.revit.parameters")

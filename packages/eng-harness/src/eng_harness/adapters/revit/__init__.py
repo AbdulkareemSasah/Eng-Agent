@@ -5,7 +5,7 @@ from importlib.resources import files
 from eng_harness.adapters._allowlist import Allowlist, load_allowlist
 from eng_harness.adapters.revit._tools import LOCAL_TOOLS
 
-__all__ = ["revit_allowlist", "revit_tool_allowlist"]
+__all__ = ["revit_allowlist", "revit_mcp_allowlist", "revit_tool_allowlist"]
 
 
 def revit_allowlist(*, role: str | None = None) -> Allowlist:
@@ -30,3 +30,9 @@ def revit_tool_allowlist() -> Allowlist:
     """
     full = revit_allowlist()
     return full.model_copy(update={"tools": (*full.tools, *LOCAL_TOOLS)})
+
+
+def revit_mcp_allowlist() -> Allowlist:
+    """Load the packaged revit-mcp allowlist (spec 0019 section 4.4); `AllowlistError` when invalid."""
+    text = files("eng_harness.adapters.revit").joinpath("_allowlist_mcp.toml").read_text(encoding="utf-8")
+    return load_allowlist(text, "revit/_allowlist_mcp.toml")

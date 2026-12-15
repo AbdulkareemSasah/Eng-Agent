@@ -18,14 +18,18 @@ from pathlib import Path
 from typing import Any
 
 from eng_contract.canonical import canonical_json
+from eng_contract.errors import ContractError
 from eng_contract.ids import Clock, IdSource, SystemClock, SystemIdSource
+from eng_contract.store import LocationClass, ResultStore, Workspace
 from pydantic import TypeAdapter, ValidationError
 
 from eng_harness import __version__
+from eng_harness._kinds import HARNESS_KINDS
 from eng_harness._runlock import RunLock
 from eng_harness.cli._config import TasklogSection, load_config, resolve_config_path
 from eng_harness.cli._exit import ExitCode
-from eng_harness.errors import RunLocked
+from eng_harness.errors import JournalIntegrityError, RunLocked
+from eng_harness.journal import JournalReader
 from eng_harness.tasklog import _check
 from eng_harness.tasklog._catalog import catalog_status
 from eng_harness.tasklog._git import (
@@ -36,11 +40,30 @@ from eng_harness.tasklog._git import (
     stage_paths,
     staged_paths,
     task_subject,
+    triage_subject,
+    unpushed_commits,
     unstage_paths,
+    withhold_subject,
 )
-from eng_harness.tasklog._guard import GuardRefusalError, guard_record
-from eng_harness.tasklog._hook import HookInstallError, install_hook, is_hook_in_place, shipped_hook_sha256
+from eng_harness.tasklog._guard import GuardRefusalError, guard_record, guard_triage_line
+from eng_harness.tasklog._hook import (
+    HookInstallError,
+    hook_in_place_reason,
+    install_hook,
+    installed_hook_sha256,
+    shipped_hook_sha256,
+)
 from eng_harness.tasklog._ids import new_need_id, new_task_id
+from eng_harness.tasklog._needs import (
+    NeedSummary,
+    find_need,
+    forbidden_terms,
+    needs_inventory,
+    read_triage_lines,
+    task_records_for_need,
+    triage_file_for,
+)
+from eng_harness.tasklog._push import PushRefusedError, push_log_commits
 from eng_harness.tasklog._pushconf import PushFileError, default_push_file, read_push_file
 from eng_harness.tasklog._records import (
     SEQ_MIN,
@@ -53,14 +76,19 @@ from eng_harness.tasklog._records import (
     TaskClosed,
     TaskOpened,
     TaskRecord,
+    Triaged,
     TriageLine,
 )
+from eng_harness.tasklog._runfacts import derive_run_records, stored_last_seq
+from eng_harness.tasklog._runneeds import derive_needs
 from eng_harness.tasklog._store import (
     MAX_FILE_BYTES,
     ClosedTaskError,
     TasklogFullError,
     append_record,
+    append_triage,
 )
+from eng_harness.tasklog._withhold import WithholdError, apply_withhold, apply_withhold_need
 from eng_harness.tasklog._worktree import WorktreeRefusedError, _git, check_log_worktree
 
 __all__ = ["build_parser", "main"]
@@ -118,6 +146,12 @@ _FIRST_LINE = 1
 """Number of the first line of a batch file, used in usage messages."""
 _ORDINAL_STEP = 1
 """Step between consecutive seq numbers and need ordinals (spec 0015 4.2)."""
+_DEV_SESSION_PATTERN = re.compile(r"dev-session:.+")
+"""A development-session identity: `dev-session:<work item>` (spec 0015 4.5.1)."""
+_DATE_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}")
+"""A UTC date, for `digest --since` and the `released_on` day (spec 0015 4.5.1)."""
+_NEED_STATES = ("untriaged", "triaged", "answered")
+"""The states `needs --state` filters by, in report order (spec 0015 4.5.1)."""
 _LF = b"\n"
 _AT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 """Format of the `at` field of a record (spec 0015 4.3)."""
@@ -348,7 +382,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_attach = subparsers.add_parser("attach-run", help="Attach completed run to task")
     _add_common_options(p_attach)
     p_attach.add_argument("--task", type=str, default=None, help="Task ID")
-    p_attach.add_argument("--run", type=str, default=None, help="Run ID")
+    p_attach.add_argument("--run", type=str, required=True, help="Run ID")
 
     # 13. close
     p_close = subparsers.add_parser("close", help="Close a task")
@@ -374,6 +408,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_check = subparsers.add_parser("check", help="Run completeness checks")
     _add_common_options(p_check)
     p_check.add_argument("--task", type=str, default=None, help="Task ID")
+    p_check.add_argument("--need", action="append", default=[], help="Need ID")
     p_check.add_argument("--all", action="store_true", default=False, help="Check all tasks")
     p_check.add_argument("--session", type=str, default=None, help="Session since")
     p_check.add_argument("--staged", action="store_true", default=False, help="Check staged changes")
@@ -424,12 +459,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_triage.add_argument("--spec", type=str, default=None, help="Spec path")
     p_triage.add_argument("--plan", type=str, default=None, help="Plan path")
     p_triage.add_argument("--duplicate-of", type=str, default=None, help="Duplicate of need ID")
+    p_triage.add_argument(
+        "--as",
+        dest="dev_as",
+        type=str,
+        default=None,
+        help="Development-session identity (dev-session:<work item>)",
+    )
 
     # 22. release-public
     p_release = subparsers.add_parser("release-public", help="Release public need description")
     _add_common_options(p_release)
     p_release.add_argument("need_id", metavar="NEED", nargs="?", default=None, help="Need ID")
     p_release.add_argument("--reply-file", type=str, default=None, help="Reply file path")
+    p_release.add_argument(
+        "--as",
+        dest="dev_as",
+        type=str,
+        default=None,
+        help="Development-session identity (dev-session:<work item>)",
+    )
 
     # 23. answered
     p_answered = subparsers.add_parser("answered", help="Mark need answered")
@@ -437,6 +486,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_answered.add_argument("need_id", metavar="NEED", nargs="?", default=None, help="Need ID")
     p_answered.add_argument("--release", type=str, default=None, help="Release DIST==VER")
     p_answered.add_argument("--commit", type=str, default=None, help="Commit SHA")
+    p_answered.add_argument(
+        "--as",
+        dest="dev_as",
+        type=str,
+        default=None,
+        help="Development-session identity (dev-session:<work item>)",
+    )
 
     # 24. digest
     p_digest = subparsers.add_parser("digest", help="Digest of released needs")
@@ -476,8 +532,15 @@ def _cmd_status(
     except PushFileError:
         push_allowed = False
 
-    hook_in_place = is_hook_in_place(workspace)
+    hook_reason = hook_in_place_reason(workspace)
+    hook_in_place = hook_reason is None
     hook_sha256 = shipped_hook_sha256()
+    installed_sha256 = installed_hook_sha256(workspace)
+    try:
+        unpushed = list(unpushed_commits(_worktree_of(cfg, workspace), cfg.integration_branch))
+    except CommitError:
+        unpushed = []
+    unattached = _check.unattached_run_ids(_worktree_of(cfg, workspace), workspace / "runs", cfg.since)
 
     payload: dict[str, Any] = {
         "open_task": curr_task,
@@ -486,16 +549,27 @@ def _cmd_status(
         "integration_branch": cfg.integration_branch,
         "hook_in_place": hook_in_place,
         "hook_sha256": hook_sha256,
+        "installed_hook_sha256": installed_sha256,
+        "hook_reason": hook_reason,
+        "unpushed": unpushed,
+        "unattached_runs": unattached,
     }
 
     if args.json:
         sys.stdout.write(json.dumps(payload) + "\n")
     else:
         open_desc = curr_task or "none"
+        listing = ",".join(unpushed) if unpushed else "none"
+        orphans = ",".join(unattached) if unattached else "none"
         sys.stdout.write(
             f"tasklog: open={open_desc} policy={cfg.policy} push={push_allowed}"
-            f" branch={cfg.integration_branch} hook_in_place={hook_in_place} hook_sha256={hook_sha256}\n"
+            f" branch={cfg.integration_branch} hook_in_place={hook_in_place} hook_sha256={hook_sha256}"
+            f" installed_hook_sha256={installed_sha256 or 'none'}"
+            f" unattached_runs={orphans}\n"
         )
+        if hook_reason is not None:
+            sys.stdout.write(f"hook: {hook_reason}\n")
+        sys.stdout.write(f"unpushed: {listing}\n")
     return ExitCode.OK
 
 
@@ -1184,6 +1258,63 @@ def _cmd_add(args: argparse.Namespace, workspace: Path, cfg: TasklogSection, clo
     return ExitCode.OK
 
 
+def _cmd_attach_run(
+    args: argparse.Namespace,
+    workspace: Path,
+    cfg: TasklogSection,
+    clock: Clock,
+    ids: IdSource,
+) -> int:
+    """Handle attach-run: derived run records appended read-only from the journal, incremental (4.8, AC21)."""
+    resolved = _prepare_task(args.task, workspace, cfg)
+    if isinstance(resolved, int):
+        return resolved
+    task_id, task_file = resolved
+    run_dir = workspace / "runs" / args.run
+    if not (run_dir / "journal.sqlite").is_file():
+        sys.stderr.write(f"not found: run {args.run}\n")
+        return ExitCode.NOT_FOUND
+    try:
+        existing = _read_task_records(task_file)
+    except ValidationError:
+        sys.stderr.write(f"refused: TLC001 task {task_id}: a line is not a valid task record\n")
+        return ExitCode.JOURNAL_INTEGRITY
+    store = ResultStore(Workspace(root=workspace, classification=LocationClass.LOCAL), HARNESS_KINDS, ids, clock)
+    closed = any(isinstance(record, TaskClosed) for record in existing)
+    try:
+        with contextlib.closing(JournalReader(run_dir)) as reader:
+            derived = derive_run_records(task_id, _now_utc_str(clock), cfg.policy, reader, store, existing)
+            needs = [] if closed else derive_needs(task_id, _now_utc_str(clock), cfg.policy, reader, store, existing)
+    except JournalIntegrityError as err:
+        sys.stderr.write(f"refused: journal integrity: {err}\n")
+        return ExitCode.JOURNAL_INTEGRITY
+    except ContractError as err:
+        sys.stderr.write(f"refused: {err.detail.code}: {err.detail.message}\n")
+        return ExitCode.REFUSED
+    locks_dir = _locks_dir_path(workspace)
+    stored: list[TaskRecord] = []
+    try:
+        for record in [*derived, *needs]:
+            stored.append(append_record(task_file, locks_dir, guard_record(record)))
+    except RunLocked as err:
+        sys.stderr.write(f"locked: {err}\n")
+        return ExitCode.RUN_LOCKED
+    except GuardRefusalError as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    except (ClosedTaskError, TasklogFullError) as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    last_seq = stored_last_seq([*existing, *stored], args.run)
+    if args.json:
+        sys.stdout.write(
+            json.dumps({"task_id": task_id, "run_id": args.run, "appended": len(stored), "last_seq": last_seq}) + "\n"
+        )
+    else:
+        sys.stdout.write(f"{task_id} run {args.run} appended {len(stored)} record(s) last_seq={last_seq}\n")
+    return ExitCode.OK
+
+
 def _now_utc(clock: Clock) -> datetime.datetime:
     """The current UTC time as an aware datetime, for the open-task age (spec 0015 4.10, TLW003)."""
     return datetime.datetime.strptime(_now_utc_str(clock), _AT_FORMAT).replace(tzinfo=datetime.UTC)
@@ -1218,18 +1349,19 @@ def _cmd_check(
     clock: Clock,
 ) -> int:
     """Handle check command: read-only completeness checks (spec 0015 4.10, AC24, AC39)."""
-    if args.unpushed:
-        sys.stderr.write("usage: check --unpushed is not yet implemented\n")
-        return ExitCode.USAGE
     worktree = _worktree_of(cfg, workspace)
+    if args.unpushed:
+        return _report_check(args, _check.check_unpushed(worktree, cfg.integration_branch, now=_now_utc(clock)))
     now = _now_utc(clock)
     if args.staged:
+        if args.need and args.task is None:
+            return _report_check(args, _check.check_staged(worktree, [], args.need))
         try:
             staged_task = _resolve_task_id(args.task, workspace)
         except ValueError as err:
             sys.stderr.write(f"usage: {err}\n")
             return ExitCode.USAGE
-        return _report_check(args, _check.check_staged(worktree, [staged_task]))
+        return _report_check(args, _check.check_staged(worktree, [staged_task], args.need))
     if args.session is not None:
         if _SINCE_PATTERN.fullmatch(args.session) is None:
             sys.stderr.write("usage: --session takes YYYY-MM-DD or a UTC time\n")
@@ -1237,6 +1369,21 @@ def _cmd_check(
         return _report_check(args, _check.check_session(worktree, args.session))
     if args.all:
         findings = [f for path in _check.task_files(worktree) for f in _check.check_task_file(worktree, path, now=now)]
+        findings += [f for path in _check.triage_files(worktree) for f in _check.check_triage_file(worktree, path)]
+        findings += _check.check_orphan_runs(worktree, workspace / "runs", cfg.since)
+        findings += _check.check_stale_runs(worktree, workspace / "runs")
+        return _report_check(args, findings)
+    if args.need:
+        findings = []
+        for need_id in args.need:
+            if _NEED_ID_PATTERN.fullmatch(need_id) is None:
+                sys.stderr.write(f"not found: need {need_id}\n")
+                return ExitCode.NOT_FOUND
+            triage_file = triage_file_for(worktree, need_id)
+            if not triage_file.is_file():
+                sys.stderr.write(f"not found: need {need_id}\n")
+                return ExitCode.NOT_FOUND
+            findings += _check.check_triage_file(worktree, triage_file)
         return _report_check(args, findings)
     try:
         task_id = _resolve_task_id(args.task, workspace)
@@ -1247,13 +1394,17 @@ def _cmd_check(
     if task_file is None:
         sys.stderr.write(f"not found: task {task_id}\n")
         return ExitCode.NOT_FOUND
-    return _report_check(args, _check.check_task_file(worktree, task_file, now=now))
+    findings = [*_check.check_task_file(worktree, task_file, now=now)]
+    findings += _check.check_stale_runs(worktree, workspace / "runs", task_id)
+    return _report_check(args, findings)
 
 
 _LOG_FILES = ("records.jsonl", "STORY.md")
 """The only files of a task folder `commit` stages, in staging order (spec 0015 4.2, 4.7)."""
 _TASK_ID_PATTERN = re.compile(r"task_[0-9A-Z]+")
 """A task id as it appears in a folder name, so it is safe to use in a glob (spec 0015 4.2)."""
+_NEED_ID_PATTERN = re.compile(r"need_[0-9A-Za-z_]+")
+"""A need id as it appears in a triage file name, so it is safe to use as a path (spec 0015 4.2)."""
 
 
 def _task_folder(worktree: Path, task_id: str) -> Path | None:
@@ -1302,18 +1453,16 @@ def _cmd_commit(
     workspace: Path,
     cfg: TasklogSection,
 ) -> int:
-    """Handle commit: one log-only commit per named task, in the log worktree only (spec 0015 4.7, AC25).
+    """Handle commit: one log-only commit per named task or need, in the log worktree only (4.7, AC25, AC38).
 
-    Each task's `records.jsonl` and `STORY.md` are staged, TLC008 proves nothing else is staged, and the
-    commit carries the fixed log identity and no log text. Nothing is fetched or pushed, and the owner's
-    main checkout is never switched, staged or changed.
+    Each task's `records.jsonl` and `STORY.md`, or each need's triage file, are staged, TLC008 proves nothing
+    else is staged, and the commit carries the fixed log identity and no log text. Nothing is fetched or
+    pushed, and the owner's main checkout is never switched, staged or changed.
     """
-    if args.need:
-        sys.stderr.write("usage: commit --need is not yet implemented\n")
-        return ExitCode.USAGE
     task_ids = list(dict.fromkeys(args.task))
-    if not task_ids:
-        sys.stderr.write("usage: commit takes at least one --task\n")
+    need_ids = list(dict.fromkeys(args.need))
+    if not task_ids and not need_ids:
+        sys.stderr.write("usage: commit takes at least one --task or --need\n")
         return ExitCode.USAGE
     worktree = _worktree_of(cfg, workspace)
     try:
@@ -1342,6 +1491,16 @@ def _cmd_commit(
             sys.stderr.write(f"refused: task {task_id} has no log files to commit\n")
             return ExitCode.REFUSED
         prepared.append((task_id, status, rel_files))
+    prepared_needs: list[tuple[str, list[str]]] = []
+    for need_id in need_ids:
+        if _NEED_ID_PATTERN.fullmatch(need_id) is None:
+            sys.stderr.write(f"not found: need {need_id}\n")
+            return ExitCode.NOT_FOUND
+        triage_file = triage_file_for(worktree, need_id)
+        if not triage_file.is_file():
+            sys.stderr.write(f"not found: need {need_id}\n")
+            return ExitCode.NOT_FOUND
+        prepared_needs.append((need_id, [triage_file.relative_to(worktree).as_posix()]))
     committed: list[dict[str, str]] = []
     for task_id, status, rel_files in prepared:
         findings: tuple[_check.Finding, ...] = _check.check_staged(worktree, [task_id])
@@ -1365,11 +1524,584 @@ def _cmd_commit(
             sys.stderr.write(f"refused: {err}\n")
             return ExitCode.REFUSED
         committed.append({"task_id": task_id, "status": status or _OPEN_STATUS, "commit": sha})
+    committed_needs: list[dict[str, str]] = []
+    for need_id, rel_files in prepared_needs:
+        findings = _check.check_staged(worktree, [], [need_id])
+        if findings:
+            _report_staged_refusal(findings)
+            return ExitCode.REFUSED
+        try:
+            stage_paths(worktree, rel_files)
+            findings = _check.check_staged(worktree, [], [need_id])
+            if findings:
+                _unstage_quietly(worktree, rel_files)
+                _report_staged_refusal(findings)
+                return ExitCode.REFUSED
+            if not any(path in rel_files for path in staged_paths(worktree)):
+                _unstage_quietly(worktree, rel_files)
+                sys.stderr.write(f"refused: need {need_id} has no changes to commit\n")
+                return ExitCode.REFUSED
+            sha = create_commit(worktree, build_commit_message(triage_subject(need_id)))
+        except CommitError as err:
+            _unstage_quietly(worktree, rel_files)
+            sys.stderr.write(f"refused: {err}\n")
+            return ExitCode.REFUSED
+        committed_needs.append({"need_id": need_id, "commit": sha})
     if args.json:
-        sys.stdout.write(json.dumps({"commits": committed}) + "\n")
+        sys.stdout.write(json.dumps({"commits": [*committed, *committed_needs]}) + "\n")
     else:
         for entry in committed:
             sys.stdout.write(f"{entry['task_id']} committed {entry['status']} {entry['commit']}\n")
+        for entry in committed_needs:
+            sys.stdout.write(f"{entry['need_id']} committed triage {entry['commit']}\n")
+    return ExitCode.OK
+
+
+def _cmd_push(
+    args: argparse.Namespace,
+    workspace: Path,
+    cfg: TasklogSection,
+    clock: Clock,
+) -> int:
+    """Handle push: the log-only push of section 4.7 through `_push.py`, the ADR-0034 D6 exception (AC26).
+
+    Refusals exit 3, name the rule and any commits left local, and print no push command, so nothing here can
+    be copied out and run with the owner's login while the hook is missing (spec 0015 4.7, "Before the hook").
+    """
+    worktree = _worktree_of(cfg, workspace)
+    try:
+        check_log_worktree(workspace, worktree, cfg.integration_branch)
+    except WorktreeRefusedError as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    try:
+        conf = read_push_file(default_push_file())
+    except PushFileError as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    try:
+        result = push_log_commits(
+            worktree,
+            integration_branch=cfg.integration_branch,
+            push_config=conf,
+            now=_now_utc(clock),
+        )
+    except PushRefusedError as err:
+        sys.stderr.write(f"refused: {err.detail}\n")
+        return ExitCode.REFUSED
+    if args.json:
+        payload = {
+            "branch": result.branch,
+            "commits": list(result.commits),
+            "attempts": result.attempts,
+            "rebased": result.rebased,
+        }
+        sys.stdout.write(json.dumps(payload) + "\n")
+    elif result.commits:
+        sys.stdout.write(f"pushed {len(result.commits)} commit(s) to {result.branch}: {','.join(result.commits)}\n")
+    else:
+        sys.stdout.write(f"nothing to push on {result.branch}\n")
+    return ExitCode.OK
+
+
+def _withhold_need(
+    args: argparse.Namespace,
+    workspace: Path,
+    cfg: TasklogSection,
+    clock: Clock,
+) -> int:
+    """Handle `withhold --need`: withhold one span in a triage file, one triage-subject commit (4.4, AC38)."""
+    need_id = args.need
+    if need_id is None or args.seq is None or not args.field or not args.rule or args.reason is None:
+        sys.stderr.write("usage: withhold takes --need, --seq, --field, --rule and --reason\n")
+        return ExitCode.USAGE
+    if _NEED_ID_PATTERN.fullmatch(need_id) is None:
+        sys.stderr.write(f"not found: need {need_id}\n")
+        return ExitCode.NOT_FOUND
+    worktree = _worktree_of(cfg, workspace)
+    try:
+        check_log_worktree(workspace, worktree, cfg.integration_branch)
+    except WorktreeRefusedError as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    triage_file = triage_file_for(worktree, need_id)
+    if not triage_file.is_file():
+        sys.stderr.write(f"not found: need {need_id}\n")
+        return ExitCode.NOT_FOUND
+    findings = _check.check_staged(worktree, [], [need_id])
+    if findings:
+        for finding in findings:
+            sys.stderr.write(f"refused: {finding.code} need {finding.task_id}: {finding.detail}\n")
+        return ExitCode.REFUSED
+    before = triage_file.read_bytes()
+    try:
+        stored = apply_withhold_need(
+            triage_file,
+            _locks_dir_path(workspace),
+            seq=args.seq,
+            field=args.field,
+            rule=args.rule,
+            reason_en=args.reason,
+            at=_now_utc_str(clock),
+        )
+    except RunLocked as err:
+        sys.stderr.write(f"locked: {err}\n")
+        return ExitCode.RUN_LOCKED
+    except WithholdError as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    except ValidationError:
+        sys.stderr.write(f"refused: TLC001 need {need_id}: a line is not a valid triage line\n")
+        return ExitCode.JOURNAL_INTEGRITY
+    rel_files = [triage_file.relative_to(worktree).as_posix()]
+    try:
+        stage_paths(worktree, rel_files)
+        findings = _check.check_staged(worktree, [], [need_id])
+        if findings:
+            raise CommitError("check --staged", int(ExitCode.REFUSED))
+        sha = create_commit(worktree, build_commit_message(triage_subject(need_id)))
+    except CommitError as err:
+        _unstage_quietly(worktree, rel_files)
+        triage_file.write_bytes(before)
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    if args.json:
+        sys.stdout.write(
+            json.dumps({"need_id": need_id, "seq": stored.seq, "target_seq": args.seq, "commit": sha}) + "\n"
+        )
+    else:
+        sys.stdout.write(f"{need_id} withheld seq {args.seq} field {args.field} rule {args.rule} {sha}\n")
+    return ExitCode.OK
+
+
+def _cmd_withhold(
+    args: argparse.Namespace,
+    workspace: Path,
+    cfg: TasklogSection,
+    clock: Clock,
+) -> int:
+    """Handle withhold: replace one span after the push, append `withheld_after`, one log-only commit (4.4, AC27).
+
+    The owner's consent is asked out of band before this command runs (spec 0015 4.5.1). With `--need` the
+    same happens in the need's triage file and the commit carries the triage subject (AC38). A refusal after
+    the files were rewritten restores their previous bytes, so a failed withhold commits nothing and leaves
+    the working tree as it found it.
+    """
+    if args.need is not None and args.task is not None:
+        sys.stderr.write("usage: withhold takes --task or --need, not both\n")
+        return ExitCode.USAGE
+    if args.need is not None:
+        return _withhold_need(args, workspace, cfg, clock)
+    if args.task is None or args.seq is None or not args.field or not args.rule or args.reason is None:
+        sys.stderr.write("usage: withhold takes --task, --seq, --field, --rule and --reason\n")
+        return ExitCode.USAGE
+    if _TASK_ID_PATTERN.fullmatch(args.task) is None:
+        sys.stderr.write(f"not found: task {args.task}\n")
+        return ExitCode.NOT_FOUND
+    worktree = _worktree_of(cfg, workspace)
+    try:
+        check_log_worktree(workspace, worktree, cfg.integration_branch)
+    except WorktreeRefusedError as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    folder = _task_folder(worktree, args.task)
+    if folder is None:
+        sys.stderr.write(f"not found: task {args.task}\n")
+        return ExitCode.NOT_FOUND
+    findings = _check.check_staged(worktree, [args.task])
+    if findings:
+        _report_staged_refusal(findings)
+        return ExitCode.REFUSED
+    records_file = folder / "records.jsonl"
+    if not records_file.is_file():
+        sys.stderr.write(f"not found: task {args.task}\n")
+        return ExitCode.NOT_FOUND
+    story_file = folder / "STORY.md"
+    before_records = records_file.read_bytes()
+    before_story = story_file.read_bytes() if story_file.is_file() else None
+    try:
+        stored = apply_withhold(
+            records_file,
+            _locks_dir_path(workspace),
+            seq=args.seq,
+            field=args.field,
+            rule=args.rule,
+            reason_en=args.reason,
+            at=_now_utc_str(clock),
+            policy=cfg.policy,
+        )
+    except RunLocked as err:
+        sys.stderr.write(f"locked: {err}\n")
+        return ExitCode.RUN_LOCKED
+    except WithholdError as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    except ValidationError:
+        sys.stderr.write(f"refused: TLC001 task {args.task}: a line is not a valid task record\n")
+        return ExitCode.JOURNAL_INTEGRITY
+    rel_files = [path.relative_to(worktree).as_posix() for path in (records_file, story_file) if path.is_file()]
+    try:
+        stage_paths(worktree, rel_files)
+        findings = _check.check_staged(worktree, [args.task])
+        if findings:
+            raise CommitError("check --staged", int(ExitCode.REFUSED))
+        sha = create_commit(worktree, build_commit_message(withhold_subject(args.task)))
+    except CommitError as err:
+        _unstage_quietly(worktree, rel_files)
+        records_file.write_bytes(before_records)
+        if before_story is None:
+            story_file.unlink(missing_ok=True)
+        else:
+            story_file.write_bytes(before_story)
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    if args.json:
+        sys.stdout.write(
+            json.dumps({"task_id": args.task, "seq": stored.seq, "target_seq": args.seq, "commit": sha}) + "\n"
+        )
+    else:
+        sys.stdout.write(f"{args.task} withheld seq {args.seq} field {args.field} rule {args.rule} {sha}\n")
+    return ExitCode.OK
+
+
+def _need_payload(need: NeedSummary) -> dict[str, Any]:
+    """The JSON form of one need: identifiers, category, state and outcomes, never an unreleased text (AC29)."""
+    return {
+        "need_id": need.need_id,
+        "task_id": need.task_id,
+        "category": need.category,
+        "target": need.target,
+        "gap_id": need.gap_id,
+        "state": need.state,
+        "outcome": need.outcome,
+        "release": need.release,
+    }
+
+
+def _cmd_needs(
+    args: argparse.Namespace,
+    workspace: Path,
+    cfg: TasklogSection,
+) -> int:
+    """Handle needs: the inventory grouped by category and target or gap id, by state (spec 0015 4.5.1, AC29)."""
+    inventory = needs_inventory(_worktree_of(cfg, workspace))
+    if args.state is not None:
+        inventory = [need for need in inventory if need.state == args.state]
+    counts = {state: sum(1 for need in inventory if need.state == state) for state in _NEED_STATES}
+    if args.json:
+        payload = {"needs": [_need_payload(need) for need in inventory], "counts": counts}
+        sys.stdout.write(json.dumps(payload) + "\n")
+        return ExitCode.OK
+    sys.stdout.write(
+        f"needs: {len(inventory)} (untriaged: {counts['untriaged']},"
+        f" triaged: {counts['triaged']}, answered: {counts['answered']})\n"
+    )
+    groups: dict[tuple[str, str], int] = {}
+    for need in inventory:
+        key = (need.category, need.key)
+        groups[key] = groups.get(key, 0) + 1
+    for (category, group), count in sorted(groups.items()):
+        sys.stdout.write(f"{category} {group}: {count}\n")
+    for need in inventory:
+        sys.stdout.write(
+            f"{need.need_id} {need.category} state={need.state} target={need.target or '-'} gap={need.gap_id or '-'}\n"
+        )
+    return ExitCode.OK
+
+
+def _cmd_digest(
+    args: argparse.Namespace,
+    workspace: Path,
+    cfg: TasklogSection,
+) -> int:
+    """Handle digest: ids, categories, counts and released `public_en` only (spec 0015 4.5.1, AC30)."""
+    if args.since is not None and _DATE_PATTERN.fullmatch(args.since) is None:
+        sys.stderr.write("usage: --since takes YYYY-MM-DD\n")
+        return ExitCode.USAGE
+    inventory = needs_inventory(_worktree_of(cfg, workspace))
+    if args.since is not None:
+        inventory = [need for need in inventory if need.at[:10] >= args.since]
+    counts = {state: sum(1 for need in inventory if need.state == state) for state in _NEED_STATES}
+    by_category: dict[str, int] = {}
+    for need in inventory:
+        by_category[need.category] = by_category.get(need.category, 0) + 1
+    released = [need for need in inventory if need.released_public_en is not None]
+    if args.json:
+        payload = {
+            "needs": len(inventory),
+            "counts": counts,
+            "by_category": by_category,
+            "released": [
+                {
+                    "need_id": need.need_id,
+                    "category": need.category,
+                    "state": need.state,
+                    "public_en": need.released_public_en,
+                }
+                for need in released
+            ],
+        }
+        sys.stdout.write(json.dumps(payload) + "\n")
+        return ExitCode.OK
+    sys.stdout.write("# Task-log digest\n\n")
+    sys.stdout.write(
+        f"needs: {len(inventory)} (untriaged: {counts['untriaged']},"
+        f" triaged: {counts['triaged']}, answered: {counts['answered']})\n\n"
+    )
+    sys.stdout.write("## By category\n\n")
+    if by_category:
+        for category in sorted(by_category):
+            sys.stdout.write(f"- {category}: {by_category[category]}\n")
+    else:
+        sys.stdout.write("- none\n")
+    sys.stdout.write("\n## Released needs\n\n")
+    if released:
+        for need in released:
+            text = " ".join((need.released_public_en or "").split())
+            sys.stdout.write(f"- {need.need_id} ({need.category}): {text}\n")
+    else:
+        sys.stdout.write("- none\n")
+    return ExitCode.OK
+
+
+def _dev_identity(explicit: str | None, lines: Sequence[TriageLine]) -> str | None:
+    """The development-session identity: `--as` when given, else the last triaged line's `by` (spec 0015 4.5.1)."""
+    if explicit is not None:
+        return explicit if _DEV_SESSION_PATTERN.fullmatch(explicit) else None
+    for line in reversed(lines):
+        if isinstance(line, Triaged) and _DEV_SESSION_PATTERN.fullmatch(line.by):
+            return line.by
+    return None
+
+
+def _append_triage_line(
+    worktree: Path,
+    workspace: Path,
+    need_id: str,
+    line: TriageLine,
+) -> TriageLine | int:
+    """Guard `line`, then append it to the need's triage file; the exit code on refusal (spec 0015 4.3.1, 6)."""
+    try:
+        guarded = guard_triage_line(line)
+    except GuardRefusalError as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    try:
+        return append_triage(triage_file_for(worktree, need_id), _locks_dir_path(workspace), guarded)
+    except RunLocked as err:
+        sys.stderr.write(f"locked: {err}\n")
+        return ExitCode.RUN_LOCKED
+    except TasklogFullError as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    except ValidationError:
+        sys.stderr.write(f"refused: TLC001 need {need_id}: a line is not a valid triage line\n")
+        return ExitCode.JOURNAL_INTEGRITY
+
+
+def _triage_base(need_id: str, by: str, clock: Clock) -> dict[str, Any]:
+    """The common fields of a triage line; `seq` and `prev_sha256` are assigned at append (spec 0015 4.3.1)."""
+    return {
+        "schema": "harness.tasklog_triage/1",
+        "need_id": need_id,
+        "seq": SEQ_MIN,
+        "at": _now_utc_str(clock),
+        "by": by,
+        "redactions": [],
+        "prev_sha256": _ZERO_SHA256,
+    }
+
+
+def _build_triage(payload: dict[str, Any]) -> TriageLine | None:
+    """Validate `payload` as a triage line; a refusal names failing fields, never their values (spec 0015 6)."""
+    try:
+        return _TRIAGE_ADAPTER.validate_python(payload)
+    except ValidationError as err:
+        fields = ", ".join(".".join(str(part) for part in item["loc"]) or "line" for item in err.errors())
+        sys.stderr.write(f"usage: invalid triage field(s): {fields}\n")
+        return None
+
+
+def _load_triage(worktree: Path, need_id: str) -> list[TriageLine] | int:
+    """The stored triage lines of `need_id`, or the exit code after naming the reason (spec 0015 4.3.1, 6)."""
+    try:
+        return read_triage_lines(triage_file_for(worktree, need_id))
+    except ValidationError:
+        sys.stderr.write(f"refused: TLC001 need {need_id}: a line is not a valid triage line\n")
+        return ExitCode.JOURNAL_INTEGRITY
+
+
+def _cmd_triage(
+    args: argparse.Namespace,
+    workspace: Path,
+    cfg: TasklogSection,
+    clock: Clock,
+) -> int:
+    """Handle triage: one `triaged` line in the need's triage file, development session only (4.3.1, AC29).
+
+    Requires `--public-en` and `--as dev-session:<work item>`; a `public_en` holding the need task's
+    project label or a model base name is refused, and a guard hit is refused naming field and rule.
+    Nothing is written on a refusal, and no other file is touched.
+    """
+    if not args.need_id or args.outcome is None or not args.public_en:
+        sys.stderr.write("usage: triage takes NEED, --outcome, --public-en and --as dev-session:<work item>\n")
+        return ExitCode.USAGE
+    if args.dev_as is None or _DEV_SESSION_PATTERN.fullmatch(args.dev_as) is None:
+        sys.stderr.write("usage: triage requires --as dev-session:<work item>\n")
+        return ExitCode.USAGE
+    issue: int | None = None
+    if args.issue is not None:
+        try:
+            issue = int(args.issue)
+        except ValueError:
+            sys.stderr.write("usage: --issue takes an issue number\n")
+            return ExitCode.USAGE
+    worktree = _worktree_of(cfg, workspace)
+    try:
+        records = task_records_for_need(worktree, args.need_id)
+    except ValidationError:
+        sys.stderr.write(f"refused: TLC001 need {args.need_id}: a line is not a valid task record\n")
+        return ExitCode.JOURNAL_INTEGRITY
+    if records is None:
+        sys.stderr.write(f"not found: need {args.need_id}\n")
+        return ExitCode.NOT_FOUND
+    folded = args.public_en.casefold()
+    if any(term and term.casefold() in folded for term in forbidden_terms(records)):
+        sys.stderr.write("refused: public_en holds a project label or model name known from the need's task\n")
+        return ExitCode.REFUSED
+    line = _build_triage(
+        {
+            **_triage_base(args.need_id, args.dev_as, clock),
+            "kind": "triaged",
+            "outcome": args.outcome,
+            "public_en": args.public_en,
+            "public_en_sha256": hashlib.sha256(args.public_en.encode("utf-8")).hexdigest(),
+            "work_item": args.work_item,
+            "issue": issue,
+            "spec": args.spec,
+            "plan": args.plan,
+            "duplicate_of": args.duplicate_of,
+        }
+    )
+    if line is None:
+        return ExitCode.USAGE
+    stored = _append_triage_line(worktree, workspace, args.need_id, line)
+    if isinstance(stored, int):
+        return stored
+    if args.json:
+        payload = {
+            "need_id": args.need_id,
+            "seq": stored.seq,
+            "outcome": args.outcome,
+            "public_en_sha256": stored.public_en_sha256 if isinstance(stored, Triaged) else None,
+        }
+        sys.stdout.write(json.dumps(payload) + "\n")
+    else:
+        sys.stdout.write(f"{args.need_id} #{stored.seq} triaged {args.outcome}\n")
+    return ExitCode.OK
+
+
+def _cmd_release_public(
+    args: argparse.Namespace,
+    workspace: Path,
+    cfg: TasklogSection,
+    clock: Clock,
+) -> int:
+    """Handle release-public: the owner's release of the exact latest `public_en` (spec 0015 4.3.1, AC29)."""
+    if not args.need_id or not args.reply_file:
+        sys.stderr.write("usage: release-public takes NEED and --reply-file F\n")
+        return ExitCode.USAGE
+    worktree = _worktree_of(cfg, workspace)
+    if find_need(worktree, args.need_id) is None:
+        sys.stderr.write(f"not found: need {args.need_id}\n")
+        return ExitCode.NOT_FOUND
+    lines = _load_triage(worktree, args.need_id)
+    if isinstance(lines, int):
+        return lines
+    latest: Triaged | None = None
+    for line in lines:
+        if isinstance(line, Triaged):
+            latest = line
+    if latest is None:
+        sys.stderr.write(f"refused: need {args.need_id} has no triaged public_en to release\n")
+        return ExitCode.REFUSED
+    by = _dev_identity(args.dev_as, lines)
+    if by is None:
+        sys.stderr.write("usage: release-public requires --as dev-session:<work item>\n")
+        return ExitCode.USAGE
+    try:
+        reply_sha256 = hashlib.sha256(Path(args.reply_file).read_bytes()).hexdigest()
+    except OSError:
+        sys.stderr.write(f"usage: cannot read reply file {args.reply_file}\n")
+        return ExitCode.USAGE
+    at_str = _now_utc_str(clock)
+    built = _build_triage(
+        {
+            **_triage_base(args.need_id, by, clock),
+            "kind": "public_released",
+            "public_en_sha256": latest.public_en_sha256,
+            "public_en_released": "owner",
+            "released_on": at_str[:10],
+            "reply_sha256": reply_sha256,
+        }
+    )
+    if built is None:
+        return ExitCode.USAGE
+    stored = _append_triage_line(worktree, workspace, args.need_id, built)
+    if isinstance(stored, int):
+        return stored
+    if args.json:
+        payload = {
+            "need_id": args.need_id,
+            "seq": stored.seq,
+            "public_en_sha256": latest.public_en_sha256,
+            "released_on": at_str[:10],
+        }
+        sys.stdout.write(json.dumps(payload) + "\n")
+    else:
+        sys.stdout.write(f"{args.need_id} #{stored.seq} public released\n")
+    return ExitCode.OK
+
+
+def _cmd_answered(
+    args: argparse.Namespace,
+    workspace: Path,
+    cfg: TasklogSection,
+    clock: Clock,
+) -> int:
+    """Handle answered: the release and commit that answered a need (spec 0015 4.3.1)."""
+    if not args.need_id or not args.release or not args.commit:
+        sys.stderr.write("usage: answered takes NEED, --release DIST==VER and --commit SHA\n")
+        return ExitCode.USAGE
+    worktree = _worktree_of(cfg, workspace)
+    if find_need(worktree, args.need_id) is None:
+        sys.stderr.write(f"not found: need {args.need_id}\n")
+        return ExitCode.NOT_FOUND
+    lines = _load_triage(worktree, args.need_id)
+    if isinstance(lines, int):
+        return lines
+    by = _dev_identity(args.dev_as, lines)
+    if by is None:
+        sys.stderr.write("usage: answered requires --as dev-session:<work item>\n")
+        return ExitCode.USAGE
+    line = _build_triage(
+        {
+            **_triage_base(args.need_id, by, clock),
+            "kind": "answered",
+            "release": args.release,
+            "commit": args.commit,
+        }
+    )
+    if line is None:
+        return ExitCode.USAGE
+    stored = _append_triage_line(worktree, workspace, args.need_id, line)
+    if isinstance(stored, int):
+        return stored
+    if args.json:
+        payload = {"need_id": args.need_id, "seq": stored.seq, "release": args.release}
+        sys.stdout.write(json.dumps(payload) + "\n")
+    else:
+        sys.stdout.write(f"{args.need_id} #{stored.seq} answered by {args.release}\n")
     return ExitCode.OK
 
 
@@ -1452,6 +2184,8 @@ def main(
         return _cmd_handoff(args, effective_ws, cfg, effective_clock)
     if sub == "add":
         return _cmd_add(args, effective_ws, cfg, effective_clock)
+    if sub == "attach-run":
+        return _cmd_attach_run(args, effective_ws, cfg, effective_clock, effective_ids)
     if sub == "close":
         return _cmd_close(args, effective_ws, cfg, effective_clock)
     if sub == "check":
@@ -1460,8 +2194,22 @@ def main(
         return _cmd_commit(args, effective_ws, cfg)
     if sub == "render":
         return _cmd_render(args, effective_ws, cfg, effective_clock)
+    if sub == "push":
+        return _cmd_push(args, effective_ws, cfg, effective_clock)
+    if sub == "withhold":
+        return _cmd_withhold(args, effective_ws, cfg, effective_clock)
     if sub == "install-hook":
         return _cmd_install_hook(args, effective_ws)
+    if sub == "needs":
+        return _cmd_needs(args, effective_ws, cfg)
+    if sub == "triage":
+        return _cmd_triage(args, effective_ws, cfg, effective_clock)
+    if sub == "release-public":
+        return _cmd_release_public(args, effective_ws, cfg, effective_clock)
+    if sub == "answered":
+        return _cmd_answered(args, effective_ws, cfg, effective_clock)
+    if sub == "digest":
+        return _cmd_digest(args, effective_ws, cfg)
 
     sys.stderr.write(f"subcommand {sub} not yet implemented\n")
     return ExitCode.USAGE

@@ -77,6 +77,13 @@ def _host(value: object, unknown: list[str]) -> McpHostProvenance:
     pid = raw.get("pid")
     addin_version = raw.get("addin_version")
     document = raw.get("document")
+    if isinstance(document, Mapping):
+        # Write replies carry the document object {title, path, model_id, active, dirty} here (observed
+        # at the pinned commit, fake mode); the provenance keeps its title.
+        title = document.get("title")
+        document = title if isinstance(title, str) else None
+        if title is not None and not isinstance(title, str):
+            _bad_reply("the Revit-MCP reply provenance.host.document.title is not a string")
     model_id = raw.get("model_id")
     revision = raw.get("model_revision")
     if pid is not None and (not isinstance(pid, int) or isinstance(pid, bool)):

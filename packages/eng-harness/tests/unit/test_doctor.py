@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+import subprocess
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -1541,3 +1542,693 @@ def test_safe_mcp_checks_and_output(tmp_path: Path) -> None:
         assert code == 1, detail
         assert "fail | safe_get_server_info safe | " in broken, detail
         assert detail in broken, detail
+
+
+def _git_checkout(base: Path) -> tuple[Path, str, str]:
+    """A throwaway revit-mcp checkout: committed `uv.lock`, HEAD, and `versions/2026.toml` (spec 0019 §4.3)."""
+    base.mkdir(parents=True)
+    (base / "uv.lock").write_bytes(b"# revit-mcp uv.lock fixture\n")
+    years = base / "src" / "revit_mcp" / "versions"
+    years.mkdir(parents=True)
+    (years / "2026.toml").write_text("", encoding="utf-8")
+
+    def git(*args: str) -> str:
+        identity = ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"]
+        done = subprocess.run(  # noqa: S603  # B-739: fixture git in the doctor checkout
+            ["git", *identity, *args],  # noqa: S607
+            cwd=base,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return done.stdout.strip()
+
+    git("init", "-q")
+    git("add", "uv.lock")
+    git("commit", "-q", "-m", "pin")
+    return base, git("rev-parse", "HEAD"), _sha(base / "uv.lock")
+
+
+def _write_revit_mcp(
+    path: Path,
+    command: str,
+    checkout: str,
+    commit: str,
+    lock: str,
+    install: str,
+    *,
+    version: str = "1.0.0rc1",
+    host_instance: str | None = None,
+    allow_dirs: tuple[str, ...] = (),
+    timeout_long: int = 600,
+    call_timeout_s: int = 1200,
+) -> None:
+    """Minimal `[servers.revit]` section for revit-mcp (spec 0019 section 4.2)."""
+    args = [
+        "run",
+        "--project",
+        checkout,
+        "revit-mcp",
+        "serve",
+        "--timeout-fast",
+        "10",
+        "--timeout-normal",
+        "60",
+        "--timeout-long",
+        str(timeout_long),
+    ]
+    for directory in allow_dirs:
+        args += ["--allow-dir", directory]
+    lines = [
+        "[servers.revit]",
+        'adapter = "revit-mcp"',
+        f"command = {json.dumps(command)}",
+        f"args = {json.dumps(args)}",
+        f"checkout = {json.dumps(checkout)}",
+        'toolsets = ["core", "read", "structure_read", "families", "file", "edit"]',
+    ]
+    if host_instance is not None:
+        lines.append(f'host_instance = "{host_instance}"')
+    lines += [
+        "audit_log = false",
+        "client_grace_s = 5",
+        "shutdown_grace_s = 1",
+        f'build = {{ server_commit = "{commit}", uv_lock_sha256 = "{lock}", version = "{version}" }}',
+        'host_key = "revit"',
+        "",
+        "[servers.revit.roles.main]",
+        'classes = ["session", "call", "long"]',
+        f"call_timeout_s = {call_timeout_s}",
+        "",
+        "[host_programs.revit]",
+        'executables = ["Revit.exe"]',
+        f"install_dirs = [{json.dumps(install)}]",
+        "",
+    ]
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def _revit_mcp_allowlist() -> Any:
+    """The packaged revit-mcp allowlist, loaded as data (no loader ships in the adapter yet)."""
+    import importlib.resources
+
+    from eng_harness.adapters._allowlist import load_allowlist
+
+    text = (
+        importlib.resources.files("eng_harness.adapters.revit")
+        .joinpath("_allowlist_mcp.toml")
+        .read_text(encoding="utf-8")
+    )
+    return load_allowlist(text, "revit/_allowlist_mcp.toml")
+
+
+def _revit_mcp_status(
+    version: str = "1.0.0rc1", *, pid: int = 4242, year: int = 2026, document: str = "Tower.rvt"
+) -> dict[str, Any]:
+    """A `revit_get_server_info` success envelope in the fake's shape (only what the doctor rows read)."""
+    return {
+        "ok": True,
+        "kind": "revit.server_info/1",
+        "summary": {"count": 1},
+        "data": {
+            "server_version": version,
+            "protocol_version": "1",
+            "toolsets": ["core", "read", "structure_read", "families", "file", "edit"],
+            "connected": True,
+            "instances": [
+                {
+                    "pid": pid,
+                    "revit_year": year,
+                    "addin_version": "1.0.0.0",
+                    "channel": f"revit-mcp-{pid}",
+                    "documents": [],
+                }
+            ],
+            "capabilities": {},
+            "plans_count": 0,
+        },
+        "complete": True,
+        "warnings": [],
+        "provenance": {
+            "tool": "revit-mcp/revit_get_server_info",
+            "tool_version": version,
+            "host": {
+                "program": "Revit",
+                "version": str(year),
+                "pid": pid,
+                "addin_version": "1.0.0.0",
+                "document": document,
+                "model_id": "mdl_fake0001",
+                "model_revision": 41,
+            },
+        },
+    }
+
+
+def _revit_mcp_model_status(document: str = r"C:\models\Tower.rvt") -> dict[str, Any]:
+    """A `revit_get_model_status` success envelope in the fake's shape."""
+    return {
+        "ok": True,
+        "kind": "revit.model_status/1",
+        "summary": {"count": 1},
+        "data": {
+            "connected": True,
+            "model_id": "mdl_fake0001",
+            "document": document,
+            "path": document,
+            "model_revision": 41,
+            "dirty": False,
+            "workshared": False,
+        },
+        "complete": True,
+        "warnings": [],
+        "provenance": {
+            "tool": "revit-mcp/revit_get_model_status",
+            "tool_version": "1.0.0rc1",
+            "host": {"program": "Revit", "version": "2026", "pid": 4242, "document": "Tower.rvt"},
+        },
+    }
+
+
+def test_revit_mcp_checks(tmp_path: Path) -> None:
+    """AC27: the revit-mcp doctor rows for checkout, pin, fingerprint, bound instance, approval mode,
+    allowed dirs, open document and the timeout-long backstop; a fail gives exit 1."""
+    import eng_harness.doctor as doctor
+
+    # The injected allowlist is re-pinned on the throwaway checkout's HEAD, so the pin row compares
+    # the section, the checkout HEAD and the allowlist commit on the same commit (the packaged
+    # allowlist commit itself is checked by the allowlist tests and by `_doctor_allowlist`).
+    checkout, head, lock = _git_checkout(tmp_path / "revit-mcp")
+    allow = _revit_mcp_allowlist().model_copy(update={"sasaah_commit": head})
+    uv = tmp_path / "uv"
+    uv.write_bytes(b"uv-bytes")
+    install = tmp_path / "Revit"
+    install.mkdir()
+    models = tmp_path / "models"
+    models.mkdir()
+    home = tmp_path / "home"
+    (home / ".local" / "state" / "eng" / "locks").mkdir(parents=True)
+    config = tmp_path / "harness.toml"
+    fake = Path(__file__).resolve().parents[1] / "fakes" / "revit_mcp" / "schemas.json"
+    schemas = {tool["name"]: tool["input_schema"] for tool in json.loads(fake.read_text(encoding="utf-8"))["tools"]}
+    _write_revit_mcp(
+        config, str(uv), str(checkout), head, lock, str(install), host_instance="4242", allow_dirs=(str(models),)
+    )
+
+    def which(name: str) -> str | None:
+        return "/usr/bin/uv" if name in {"uv", str(uv)} else None
+
+    def run_with(
+        status: dict[str, Any] | None,
+        tools: Mapping[str, Any],
+        model_status: dict[str, Any] | None = None,
+        *,
+        error: str | None = None,
+    ) -> tuple[int, str]:
+        fact = doctor.RoleFacts(dict(tools), status, error)
+        if model_status is not None and "model_status" in doctor.RoleFacts.__dataclass_fields__:
+            from dataclasses import replace
+
+            fact = replace(fact, model_status=model_status)
+        facts = {("revit", "main"): fact}
+        deps = _deps(
+            doctor,
+            home,
+            which=which,
+            programs=_Dirs({str(install)}),
+            roles=_Roles(facts),
+            allowlist_for=lambda _adapter: allow,
+            inspector=_Procs({}),
+        )
+        return _run(doctor, config, deps, json_output=False, show_paths=False)
+
+    code, table = run_with(_revit_mcp_status(), schemas, _revit_mcp_model_status())
+    assert code == 0, table
+    lines = [line.split(" | ", 2) for line in table.splitlines()]
+    assert [item[1] for item in lines] == [
+        "uv and Python",
+        "server executable revit",
+        "revit-mcp checkout revit",
+        "revit-mcp pinned build revit",
+        "revit_get_server_info revit",
+        "tool-list fingerprint revit/main",
+        "bound instance revit",
+        "approval mode revit",
+        "allowed dirs revit",
+        "open document revit",
+        "revit-mcp call timeout revit",
+        "installed host programs",
+        "integrity level",
+        "workspace",
+        "timeouts",
+        "lock directory",
+        "unreleased tools",
+    ]
+    assert [item[0] for item in lines] == ["ok"] * 12 + ["skip", "ok", "warn", "ok", "ok"]
+    by_name = {name: (row_status, detail) for row_status, name, detail in lines}
+    assert by_name["server executable revit"][0] == "ok"
+    assert ".git" in by_name["revit-mcp checkout revit"][1]
+    assert head[:12] in by_name["revit-mcp pinned build revit"][1]
+    assert lock[:12] in by_name["revit-mcp pinned build revit"][1]
+    assert "1.0.0rc1" in by_name["revit_get_server_info revit"][1]
+    assert by_name["tool-list fingerprint revit/main"] == ("ok", "matches the allowlist")
+    assert "4242" in by_name["bound instance revit"][1]
+    assert "2026" in by_name["bound instance revit"][1]
+    # The approval mode is reported as not reported by the server, never a fail (spec 0019 §4.2 rule 6).
+    assert by_name["approval mode revit"][0] == "ok"
+    assert "not reported by the server" in by_name["approval mode revit"][1]
+    assert "add-in settings" in by_name["approval mode revit"][1]
+    assert "--allow-dir" in by_name["allowed dirs revit"][1]
+    assert "models" in by_name["allowed dirs revit"][1]
+    assert str(models) not in table
+    assert by_name["open document revit"] == ("ok", "base name Tower.rvt")
+    assert r"C:\models\Tower.rvt" not in table
+    assert "call_timeout_s=1200" in by_name["revit-mcp call timeout revit"][1]
+    assert "600" in by_name["revit-mcp call timeout revit"][1]
+    assert str(checkout) not in table
+    assert checkout.name in table
+
+    # No --allow-dir in args: informational, any absolute path is accepted.
+    _write_revit_mcp(config, str(uv), str(checkout), head, lock, str(install), host_instance="4242")
+    code, none_allowed = run_with(_revit_mcp_status(), schemas, _revit_mcp_model_status())
+    assert code == 0
+    assert "ok | allowed dirs revit | none configured: any absolute path is accepted" in none_allowed
+    _write_revit_mcp(
+        config, str(uv), str(checkout), head, lock, str(install), host_instance="4242", allow_dirs=(str(models),)
+    )
+
+    # Backstop: call_timeout_s not greater than --timeout-long warns, exit stays 0.
+    _write_revit_mcp(
+        config,
+        str(uv),
+        str(checkout),
+        head,
+        lock,
+        str(install),
+        host_instance="4242",
+        allow_dirs=(str(models),),
+        call_timeout_s=600,
+    )
+    code, warned = run_with(_revit_mcp_status(), schemas, _revit_mcp_model_status())
+    assert code == 0
+    assert "warn | revit-mcp call timeout revit |" in warned
+    _write_revit_mcp(
+        config, str(uv), str(checkout), head, lock, str(install), host_instance="4242", allow_dirs=(str(models),)
+    )
+
+    # Pinned commit and lock hash against the checkout and the allowlist.
+    _write_revit_mcp(
+        config, str(uv), str(checkout), "0" * 40, lock, str(install), host_instance="4242", allow_dirs=(str(models),)
+    )
+    code, bad_commit = run_with(_revit_mcp_status(), schemas, _revit_mcp_model_status())
+    assert code == 1
+    assert "fail | revit-mcp pinned build revit |" in bad_commit
+    _write_revit_mcp(
+        config, str(uv), str(checkout), head, "0" * 64, str(install), host_instance="4242", allow_dirs=(str(models),)
+    )
+    code, bad_lock = run_with(_revit_mcp_status(), schemas, _revit_mcp_model_status())
+    assert code == 1
+    assert "fail | revit-mcp pinned build revit |" in bad_lock
+    assert "uv.lock" in bad_lock
+    _write_revit_mcp(
+        config, str(uv), str(checkout), head, lock, str(install), host_instance="4242", allow_dirs=(str(models),)
+    )
+
+    # A checkout without .git fails the checkout row.
+    plain = tmp_path / "plain-checkout"
+    plain.mkdir()
+    (plain / "uv.lock").write_bytes((checkout / "uv.lock").read_bytes())
+    _write_revit_mcp(
+        config, str(uv), str(plain), head, lock, str(install), host_instance="4242", allow_dirs=(str(models),)
+    )
+    code, no_git = run_with(_revit_mcp_status(), schemas, _revit_mcp_model_status())
+    assert code == 1
+    assert "fail | revit-mcp checkout revit |" in no_git
+    assert ".git" in no_git
+    _write_revit_mcp(
+        config, str(uv), str(checkout), head, lock, str(install), host_instance="4242", allow_dirs=(str(models),)
+    )
+
+    # The uv command missing.
+    _write_revit_mcp(
+        config,
+        str(tmp_path / "missing-uv"),
+        str(checkout),
+        head,
+        lock,
+        str(install),
+        host_instance="4242",
+        allow_dirs=(str(models),),
+    )
+    code, gone = run_with(_revit_mcp_status(), schemas, _revit_mcp_model_status())
+    assert code == 1
+    assert "fail | server executable revit |" in gone
+    _write_revit_mcp(
+        config, str(uv), str(checkout), head, lock, str(install), host_instance="4242", allow_dirs=(str(models),)
+    )
+
+    # A live server version other than the pin.
+    code, bad_version = run_with(_revit_mcp_status(version="9.9.9"), schemas, _revit_mcp_model_status())
+    assert code == 1
+    assert "fail | revit_get_server_info revit |" in bad_version
+    assert "9.9.9" in bad_version
+
+    # The bound instance pid and Revit year.
+    code, wrong_pid = run_with(_revit_mcp_status(pid=9999), schemas, _revit_mcp_model_status())
+    assert code == 1
+    assert "fail | bound instance revit |" in wrong_pid
+    assert "4242" in wrong_pid
+    code, wrong_year = run_with(_revit_mcp_status(year=2025), schemas, _revit_mcp_model_status())
+    assert code == 1
+    assert "fail | bound instance revit |" in wrong_year
+    assert "versions/2025.toml" in wrong_year
+
+    # The role was not inspected: status, bound instance and open document fail, fingerprint still reads.
+    code, refused = run_with(None, schemas, None, error="the role was not inspected")
+    assert code == 1
+    assert "fail | revit_get_server_info revit | the role was not inspected" in refused
+    assert "fail | bound instance revit | the role was not inspected" in refused
+    assert "fail | open document revit | the role was not inspected" in refused
+    assert "ok | tool-list fingerprint revit/main | matches the allowlist" in refused
+    assert "ok | approval mode revit |" in refused
+
+    # A missing allowlisted tool and a tampered schema fail the fingerprint.
+    kept = {name: schemas[name] for name in allow.tool_names if name != "revit_list_levels"}
+    code, missing = run_with(_revit_mcp_status(), kept, _revit_mcp_model_status())
+    assert code == 1
+    assert "fail | tool-list fingerprint revit/main | allowlisted tool revit_list_levels is not listed" in missing
+    tampered = dict(schemas, revit_list_levels={"type": "object", "properties": {"other": {}}})
+    code, differs = run_with(_revit_mcp_status(), tampered, _revit_mcp_model_status())
+    assert code == 1
+    assert "fail | tool-list fingerprint revit/main | differs from the allowlist" in differs
+
+
+_IDEA_STATICA_LOCK = "ea32fd9a434b67fa3870c6c32437b620de4ed8f9b13bae662662082a176132f9"
+
+
+def _write_idea_statica(
+    path: Path,
+    command: str,
+    install: str,
+    *,
+    route: str,
+    commit: str,
+    host_instance: str | None = None,
+    service_url: str | None = "http://127.0.0.1:5000",
+) -> None:
+    """Minimal `[servers.idea]` section for idea-statica-mcp (spec 0020 section 4.2)."""
+    args = ["--timeout-fast", "5", "--timeout-normal", "30", "--timeout-long", "7200"]
+    lines = [
+        "[servers.idea]",
+        'adapter = "idea-statica-mcp"',
+        f"command = {json.dumps(command)}",
+        f"args = {json.dumps(args)}",
+        'toolsets = ["core", "file", "read", "edit", "link", "analysis", "results"]',
+        f'route = "{route}"',
+    ]
+    if host_instance is not None:
+        lines.append(f"host_instance = {json.dumps(host_instance)}")
+    if service_url is not None:
+        lines.append(f"service_url = {json.dumps(service_url)}")
+    lines += [
+        "client_grace_s = 5",
+        "max_restarts_per_run = 1",
+        "shutdown_grace_s = 5",
+        f'build = {{ server_commit = "{commit}", uv_lock_sha256 = "{_IDEA_STATICA_LOCK}", version = "0.1.0" }}',
+        'host_key = "idea"',
+        "audit_log = false",
+        "",
+        "[servers.idea.roles.main]",
+        'classes = ["session", "call", "long"]',
+        "call_timeout_s = 30",
+        "",
+        "[host_programs.idea]",
+        'executables = ["IdeaStatiCa.exe"]',
+        f"install_dirs = [{json.dumps(install)}]",
+        "",
+    ]
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def _idea_statica_schemas(route: str) -> dict[str, Any]:
+    """The served set's live input schemas for one route, from the synthetic fake catalog."""
+    raw = Path(__file__).resolve().parents[1] / "fakes" / "idea_statica" / "schemas.json"
+    documented = {tool["name"]: tool for tool in json.loads(raw.read_text(encoding="utf-8"))["tools"]}
+    major = "21" if route == "legacy21" else "24"
+    return {
+        name: tool["input_schema"]
+        for name, tool in documented.items()
+        if tool["toolset"] != "view" and tool["support"][major] == "implemented"
+    }
+
+
+def _idea_statica_status(
+    route: str,
+    *,
+    backend: str | None = None,
+    discovered: list[dict[str, Any]] | None = None,
+    version: str = "0.1.0",
+) -> dict[str, Any]:
+    """A recorded `idea_get_server_info` success envelope for one route (all `ServerInfo` fields)."""
+    selected = "21.1" if route == "legacy21" else "24.1"
+    if discovered is None:
+        discovered = [
+            {
+                "version": selected,
+                "backend": route,
+                "install_dir": r"C:\Program Files\IDEA StatiCa\21.1" if route == "legacy21" else r"C:\IDEA\24",
+                "verified": False,
+                "is_fallback": False,
+                "warning": None,
+            }
+        ]
+    return {
+        "ok": True,
+        "kind": "idea.server_info/1",
+        "summary": {},
+        "data": {
+            "server_name": "idea-statica-mcp",
+            "server_version": version,
+            "python_version": "3.14.0",
+            "host_mode": route,
+            "enabled_toolsets": ["core", "file", "read", "edit", "link", "analysis", "results"],
+            "backend": backend if backend is not None else route,
+            "selected_version": selected,
+            "verified": False,
+            "discovered_versions": discovered,
+            "capabilities": {},
+            "license": "unknown",
+        },
+        "complete": True,
+        "warnings": [],
+        "provenance": {},
+    }
+
+
+def test_idea_statica_section(tmp_path: Path) -> None:
+    """AC19: the idea-statica-mcp rows print the pin, server-info facts, route prerequisite and timeout bounds."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist
+
+    exe = tmp_path / "idea-statica-mcp"
+    exe.write_bytes(b"synthetic idea-statica-mcp server")
+    install = tmp_path / "IDEA"
+    install.mkdir()
+    home = tmp_path / "home"
+    lock_dir = home / ".local" / "state" / "eng" / "locks"
+    lock_dir.mkdir(parents=True)
+    config = tmp_path / "harness.toml"
+    use_allow = object()
+
+    def run_with(
+        reported: dict[str, Any] | None,
+        tools: Mapping[str, Any],
+        route_allow: Any,
+        *,
+        error: str | None = None,
+        allowlist: Any = use_allow,
+    ) -> tuple[int, str]:
+        facts = {("idea", "main"): doctor.RoleFacts(dict(tools), reported, error)}
+        deps = _deps(
+            doctor,
+            home,
+            programs=_Dirs({str(install)}),
+            roles=_Roles(facts),
+            allowlist_for=lambda _adapter: route_allow if allowlist is use_allow else allowlist,
+            inspector=_Procs({}),
+        )
+        return _run(doctor, config, deps, json_output=False, show_paths=False)
+
+    for route in ("legacy21", "rest"):
+        allow = idea_statica_mcp_allowlist(route)
+        schemas = _idea_statica_schemas(route)
+        status = _idea_statica_status(route)
+        if route == "legacy21":
+            _write_idea_statica(
+                config,
+                str(exe),
+                str(install),
+                route=route,
+                commit=allow.sasaah_commit,
+                host_instance="21.1",
+                service_url=None,
+            )
+        else:
+            _write_idea_statica(config, str(exe), str(install), route=route, commit=allow.sasaah_commit)
+
+        code, table = run_with(status, schemas, allow)
+        assert code == 0, table
+        lines = [line.split(" | ", 2) for line in table.splitlines()]
+        assert [item[1] for item in lines] == [
+            "uv and Python",
+            "server executable idea",
+            "idea-statica-mcp pinned build idea",
+            "idea_get_server_info idea",
+            "tool-list fingerprint idea/main",
+            "idea-statica-mcp route idea",
+            "idea-statica-mcp timeout idea",
+            "installed host programs",
+            "integrity level",
+            "workspace",
+            "timeouts",
+            "lock directory",
+            "unreleased tools",
+        ]
+        by_name = {name: (row_status, detail) for row_status, name, detail in lines}
+        assert allow.sasaah_commit in by_name["idea-statica-mcp pinned build idea"][1]
+        assert _IDEA_STATICA_LOCK in by_name["idea-statica-mcp pinned build idea"][1]
+        info_row = by_name["idea_get_server_info idea"][1]
+        assert f"backend={route}" in info_row
+        assert "selected_version=" in info_row
+        assert "verified=False" in info_row
+        assert "discovered_versions" in info_row
+        assert by_name["tool-list fingerprint idea/main"][0] == "ok"
+        assert "matches the allowlist" in by_name["tool-list fingerprint idea/main"][1]
+        assert by_name["idea-statica-mcp route idea"][0] == "ok"
+        timeout_row = by_name["idea-statica-mcp timeout idea"]
+        assert timeout_row[0] == "warn"
+        assert "call_timeout_s=30" in timeout_row[1]
+        assert "--timeout-long=7200 s" in timeout_row[1]
+        assert "single role" in timeout_row[1]
+        assert str(install) not in table
+        assert "Program Files" not in table
+
+        # Failure paths: each exits 1 with its row failed.
+        _write_idea_statica(
+            config,
+            str(exe),
+            str(install),
+            route=route,
+            commit="b" * 40,
+            host_instance="21.1" if route == "legacy21" else None,
+            service_url=None if route == "legacy21" else "http://127.0.0.1:5000",
+        )
+        code, bad_commit = run_with(status, schemas, allow)
+        assert code == 1
+        assert "fail | idea-statica-mcp pinned build idea |" in bad_commit
+        assert allow.sasaah_commit in bad_commit
+
+        if route == "legacy21":
+            _write_idea_statica(
+                config,
+                str(exe),
+                str(install),
+                route=route,
+                commit=allow.sasaah_commit,
+                host_instance="21.1",
+                service_url=None,
+            )
+        else:
+            _write_idea_statica(config, str(exe), str(install), route=route, commit=allow.sasaah_commit)
+        code, wrong_backend = run_with(_idea_statica_status(route, backend="none"), schemas, allow)
+        assert code == 1
+        assert "fail | idea_get_server_info idea |" in wrong_backend
+        assert "backend=none" in wrong_backend
+
+        broken = _idea_statica_status(route)
+        del broken["data"]["backend"]
+        code, malformed = run_with(broken, schemas, allow)
+        assert code == 1
+        assert "fail | idea_get_server_info idea |" in malformed
+        assert "invalid server-info" in malformed
+
+        code, refused = run_with(None, schemas, allow, error="the role was not inspected")
+        assert code == 1
+        assert "fail | idea_get_server_info idea | the role was not inspected" in refused
+
+        short = {name: schema for name, schema in schemas.items() if name != "idea_get_server_info"}
+        code, missing_tool = run_with(status, short, allow)
+        assert code == 1
+        assert "fail | tool-list fingerprint idea/main |" in missing_tool
+        assert "idea_get_server_info" in missing_tool
+
+        tampered = dict(schemas, idea_get_server_info={"type": "object", "properties": {"other": {}}})
+        code, differs = run_with(status, tampered, allow)
+        assert code == 1
+        assert "differs from the allowlist" in differs
+
+        code, no_allowlist = run_with(status, schemas, allow, allowlist=None)
+        assert code == 1
+        assert "no allowlist is packaged for this adapter" in no_allowlist
+
+    # Route prerequisites without the configured key: only a matching discovered install passes.
+    allow = idea_statica_mcp_allowlist("legacy21")
+    other_discovered = [
+        {
+            "version": "24.1",
+            "backend": "rest",
+            "install_dir": r"C:\IDEA\24",
+            "verified": False,
+            "is_fallback": False,
+            "warning": None,
+        }
+    ]
+    _write_idea_statica(config, str(exe), str(install), route="legacy21", commit=allow.sasaah_commit, service_url=None)
+    facts = {
+        ("idea", "main"): doctor.RoleFacts(
+            _idea_statica_schemas("legacy21"),
+            _idea_statica_status("legacy21", discovered=other_discovered),
+            None,
+        )
+    }
+    deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles(facts),
+        allowlist_for=lambda _adapter: allow,
+        inspector=_Procs({}),
+    )
+    code, no_route = _run(doctor, config, deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "fail | idea-statica-mcp route idea |" in no_route
+    assert "host_instance" in no_route
+
+    allow = idea_statica_mcp_allowlist("rest")
+    _write_idea_statica(config, str(exe), str(install), route="rest", commit=allow.sasaah_commit, service_url=None)
+    facts = {
+        ("idea", "main"): doctor.RoleFacts(
+            _idea_statica_schemas("rest"),
+            _idea_statica_status("rest", discovered=[]),
+            None,
+        )
+    }
+    deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles(facts),
+        allowlist_for=lambda _adapter: allow,
+        inspector=_Procs({}),
+    )
+    code, no_service = _run(doctor, config, deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "fail | idea-statica-mcp route idea |" in no_service
+    assert "service_url" in no_service
+
+    _write_idea_statica(
+        config, str(tmp_path / "missing-server"), str(install), route="rest", commit=allow.sasaah_commit
+    )
+    code, gone = _run(doctor, config, deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "fail | server executable idea |" in gone
