@@ -14,7 +14,8 @@ from eng_harness.servers._procinfo import PosixProcessInspector
 
 @pytest.mark.skipif(
     os.name == "nt",
-    reason="tests the POSIX platform pair; the Windows twin is tests/windows/test_platform_windows.py",
+    reason="tests the POSIX platform pair; Windows twin tests/windows/test_platform_windows.py (B-874); "
+    "expires 2027-06-30",
 )
 def test_platform_pair() -> None:
     """On POSIX the pair is the POSIX inspector and a POSIX launcher over that very inspector."""
