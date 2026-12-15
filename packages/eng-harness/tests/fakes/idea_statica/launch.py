@@ -16,7 +16,9 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shlex
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +50,7 @@ class Wrapper {
     var sb = new StringBuilder();
     sb.Append(Quote("__FAKE__"));
     foreach (string a in args) { sb.Append(' '); sb.Append(Quote(a)); }
+    __EXTRA__
     var psi = new ProcessStartInfo("__PYTHON__") { Arguments = sb.ToString(), UseShellExecute = false };
     using (Process p = Process.Start(psi)) { p.WaitForExit(); return p.ExitCode; }
   }
@@ -55,19 +58,24 @@ class Wrapper {
 """
 
 
-def wrapper(tmp_path: Path) -> Path:
-    """The section `command`: a wrapper executable that runs the fake python script with its arguments."""
+def wrapper(tmp_path: Path, extra_args: Sequence[str] = ()) -> Path:
+    """The section `command`: a wrapper executable that runs the fake python script with its arguments.
+
+    `extra_args` are appended after the launcher's argv on both platforms (empty by default).
+    """
     if os.name != "nt":
         script = tmp_path / "idea-statica-mcp"
-        script.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE}" "$@"\n', encoding="utf-8")
+        suffix = "".join(f" {shlex.quote(arg)}" for arg in extra_args)
+        script.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE}" "$@"{suffix}\n', encoding="utf-8")
         script.chmod(0o755)
         return script
     source = tmp_path / "wrapper.cs"
     exe = tmp_path / "idea-statica-mcp.exe"
+    extra_code = "\n    ".join(f"sb.Append(' '); sb.Append(Quote({json.dumps(arg)}));" for arg in extra_args)
     source.write_text(
-        _WRAPPER_CS.replace("__FAKE__", str(FAKE).replace("\\", "\\\\")).replace(
-            "__PYTHON__", sys.executable.replace("\\", "\\\\")
-        ),
+        _WRAPPER_CS.replace("__FAKE__", str(FAKE).replace("\\", "\\\\"))
+        .replace("__PYTHON__", sys.executable.replace("\\", "\\\\"))
+        .replace("__EXTRA__", extra_code),
         encoding="utf-8",
     )
     csc = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
