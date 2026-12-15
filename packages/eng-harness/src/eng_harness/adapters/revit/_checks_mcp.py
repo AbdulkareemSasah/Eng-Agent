@@ -23,7 +23,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, NoReturn
+from typing import Any, Literal, NoReturn, cast
 
 from eng_contract.errors import ContractError, ErrorCode
 from eng_contract.ids import FixedClock, SeededIdSource
@@ -42,6 +42,7 @@ __all__ = [
     "SERVER_SEVERITY",
     "Expect",
     "ParamWant",
+    "WriteTool",
     "check_model",
     "check_model_issues",
     "compare",
@@ -109,6 +110,15 @@ _SEVERITY = {"error": Severity.ERROR, "warning": Severity.WARNING, "info": Sever
 _LENGTH_UNIT = "mm"
 
 
+WriteTool = Literal[
+    "revit_create_family_type",
+    "revit_set_family_type_parameters",
+    "revit_set_element_parameters",
+    "revit_set_element_type",
+]
+"""The four §4.8 write tools `expect_write` builds expectations for, and no others."""
+
+
 @dataclass(frozen=True)
 class ParamWant:
     """One requested parameter value: its typed ref, the value, and the unit it was sent in."""
@@ -122,7 +132,7 @@ class ParamWant:
 class Expect:
     """One written item: its write tool, subject, host arguments and the requested state."""
 
-    tool: str
+    tool: WriteTool
     subject: Subject
     host_args: Mapping[str, Any]
     parameters: tuple[ParamWant, ...] = ()
@@ -152,6 +162,7 @@ def expect_write(tool: str, host_args: Mapping[str, Any]) -> list[Expect]:
     """The read-back expectations of one §4.8 write, from its wire arguments (AC19)."""
     if tool not in READBACK_TOOL:
         raise ContractError(ErrorCode.INVALID_ARGUMENT, f"no read-back tool for {tool}", field="tool", retryable=False)
+    kind = cast(WriteTool, tool)
     items = host_args.get("items")
     if not isinstance(items, list) or not items:
         raise ContractError(
@@ -178,14 +189,14 @@ def expect_write(tool: str, host_args: Mapping[str, Any]) -> list[Expect]:
             else:
                 ref = args.get("element") if isinstance(args.get("element"), Mapping) else None
                 subject = Subject(kind=SubjectKind.FRAME, id=_subject_id(ref))
-            expects.append(Expect(tool, subject, args, parameters=wants))
+            expects.append(Expect(kind, subject, args, parameters=wants))
         elif tool == "revit_set_element_type":
             element = args.get("element") if isinstance(args.get("element"), Mapping) else None
             type_ref = args.get("type") if isinstance(args.get("type"), Mapping) else None
             unique_id = element.get("unique_id") if element is not None else None
             expects.append(
                 Expect(
-                    tool,
+                    kind,
                     Subject(kind=SubjectKind.FRAME, id=_subject_id(element)),
                     args,
                     type_ref=type_ref,
@@ -198,7 +209,7 @@ def expect_write(tool: str, host_args: Mapping[str, Any]) -> list[Expect]:
             name = args.get("name") if isinstance(args.get("name"), str) else None
             expects.append(
                 Expect(
-                    tool,
+                    kind,
                     Subject(kind=SubjectKind.SECTION, id=name or "model"),
                     args,
                     family=family if isinstance(family, str) else None,
@@ -352,18 +363,31 @@ async def readback_issues(
     issues: list[ModelIssue] = []
     for expect in expects:
         try:
-            if expect.tool in ("revit_set_family_type_parameters", "revit_set_element_parameters"):
-                got = await _observe_params(call, expect)
-                found = compare(expect, got, tolerance_ratio)
-                if found is not None:
-                    issues.append(found)
-            elif expect.tool == "revit_set_element_type":
-                try:
-                    data = await _read_data(
-                        call, "revit_get_elements", {"elements": [dict(expect.host_args["element"])]}
-                    )
-                except ContractError as error:
-                    if error.detail.code is ErrorCode.NOT_FOUND:
+            match expect.tool:
+                case "revit_set_family_type_parameters" | "revit_set_element_parameters":
+                    got = await _observe_params(call, expect)
+                    found = compare(expect, got, tolerance_ratio)
+                    if found is not None:
+                        issues.append(found)
+                case "revit_set_element_type":
+                    try:
+                        data = await _read_data(
+                            call, "revit_get_elements", {"elements": [dict(expect.host_args["element"])]}
+                        )
+                    except ContractError as error:
+                        if error.detail.code is ErrorCode.NOT_FOUND:
+                            issues.append(
+                                _issue(
+                                    "ELEMENT_MISSING",
+                                    expect.subject,
+                                    f"element {expect.subject.id} is absent by unique_id after the type assignment",
+                                )
+                            )
+                            continue
+                        raise
+                    rows = [row for row in data.get("items") or () if isinstance(row, Mapping)]
+                    row = rows[0] if rows else None
+                    if row is None or (expect.unique_id is not None and row.get("unique_id") != expect.unique_id):
                         issues.append(
                             _issue(
                                 "ELEMENT_MISSING",
@@ -371,56 +395,42 @@ async def readback_issues(
                                 f"element {expect.subject.id} is absent by unique_id after the type assignment",
                             )
                         )
-                        continue
-                    raise
-                rows = [row for row in data.get("items") or () if isinstance(row, Mapping)]
-                row = rows[0] if rows else None
-                if row is None or (expect.unique_id is not None and row.get("unique_id") != expect.unique_id):
-                    issues.append(
-                        _issue(
-                            "ELEMENT_MISSING",
-                            expect.subject,
-                            f"element {expect.subject.id} is absent by unique_id after the type assignment",
+                    elif not _type_matches(row, expect.type_ref):
+                        issues.append(
+                            _issue(
+                                "READBACK_MISMATCH",
+                                expect.subject,
+                                f"{expect.subject.id} reads type {row.get('type_unique_id')!r}, "
+                                f"requested {dict(expect.type_ref or {})}",
+                            )
                         )
-                    )
-                elif not _type_matches(row, expect.type_ref):
-                    issues.append(
-                        _issue(
-                            "READBACK_MISMATCH",
-                            expect.subject,
-                            f"{expect.subject.id} reads type {row.get('type_unique_id')!r}, "
-                            f"requested {dict(expect.type_ref or {})}",
+                case "revit_create_family_type":
+                    created: Mapping[str, Any] | None = None
+                    offset = 0
+                    while True:
+                        data = await _read_data(call, "revit_list_family_types", {"offset": offset, "limit": 5000})
+                        rows = [row for row in data.get("items") or () if isinstance(row, Mapping)]
+                        created = next(
+                            (
+                                row
+                                for row in rows
+                                if row.get("name") == expect.new_name
+                                and (expect.family is None or row.get("family") == expect.family)
+                            ),
+                            None,
                         )
-                    )
-            elif expect.tool == "revit_create_family_type":
-                created: Mapping[str, Any] | None = None
-                offset = 0
-                while True:
-                    data = await _read_data(call, "revit_list_family_types", {"offset": offset, "limit": 5000})
-                    rows = [row for row in data.get("items") or () if isinstance(row, Mapping)]
-                    created = next(
-                        (
-                            row
-                            for row in rows
-                            if row.get("name") == expect.new_name
-                            and (expect.family is None or row.get("family") == expect.family)
-                        ),
-                        None,
-                    )
-                    total = data.get("total")
-                    offset += len(rows)
-                    if created is not None or not rows or (isinstance(total, int) and offset >= total):
-                        break
-                if created is None:
-                    issues.append(
-                        _issue(
-                            "READBACK_MISMATCH",
-                            expect.subject,
-                            f"type {expect.new_name!r} is absent on read-back",
+                        total = data.get("total")
+                        offset += len(rows)
+                        if created is not None or not rows or (isinstance(total, int) and offset >= total):
+                            break
+                    if created is None:
+                        issues.append(
+                            _issue(
+                                "READBACK_MISMATCH",
+                                expect.subject,
+                                f"type {expect.new_name!r} is absent on read-back",
+                            )
                         )
-                    )
-            else:  # pragma: no cover - expect_write only builds the four kinds above
-                issues.append(_issue("READBACK_UNAVAILABLE", expect.subject, f"no read-back for {expect.tool}"))
         except _UnavailableError:
             issues.append(
                 _issue(

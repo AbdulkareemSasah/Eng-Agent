@@ -138,9 +138,7 @@ async def _invoke(
     parsed = parse_revit_mcp_reply(dict(raw))
     if parsed.raw_error is not None:
         _raise_mapped(parsed.raw_error, tool, ids if ids is not None else SystemIdSource(SystemClock()))
-    if parsed.data is None:  # pragma: no cover - a success reply always carries data
-        _bad_reply(f"the {tool} reply carries no data object", field="data")
-    return dict(parsed.data), parsed.warnings
+    return parsed.require_data(tool), parsed.warnings
 
 
 async def check_active_document(call: HostCall, bound_model_id: str, ids: IdSource | None = None) -> dict[str, Any]:
