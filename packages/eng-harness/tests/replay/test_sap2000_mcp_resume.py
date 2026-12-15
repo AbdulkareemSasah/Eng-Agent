@@ -134,7 +134,12 @@ def test_crash_matrix(tmp_path: Path, store: ResultStore, cut: str) -> None:
             assert next(row for row in forces.rows if row.member == "F1").P_kN == -12.5
 
             frames = await call("sap_list_frames", {}, CallEffect.READ)
-            listed = frames.get("data")
+            reply = extract_raw_reply(frames)
+            assert not reply.is_error, cut
+            assert len(reply.json_texts) == 1, cut
+            body = reply.json_texts[0]
+            assert isinstance(body, dict), cut
+            listed = body.get("data")
             assert isinstance(listed, dict)
             items = listed.get("items")
             assert isinstance(items, list)
