@@ -269,7 +269,9 @@ def _symlink_or_skip(target: Path, link: Path) -> None:
         link.symlink_to(target)
     except OSError as error:
         if sys.platform == "win32" and getattr(error, "winerror", None) == 1314:
-            pytest.skip("creating a symlink needs a privilege this account lacks (WinError 1314)")
+            pytest.skip(
+                "creating a symlink needs a privilege this account lacks (WinError 1314) (B-637); expires 2027-12-31"
+            )
         raise
 
 
@@ -451,7 +453,9 @@ def test_is_hook_in_place_false_outside_repository(tmp_path: Path, monkeypatch: 
     assert hook_mod.is_hook_in_place(plain) is False
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the exec bit is a POSIX-only hook requirement")
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="the exec bit is a POSIX-only hook requirement (B-637); expires 2027-12-31"
+)
 def test_is_hook_in_place_requires_executable_hook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A hook with the installed form that git cannot execute is not in place (POSIX only)."""
     hook_mod = _hook_module()
