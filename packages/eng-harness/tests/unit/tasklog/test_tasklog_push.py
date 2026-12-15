@@ -349,6 +349,30 @@ def test_push_rebase_retry_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     assert git(worktree, "log", "-1", "--format=%ce", tip).strip() == "tasklog@localhost"
 
 
+def test_push_second_rejection_stays_local(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A remote rejecting every push leaves the commits local after the second rejection, exit 3 (AC26, 4.7)."""
+    cli = _cli_module()
+    repo, worktree, bare, locks = _setup(tmp_path, monkeypatch)
+    head = _log_commit(cli, repo, worktree, locks)
+    hook = bare / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    _install_hook(worktree)
+    _write_push_file(tmp_path, monkeypatch, remote=bare.as_posix())
+    tip_before = _bare_tip(bare)
+
+    code = cli.main(["push"], workspace=repo, clock=_CLOCK)
+
+    captured = capsys.readouterr()
+    assert code == ExitCode.REFUSED
+    assert "rejected twice" in captured.err
+    assert head in captured.err
+    assert _bare_tip(bare) == tip_before
+    assert git(worktree, "rev-parse", "HEAD").strip() == head
+
+
 def test_push_offline_keeps_local(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

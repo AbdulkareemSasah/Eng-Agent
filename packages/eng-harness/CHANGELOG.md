@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Task-log push loop has no unreachable exit (draft): `_push.push_log_commits` loops on an attempt counter so the second-rejection refusal after the loop is the natural exit, covered by a new test whose bare remote rejects every push from its `pre-receive` hook (commits stay local, exit 3); the `pragma: no cover` suppression is gone (plan 0015 T8b; spec 0015 AC26, 4.7).
 - Task-log needs from runs carry precise types (draft): `_runneeds` takes the privacy policy as a `Literal["full", "sanitized"]` and every derived need's category as the record model's closed `Literal` set (the escalation map is typed with it, so an unknown escalation still yields no need), so the two `type: ignore[arg-type]` suppressions are gone with no behaviour change (plan 0015 T10; ratchet).
 - Task-log run facts carry precise types (draft): `_runfacts._common` returns a `TypedDict` with the record models' common `Literal` types and `fact_for` passes its `code`, `field`, `reason` and `owner_text` as explicit keyword arguments, so the four `type: ignore[arg-type]` suppressions are gone with no behaviour change (plan 0015 T9; ratchet).
 - Revit session fixture uses the shared test git helper (test only): `_git` in `test_revit_mcp_session.py` delegates to `helpers.tasklog_git.git` with its fixed identity (no subprocess call and no `noqa`); the file passes on Windows before and after (plan 0015 T8h, ratchet).
