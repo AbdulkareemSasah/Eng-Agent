@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Revit session fixture uses the shared test git helper (test only): `_git` in `test_revit_mcp_session.py` delegates to `helpers.tasklog_git.git` with its fixed identity (no subprocess call and no `noqa`); the file passes on Windows before and after (plan 0015 T8h, ratchet).
 - Task-log worktree checks use the one git runner (draft): `_worktree._git` is now a thin wrapper over `_git._run_git` (no subprocess call and no `noqa`), so the read-only validation also ignores inherited `GIT_DIR`/`GIT_INDEX_FILE`; `_scope.py` keeps its standalone runner for the embedded hook (plan 0015 T8h; spec 0015 §4.7, §2).
 - Task-log scope tests on Windows (test only): `remove_loose_object` in `tests/helpers/tasklog_git.py` clears the read-only attribute Git sets on loose objects before unlinking, so the blob-unreadable scope tests pass on Windows unchanged (plan 0015 T8h; spec 0015 AC34).
 - Task-log hook tests on Windows (test only): the POSIX exec-bit and `0o755` mode assertions in `test_tasklog_hook.py` are guarded or skipped on Windows (Git for Windows does not use the exec bit), the installed-file comparisons now use the installed form from the interpreter-binding change, and the two symlink tests skip only when Windows denies symlink creation with WinError 1314; assertions unchanged elsewhere (plan 0015 T8h; spec 0015 §4.7).
