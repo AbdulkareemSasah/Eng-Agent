@@ -2,7 +2,6 @@
 
 import json
 import os
-import subprocess
 from pathlib import Path
 
 import anyio
@@ -207,27 +206,12 @@ def test_preflight_pins_the_project_checkout(
     checkout.mkdir()
     (checkout / "uv.lock").write_bytes(b"fixture uv.lock\n")
 
-    def git(*args: str) -> None:
-        subprocess.run(  # noqa: S603  # B-739: fixture git in the throwaway checkout
-            [  # noqa: S607
-                "git",
-                "-c",
-                "user.name=test",
-                "-c",
-                "user.email=test@example.invalid",
-                "-c",
-                "commit.gpgsign=false",
-                *args,
-            ],
-            cwd=checkout,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
+    from helpers.tasklog_git import git as _git
 
-    git("init", "-q")
-    git("add", "uv.lock")
-    git("commit", "-q", "-m", "pin")
+    identity = ("-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
+    _git(checkout, *identity, "init", "-q")
+    _git(checkout, *identity, "add", "uv.lock")
+    _git(checkout, *identity, "commit", "-q", "-m", "pin")
 
     async def body() -> None:
         control.write_text(json.dumps({"faults": [], "seed": {}}), encoding="utf-8")
