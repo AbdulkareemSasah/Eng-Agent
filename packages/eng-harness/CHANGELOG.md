@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Lane 9b: the sap2000-mcp build pin is checked against the checkout at preflight and in the doctor: when a section launches through `uv run --project <checkout>`, the checkout HEAD must equal the pinned `server_commit` and its `uv.lock` hash the pinned `uv_lock_sha256` (spec 0018 section 4.1, Q8), instead of comparing only the section's own pin strings; the installed-package form (no `--project`) keeps the shared version, tool-list and fingerprint checks.
 - Lane 9b: a sap2000-mcp section must not repeat `--toolsets`, `--host-mode` or a `--timeout-*` flag: the section validator reads the first occurrence while the server's argparse takes the last, so a repeated flag could smuggle a different value past validation.
 - Lane 9b: a sap2000-mcp section must carry `--include-unverified` (refused at load, with `--no-include-unverified`): the real server lists only verified tools without it and none is verified at the pinned commit, so a section without the flag got an empty tool list and every run stopped at the build check (observed on the real server: 0 tools without the flag, 29 with it for `core,read`).
 - Lane 9b: re-pin the sap2000-mcp allowlist and the synthetic fake schemas to the real server commit `251c68e8076f1ed6ff6e1de59716d237f124f632` (fingerprint `60e6ab46d20e584ec22192ce8b8a74d687861300d87c280f7f661c33dbfb9429`): `op_id` is no longer required on writes, `sap_read_table` gains `group`, `objects` and `si_units`, and `sap_assign_area_loads` gains the `AreaHydrostaticSpec` variant.

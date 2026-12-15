@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 from pathlib import Path
 
 import anyio
@@ -175,5 +176,82 @@ def test_end_to_end_slice_through_build_ports(
             assert len(saved.fingerprint) == 64
             assert saved.file_name == "model.SDB"
             assert source.read_bytes() == b"model-v1"  # only the working copy was written
+
+    anyio.run(body)
+
+
+def _project_config(tmp_path: Path, control: Path, checkout: Path) -> ServersConfig:
+    """The pinned case config launching through `uv run --project <checkout>` (spec 0018 section 4.1)."""
+    data = section_dict(make_sap2000_config(tmp_path, control).servers["sap2000"])
+    data["build"] = {
+        "server_commit": _SAP2000_REAL_COMMIT,
+        "uv_lock_sha256": _SAP2000_REAL_LOCK,
+        "version": "0.1.0",
+    }
+    # After the fake's script path: the interpreter ignores later tokens, and `--project` is read from args.
+    data["args"] = [*data["args"], "--project", str(checkout)]
+    return ServersConfig.model_validate({"servers": {"sap2000": data}})
+
+
+def test_preflight_pins_the_project_checkout(
+    tmp_path: Path,
+    control: Path,
+    store: ResultStore,
+    run_dir: Path,
+    clock: FixedClock,
+    ids: SeededIdSource,
+) -> None:
+    """Lane 9b (spec 0018 section 4.1, Q8): preflight against the synthetic fake fails when the checkout named
+    by `--project` is not at the pinned commit, even though the section pin strings are the real ones."""
+    checkout = tmp_path / "sap2000-mcp"
+    checkout.mkdir()
+    (checkout / "uv.lock").write_bytes(b"fixture uv.lock\n")
+
+    def git(*args: str) -> None:
+        subprocess.run(  # noqa: S603  # B-739: fixture git in the throwaway checkout
+            [  # noqa: S607
+                "git",
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                *args,
+            ],
+            cwd=checkout,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    git("init", "-q")
+    git("add", "uv.lock")
+    git("commit", "-q", "-m", "pin")
+
+    async def body() -> None:
+        control.write_text(json.dumps({"faults": [], "seed": {}}), encoding="utf-8")
+        inspector = SapLaunchInspector(control)
+        engine = platform_inspector().identity(os.getpid())
+        assert engine is not None
+        inspector.running[os.getpid()] = engine
+        workspace = Workspace(root=tmp_path / "ws", classification=LocationClass.LOCAL)
+        ports = build_ports(
+            _project_config(tmp_path, control, checkout),
+            workspace,
+            store,
+            run_dir,
+            clock,
+            ids,
+            inspector=inspector,
+            launcher=platform_launcher(platform_inspector()),
+            lock_dir=tmp_path / "locks",
+        )
+        async with ports:
+            checks = await ports.host_port.preflight({})
+        assert checks, checks
+        assert not all(check.ok for check in checks), checks
+        reason = next(check.reason for check in checks if not check.ok and check.reason)
+        assert "checkout HEAD differs" in reason, reason
 
     anyio.run(body)

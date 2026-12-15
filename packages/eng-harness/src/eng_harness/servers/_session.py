@@ -23,7 +23,15 @@ from mcp.client.stdio import get_default_environment
 
 from eng_harness.errors import ToolFailed
 from eng_harness.ports import ServerCheck
-from eng_harness.servers._buildcheck import BuildExpectation, Observed, check_build, tool_list_fingerprint
+from eng_harness.servers._buildcheck import (
+    BuildExpectation,
+    Observed,
+    check_build,
+    check_sap2000_mcp_build,
+    observe_checkout,
+    sap2000_checkout_path,
+    tool_list_fingerprint,
+)
 from eng_harness.servers._config import RoleConfig, ServerConfig, ServersConfig
 from eng_harness.servers._launch_args import launch_argv
 from eng_harness.servers._launcher import (
@@ -42,6 +50,7 @@ logger = logging.getLogger(__name__)
 _MAX_LIST_PAGES = 100  # pages of `tools/list` read before the listing counts as endless; a software setting
 _ATTACH_TOOL = "csi_attach"  # S-12: attaches the session to a running instance by process id
 _REVIT_ADAPTER = "sasaah-revit-mcp"  # spec 0011 section 4.2
+_SAP2000_MCP_ADAPTER = "sap2000-mcp"  # spec 0018 section 4.1: the preflight also pins the --project checkout
 _REVIT_TARGET_TOOL = "revit_get_current_target"  # AC4: must return the configured pipe_name
 
 
@@ -271,6 +280,16 @@ class ServerManager:
         minimum = self._min_builds.get(role.server, "")
         # Revit allowlist products are the role names `read`/`write` (plan 0011 T3), not ServerConfig.product.
         product = expected.product if role.config.adapter == _REVIT_ADAPTER else role.config.product
+        if role.config.adapter == _SAP2000_MCP_ADAPTER:
+            # Lane 9b (spec 0018 section 4.1): a section launching through `uv run --project <checkout>`
+            # is pinned to that checkout's HEAD and uv.lock hash, not only to the section's own pin strings.
+            checkout_path = sap2000_checkout_path(role.config.args)
+            checkout = (
+                await anyio.to_thread.run_sync(observe_checkout, checkout_path) if checkout_path is not None else None
+            )
+            return check_sap2000_mcp_build(
+                role.server, role.config.build, expected, seen, checkout, minimum, product=product
+            )
         return check_build(role.server, role.config.build, expected, seen, minimum, product=product)
 
     async def _revit_pipe_mismatch(self, role: _Role, client: Client, backstop_s: float) -> str | None:
