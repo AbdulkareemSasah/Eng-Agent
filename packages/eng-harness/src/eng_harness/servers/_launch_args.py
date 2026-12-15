@@ -16,7 +16,7 @@ Errors: none; a section that is not valid is refused when the configuration is l
 
 from pathlib import Path
 
-from eng_harness.servers._config import _REVIT_MCP_ADAPTER, RoleConfig, ServerConfig
+from eng_harness.servers._config import _DXF_PROFILE, _GENERIC_ADAPTER, _REVIT_MCP_ADAPTER, RoleConfig, ServerConfig
 
 
 def _revit_mcp_argv(config: ServerConfig) -> list[str]:
@@ -34,8 +34,21 @@ def _revit_mcp_argv(config: ServerConfig) -> list[str]:
 _IDEA_STATICA_ADAPTER = "idea-statica-mcp"  # spec 0020 section 4.2
 
 
-def launch_argv(config: ServerConfig, server: str, role_name: str, role: RoleConfig, run_dir: Path) -> list[str]:
-    """Return one role's argv. The audit path is omitted, with its flag, when `config.audit_log` is false."""
+def launch_argv(
+    config: ServerConfig,
+    server: str,
+    role_name: str,
+    role: RoleConfig,
+    run_dir: Path,
+    workspace: Path | None = None,
+) -> list[str]:
+    """Return one role's argv. The audit path is omitted, with its flag, when `config.audit_log` is false.
+
+    A generic-mcp section whose profile is dxf-mcp always gets `--allow-dir <run folder>` and, when
+    `workspace` is known, `--allow-dir <workspace>` appended (B-990, spec 0022 section 4.7): the
+    server confines drawing I/O to those folders itself, behind the port's path gate. Every other
+    adapter's argv is unchanged.
+    """
     if config.adapter == _IDEA_STATICA_ADAPTER:
         return _idea_statica_argv(config, run_dir)
     if config.adapter == _REVIT_MCP_ADAPTER:
@@ -48,6 +61,10 @@ def launch_argv(config: ServerConfig, server: str, role_name: str, role: RoleCon
         argv += ["--idea-dir", config.idea_dir]
     if config.service_url is not None:
         argv += ["--service-url", config.service_url]
+    if config.adapter == _GENERIC_ADAPTER and config.profile == _DXF_PROFILE:
+        argv += ["--allow-dir", str(run_dir)]
+        if workspace is not None:
+            argv += ["--allow-dir", str(workspace)]
     return argv
 
 

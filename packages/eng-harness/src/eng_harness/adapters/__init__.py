@@ -968,7 +968,8 @@ def build_ports(
         servers = ServerManager(config, run_dir, launcher=launcher, helpers=guard, check=_revit_check)
     elif section.adapter == "generic-mcp":
         # No CSI check mapping: the generic build check runs in the host port's preflight (spec 0022 section 4.9).
-        servers = ServerManager(config, run_dir, launcher=launcher, helpers=guard)
+        # The workspace root feeds the dxf-mcp `--allow-dir` confinement (B-990).
+        servers = ServerManager(config, run_dir, launcher=launcher, helpers=guard, workspace=workspace.root)
     else:
         expectations = {key: allowlist.build_expectation() for key, allowlist in loaded.items()}
         if section.adapter == "etabs-mcp":
