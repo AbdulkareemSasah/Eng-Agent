@@ -1,0 +1,103 @@
+{
+  "method": "tools/call",
+  "reply": {
+    "content": [
+      {
+        "text": "{\"complete\": true, \"data\": {\"items\": [{\"analytical_uid\": null, \"element_id\": 2001001, \"end\": {\"x_mm\": 5000.0, \"y_mm\": 0.0, \"z_mm\": 3500.0}, \"join_end\": true, \"join_start\": true, \"length_mm\": 5000.0, \"level\": {\"name\": \"L2\", \"unique_id\": \"level-l2\"}, \"name\": \"Beam B1\", \"start\": {\"x_mm\": 0.0, \"y_mm\": 0.0, \"z_mm\": 3500.0}, \"unique_id\": \"uid-test-beam1\", \"usage\": \"beam\"}, {\"analytical_uid\": null, \"element_id\": 2001002, \"end\": {\"x_mm\": 5000.0, \"y_mm\": 5000.0, \"z_mm\": 3500.0}, \"join_end\": true, \"join_start\": true, \"length_mm\": 5000.0, \"level\": {\"name\": \"L2\", \"unique_id\": \"level-l2\"}, \"name\": \"Beam B2\", \"start\": {\"x_mm\": 0.0, \"y_mm\": 5000.0, \"z_mm\": 3500.0}, \"unique_id\": \"uid-test-beam2\", \"usage\": \"beam\"}], \"limit\": 200, \"offset\": 0, \"total\": 2}, \"kind\": \"revit.list_structural_framing/1\", \"ok\": true, \"provenance\": {\"duration_ms\": 30, \"host\": {\"addin_version\": \"1.0.0.0\", \"document\": \"<model-1>.rvt\", \"model_id\": \"<model-id-1>\", \"model_revision\": 41, \"pid\": 22932, \"program\": \"Revit\", \"version\": \"2026\"}, \"started_at\": \"2026-01-01T00:00:00.000Z\", \"tool\": \"revit-mcp/revit_list_structural_framing\", \"tool_version\": \"1.0.0rc1\"}, \"summary\": {\"count\": 2, \"limit\": 200, \"offset\": 0, \"total\": 2}, \"warnings\": []}",
+        "type": "text"
+      }
+    ],
+    "isError": false,
+    "structuredContent": {
+      "complete": true,
+      "data": {
+        "items": [
+          {
+            "analytical_uid": null,
+            "element_id": 2001001,
+            "end": {
+              "x_mm": 5000.0,
+              "y_mm": 0.0,
+              "z_mm": 3500.0
+            },
+            "join_end": true,
+            "join_start": true,
+            "length_mm": 5000.0,
+            "level": {
+              "name": "L2",
+              "unique_id": "level-l2"
+            },
+            "name": "Beam B1",
+            "start": {
+              "x_mm": 0.0,
+              "y_mm": 0.0,
+              "z_mm": 3500.0
+            },
+            "unique_id": "uid-test-beam1",
+            "usage": "beam"
+          },
+          {
+            "analytical_uid": null,
+            "element_id": 2001002,
+            "end": {
+              "x_mm": 5000.0,
+              "y_mm": 5000.0,
+              "z_mm": 3500.0
+            },
+            "join_end": true,
+            "join_start": true,
+            "length_mm": 5000.0,
+            "level": {
+              "name": "L2",
+              "unique_id": "level-l2"
+            },
+            "name": "Beam B2",
+            "start": {
+              "x_mm": 0.0,
+              "y_mm": 5000.0,
+              "z_mm": 3500.0
+            },
+            "unique_id": "uid-test-beam2",
+            "usage": "beam"
+          }
+        ],
+        "limit": 200,
+        "offset": 0,
+        "total": 2
+      },
+      "kind": "revit.list_structural_framing/1",
+      "ok": true,
+      "provenance": {
+        "duration_ms": 30,
+        "host": {
+          "addin_version": "1.0.0.0",
+          "document": "<model-1>.rvt",
+          "model_id": "<model-id-1>",
+          "model_revision": 41,
+          "pid": 22932,
+          "program": "Revit",
+          "version": "2026"
+        },
+        "started_at": "2026-01-01T00:00:00.000Z",
+        "tool": "revit-mcp/revit_list_structural_framing",
+        "tool_version": "1.0.0rc1"
+      },
+      "summary": {
+        "count": 2,
+        "limit": 200,
+        "offset": 0,
+        "total": 2
+      },
+      "warnings": []
+    }
+  },
+  "request": {
+    "arguments": {
+      "limit": 200,
+      "offset": 0
+    },
+    "name": "revit_list_structural_framing"
+  },
+  "seq": 8,
+  "tool": "revit_list_structural_framing"
+}

@@ -1591,6 +1591,23 @@ def test_revit_mcp_server_section(tmp_path: Path) -> None:
     assert server.roles["main"].call_timeout_s == 1200
 
 
+def test_revit_mcp_parameters_role_map(tmp_path: Path) -> None:
+    """Plan 0019 T5: `[servers.revit.parameters.<family>]` is allowed for revit-mcp, with the 0011 load rules."""
+    extra = """
+[servers.revit.parameters."Concrete-Rectangular-Column".section_b]
+name = "b"
+builtin = "STRUCTURAL_SECTION_COMMON_WIDTH"
+status = "reference"
+"""
+    server = load_servers_config(_write(tmp_path, _revit_mcp(extra=extra))).servers["revit"]
+    assert server.parameters["Concrete-Rectangular-Column"]["section_b"]["name"] == "b"
+    bad = _revit_mcp(
+        extra=extra.replace('status = "reference"', 'status = "approved"'),
+    )
+    with pytest.raises(ConfigError, match=r"servers\.revit\.parameters"):
+        load_servers_config(_write(tmp_path, bad))
+
+
 def test_revit_mcp_single_topology(tmp_path: Path) -> None:
     """AC1: the server binds one Revit instance per process, so a second role is refused, as is a main role
     that does not serve the session, call and long classes."""
