@@ -24,7 +24,9 @@ from eng_contract.ids import FixedClock, SeededIdSource
 from eng_contract.store import LocationClass, ModelStateStore, Workspace
 
 from eng_harness.adapters._identity import IdentityStore
+from eng_harness.adapters.revit._parameters import load_role_map
 from eng_harness.adapters.revit._session_mcp import RevitMcpHostPort
+from eng_harness.adapters.revit._state_mcp import McpStateReader
 from eng_harness.servers import CallEffect
 from eng_harness.servers._hostlock import HostLocks
 from eng_harness.servers._platform import platform_inspector
@@ -244,13 +246,15 @@ def test_workshared_refused(rpc: Rpc, tmp_path: Path) -> None:
 
 
 def test_save_and_save_as(rpc: Rpc, tmp_path: Path) -> None:
-    """AC22: save keeps identity and revision; save-as keeps the stamp and records the lineage."""
+    """AC22 as corrected: identity kept, revision moves by the adapter's own save; save-as records lineage."""
     port, identity, source = _port(rpc, tmp_path)
     key = _run(port.working_copy("model", tmp_path / "work"))
     harness_before = port.harness_model_id(key)
     saved = _run(port.save(key, "main"))
     assert saved.model_id == harness_before
-    assert saved.revision == 42  # kept: the fake's save does not move the revision (AC22)
+    assert port.stamped_model_id(key) == "mdl_fake0002"  # the stamp is kept
+    assert saved.revision == 43  # the real server bumps once per committed write (open was 42)
+    assert port.take_adapter_writes() == {key: 43}
     assert saved.file_name == "tower.rvt"
     assert saved.file_sha256 == _sha(source)
 
@@ -261,7 +265,8 @@ def test_save_and_save_as(rpc: Rpc, tmp_path: Path) -> None:
     assert saved_as.model_id != harness_before
     assert identity.resolve(dest).derived_from == harness_before
     assert saved_as.file_name == "tower-issued.rvt"
-    assert saved_as.revision == 43
+    assert saved_as.revision == 44
+    assert port.take_adapter_writes() == {key: 44}
     writes = [args for tool, args in rpc.calls if tool in ("revit_save_document", "revit_save_document_as")]
     assert [args["op_id"] for args in writes] == [writes[0]["op_id"], writes[1]["op_id"]]
     assert writes[0]["op_id"] != writes[1]["op_id"]  # fresh op_id per write
@@ -278,7 +283,9 @@ def test_restore_checkpoint(rpc: Rpc, tmp_path: Path) -> None:
     listed = _run(port.list_checkpoints(key))
     assert [(row.id, row.name, row.revision) for row in listed] == [("cp-1", "checkpoint-a", 42)]
 
+    assert port.take_adapter_writes() == {key: 43}  # the checkpoint save bumped 42 to 43
     restored = _run(port.restore_checkpoint(key, "checkpoint-a"))
+    assert port.take_adapter_writes() == {key: 44}
     assert restored.checkpoint_id == "cp-1"
     assert restored.checkpoint_name == "checkpoint-a"
     assert restored.revision_before == 43
@@ -304,3 +311,66 @@ def test_never_starts_or_closes(rpc: Rpc, tmp_path: Path) -> None:
     sent_tools = {tool for tool, _args in rpc.calls}
     assert sent_tools <= {"revit_get_model_status", "revit_open_document"}
     assert not any("close" in tool or "exit" in tool or "launch" in tool for tool in sent_tools)
+
+
+def _role_map() -> Any:
+    def roles(**named: str) -> dict[str, dict[str, Any]]:
+        return {name: {"name": value, "status": "candidate"} for name, value in named.items()}
+
+    return load_role_map(
+        {
+            "Concrete-Rectangular-Column": roles(
+                section_b="b", section_h="h", rotation="Cross-Section Rotation", material="Material"
+            ),
+            "Concrete-Rectangular-Beam": roles(
+                section_b="b", section_h="h", rotation="Cross-Section Rotation", material="Material"
+            ),
+            "Concrete-Circular-Column": roles(section_D="Diameter"),
+        }
+    )
+
+
+def test_own_saves_are_not_model_changed_outside(rpc: Rpc, tmp_path: Path) -> None:
+    """The adapter's own save, save-as and checkpoint save move the revision without MODEL_CHANGED_OUTSIDE."""
+    port, _identity, _source = _port(rpc, tmp_path)
+
+    async def call(tool: str, arguments: dict[str, Any], effect: CallEffect) -> dict[str, Any]:
+        del effect
+        return await anyio.to_thread.run_sync(functools.partial(rpc.call, tool, arguments))
+
+    reader = McpStateReader(call=call, role_map=_role_map())
+    key = _run(port.working_copy("model", tmp_path / "work"))
+    stamped = port.stamped_model_id(key)
+    assert stamped == "mdl_fake0002"
+    first = _run(reader.read(bound_model_id=stamped))
+    assert first.revision == 42
+    assert "MODEL_CHANGED_OUTSIDE" not in {issue.code for issue in first.issues}
+
+    def note_drained() -> dict[str, int]:
+        drained = port.take_adapter_writes()
+        for _model_key in drained:
+            reader.note_adapter_write()
+        return drained
+
+    saved = _run(port.save(key, "main"))
+    assert saved.revision == 43
+    assert note_drained() == {key: 43}
+    after_save = _run(reader.read(bound_model_id=stamped))
+    assert after_save.revision == 43
+    assert "MODEL_CHANGED_OUTSIDE" not in {issue.code for issue in after_save.issues}
+    assert port.stamped_model_id(key) == stamped  # identity kept, revision moved
+
+    checkpoint = _run(port.save_checkpoint(key, "checkpoint-x"))
+    assert checkpoint.id == "cp-1"
+    assert note_drained() == {key: 44}
+    after_checkpoint = _run(reader.read(bound_model_id=stamped))
+    assert after_checkpoint.revision == 44
+    assert "MODEL_CHANGED_OUTSIDE" not in {issue.code for issue in after_checkpoint.issues}
+
+    saved_as = _run(port.save_as(key, tmp_path / "issued" / "tower-issued.rvt"))
+    assert saved_as.revision == 45
+    assert note_drained() == {key: 45}
+    after_save_as = _run(reader.read(bound_model_id=stamped))
+    assert after_save_as.revision == 45
+    assert "MODEL_CHANGED_OUTSIDE" not in {issue.code for issue in after_save_as.issues}
+    assert port.stamped_model_id(key) == stamped

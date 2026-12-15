@@ -24,8 +24,10 @@ The fake imports no revit-mcp code: every reply shape above is written fresh fro
 replies. Documented deviations from the live server: the fake reports its own process pid (the
 real fake host reports the bound instance pid in provenance) where the live server stamps
 ``mdl_<ULID>`` for the bound Revit instance; ``capabilities`` is empty; the envelope timestamp and
-duration are fixed. ``revit_save_document`` keeps the revision (spec 0019 AC22) where the real
-fake host increments it on every write. The unreadable-rotation column carries
+duration are fixed. Revision moves mirror the real fake host: every committed write (open, save,
+save-as, checkpoint save and apply) increments ``model_revision`` by one, so the adapter's own
+save is an expected revision move, not outside change (deviation from spec 0019 AC22's "revision
+kept", which the server does not do). The unreadable-rotation column carries
 ``rotation_deg: null`` where the live schema types the field as a number, so a reader can leave
 its neutral row out (plan 0019 T6).
 """
@@ -472,9 +474,9 @@ def _need_path(tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
 def _file_reply(tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
     """The documented file-tool replies of plan 0019 T7 over the stateful session; `None` otherwise.
 
-    Revision moves mirror the pinned fake host over one persistent session (open, save-as,
-    checkpoint save and apply each increment it) except `revit_save_document`, which keeps the
-    revision (spec 0019 AC22). Save-as keeps the stamped `model_id`; open mints a new one. The
+    Revision moves mirror the pinned fake host over one persistent session: every committed
+    write (open, save, save-as, checkpoint save and apply) increments it by one. Save-as keeps
+    the stamped `model_id`; open mints a new one. The
     same `op_id` with the same arguments replays the first reply; with different arguments it is
     `CONFLICT`, as the server journals it.
     """
@@ -514,6 +516,7 @@ def _file_reply(tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
         _STATE["dirty"] = True  # the pinned fake host reports the opened document dirty in status
     elif tool == "revit_save_document":
         _STATE["dirty"] = False
+        _STATE["revision"] += 1  # the real fake host commits every write with one revision bump
         body = _write_success(tool, {"document": _document_object()})
     elif tool == "revit_save_document_as":
         bad = _need_path(tool, args)

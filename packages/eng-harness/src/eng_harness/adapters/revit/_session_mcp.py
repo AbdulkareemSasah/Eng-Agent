@@ -10,10 +10,15 @@ Identity (spec 0019 section 4.9, ADR-0032): the stamped `model_id` of the bound 
 identity and no path is stored with it (the binding maps a model key to the stamp). The harness-side
 store still registers lineage: a working copy is a new harness identity `derived_from` the original,
 and a save-as records the new file `derived_from` the identity it was saved from. An engineer save
-keeps the stamp and moves only the revision (`register_engineer_save`). Reply checks observed at the
-pinned commit (fake mode, persistent session): open mints a new `model_id` and increments the
-revision, save-as keeps the stamp, checkpoint save/apply increment the revision, and every write
-reply carries the document object in data and provenance. Units: none here (paths and revisions).
+keeps the stamp and moves only the revision (`register_engineer_save`). The adapter's own save,
+save-as and checkpoint save are recorded as adapter writes (`take_adapter_writes`), so the revision
+move the server makes for them is expected and never `MODEL_CHANGED_OUTSIDE` (spec 0019 section 4.9);
+the identity is kept, only the revision moves. Reply checks observed at the pinned commit (fake
+mode, persistent session): open mints a new `model_id` and increments the revision, save, save-as
+and checkpoint save/apply each increment the revision by one (the real server commits every write
+with one bump, so AC22's "revision kept" does not hold; deviation listed in the T7 fix report),
+save-as keeps the stamp, and every write reply carries the document object in data and provenance.
+Units: none here (paths and revisions).
 Errors: `ContractError` mapped through `RevitMcpErrorMapper`; a workshared model is refused
 `PRECONDITION_FAILED` (`model_open`) before any write is sent.
 """
@@ -151,6 +156,7 @@ class RevitMcpHostPort:
         self._bound: dict[str, str] = {}
         self._instances: dict[str, HostInstance] = {}
         self._revisions: dict[str, int] = {}
+        self._adapter_writes: dict[str, int] = {}
         self._fingerprints: dict[str, str] = {}
         self._instance_identity: ProcessIdentity | None = None
         self._epoch = 0
@@ -305,13 +311,14 @@ class RevitMcpHostPort:
         )
 
     async def save(self, model_key: str, role: str) -> SavedModel:
-        """`revit_save_document` on the bound document; the stamped identity and revision are kept (AC22)."""
+        """`revit_save_document` on the bound document; identity kept, revision moves by this save."""
         del role  # the single `main` role serves every class; there is no per-role save target
         stamped = self._require_bound(model_key)
         await check_active_document(self._call, stamped, self._ids)
         parsed = await self._call_tool("revit_save_document", {}, CallEffect.WRITE, op_id=self._ids.new_ulid())
         self._check_stamp("revit_save_document", parsed.data or {}, stamped)
         revision = self._reply_revision(parsed, model_key)
+        self._note_adapter_write(model_key)
         path = self._file(model_key)
         return SavedModel(
             model_id=self._models[model_key],
@@ -332,6 +339,7 @@ class RevitMcpHostPort:
         )
         self._check_stamp("revit_save_document_as", parsed.data or {}, stamped)
         revision = self._reply_revision(parsed, model_key)
+        self._note_adapter_write(model_key)
         if target.is_file():
             previous = self._models[model_key]
             created = self._identity._states.create(new_model_id(self._ids), derived_from=previous)
@@ -360,6 +368,7 @@ class RevitMcpHostPort:
         )
         self._check_stamp("revit_save_document_checkpoint", parsed.data or {}, stamped)
         self._reply_revision(parsed, model_key)
+        self._note_adapter_write(model_key)
         checkpoint = self._checkpoint_of("revit_save_document_checkpoint", parsed.data or {})
         return Checkpoint(id=checkpoint["id"], name=checkpoint["name"])
 
@@ -413,6 +422,7 @@ class RevitMcpHostPort:
         )
         self._check_stamp("revit_apply_document_checkpoint", parsed.data or {}, stamped)
         after = self._reply_revision(parsed, model_key)
+        self._note_adapter_write(model_key)
         applied = self._checkpoint_of("revit_apply_document_checkpoint", parsed.data or {})
         applied_revision = applied.get("revision")
         lost = applied_revision is None or before is None or before > applied_revision
@@ -486,6 +496,20 @@ class RevitMcpHostPort:
     def note_fingerprint(self, model_key: str, fingerprint: str) -> None:
         """Record the adapter's last known state fingerprint for a later engineer-save check."""
         self._fingerprints[model_key] = fingerprint
+
+    def take_adapter_writes(self) -> dict[str, int]:
+        """Drain the adapter writes since the last call, as model key to post-write revision.
+
+        The state reader (plan 0019 T11 wiring) calls `note_adapter_write` for each drained
+        entry, so the revision move its next read sees is expected, never `MODEL_CHANGED_OUTSIDE`.
+        """
+        drained = dict(self._adapter_writes)
+        self._adapter_writes.clear()
+        return drained
+
+    def _note_adapter_write(self, model_key: str) -> None:
+        """Record one successful adapter save/save-as/checkpoint write at its post-write revision."""
+        self._adapter_writes[model_key] = self._revisions.get(model_key, 0)
 
     async def _call_tool(
         self, tool: str, arguments: dict[str, Any], effect: CallEffect, *, op_id: str

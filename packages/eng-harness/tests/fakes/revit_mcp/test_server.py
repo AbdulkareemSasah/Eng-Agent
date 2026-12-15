@@ -158,13 +158,14 @@ def test_file_tools_flow(rpc: Rpc, tmp_path: Path) -> None:
 
     failed, body = rpc.call("revit_save_document", op_id="op-save-1")
     assert not failed
-    assert body["data"]["model_revision"] == 44  # kept (spec 0019 AC22); dirty goes false
+    assert body["data"]["model_revision"] == 45  # one bump per committed write, as the real server
     assert body["data"]["document"]["dirty"] is False
 
     dest = tmp_path / "tower-as.rvt"
     failed, body = rpc.call("revit_save_document_as", path=str(dest), op_id="op-save-as-1")
     assert not failed
     assert body["data"]["model_id"] == "mdl_fake0002"  # the stamp survives save-as
+    assert body["data"]["model_revision"] == 46
     assert dest.read_bytes() == b"fake-rvt-bytes"
 
     failed, body = rpc.call("revit_get_model_status")
@@ -176,7 +177,7 @@ def test_file_tools_flow(rpc: Rpc, tmp_path: Path) -> None:
     # The op journal replays the same op_id with the same inputs and refuses different inputs.
     failed, again = rpc.call("revit_save_document", op_id="op-save-1")
     assert not failed
-    assert again["data"] == body["data"] or again["data"]["model_revision"] == 44
+    assert again["data"]["model_revision"] == 45  # the journal replays the first reply, no new bump
     failed, body = rpc.call("revit_save_document_as", path=str(tmp_path / "other.rvt"), op_id="op-save-1")
     assert failed
     assert body["error"]["code"] == "CONFLICT"
