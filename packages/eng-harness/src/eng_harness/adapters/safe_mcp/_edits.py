@@ -14,6 +14,7 @@ and combinations map from the neutral kinds to the documented native types
 with `INVALID_ARGUMENT`. Units: `kN`, `kN.m`, `mm`.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -91,8 +92,14 @@ def _zero(row: JointLoad) -> bool:
     return all(value == 0.0 for value in (row.fx_kn, row.fy_kn, row.fz_kn, row.mx_knm, row.my_knm, row.mz_knm))
 
 
-def _validate(payload: JointLoads, *, joints: set[str], patterns: set[str]) -> list[ImportWarning]:
-    """Every row before the first send: `INVALID_ARGUMENT`, `NOT_FOUND`, or the clear warning."""
+def _validate(
+    payload: JointLoads, *, joints: set[str] | None = None, patterns: set[str] | None = None
+) -> list[ImportWarning]:
+    """Every row before the first send: `INVALID_ARGUMENT`, `NOT_FOUND`, or the clear warning.
+
+    A `None` set skips that existence check (the tool port's caller validated the model
+    through the composed read, plan 0017 T14); the duplicate check always runs.
+    """
     warnings: list[ImportWarning] = []
     seen: set[tuple[str, str]] = set()
     for index, row in enumerate(payload.loads):
@@ -105,9 +112,9 @@ def _validate(payload: JointLoads, *, joints: set[str], patterns: set[str]) -> l
                 field=label,
             )
         seen.add(key)
-        if row.joint not in joints:
+        if joints is not None and row.joint not in joints:
             raise ContractError(ErrorCode.NOT_FOUND, f"joint {row.joint!r} is not in the model", field=label)
-        if row.pattern not in patterns:
+        if patterns is not None and row.pattern not in patterns:
             raise ContractError(ErrorCode.NOT_FOUND, f"pattern {row.pattern!r} is not in the model", field=label)
         if _zero(row):
             warnings.append(
@@ -145,6 +152,86 @@ def _component(item: CombinationItem) -> dict[str, Any]:
     return {"kind": kind, "name": item.case.case, "factor": item.scale_ratio}
 
 
+@dataclass(frozen=True)
+class _PreparedLoads:
+    """One validated joint-load payload, ordered and chunked for sending (plan 0017 T14)."""
+
+    batches: tuple[tuple[JointLoad, ...], ...]
+    warnings: tuple[ImportWarning, ...]
+
+
+def _prepare_joint_loads(
+    payload: JointLoads, *, joints: set[str] | None = None, patterns: set[str] | None = None
+) -> _PreparedLoads:
+    """Validate every row, then order by `(joint, pattern)` and chunk to at most 500 (no send).
+
+    Used by `SafeEditWriter` (with the model sets from the state read) and by the tool
+    port (without them: its caller validated existence through the composed read).
+    """
+    warnings = _validate(payload, joints=joints, patterns=patterns)
+    ordered = sorted(payload.loads, key=lambda row: (row.joint, row.pattern))
+    batches = tuple(
+        tuple(ordered[start : start + _BATCH]) for start in range(0, len(ordered), _BATCH)
+    )
+    return _PreparedLoads(batches=batches, warnings=tuple(warnings))
+
+
+def _prepare_patterns(patterns: list[LoadPattern]) -> list[dict[str, Any]]:
+    """Every pattern as a wire item before any send; `roof_live` is refused here (AC16)."""
+    return [
+        {
+            "name": pattern.name,
+            "pattern_type": pattern_name(pattern.type),
+            "self_weight_ratio": pattern.self_weight_ratio,
+        }
+        for pattern in patterns
+    ]
+
+
+def _prepare_combinations(combos: list[Combination]) -> list[dict[str, Any]]:
+    """Every combination as a wire item before any send (AC16)."""
+    return [
+        {
+            "name": combo.name,
+            "combo_type": combo_name(combo.type),
+            "components": [_component(item) for item in combo.items],
+        }
+        for combo in combos
+    ]
+
+
+async def _send_batch(
+    call: HostCall, ids: IdSource, tool: str, arguments: dict[str, Any], op_id: str
+) -> dict[str, Any]:
+    """One batch of a write `tool` under the supplied `op_id`; an error reply raises the mapped error."""
+    raw = dict(await call(tool, arguments, CallEffect.WRITE))
+    if (reply := parse_safe_error_reply(raw)) is not None:
+        detail = SafeErrorMapper(ids).map(reply, effect=CallEffect.WRITE, tool=tool, op_id=op_id)
+        extra = {
+            name: getattr(detail, name)
+            for name in ("incident_id", "host_code", "host_method", "precondition", "hint", "field", "op_id")
+            if getattr(detail, name) is not None
+        }
+        raise ContractError(detail.code, detail.message, retryable=detail.retryable, **extra)
+    return success_body(raw, tool=tool)
+
+
+async def _send_joint_loads(
+    call: HostCall, ids: IdSource, rows: Sequence[JointLoad], *, op_id: str
+) -> dict[str, Any]:
+    """Serialize one prepared neutral batch with `_item` and send precisely that batch (T14)."""
+    return await _send_batch(
+        call, ids, _ASSIGN_TOOL, {"op_id": op_id, "items": [_item(row) for row in rows]}, op_id
+    )
+
+
+async def _send_define(
+    call: HostCall, ids: IdSource, tool: str, items: list[dict[str, Any]], *, op_id: str
+) -> dict[str, Any]:
+    """Send one prepared define batch (`items` already wire-shaped) under `op_id` (T14)."""
+    return await _send_batch(call, ids, tool, {"op_id": op_id, "items": items}, op_id)
+
+
 class SafeEditWriter:
     """Joint-load import and pattern/combination edits on the single role of the safe-mcp server."""
 
@@ -158,59 +245,34 @@ class SafeEditWriter:
         state = await SafeStateReader(call=self._call, ids=self._ids).read()
         points = cast(ModelPoints, state.payloads["harness.model_points/1"])
         load_set = cast(LoadSet, state.payloads["model.load_set/1"])
-        warnings = _validate(
+        prepared = _prepare_joint_loads(
             payload,
             joints={point.name for point in points.points},
             patterns={pattern.name for pattern in load_set.patterns},
         )
-        ordered = sorted(payload.loads, key=lambda row: (row.joint, row.pattern))
-        result = ImportResult(warnings=warnings)
-        for start in range(0, len(ordered), _BATCH):
-            batch = ordered[start : start + _BATCH]
+        result = ImportResult(warnings=list(prepared.warnings))
+        for batch in prepared.batches:
             op_id = self._ids.new_ulid()
-            await self._send(_ASSIGN_TOOL, {"op_id": op_id, "items": [_item(row) for row in batch]}, op_id)
+            await _send_joint_loads(self._call, self._ids, batch, op_id=op_id)
             result.written += len(batch)
         return result
 
     async def define_patterns(self, patterns: list[LoadPattern]) -> None:
         """Define `patterns` with the native types; `roof_live` is refused before any send (AC16)."""
-        for start in range(0, len(patterns), _BATCH):
-            batch = patterns[start : start + _BATCH]
-            op_id = self._ids.new_ulid()
-            items = [
-                {
-                    "name": pattern.name,
-                    "pattern_type": pattern_name(pattern.type),
-                    "self_weight_ratio": pattern.self_weight_ratio,
-                }
-                for pattern in batch
-            ]
-            await self._send(_PATTERNS_TOOL, {"op_id": op_id, "items": items}, op_id)
+        items = _prepare_patterns(patterns)
+        for start in range(0, len(items), _BATCH):
+            await _send_define(
+                self._call, self._ids, _PATTERNS_TOOL, items[start : start + _BATCH], op_id=self._ids.new_ulid()
+            )
 
     async def define_combinations(self, combos: list[Combination]) -> None:
         """Define or replace `combos` with the native types and mapped components (AC16)."""
-        for start in range(0, len(combos), _BATCH):
-            batch = combos[start : start + _BATCH]
-            op_id = self._ids.new_ulid()
-            items = [
-                {
-                    "name": combo.name,
-                    "combo_type": combo_name(combo.type),
-                    "components": [_component(item) for item in combo.items],
-                }
-                for combo in batch
-            ]
-            await self._send(_COMBOS_TOOL, {"op_id": op_id, "items": items}, op_id)
+        items = _prepare_combinations(combos)
+        for start in range(0, len(items), _BATCH):
+            await _send_define(
+                self._call, self._ids, _COMBOS_TOOL, items[start : start + _BATCH], op_id=self._ids.new_ulid()
+            )
 
     async def _send(self, tool: str, arguments: dict[str, Any], op_id: str) -> dict[str, Any]:
         """The success envelope body of a write `tool`; an error reply raises the mapped `ContractError`."""
-        raw = dict(await self._call(tool, arguments, CallEffect.WRITE))
-        if (reply := parse_safe_error_reply(raw)) is not None:
-            detail = SafeErrorMapper(self._ids).map(reply, effect=CallEffect.WRITE, tool=tool, op_id=op_id)
-            extra = {
-                name: getattr(detail, name)
-                for name in ("incident_id", "host_code", "host_method", "precondition", "hint", "field", "op_id")
-                if getattr(detail, name) is not None
-            }
-            raise ContractError(detail.code, detail.message, retryable=detail.retryable, **extra)
-        return success_body(raw, tool=tool)
+        return await _send_batch(self._call, self._ids, tool, arguments, op_id)
