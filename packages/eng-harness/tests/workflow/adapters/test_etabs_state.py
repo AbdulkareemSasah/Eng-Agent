@@ -95,6 +95,21 @@ async def _read(manager: ServerManager) -> Any:
     return await EtabsStateReader(call=call).read()
 
 
+def test_stories_exclude_the_base_datum_row() -> None:
+    """Lane 9: every real ETABS model lists a lowest `Base` row with height zero (the server's own
+    fake host seeds it that way); the neutral reader must map the stories above it, not fail."""
+    from eng_harness.adapters.etabs_mcp._replies import stories
+
+    rows = [
+        {"name": "Base", "elevation_mm": 0.0, "height_mm": 0.0, "is_master": False, "similar_to": ""},
+        {"name": "Story1", "elevation_mm": 3500.0, "height_mm": 3500.0, "is_master": True, "similar_to": "None"},
+        {"name": "Story2", "elevation_mm": 7000.0, "height_mm": 3500.0, "is_master": False, "similar_to": "Story1"},
+    ]
+    mapped = stories(rows)
+    assert mapped.base_elevation_mm == 0.0
+    assert [story.name for story in mapped.stories] == ["Story1", "Story2"]
+
+
 async def _raw(manager: ServerManager, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """Call a fake tool straight over the harness session (a host-side change, not through the adapter)."""
     result = await manager.call("etabs_mcp", "main", tool, arguments, CallEffect.WRITE)
