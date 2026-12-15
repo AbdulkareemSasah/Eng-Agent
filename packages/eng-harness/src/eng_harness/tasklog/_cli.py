@@ -18,14 +18,18 @@ from pathlib import Path
 from typing import Any
 
 from eng_contract.canonical import canonical_json
+from eng_contract.errors import ContractError
 from eng_contract.ids import Clock, IdSource, SystemClock, SystemIdSource
+from eng_contract.store import LocationClass, ResultStore, Workspace
 from pydantic import TypeAdapter, ValidationError
 
 from eng_harness import __version__
+from eng_harness._kinds import HARNESS_KINDS
 from eng_harness._runlock import RunLock
 from eng_harness.cli._config import TasklogSection, load_config, resolve_config_path
 from eng_harness.cli._exit import ExitCode
-from eng_harness.errors import RunLocked
+from eng_harness.errors import JournalIntegrityError, RunLocked
+from eng_harness.journal import JournalReader
 from eng_harness.tasklog import _check
 from eng_harness.tasklog._catalog import catalog_status
 from eng_harness.tasklog._git import (
@@ -55,6 +59,7 @@ from eng_harness.tasklog._records import (
     TaskRecord,
     TriageLine,
 )
+from eng_harness.tasklog._runfacts import derive_run_records, stored_last_seq
 from eng_harness.tasklog._store import (
     MAX_FILE_BYTES,
     ClosedTaskError,
@@ -348,7 +353,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_attach = subparsers.add_parser("attach-run", help="Attach completed run to task")
     _add_common_options(p_attach)
     p_attach.add_argument("--task", type=str, default=None, help="Task ID")
-    p_attach.add_argument("--run", type=str, default=None, help="Run ID")
+    p_attach.add_argument("--run", type=str, required=True, help="Run ID")
 
     # 13. close
     p_close = subparsers.add_parser("close", help="Close a task")
@@ -1184,6 +1189,61 @@ def _cmd_add(args: argparse.Namespace, workspace: Path, cfg: TasklogSection, clo
     return ExitCode.OK
 
 
+def _cmd_attach_run(
+    args: argparse.Namespace,
+    workspace: Path,
+    cfg: TasklogSection,
+    clock: Clock,
+    ids: IdSource,
+) -> int:
+    """Handle attach-run: derived run records appended read-only from the journal, incremental (4.8, AC21)."""
+    resolved = _prepare_task(args.task, workspace, cfg)
+    if isinstance(resolved, int):
+        return resolved
+    task_id, task_file = resolved
+    run_dir = workspace / "runs" / args.run
+    if not (run_dir / "journal.sqlite").is_file():
+        sys.stderr.write(f"not found: run {args.run}\n")
+        return ExitCode.NOT_FOUND
+    try:
+        existing = _read_task_records(task_file)
+    except ValidationError:
+        sys.stderr.write(f"refused: TLC001 task {task_id}: a line is not a valid task record\n")
+        return ExitCode.JOURNAL_INTEGRITY
+    store = ResultStore(Workspace(root=workspace, classification=LocationClass.LOCAL), HARNESS_KINDS, ids, clock)
+    try:
+        with contextlib.closing(JournalReader(run_dir)) as reader:
+            derived = derive_run_records(task_id, _now_utc_str(clock), cfg.policy, reader, store, existing)
+    except JournalIntegrityError as err:
+        sys.stderr.write(f"refused: journal integrity: {err}\n")
+        return ExitCode.JOURNAL_INTEGRITY
+    except ContractError as err:
+        sys.stderr.write(f"refused: {err.detail.code}: {err.detail.message}\n")
+        return ExitCode.REFUSED
+    locks_dir = _locks_dir_path(workspace)
+    stored: list[TaskRecord] = []
+    try:
+        for record in derived:
+            stored.append(append_record(task_file, locks_dir, guard_record(record)))
+    except RunLocked as err:
+        sys.stderr.write(f"locked: {err}\n")
+        return ExitCode.RUN_LOCKED
+    except GuardRefusalError as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    except (ClosedTaskError, TasklogFullError) as err:
+        sys.stderr.write(f"refused: {err}\n")
+        return ExitCode.REFUSED
+    last_seq = stored_last_seq([*existing, *stored], args.run)
+    if args.json:
+        sys.stdout.write(
+            json.dumps({"task_id": task_id, "run_id": args.run, "appended": len(stored), "last_seq": last_seq}) + "\n"
+        )
+    else:
+        sys.stdout.write(f"{task_id} run {args.run} appended {len(stored)} record(s) last_seq={last_seq}\n")
+    return ExitCode.OK
+
+
 def _now_utc(clock: Clock) -> datetime.datetime:
     """The current UTC time as an aware datetime, for the open-task age (spec 0015 4.10, TLW003)."""
     return datetime.datetime.strptime(_now_utc_str(clock), _AT_FORMAT).replace(tzinfo=datetime.UTC)
@@ -1452,6 +1512,8 @@ def main(
         return _cmd_handoff(args, effective_ws, cfg, effective_clock)
     if sub == "add":
         return _cmd_add(args, effective_ws, cfg, effective_clock)
+    if sub == "attach-run":
+        return _cmd_attach_run(args, effective_ws, cfg, effective_clock, effective_ids)
     if sub == "close":
         return _cmd_close(args, effective_ws, cfg, effective_clock)
     if sub == "check":
