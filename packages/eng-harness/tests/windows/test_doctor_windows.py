@@ -145,7 +145,8 @@ def _etabs_report(
                 "[servers.etabs_mcp]",
                 'adapter = "etabs-mcp"',
                 f"command = {json.dumps(str(exe))}",
-                'args = ["serve", "--toolsets", "core,read"]',
+                'args = ["serve", "--toolsets", "core,read", "--timeout-fast", "10", "--timeout-normal", "60", '
+                '"--timeout-long", "7200"]',
                 "client_grace_s = 5",
                 "max_restarts_per_run = 1",
                 "shutdown_grace_s = 5",
@@ -209,9 +210,13 @@ def test_etabs_mcp_integrity_level(tmp_path: Path) -> None:
     host = ProcessIdentity(pid=42, started_at="100", exe_name="ETABS.exe")
     install = str(tmp_path / "ETABS")
     status = {
-        "server": "etabs-mcp",
-        "version": "0.1.0",
-        "host": {"connected": True, "program": "ETABS", "version": "22.0.0", "mode": "launch", "pid": 42},
+        "ok": True,
+        "kind": "etabs.server_info/1",
+        "data": {
+            "server": "etabs-mcp",
+            "version": "0.1.0",
+            "host": {"connected": True, "program": "ETABS", "version": "22.0.0", "mode": "launch", "pid": 42},
+        },
     }
     medium = _Tokens(MEDIUM, {42: MEDIUM})
     report = _etabs_report(doctor, tmp_path / "medium", medium, [host], _etabs_facts(doctor, status), install)
