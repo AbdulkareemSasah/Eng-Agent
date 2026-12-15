@@ -56,9 +56,7 @@ def test_dxf_profile_declares_every_path_parameter() -> None:
     profile/schema drift (a new path argument on a profiled tool, or a stale declaration) fails here
     instead of reaching a live server ungated.
     """
-    packaged = (
-        PACKAGE_ROOT / "src" / "eng_harness" / "adapters" / "generic_mcp" / "profiles" / "dxf_mcp.toml"
-    )
+    packaged = PACKAGE_ROOT / "src" / "eng_harness" / "adapters" / "generic_mcp" / "profiles" / "dxf_mcp.toml"
     profile = load_profile(packaged.read_text(encoding="utf-8"), "dxf_mcp.toml")
     documented = json.loads((PACKAGE_ROOT / "tests" / "contract" / "dxf_mcp_schemas.json").read_text(encoding="utf-8"))
     schemas = {tool["name"]: tool["input_schema"] for tool in documented["tools"]}
