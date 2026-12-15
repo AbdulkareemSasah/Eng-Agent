@@ -27,7 +27,7 @@ from eng_contract.errors import ContractError, ErrorCode, ErrorDetail
 from eng_contract.ids import Clock, IdSource
 from eng_contract.kinds.model import Combination
 from eng_contract.params import ParamModel
-from eng_contract.refs import Ref
+from eng_contract.refs import Ref, RefString
 from eng_contract.store import ResultStore
 from pydantic import Field, JsonValue
 
@@ -51,11 +51,11 @@ from eng_harness.adapters._toolport import (
 from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
 from eng_harness.adapters.safe_mcp._analysis import _bad as _analysis_bad
 from eng_harness.adapters.safe_mcp._analysis import _flag, map_analysis_case
-from eng_harness.adapters.safe_mcp._checks import READBACK_UNAVAILABLE, compare_row, index_assigned
+from eng_harness.adapters.safe_mcp._checks import SafeLoadChecker, index_assigned
 from eng_harness.adapters.safe_mcp._edits import _item, _prepare_combinations, _prepare_joint_loads, combo_name
 from eng_harness.adapters.safe_mcp._errors import SafeErrorMapper, page_items, parse_safe_error_reply
 from eng_harness.adapters.safe_mcp._read_state_tool import READ_TOOLS, ModelArgs
-from eng_harness.adapters.safe_mcp._reconcile import reconcile_answer
+from eng_harness.adapters.safe_mcp._reconcile import SafeReconciler, reconcile_answer
 from eng_harness.adapters.safe_mcp._results import (
     _SOURCE_TAG,
     _bad as _results_bad,
@@ -65,6 +65,7 @@ from eng_harness.adapters.safe_mcp._results import (
 )
 from eng_harness.adapters.safe_mcp._state import _COMBO as _SERVER_COMBO_TYPES
 from eng_harness.adapters.safe_mcp._state import _num
+from eng_harness.adapters.safe_mcp._state import HostCall
 from eng_harness._kinds import BaseReactions, JointLoad, JointLoads, SafeAnalysisStatus, SafeSoilPressureSummary
 from eng_harness._kinds import SafeSoilPressures
 from eng_harness.errors import ToolFailed
@@ -273,8 +274,8 @@ class _SafeReconciler:
     behavior: the row is `unknown`, never repeated).
     """
 
-    def __init__(self, *, tolerance: Callable[[], float | None]) -> None:
-        self._tolerance = tolerance
+    def __init__(self, *, tolerance: Callable[[], float | None], ids: IdSource) -> None:
+        self._tolerance, self._ids = tolerance, ids
 
     async def observe(self, lost: LostWrite, read: HostRead) -> dict[str, JsonValue] | None:
         """The pre-write snapshot of the write's rows, or `None` when the tool has no read-back."""
@@ -284,7 +285,11 @@ class _SafeReconciler:
             for row in lost.model.loads:
                 got = by_key.get((row.joint, row.pattern))
                 dims: list[JsonValue] = [_dim(None if got is None else got.get("x_dim_mm")), _dim(None if got is None else got.get("y_dim_mm"))]
-                snapshot.setdefault(row.joint, {})[row.pattern] = dims  # type: ignore[assignment]
+                if row.joint not in snapshot:
+                    snapshot[row.joint] = {}
+                nested = snapshot[row.joint]
+                if isinstance(nested, dict):
+                    nested[row.pattern] = dims
             return snapshot
         if isinstance(lost.model, DefineLoadCombinationsArgs):
             names = {combo.name for combo in lost.model.combos}
@@ -296,8 +301,19 @@ class _SafeReconciler:
             return combos
         return None
 
-    async def decide(self, lost: LostWrite, read: HostRead, op_id: str = "") -> Decision:
+    async def decide(
+        self, lost: LostWrite, read: HostRead, op_id: str = "", host_call: HostCall | None = None
+    ) -> Decision:
         """The outcome of the lost write under `op_id, from the server answer plus read-back."""
+        if isinstance(lost.model, AssignJointLoadsArgs) and host_call is not None:
+            result = await SafeReconciler(call=host_call, ids=self._ids).reconcile(
+                op_id, expected=JointLoads(loads=list(lost.model.loads)), before=_before_dims(lost),
+                tolerance_ratio=self._tolerance(),
+            )
+            missing = tuple(f"{joint}/{pattern}" for joint, pattern in result.missing)
+            return Decision(outcome=result.outcome, missing=missing, evidence={
+                "outcome": result.outcome, "missing": list(missing), "evidence": list(result.evidence),
+            })
         try:
             body = await read(_RECONCILE_TOOL, {"op_id": op_id}, CallEffect.READ)
         except ContractError as error:
@@ -321,34 +337,9 @@ class _SafeReconciler:
         if status == "not_applied":
             missing = _missing_keys(lost)
             return Decision(outcome="not_applied", evidence={**evidence, "missing": list(missing)}, missing=missing)
-        if isinstance(lost.model, AssignJointLoadsArgs):
-            return await self._decide_loads(lost.model, lost, read, evidence)
         if isinstance(lost.model, DefineLoadCombinationsArgs):
             return await self._decide_combos(lost.model, read, evidence)
         return Decision(outcome="unknown", evidence=evidence)
-
-    async def _decide_loads(
-        self, args: AssignJointLoadsArgs, lost: LostWrite, read: HostRead, evidence: dict[str, JsonValue]
-    ) -> Decision:
-        """Row-by-row read-back of a partial or undetermined joint-loads answer (T7 rules)."""
-        if not args.loads:
-            return Decision(outcome="unknown", evidence=evidence)
-        by_key = index_assigned(await _paged_items(read, _ASSIGNED_TOOL, {"object_type": "point"}))
-        before = _before_dims(lost)
-        tolerance = self._tolerance()
-        missing: list[str] = []
-        for want in args.loads:
-            key = (want.joint, want.pattern)
-            issue = compare_row(want, by_key.get(key), before.get(key, (None, None)), tolerance)
-            if issue is None:
-                continue
-            if issue.code == READBACK_UNAVAILABLE:
-                return Decision(outcome="unknown", evidence={**evidence, "unavailable": issue.message})
-            missing.append(f"{want.joint}/{want.pattern}")
-        if not missing:
-            return Decision(outcome="applied", evidence=evidence)
-        outcome = "not_applied" if len(missing) == len(args.loads) else "partial"
-        return Decision(outcome=outcome, evidence={**evidence, "missing": missing}, missing=tuple(missing))
 
     async def _decide_combos(
         self, args: DefineLoadCombinationsArgs, read: HostRead, evidence: dict[str, JsonValue]
@@ -365,7 +356,15 @@ class _SafeReconciler:
         missing: list[str] = []
         for combo in args.combos:
             item = wanted[combo.name]
-            want_parts = tuple((str(part["kind"]), str(part["name"]), float(part["factor"])) for part in item["components"])  # type: ignore[arg-type]
+            components = item["components"]
+            if not isinstance(components, list) or any(not isinstance(part, dict) for part in components):
+                missing.append(combo.name)
+                continue
+            want_parts = tuple(
+                (str(part["kind"]), str(part["name"]), float(part["factor"]))
+                for part in components
+                if "kind" in part and "name" in part and "factor" in part
+            )
             if found.get(combo.name) != (str(item["combo_type"]), want_parts):
                 missing.append(combo.name)
         if not missing:
@@ -551,12 +550,13 @@ class SafeToolPort(AdapterToolPort):
         **wiring: Any,
     ) -> None:  # fmt: skip
         self._mapper = errors if errors is not None else SafeErrorMapper(ids)
+        self._tolerance_ratio = tolerance_ratio
         readers = cast("dict[str, Reader]", RESULT_READERS)
         super().__init__(
             allowlist=tool_allowlist(), config=config, server=server, caller=caller, binder=binder,
             store=store, ledger=ledger, clock=clock, ids=ids, check=check, arg_models=_ARG_MODELS,
             builders=dict(BUILDERS), readers=readers, health=HostHealth(), errors=self._mapper,
-            reconciler=reconciler if reconciler is not None else _SafeReconciler(tolerance=lambda: tolerance_ratio),
+            reconciler=reconciler if reconciler is not None else _SafeReconciler(tolerance=lambda: tolerance_ratio, ids=ids),
             record_pre_image=True,
             **wiring,
         )  # fmt: skip
@@ -574,6 +574,11 @@ class SafeToolPort(AdapterToolPort):
             return await self._call(descriptor, args, op_id, model)
         except (ContractError, ToolFailed) as error:
             return make_failure(error.detail)
+
+    async def _pre_image(self, tool: str, args: Mapping[str, JsonValue]) -> RefString | None:
+        """Point the durable ledger at the observation stored under this port's `value` key."""
+        before = await self.read_back(tool, dict(args))
+        return None if before is None else RefString(f"{before.result_id}#/value")
 
     async def _call(self, descriptor: ToolDescriptor, args: Mapping[str, JsonValue], op_id: str, model: str | None) -> Envelope:
         """One `ctx.tool` call: validate and build (refusals here send nothing), ledger a write, send once."""
@@ -617,10 +622,37 @@ class SafeToolPort(AdapterToolPort):
         if (failure := parse_safe_error_reply(dumped)) is not None:
             raise self._lost(self._map(failure, descriptor, op_id), section.host_key, op_id, bump_epoch=True)
         reply = parse_reply(dumped)
+        payload: dict[str, JsonValue] = {"value": reply}
+        summary: dict[str, JsonValue] = {}
+        if descriptor.name == _ASSIGN and isinstance(validated.model, AssignJointLoadsArgs):
+            before_value: JsonValue = {}
+            if binding.pre_image_ref is not None:
+                from eng_contract.refs import RefRule, resolve_ref
+
+                before_value = resolve_ref(binding.pre_image_ref, RefRule(), self._store, _untracked).value
+            before: dict[tuple[str, str], tuple[float | None, float | None]] = {}
+            if isinstance(before_value, dict):
+                for joint, patterns in before_value.items():
+                    if isinstance(patterns, dict):
+                        for pattern, dims in patterns.items():
+                            if isinstance(dims, list) and len(dims) == 2:
+                                before[(joint, pattern)] = (_dim(dims[0]), _dim(dims[1]))
+            status = await self._read(_STATUS, {}, CallEffect.READ)
+            status_data = status.get("data")
+            locked = isinstance(status_data, dict) and status_data.get("locked") is True
+            checked = await SafeLoadChecker(call=cast(HostCall, self._read_dump), ids=self._ids).check(
+                JointLoads(loads=list(validated.model.loads)), before=before,
+                tolerance_ratio=self._tolerance_ratio, locked=locked,
+            )
+            payload["readback"] = {
+                "summary": checked.summary.model_dump(mode="json"),
+                "issues": [issue.model_dump(mode="json") for issue in checked.issues],
+            }
+            summary = checked.summary.model_dump(mode="json")
         return make_envelope(
             self._store, tool=f"{self._allowlist.adapter}/{descriptor.name}",
-            kind=descriptor.result_kind or "harness.run_output/1", payload={"value": reply},
-            summary={}, reply=reply, check=self._check, host=binding.host, inputs=validated.inputs,
+            kind=descriptor.result_kind or "harness.run_output/1", payload=payload,
+            summary=summary, reply=reply, check=self._check, host=binding.host, inputs=validated.inputs,
             started_at=started, duration_ms=self._clock.now_ms() - began,
         )  # fmt: skip
 
@@ -677,7 +709,7 @@ class SafeToolPort(AdapterToolPort):
         except ToolFailed as error:
             raise _raised(error.detail) from error
         dumped = result.model_dump(by_alias=True, mode="json")
-        if (failure := parse_safe_error_reply(dumped)) is not None:
+        if tool != _RECONCILE_TOOL and (failure := parse_safe_error_reply(dumped)) is not None:
             raise _raised(self._mapper.map(failure, effect=effect, tool=tool, op_id=""))
         return dumped
 
@@ -723,7 +755,7 @@ class SafeToolPort(AdapterToolPort):
         )
         lost = await self._lost_write(descriptor, validated.model, args, op_id)
         try:
-            decision = await self._reconciler.decide(lost, self._read, op_id)
+            decision = await self._reconciler.decide(lost, self._read, op_id, cast(HostCall, self._read_dump))
         except ContractError as error:
             if error.detail.code not in _TIMEOUTS:
                 raise

@@ -59,9 +59,12 @@ class _Recorder:
     def __init__(self, manager: ServerManager) -> None:
         self.manager = manager
         self.sent: list[tuple[str, str, dict[str, Any]]] = []
+        self.assign_override: Callable[[dict[str, Any]], None] | None = None
 
     async def call(self, server: str, role: str, tool: str, arguments: Any, effect: CallEffect) -> Any:
         self.sent.append((role, tool, dict(arguments)))
+        if tool == "safe_assign_joint_loads" and self.assign_override is not None:
+            self.assign_override(arguments)
         return await self.manager.call(server, role, tool, arguments, effect)
 
     def tool_calls(self, tool: str) -> list[dict[str, Any]]:
@@ -250,6 +253,32 @@ def test_write_tools_served(
     _run(tmp_path, control, store, run_dir, clock, ids, body)
 
 
+def test_successful_load_write_stores_readback_mismatch(
+    tmp_path: Path,
+    control: Path,
+    store: ResultStore,
+    run_dir: Path,
+    clock: FixedClock,
+    ids: SeededIdSource,
+) -> None:
+    """AC17: a post-write mismatch is visible as a stored read-back issue."""
+    async def body(port: Any, recorder: _Recorder) -> None:
+        def change_sent_value(arguments: dict[str, Any]) -> None:
+            arguments["items"][0]["fx_kN"] = 99.0
+
+        recorder.assign_override = change_sent_value
+        answer = await port.call(
+            "safe_assign_joint_loads", _loads_args([_row("P1", "Dead", 1.0)]),
+            op_id="op-readback-mismatch", model="m",
+        )
+        assert isinstance(answer, SuccessEnvelope), answer
+        stored = store.get(answer.result_id)
+        issues = stored.payload["readback"]["issues"]
+        assert any(issue["code"] == "READBACK_MISMATCH" for issue in issues)
+
+    _run(tmp_path, control, store, run_dir, clock, ids, body)
+
+
 def test_session_analysis_results_served(
     tmp_path: Path,
     store: ResultStore,
@@ -309,7 +338,8 @@ def test_session_analysis_results_served(
         assert len(run_sent) == 1
         assert run_sent[0]["op_id"] == "op-run-1"
         assert run_sent[0]["wait"] is True
-        assert ran.payload["value"]["data"]["locked"] is True  # type: ignore[index]
+        run_record = store.get(ran.result_id)
+        assert run_record.payload["value"]["data"]["locked"] is True
 
         status = await port.call("safe_get_analysis_status", {"model": "m"}, op_id="op-status-1", model="m")
         assert isinstance(status, SuccessEnvelope), status
