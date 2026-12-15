@@ -72,7 +72,7 @@ def wrapper(tmp_path: Path) -> Path:
     )
     csc = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
     if not csc.exists():
-        pytest.skip(f"the C# wrapper compiler is not available at {csc}")
+        pytest.skip(reason="the C# wrapper compiler csc.exe is not available (B-684); expires 2027-06-30")
     asyncio.run(_compile(csc, source, exe))
     return exe
 
