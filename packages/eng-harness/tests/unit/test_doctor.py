@@ -2068,3 +2068,314 @@ def test_revit_mcp_no_servers(tmp_path: Path) -> None:
     assert rows["approval mode revit"][0] == "ok"
     assert "--allow-dir" in rows["allowed dirs revit"][1]
     assert rows["revit-mcp call timeout revit"][0] == "ok"
+
+
+_IDEA_STATICA_LOCK = "ea32fd9a434b67fa3870c6c32437b620de4ed8f9b13bae662662082a176132f9"
+
+
+def _write_idea_statica(
+    path: Path,
+    command: str,
+    install: str,
+    *,
+    route: str,
+    commit: str,
+    host_instance: str | None = None,
+    service_url: str | None = "http://127.0.0.1:5000",
+) -> None:
+    """Minimal `[servers.idea]` section for idea-statica-mcp (spec 0020 section 4.2)."""
+    args = ["--timeout-fast", "5", "--timeout-normal", "30", "--timeout-long", "7200"]
+    lines = [
+        "[servers.idea]",
+        'adapter = "idea-statica-mcp"',
+        f"command = {json.dumps(command)}",
+        f"args = {json.dumps(args)}",
+        'toolsets = ["core", "file", "read", "edit", "link", "analysis", "results"]',
+        f'route = "{route}"',
+    ]
+    if host_instance is not None:
+        lines.append(f"host_instance = {json.dumps(host_instance)}")
+    if service_url is not None:
+        lines.append(f"service_url = {json.dumps(service_url)}")
+    lines += [
+        "client_grace_s = 5",
+        "max_restarts_per_run = 1",
+        "shutdown_grace_s = 5",
+        f'build = {{ server_commit = "{commit}", uv_lock_sha256 = "{_IDEA_STATICA_LOCK}", version = "0.1.0" }}',
+        'host_key = "idea"',
+        "audit_log = false",
+        "",
+        "[servers.idea.roles.main]",
+        'classes = ["session", "call", "long"]',
+        "call_timeout_s = 30",
+        "",
+        "[host_programs.idea]",
+        'executables = ["IdeaStatiCa.exe"]',
+        f"install_dirs = [{json.dumps(install)}]",
+        "",
+    ]
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def _idea_statica_schemas(route: str) -> dict[str, Any]:
+    """The served set's live input schemas for one route, from the synthetic fake catalog."""
+    raw = Path(__file__).resolve().parents[1] / "fakes" / "idea_statica" / "schemas.json"
+    documented = {tool["name"]: tool for tool in json.loads(raw.read_text(encoding="utf-8"))["tools"]}
+    major = "21" if route == "legacy21" else "24"
+    return {
+        name: tool["input_schema"]
+        for name, tool in documented.items()
+        if tool["toolset"] != "view" and tool["support"][major] == "implemented"
+    }
+
+
+def _idea_statica_status(
+    route: str,
+    *,
+    backend: str | None = None,
+    discovered: list[dict[str, Any]] | None = None,
+    version: str = "0.1.0",
+) -> dict[str, Any]:
+    """A recorded `idea_get_server_info` success envelope for one route (all `ServerInfo` fields)."""
+    selected = "21.1" if route == "legacy21" else "24.1"
+    if discovered is None:
+        discovered = [
+            {
+                "version": selected,
+                "backend": route,
+                "install_dir": r"C:\Program Files\IDEA StatiCa\21.1" if route == "legacy21" else r"C:\IDEA\24",
+                "verified": False,
+                "is_fallback": False,
+                "warning": None,
+            }
+        ]
+    return {
+        "ok": True,
+        "kind": "idea.server_info/1",
+        "summary": {},
+        "data": {
+            "server_name": "idea-statica-mcp",
+            "server_version": version,
+            "python_version": "3.14.0",
+            "host_mode": route,
+            "enabled_toolsets": ["core", "file", "read", "edit", "link", "analysis", "results"],
+            "backend": backend if backend is not None else route,
+            "selected_version": selected,
+            "verified": False,
+            "discovered_versions": discovered,
+            "capabilities": {},
+            "license": "unknown",
+        },
+        "complete": True,
+        "warnings": [],
+        "provenance": {},
+    }
+
+
+def test_idea_statica_section(tmp_path: Path) -> None:
+    """AC19: the idea-statica-mcp rows print the pin, server-info facts, route prerequisite and timeout bounds."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist
+
+    exe = tmp_path / "idea-statica-mcp"
+    exe.write_bytes(b"synthetic idea-statica-mcp server")
+    install = tmp_path / "IDEA"
+    install.mkdir()
+    home = tmp_path / "home"
+    lock_dir = home / ".local" / "state" / "eng" / "locks"
+    lock_dir.mkdir(parents=True)
+    config = tmp_path / "harness.toml"
+    use_allow = object()
+
+    def run_with(
+        reported: dict[str, Any] | None,
+        tools: Mapping[str, Any],
+        route_allow: Any,
+        *,
+        error: str | None = None,
+        allowlist: Any = use_allow,
+    ) -> tuple[int, str]:
+        facts = {("idea", "main"): doctor.RoleFacts(dict(tools), reported, error)}
+        deps = _deps(
+            doctor,
+            home,
+            programs=_Dirs({str(install)}),
+            roles=_Roles(facts),
+            allowlist_for=lambda _adapter: route_allow if allowlist is use_allow else allowlist,
+            inspector=_Procs({}),
+        )
+        return _run(doctor, config, deps, json_output=False, show_paths=False)
+
+    for route in ("legacy21", "rest"):
+        allow = idea_statica_mcp_allowlist(route)
+        schemas = _idea_statica_schemas(route)
+        status = _idea_statica_status(route)
+        if route == "legacy21":
+            _write_idea_statica(
+                config,
+                str(exe),
+                str(install),
+                route=route,
+                commit=allow.sasaah_commit,
+                host_instance="21.1",
+                service_url=None,
+            )
+        else:
+            _write_idea_statica(config, str(exe), str(install), route=route, commit=allow.sasaah_commit)
+
+        code, table = run_with(status, schemas, allow)
+        assert code == 0, table
+        lines = [line.split(" | ", 2) for line in table.splitlines()]
+        assert [item[1] for item in lines] == [
+            "uv and Python",
+            "server executable idea",
+            "idea-statica-mcp pinned build idea",
+            "idea_get_server_info idea",
+            "tool-list fingerprint idea/main",
+            "idea-statica-mcp route idea",
+            "idea-statica-mcp timeout idea",
+            "installed host programs",
+            "integrity level",
+            "workspace",
+            "timeouts",
+            "lock directory",
+            "unreleased tools",
+        ]
+        by_name = {name: (row_status, detail) for row_status, name, detail in lines}
+        assert allow.sasaah_commit in by_name["idea-statica-mcp pinned build idea"][1]
+        assert _IDEA_STATICA_LOCK in by_name["idea-statica-mcp pinned build idea"][1]
+        info_row = by_name["idea_get_server_info idea"][1]
+        assert f"backend={route}" in info_row
+        assert "selected_version=" in info_row
+        assert "verified=False" in info_row
+        assert "discovered_versions" in info_row
+        assert by_name["tool-list fingerprint idea/main"][0] == "ok"
+        assert "matches the allowlist" in by_name["tool-list fingerprint idea/main"][1]
+        assert by_name["idea-statica-mcp route idea"][0] == "ok"
+        timeout_row = by_name["idea-statica-mcp timeout idea"]
+        assert timeout_row[0] == "warn"
+        assert "call_timeout_s=30" in timeout_row[1]
+        assert "--timeout-long=7200 s" in timeout_row[1]
+        assert "single role" in timeout_row[1]
+        assert str(install) not in table
+        assert "Program Files" not in table
+
+        # Failure paths: each exits 1 with its row failed.
+        _write_idea_statica(
+            config,
+            str(exe),
+            str(install),
+            route=route,
+            commit="b" * 40,
+            host_instance="21.1" if route == "legacy21" else None,
+            service_url=None if route == "legacy21" else "http://127.0.0.1:5000",
+        )
+        code, bad_commit = run_with(status, schemas, allow)
+        assert code == 1
+        assert "fail | idea-statica-mcp pinned build idea |" in bad_commit
+        assert allow.sasaah_commit in bad_commit
+
+        if route == "legacy21":
+            _write_idea_statica(
+                config,
+                str(exe),
+                str(install),
+                route=route,
+                commit=allow.sasaah_commit,
+                host_instance="21.1",
+                service_url=None,
+            )
+        else:
+            _write_idea_statica(config, str(exe), str(install), route=route, commit=allow.sasaah_commit)
+        code, wrong_backend = run_with(_idea_statica_status(route, backend="none"), schemas, allow)
+        assert code == 1
+        assert "fail | idea_get_server_info idea |" in wrong_backend
+        assert "backend=none" in wrong_backend
+
+        broken = _idea_statica_status(route)
+        del broken["data"]["backend"]
+        code, malformed = run_with(broken, schemas, allow)
+        assert code == 1
+        assert "fail | idea_get_server_info idea |" in malformed
+        assert "invalid server-info" in malformed
+
+        code, refused = run_with(None, schemas, allow, error="the role was not inspected")
+        assert code == 1
+        assert "fail | idea_get_server_info idea | the role was not inspected" in refused
+
+        short = {name: schema for name, schema in schemas.items() if name != "idea_get_server_info"}
+        code, missing_tool = run_with(status, short, allow)
+        assert code == 1
+        assert "fail | tool-list fingerprint idea/main |" in missing_tool
+        assert "idea_get_server_info" in missing_tool
+
+        tampered = dict(schemas, idea_get_server_info={"type": "object", "properties": {"other": {}}})
+        code, differs = run_with(status, tampered, allow)
+        assert code == 1
+        assert "differs from the allowlist" in differs
+
+        code, no_allowlist = run_with(status, schemas, allow, allowlist=None)
+        assert code == 1
+        assert "no allowlist is packaged for this adapter" in no_allowlist
+
+    # Route prerequisites without the configured key: only a matching discovered install passes.
+    allow = idea_statica_mcp_allowlist("legacy21")
+    other_discovered = [
+        {
+            "version": "24.1",
+            "backend": "rest",
+            "install_dir": r"C:\IDEA\24",
+            "verified": False,
+            "is_fallback": False,
+            "warning": None,
+        }
+    ]
+    _write_idea_statica(config, str(exe), str(install), route="legacy21", commit=allow.sasaah_commit, service_url=None)
+    facts = {
+        ("idea", "main"): doctor.RoleFacts(
+            _idea_statica_schemas("legacy21"),
+            _idea_statica_status("legacy21", discovered=other_discovered),
+            None,
+        )
+    }
+    deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles(facts),
+        allowlist_for=lambda _adapter: allow,
+        inspector=_Procs({}),
+    )
+    code, no_route = _run(doctor, config, deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "fail | idea-statica-mcp route idea |" in no_route
+    assert "host_instance" in no_route
+
+    allow = idea_statica_mcp_allowlist("rest")
+    _write_idea_statica(config, str(exe), str(install), route="rest", commit=allow.sasaah_commit, service_url=None)
+    facts = {
+        ("idea", "main"): doctor.RoleFacts(
+            _idea_statica_schemas("rest"),
+            _idea_statica_status("rest", discovered=[]),
+            None,
+        )
+    }
+    deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_Roles(facts),
+        allowlist_for=lambda _adapter: allow,
+        inspector=_Procs({}),
+    )
+    code, no_service = _run(doctor, config, deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "fail | idea-statica-mcp route idea |" in no_service
+    assert "service_url" in no_service
+
+    _write_idea_statica(
+        config, str(tmp_path / "missing-server"), str(install), route="rest", commit=allow.sasaah_commit
+    )
+    code, gone = _run(doctor, config, deps, json_output=False, show_paths=False)
+    assert code == 1
+    assert "fail | server executable idea |" in gone

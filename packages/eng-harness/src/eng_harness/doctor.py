@@ -28,12 +28,14 @@ from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
 from eng_harness.adapters.generic_mcp._profile import GenericProfile, load_profile
 from eng_harness.adapters.idea import idea_allowlist
 from eng_harness.adapters.idea._replies import parse_status as parse_idea_status
+from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist
+from eng_harness.adapters.idea_statica_mcp._server_info import ServerInfo, parse_server_info_reply
 from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
 from eng_harness.adapters.sap2000_mcp import sap2000_mcp_allowlist
 from eng_harness.errors import ToolFailed
 from eng_harness.servers import CallEffect, ServerManager, ServersConfig, load_servers_config
 from eng_harness.servers._buildcheck import CheckoutObserved, observe_checkout, tool_list_fingerprint
-from eng_harness.servers._config import ServerConfig
+from eng_harness.servers._config import ServerConfig, _flag_value
 from eng_harness.servers._hostlock import default_lock_dir
 from eng_harness.servers._launcher import ProcessLauncher
 from eng_harness.servers._platform import platform_inspector, platform_launcher
@@ -47,6 +49,8 @@ _REVIT_ADAPTER = "sasaah-revit-mcp"  # spec 0011 section 4.2
 _REVIT_STATUS_TOOL = "revit_connection_status"  # S-12 inventory; build check (plan 0011 T4)
 _IDEA_ADAPTER = "sasaah-idea-mcp"  # spec 0014 §4.2
 _IDEA_STATUS_TOOL = "idea_status"
+_IDEA_STATICA_ADAPTER = "idea-statica-mcp"  # spec 0020 section 4.2
+_IDEA_STATICA_STATUS_TOOL = "idea_get_server_info"  # spec 0020 section 4.3: the build-check status tool
 _ETABS_ADAPTER = "etabs-mcp"  # spec 0016 section 4.2
 _ETABS_STATUS_TOOL = "etabs_get_server_info"  # the build check status tool (plan 0016 T3)
 _SAFE_ADAPTER = "safe-mcp"  # spec 0017 section 4.1
@@ -280,6 +284,7 @@ def _doctor_allowlist(adapter: str) -> Allowlist | None:
     load = {
         "sasaah-csi-mcp": csi_allowlist,
         _IDEA_ADAPTER: idea_allowlist,
+        _IDEA_STATICA_ADAPTER: idea_statica_mcp_allowlist,
         _ETABS_ADAPTER: etabs_mcp_allowlist,
         _SAFE_ADAPTER: safe_mcp_allowlist,
         _SAP2000_ADAPTER: sap2000_mcp_allowlist,
@@ -334,7 +339,7 @@ def _collect(
         # A profile is only meaningful on its own adapter; anywhere else the section has no allowlist.
         allow = None if isinstance(looked_up, GenericProfile) else looked_up
         shown, path, title = _shown(server.command, show), Path(server.command), f"server executable {name}"
-        if server.adapter in (_SAP2000_ADAPTER, _SAFE_ADAPTER, _REVIT_MCP_ADAPTER):
+        if server.adapter in (_SAP2000_ADAPTER, _SAFE_ADAPTER, _REVIT_MCP_ADAPTER, _IDEA_STATICA_ADAPTER):
             # Spec 0018 section 4.10 / spec 0017 section 4.1: the command exists (a file or a name
             # on PATH, such as `uv`); there is no exe hash, so no digest is compared (the build row
             # pins the commit instead).
@@ -376,6 +381,14 @@ def _collect(
             rows.extend(
                 _safe_checks(name, role_name, server, facts.get((name, role_name)) or missed, allow, no_servers)
             )
+            continue
+        if server.adapter == _IDEA_STATICA_ADAPTER:
+            # AC19: the idea-statica-mcp rows replace the CSI fingerprint and flags (the single topology
+            # serves every class on its one role); the fingerprint covers the connected route's served set.
+            if isinstance(allow, Allowlist) and server.route is not None and allow.route != server.route:
+                allow = idea_statica_mcp_allowlist(server.route)
+            role_name = next(iter(server.roles))
+            rows.extend(_idea_statica_checks(name, role_name, server, facts.get((name, role_name)) or missed, allow))
             continue
         if server.adapter == _REVIT_MCP_ADAPTER:
             # AC27: the checkout, pin, server-info, fingerprint, bound-instance, approval-mode,
@@ -526,6 +539,109 @@ def _idea_checks(
         requirement = "a reachable IDEA Connection REST service started by the engineer"
     detail = f"{server.route} requires {requirement}"
     return [*rows, _row(f"IDEA route {name}", "ok" if ready else "fail", detail)]
+
+
+def _idea_statica_checks(
+    name: str, role: str, server: ServerConfig, facts: RoleFacts, allowlist: Allowlist | None
+) -> list[Check]:
+    """idea-statica-mcp doctor rows (plan 0020 T10b; spec 0020 AC19, section 4.3).
+
+    The rows print the pinned commit and lock hash, the parsed `idea_get_server_info` facts (backend,
+    selected version, verified flags, discovered versions), the route prerequisites and the single-role
+    timeout bounds; any failure exits 1 through the report. The doctor never starts IDEA itself: the
+    server process the configuration names is the one the live roles inspect.
+    """
+    commit = server.build.server_commit or server.build.sasaah_commit
+    expected = allowlist.sasaah_commit if allowlist is not None else None
+    lock = server.build.uv_lock_sha256
+    version = server.build.version or server.build.server_info_version
+    build = f"commit {commit}, version {version}, uv_lock_sha256 {lock}"
+    if commit != expected:
+        build += f", expected {expected}" if expected else ", no allowlist is packaged for this adapter"
+    rows = [_row(f"idea-statica-mcp pinned build {name}", "ok" if commit == expected and lock else "fail", build)]
+    status_row, info = _idea_statica_status(name, server, facts)
+    rows.append(status_row)
+    rows.append(_standalone_fingerprint(name, role, facts, allowlist))
+    rows.append(_idea_statica_route(name, server, info))
+    rows.append(_idea_statica_timeout(name, role, server))
+    return rows
+
+
+def _idea_statica_status(name: str, server: ServerConfig, facts: RoleFacts) -> tuple[Check, ServerInfo | None]:
+    """The `idea_get_server_info` row: parsed backend facts against the pin and the configured route."""
+    title = f"{_IDEA_STATICA_STATUS_TOOL} {name}"
+    if facts.error is not None or facts.status is None:
+        return _row(title, "fail", facts.error or f"{_IDEA_STATICA_STATUS_TOOL} gave no JSON object"), None
+    if isinstance(facts.status.get("data"), dict) and facts.status.get("ok") is not True:
+        return _row(title, "fail", "the reply is not a success envelope"), None
+    try:
+        info = parse_server_info_reply(facts.status)
+    except ContractError:
+        return _row(title, "fail", f"{_IDEA_STATICA_STATUS_TOOL} gave an invalid server-info reply"), None
+    want_version = server.build.version or server.build.server_info_version
+    problems = [
+        detail
+        for seen, detail in (
+            (info.server_name == _IDEA_STATICA_ADAPTER, f"server_name={info.server_name}"),
+            (info.server_version == want_version, f"server_version={info.server_version}"),
+            (server.route is None or info.backend == server.route, f"backend={info.backend}"),
+        )
+        if not seen
+    ]
+    discovered = (
+        ", ".join(f"{item.version} ({item.backend}, verified={item.verified})" for item in info.discovered_versions)
+        or "none"
+    )
+    facts_text = (
+        f"server_version={info.server_version} backend={info.backend} host_mode={info.host_mode} "
+        f"selected_version={info.selected_version} verified={info.verified} "
+        f"discovered_versions: {discovered}; license={info.license}"
+    )
+    if problems:
+        return _row(title, "fail", f"{facts_text}; {'; '.join(problems)}"), info
+    return _row(title, "ok", facts_text), info
+
+
+def _idea_statica_route(name: str, server: ServerConfig, info: ServerInfo | None) -> Check:
+    """The route prerequisite row (spec 0020 section 4.2): `legacy21` host instance, `rest` service."""
+    title = f"idea-statica-mcp route {name}"
+    discovered = [item.version for item in info.discovered_versions] if info is not None else []
+    if server.route == "legacy21":
+        via_instance = server.host_instance is not None
+        found = [version for version in discovered if version.startswith("21")]
+        ready = via_instance or bool(found)
+        detail = (
+            "legacy21 requires an IDEA 21.x install directory or version via host_instance "
+            f"(host_instance={'set' if via_instance else 'not set'}; discovered 21.x: {', '.join(found) or 'none'})"
+        )
+        return _row(title, "ok" if ready else "fail", detail)
+    if server.route == "rest":
+        via_url = server.service_url is not None
+        found = [version for version in discovered if version.startswith(("24", "26"))]
+        ready = via_url or bool(found)
+        detail = (
+            "rest requires a loopback service_url or an installed service (configured 24.x/26.x service) "
+            f"(service_url={'set' if via_url else 'not set'}; discovered 24.x/26.x: {', '.join(found) or 'none'})"
+        )
+        return _row(title, "ok" if ready else "fail", detail)
+    return _row(title, "fail", f"route {server.route} is not legacy21 or rest")
+
+
+def _idea_statica_timeout(name: str, role: str, server: ServerConfig) -> Check:
+    """The single-role timeout bounds: harness role and grace bounds beside the server `--timeout-*` values."""
+    title = f"idea-statica-mcp timeout {name}"
+    role_config = server.roles.get(role)
+    if role_config is None:
+        return _row(title, "fail", f"role {role} is missing")
+    bounds = {flag: _flag_value(server.args, flag) for flag in ("--timeout-fast", "--timeout-normal", "--timeout-long")}
+    listed = ", ".join(
+        f"{flag}={value} s" if value is not None else f"{flag} missing" for flag, value in bounds.items()
+    )
+    detail = (
+        f"single role call_timeout_s={role_config.call_timeout_s}; client_grace_s={server.client_grace_s}; "
+        f"server timeouts {listed}; Sasaah default {_SASAAH_S} s"
+    )
+    return _row(title, "fail" if any(value is None for value in bounds.values()) else "warn", detail)
 
 
 def _etabs_checks(
@@ -1133,6 +1249,7 @@ async def _gather(config: ServersConfig, run_dir: Path, launcher: ProcessLaunche
     status_tools = {
         _REVIT_ADAPTER: _REVIT_STATUS_TOOL,
         _IDEA_ADAPTER: _IDEA_STATUS_TOOL,
+        _IDEA_STATICA_ADAPTER: _IDEA_STATICA_STATUS_TOOL,
         _ETABS_ADAPTER: _ETABS_STATUS_TOOL,
         _SAFE_ADAPTER: _SAFE_STATUS_TOOL,
         _SAP2000_ADAPTER: _SAP2000_STATUS_TOOL,
