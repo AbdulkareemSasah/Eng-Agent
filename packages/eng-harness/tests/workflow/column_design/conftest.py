@@ -109,6 +109,7 @@ def _seed() -> dict[str, Any]:
     from workflow.adapters.test_etabs_state import _seed_kinds
 
     seed = _seed_kinds()
+    seed["areas"] = []  # the scenario holds columns only; the seed's area names joints this seed replaces
     joints: list[dict[str, Any]] = []
     seed["joints"] = joints
     seed["frames"] = [

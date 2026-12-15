@@ -5,6 +5,16 @@
     "code_sha256": "e8f098c12f7d2cefba02fffd8cae30063251e8400d2368304694b32ffb97e242"
   },
   {
+    "name": "column_cycle_once",
+    "version": 1,
+    "code_sha256": "acbefe6f447182a62bb4a2dfe1584bf5c887f5632f7fa2c65260948f623acb0d"
+  },
+  {
+    "name": "column_design",
+    "version": 1,
+    "code_sha256": "4e8b6a508b8bf775a83b8c3d4eb2747fe7d352d821b6b1f15cbc67940b7b68ca"
+  },
+  {
     "name": "design_isolated_footing",
     "version": 1,
     "code_sha256": "a33ae275c725b8baba90956b732624def45ca39a332868840a5cca6e39113619"

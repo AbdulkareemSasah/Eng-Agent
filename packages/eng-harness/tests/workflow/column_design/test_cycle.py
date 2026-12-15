@@ -77,8 +77,8 @@ def test_review_only_cycle(column_stand: ColumnStand) -> None:
     assert milestones[0] == "column_design"
     asks = [i for i, name in enumerate(milestones) if name == "ask"]
     assert len(asks) == 2  # scope and layouts (step 2), before any read
-    assert milestones.index("working_copy") < asks[0]
-    assert asks[-1] < milestones.index("harness.column_select")
+    assert asks[-1] < milestones.index("etabs_read_model_state")
+    assert milestones.index("working_copy") < milestones.index("pre_analysis")
     assert milestones.index("harness.model_diff") < milestones.index("harness.column_select")
     assert milestones.index("pre_analysis") < milestones.index("etabs_run_analysis")
     assert milestones.index("etabs_run_analysis") < milestones.index("etabs_run_design")

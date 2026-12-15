@@ -14,7 +14,7 @@ COLUMN_FIELDS = (
     ("materials.rebar_fy_MPa", "quantity", "MPa"),
     ("columns.effective_length_factor_ratio", "quantity", "1"),
     ("modeling.section_increment_mm", "quantity", "mm"),
-    ("modeling.section_rounding", "choice", None),
+    ("modeling.section_rounding", "text", None),  # FieldSpec refuses a one-value choice (basis/_fields.py)
     ("attempts.column_inputs", "count", None),
 )
 
@@ -35,7 +35,7 @@ def test_workflow_definitions() -> None:
     assert set(flow.required_basis) == {f.path for f in flow.basis_fields}
     assert all(f.required and f.min is None and f.max is None for f in flow.basis_fields)
     choices = {f.path: f.choices for f in flow.basis_fields if f.kind == "choice"}
-    assert choices == {"design.run": ("steel", "concrete", "steel_and_concrete"), "modeling.section_rounding": ("up",)}
+    assert choices == {"design.run": ("steel", "concrete", "steel_and_concrete")}
     assert flow.input_model.model_fields["model"].annotation is ModelFile
     assert (
         flow.input_model.model_validate_json('{"model": "/no/such/folder/model.EDB"}', strict=True).model.name
