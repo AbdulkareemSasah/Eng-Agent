@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- B-763 (plan 0019 T4): Revit-MCP error mapping follows §4.7 for preconditions, host diagnostics and timeout certainty.
 - B-872 (plan 0022 T8): the generic-mcp dispatch in `build_ports`: a `generic-mcp` section loads its reviewed profile and gets a lazy tool port that builds the `GenericToolPort` at its first profiled use from the live `tools/list` (an unprofiled tool is refused from the profile with nothing sent), plus a run host port with no host program whose `preflight` is the profile build check and whose drawing lifecycle methods raise `NotImplementedGap` `G-0022-H1` (`adapters/__init__.py`).
 - B-761 (plan 0019 T1b): the `revit-mcp` argv always passes `--toolsets` (an empty `toolsets` is refused), passes `--host-instance` for a pid `host_instance` and `--workspace` when set, and the build check reads Revit years from `src/revit_mcp/versions/<year>.toml`.
 - B-752 (plan 0022 T6): the dxf-mcp profile (`adapters/generic_mcp/profiles/dxf_mcp.toml`: the 46 profiled tools at the pinned commit with kind, timeout class, effect, confirm, `op_id` and reconcile declarations, no read-back tool, and the documented-schema fingerprint), the `documented` fingerprint source and the `plans` load refusal in `_profile.py`, and the profile contract test against the documented schemas snapshot.
