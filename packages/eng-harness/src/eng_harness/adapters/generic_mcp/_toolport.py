@@ -11,7 +11,9 @@ conversion on the generic path).
 """
 
 import logging
-from collections.abc import Iterable, Mapping
+import os
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path, PureWindowsPath
 from typing import Any, Literal, NoReturn, Protocol
 
 from eng_contract.canonical import payload_sha256
@@ -127,6 +129,41 @@ def _mismatch(body: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _fully_absolute(value: str) -> bool:
+    """Whether `value` is an absolute path with a drive (never a UNC or drive-relative spelling)."""
+    if value.startswith(("\\\\", "//")):
+        return False
+    window = PureWindowsPath(value)
+    if os.name == "nt":
+        return window.drive.endswith(":") and window.is_absolute()
+    return Path(value).is_absolute()
+
+
+def check_path_value(tool: str, field: str, value: str, roots: Sequence[Path]) -> None:
+    """Refuse one declared path argument outside `roots` (B-990, spec 0022 section 4.7).
+
+    The value must be absolute, must not be a UNC path, and must resolve (following symlinks and `..`)
+    inside one of the allowed roots: the run folder and the harness workspace. Relative paths, other
+    drives and `..` escapes are refused the same way, with `field` naming the argument.
+
+    Raises:
+        ContractError: `INVALID_ARGUMENT` naming the tool and the argument.
+    """
+    if not _fully_absolute(value):
+        raise ContractError(
+            ErrorCode.INVALID_ARGUMENT,
+            f"{tool}: parameter {field!r} must be an absolute path inside the run folder or the workspace",
+            field=field,
+        )
+    resolved = Path(value).resolve(strict=False)
+    if not any(resolved.is_relative_to(root) for root in roots):
+        raise ContractError(
+            ErrorCode.INVALID_ARGUMENT,
+            f"{tool}: parameter {field!r} must be an absolute path inside the run folder or the workspace",
+            field=field,
+        )
+
+
 def _field_path(path: Iterable[str | int]) -> str | None:
     """The contract field path of a schema failure (`limit`, `items[0]`); `None` at the root (spec 0022 AC4)."""
     field = ""
@@ -177,12 +214,19 @@ class GenericToolPort:
         clock: Clock,
         ids: IdSource,
         check: ServerCheck,
+        allowed_roots: Iterable[Path] = (),
     ) -> None:
-        """Wire the port; `ValueError` when a profiled tool has no input schema or an unusable one."""
+        """Wire the port; `ValueError` when a profiled tool has no input schema or an unusable one.
+
+        `allowed_roots` are the folders a declared path argument may resolve inside (B-990): the run
+        folder and the harness workspace, passed by `build_ports`. With no roots (a direct wiring in
+        tests) the gate is inactive; the production lazy port always passes both roots.
+        """
         self._profile, self._target = profile, target
         self._config, self._server = config, server
         self._caller, self._store, self._ledger = caller, store, ledger
         self._clock, self._ids, self._check = clock, ids, check
+        self._allowed_roots = tuple(Path(root).resolve(strict=False) for root in allowed_roots)
         roles = config.servers[server].roles
         self._errors = GenericErrorMapper(ids)
         self._validators: dict[str, Validator] = {}
@@ -280,8 +324,30 @@ class GenericToolPort:
             merged[entry.op_id_param] = op_id
         return self._checked(entry, merged)
 
+    def _gate_paths(self, entry: ProfileTool, args: Mapping[str, Any]) -> None:
+        """Every declared path argument present must resolve inside the allowed roots (B-990).
+
+        Strings, and strings inside arrays, are checked; other values (a `style_profile` object) pass
+        to schema validation. Runs before any journal entry or send, in `call`, `preview`, `reconcile`
+        and `read_back` alike (all reach it through `_checked`).
+
+        Raises:
+            ContractError: `INVALID_ARGUMENT` with `field` naming the argument; nothing is sent.
+        """
+        if not self._allowed_roots:
+            return
+        for param in entry.path_params:
+            if param not in args:
+                continue
+            value = args[param]
+            values = value if isinstance(value, (list, tuple)) else [value]
+            for item in values:
+                if isinstance(item, str):
+                    check_path_value(entry.name, param, item, self._allowed_roots)
+
     def _checked(self, entry: ProfileTool, args: dict[str, Any]) -> dict[str, Any]:
         """`args` against the tool's live `inputSchema`; `INVALID_ARGUMENT` with the failing path, nothing sent."""
+        self._gate_paths(entry, args)
         try:
             failures = sorted(
                 self._validators[entry.name].iter_errors(args), key=lambda error: [str(part) for part in error.path]

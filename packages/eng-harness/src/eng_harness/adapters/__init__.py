@@ -638,11 +638,15 @@ class _LazyGenericToolPort:
         ids: IdSource,
         check: ServerCheck,
         engine_pid: int,
+        run_dir: Path,
+        workspace_root: Path,
     ) -> None:
         self._profile, self._config = profile, config
         self._server, self._role, self._servers, self._store = server, role, servers, store
         self._ledger, self._clock, self._ids, self._check = ledger, clock, ids, check
         self._engine_pid = engine_pid
+        # B-990 (spec 0022 section 4.7): declared path arguments may resolve only inside these roots.
+        self._allowed_roots = (run_dir, workspace_root)
         self._port: GenericToolPort | None = None
 
     def _profiled(self, tool: str) -> None:
@@ -670,6 +674,7 @@ class _LazyGenericToolPort:
                 clock=self._clock,
                 ids=self._ids,
                 check=self._check,
+                allowed_roots=self._allowed_roots,
             )
         return self._port
 
@@ -1268,6 +1273,8 @@ def build_ports(
             ids=ids,
             check=check,
             engine_pid=engine.pid,
+            run_dir=run_dir,
+            workspace_root=workspace.root,
         )
         return AdapterPorts(generic_tool, generic_host, servers)
     if program is None:
