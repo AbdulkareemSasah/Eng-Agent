@@ -1,0 +1,40 @@
+# IDEA StatiCa load map (spec 0020 section 4.7, plan 0020 T7a). Reviewed data.
+# status = "owner-unconfirmed": the component correspondence below (ETABS forces.member_end/1
+# P_kN, V2_kN, V3_kN, T_kNm, M2_kNm, M3_kNm onto IDEA n_kN, qy_kN, qz_kN, mx_kNm, my_kNm, mz_kNm,
+# unchanged) is an unconfirmed engineering assumption (spec 0020 IG-2, section 12 L4). No document
+# states that correspondence: the server stores declared member-local internal forces as given
+# (idea-statica-mcp@5c154b5ae0a8c4c2052a2f7662b98c3c0a6c2ce1:tools/edit.py `LoadEffectItem`) and
+# applies its section 5.1 conversion only in `idea_apply_joint_loads`, and ETABS local axes 1-2-3
+# and frame-force signs are not shown to equal IDEA's member-local x-y-z convention. The production
+# builder therefore refuses to map forces.member_end/1 components with this packaged map and raises
+# the explicit NOT_IMPLEMENTED gap IG-2 naming L4 (see _gaps.py) until the owner confirms the
+# correspondence in the section 12 L4 live check. A map marked confirmed is test-only data unless
+# the owner confirms it. The member-end position is stated per plan entry (0 or 1 only), never
+# derived from the row's `end`.
+status = "owner-unconfirmed"
+server_commit = "5c154b5ae0a8c4c2052a2f7662b98c3c0a6c2ce1"
+sign_convention = "unchanged"
+
+[components.n]
+csi_field = "P_kN"
+boundary_field = "n_kN"
+
+[components.qy]
+csi_field = "V2_kN"
+boundary_field = "qy_kN"
+
+[components.qz]
+csi_field = "V3_kN"
+boundary_field = "qz_kN"
+
+[components.mx]
+csi_field = "T_kNm"
+boundary_field = "mx_kNm"
+
+[components.my]
+csi_field = "M2_kNm"
+boundary_field = "my_kNm"
+
+[components.mz]
+csi_field = "M3_kNm"
+boundary_field = "mz_kNm"

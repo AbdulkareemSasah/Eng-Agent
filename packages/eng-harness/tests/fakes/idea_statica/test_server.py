@@ -483,6 +483,25 @@ def test_control_faults(control: Path, project: str) -> None:
         client.close()
 
 
+def test_timeout_after_apply_dry_run_applies_nothing(control: Path, project: str) -> None:
+    """`timeout_after_apply` on a dry run: the dispatch returns, nothing is applied or wedged."""
+    client = Rpc(control, argv_for("legacy21"))
+    try:
+        open_project(client, project)
+        set_faults(control, [{"fault": "timeout_after_apply", "tool": "idea_set_load_effects"}])
+        dry = client.ok(
+            "idea_set_load_effects",
+            items=[load_item("dry-load")],
+            op_id="op-dry-timeout",
+            dry_run=True,
+        )
+        assert dry["dry_run"] is True
+        assert client.ok("idea_list_load_effects")["total"] == 0
+        assert client.ok("idea_get_model_status")["model_revision"] == 0
+    finally:
+        client.close()
+
+
 def test_calculation_timeout_and_one_wedged_call(control: Path, project: str) -> None:
     """Calc timeouts are TIMEOUT_NO_EFFECT/calculate, then one HOST_WEDGED, then clear."""
     client = Rpc(control, argv_for("legacy21"))
