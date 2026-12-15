@@ -1807,9 +1807,18 @@ def _read_list(name: str, key: str, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _read_details(name: str, key: str, args: dict[str, Any]) -> dict[str, Any]:
-    """Serve the detail rows of `names` (all rows when `names` is absent)."""
+    """Serve the detail rows of `names`; an unnamed call is refused, as the live server refuses it."""
     _require_open()
     names = args.get("names")
+    labels = args.get("labels")
+    if not (isinstance(names, list) and names) and not (isinstance(labels, list) and labels):
+        noun = "frame" if key == "frame_details" else "area"
+        raise FakeError(
+            "INVALID_ARGUMENT",
+            f"At least one {noun} unique name or label is required.",
+            field="names",
+            received=names,
+        )
     wanted = set(names) if isinstance(names, list) else None
     items = [row for row in STATE.model.get(key, []) if wanted is None or row.get("name") in wanted]
     return _success(name, {"count": len(items)}, {"items": items})

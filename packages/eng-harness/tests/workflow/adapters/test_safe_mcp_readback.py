@@ -409,6 +409,15 @@ def test_safe_mcp_integrity_issues(tmp_path: Path, control: Path) -> None:
         tmp_path,
         "integrity-control.json",
         {
+            # The detail rows are named from the area list (lane 12: the real server refuses an
+            # unnamed details call), so the list carries the same five areas.
+            "areas": [
+                {"name": "A1", "section": "S1", "story": "Base"},
+                {"name": "A2", "section": "S1", "story": "Base"},
+                {"name": "A3", "section": "S1", "story": "Base"},
+                {"name": "A4", "section": "S1", "story": "Base"},
+                {"name": "A5", "section": "S1", "story": "Base"},
+            ],
             "area_details": [
                 {"name": "A1", "spring": "SOIL", "is_opening": False},
                 {"name": "A2", "spring": None, "is_opening": False},

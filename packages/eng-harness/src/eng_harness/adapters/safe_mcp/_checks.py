@@ -39,6 +39,7 @@ __all__ = [
     "index_assigned",
     "invoke_tool",
     "map_check_issues",
+    "read_area_details",
     "read_assigned_loads",
     "soil_issues",
 ]
@@ -47,8 +48,10 @@ READBACK_MISMATCH = "READBACK_MISMATCH"  # a written row does not read back as r
 READBACK_UNAVAILABLE = "READBACK_UNAVAILABLE"  # no read-back tolerance to compare a quantity with
 
 _ASSIGNED_TOOL = "safe_get_assigned_loads"
+_AREAS_TOOL = "safe_list_areas"
 _CHECK_TOOL = "safe_check_model"
 _DETAILS_TOOL = "safe_get_area_details"
+_DETAILS_BATCH = 500  # the server cap on one detail batch (safe_mcp read_service)
 
 _ERROR = Severity.ERROR
 _INFO = Severity.INFO
@@ -125,6 +128,36 @@ async def read_assigned_loads(call: HostCall, ids: IdSource) -> list[dict[str, A
         if not items:
             _bad(_ASSIGNED_TOOL, "items", "the host truncated a page without rows")
         offset += len(items)
+
+
+async def read_area_details(call: HostCall, ids: IdSource) -> list[dict[str, Any]]:
+    """Every area detail row, named from `safe_list_areas` in batches of at most 500.
+
+    The real server refuses an unnamed `safe_get_area_details` call (at least one area unique
+    name is required), so the names come from the paged area list first; with no areas there is
+    no details call at all.
+    """
+    names: list[str] = []
+    offset = 0
+    while True:
+        page = await invoke_tool(call, ids, _AREAS_TOOL, {"offset": offset, "limit": _SERVER_PAGE_LIMIT})
+        items, truncated = page_items(page, tool=_AREAS_TOOL)
+        for row in items:
+            name = row.get("name")
+            if not isinstance(name, str) or not name:
+                _bad(_AREAS_TOOL, "items", "an area row names no area")
+            names.append(name)
+        if not truncated:
+            break
+        if not items:
+            _bad(_AREAS_TOOL, "items", "the host truncated a page without rows")
+        offset += len(items)
+    rows: list[dict[str, Any]] = []
+    for start in range(0, len(names), _DETAILS_BATCH):
+        page = await invoke_tool(call, ids, _DETAILS_TOOL, {"names": names[start : start + _DETAILS_BATCH]})
+        items, _truncated = page_items(page, tool=_DETAILS_TOOL)
+        rows.extend(items)
+    return rows
 
 
 def index_assigned(rows: Any) -> dict[tuple[str, str], dict[str, Any]]:
@@ -373,8 +406,7 @@ class SafeLoadChecker:
                     message="the model is locked",
                 )
             )
-        details = await invoke_tool(self._call, self._ids, _DETAILS_TOOL, {})
-        issues.extend(soil_issues(details["data"].get("items")))
+        issues.extend(soil_issues(await read_area_details(self._call, self._ids)))
         tally = {severity: sum(1 for issue in issues if issue.severity is severity) for severity in Severity}
         return CheckResult(
             CheckModelSummary(
