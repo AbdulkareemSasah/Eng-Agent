@@ -63,12 +63,12 @@ needs the owner in Revit.
 | `revit-mcp` PLAN §§6, 8, 9, 10 | Tool design rules, write safety (`op_id`, `dry_run`, journal, stamped identity), timeouts, channel, approval modes, refs, units, envelopes | Followed; repeated below only where the harness maps or constrains them |
 | Contract 0.1 error codes | 22 codes with retry rules; server sends 16 of them plus `retryable`, `host_code`, `precondition` | Mapped 1:1 where names match (§4.7); the rest in the table |
 | Column workflow (spec 0013) | `column_revit_update` writes by reference through the map with read-back, and reports the document unsaved | Unchanged; the new adapter serves the same steps. Specs 0007 and 0010 carry no Revit use (searched, no hits) |
-| `revit-mcp` fake host | In-memory Revit model behind the same MCP surface (`serve --host-mode fake`), with per-op parity tests against the C# side | Tests drive the real server binary in fake mode; no synthetic fake is built under `tests/fakes/` (Q1) |
+| `revit-mcp` fake host | In-memory Revit model behind the same MCP surface (`serve --host-mode fake`), with per-op parity tests against the C# side | Tests run a synthetic fake under `tests/fakes/revit_mcp/` built from the documented input schemas and replies at the pinned commit (ADR-0037 item 3: no server code or fake is copied); the real binary in fake mode runs in the owner's local check (L1) **[changed: B-760]** |
 
 ## 3. Acceptance criteria
 
-Test paths are relative to `packages/eng-harness/`. "Fake-mode server" is the real `revit-mcp` binary
-started over stdio with `serve --host-mode fake` (Q1). "Fake-host workflow test" is a test block run by
+Test paths are relative to `packages/eng-harness/`. "Fake-mode server" is the synthetic fake under
+`tests/fakes/revit_mcp/` started over stdio as a real process **[changed: B-760]**. "Fake-host workflow test" is a test block run by
 the real engine with the real ports of this adapter against the fake-mode server.
 
 ### 3.1 Server section, allowlist, build check
@@ -89,7 +89,7 @@ the real engine with the real ports of this adapter against the fake-mode server
   `::test_escape_hatches_refused`, `tests/contract/test_revit_mcp_allowlist.py::test_against_fake_server`,
   `::test_fingerprints_from_server`.
 - AC3. Given the build check (§4.3), when the checkout HEAD differs from the pinned commit, the `uv.lock`
-  hash differs, a role fingerprint differs, the attached Revit year has no `versions/<year>.toml`, or the
+  hash differs, a role fingerprint differs, the attached Revit year has no `src/revit_mcp/versions/<year>.toml` **[changed: B-760]**, or the
   fake-mode `tools/list` misses an allowlisted tool, then the check fails with a reason naming the cause;
   `ServerCheck.build` is `"<commit[:12]>+<lock sha256[:12]>"`. Tests:
   `tests/unit/servers/test_buildcheck.py::test_revit_mcp_pins`,
@@ -214,7 +214,8 @@ the real engine with the real ports of this adapter against the fake-mode server
   `tests/contract/test_revit_mcp_recordings.py::test_adapter_on_recordings`.
 - AC27. Given `eng-harness doctor` with a `[servers.revit]` section, then it reports the `uv` command and
   checkout, the commit and lock hashes against the pin, the role fingerprint, the bound instance pid and
-  Revit year, the approval mode and allowed dirs, the open document's base name, and a `warn` when the
+  Revit year, the approval mode as not reported by the server (it lives in the add-in settings) and the
+  allowed dirs from the `--allow-dir` flags in `args` **[changed: B-760]**, the open document's base name, and a `warn` when the
   `main` role's `call_timeout_s` is not greater than the `--timeout-long` value in `args` **[changed: B-691]**; a `fail` gives exit 1.
   Test: `tests/unit/test_doctor.py::test_revit_mcp_checks`.
 - AC28. Given each Revit kind of §4.5 and the ref rules of §4.8, a valid fixture and one invalid fixture
@@ -243,7 +244,7 @@ args = ["run", "--project", "<absolute path to the revit-mcp checkout>", "revit-
   "--timeout-fast", "<s>", "--timeout-normal", "<s>", "--timeout-long", "<s>"]  # server-side timeouts live in args, not in section keys **[changed: B-691]**
 checkout = "<absolute path to the revit-mcp checkout>"
 host_instance = "<optional pid>"
-toolsets = ["core", "read", "structure_read"]   # passed as --toolsets; plans only when asked (Q8)
+toolsets = ["core", "read", "structure_read", "families", "file", "edit"]   # required **[changed: B-760]**; always passed as --toolsets (the server default enables plans); the allowlisted tools live in these six toolsets
 workspace = "<run workspace>"
 client_grace_s = <required>
 max_restarts_per_run = 1                        # software setting
@@ -264,15 +265,18 @@ otherwise, AC27) **[changed: B-691]**.
 (2) One role only (`single` topology, as IDEA in 0002 §4.2 rule 4): the server process binds one Revit
 instance, so a second role cannot act on it; a second role is a `ConfigError`. (3) **[added]** The adapter
 builds its own argv in `_launch_args.py`: `command` plus `args` (which already carry the three
-`--timeout-*` flags) **[changed: B-691]** plus `--host-mode attach`, `--host-instance` when set, `--toolsets`,
-`--workspace`, and `--plans-dir` only when the owner asks for saved plans. `--call-timeout-sec` and `--audit-log` are never
+`--timeout-*` flags) **[changed: B-691]** plus `--host-mode attach`, `--toolsets` always **[changed: B-760]**,
+`--host-instance` when `host_instance` is set (a Revit process id) **[changed: B-760]**, `--workspace` when
+`workspace` is set **[changed: B-760]**, `--allow-dir` belonging in `args` like the timeouts **[changed: B-760]**,
+and `--plans-dir` only when the owner asks for saved plans. `--call-timeout-sec` and `--audit-log` are never
 passed (the server has neither option); a harness that passes them fails at server start, which the
 contract test covers. (4) **Forbidden**: `--include-unverified` on a live run (only `verified` tools run
 against the owner's model; the fake surface lists everything), any `ENG_*` or `REVIT_MCP_*` variable set
 outside the section, and `--host-mode fake` outside tests. (5) The checkout's `.git` must be present so
 the build check can read HEAD; a checkout without one fails the check with a reason. (6) The engineer's
-approval mode (`destructive`, `all_writes`, `none`) and allowed dirs live in the add-in settings inside
-Revit; the harness changes no Revit setting (A9) and only reports them in the doctor.
+approval mode (`destructive`, `all_writes`, `none`) lives in the add-in settings inside Revit and no tool
+reports it **[changed: B-760]**; the allowed directories are the server's `--allow-dir` flags in `args`
+**[changed: B-760]**. The harness changes no Revit setting (A9) and only reports them in the doctor.
 
 ### 4.3 Build check (extends 0002 §4.3.4)
 
@@ -281,7 +285,7 @@ Revit; the harness changes no Revit setting (A9) and only reports them in the do
 **[changed: B-691]**. (3) The **tool-list fingerprint** of 0002 §4.3.4 item 4
 over the allowlisted tools of the role equals the allowlist header's fingerprint; every allowlisted tool
 must be listed by the fake-mode server at the pinned commit. (4) The attached Revit year has a
-`versions/<year>.toml` in the checkout, else `PRECONDITION_FAILED` with a message naming the supported
+`src/revit_mcp/versions/<year>.toml` in the checkout **[changed: B-760]**, else `PRECONDITION_FAILED` with a message naming the supported
 years. `ServerCheck.build` is `"<commit[:12]>+<lock sha256[:12]>"`. The Revit year and the server version
 are recorded when the first model is bound.
 
@@ -506,13 +510,14 @@ possible (save, then a later close outside this spec, Q9); `restore` after a hos
 
 ### 4.13 Tests without the host program
 
-No synthetic fake is built. Unit and contract tests start the real `revit-mcp` binary from the pinned
-checkout in fake mode as a real stdio process through the harness launcher (POSIX in Linux CI, job
-objects on Windows). The fake host implements the ops the column scope needs (read, file, edit, families
-and structure domains); the contract test pins exactly which allowlisted tools the fake serves, so a fake
-gap fails loudly instead of passing silently. Fault injection the fake cannot express (an unanswered
-in-Revit approval, a wedged Revit thread) is covered by envelope unit tests plus the owner's live checks
-(§12), never by pretending. The dev-dependency question is Q1.
+Unit, contract and workflow tests start the synthetic fake under `tests/fakes/revit_mcp/` as a real
+stdio process through the harness launcher (POSIX in Linux CI, job objects on Windows) **[changed: B-760]**.
+It serves exactly the allowlisted tools with the input schemas listed at the pinned commit (`schemas.json`),
+whose fingerprint the allowlist header pins **[changed: B-760]**; it answers the documented reply shapes the
+column scope needs and grows with the tasks that need more replies (collateral test edits, ADR-0036)
+**[changed: B-760]**. Fault injection the server cannot express (an unanswered in-Revit approval, a wedged
+Revit thread) stays in envelope unit tests and the live checks (§12), never by pretending **[changed: B-760]**.
+Nothing under `tests/` ships (AC25) **[changed: B-760]**.
 
 ## 5. Inputs and outputs
 
@@ -594,7 +599,7 @@ of 0002; plan T1 carries it. The Sasaah adapter files stay untouched.
 
 | Id | Question or gap | Owner | Recommendation |
 |---|---|---|---|
-| Q1 | Tests start the real `revit-mcp` binary (fake mode) from a checkout; a pinned Python checkout as a test-only dependency needs a package ADR (A10) — or else a thin fake under `tests/fakes/` re-implements documented replies and drifts | Owner | Dev dependency with a package ADR: the tests run the same binary the run uses. The fake-server fallback duplicates 389 tools of surface and rots |
+| Q1 | Tests start the real `revit-mcp` binary (fake mode) from a checkout; a pinned Python checkout as a test-only dependency needs a package ADR (A10) — or else a thin fake under `tests/fakes/` re-implements documented replies and drifts | Owner | Resolved by ADR-0037 item 3: a synthetic fake built from documented replies (B-760); the real binary runs in the owner's local check L1 **[changed: B-760]** |
 | Q2 | Start form: `uv run --project <checkout>` against the pinned checkout versus an installed `revit-mcp` entry point | Owner | Checkout: only the checkout carries the verifiable pin (HEAD plus `uv.lock` hash). Revisit when the owner publishes the package |
 | Q3 | Single `main` role serving the harness classes `session`, `call`, `long` **[changed: B-691]** | Owner | Accept: one process binds one instance; the backstop still guards every call |
 | Q4 | Host lock keyed by program, pid and start time (0002 §4.4.1) instead of the pipe-name hash | Owner | Accept: the server reports the pid; reuse beats a Revit-specific helper |
@@ -619,7 +624,7 @@ of 0002; plan T1 carries it. The Sasaah adapter files stay untouched.
 | 0011 Q1/Q3/Q4 | Attended dialogs; two roles; shared-type rule | — | Dialogs gone for the column writes (harness approvals front); single role (Q3); shared-type rule kept |
 | 0011 Q2 | Save/close tools as a project-lane request | — | Shrunk: the tools exist; only engine mode support and close (Q9) remain |
 | 0011 Q5/Q6/Q8 | ETABS link write; origin offset; batch forwarders | — | Kept: no link write in v1; offset basis fields unchanged; forwarders do not exist here |
-| A1 | **[added]** adapter-specific argv branch, `single` topology for Revit, populated `HostInstance.pid`, closed allowlist rule for this server, codes `READBACK_MISMATCH`, `READBACK_UNAVAILABLE`, `ELEMENT_MISSING`, `REVIT_WARNINGS_INCREASED` (kept from 0011), checkpoint save/restore | Owner | Accept with this spec |
+| A1 | **[added]** adapter-specific argv branch, `single` topology for Revit, populated `HostInstance.pid`, closed allowlist rule for this server, codes `READBACK_MISMATCH`, `READBACK_UNAVAILABLE`, `ELEMENT_MISSING`, `REVIT_WARNINGS_INCREASED` (kept from 0011), checkpoint save/restore | Owner | Accept with this spec. **[changed: B-760]** Six facts found against the server at the re-pinned commit `f07b31ec17d8c10f560000f48020027c79f8e858` (version `1.0.0rc1`): (1) no package ADR adds the real `revit-mcp` binary as a dev dependency (Q1), so tests use the synthetic fake of ADR-0037 item 3 and the real binary in fake mode runs in L1; (2) the 31 allowlisted tools all exist with those names but live in six toolsets — `core` (4), `read` (9), `structure_read` (3), `families` (4: `revit_list_family_types`, `revit_list_families`, `revit_create_family_type`, `revit_set_family_type_parameters`), `file` (9: `revit_get_project_units`, `revit_list_change_records`, `revit_get_change_impact`, `revit_open_document`, `revit_save_document`, `revit_save_document_as`, `revit_save_document_checkpoint`, `revit_apply_document_checkpoint`, `revit_list_document_checkpoints`) and `edit` (2: `revit_set_element_parameters`, `revit_set_element_type`) — so the old example hid 15; (3) the default toolsets without `--toolsets` are `core, read, structure_read, plans`, so `toolsets` is required non-empty and always passed; (4) the year files are at `src/revit_mcp/versions/<year>.toml`; (5) `--host-instance` and `--workspace` were spec'd but the merged T1 argv passes neither (`host_instance` was accepted only for the IDEA adapter); (6) no tool reports the add-in approval mode (`revit_get_server_info` data: `server_version`, `protocol_version`, `toolsets`, `connected`, `instances[{pid, revit_year, addin_version, channel, documents}]`, `capabilities`, `plans_count`) and the allowed directories are the repeatable server option `--allow-dir` (its `REVIT_MCP_ALLOWED_DIRS` variable is already forbidden by rule 4) |
 
 Today's `sasaah-revit-mcp` adapter stays fully working beside the new one. It is retired — allowlist,
 config wiring and docs — after the live check of §12 passes, by a later work item (lead
@@ -630,7 +635,8 @@ recommendation); this spec and its plan add without deleting.
 No CI job runs Revit. The plan writes the steps into `docs/local-testing.md` and the record script under
 `acceptance/scripts/`; the owner runs them on a copy of a structural model:
 
-L1 the live `tools/list` of the `main` role against the allowlist fingerprint, the server and add-in
+L1 the live `tools/list` of the `main` role against the allowlist fingerprint, the real binary in
+`serve --host-mode fake` against the synthetic fake's `schemas.json` **[changed: B-760]**, the server and add-in
 versions, the Revit year, the toolsets on, the approval mode and allowed dirs; L2 the reply fields of
 every allowlisted read on a model with columns, framing, levels and grids (ids, suffixes, `model_id`,
 `model_revision`); L3 `dry_run` on a setter: the change set, the rollback, the `dirty` flag; L4 the

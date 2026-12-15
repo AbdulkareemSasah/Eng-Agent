@@ -31,14 +31,34 @@ tasks:
       - "packages/eng-harness/tests/workflow/servers/test_revit_mcp_session.py::test_build_check_reasons"
     covers: [AC1, AC3]
     depends_on: []
+  # Added by B-760: facts 3 to 5 of the amendment (toolsets required and always passed, host_instance and workspace in the argv, versions under src/revit_mcp/).
+  - id: T1b
+    title: Revit-MCP argv and build-check corrections found against the server
+    files:
+      - "packages/eng-harness/CHANGELOG.md"
+      - "packages/eng-harness/src/eng_harness/servers/_config.py"
+      - "packages/eng-harness/src/eng_harness/servers/_launch_args.py"
+      - "packages/eng-harness/src/eng_harness/servers/_buildcheck.py"
+      - "packages/eng-harness/tests/unit/servers/test_config.py"
+      - "packages/eng-harness/tests/workflow/servers/test_revit_mcp_session.py"
+    max_changed_lines: 80
+    max_sessions: 1
+    tests_first:
+      - "packages/eng-harness/tests/unit/servers/test_config.py::test_revit_mcp_toolsets_and_instance"
+      - "packages/eng-harness/tests/workflow/servers/test_revit_mcp_session.py::test_argv_toolsets_instance_workspace"
+      - "packages/eng-harness/tests/workflow/servers/test_revit_mcp_session.py::test_versions_under_package"
+    covers: [AC1, AC3, AC4]
+    depends_on: [T1]
   - id: T2
-    # Supersedes plan 0011 T2 (synthetic fake: the fake-mode server replaces it) and T3 (Sasaah allowlist).
+    # Supersedes plan 0011 T2 (synthetic fake: the fake-mode server replaces it) and T3 (Sasaah allowlist); the synthetic fake of ADR-0037 item 3 (B-760).
     title: Revit-MCP allowlist data and pinned role fingerprints
     files:
       - "packages/eng-harness/CHANGELOG.md"
       - "packages/eng-harness/src/eng_harness/adapters/revit/_allowlist_mcp.toml"
+      - "packages/eng-harness/tests/fakes/revit_mcp/**"
       - "packages/eng-harness/tests/unit/adapters/test_revit_mcp_allowlist.py"
       - "packages/eng-harness/tests/contract/test_revit_mcp_allowlist.py"
+      - "packages/eng-harness/tests/unit/test_package_contents.py"
     max_changed_lines: 120
     max_sessions: 2
     tests_first:
@@ -46,6 +66,7 @@ tasks:
       - "packages/eng-harness/tests/unit/adapters/test_revit_mcp_allowlist.py::test_escape_hatches_refused"
       - "packages/eng-harness/tests/contract/test_revit_mcp_allowlist.py::test_against_fake_server"
       - "packages/eng-harness/tests/contract/test_revit_mcp_allowlist.py::test_fingerprints_from_server"
+      - "packages/eng-harness/tests/unit/test_package_contents.py::test_revit_mcp_no_fakes_shipped"
     covers: [AC2, AC25]
     depends_on: [T1]
   - id: T3
@@ -227,7 +248,7 @@ tasks:
     tests_first:
       - "packages/eng-harness/tests/unit/test_doctor.py::test_revit_mcp_checks"
     covers: [AC27]
-    depends_on: [T1]
+    depends_on: [T1, T2]
   - id: T14
     title: Instance pinning, local-testing document and retirement note
     files:
@@ -239,7 +260,7 @@ tasks:
     tests_first:
       - "packages/eng-harness/tests/workflow/adapters/test_revit_mcp_target.py::test_instance_pinned"
     covers: [AC4]
-    depends_on: [T11, T7, T12, T13]
+    depends_on: [T11, T7, T12, T13, T1b]
   - id: T15
     # Supersedes plan 0011 T16 (mutation scope for the new modules).
     title: "Mutation scope: the section 9 modules in r1_modules"
@@ -283,7 +304,8 @@ non-test code, as in plan 0011; the budgets stay under 200 because the framework
 mapping calc already exist (merged Revit tasks measured 400 to 670 source lines for the same scope built
 from scratch). If a task measures over, it is split by a plan amendment in its own reviewed pull request,
 not given a bigger budget. Nothing in this plan needs a host program in CI: every workflow test drives the
-real `revit-mcp` binary in fake mode.
+synthetic fake of T2 (ADR-0037 item 3, B-760), which later tasks extend as collateral test edits
+(ADR-0036) **[changed: B-760]**.
 
 R1 content in bootstrap mode ([ADR-0028](../../../../design/docs/adr/0028-build-v1-in-this-repository.md)
 §4): no calc is added or changed, so no verification record or owner approval is needed; the parameter
@@ -299,9 +321,15 @@ forbidden options, the adapter-specific argv branch (no `--call-timeout-sec`, no
 commit/lock/fingerprint checks. The plan 0002 suite that reads these structures changes only in how it constructs them, never in
 what it expects.
 
+**T1b Argv and build-check corrections** (spec §4.2, §4.3) **[changed: B-760]**. Requires a non-empty
+`toolsets` and always passes `--toolsets` (the server default enables `plans`), passes `--host-instance`
+when `host_instance` is set and `--workspace` when `workspace` is set, and reads the Revit year files
+under `src/revit_mcp/versions/`.
+
 **T2 Allowlist** (spec §4.4). The closed allowlist entries with kind, class, effect, confirm, units,
 result kind and read-back, the deny-at-load rule, and the role fingerprint header pinned from the
-fake-mode server at the pinned commit.
+synthetic fake of T2 at the pinned commit (`schemas.json`) (ADR-0037 item 3, B-760) **[changed: B-760]**;
+later tasks extend the fake as collateral test edits (ADR-0036) **[changed: B-760]**.
 
 **T3 Replies and units** (spec §4.5, §4.6). The `structuredContent` envelope parser with the provenance
 block, and the suffix table with conversions through `eng_contract.units`.
@@ -327,7 +355,8 @@ shared-type exact-set rule, duplicate-name refusal, parameter resolution from th
 `check_model` code mapping with the adapter-added warning codes.
 
 **T10 Reconciliation** (spec §4.10). Server-op-first settlement, per-tool read rules, change-record
-evidence, the crash matrix against real fake-mode processes.
+evidence, the crash matrix against real fake-mode processes (the synthetic fake of T2, ADR-0037 item 3,
+B-760) **[changed: B-760]**; this task extends the fake as a collateral test edit (ADR-0036) **[changed: B-760]**.
 
 **T11 Tool port** (spec §4.12). Dispatch by adapter name in `build_ports`, the MCP host and tool ports on
 the shared `AdapterToolPort` framework, preview from arguments and pre-image, attended and lost-write
@@ -350,9 +379,11 @@ states. No source module is listed: the work strengthens tests only.
 
 ## 3. Dependencies
 
-- Runtime: none new (`mcp`, `eng-contract`, `pydantic` as in plan 0011). Development: the pinned
-  `revit-mcp` checkout for tests (Q1, needs a package ADR before T2 starts; until it exists, T2's
-  contract tests run from the owner's checkout path and fail loudly elsewhere).
+- Runtime: none new (`mcp`, `eng-contract`, `pydantic` as in plan 0011). Development: the synthetic
+  fake of T2 under `tests/fakes/revit_mcp/`, built from documented replies only (Q1 resolved by
+  ADR-0037 item 3, B-760) **[changed: B-760]**; no package ADR and no pinned checkout are needed for
+  tests, and the real binary in fake mode runs in the owner's local check L1 **[changed: B-760]**.
+  Later tasks extend the fake as collateral test edits (ADR-0036) **[changed: B-760]**.
 - The 0002 framework and the 0011 kinds and calc exist; no engine or calc-framework dependency is added.
 - Spec 0004 (design basis template) needs no change: the offset and tolerance basis fields are reused.
 - Owner decisions that do not block T1 to T13: the spec's Q1 to Q10 (the recommendations are
@@ -361,8 +392,9 @@ states. No source module is listed: the work strengthens tests only.
 ## 4. Verification
 
 - Local gate per task (`uv run eng-gate check` with the harness profile); the pull request links its CI run.
-- Fake-host workflow tests run the real `revit-mcp` binary in fake mode as a real process through the
-  harness launcher (POSIX in Linux CI).
+- Fake-host workflow tests run the synthetic fake of T2 (ADR-0037 item 3, B-760) **[changed: B-760]** as
+  a real process through the harness launcher (POSIX in Linux CI); later tasks extend the fake as
+  collateral test edits (ADR-0036) **[changed: B-760]**.
 - Review: correctness, Python, type-design, silent-failure and test lenses on every task; the security
   lens on T1 and T2 (the argv branch and the deny-at-load rule are the barrier against server-side plans
   and exports); R1 review of T6 to T10 against the spec's revision, read-back and reconciliation rules.
