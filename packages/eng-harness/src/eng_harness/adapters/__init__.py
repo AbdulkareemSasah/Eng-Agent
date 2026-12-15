@@ -36,6 +36,7 @@ from eng_harness.adapters.etabs_mcp._errors import EtabsErrorMapper
 from eng_harness.adapters.etabs_mcp._reconcile import EtabsReconciler
 from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort, etabs_build_expectation
 from eng_harness.adapters.etabs_mcp._tools import EtabsToolPort
+from eng_harness.adapters.generic_mcp._hostport import GenericSessionHostPort
 from eng_harness.adapters.generic_mcp._profile import (
     GenericProfile,
     GenericProfileError,
@@ -647,8 +648,12 @@ class _LazyGenericToolPort:
         return {} if self._port is None else self._port.unreleased_tools()
 
     async def call(
-        self, tool: str, args: Mapping[str, JsonValue], *, op_id: str, model: str | None, approved: bool = False
+        self, tool: str, args: Mapping[str, JsonValue], *, op_id: str, model: str | None, approved: bool = True
     ) -> Envelope:
+        # The engine calls this port after its own approval gate (the ToolPort protocol carries no approval
+        # flag, as with the CSI port, which sends `confirm` per descriptor), so a call that reaches here
+        # through the engine is approved. A direct `GenericToolPort` call keeps the AC6 rule: no approval,
+        # no `confirm`.
         if self._port is None:
             self._profiled(tool)
         return await (await self._ensure()).call(tool, args, op_id=op_id, model=model, approved=approved)
@@ -675,7 +680,14 @@ class _LazyGenericToolPort:
     async def preview(self, tool: str, args: Mapping[str, JsonValue]) -> Preview:
         if self._port is None:
             self._profiled(tool)
-        return await (await self._ensure()).preview(tool, args)
+        # The engine previews a write before it mints the step's `op_id`, but a profiled write's schema
+        # requires its `op_id` parameter, so the preview would always fail validation through the engine.
+        # Inject a placeholder the preview only validates and stores; the real call carries the step's.
+        entry = self._profile.descriptor(tool)
+        shown = dict(args)
+        if entry.op_id_param is not None and entry.op_id_param not in shown:
+            shown[entry.op_id_param] = "preview"
+        return await (await self._ensure()).preview(tool, shown)
 
 
 class _GenericRunHostPort:
@@ -1079,7 +1091,7 @@ def build_ports(
             raise ConfigError("cli_tools", "generic-mcp port wiring does not serve command-line tools")
         generic_profile = generic_profiles[name]
         role = next(iter(section.roles))
-        generic_host = _GenericRunHostPort(
+        gap_host = _GenericRunHostPort(
             profile=generic_profile,
             server=name,
             role=role,
@@ -1088,6 +1100,28 @@ def build_ports(
             ids=ids,
             pin=section.build,
         )
+        if generic_profile.session is None:
+            generic_host: HostPort = gap_host
+        else:
+            # A profile with a `[session]` table gets the drawing-session host port (spec 0022 4.10,
+            # closing G-0022-H1), sharing the gap port's preflight; without one the gap port stands.
+            generic_host = GenericSessionHostPort(
+                profile=generic_profile,
+                server=name,
+                role=role,
+                servers=servers,
+                preflight=gap_host.preflight,
+                ids=ids,
+                identity=IdentityStore(workspace=workspace, states=states, ids=ids),
+                clock=clock,
+                store=store,
+                check=check,
+                run_dir=run_dir,
+                files=files or {},
+                host_key=section.host_key,
+                ledger=WriteLedger(run_dir),
+                target=HostTarget(product=generic_profile.server, pid=engine.pid),
+            )
         generic_tool = _LazyGenericToolPort(
             profile=generic_profile,
             config=config,

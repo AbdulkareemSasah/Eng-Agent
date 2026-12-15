@@ -1,7 +1,8 @@
 """Server profiles of the generic MCP adapter (spec 0022 section 4.2).
 
 A profile is reviewed data, like an allowlist: one TOML file per server under ``profiles/``, naming every tool the
-harness may call with its effect, timeout class, approval need and idempotency key. Unknown keys are refused
+harness may call with its effect, timeout class, approval need and idempotency key, plus the optional
+`[session]` table of a file-based server's session tools (section 4.10). Unknown keys are refused
 (extras forbidden). Escape-hatch tools are refused at load through the shared deny patterns; analysis and design
 kinds stay CSI-only in v1. Errors: `GenericProfileError`; nothing is repaired or skipped.
 """
@@ -19,6 +20,7 @@ __all__ = [
     "GenericProfile",
     "GenericProfileError",
     "ProfileBuild",
+    "ProfileSession",
     "ProfileTool",
     "check_profile_schemas",
     "load_profile",
@@ -90,6 +92,40 @@ class ProfileTool(_Model):
         return self.model_copy(update={"confirm": self.confirm or "approved"})
 
 
+class ProfileSession(_Model):
+    """The optional `[session]` table naming a file-based server's session tools (spec 0022 section 4.10).
+
+    Every key names a tool that must itself be profiled: `open_tool` and `save_as_tool` are session
+    tools, `status_tool` and `check_tool` are reads, and `import_tool` (when present) is a write;
+    the profile validator in `GenericProfile` enforces that. `units_param` names the open tool's
+    units argument, which the harness never supplies. Extensions carry their leading dot.
+    """
+
+    open_tool: _Name
+    units_param: str = Field(min_length=1)
+    close_tool: _Name
+    status_tool: _Name
+    check_tool: _Name
+    save_as_tool: _Name
+    import_tool: _Name | None = None  # writes only: converts a non-native file to a native one
+    native_extensions: tuple[Annotated[str, Field(pattern=r"^\.[a-z0-9]+$")], ...] = Field(min_length=1)
+    import_extensions: tuple[Annotated[str, Field(pattern=r"^\.[a-z0-9]+$")], ...] = ()
+
+    @model_validator(mode="after")
+    def _extensions_consistent(self) -> Self:
+        pairs = (
+            ("native_extensions", self.native_extensions),
+            ("import_extensions", self.import_extensions),
+        )
+        for name, values in pairs:
+            if len(set(values)) != len(values):
+                raise ValueError(f"session.{name} lists an extension twice")
+        overlap = sorted(set(self.native_extensions) & set(self.import_extensions))
+        if overlap:
+            raise ValueError(f"session extensions are both native and imported: {', '.join(overlap)}")
+        return self
+
+
 class GenericProfile(_Model):
     """One reviewed server profile: the pin variant, the fingerprint and the per-tool declarations (spec 0022 AC1)."""
 
@@ -101,6 +137,7 @@ class GenericProfile(_Model):
     fingerprint_source: Literal["documented", "recording", "synthetic"]
     build: ProfileBuild
     tools: tuple[ProfileTool, ...] = Field(alias="tool", min_length=1)
+    session: ProfileSession | None = None  # the drawing-session tools, when the server is file-based (4.10)
 
     @model_validator(mode="after")
     def _tools_consistent(self) -> Self:
@@ -119,6 +156,26 @@ class GenericProfile(_Model):
                 raise ValueError(f"{tool.name}: reconcile_tool {tool.reconcile_tool} must be a profiled read tool")
             if tool.readback_tool is not None and tool.readback_tool not in by_name:
                 raise ValueError(f"{tool.name}: readback_tool {tool.readback_tool} is not a profiled tool")
+        if self.session is not None:
+            session = self.session
+
+            def named(key: str, tool_name: str) -> ProfileTool:
+                entry = by_name.get(tool_name)
+                if entry is None:
+                    raise ValueError(f"session.{key} {tool_name} is not a profiled tool")
+                return entry
+
+            if named("open_tool", session.open_tool).kind != "session":
+                raise ValueError(f"session.open_tool {session.open_tool} must be a session tool")
+            named("close_tool", session.close_tool)
+            if named("status_tool", session.status_tool).effect != "read":
+                raise ValueError(f"session.status_tool {session.status_tool} must be a read tool")
+            if named("check_tool", session.check_tool).effect != "read":
+                raise ValueError(f"session.check_tool {session.check_tool} must be a read tool")
+            if named("save_as_tool", session.save_as_tool).kind != "session":
+                raise ValueError(f"session.save_as_tool {session.save_as_tool} must be a session tool")
+            if session.import_tool is not None and named("import_tool", session.import_tool).effect != "write":
+                raise ValueError(f"session.import_tool {session.import_tool} must be a write tool")
         return self
 
     def descriptor(self, name: str) -> ProfileTool:

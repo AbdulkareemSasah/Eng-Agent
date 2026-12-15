@@ -1,5 +1,5 @@
 {
- "source": "Hand-written input schemas of the 8 test-profile tools (plan 0022 T2): the toolset, timeout class, output kind and annotations each tool is served with.",
+ "source": "Hand-written input schemas of the 10 test-profile tools (plan 0022 T2, extended T9): the toolset, timeout class, output kind and annotations each tool is served with.",
  "test_profile": "profile.toml",
  "tools": [
   {
@@ -237,6 +237,11 @@
       "minLength": 1,
       "type": "string"
      },
+     "output_path": {
+      "maxLength": 1024,
+      "minLength": 1,
+      "type": "string"
+     },
      "path": {
       "maxLength": 1024,
       "minLength": 1,
@@ -252,8 +257,7 @@
     },
     "required": [
      "op_id",
-     "path",
-     "source_format"
+     "path"
     ],
     "type": "object"
    },
@@ -293,6 +297,75 @@
    "output_kind": "test.reconcile_operation/1",
    "timeout_class": "fast",
    "toolset": "core"
+  },
+  {
+   "annotations": {
+    "destructive_hint": false,
+    "idempotent_hint": true,
+    "open_world_hint": false,
+    "read_only_hint": true
+   },
+   "description": "List the open drawings with their sha256, revision, dirty flag and confirmed units; called without arguments.",
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "drawing_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "name": "test_get_model_status",
+   "output_kind": "test.model_status/1",
+   "timeout_class": "fast",
+   "toolset": "core"
+  },
+  {
+   "annotations": {
+    "destructive_hint": false,
+    "idempotent_hint": true,
+    "open_world_hint": false,
+    "read_only_hint": false
+   },
+   "description": "Save an open drawing to a new path; the opened source path itself is refused with CONFLICT.",
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "confirm": {
+      "type": "boolean"
+     },
+     "drawing_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "op_id": {
+      "maxLength": 200,
+      "minLength": 1,
+      "type": "string"
+     },
+     "path": {
+      "maxLength": 1024,
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "drawing_id",
+     "path",
+     "op_id"
+    ],
+    "type": "object"
+   },
+   "name": "test_save_drawing_as",
+   "output_kind": "test.save_drawing/1",
+   "timeout_class": "normal",
+   "toolset": "file"
   }
  ]
 }
