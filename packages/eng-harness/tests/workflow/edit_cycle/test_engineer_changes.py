@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from eng_harness.engine import RunStatus
+from eng_harness.journal import _events as ev
 from eng_harness.ports import ApprovalRequest, InputRequest
 
 from .conftest import (
@@ -143,6 +144,13 @@ def test_edit_while_stopped(tmp_path: Path) -> None:
     assert any(r.kind == "engine.host_state" for r in stand.inputs.presented[presented_before_resume:]), (
         stand.inputs.presented
     )
+    host_state = [
+        e.payload
+        for e in stand.events()
+        if isinstance(e.payload, ev.InputRequested) and e.payload.kind == "engine.host_state"
+    ]
+    assert len(host_state) == 1, host_state  # AC14: the stop's hand edit is asked about once, on the resume
+    assert "original.EDB@copy" in host_state[0].title, host_state[0]
     diffs = stand.results("harness.model_diff")
     assert any(c for d in diffs for c in d["changes"] if c["section"] == "model.load_set/1"), diffs
 
