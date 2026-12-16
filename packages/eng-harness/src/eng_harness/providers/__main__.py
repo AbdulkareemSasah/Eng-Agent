@@ -3,34 +3,20 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import getpass
 import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from typing import cast
 
 from pydantic import SecretStr
 
 from eng_harness.cli._config import load_config, resolve_config_path
 from eng_harness.decisions._policy import DecisionSettings
-from eng_harness.decisions.interfaces import (
-    DecisionProvider,
-    LLMProvider,
-    ProviderError,
-    ProviderOption,
-    ProviderRequest,
-)
+from eng_harness.providers._check import check_providers
 from eng_harness.providers._config import ProvidersConfig, load_providers_config
 from eng_harness.providers._credentials import CredentialStore, KeyringCredentialStore, status_lines
-from eng_harness.providers._factory import ProviderBuild, build_providers
-
-_CHECK_POINT_VERSION = 1
-_CHECK_OPTIONS = (
-    ProviderOption(value="one", label="One"),
-    ProviderOption(value="two", label="Two"),
-)
+from eng_harness.providers._factory import build_providers
 
 
 def build_store() -> CredentialStore:
@@ -49,43 +35,6 @@ def _load_providers(config: Path | None) -> ProvidersConfig:
     path = resolve_config_path(config, os.environ, None)
     harness = load_config(path)
     return load_providers_config(harness.providers)
-
-
-def _check_request() -> ProviderRequest:
-    return ProviderRequest(
-        request_id="provider-check",
-        point="provider-check",
-        point_version=_CHECK_POINT_VERSION,
-        options=_CHECK_OPTIONS,
-        state={},
-    )
-
-
-async def _check_provider(
-    tier: str, provider: DecisionProvider | LLMProvider, request: ProviderRequest
-) -> tuple[str, bool]:
-    try:
-        if tier == "decision":
-            await cast(DecisionProvider, provider).choose(request)
-        else:
-            await cast(LLMProvider, provider).decide(request)
-    except ProviderError as error:
-        return error.code.value, False
-    except AssertionError:
-        return "ok", True
-    except Exception:
-        return "failed", False
-    return "ok", True
-
-
-async def _check_build(build: ProviderBuild) -> list[tuple[str, str, bool]]:
-    checks: list[tuple[str, str, bool]] = []
-    for tier, provider in (("decision", build.decision), ("llm", build.llm)):
-        if provider is None:
-            continue
-        status, passed = await _check_provider(tier, provider, _check_request())
-        checks.append((tier, status, passed))
-    return checks
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -116,7 +65,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     providers = _load_providers(args.config)
     if args.command == "check":
         build = build_providers(providers, DecisionSettings(), store)
-        checks = asyncio.run(_check_build(build))
+        checks = check_providers(build)
         for tier, status, _ in checks:
             sys.stdout.write(f"{tier} {status}\n")
         return 0 if all(passed for _, _, passed in checks) else 1

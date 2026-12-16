@@ -206,7 +206,12 @@ def build_run_ports(
     defaults (amendment B-661).
     """
     servers = servers_config(
-        {"servers": config.servers, "cli_tools": config.cli_tools, "host_programs": config.host_programs}
+        {
+            "servers": config.servers,
+            "cli_tools": config.cli_tools,
+            "host_programs": config.host_programs,
+            "model_servers": config.model_servers,
+        }
     )
     return build_ports(servers, workspace, store, run_folder(), clock, ids, files=files, visible=visible)
 

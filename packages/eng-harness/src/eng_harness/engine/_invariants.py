@@ -182,12 +182,16 @@ class Guard:
             target = value if isinstance(value, Ref) else value.ref
             resolve_ref(target, rule, self._store, self._revision.get)
 
-    async def prepare(self, ctx: _Ctx, path: str, model: str | None, effect: str, action: str | None) -> None:
-        """Check a dirty read, then save before an analysis or design tool's approval preview (invariant 7)."""
+    async def prepare(
+        self, ctx: _Ctx, path: str, model: str | None, effect: str, action: str | None
+    ) -> ev.ModelSaved | None:
+        """Check a dirty read, then save before an analysis or design tool's approval preview (invariant 7);
+        the save's `model_saved`, or `None` when it did not save."""
         if model and effect == "read" and dirty_flags().get(model):
             await self.check(ctx, path, "pre", model)
         if model and action in _ANALYSE:
-            await self.save(ctx, path, model)
+            return await self.save(ctx, path, model)
+        return None
 
     async def sweep(self, ctx: _Ctx, base: str, phase: _Phase, *, live: bool = True) -> None:
         """Check every dirty model in key order. `live` false only replays a recorded check (spec 4.5.2, 4.6 #1)."""
@@ -228,8 +232,9 @@ class Guard:
         ctx._fail(path, 1, began, error, False)
         self._enforced(path, 1, model, "fail")
 
-    async def save(self, ctx: _Ctx, base: str, model: str) -> None:
-        """Save or replay `model`'s pre-analysis save and track its revision before preview refs are checked."""
+    async def save(self, ctx: _Ctx, base: str, model: str) -> ev.ModelSaved | None:
+        """Save or replay `model`'s pre-analysis save and track its revision before preview refs are checked;
+        its `model_saved`, or `None` when a replayed result is no longer stored."""
         path = inserted_path(base, "pre", "save", path_key(model))
         args: _Obj = {"model": model, "role": "pre_analysis"}
         recorded = ctx._look(path, "read", "save", args)
@@ -239,10 +244,11 @@ class Guard:
             except ContractError as exc:
                 if exc.detail.code is not ErrorCode.REF_NOT_FOUND:
                     raise
-                return
+                return None
             saved = SavedModel.model_validate(payload["value"])
             self._revision[saved.model_id] = saved.revision
-            return
+            body = {"model_key": model, "role": "pre_analysis", **saved.model_dump(mode="json")}
+            return ev.ModelSaved.model_validate(body)
         began = ctx._begin(path, 1, "read", "save", args, effect="read", model_key=model)
         try:
             saved = await self._host.save(model, "pre_analysis")
@@ -256,6 +262,7 @@ class Guard:
         self._writer.append(EventType.MODEL_SAVED, saved_body, path=path)
         self._revision[saved.model_id] = saved.revision
         self._enforced(path, 7, model, "pass")
+        return ev.ModelSaved.model_validate(saved_body)
 
     async def revised(
         self, path: str, key: str | None, info: ToolInfo, args: _Obj, envelope: SuccessEnvelope

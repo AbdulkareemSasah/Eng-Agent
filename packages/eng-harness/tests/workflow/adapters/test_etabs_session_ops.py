@@ -506,6 +506,241 @@ def test_locate_before_open_is_none(tmp_path: Path, etabs_control: Path) -> None
     anyio.run(body)
 
 
+def _fresh_port(
+    tmp_path: Path,
+    config: Any,
+    inspector: EtabsInspector,
+    clock: FixedClock,
+    ids: SeededIdSource,
+    files: dict[str, Path],
+    manager: ServerManager,
+) -> Any:
+    """A fresh port over the same run folder, as a resumed generation builds (no instance bindings)."""
+    from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort
+
+    workspace = Workspace(root=tmp_path / "ws", classification=LocationClass.LOCAL)
+    states = ModelStateStore(workspace, clock)
+    return EtabsHostPort(
+        identity=IdentityStore(workspace=workspace, states=states, ids=ids),
+        sessions=manager,
+        inspector=inspector,
+        locks=HostLocks(
+            tmp_path / "locks-fresh",
+            run_id="b693",
+            engine=ProcessIdentity(os.getpid(), "t0", "python"),
+            clock=clock,
+        ),
+        clock=clock,
+        ids=ids,
+        run_dir=tmp_path / "run",
+        files=files,
+        server="etabs_mcp",
+        config=config.servers["etabs_mcp"],
+    )
+
+
+def test_locate_rebinds_original_on_live_instance(tmp_path: Path, etabs_control: Path) -> None:
+    """A fresh port whose live instance holds the model's file rebinds it and persists the binding."""
+
+    clock = FixedClock(_START)
+    ids = SeededIdSource(b"rebind", clock)
+    inspector = EtabsInspector()
+    server_workspace = tmp_path / "srvws"
+    config = _etabs_config(etabs_control, *_launch_args(server_workspace))
+    original = tmp_path / "original.EDB"
+    original.write_bytes(b"model-v1")
+    port, manager, spy, _identity = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
+
+    async def body() -> None:
+        async with manager:
+            await _launched(tmp_path, port, manager, spy, etabs_control, inspector, server_workspace)
+            await port.open_original("m")
+            fresh = _fresh_port(tmp_path, config, inspector, clock, ids, {"m": original}, manager)
+            await fresh.ensure_launched()  # the fresh port's own live session instance, model still open on it
+            held = await fresh.locate("m")
+            assert held is not None
+            assert held.pid == FAKE_HOST_PID
+            again = await fresh.locate("m")
+            assert again is not None
+            assert again.instance_id == held.instance_id
+            journaled = json.loads((tmp_path / "run" / "adapter" / "etabs_state.json").read_text())
+            assert journaled["bound"]["m"] == held.instance_id
+
+    anyio.run(body)
+
+
+def test_locate_no_rebind_when_instance_holds_other_file(tmp_path: Path, etabs_control: Path) -> None:
+    """A fresh port whose live instance holds a different file does not rebind."""
+
+    clock = FixedClock(_START)
+    ids = SeededIdSource(b"otherfile", clock)
+    inspector = EtabsInspector()
+    server_workspace = tmp_path / "srvws"
+    config = _etabs_config(etabs_control, *_launch_args(server_workspace))
+    original = tmp_path / "original.EDB"
+    original.write_bytes(b"model-v1")
+    port, manager, spy, _identity = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
+
+    async def body() -> None:
+        async with manager:
+            await _launched(tmp_path, port, manager, spy, etabs_control, inspector, server_workspace)
+            await port.open_original("m")
+            other = tmp_path / "other.EDB"
+            other.write_bytes(b"other")
+            await manager.call("etabs_mcp", "main", "etabs_open_model", {"path": str(other)}, CallEffect.WRITE)
+            fresh = _fresh_port(tmp_path, config, inspector, clock, ids, {"m": original}, manager)
+            await fresh.ensure_launched()
+            assert await fresh.locate("m") is None
+
+    anyio.run(body)
+
+
+def test_locate_no_rebind_same_name_other_folder(tmp_path: Path, etabs_control: Path) -> None:
+    """The open path must match the model's full path, never the file name alone."""
+
+    clock = FixedClock(_START)
+    ids = SeededIdSource(b"samename", clock)
+    inspector = EtabsInspector()
+    server_workspace = tmp_path / "srvws"
+    config = _etabs_config(etabs_control, *_launch_args(server_workspace))
+    original = tmp_path / "original.EDB"
+    original.write_bytes(b"model-v1")
+    port, manager, spy, _identity = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
+
+    async def body() -> None:
+        async with manager:
+            await _launched(tmp_path, port, manager, spy, etabs_control, inspector, server_workspace)
+            await port.open_original("m")
+            elsewhere = tmp_path / "elsewhere"
+            elsewhere.mkdir()
+            same_name = elsewhere / "original.EDB"
+            same_name.write_bytes(b"model-v1")
+            await manager.call("etabs_mcp", "main", "etabs_open_model", {"path": str(same_name)}, CallEffect.WRITE)
+            fresh = _fresh_port(tmp_path, config, inspector, clock, ids, {"m": original}, manager)
+            await fresh.ensure_launched()
+            assert await fresh.locate("m") is None
+
+    anyio.run(body)
+
+
+def test_locate_no_live_instance_launches_nothing(tmp_path: Path, etabs_control: Path) -> None:
+    """No live session instance (the host died): `locate` is `None` and nothing is launched."""
+
+    clock = FixedClock(_START)
+    ids = SeededIdSource(b"noslot", clock)
+    inspector = EtabsInspector()
+    server_workspace = tmp_path / "srvws"
+    config = _etabs_config(etabs_control, *_launch_args(server_workspace))
+    original = tmp_path / "original.EDB"
+    original.write_bytes(b"model-v1")
+    port, manager, spy, _identity = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
+
+    async def body() -> None:
+        async with manager:
+            await _launched(tmp_path, port, manager, spy, etabs_control, inspector, server_workspace)
+            await port.open_original("m")
+            fresh = _fresh_port(tmp_path, config, inspector, clock, ids, {"m": original}, manager)
+            inspector.running.pop(FAKE_HOST_PID)  # the instance died with the crash: nothing live to rebind to
+            starts_before = len(spy.specs)
+            assert await fresh.locate("m") is None
+            assert len(spy.specs) == starts_before
+
+    anyio.run(body)
+
+
+def test_locate_unknown_model_file_is_none(tmp_path: Path, etabs_control: Path) -> None:
+    """A model key whose file this port does not know is not rebound, even with a live instance holding a file."""
+
+    clock = FixedClock(_START)
+    ids = SeededIdSource(b"unknown", clock)
+    inspector = EtabsInspector()
+    server_workspace = tmp_path / "srvws"
+    config = _etabs_config(etabs_control, *_launch_args(server_workspace))
+    original = tmp_path / "original.EDB"
+    original.write_bytes(b"model-v1")
+    port, manager, spy, _identity = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
+
+    async def body() -> None:
+        async with manager:
+            await _launched(tmp_path, port, manager, spy, etabs_control, inspector, server_workspace)
+            await port.open_original("m")
+            fresh = _fresh_port(tmp_path, config, inspector, clock, ids, {"m": original}, manager)
+            await fresh.ensure_launched()
+            assert await fresh.locate("missing") is None
+
+    anyio.run(body)
+
+
+def test_locate_ambiguous_file_is_none(tmp_path: Path, etabs_control: Path) -> None:
+    """Two model keys of this port mapping to the open file: no rebind (ambiguous)."""
+
+    clock = FixedClock(_START)
+    ids = SeededIdSource(b"ambiguous", clock)
+    inspector = EtabsInspector()
+    server_workspace = tmp_path / "srvws"
+    config = _etabs_config(etabs_control, *_launch_args(server_workspace))
+    original = tmp_path / "original.EDB"
+    original.write_bytes(b"model-v1")
+    port, manager, spy, _identity = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
+
+    async def body() -> None:
+        async with manager:
+            await _launched(tmp_path, port, manager, spy, etabs_control, inspector, server_workspace)
+            await port.open_original("m")
+            fresh = _fresh_port(tmp_path, config, inspector, clock, ids, {"m": original, "m2": original}, manager)
+            await fresh.ensure_launched()
+            assert await fresh.locate("m") is None
+            assert await fresh.locate("m2") is None
+
+    anyio.run(body)
+
+
+def test_locate_two_live_slots_is_none(tmp_path: Path, etabs_control: Path) -> None:
+    """Two live session slots: an unbound original is not rebound, and nothing is bound or persisted.
+
+    Public calls cannot produce two live slots (`ensure` always returns the first live slot), so
+    the second slot is set up directly, cloned from the live one (cf. `port._session` access in
+    `test_sap2000_state.py` / `test_build_ports.py`).
+    """
+    from dataclasses import replace
+
+    clock = FixedClock(_START)
+    ids = SeededIdSource(b"twoslots", clock)
+    inspector = EtabsInspector()
+    server_workspace = tmp_path / "srvws"
+    config = _etabs_config(etabs_control, *_launch_args(server_workspace))
+    original = tmp_path / "original.EDB"
+    original.write_bytes(b"model-v1")
+    port, manager, spy, _identity = _rig(tmp_path, config, etabs_control, inspector, clock, ids, original)
+
+    async def body() -> None:
+        async with manager:
+            await _launched(tmp_path, port, manager, spy, etabs_control, inspector, server_workspace)
+            await port.open_original("m")
+            attach_config = _etabs_config(
+                etabs_control,
+                "--toolsets",
+                "core,read",
+                "--host-mode",
+                "attach",
+                "--host-instance",
+                str(FAKE_HOST_PID),
+            )
+            fresh = _fresh_port(tmp_path, attach_config, inspector, clock, ids, {"m": original}, manager)
+            held = await fresh.ensure_launched()
+            first = fresh._session.slot(held.instance_id)
+            assert first is not None
+            extra = replace(first, instance_id="extra-instance", pid=4243)
+            inspector.seed(4243, first.started_at)
+            fresh._session._slots[extra.instance_id] = extra
+            journal = tmp_path / "run" / "adapter" / "etabs_state.json"
+            journal_before = journal.read_bytes()
+            assert await fresh.locate("m") is None
+            assert journal.read_bytes() == journal_before
+
+    anyio.run(body)
+
+
 def test_open_attached_with_model_open_is_conflict(tmp_path: Path, etabs_control: Path) -> None:
     """An open on an attached host with a model already open is refused as host_owned (interim CONFLICT)."""
 

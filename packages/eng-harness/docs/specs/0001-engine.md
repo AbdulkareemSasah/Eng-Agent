@@ -538,9 +538,13 @@ them; each states the cases its test checks.
   then the save is re-checked against the binding like a first write (`ApprovalVoid` before the save on a mismatch,
   the port not called), and the next write under the approval passes its re-check when the model's state equals the
   save's `model_saved`; in `work_on_copy`, each engine `p~post.save` after a step under the approval likewise becomes
-  the expected state, so a later write under it is not voided by that save; given a change to the model between two
-  steps under the approval, then `ApprovalVoid` before the next one. Test:
-  `tests/unit/test_engine_edit_cycle_amendments.py::test_save_under_approval_keeps_chain`.
+  the expected state, so a later write under it is not voided by that save; and each engine invariant-7
+  `p~pre.save` (role `pre_analysis`) before a step under the approval likewise becomes the expected state of that
+  step when the model it saved was as expected (owner decision 2026-12-16, lane 18); given a change to the model
+  between two steps under the approval, before that `p~pre.save` or after it, then `ApprovalVoid` before the next
+  one. Tests:
+  `tests/unit/test_engine_edit_cycle_amendments.py::test_save_under_approval_keeps_chain`,
+  `tests/unit/test_engine_edit_cycle_amendments.py::test_pre_analysis_save_under_approval_keeps_chain`.
 - EC6 (no preview for a revision save, §4.7). Given `approve_each_write`, then a tool step with action `save` whose
   `ToolInfo.saves_new_file(args)` is true and `ToolInfo.overwrites_original(args)` false gets no `p~pre.approve`
   preview, while an in-place tool save and every other write still get one, and a save over an original is still
@@ -1347,7 +1351,10 @@ explicitly (contract `ResultStore`, `Clock`, `IdSource`).
   under it is updated: after a write, the revision the write produced; after a tool save, the revision, fingerprint
   and file hash of its `model_saved` (or, for a reconciled save for which none was appended, §4.6 "Tool saves", the
   revision of its result, as after a write); and after each engine `p~post.save` that follows a step under the approval
-  (`work_on_copy`, §4.5.4), the revision, fingerprint and file hash of that `model_saved`. A save therefore never voids
+  (`work_on_copy`, §4.5.4), the revision, fingerprint and file hash of that `model_saved`. Likewise the engine's own
+  invariant-7 `p~pre.save` (role `pre_analysis`) before a step under the approval, when the model it saved was as
+  expected (the binding before the first step, the predecessor's expected state after), becomes the expected state
+  of that step (owner decision 2026-12-16, lane 18). A save therefore never voids
   the approval it runs under, while any other change between two steps under it still does (EC5). A save passed
   `under=` an approval also obeys its items (`item=`) and expiry, as a write does.
 - **Expiry and items.** An approval authorizes writes until the first `check_model` on a bound model or the return of
