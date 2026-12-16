@@ -1,0 +1,36 @@
+# Lane 15 CI probe (do not merge): full list of eng-harness test failures on Linux, on build/v1 and on the typing stack tip.
+name: probe-l15-test-names
+
+on:
+  pull_request:
+    branches: [build/v1]
+
+permissions:
+  contents: read
+
+jobs:
+  names:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [51cffda56ae0d2c7816efa310bb41d8ba0b64102, 7f661cab2536d15464d0f374d74e142c6ab1ff93]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the ref under test
+        shell: bash
+        run: git checkout --quiet "${{ matrix.ref }}" && git log -1 --oneline
+      - uses: ./tools/eng-dev-gate/actions/setup
+      - name: eng-harness tests with every failure named
+        shell: bash
+        working-directory: packages/eng-harness
+        run: |
+          set +e
+          uv run pytest -c pyproject.toml -p no:cacheprovider -rfE -q tests > /tmp/pytest.txt 2>&1
+          echo "pytest exit $?"
+          grep -E "^(FAILED|ERROR) " /tmp/pytest.txt
+          tail -3 /tmp/pytest.txt
+          exit 0
