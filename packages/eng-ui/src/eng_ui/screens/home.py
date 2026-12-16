@@ -11,6 +11,7 @@ from eng_ui.screens._common import (
     card,
     empty,
     go,
+    open_rows,
     page_header,
     section,
     stamp,
@@ -142,6 +143,6 @@ def home(ctx: UiContext) -> None:
         row_key="run_id",
         mono_columns=("started", "model"),
         clickable=True,
-    )
+    ).mark("home-runs")
     badge_column(grid, "state")
-    grid.on("rowClick", lambda e: ui.navigate.to(f"/runs/{e.args[1]['run_id']}"))
+    open_rows(grid, "title", lambda row: ui.navigate.to(f"/runs/{row['run_id']}"))

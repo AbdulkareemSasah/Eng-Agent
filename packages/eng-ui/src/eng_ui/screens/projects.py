@@ -26,6 +26,7 @@ from eng_ui.screens._common import (
     note,
     notify_error,
     notify_ok,
+    open_rows,
     page_header,
     section,
     stamp,
@@ -270,7 +271,7 @@ def project_page(ctx: UiContext, project_id: str) -> None:
                 clickable=True,
             ).mark("project-runs")
             badge_column(grid, "state")
-            grid.on("rowClick", lambda e: ui.navigate.to(f"/runs/{e.args[1]['run_id']}"))
+            open_rows(grid, "title", lambda row: ui.navigate.to(f"/runs/{row['run_id']}"))
 
         section(ctx.tr("projects.outputs"), ctx.tr("projects.outputs_hint"))
         if not project.outputs:
@@ -304,15 +305,14 @@ def project_page(ctx: UiContext, project_id: str) -> None:
         ).mark("project-outputs")
         badge_column(out, "state")
 
-        def open_output(event: events.GenericEventArguments) -> None:
-            row = event.args[1] if isinstance(event.args, list) and len(event.args) > 1 else {}
-            link = row.get("link") if isinstance(row, dict) else ""
+        def open_output(row: dict[str, object]) -> None:
+            link = row.get("link")
             if link:
                 ui.navigate.to(str(link))
             else:
                 ui.notify(ctx.tr("projects.output_outside"), type="info")
 
-        out.on("rowClick", open_output)
+        open_rows(out, "name", open_output)
         ui.label(ctx.tr("projects.calcnote_note")).classes("eng-small eng-subtle q-mt-sm")
 
     body()

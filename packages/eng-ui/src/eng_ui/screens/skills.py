@@ -29,6 +29,7 @@ from eng_ui.screens._common import (
     note,
     notify_error,
     notify_ok,
+    open_rows,
     page_header,
     section,
     stamp,
@@ -483,7 +484,7 @@ def _skill_loads(ctx: UiContext, skill: SkillView) -> None:
         clickable=True,
     ).mark("skill-loads")
     badge_column(grid, "outcome")
-    grid.on("rowClick", lambda e: ui.navigate.to(f"/runs/{e.args[1]['run']}"))
+    open_rows(grid, "run", lambda row: ui.navigate.to(f"/runs/{row['run']}"))
 
 
 def skill_page(ctx: UiContext, name: str) -> None:
@@ -581,7 +582,7 @@ def run_skills_panel(ctx: UiContext, run_id: str) -> None:
         clickable=True,
     ).mark("run-skills")
     badge_column(grid, "outcome")
-    grid.on("rowClick", lambda e: ui.navigate.to(f"/skills/{e.args[1]['skill']}"))
+    open_rows(grid, "skill", lambda row: ui.navigate.to(f"/skills/{row['skill']}"))
     button(ctx.tr("skills.open_library"), kind="ghost", icon="school", small=True, on_click=go("/skills")).mark(
         "run-skills-library"
     )

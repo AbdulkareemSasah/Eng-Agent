@@ -12,7 +12,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
-from nicegui import run, ui
+from nicegui import events, run, ui
 
 from eng_ui import applog
 from eng_ui.context import UiContext
@@ -314,6 +314,34 @@ def table(
     grid = ui.table(columns=cols, rows=rows, row_key=row_key, pagination=0)
     grid.classes("w-full" + (" eng-clickable" if clickable else "")).props("flat dense hide-bottom")
     return grid
+
+
+def open_rows(grid: ui.table, column: str, on_open: Callable[[dict[str, object]], object]) -> None:
+    """Let the engineer open a row by mouse (anywhere on the row) or by keyboard: the ``column`` cell holds a focusable
+    link that Enter or Space opens, so a row that opens something is never mouse-only."""
+    emit = "$parent.$emit('open_row', props.row)"
+    grid.add_slot(
+        f"body-cell-{column}",
+        f"""
+        <q-td :props="props">
+          <span class="eng-row-link" tabindex="0" role="link" @click.stop="{emit}"
+            @keydown.enter.prevent="{emit}" @keydown.space.prevent="{emit}">{{{{ props.value }}}}</span>
+        </q-td>
+        """,
+    )
+
+    def by_mouse(event: events.GenericEventArguments) -> None:
+        args = event.args
+        row = args[1] if isinstance(args, list) and len(args) > 1 else None
+        if isinstance(row, dict):
+            on_open(row)
+
+    def by_keyboard(event: events.GenericEventArguments) -> None:
+        if isinstance(event.args, dict):
+            on_open(event.args)
+
+    grid.on("rowClick", by_mouse)
+    grid.on("open_row", by_keyboard)
 
 
 def badge_column(grid: ui.table, column: str) -> None:

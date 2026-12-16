@@ -30,6 +30,7 @@ from eng_ui.screens._common import (
     note,
     notify_error,
     notify_ok,
+    open_rows,
     page_header,
     pairs,
     section,
@@ -441,15 +442,13 @@ def _tools(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object]) ->
             control.on_value_change(lambda _e: apply())
         apply()
 
-        def open_tool(event: object) -> None:
-            args = getattr(event, "args", None)
-            row = args[1] if isinstance(args, list) and len(args) > 1 else {}
-            name = row.get("name") if isinstance(row, dict) else None
+        def open_tool(row: dict[str, object]) -> None:
+            name = row.get("name")
             tool = next((t for t in entry.tools if t.name == name), None)
             if tool is not None:
                 _declare_dialog(ctx, entry, tool, refresh)
 
-        grid.on("rowClick", open_tool)
+        open_rows(grid, "name", open_tool)
 
 
 def _declare_dialog(ctx: UiContext, entry: ServerEntry, tool: ServerTool, refresh: Callable[[], object]) -> None:
