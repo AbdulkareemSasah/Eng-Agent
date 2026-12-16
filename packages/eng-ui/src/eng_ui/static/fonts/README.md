@@ -13,5 +13,5 @@ computer where they are not installed. Only the weights the tokens use are kept.
 subset, so the browser loads a file only when the text needs it. The OFL allows bundling the fonts with software; the
 license text travels with them and the font names are unchanged.
 
-These are third-party files committed to the repository. AGENTS.md A11 lists vendor binaries; whether fonts count, and
-whether they stay here or move to a release asset, is the owner's decision.
+These are third-party files committed to the repository (AGENTS.md A11 lists vendor binaries). The owner decided on
+2026-12-16 to keep them here.

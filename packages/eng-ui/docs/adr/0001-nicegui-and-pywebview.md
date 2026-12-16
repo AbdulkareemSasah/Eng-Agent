@@ -22,8 +22,8 @@ Facts from `uv.lock` (read 2026-12-16):
 
 ## Decision (proposed)
 1. Add `nicegui>=3,<4` as the runtime dependency of eng-ui, and `pywebview>=5,<7` as its optional `native` extra.
-2. Record a license exception for `docutils` in `.gate/gate.yml`, as ADR-0005 of eng-harness does for cffi and regex,
-   if the owner accepts it. Without it the `licenses` step of the gate fails for eng-ui.
+2. Record a license exception for `docutils` in `.gate/gate.yml`, as ADR-0005 of eng-harness does for cffi and regex.
+   The owner accepted it on 2026-12-16; the exception points at this ADR.
 3. Keep the interface on 127.0.0.1 with a per-start launch token (`eng_ui.security`).
 
 ## Alternatives
@@ -33,8 +33,8 @@ Facts from `uv.lock` (read 2026-12-16):
 
 ## Consequences
 - The interface is plain Python, tested with NiceGUI's user simulation (no browser in CI).
-- The docutils license is the owner's decision; until then the gate reports LC001 for this package.
+- The docutils exception is in `.gate/gate.yml` (owner's decision of 2026-12-16), so the `licenses` step passes.
 - S-09 can still overturn the choice; only `app.py` and `screens/` depend on NiceGUI. `gateway.py` and `demo.py` do not.
 - The three Penpot font families are committed as WOFF2 files under `src/eng_ui/static/fonts` (SIL OFL 1.1, 288 KB,
   only the weights the tokens use) and served by the app. They are not a Python dependency, but they are third-party
-  files in the repository (AGENTS.md A11); keeping them there or moving them to a release asset is the owner's choice.
+  files in the repository (AGENTS.md A11). The owner decided on 2026-12-16 to keep them in the repository.
