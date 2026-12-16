@@ -124,6 +124,7 @@ def test_edit_while_stopped(tmp_path: Path) -> None:
 
     async def finish() -> Any:
         async with stand.ports() as ports:
+            stand.install_host_state_accepter()
             engine = stand.engine(ports, flow)
             outcome = await engine.resume(paused.run_id)
             for _ in range(40):
@@ -136,8 +137,12 @@ def test_edit_while_stopped(tmp_path: Path) -> None:
                 outcome = await engine.resume(outcome.run_id)
             raise AssertionError(f"the run did not end: {outcome}")
 
+    presented_before_resume = len(stand.inputs.presented)
     done = asyncio.run(finish())
     assert done.status is RunStatus.COMPLETED, done
+    assert any(r.kind == "engine.host_state" for r in stand.inputs.presented[presented_before_resume:]), (
+        stand.inputs.presented
+    )
     diffs = stand.results("harness.model_diff")
     assert any(c for d in diffs for c in d["changes"] if c["section"] == "model.load_set/1"), diffs
 
