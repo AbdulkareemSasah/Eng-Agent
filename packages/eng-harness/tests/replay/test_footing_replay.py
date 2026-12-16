@@ -877,7 +877,7 @@ def test_expected_tools_allows_only_one_rerun_of_a_cut_read() -> None:
     expected_read = ["read_a", "read_b", "read_b", "write_a", "read_c", "write_b"]
     assert _expected_tools(reference, read_cut) == expected_read
     twice_rerun = ["read_a", "read_b", "read_b", "read_b", "write_a", "read_c", "write_b"]
-    assert expected_read != twice_rerun
+    assert _expected_tools(reference, read_cut) != twice_rerun
 
     # A write cut `after_effect` at call 3: unchanged, so a repeated write still fails.
     write_cut = Crash("after_effect", call=3)
@@ -888,9 +888,9 @@ def test_expected_tools_allows_only_one_rerun_of_a_cut_read() -> None:
     # A read that was not the cut call repeated is not allowed, whichever cut it was.
     assert _expected_tools(reference, write_cut) != expected_read
     other_read_rerun = ["read_a", "read_b", "read_b", "write_a", "read_c", "read_c", "write_b"]
-    assert expected_read != other_read_rerun
+    assert _expected_tools(reference, read_cut) != other_read_rerun
     earlier_read_rerun = ["read_a", "read_a", "read_b", "read_b", "write_a", "read_c", "write_b"]
-    assert expected_read != earlier_read_rerun
+    assert _expected_tools(reference, read_cut) != earlier_read_rerun
 
     # Every other cut point at a read leaves the reference sequence unchanged.
     for point in ("before_started", "after_started", "after_completed"):
