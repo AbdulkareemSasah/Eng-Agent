@@ -17,8 +17,9 @@ from nicegui import ui
 
 from eng_ui import theme
 from eng_ui.context import UiContext
-from eng_ui.gateway import HarnessGateway, Preview, PreviewKind, PreviewSummary, RunDetail
+from eng_ui.gateway import HarnessGateway, Preview, PreviewKind, PreviewSummary, RunDetail, Segment
 from eng_ui.screens._common import badge, button, card, empty, go, mono, page_header, section, stamp, table
+from eng_ui.screens.run_engineering import NEAR_LIMIT, ratio_state
 
 PREVIEW_URL = "/eng-preview"
 IMAGE_MEDIA = ("image/svg+xml", "image/png", "image/jpeg")
@@ -114,25 +115,66 @@ def serve_previews(gateway: HarnessGateway) -> None:
 
 
 def _model(ctx: UiContext, found: Preview) -> None:
+    """The analysis model as frame lines, colored by what the run changed, or by each member's design ratio (D/C).
+    The ratio colors are the display band of the run screen (``NEAR_LIMIT``), not a design limit."""
     points = [p for s in found.frames for p in (s.start, s.end)]
     xs, ys, zs = ([p[i] for p in points] for i in range(3))
     center = ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, (min(zs) + max(zs)) / 2)
     span = max(max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs), 1.0)
     tokens = theme.load_tokens()
     member = {"column": tokens.accents["blue"], "beam": tokens.colors["dark"]["text-muted"]}
+    plain = tokens.colors["dark"]["text-subtle"]
     changed_color = tokens.accents["coral"]
-    with ui.scene(height=520, grid=False).classes("w-full eng-scene").mark("preview-model") as scene:
-        for seg in found.frames:
-            color = changed_color if seg.changed else member.get(seg.role, tokens.colors["dark"]["text-subtle"])
-            start = [seg.start[i] - center[i] for i in range(3)]
-            end = [seg.end[i] - center[i] for i in range(3)]
-            scene.line(start, end).material(color)
-    scene.move_camera(x=span * 1.2, y=-span * 1.4, z=span * 0.9, look_at_x=0, look_at_y=0, look_at_z=0)
-    changed = sorted({s.label for s in found.frames if s.changed and s.label})
-    changed_text = ctx.tr("preview.changed", members=", ".join(changed)) if changed else ctx.tr("preview.unchanged")
-    with ui.row().classes("items-center gap-3"):
-        ui.element("span").classes("eng-legend").style(f"background:{changed_color}")
-        ui.label(changed_text).classes("eng-small eng-muted").mark("preview-changed")
+    band = {"ok": tokens.accents["success"], "warn": tokens.accents["warning"], "error": tokens.accents["danger"]}
+    has_ratio = any(s.ratio is not None for s in found.frames)
+    shown = {"by": "changes"}
+
+    def color_of(seg: Segment) -> str:
+        if shown["by"] == "ratio":
+            return band.get(ratio_state(seg.ratio), plain) if seg.ratio is not None else plain
+        return changed_color if seg.changed else member.get(seg.role, plain)
+
+    if has_ratio:
+        ui.toggle(
+            {"changes": ctx.tr("preview.by_changes"), "ratio": ctx.tr("preview.by_ratio")},
+            value="changes",
+            on_change=lambda e: pick(str(e.value)),
+        ).props("dense no-caps unelevated").classes("eng-seg").mark("preview-color")
+
+    @ui.refreshable
+    def draw() -> None:
+        with ui.scene(height=520, grid=False).classes("w-full eng-scene").mark("preview-model") as scene:
+            for seg in found.frames:
+                start = [seg.start[i] - center[i] for i in range(3)]
+                end = [seg.end[i] - center[i] for i in range(3)]
+                scene.line(start, end).material(color_of(seg))
+        scene.move_camera(x=span * 1.2, y=-span * 1.4, z=span * 0.9, look_at_x=0, look_at_y=0, look_at_z=0)
+        if shown["by"] == "ratio":
+            with ui.row().classes("items-center gap-4").mark("preview-ratio-legend"):
+                for state, text in (
+                    ("ok", ctx.tr("preview.ratio_ok", near=f"{NEAR_LIMIT:.2f}")),
+                    ("warn", ctx.tr("preview.ratio_near", near=f"{NEAR_LIMIT:.2f}")),
+                    ("error", ctx.tr("preview.ratio_over")),
+                ):
+                    with ui.row().classes("items-center gap-2"):
+                        ui.element("span").classes("eng-legend").style(f"background:{band[state]}")
+                        ui.label(text).classes("eng-small eng-muted")
+                worst = max((s for s in found.frames if s.ratio is not None), key=lambda s: s.ratio or 0.0)
+                ui.label(ctx.tr("preview.ratio_worst", member=worst.label, ratio=f"{worst.ratio:.2f}")).classes(
+                    "eng-small"
+                ).mark("preview-worst")
+            return
+        changed = sorted({s.label for s in found.frames if s.changed and s.label})
+        text = ctx.tr("preview.changed", members=", ".join(changed)) if changed else ctx.tr("preview.unchanged")
+        with ui.row().classes("items-center gap-3"):
+            ui.element("span").classes("eng-legend").style(f"background:{changed_color}")
+            ui.label(text).classes("eng-small eng-muted").mark("preview-changed")
+
+    def pick(value: str) -> None:
+        shown["by"] = value
+        draw.refresh()
+
+    draw()
 
 
 def _image(ctx: UiContext, found: Preview) -> None:

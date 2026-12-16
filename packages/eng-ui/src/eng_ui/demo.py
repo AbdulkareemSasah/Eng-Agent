@@ -15,8 +15,18 @@ from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
 
+from eng_ui import demo_engineering as eng
 from eng_ui import demo_previews
 from eng_ui.demo_system import DemoSystem, Scanner
+from eng_ui.engineering import (
+    Actor,
+    Handoff,
+    HandoffKind,
+    ModelRevision,
+    RevisionRole,
+    RunEngineering,
+    TimelineEntry,
+)
 from eng_ui.gateway import (
     ApprovalView,
     AuditEntry,
@@ -90,6 +100,7 @@ _TASK_STATE = {
 }
 _STEP_TITLES = ("Read model", "Plan changes", "Dry run", "Approval", "Apply", "Read back", "Report")
 _DESIGN_TITLES = ("Read model", "Read forces", "Design", "Check", "Report")
+_FOOTING_TITLES = ("Read model", "Read reactions", "Size and check", "Fix", "Check again", "SAFE cross-check", "Report")
 
 
 def _sha(text: str) -> str:
@@ -157,7 +168,8 @@ class DemoGateway(DemoSystem):
 
     def __init__(self, now: datetime | None = None, scanner: Scanner | None = None) -> None:
         super().__init__(now, scanner)
-        self._ids = itertools.count(6)
+        self._ids = itertools.count(7)
+        self._eng: dict[str, RunEngineering] = {}
         self._details: dict[str, RunDetail] = {}
         self._approvals: dict[str, ApprovalView] = {}
         self._inputs: dict[str, InputRequestView] = {}
@@ -168,7 +180,8 @@ class DemoGateway(DemoSystem):
 
     # ---- seed -------------------------------------------------------------------------------------------------------
     def _add_preview(self, summary: PreviewSummary, data: bytes = b"", *, model: bool = False) -> None:
-        frames = demo_previews.frames() if model else ()
+        ratios = eng.ratio_map(self._eng[summary.run_id].members) if summary.run_id in self._eng else {}
+        frames = demo_previews.frames(ratios) if model else ()
         self._previews[summary.preview_id] = Preview(summary, data, frames)
 
     def _seed_previews(self) -> None:
@@ -236,6 +249,17 @@ class DemoGateway(DemoSystem):
         self._seed_failed()
         self._seed_done()
         self._seed_paused()
+        self._seed_footing()
+        now = self._now
+        self._eng = {
+            "run-demo-1": eng.edit_cycle_waiting("run-demo-1", now - timedelta(minutes=12)),
+            "run-demo-2": eng.column_design("run-demo-2", now - timedelta(days=1)),
+            "run-demo-3": eng.failed_run("run-demo-3", now - timedelta(hours=2)),
+            "run-demo-4": eng.edit_cycle_done("run-demo-4", now - timedelta(days=3)),
+            "run-demo-5": eng.paused_run("run-demo-5", now - timedelta(hours=5)),
+            "run-demo-6": eng.footing_design("run-demo-6", now - timedelta(days=6)),
+        }
+        self._usage.extend(eng.seeded_usage(now))
 
     def _seed_waiting(self) -> None:
         summary = RunSummary(
@@ -374,10 +398,18 @@ class DemoGateway(DemoSystem):
             "demo-model.EDB",
             pending=1,
         )
-        checks = (
-            Check("c1", "demo check 1", Verdict.PASSED, "demo-ratio-1", "demo-clause-1"),
-            Check("c2", "demo check 2", Verdict.FAILED, "demo-ratio-2", "demo-clause-2"),
-            Check("c3", "demo check 3", Verdict.NEEDS_ENGINEER, "", "demo-clause-3"),
+        checks = (  # the governing check of each kind from the run's verdicts (eng_ui.demo_engineering.column_design)
+            Check("c1", "Maximum axial strength, demo-CB2", Verdict.PASSED, "0.324", "ACI 318-14 22.4.2.1"),
+            Check(
+                "c2", "Longitudinal reinforcement limits, demo-CA1-S3", Verdict.FAILED, "1.989", "ACI 318-14 10.6.1.1"
+            ),
+            Check(
+                "c3",
+                "Maximum axial strength, SBC overlay, demo-CB2",
+                Verdict.NEEDS_ENGINEER,
+                "",
+                "SBC 304-2018 unconfirmed",
+            ),
         )
         steps = tuple(
             StepView(
@@ -469,6 +501,31 @@ class DemoGateway(DemoSystem):
         )
         self._log("run-demo-5", "journal", "event", "reconciliation: s5 partial", self._now - timedelta(hours=4))
 
+    def _seed_footing(self) -> None:
+        start = self._now - timedelta(days=6)
+        summary = RunSummary(
+            "run-demo-6",
+            "isolated_footing_design",
+            "Isolated footing design (demo)",
+            RunState.DONE,
+            start,
+            "demo-foundation.FDB",
+        )
+        steps = tuple(
+            StepView(f"s{i}", t, StepState.DONE, DecisionTier.ENGINEER if t == "Fix" else DecisionTier.RULE, 2.0)
+            for i, t in enumerate(_FOOTING_TITLES, 1)
+        )
+        self._details[summary.run_id] = RunDetail(
+            summary,
+            steps,
+            PermissionMode.TRIAL,
+            template_id=_TEMPLATE,
+            signed_by="demo-engineer",
+            signed_at=start + timedelta(hours=2),
+            goal="demo: size the footing under demo-CB2 for the demo soil and check it",
+        )
+        self._log("run-demo-6", "journal", "answer", "fix strategy: enlarge_plan, by demo-engineer", start)
+
     # ---- helpers ----------------------------------------------------------------------------------------------------
     def _detail(self, run_id: str) -> RunDetail:
         detail = self._details.get(run_id)
@@ -531,7 +588,7 @@ class DemoGateway(DemoSystem):
 
     def notices(self) -> Sequence[Notice]:
         """What waits on the engineer, runs that failed or finished, and servers whose last test failed."""
-        found = self._server_notices()
+        found = self._server_notices() + self._budget_notices()
         for d in self._details.values():
             s = d.summary
             link = f"/runs/{s.run_id}"
@@ -626,6 +683,7 @@ class DemoGateway(DemoSystem):
         goal = f"demo: {workflow.description[:1].lower()}{workflow.description[1:]} on {model_file.strip()}"
         self._details[run_id] = RunDetail(summary, steps, mode, template_id=template_id, goal=goal, tasks=_tasks(steps))
         self._live[run_id] = time.monotonic()
+        self._eng[run_id] = eng.started(run_id, self._now)
         self._log(run_id, "journal", "event", f"run started, basis frozen ({len(sections)} sections confirmed)")
         return run_id
 
@@ -644,6 +702,7 @@ class DemoGateway(DemoSystem):
             steps[current], state=StepState.DONE, tier=DecisionTier.RULE, seconds=1.0, thoughts=_thoughts(title)
         )
         self._log(run_id, "journal", "event", f"step done: {title}")
+        self._record_step(run_id, steps[current].step_id, title, current)
         if title == "Dry run":
             self._add_preview(
                 PreviewSummary(
@@ -688,9 +747,85 @@ class DemoGateway(DemoSystem):
                 steps[current + 1] = replace(nxt, state=StepState.RUNNING)
         self._details[run_id] = replace(d, steps=tuple(steps), tasks=_tasks(steps), inputs=inputs)
         self._refresh_pending(run_id)
+        state = self._details[run_id].summary.state
+        active = {RunState.WAITING: Actor.ENGINEER, RunState.RUNNING: Actor.EXECUTOR}.get(state)
+        self._eng[run_id] = replace(self._eng[run_id], active=active)
         if self._details[run_id].summary.state is RunState.DONE:
             self._live.pop(run_id, None)
             self._log(run_id, "journal", "event", "run done")
+
+    def _record_step(self, run_id: str, step_id: str, title: str, index: int) -> None:
+        """Demo only: what a finished step adds to the run's record: its time, the hand-offs and the model calls."""
+        e = self._eng.setdefault(run_id, RunEngineering(run_id))
+        model = self.team().leader or eng.LEADER
+        executor = self.team().provider_of(Actor.EXECUTOR) or eng.EXECUTOR
+        handoffs = (
+            Handoff(
+                self._now, HandoffKind.SUBTASK, Actor.LEADER, Actor.EXECUTOR, model, title, f"demo: {title}", step_id
+            ),
+            Handoff(
+                self._now,
+                HandoffKind.RESULT,
+                Actor.EXECUTOR,
+                Actor.LEADER,
+                executor,
+                f"{title}: done",
+                f"demo: {title.lower()} done",
+                step_id,
+            ),
+            Handoff(
+                self._now,
+                HandoffKind.REVIEW,
+                Actor.LEADER,
+                Actor.EXECUTOR,
+                model,
+                "Review: accepted",
+                f"demo: the result of {title.lower()} is used",
+                step_id,
+                accepted=True,
+            ),
+        )
+        self._eng[run_id] = replace(
+            e,
+            timeline=(*e.timeline, TimelineEntry(self._now, Actor.EXECUTOR, title, 1000, step_id)),
+            handoffs=e.handoffs + handoffs,
+        )
+        self._usage.extend(eng.step_usage(run_id, step_id, title, self._now, index))
+
+    # ---- engineering of a run ---------------------------------------------------------------------------------------
+    def run_engineering(self, run_id: str) -> RunEngineering:
+        self._detail(run_id)
+        return self._eng.get(run_id, RunEngineering(run_id))
+
+    def restore_revision(self, run_id: str, revision: int, engineer: str) -> None:
+        """D-2: the engineer chooses to restore a saved revision. The run must not be writing."""
+        d = self._detail(run_id)
+        name = self._engineer(engineer)
+        if d.summary.state is RunState.RUNNING:
+            raise GatewayError("pause the run first: a revision is restored only while nothing writes to the model")
+        e = self.run_engineering(run_id)
+        found = next((r for r in e.revisions if r.revision == revision and r.restorable), None)
+        if found is None:
+            raise GatewayError(f"no saved revision {revision} to restore in this run")
+        restored = ModelRevision(
+            revision,
+            RevisionRole.RESTORED,
+            self._now,
+            found.program,
+            found.fingerprint,
+            found.file_sha256,
+            f"restored by {name}",
+        )
+        programs = tuple(
+            replace(
+                p, revision=revision, fingerprint=found.fingerprint, in_sync=p.program == found.program, dirty=False
+            )
+            if p.program == found.program
+            else replace(p, in_sync=False, note=f"fed from {found.program} before the restore: refresh it")
+            for p in e.programs
+        )
+        self._eng[run_id] = replace(e, revisions=(*e.revisions, restored), programs=programs)
+        self._log(run_id, "journal", "answer", f"revision {revision} restored by {name}")
 
     def request_stop(self, run_id: str, mode: StopMode) -> None:
         d = self._detail(run_id)

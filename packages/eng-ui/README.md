@@ -13,6 +13,19 @@ Desktop interface of the Eng-Agent harness, over a gateway port:
   sheet as SVG, PNG, JPEG or PDF with pan and zoom; the model in 3D with the changed members marked), the results
   browser across runs, notifications (a bell with the unread count, a page, and desktop alerts by kind), the HTML
   report (a draft until signed), and the audit journal with search, filters and CSV export.
+- **Engineering of a run** (tabs of the run view): the members the run changed, before and after, by the agent or the
+  engineer; D/C per member with before and after, drift per story against its limit, displacement, settlement and soil
+  pressure against theirs, and program warnings; every check with its clause and status, each calculation step by step
+  (inputs, cited constants, formula, numbers, result, the check line) and the calculation note to read or download;
+  the programs and whether their models agree (ETABS to SAFE to Revit), the model revisions and restore; the agent's
+  work (who works now, the leader's plan and the executor's sub-tasks, results and reviews, raw tool calls, the
+  assumptions log with source and confidence, the gates and where the agent stopped and why, the timeline with machine
+  time and time waiting on the engineer, the task log); quantities before and after, the section and reinforcement
+  schedule, and the alternatives of a decision point; and the run's tokens and cost by step, role and provider. The 3D
+  model view colors members by the changes or by D/C.
+- **Usage and cost:** tokens and cost over a period by provider, model, role and run, a spend limit with an alert, the
+  engineer's own price per provider on its page, and the agent team (one model, or a leader with executors) on the
+  decision models page.
 - **Setup:** MCP servers (add any stdio, HTTP or SSE server, its variables or headers and secret values, test it, declare each tool's
   effect and approval, pin the tool-list fingerprint, see drift), installed engineering programs (a read-only scan of
   this computer), model providers (any provider at any address, in the OpenAI-compatible or the Anthropic-compatible API style, and
@@ -93,7 +106,9 @@ for every text style, as in the Penpot file; a body line height of 1.5 is an ope
 | `screens/` | One module per screen; each takes the context and the route parameters. |
 | `app.py` | Shell (start-side bar: brand, new run, grouped navigation, what waits on you, profile; top bar: workspace, server states, model roles, check), routes, `main()`. |
 | `security.py` | Loopback and launch-token middleware. |
-| `theme.py`, `tokens.json`, `static/fonts/`, `i18n.py`, `i18n_setup.py` | Colors, fonts and their usage rules; Arabic and English labels. |
+| `engineering.py`, `demo_engineering.py` | Read models of a run's engineering, usage and team; the demo's computed engineering data (SI units, all marked demo). |
+| `screens/run_engineering.py`, `screens/usage.py` | The engineering tabs of a run and the calculation note; the usage page. |
+| `theme.py`, `tokens.json`, `static/fonts/`, `i18n.py`, `i18n_setup.py`, `i18n_engineering.py` | Colors, fonts and their usage rules; Arabic and English labels. |
 | `screens/ask.py`, `screens/previews.py`, `screens/notifications.py` | The ask card; the drawing and model viewer, the sandboxed byte route and the results browser; the bell, the notification page and desktop alerts. |
 | `demo_previews.py` | The demo's drawings (SVG, PNG, PDF) and model frames, all marked DEMO. |
 | `screens/_common.py` | Shared pieces: page header, card, note, state pill, the four button kinds, tables. |

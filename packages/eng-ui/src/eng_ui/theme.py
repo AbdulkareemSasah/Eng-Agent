@@ -93,6 +93,30 @@ STATE_COLORS = {  # state -> accent role; the badge also carries a dot and the s
 }
 
 # Component rules. Every color is a token variable; sizes are the UI's own (radius 10px, 1px edges, 40px controls).
+_ENGINEERING_RULES = """.eng-dc { display: flex; align-items: center; gap: 8px; min-width: 130px; }
+.eng-dc-track { position: relative; flex: 1; height: 6px; border-radius: 3px; background: var(--eng-surface-2);
+  border: 1px solid var(--eng-border); overflow: visible; }
+.eng-dc-bar { height: 100%; border-radius: 3px; }
+.eng-dc-limit { position: absolute; top: -3px; bottom: -3px; inset-inline-start: 80%; width: 2px;
+  background: var(--eng-text-muted); }
+.eng-dc-mark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--eng-warning); }
+.eng-budget-track { height: 10px; flex: none; }
+.eng-figure { min-width: 110px; }
+.eng-calc-row { border-bottom: 1px dashed var(--eng-border); padding: 4px 0; }
+.eng-calc-symbol { min-width: 72px; }
+.eng-time-track { width: 160px; height: 6px; border-radius: 3px; background: var(--eng-surface-2); }
+.eng-time-bar { height: 100%; border-radius: 3px; background: var(--eng-blue); }
+.eng-time-bar.is-waiting-bar { background: var(--eng-warning); opacity: .6; }
+.eng-handoff { border-inline-start: 3px solid var(--eng-border); padding-inline-start: 12px; }
+.eng-handoff.is-leader { border-inline-start-color: var(--eng-coral); }
+.eng-handoff.is-executor { border-inline-start-color: var(--eng-blue); }
+.eng-tabs { border-bottom: 1px solid var(--eng-border); }
+.eng-tabs .q-tab { color: var(--eng-text-muted); font-weight: 700; }
+.eng-tabs .q-tab--active { color: var(--eng-text); }
+.eng-tab-panels { background: transparent; }
+[dir=rtl] .q-icon.eng-flip { transform: scaleX(-1); }
+"""
+
 _RULES = """.eng-viewer { position: relative; overflow: hidden; height: 62vh; border-radius: 12px; cursor: grab;
   background: var(--eng-surface-2); border: 1px solid var(--eng-border); touch-action: none; }
 .eng-viewer.is-dragging { cursor: grabbing; }
@@ -251,7 +275,9 @@ def css(tokens: Tokens | None = None) -> str:
         ".eng-muted { color: var(--eng-text-muted); }",
         ".eng-subtle { color: var(--eng-text-subtle); }",
         *(f".is-{state} {{ color: var(--eng-{role}); }}" for state, role in STATE_COLORS.items()),
+        *(f".is-bg-{state} {{ background: var(--eng-{role}); }}" for state, role in STATE_COLORS.items()),
         _RULES,
+        _ENGINEERING_RULES,
     ]
     return "\n".join(rules)
 

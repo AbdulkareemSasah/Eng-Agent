@@ -12,6 +12,7 @@ from collections.abc import Callable
 from nicegui import ui
 
 from eng_ui.context import UiContext
+from eng_ui.engineering import TeamPreset
 from eng_ui.gateway import ROLE_KINDS, GatewayError, PointPolicy, ProviderRole
 from eng_ui.screens._common import (
     act,
@@ -157,6 +158,56 @@ def _point_card(ctx: UiContext, point: PointPolicy, refresh: Callable[[], object
                 ).mark(f"shadow-{point.point}")
 
 
+def _team_card(ctx: UiContext, llm_provider: str, refresh: Callable[[], object]) -> None:
+    """The agent team on top of the language-model role: one model does everything, or that model leads (plans, hands
+    out sub-tasks, reviews) and other models execute. The leader is the language-model role above, not a second
+    setting, so the two can never disagree."""
+    gw = ctx.gateway
+    team = gw.team()
+    capable = [p.name for p in gw.providers() if p.kind in ROLE_KINDS[ProviderRole.LLM] and p.name != llm_provider]
+    section(ctx.tr("team.title"), ctx.tr("team.hint"))
+    with card().mark("team"):
+        preset = (
+            ui.toggle(
+                {x.value: ctx.tr(f"preset.{x.value}") for x in TeamPreset},
+                value=team.preset.value,
+            )
+            .props("dense no-caps unelevated")
+            .classes("eng-seg")
+            .mark("team-preset")
+        )
+        with ui.row().classes("w-full gap-6 no-wrap items-start"):
+            with ui.column().classes("gap-1 col"):
+                ui.label(ctx.tr("team.leader")).classes("eng-label eng-muted")
+                ui.label(llm_provider or ctx.tr("decisions.none")).classes("eng-mono").mark("team-leader")
+                ui.label(ctx.tr("team.leader_hint")).classes("eng-small eng-subtle")
+            with ui.column().classes("gap-1 col") as executor_box:
+                ui.label(ctx.tr("team.executors")).classes("eng-label eng-muted")
+                executors = (
+                    ui.select(capable, value=[e for e in team.executors if e in capable], multiple=True)
+                    .props("outlined dense use-chips")
+                    .classes("w-full")
+                    .mark("team-executors")
+                )
+                ui.label(ctx.tr("team.executors_hint")).classes("eng-small eng-subtle")
+                review = ui.switch(ctx.tr("team.review"), value=team.review).mark("team-review")
+        executor_box.bind_visibility_from(preset, "value", value=TeamPreset.LEADER_EXECUTOR.value)
+        if not llm_provider:
+            note(ctx.tr("team.needs_llm"), kind="warn")
+
+        def save() -> None:
+            chosen = executors.value if isinstance(executors.value, list) else []
+            try:
+                gw.set_team(TeamPreset(str(preset.value)), [str(x) for x in chosen], review=bool(review.value))
+            except GatewayError as exc:
+                notify_error(str(exc))
+                return
+            notify_ok(ctx)
+            refresh()
+
+        button(ctx.tr("save"), kind="secondary", on_click=save).mark("team-save")
+
+
 def decisions(ctx: UiContext) -> None:
     gw = ctx.gateway
 
@@ -178,6 +229,7 @@ def decisions(ctx: UiContext) -> None:
             ).mark("local-only")
             ui.label(ctx.tr("decisions.local_only_hint")).classes("eng-small eng-subtle")
             button(ctx.tr("providers.title"), kind="ghost", small=True, icon="hub", on_click=go("/providers"))
+        _team_card(ctx, view.llm_provider, body.refresh)
         section(ctx.tr("decisions.points"), ctx.tr("decisions.points_hint"))
         with ui.column().classes("w-full gap-3"):
             for point in view.points:

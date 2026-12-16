@@ -13,6 +13,7 @@ from collections.abc import Callable
 from nicegui import ui
 
 from eng_ui.context import UiContext
+from eng_ui.engineering import Price, grand_total
 from eng_ui.gateway import TEST_REQUESTS, GatewayError, ProviderDraft, ProviderKind, ProviderView
 from eng_ui.screens._common import (
     act,
@@ -30,6 +31,7 @@ from eng_ui.screens._common import (
     page_header,
     section,
 )
+from eng_ui.screens.run_engineering import money
 
 
 def _int(value: object) -> int | None:
@@ -266,7 +268,84 @@ def provider(ctx: UiContext, name: str) -> None:
                         on_click=lambda: act(ctx, lambda: gw.delete_key(name), body.refresh),
                     ).mark("provider-delete-key")
 
+        _price_card(ctx, p, body.refresh)
+
         section(ctx.tr("server.settings"))
         _form(ctx, p)
 
     body()
+
+
+def _price_card(ctx: UiContext, p: ProviderView, refresh: Callable[[], object]) -> None:
+    """The engineer's price for this provider's model, per million tokens, and what the provider used: providers are
+    free, so their prices are typed in, never looked up."""
+    gw = ctx.gateway
+    price = next((x for x in gw.prices() if x.provider == p.name), None)
+    currency_now = price.currency if price else gw.budget().currency
+    section(ctx.tr("price.title"), ctx.tr("price.hint"))
+    with card().classes("max-w-3xl").mark("provider-price"):
+        if price is None:
+            note(ctx.tr("price.none"), kind="warn").mark("price-none")
+        with ui.row().classes("w-full items-end gap-3 no-wrap"):
+            inp = (
+                ui.number(ctx.tr("price.input"), value=price.input_per_mtok if price else None, min=0, step=0.01)
+                .props("outlined dense")
+                .classes("col")
+                .mark("price-input")
+            )
+            out = (
+                ui.number(ctx.tr("price.output"), value=price.output_per_mtok if price else None, min=0, step=0.01)
+                .props("outlined dense")
+                .classes("col")
+                .mark("price-output")
+            )
+            currency = (
+                ui.input(ctx.tr("usage.currency"), value=currency_now)
+                .props("outlined dense maxlength=3")
+                .classes("col-2")
+                .mark("price-currency")
+            )
+
+            def save() -> None:
+                if inp.value is None or out.value is None:
+                    notify_error(ctx.tr("price.both"))
+                    return
+                try:
+                    gw.set_price(
+                        Price(
+                            p.name,
+                            p.model,
+                            float(inp.value),
+                            float(out.value),
+                            str(currency.value or "").strip().upper(),
+                        )
+                    )
+                except GatewayError as exc:
+                    notify_error(str(exc))
+                    return
+                notify_ok(ctx)
+                refresh()
+
+            button(ctx.tr("save"), kind="secondary", on_click=save).mark("price-save")
+            if price is not None:
+                button(
+                    ctx.tr("price.clear"),
+                    kind="ghost",
+                    small=True,
+                    on_click=lambda: act(ctx, lambda: gw.clear_price(p.name), refresh),
+                ).mark("price-clear")
+        used = [r for r in gw.usage() if r.provider == p.name]
+        if used:
+            prices = {x.provider: x for x in gw.prices()}
+            total = grand_total(used, prices)
+            cost = money(total.cost, currency_now) if price else ctx.tr("eng.usage.unpriced", n=total.unpriced)
+            ui.label(
+                ctx.tr(
+                    "price.used",
+                    input=f"{total.input_tokens:,}",
+                    output=f"{total.output_tokens:,}",
+                    calls=total.calls,
+                    cost=cost,
+                )
+            ).classes("eng-small eng-muted").mark("price-used")
+        button(ctx.tr("usage.title"), kind="ghost", small=True, icon="payments", on_click=go("/usage"))

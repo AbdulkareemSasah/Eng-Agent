@@ -18,6 +18,8 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Protocol
 
+from eng_ui.engineering import Budget, BudgetPeriod, Price, RunEngineering, TeamPreset, TeamView, UsageRecord
+
 
 class RunState(StrEnum):
     RUNNING = "running"
@@ -177,6 +179,7 @@ class Segment:
     role: str  # "column", "beam" or "brace"
     label: str = ""
     changed: bool = False  # touched by this run's change set
+    ratio: float | None = None  # the member's governing design ratio, when it was designed
 
 
 @dataclass(frozen=True)
@@ -563,6 +566,7 @@ class NoticeKind(StrEnum):
     RUN_FAILED = "run_failed"
     RUN_DONE = "run_done"
     SERVER_ERROR = "server_error"
+    BUDGET = "budget"  # model spend in the budget period reached the warning share of the limit
 
 
 @dataclass(frozen=True)
@@ -689,3 +693,20 @@ class HarnessGateway(Protocol):
     def set_point_policy(self, policy: PointPolicy) -> None: ...
     def release_point(self, point: str, record: str) -> None: ...
     def return_to_shadow(self, point: str) -> None: ...
+
+    # engineering of a run: changes, results, checks and their calculations, programs, revisions, the agent's work
+    def run_engineering(self, run_id: str) -> RunEngineering: ...
+    def restore_revision(self, run_id: str, revision: int, engineer: str) -> None: ...  # D-2: the engineer's decision
+
+    # model usage and cost: tokens per call, priced by the engineer's own prices
+    def usage(self, since: datetime | None = None, run_id: str | None = None) -> Sequence[UsageRecord]: ...
+    def prices(self) -> Sequence[Price]: ...
+    def set_price(self, price: Price) -> None: ...
+    def clear_price(self, provider: str) -> None: ...
+    def budget(self) -> Budget: ...
+    def set_budget(self, budget: Budget) -> None: ...
+    def period_start(self, period: BudgetPeriod) -> datetime: ...  # the window ending now, by the gateway's clock
+
+    # the agent team: the leader is the language model role's provider; executors do the sub-tasks
+    def team(self) -> TeamView: ...
+    def set_team(self, preset: TeamPreset, executors: Sequence[str], *, review: bool) -> None: ...

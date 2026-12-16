@@ -43,6 +43,7 @@ _ICONS: dict[NoticeKind, str] = {
     NoticeKind.RUN_FAILED: "error",
     NoticeKind.RUN_DONE: "task_alt",
     NoticeKind.SERVER_ERROR: "dns",
+    NoticeKind.BUDGET: "payments",
 }
 
 

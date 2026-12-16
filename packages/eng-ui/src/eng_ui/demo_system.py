@@ -13,10 +13,19 @@ import hashlib
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath, PureWindowsPath
 from urllib.parse import urlsplit
 
+from eng_ui.engineering import (
+    Budget,
+    BudgetPeriod,
+    Price,
+    TeamPreset,
+    TeamView,
+    UsageRecord,
+    grand_total,
+)
 from eng_ui.gateway import (
     ROLE_KINDS,
     TEST_REQUESTS,
@@ -68,6 +77,12 @@ _DEMO_PROGRAMS = (
     Found("ETABS", "demo-22", r"C:\demo\ETABS", "etabs-mcp"),
     Found("Revit", "demo-2025", r"C:\demo\Revit", "revit-mcp"),
     Found("SAFE", "demo-22", r"C:\demo\SAFE", "safe-mcp"),
+)
+
+PERIOD_DAYS = {BudgetPeriod.DAY: 1, BudgetPeriod.WEEK: 7, BudgetPeriod.MONTH: 30}
+_DEMO_PRICES = (  # demo prices typed by the demo engineer, per million tokens; demo-local is left without one
+    Price("demo-messages", "demo-messages-model", 3.0, 15.0),
+    Price("demo-openrouter", "demo-decision-model", 0.5, 1.5),
 )
 
 _POINTS = (  # the decision points the three workflows declare (eng_harness workflows/*/_points.py)
@@ -159,6 +174,12 @@ class DemoSystem:
             )
             for name, title, workflow in _POINTS
         }
+        self._usage: list[UsageRecord] = []
+        self._prices: dict[str, Price] = {p.provider: p for p in _DEMO_PRICES}
+        self._budget = Budget()
+        self._team_preset = TeamPreset.SINGLE
+        self._executors: tuple[str, ...] = ()
+        self._review = True
         self._seed_servers()
         self._seed_providers()
 
@@ -510,8 +531,27 @@ class DemoSystem:
             if e.state is ConnState.ERROR and e.checked_at is not None
         ]
 
+    def _budget_notices(self) -> list[Notice]:
+        budget = self._budget
+        if budget.limit is None:
+            return []
+        spent = self.spent()
+        if spent < budget.warn_ratio * budget.limit:
+            return []
+        level = "over" if spent >= budget.limit else "near"
+        since = self._now - timedelta(days=PERIOD_DAYS[budget.period])
+        return [
+            Notice(
+                f"budget:{budget.period.value}:{since:%Y%m%d}:{level}",
+                NoticeKind.BUDGET,
+                self._now,
+                f"{spent:.2f} / {budget.limit:.2f} {budget.currency}",
+                "/usage",
+            )
+        ]
+
     def notices(self) -> Sequence[Notice]:
-        found = sorted(self._server_notices(), key=lambda n: n.at, reverse=True)
+        found = sorted(self._server_notices() + self._budget_notices(), key=lambda n: n.at, reverse=True)
         return tuple(replace(n, read=n.notice_id in self._read) for n in found)
 
     def mark_read(self, notice_id: str | None = None) -> None:
@@ -557,6 +597,11 @@ class DemoSystem:
             raise GatewayError("request timeout: a whole number of milliseconds, 1 or more")
         if draft.max_output_tokens is not None and draft.max_output_tokens < 1:
             raise GatewayError("output limit: 1 token or more")
+        if name in self._executors:
+            if draft.kind not in ROLE_KINDS[ProviderRole.LLM] or draft.max_output_tokens is None:
+                raise GatewayError(f"{name} is an executor of the agent team: it must stay a language model")
+            if self._local_only and not draft.local:
+                raise GatewayError(f"{name} is an executor and local models only is on: it must stay local")
         for role, holder in self._roles.items():
             if holder != name:
                 continue
@@ -585,8 +630,11 @@ class DemoSystem:
         self._provider(name)
         if name in self._roles.values():
             raise GatewayError(f"{name} serves a decision role: assign another provider first")
+        if name in self._executors:
+            raise GatewayError(f"{name} is an executor of the agent team: take it off the team first")
         del self._providers[name]
         self._keys.discard(name)
+        self._prices.pop(name, None)
         self._log("", "settings", "event", f"provider removed: {name} (its key deleted)")
 
     def set_key(self, provider: str, key: str) -> None:
@@ -634,11 +682,14 @@ class DemoSystem:
                 raise GatewayError("a language model needs an output limit: set it on the provider first")
             if self._local_only and not view.local:
                 raise GatewayError(f"local models only is on, and {provider} is not on this computer")
+        elif role is ProviderRole.LLM and self._team_preset is TeamPreset.LEADER_EXECUTOR:
+            raise GatewayError("the agent team needs a leader: switch the team to one model first")
         self._roles[role] = provider
         self._log("", "settings", "event", f"{role.value} role: {provider or 'none'}")
 
     def set_local_only(self, local_only: bool) -> None:
-        remote = [p for p in self._roles.values() if p and not self._providers[p].local]
+        holders = [*self._roles.values(), *self._executors]
+        remote = sorted({p for p in holders if p and not self._providers[p].local})
         if local_only and remote:
             raise GatewayError("not on this computer; assign local providers first: " + ", ".join(remote))
         self._local_only = local_only
@@ -672,6 +723,88 @@ class DemoSystem:
             raise GatewayError(f"no decision point {point}")
         self._points[point] = replace(old, released="")
         self._log("", "settings", "event", f"decision point back in shadow mode: {point}")
+
+    # ---- usage, prices and budget ------------------------------------------------------------------------------------
+    def usage(self, since: datetime | None = None, run_id: str | None = None) -> Sequence[UsageRecord]:
+        found = [r for r in self._usage if (since is None or r.at >= since) and (run_id is None or r.run_id == run_id)]
+        return tuple(sorted(found, key=lambda r: r.at))
+
+    def period_start(self, period: BudgetPeriod) -> datetime:
+        return self._now - timedelta(days=PERIOD_DAYS[period])
+
+    def spent(self) -> float:
+        """Priced spend in the budget period, ending now."""
+        since = self.period_start(self._budget.period)
+        return grand_total(list(self.usage(since)), self._prices).cost
+
+    def prices(self) -> Sequence[Price]:
+        return tuple(sorted(self._prices.values(), key=lambda p: p.provider))
+
+    def set_price(self, price: Price) -> None:
+        provider = self._provider(price.provider)
+        if price.input_per_mtok < 0 or price.output_per_mtok < 0:
+            raise GatewayError("prices: 0 or more per million tokens")
+        currency = price.currency.strip().upper()
+        if not re.fullmatch(r"[A-Z]{3}", currency):
+            raise GatewayError("currency: a three-letter code such as USD or SAR")
+        if self._budget.limit is not None and currency != self._budget.currency:
+            raise GatewayError(f"the budget is in {self._budget.currency}: price in the same currency")
+        others = {p.currency for p in self._prices.values() if p.provider != price.provider}
+        if others and currency not in others:
+            raise GatewayError(f"the other prices are in {', '.join(sorted(others))}: use one currency")
+        self._prices[price.provider] = replace(price, model=provider.model, currency=currency)
+        self._log(
+            "",
+            "settings",
+            "event",
+            f"price for {price.provider}: {price.input_per_mtok:g} in, {price.output_per_mtok:g} out per million "
+            f"tokens ({currency})",
+        )
+
+    def clear_price(self, provider: str) -> None:
+        self._provider(provider)
+        self._prices.pop(provider, None)
+        self._log("", "settings", "event", f"price cleared for {provider}: its usage shows as not priced")
+
+    def budget(self) -> Budget:
+        return self._budget
+
+    def set_budget(self, budget: Budget) -> None:
+        if budget.limit is not None and budget.limit <= 0:
+            raise GatewayError("spend limit: more than 0, or none")
+        if not 0 < budget.warn_ratio <= 1:
+            raise GatewayError("warn at: a share above 0 and up to 1 (100 %)")
+        currencies = {p.currency for p in self._prices.values()}
+        if budget.limit is not None and currencies and budget.currency not in currencies:
+            raise GatewayError(f"the prices are in {', '.join(sorted(currencies))}: set the limit in the same currency")
+        self._budget = budget
+        shown = "none" if budget.limit is None else f"{budget.limit:g} {budget.currency} per {budget.period.value}"
+        self._log("", "settings", "event", f"spend limit: {shown}")
+
+    # ---- agent team -------------------------------------------------------------------------------------------------
+    def team(self) -> TeamView:
+        return TeamView(self._team_preset, self._roles[ProviderRole.LLM], self._executors, self._review)
+
+    def set_team(self, preset: TeamPreset, executors: Sequence[str], *, review: bool) -> None:
+        chosen = tuple(dict.fromkeys(e for e in executors if e))
+        if preset is TeamPreset.SINGLE:
+            chosen = ()
+        else:
+            if not self._roles[ProviderRole.LLM]:
+                raise GatewayError("assign the language model role first: its provider leads the team")
+            if not chosen:
+                raise GatewayError("choose at least one executor")
+            for name in chosen:
+                view = self._provider(name)
+                if view.kind not in ROLE_KINDS[ProviderRole.LLM]:
+                    raise GatewayError(f"{name} is a {view.kind.value} provider: an executor must be a language model")
+                if view.max_output_tokens is None:
+                    raise GatewayError(f"{name} has no output limit: set it on the provider first")
+                if self._local_only and not view.local:
+                    raise GatewayError(f"local models only is on, and {name} is not on this computer")
+        self._team_preset, self._executors, self._review = preset, chosen, review
+        shown = ", ".join(chosen) or "none"
+        self._log("", "settings", "event", f"agent team: {preset.value}; executors {shown}; review {review}")
 
     # ---- system check -----------------------------------------------------------------------------------------------
     def doctor(self) -> Sequence[DoctorRow]:

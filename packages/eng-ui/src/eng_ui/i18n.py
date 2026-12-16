@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from eng_ui.i18n_engineering import ENGINEERING_LABELS
 from eng_ui.i18n_setup import SETUP_LABELS
 from eng_ui.i18n_setup import Lang as Lang
 
@@ -155,6 +156,7 @@ LABELS: dict[str, dict[Lang, str]] = {
     "mode.production": {"ar": "إنتاجي", "en": "Production"},
 }
 LABELS.update(SETUP_LABELS)
+LABELS.update(ENGINEERING_LABELS)
 
 
 def t(key: str, lang: Lang, **values: object) -> str:

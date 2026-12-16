@@ -45,6 +45,17 @@ from eng_ui.screens._common import (
 )
 from eng_ui.screens.ask import ask_card
 from eng_ui.screens.previews import preview_cards
+from eng_ui.screens.run_engineering import (
+    ACTOR_ICONS,
+    TABS,
+    agent_panel,
+    changes_panel,
+    checks_panel,
+    programs_panel,
+    quantities_panel,
+    results_panel,
+    usage_panel,
+)
 
 _LIVE = (RunState.RUNNING, RunState.WAITING)
 TASK_ICONS = {
@@ -260,10 +271,10 @@ def run_view(ctx: UiContext, run_id: str) -> None:
     def report() -> None:
         ui.download.content(gw.report_html(run_id), f"{run_id}-report.html", media_type="text/html")
 
-    shown: dict[str, object] = {"state": None}
+    shown: dict[str, object] = {"state": None, "tab": "overview"}
 
     def current() -> object:
-        return (gw.run(run_id), tuple(gw.previews(run_id)))
+        return (gw.run(run_id), tuple(gw.previews(run_id)), gw.run_engineering(run_id) if gw.run(run_id) else None)
 
     @ui.refreshable
     def body() -> None:
@@ -309,18 +320,65 @@ def run_view(ctx: UiContext, run_id: str) -> None:
                 ui.label(ctx.tr("run.signed_by", name=detail.signed_by, at=stamp(detail.signed_at))).classes(
                     "eng-small eng-muted"
                 )
+            eng = gw.run_engineering(run_id)
+            if eng.active is not None:
+                team = gw.team()
+                with ui.row().classes("items-center gap-2").mark("run-active"):
+                    ui.icon(ACTOR_ICONS[eng.active]).classes("eng-accent")
+                    ui.label(ctx.tr("eng.agent.now", actor=ctx.tr(f"actor.{eng.active.value}"))).classes("eng-small")
+                    if eng.active.value in ("leader", "executor"):
+                        mono(team.provider_of(eng.active), muted=True).classes("eng-small")
+
+        made: dict[str, ui.tab] = {}
+
+        def keep(event: object) -> None:
+            value = getattr(event, "value", None)  # a name from the page, the tab element when set from here
+            shown["tab"] = (
+                value if isinstance(value, str) else next((n for n, t in made.items() if t is value), "overview")
+            )
+
+        with (
+            ui.tabs(on_change=keep)
+            .props("dense no-caps align=left")
+            .classes("eng-tabs w-full q-mt-md")
+            .mark("run-tabs") as tabs
+        ):
+            for name in TABS:
+                made[name] = ui.tab(name, label=ctx.tr(f"eng.tab.{name}")).mark(f"tab-{name}")
+        opened = made.get(str(shown["tab"]), made["overview"])
+        tabs.value = opened
+        with ui.tab_panels(tabs, value=opened).classes("w-full eng-tab-panels"):
+            with ui.tab_panel("overview").classes("q-px-none"):
+                _overview(ctx, run_id, detail, live, body.refresh)
+            with ui.tab_panel("changes").classes("q-px-none"):
+                changes_panel(ctx, run_id, eng)
+            with ui.tab_panel("results").classes("q-px-none"):
+                results_panel(ctx, eng)
+            with ui.tab_panel("checks").classes("q-px-none"):
+                checks_panel(ctx, run_id, eng)
+            with ui.tab_panel("programs").classes("q-px-none"):
+                programs_panel(ctx, run_id, eng, body.refresh)
+            with ui.tab_panel("agent").classes("q-px-none"):
+                agent_panel(ctx, eng)
+            with ui.tab_panel("quantities").classes("q-px-none"):
+                quantities_panel(ctx, eng)
+            with ui.tab_panel("usage").classes("q-px-none"):
+                usage_panel(ctx, run_id)
+
+    def _overview(ctx: UiContext, run_id: str, detail: RunDetail, live: bool, refresh: Callable[[], object]) -> None:
+        s = detail.summary
         _goal(ctx, detail)
         for request_id in detail.inputs:
             view = gw.input_request(request_id)
             if view is not None:
-                ask_card(ctx, view, body.refresh, compact=True)
+                ask_card(ctx, view, refresh, compact=True)
         for question in detail.reconcile:
-            _reconcile(ctx, run_id, question, body.refresh)
+            _reconcile(ctx, run_id, question, refresh)
 
         section(ctx.tr("col.step"))
         with card().classes("gap-0 q-py-sm"):
             for step in detail.steps:
-                _step_row(ctx, run_id, live, step, body.refresh)
+                _step_row(ctx, run_id, live, step, refresh)
 
         previews = gw.previews(run_id)
         if previews:
@@ -335,20 +393,20 @@ def run_view(ctx: UiContext, run_id: str) -> None:
                         ctx.tr("run.pause"),
                         kind="secondary",
                         icon="pause",
-                        on_click=lambda: act(ctx, lambda: gw.request_stop(run_id, StopMode.PAUSE), body.refresh),
+                        on_click=lambda: act(ctx, lambda: gw.request_stop(run_id, StopMode.PAUSE), refresh),
                     )
                     button(
                         ctx.tr("run.cancel"),
                         kind="danger",
                         icon="stop",
-                        on_click=lambda: act(ctx, lambda: gw.request_stop(run_id, StopMode.CANCEL), body.refresh),
+                        on_click=lambda: act(ctx, lambda: gw.request_stop(run_id, StopMode.CANCEL), refresh),
                     )
                 else:
                     button(
                         ctx.tr("run.resume"),
                         kind="primary",
                         icon="play_arrow",
-                        on_click=lambda: act(ctx, lambda: gw.resume(run_id), body.refresh),
+                        on_click=lambda: act(ctx, lambda: gw.resume(run_id), refresh),
                     )
 
     def follow() -> None:

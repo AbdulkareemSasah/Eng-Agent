@@ -53,3 +53,40 @@ change. Each item below is its own work item.
     members the run changed marked (etabs-mcp, safe-mcp, sap2000-mcp). Each export is a result in the result store
     with its media type, source server and step, and `previews()` lists them. Linked, the byte route keeps the sandbox
     and no-sniff headers and serves only from the run folder. A native DXF view (no conversion) is a later item.
+13. **The engineering of a run.** `run_engineering(run_id)` returns `eng_ui.engineering.RunEngineering`, one record
+    per harness kind so the linked gateway translates and does not design:
+    - *Changes:* `harness.model_diff/1` (per property before, after and unit) and the write tools' `change_set`;
+      edits found in the model that the run did not write show as the engineer's (the D-1 diff).
+    - *Results:* `harness.analysis_summary/1` (governing drift per direction against the basis `limits.drift_ratio`),
+      SAFE soil pressure and settlement, displacements, and host messages (`etabs_get_analysis_messages`,
+      `revit_get_model_warnings`).
+    - *Checks:* `eng_contract.verdicts.Verdict` per member (check id `<pack>.<clause_token>.<name>`) and
+      `eng_contract.trace.Trace` per check (inputs, cited constants, steps with formula and source). Host verdicts
+      (ETABS P-M-M) are shown as the program's own, never as a code-pack check. SBC 304 checks stay
+      `needs_engineer` with `SBC_CLAUSE_UNCONFIRMED` until the owner confirms the clauses in the pack.
+    - *Calculation note:* the page and its HTML download are a draft view built from the traces. The signed note is
+      sasaah-calc-note's output; linked, the page shows that document when it exists.
+    - *Programs and revisions:* model status per host (revision, fingerprint, dirty), the ETABS to SAFE hand-off
+      (`safe_import_etabs_reactions`) and the Revit map (`harness.frame_element_map/1`), and `model_saved` events.
+    - *Gates, assumptions, task log:* `approval_requested`, `check_enforced`, `run_escalated`; `basis.design_basis/1`
+      fields (value, unit, source, confirmed, citation) and the result lineage; the ADR-0034 task log.
+    - *Raw tool calls:* the oplog, redacted as the audit log is.
+    - *Quantities, schedules, alternatives:* Revit quantities, `harness.footing_schedule/1`, column types, and the
+      options of a decision point (`footing_fix_strategy`) with their measures.
+14. **Restoring a revision.** The screen's Restore calls `restore_revision`, refused while the run writes. Linked,
+    it is the D-2 restore of a saved revision for ETABS and SAFE, and a Revit checkpoint for Revit, under the
+    engineer's name in the journal. Undo of a single write does not exist in the harness and is not offered.
+15. **Usage and cost.** `usage()` needs a token count per model call (step, role, provider, model, tokens in and out)
+    in the journal. Spec 0009 lists token and cost tracking as a non-goal, so this needs a spec change first. Prices
+    are typed in by the engineer per provider (providers are free, so nothing is looked up); a provider without a
+    price shows its tokens and "not priced", and totals that include it are a lower bound. The spend limit only
+    alerts here; stopping a run at the limit needs the engine.
+16. **Leader and executor.** `team()` and `set_team()` keep the leader as the language-model role's provider, so the
+    two settings cannot disagree. The harness runs one model per role today: a leader that plans, hands sub-tasks to
+    executors and reviews their results needs a harness design (an ADR, the plan and handoff records in the journal,
+    and the review rule) before the handoffs and the per-role usage can be real.
+17. **Display bands.** The D/C colors (green below 0.85, amber to 1.00, red above) are a display band of the screens
+    only (`NEAR_LIMIT`), not a design limit; a check passes or fails by its pack, never by the color.
+18. **The phase-1 guardrail.** ADR-0027 keeps phase 1 read-only except approve, reject and sign, with no model view.
+    Restore, the team settings, prices and the 3D model view go beyond it: the owner decides whether they ship in
+    phase 1 or wait for phase 2.

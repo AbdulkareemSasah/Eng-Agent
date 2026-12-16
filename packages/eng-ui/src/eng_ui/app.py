@@ -30,10 +30,12 @@ from eng_ui.screens.previews import SCRIPT as VIEWER_SCRIPT
 from eng_ui.screens.previews import preview_page, results, serve_previews
 from eng_ui.screens.programs import programs
 from eng_ui.screens.providers import provider, provider_new, providers
+from eng_ui.screens.run_engineering import calc_note_page
 from eng_ui.screens.run_setup import run_setup
 from eng_ui.screens.run_view import run_view
 from eng_ui.screens.settings import settings
 from eng_ui.screens.system import doctor, profile, welcome, workflows
+from eng_ui.screens.usage import usage_page
 from eng_ui.security import LaunchTokenMiddleware, new_token
 
 ROUTES: dict[str, Callable[..., None]] = {
@@ -41,6 +43,7 @@ ROUTES: dict[str, Callable[..., None]] = {
     "/runs/new": run_setup,
     "/runs/{run_id}": run_view,
     "/runs/{run_id}/sign-off": sign_off,
+    "/runs/{run_id}/calc-note": calc_note_page,
     "/approvals/{request_id}": approval,
     "/inputs/{request_id}": input_request,
     "/audit": audit,
@@ -57,6 +60,7 @@ ROUTES: dict[str, Callable[..., None]] = {
     "/providers/new": provider_new,
     "/providers/{name}": provider,
     "/decisions": decisions,
+    "/usage": usage_page,
     "/profile": profile,
     "/doctor": doctor,
     "/welcome": welcome,
@@ -70,6 +74,7 @@ _NAV = (  # (group label, items)
             ("results.title", "/results", "photo_library"),
             ("workflows.title", "/workflows", "account_tree"),
             ("nav.audit", "/audit", "history"),
+            ("usage.title", "/usage", "payments"),
         ),
     ),
     (

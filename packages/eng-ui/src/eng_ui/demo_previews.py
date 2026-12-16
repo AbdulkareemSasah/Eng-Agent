@@ -20,17 +20,34 @@ CHANGED = {("B", "2"), ("C", "2")}  # the demo change set touches these columns
 _LETTERS = "ABCD"
 
 
-def frames() -> tuple[Segment, ...]:
-    """Columns at every grid point and story, and beams along both grid directions at each floor."""
+CHANGED_BEAM = "demo-B12-S2"  # grid line 2, from A to B, under the floor at 7.0 m
+
+
+def frames(ratios: dict[str, float] | None = None) -> tuple[Segment, ...]:
+    """Columns at every grid point and story, and beams along both grid directions at each floor. ``ratios`` gives a
+    member's governing design ratio by its label, for the view that colors members by it."""
+    found = ratios or {}
     out: list[Segment] = []
     for ix, x in enumerate(_X):
         for iy, y in enumerate(_Y):
             grid = (_LETTERS[ix], str(iy + 1))
+            label = f"demo-C{grid[0]}{grid[1]}"
             for z0, z1 in pairwise(_Z):
-                out.append(Segment((x, y, z0), (x, y, z1), "column", f"demo-C{grid[0]}{grid[1]}", grid in CHANGED))
-    for z in _Z[1:]:
-        for y in _Y:
-            out += [Segment((x0, y, z), (x1, y, z), "beam") for x0, x1 in pairwise(_X)]
+                out.append(Segment((x, y, z0), (x, y, z1), "column", label, grid in CHANGED, found.get(label)))
+    for story, z in enumerate(_Z[1:], 1):
+        for iy, y in enumerate(_Y):
+            for ix, (x0, x1) in enumerate(pairwise(_X)):
+                label = f"demo-B{ix + 1}{ix + 2}-S{story}" if iy == 1 else ""
+                out.append(
+                    Segment(
+                        (x0, y, z),
+                        (x1, y, z),
+                        "beam",
+                        label,
+                        label == CHANGED_BEAM,
+                        found.get(label) if label else None,
+                    )
+                )
         for x in _X:
             out += [Segment((x, y0, z), (x, y1, z), "beam") for y0, y1 in pairwise(_Y)]
     return tuple(out)
