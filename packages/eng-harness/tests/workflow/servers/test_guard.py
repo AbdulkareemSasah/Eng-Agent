@@ -857,3 +857,69 @@ def test_sap2000_close_after_session_loss_terminates(tmp_path: Path, control: Pa
         assert inspector.terminated == [ProcessIdentity(started.pid, "t1", SAP2000_EXE)]
 
     _sap2000_run(tmp_path, control, body)
+
+
+# ---- Blocker 5: a shared run_dir's left_open.json is merged, never clobbered by another section ----
+# In a multi-section run every child shares `run_dir`, so `hosts/left_open.json` may already hold
+# another guard's (or EtabsHostPort's) entries. Closing SAFE must keep those rows and only
+# add/remove its own.
+
+
+class _StubSessions:
+    """Sessions stand-in for a guard with no recorded launches: `_exit` never reaches a call."""
+
+    def role_session(self, server: str, role: str) -> int:
+        """Session counter of the role."""
+        return 0
+
+    async def call(
+        self, server: str, role: str, tool: str, arguments: Mapping[str, Any], effect: CallEffect
+    ) -> types.CallToolResult:
+        """Never called: no launch was recorded, so there is nothing to exit gracefully."""
+        raise AssertionError(f"unexpected sessions call: {tool}")
+
+
+def _seeded_run_dir(tmp_path: Path, etabs_entry: dict[str, Any]) -> tuple[Path, Path]:
+    """A run_dir whose `hosts/left_open.json` already lists a visible ETABS instance."""
+    run_dir = tmp_path / "run"
+    listing = run_dir / "hosts" / "left_open.json"
+    listing.parent.mkdir(parents=True)
+    listing.write_text(json.dumps([etabs_entry]))
+    return run_dir, listing
+
+
+def test_left_open_preserves_other_entry_on_clean_exit_and_empty_close(tmp_path: Path) -> None:
+    etabs_entry = {"pid": 101, "started_at": "e1", "program": ETABS}
+    run_dir, listing = _seeded_run_dir(tmp_path, etabs_entry)
+    guard = ProcessGuard(FakeInspector(), run_dir, host_exes=[SAFE_EXE])  # SAFE already exited: pid not running
+    safe = StartedInstance(pid=202, started_at="s1", program=SAFE_EXE, visible=True)
+    sessions = _StubSessions()
+
+    async def scenario() -> None:
+        assert await guard.close_started(sessions, [safe]) == []  # clean exit removes nothing of ETABS's
+        assert json.loads(listing.read_text()) == [etabs_entry]
+        assert await guard.close_started(sessions, []) == []  # started nothing: listing untouched
+        assert json.loads(listing.read_text()) == [etabs_entry]
+
+    anyio.run(scenario)
+
+
+def test_left_open_merges_own_entry_and_removes_only_it(tmp_path: Path) -> None:
+    etabs_entry = {"pid": 101, "started_at": "e1", "program": ETABS}
+    safe_entry = {"pid": 202, "started_at": "s1", "program": SAFE_EXE}
+    run_dir, listing = _seeded_run_dir(tmp_path, etabs_entry)
+    inspector = FakeInspector()
+    inspector.running[202] = ProcessIdentity(202, "s1", SAFE_EXE)  # SAFE visible and still running
+    guard = ProcessGuard(inspector, run_dir, host_exes=[SAFE_EXE])
+    safe = StartedInstance(pid=202, started_at="s1", program=SAFE_EXE, visible=True)
+    sessions = _StubSessions()
+
+    async def scenario() -> None:
+        assert await guard.close_started(sessions, [safe]) == [safe]  # visible SAFE left open, listed beside ETABS
+        assert json.loads(listing.read_text()) == [etabs_entry, safe_entry]
+
+        del inspector.running[202]  # SAFE exits; closing again removes only SAFE's row
+        assert await guard.close_started(sessions, [safe]) == []
+        assert json.loads(listing.read_text()) == [etabs_entry]
+
+    anyio.run(scenario)
