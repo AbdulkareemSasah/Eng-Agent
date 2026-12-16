@@ -2359,6 +2359,7 @@ def _write_idea_statica(
     commit: str,
     host_instance: str | None = None,
     service_url: str | None = "http://127.0.0.1:5000",
+    lock: str = _IDEA_STATICA_LOCK,
 ) -> None:
     """Minimal `[servers.idea]` section for idea-statica-mcp (spec 0020 section 4.2)."""
     args = ["--timeout-fast", "5", "--timeout-normal", "30", "--timeout-long", "7200"]
@@ -2378,7 +2379,7 @@ def _write_idea_statica(
         "client_grace_s = 5",
         "max_restarts_per_run = 1",
         "shutdown_grace_s = 5",
-        f'build = {{ server_commit = "{commit}", uv_lock_sha256 = "{_IDEA_STATICA_LOCK}", version = "0.1.0" }}',
+        f'build = {{ server_commit = "{commit}", uv_lock_sha256 = "{lock}", version = "0.1.0" }}',
         'host_key = "idea"',
         "audit_log = false",
         "",
@@ -2656,6 +2657,91 @@ def test_idea_statica_section(tmp_path: Path) -> None:
     code, gone = _run(doctor, config, deps, json_output=False, show_paths=False)
     assert code == 1
     assert "fail | server executable idea |" in gone
+
+
+def test_idea_statica_pinned_build_reads_the_checkout(tmp_path: Path) -> None:
+    """Lane 20: the idea-statica-mcp pinned-build row compares the entry-point checkout HEAD and
+    `uv.lock` with the pin (fail closed outside a checkout), warns for an interpreter section,
+    and still runs under `--no-servers`."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist
+
+    checkout, head, lock = _git_checkout(tmp_path / "idea-checkout")
+    entry = checkout / ".venv" / "Scripts" / "idea-statica-mcp.exe"
+    entry.parent.mkdir(parents=True)
+    entry.write_bytes(b"")
+    allow = idea_statica_mcp_allowlist("legacy21").model_copy(update={"sasaah_commit": head})
+    install = tmp_path / "IDEA"
+    install.mkdir()
+    home = tmp_path / "home"
+    (home / ".local" / "state" / "eng" / "locks").mkdir(parents=True)
+    config = tmp_path / "harness.toml"
+    schemas, status = _idea_statica_schemas("legacy21"), _idea_statica_status("legacy21")
+
+    def run_with(*, no_servers: bool = False) -> tuple[int, str]:
+        facts = {("idea", "main"): doctor.RoleFacts(dict(schemas), status, None)}
+        hosts = _NeverRoles() if no_servers else _Roles(facts)
+        deps = _deps(
+            doctor,
+            home,
+            programs=_Dirs({str(install)}),
+            roles=hosts,
+            allowlist_for=lambda _adapter: allow,
+            inspector=_Procs({}),
+        )
+        return _run(doctor, config, deps, json_output=False, show_paths=False, no_servers=no_servers)
+
+    def write(command: str, *, commit: str = head, pin_lock: str = lock) -> None:
+        _write_idea_statica(
+            config,
+            command,
+            str(install),
+            route="legacy21",
+            commit=commit,
+            host_instance="21.1",
+            service_url=None,
+            lock=pin_lock,
+        )
+
+    write(str(entry))
+    code, table = run_with()
+    assert code == 0, table
+    assert "ok | idea-statica-mcp pinned build idea |" in table
+
+    code, table = run_with(no_servers=True)
+    assert code == 0, table
+    assert "ok | idea-statica-mcp pinned build idea |" in table
+
+    write(str(entry), commit="0" * 40)
+    allow = allow.model_copy(update={"sasaah_commit": "0" * 40})
+    code, table = run_with()
+    assert code == 1
+    assert "fail | idea-statica-mcp pinned build idea |" in table
+    assert "checkout HEAD differs" in table
+    allow = allow.model_copy(update={"sasaah_commit": head})
+
+    write(str(entry), pin_lock="0" * 64)
+    code, table = run_with()
+    assert code == 1
+    assert "fail | idea-statica-mcp pinned build idea |" in table
+    assert "uv.lock SHA-256 differs" in table
+
+    outside = tmp_path / "elsewhere" / ".venv" / "Scripts" / "idea-statica-mcp.exe"
+    outside.parent.mkdir(parents=True)
+    outside.write_bytes(b"")
+    write(str(outside))
+    code, table = run_with()
+    assert code == 1
+    assert "fail | idea-statica-mcp pinned build idea |" in table
+    assert "checkout cannot be found" in table
+
+    interpreter = checkout / ".venv" / "Scripts" / "python.exe"
+    interpreter.write_bytes(b"")
+    write(str(interpreter))
+    code, table = run_with()
+    assert code == 0, table
+    assert "warn | idea-statica-mcp pinned build idea |" in table
+    assert "checkout not checked: the section runs an interpreter, not a server entry point" in table
 
 
 def test_idea_statica_no_servers(tmp_path: Path) -> None:

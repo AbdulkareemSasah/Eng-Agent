@@ -441,6 +441,36 @@ def check_etabs_mcp_build(
     return base.model_copy(update={"build": build, "ok": reason is None, "reason": reason})
 
 
+def check_idea_statica_mcp_build(
+    server: str,
+    pin: BuildPin,
+    want: BuildExpectation,
+    seen: Observed,
+    checkout: CheckoutObserved | None,
+    minimum: str = "",
+    *,
+    product: str | None = None,
+    fail_closed: bool = False,
+) -> ServerCheck:
+    """Compare a started idea-statica-mcp server and its checkout with the pin (spec 0020 section 4.3).
+
+    The lane-20 twin of `check_etabs_mcp_build`: with a checkout (`--project`, or the installed
+    entry point inside a checkout's `.venv`), its HEAD must equal the pinned commit and its
+    `uv.lock` hash the pinned hash, named first as in the safe-mcp check; `fail_closed` fails a
+    section that must name a checkout but named none. The IDEA route checks of `check_build`
+    (backend, refused/unknown tools) run unchanged.
+    """
+    base = check_build(server, pin, want, seen, minimum, product=product or want.product)
+    if checkout is None:
+        if fail_closed:
+            return base.model_copy(update={"ok": False, "reason": CHECKOUT_NOT_FOUND_REASON})
+        return base
+    commit = pin.server_commit or pin.sasaah_commit
+    reason = checkout_pin_reason(commit, pin.uv_lock_sha256, checkout) or base.reason
+    build = f"{(commit or '')[:12]}+{(pin.uv_lock_sha256 or '')[:12]}"
+    return base.model_copy(update={"build": build, "ok": reason is None, "reason": reason})
+
+
 def sap2000_checkout_path(args: tuple[str, ...], command: str = "") -> Path | None:
     """The checkout a sap2000-mcp section launches from: the `--project` value in its `args`
     (`uv run --project <checkout> sap2000-mcp`, spec 0018 section 4.1), or the checkout holding the

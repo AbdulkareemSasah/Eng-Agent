@@ -593,9 +593,23 @@ def _idea_statica_checks(
     lock = server.build.uv_lock_sha256
     version = server.build.version or server.build.server_info_version
     build = f"commit {commit}, version {version}, uv_lock_sha256 {lock}"
+    problems: list[str] = []
     if commit != expected:
-        build += f", expected {expected}" if expected else ", no allowlist is packaged for this adapter"
-    rows = [_row(f"idea-statica-mcp pinned build {name}", "ok" if commit == expected and lock else "fail", build)]
+        problems.append(f"expected {expected}" if expected else "no allowlist is packaged for this adapter")
+    if not lock:
+        problems.append("uv_lock_sha256 is not recorded in the pin")
+    # Lane 20: the pinned-build row also compares the `--project`/entry-point checkout with the pin.
+    checkout_problems, interpreter = _pinned_checkout(commit is not None and lock is not None, commit, lock, server)
+    problems.extend(checkout_problems)
+    if problems:
+        build = f"{build}; {'; '.join(problems)}"
+        pinned_status = "fail"
+    elif interpreter:
+        build = f"{build}; {INTERPRETER_CHECKOUT_DETAIL}"
+        pinned_status = "warn"
+    else:
+        pinned_status = "ok"
+    rows = [_row(f"idea-statica-mcp pinned build {name}", pinned_status, build)]
     status_row, info = _idea_statica_status(name, server, facts, no_servers)
     rows.append(status_row)
     rows.append(_standalone_fingerprint(name, role, facts, allowlist, no_servers))

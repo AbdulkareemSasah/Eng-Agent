@@ -1153,3 +1153,67 @@ def test_etabs_mcp_checkout_pin(tmp_path: Path) -> None:
     assert requires_standalone_checkout(str(interpreter), ()) is False
     assert standalone_checkout(str(interpreter), ()) is None
     assert check_etabs_mcp_build("etabs_mcp", pin, want, seen, None).ok is True
+
+
+def test_idea_statica_mcp_checkout_pin(tmp_path: Path) -> None:
+    """Lane 20: the idea-statica-mcp pin is compared with the `--project`/entry-point checkout,
+    fail closed outside one; the interpreter form keeps the shared (route) checks unchanged."""
+    from eng_harness.servers._buildcheck import (
+        CHECKOUT_NOT_FOUND_REASON,
+        check_idea_statica_mcp_build,
+        is_interpreter_command,
+        observe_checkout,
+        requires_standalone_checkout,
+        standalone_checkout,
+    )
+
+    checkout, entry, head, lock = _entry_point_checkout(tmp_path / "checkout", "idea-statica-mcp.exe")
+    tools = _idea_statica_schemas("legacy21")
+    want = BuildExpectation(
+        sasaah_commit=head,
+        also_tested_commits=(),
+        tool_fingerprint=tool_list_fingerprint(tools),
+        tool_names=frozenset(tools),
+        product="IDEA",
+        status_tool="idea_get_server_info",
+        route="legacy21",
+        expected_backend="legacy21",
+    )
+    seen = _idea_statica_seen("legacy21", want)
+    pin = _idea_statica_pin().model_copy(update={"server_commit": head, "sasaah_commit": head, "uv_lock_sha256": lock})
+    observed = observe_checkout(checkout)
+    assert standalone_checkout(str(entry), ()) == checkout.resolve()
+    assert requires_standalone_checkout(str(entry), ()) is True
+    ok = check_idea_statica_mcp_build("idea", pin, want, seen, observed, fail_closed=True)
+    assert ok.ok is True, ok.reason
+    assert ok.build == f"{head[:12]}+{lock[:12]}"
+
+    stale_head = pin.model_copy(update={"server_commit": OTHER_COMMIT, "sasaah_commit": OTHER_COMMIT})
+    failed = check_idea_statica_mcp_build("idea", stale_head, want, seen, observed, fail_closed=True)
+    assert failed.ok is False
+    assert failed.reason == "checkout HEAD differs from the pinned commit"
+
+    stale_lock = pin.model_copy(update={"uv_lock_sha256": "0" * 64})
+    failed = check_idea_statica_mcp_build("idea", stale_lock, want, seen, observed, fail_closed=True)
+    assert failed.ok is False
+    assert failed.reason == "uv.lock SHA-256 differs from the pinned build or cannot be read"
+
+    outside = tmp_path / "elsewhere" / ".venv" / "Scripts" / "idea-statica-mcp.exe"
+    outside.parent.mkdir(parents=True)
+    outside.write_bytes(b"")
+    assert standalone_checkout(str(outside), ()) is None
+    assert requires_standalone_checkout(str(outside), ()) is True
+    failed = check_idea_statica_mcp_build("idea", pin, want, seen, None, fail_closed=True)
+    assert failed.ok is False
+    assert failed.reason == CHECKOUT_NOT_FOUND_REASON
+
+    project_args = ("run", "--project", str(checkout), "idea-statica-mcp")
+    assert standalone_checkout("uv", project_args) == checkout
+    assert requires_standalone_checkout("uv", project_args) is True
+    assert check_idea_statica_mcp_build("idea", pin, want, seen, observed, fail_closed=True).ok is True
+
+    interpreter = checkout / ".venv" / "Scripts" / "python.exe"
+    interpreter.write_bytes(b"")
+    assert is_interpreter_command(str(interpreter), ()) is True
+    assert requires_standalone_checkout(str(interpreter), ()) is False
+    assert check_idea_statica_mcp_build("idea", pin, want, seen, None).ok is True
