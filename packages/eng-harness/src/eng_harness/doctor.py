@@ -35,10 +35,16 @@ from eng_harness.adapters.sap2000_mcp import sap2000_mcp_allowlist
 from eng_harness.errors import ToolFailed
 from eng_harness.servers import CallEffect, ServerManager, ServersConfig, load_servers_config
 from eng_harness.servers._buildcheck import (
+    CHECKOUT_NOT_FOUND_REASON,
+    INTERPRETER_CHECKOUT_DETAIL,
     CheckoutObserved,
+    checkout_pin_reason,
+    is_interpreter_command,
     observe_checkout,
+    requires_standalone_checkout,
     safe_checkout_path,
     sap2000_checkout_path,
+    standalone_checkout,
     tool_list_fingerprint,
 )
 from eng_harness.servers._config import ServerConfig, _flag_value
@@ -316,6 +322,29 @@ def _prod(status: Mapping[str, Any]) -> str:
 
 def _row(name: str, status: str, detail: str) -> Check:
     return Check(name=name, status=status, detail=detail)
+
+
+def _pinned_checkout(
+    owner_pinned: bool, commit: str | None, lock: str | None, server: ServerConfig
+) -> tuple[tuple[str, ...], bool]:
+    """The checkout-versus-pin problems of an owner-pinned section, and whether it runs an interpreter.
+
+    Lane 20: a section launching through `--project` or naming a server entry point in a `.venv`
+    folder must name a checkout whose HEAD and `uv.lock` match the pin (fail closed when none is
+    found); an interpreter section (`python*`/`uv` without `--project`) is only warned about, and
+    a plain installed-package command keeps today's row.
+    """
+    if not owner_pinned:
+        return (), False
+    if is_interpreter_command(server.command, server.args):
+        return (), True
+    if not requires_standalone_checkout(server.command, server.args):
+        return (), False
+    path = standalone_checkout(server.command, server.args)
+    if path is None:
+        return (CHECKOUT_NOT_FOUND_REASON,), False
+    reason = checkout_pin_reason(commit, lock, observe_checkout(path))
+    return ((reason,) if reason is not None else ()), False
 
 
 def _standalone_command(title: str, shown: str, path: Path, which: Callable[[str], str | None]) -> Check:
@@ -666,10 +695,23 @@ def _etabs_checks(
     pin, and the live tool list against the allowlist instead.
     """
     commit, expected = server.build.sasaah_commit, allowlist.sasaah_commit if allowlist is not None else None
+    lock = server.build.uv_lock_sha256
     build = f"server commit {commit}"
+    problems: list[str] = []
     if commit != expected:
-        build += f", expected {expected}" if expected else ", no allowlist is packaged for this adapter"
-    rows = [_row(f"ETABS pinned build {name}", "ok" if commit == expected else "fail", build)]
+        problems.append(f"expected {expected}" if expected else "no allowlist is packaged for this adapter")
+    # Lane 20: the pinned-build row also compares the `--project`/entry-point checkout with the pin.
+    checkout_problems, interpreter = _pinned_checkout(commit is not None and lock is not None, commit, lock, server)
+    problems.extend(checkout_problems)
+    if problems:
+        build = f"{build}, {'; '.join(problems)}"
+        pinned_status = "fail"
+    elif interpreter:
+        build = f"{build}; {INTERPRETER_CHECKOUT_DETAIL}"
+        pinned_status = "warn"
+    else:
+        pinned_status = "ok"
+    rows = [_row(f"ETABS pinned build {name}", pinned_status, build)]
     status_name = f"{_ETABS_STATUS_TOOL} {name}"
     if no_servers:
         return [

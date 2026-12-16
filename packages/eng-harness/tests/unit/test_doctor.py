@@ -657,16 +657,23 @@ def _write_etabs(
     version: str,
     lock: str = "1" * 64,
     host_key: str = "etabs",
+    project: str | None = None,
 ) -> None:
     """Minimal `[servers.etabs_mcp]` section (spec 0016 section 4.2)."""
+    serve_args = (
+        f'["run", "--project", {json.dumps(project)}, "etabs-mcp", "serve", "--toolsets", "core,read", '
+        '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"]'
+        if project is not None
+        else '["serve", "--toolsets", "core,read", "--timeout-fast", "10", "--timeout-normal", "60", '
+        '"--timeout-long", "7200"]'
+    )
     path.write_text(
         "\n".join(
             [
                 "[servers.etabs_mcp]",
                 'adapter = "etabs-mcp"',
                 f"command = {json.dumps(command)}",
-                'args = ["serve", "--toolsets", "core,read", "--timeout-fast", "10", "--timeout-normal", "60", '
-                '"--timeout-long", "7200"]',
+                f"args = {serve_args}",
                 "client_grace_s = 5",
                 "max_restarts_per_run = 1",
                 "shutdown_grace_s = 5",
@@ -1153,6 +1160,86 @@ def test_sap2000_mcp_pinned_build_reads_the_project_checkout(tmp_path: Path) -> 
     assert code == 1
     assert "fail | sap2000-mcp pinned build sap2000 |" in no_git
     assert ".git" in no_git
+
+
+def test_etabs_mcp_pinned_build_reads_the_checkout(tmp_path: Path) -> None:
+    """Lane 20: the ETABS pinned-build row compares the entry-point/`--project` checkout HEAD and
+    `uv.lock` with the pin (fail closed outside a checkout), warns for an interpreter section,
+    and still runs under `--no-servers`."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
+
+    checkout, head, lock = _git_checkout(tmp_path / "etabs-checkout")
+    entry = checkout / ".venv" / "Scripts" / "etabs-mcp.exe"
+    entry.parent.mkdir(parents=True)
+    entry.write_bytes(b"")
+    allow = etabs_mcp_allowlist().model_copy(update={"sasaah_commit": head})
+    install = tmp_path / "ETABS"
+    install.mkdir()
+    home = tmp_path / "home"
+    config = tmp_path / "harness.toml"
+    schemas, status = _etabs_schemas(), _etabs_status()
+
+    def run_with(*, no_servers: bool = False) -> tuple[int, str]:
+        facts = {("etabs_mcp", "main"): doctor.RoleFacts(dict(schemas), status, None)}
+        hosts = _NeverRoles() if no_servers else _Roles(facts)
+        deps = _deps(
+            doctor,
+            home,
+            programs=_Dirs({str(install)}),
+            roles=hosts,
+            allowlist_for=lambda _adapter: allow,
+            inspector=_Procs({}),
+        )
+        return _run(doctor, config, deps, json_output=False, show_paths=False, no_servers=no_servers)
+
+    _write_etabs(config, str(entry), str(install), commit=head, version="0.1.0", lock=lock)
+    code, table = run_with()
+    assert code == 0, table
+    assert "ok | ETABS pinned build etabs_mcp |" in table
+
+    code, table = run_with(no_servers=True)
+    assert code == 0, table
+    assert "ok | ETABS pinned build etabs_mcp |" in table
+
+    _write_etabs(config, str(entry), str(install), commit="0" * 40, version="0.1.0", lock=lock)
+    # The allowlist follows the section pin, so only the checkout comparison can fail the row.
+    allow = allow.model_copy(update={"sasaah_commit": "0" * 40})
+    code, table = run_with()
+    assert code == 1
+    assert "fail | ETABS pinned build etabs_mcp |" in table
+    assert "checkout HEAD differs" in table
+    allow = allow.model_copy(update={"sasaah_commit": head})
+
+    _write_etabs(config, str(entry), str(install), commit=head, version="0.1.0", lock="0" * 64)
+    code, table = run_with()
+    assert code == 1
+    assert "fail | ETABS pinned build etabs_mcp |" in table
+    assert "uv.lock SHA-256 differs" in table
+
+    outside = tmp_path / "elsewhere" / ".venv" / "Scripts" / "etabs-mcp.exe"
+    outside.parent.mkdir(parents=True)
+    outside.write_bytes(b"")
+    _write_etabs(config, str(outside), str(install), commit=head, version="0.1.0", lock=lock)
+    code, table = run_with()
+    assert code == 1
+    assert "fail | ETABS pinned build etabs_mcp |" in table
+    assert "checkout cannot be found" in table
+
+    uv = tmp_path / "uv"
+    uv.write_bytes(b"")
+    _write_etabs(config, str(uv), str(install), commit=head, version="0.1.0", lock=lock, project=str(checkout))
+    code, table = run_with()
+    assert code == 0, table
+    assert "ok | ETABS pinned build etabs_mcp |" in table
+
+    interpreter = checkout / ".venv" / "Scripts" / "python.exe"
+    interpreter.write_bytes(b"")
+    _write_etabs(config, str(interpreter), str(install), commit=head, version="0.1.0", lock=lock)
+    code, table = run_with()
+    assert code == 0, table
+    assert "warn | ETABS pinned build etabs_mcp |" in table
+    assert "checkout not checked: the section runs an interpreter, not a server entry point" in table
 
 
 def _write_generic(

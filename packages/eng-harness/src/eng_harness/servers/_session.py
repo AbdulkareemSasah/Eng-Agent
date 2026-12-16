@@ -27,11 +27,14 @@ from eng_harness.servers._buildcheck import (
     BuildExpectation,
     Observed,
     check_build,
+    check_etabs_mcp_build,
     check_safe_mcp_build,
     check_sap2000_mcp_build,
     observe_checkout,
+    requires_standalone_checkout,
     safe_checkout_path,
     sap2000_checkout_path,
+    standalone_checkout,
     tool_list_fingerprint,
 )
 from eng_harness.servers._config import RoleConfig, ServerConfig, ServersConfig
@@ -54,6 +57,7 @@ _ATTACH_TOOL = "csi_attach"  # S-12: attaches the session to a running instance 
 _REVIT_ADAPTER = "sasaah-revit-mcp"  # spec 0011 section 4.2
 _SAP2000_MCP_ADAPTER = "sap2000-mcp"  # spec 0018 section 4.1: the preflight also pins the --project checkout
 _SAFE_MCP_ADAPTER = "safe-mcp"  # spec 0017 section 4.1: the preflight also pins the --project checkout
+_ETABS_MCP_ADAPTER = "etabs-mcp"  # spec 0016 section 4.2: the preflight also pins the checkout (lane 20)
 _REVIT_TARGET_TOOL = "revit_get_current_target"  # AC4: must return the configured pipe_name
 
 
@@ -307,6 +311,27 @@ class ServerManager:
             )
             return check_safe_mcp_build(
                 role.server, role.config.build, expected, seen, checkout, minimum, product=product
+            )
+        if role.config.adapter == _ETABS_MCP_ADAPTER:
+            # Lane 20 (spec 0016 section 4.2): an owner-pinned section launching through
+            # `uv run --project <checkout>` or naming the installed entry point in a checkout's
+            # `.venv` is pinned to that checkout's HEAD and uv.lock hash, fail closed when the
+            # checkout cannot be found. An interpreter command keeps the shared checks.
+            pin = role.config.build
+            owner = (pin.server_commit or pin.sasaah_commit) is not None and pin.uv_lock_sha256 is not None
+            checkout_path = standalone_checkout(role.config.command, role.config.args) if owner else None
+            checkout = (
+                await anyio.to_thread.run_sync(observe_checkout, checkout_path) if checkout_path is not None else None
+            )
+            return check_etabs_mcp_build(
+                role.server,
+                pin,
+                expected,
+                seen,
+                checkout,
+                minimum,
+                product=product,
+                fail_closed=owner and requires_standalone_checkout(role.config.command, role.config.args),
             )
         return check_build(role.server, role.config.build, expected, seen, minimum, product=product)
 
