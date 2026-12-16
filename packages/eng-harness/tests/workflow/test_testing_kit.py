@@ -6,8 +6,10 @@ network connection; its configuration writer writes one file, with no secret, in
 """
 
 import ast
+import sys
 from contextlib import closing
 from pathlib import Path
+from typing import Any, NoReturn
 
 import pytest
 from eng_contract.ids import FixedClock, SeededIdSource
@@ -157,7 +159,8 @@ def test_no_module_of_the_harness_imports_the_kit() -> None:
     assert importers == []
 
 
-def test_the_kit_starts_no_process_and_opens_no_network() -> None:
+def test_the_kit_module_itself_imports_no_process_socket_http_or_keyring_module() -> None:
+    """Only the kit module's own import statements: its dependencies load such modules; see the runtime guard."""
     forbidden = ("subprocess", "socket", "multiprocessing", "http", "urllib", "httpx", "keyring", "asyncio.subprocess")
     used = _imports(SRC / "testing.py")
     assert [name for name in used if name.split(".")[0] in forbidden or name in forbidden] == []
@@ -197,3 +200,53 @@ def test_kit_choice_requests_are_answered_through_eng_harness_answers() -> None:
         request, shown_sha256=request.fields_schema_sha256, choices={"answer": "not_applied"}, by="Ada"
     )
     assert dict(given.choices or {}) == {"answer": "not_applied"}
+
+
+def test_a_full_kit_run_starts_no_process_opens_no_socket_and_reads_no_credential_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The runtime guard: approval, data, sign-off and an in-flight choice answer with every escape patched to fail.
+
+    A kit run cannot reach an `engine.in_flight` choice (it arises only around a host write), so the choice is the
+    kit's built one, answered under the same patches.
+    """
+    import socket
+    import subprocess
+
+    import keyring
+
+    def refuse(*args: object, **kwargs: object) -> NoReturn:
+        raise AssertionError("the test kit reached a process, a socket or the credential store")
+
+    monkeypatch.setattr(subprocess, "Popen", refuse)
+    real_connect = socket.socket.connect
+
+    def connect(self: socket.socket, address: tuple[Any, ...] | str) -> None:
+        # Windows asyncio builds its event loop's self-pipe with socket.socketpair, whose fallback connects two
+        # loopback sockets it just made; that is the loop itself, not a network. Every other connect is refused.
+        if sys._getframe(1).f_code.co_name == "_fallback_socketpair":
+            real_connect(self, address)
+            return
+        refuse()
+
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    monkeypatch.setattr(keyring, "get_password", refuse)
+    monkeypatch.setattr(keyring, "set_password", refuse)
+    config, workspace = _workspace(tmp_path)
+    result = runs.start_run(_services(), config, workspace, _request(ALL_STEPS), _ports(answering=True), report=False)
+    assert result.outcome.status is runs.RunStatus.COMPLETED
+    choice = testing.kit_choice_request("engine.in_flight", options=("applied", "not_applied"))
+    answers.choice_answer(choice, shown_sha256=choice.fields_schema_sha256, choices={"answer": "applied"}, by="Ada")
+
+
+def test_write_kit_config_removes_a_file_the_harness_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refused(path: Path | None) -> runs.HarnessConfig:
+        raise runs.ConfigError("engine", "refused for the test")
+
+    monkeypatch.setattr(testing, "load_config", refused)
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    with pytest.raises(runs.ConfigError):
+        testing.write_kit_config(folder)
+    assert list(folder.iterdir()) == []

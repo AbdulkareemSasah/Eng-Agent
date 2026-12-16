@@ -7,7 +7,8 @@ no other module of `eng_harness` imports this one. A kit run is a test run, neve
 
 - its journal header's `decision_runtime` is `KIT_MARKER` (`{"test_kit": true}`), recorded by the engine as given;
 - a production run class is refused (`RunRefusedError`, `refused`): the kit makes trial runs only;
-- its host and tool ports start nothing and refuse every host call: the test workflow makes none.
+- its ports start no process, open no socket and read no credential store; its host refuses every host call (the
+  test workflow makes none). Importing the kit loads the harness, whose other modules import such libraries.
 
 The test workflow asks, in the order of `KitInput.steps`: an approval of kind `change_set` (`KitStep.APPROVAL`), one
 data request of kind `block` for `KitValues` (`KitStep.DATA`) and the engineer's sign-off (`KitStep.SIGN_OFF`); with
@@ -222,7 +223,8 @@ def kit_services(*, clock: Clock | None = None, ids: IdSource | None = None) -> 
 def write_kit_config(folder: Path) -> Path:
     """Write a minimal `harness.toml` into `folder` (which must exist) and return its path; nothing else is written.
 
-    It holds the test engineer's name and no secret, server or provider. An existing file is never overwritten.
+    It holds the test engineer's name and no secret, server or provider. An existing file is never overwritten, and a
+    file the harness refuses is removed before the error is raised.
 
     Raises:
         FileExistsError: `folder` already has a `harness.toml`.
@@ -234,7 +236,11 @@ def write_kit_config(folder: Path) -> Path:
     with path.open("x", encoding="utf-8") as file:
         file.write("# Test kit configuration (eng_harness.testing), written for tests only.\n[engine]\n")
         file.write('engineer = "Test Engineer"\n')
-    load_config(path)  # the harness's own validation
+    try:
+        load_config(path)  # the harness's own validation
+    except BaseException:
+        path.unlink(missing_ok=True)  # leave nothing the harness refused
+        raise
     return path
 
 
