@@ -91,6 +91,10 @@ async def _scenario(
 async def _record(server: ServerConfig, route: str, args: argparse.Namespace, run_dir: Path) -> Path:
     role_name, role = next(iter(server.roles.items()))
     commit, executable = server.build.sasaah_commit, server.build.exe_sha256
+    if commit is None:
+        raise ValueError("build.sasaah_commit is required")
+    if executable is None:
+        raise ValueError("build.exe_sha256 is required")
     build = f"{commit[:_BUILD_PREFIX]}+{executable[:_BUILD_PREFIX]}"
     folder = Path(args.out) / f"{server.adapter}-{build}-{route}"
     # Use one manifest folder per route, even when both configurations pin the same build.
