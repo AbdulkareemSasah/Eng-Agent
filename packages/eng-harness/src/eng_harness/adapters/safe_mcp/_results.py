@@ -14,7 +14,6 @@ Units: `kPa`, `kN`, `kN.m`, `mm`.
 """
 
 import math
-
 from typing import Any, Literal, NoReturn
 
 from eng_contract.errors import ContractError, ErrorCode

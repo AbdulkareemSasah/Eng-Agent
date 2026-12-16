@@ -1472,11 +1472,7 @@ def _write_safe_mcp(
 ) -> None:
     """Minimal `[servers.safe]` section (spec 0017 section 4.1); `project` adds the `uv run --project` prefix."""
     args = [
-        *(
-            ["run", "--project", project, "--no-sync", "--locked", "safe-mcp"]
-            if project is not None
-            else []
-        ),
+        *(["run", "--project", project, "--no-sync", "--locked", "safe-mcp"] if project is not None else []),
         "--host-mode",
         "launch",
         "--toolsets",

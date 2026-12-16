@@ -147,7 +147,8 @@ class SafeErrorMapper:
             code = ErrorCode.INVALID_ARGUMENT  # interim; PRECONDITION_FAILED after the eng-contract minor
             extra["field"] = "model"
         elif reply.code == "PRECONDITION_FAILED" and precondition == "host_visible":
-            code = ErrorCode.INTERNAL  # spec 0017 section 4.7: unreachable with the v1 allowlist; an incident id follows
+            # Spec 0017 section 4.7: unreachable with the v1 allowlist; an incident id follows.
+            code = ErrorCode.INTERNAL
         elif reply.code == "PRECONDITION_FAILED" and precondition in _CONTRACT_PRECONDITIONS:
             code = ErrorCode.PRECONDITION_FAILED
             if precondition is not None:
@@ -304,7 +305,17 @@ class SafeMcpSession:
 
     def _fail(self, tool: str, effect: CallEffect, reply: ErrorReply, op_id: str) -> NoReturn:
         detail = SafeErrorMapper(self._ids).map(reply, effect=effect, tool=tool, op_id=op_id)
-        names = ("incident_id", "host_code", "host_method", "precondition", "hint", "field", "op_id", "expected", "received")
+        names = (
+            "incident_id",
+            "host_code",
+            "host_method",
+            "precondition",
+            "hint",
+            "field",
+            "op_id",
+            "expected",
+            "received",
+        )
         extra = {name: getattr(detail, name) for name in names if getattr(detail, name) is not None}
         raise ContractError(detail.code, detail.message, retryable=detail.retryable, **extra)
 

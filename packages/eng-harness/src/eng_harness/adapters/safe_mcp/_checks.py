@@ -113,7 +113,17 @@ async def invoke_tool(call: HostCall, ids: IdSource, tool: str, arguments: dict[
         detail = SafeErrorMapper(ids).map(reply, effect=CallEffect.READ, tool=tool, op_id="")
         extra = {
             name: getattr(detail, name)
-            for name in ("incident_id", "host_code", "host_method", "precondition", "hint", "field", "op_id", "expected", "received")
+            for name in (
+                "incident_id",
+                "host_code",
+                "host_method",
+                "precondition",
+                "hint",
+                "field",
+                "op_id",
+                "expected",
+                "received",
+            )
             if getattr(detail, name) is not None
         }
         raise ContractError(detail.code, detail.message, retryable=detail.retryable, **extra)
@@ -184,9 +194,7 @@ def _punch_dim_mm(cell: Any, unit: Any, *, field: str) -> float | None:
     _bad(_TABLE_TOOL, field, f"{field}: the table unit {unit!r} is not one the adapter reads (m, mm)")
 
 
-def index_punch_dims(
-    rows: Any, column_units: Any
-) -> dict[tuple[str, str], tuple[float | None, float | None]]:
+def index_punch_dims(rows: Any, column_units: Any) -> dict[tuple[str, str], tuple[float | None, float | None]]:
     """Table rows by `(joint, pattern)` with XDim/YDim in mm; `UNEXPECTED_REPLY` outside the shape."""
     if not isinstance(rows, list):
         _bad(_TABLE_TOOL, "rows", "the joint-loads table rows are not a list")
@@ -240,7 +248,9 @@ async def read_punch_dims(call: HostCall, ids: IdSource) -> dict[tuple[str, str]
         rows = data.get("rows")
         if body.get("complete") is False:
             received = len(rows) if isinstance(rows, list) else 0
-            raise ContractError(ErrorCode.LIMIT_EXCEEDED, f"{_TABLE_TOOL}: the host page is incomplete", received=received)
+            raise ContractError(
+                ErrorCode.LIMIT_EXCEEDED, f"{_TABLE_TOOL}: the host page is incomplete", received=received
+            )
         found.update(index_punch_dims(rows, data.get("column_units")))
         summary = body.get("summary")
         if not isinstance(summary, dict) or summary.get("truncated") is not True:

@@ -29,7 +29,6 @@ from eng_harness.adapters.safe_mcp._checks import (
     soil_issues,
 )
 from eng_harness.adapters.safe_mcp._edits import SafeEditWriter
-from eng_harness.adapters.safe_mcp._errors import success_body
 from eng_harness.servers import CallEffect, ServerManager
 
 from . import _safe_mcp_case as case
@@ -420,7 +419,7 @@ def test_safe_mcp_integrity_issues(tmp_path: Path, control: Path) -> None:
                 {"name": "A3", "spring": None, "is_opening": True},
                 {"name": "A4", "spring": "None", "is_opening": False},
                 {"name": "A5", "spring": "", "is_opening": False},
-            ]
+            ],
         },
     )
 

@@ -62,11 +62,10 @@ from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
 from eng_harness.adapters.safe_mcp._analysis import _bad as _analysis_bad
 from eng_harness.adapters.safe_mcp._analysis import _flag, map_analysis_case
 from eng_harness.adapters.safe_mcp._checks import (
-    _JOINT_LOADS_TABLE,
     _JOINT_LOAD_FIELDS,
+    _JOINT_LOADS_TABLE,
     _TABLE_TOOL,
     SafeLoadChecker,
-    index_assigned,
     index_punch_dims,
 )
 from eng_harness.adapters.safe_mcp._edits import _item, _prepare_combinations, _prepare_joint_loads, combo_name
@@ -427,7 +426,9 @@ class _SafeReconciler:
             if (reply := parse_safe_error_reply(raw)) is not None:
                 if reply.code == "NOT_FOUND":
                     return self._not_found(lost, op_id)
-                detail = SafeErrorMapper(self._ids).map(reply, effect=CallEffect.READ, tool=_RECONCILE_TOOL, op_id=op_id)
+                detail = SafeErrorMapper(self._ids).map(
+                    reply, effect=CallEffect.READ, tool=_RECONCILE_TOOL, op_id=op_id
+                )
                 raise _raised(detail)
             body = success_body(raw, tool=_RECONCILE_TOOL)
         else:
@@ -469,7 +470,8 @@ class _SafeReconciler:
         save reconciles `undetermined`), so they never repeat a file write alone: an unchanged file
         is `not_applied`, a changed one `applied`, and an unverifiable one `unknown`.
         """
-        assert isinstance(lost.model, SaveModelArgs)  # narrowed by both callers
+        if not isinstance(lost.model, SaveModelArgs):  # narrowed by both callers
+            return Decision(outcome="unknown", evidence=evidence)
         now = _file_facts(self._model_file(lost.model.model)) if self._model_file is not None else None
         outcome = _file_outcome(lost.pre_image if lost.known else None, now)
         probed: dict[str, JsonValue] = {"file_before": lost.pre_image if lost.known else None, "file_now": now}
