@@ -3032,10 +3032,76 @@ def test_doctor_multi_section_run_row(tmp_path: Path) -> None:
     assert "extension" in multi.detail
     assert "tower -> etabs_mcp" in multi.detail
     assert "vault -> safe" in multi.detail
-    # The single-topology warning is about roles inside one server, so it stays as it was (each section
-    # here still serves every class on its one role).
-    assert "single topology" in by_name["timeouts"].detail
+    # H3: with several sections the warning names the single-role sections (both here), in order.
+    assert by_name["timeouts"].detail.startswith(
+        "single-role topology on etabs_mcp, safe: on each of these servers a hung read waits as long as an analysis; "
+    )
     assert by_name["timeouts"].status == "warn"
+    assert code == 0
+
+
+def test_doctor_multi_section_timeouts_names_single_role_servers(tmp_path: Path) -> None:
+    """H3: two single-role sections (`etabs-mcp` + `safe-mcp`) name both servers in the timeouts row."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
+    from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
+
+    etabs_allow = etabs_mcp_allowlist()
+    safe_allow = safe_mcp_allowlist()
+    allows = {"etabs-mcp": etabs_allow, "safe-mcp": safe_allow}
+    exe = tmp_path / "etabs-mcp"
+    exe.write_bytes(b"server-bytes")
+    uv_command = str(tmp_path / "uv")
+    etabs_install = tmp_path / "ETABS"
+    etabs_install.mkdir()
+    safe_install = tmp_path / "SAFE"
+    safe_install.mkdir()
+    config = tmp_path / "harness.toml"
+    _write_two_distinct_sections(
+        config,
+        str(exe),
+        uv_command,
+        etabs_allow.sasaah_commit,
+        safe_allow.sasaah_commit,
+        str(etabs_install),
+        str(safe_install),
+    )
+    safe_schemas = {
+        tool["name"]: tool["input_schema"]
+        for tool in json.loads(
+            (Path(__file__).resolve().parents[1] / "fakes" / "safe_mcp" / "schemas.json").read_text(encoding="utf-8")
+        )["tools"]
+    }
+    facts = {
+        ("etabs_mcp", "main"): doctor.RoleFacts(_etabs_schemas(), _etabs_status(), None),
+        ("safe", "main"): doctor.RoleFacts(safe_schemas, _safe_status_envelope(), None),
+    }
+
+    def which(name: str) -> str | None:
+        return "/usr/bin/uv" if name in {"uv", uv_command} else None
+
+    deps = _deps(
+        doctor,
+        tmp_path / "home",
+        which=which,
+        programs=_Dirs({str(etabs_install), str(safe_install)}),
+        roles=_Roles(facts),
+        allowlist_for=lambda adapter: allows.get(adapter),
+        inspector=_Procs({}),
+    )
+    code, text = _run(doctor, config, deps, json_output=True, show_paths=False)
+    report = doctor.DoctorReport.model_validate_json(text)
+    timeouts = next(check for check in report.checks if check.name == "timeouts")
+    assert timeouts.status == "warn"
+    assert timeouts.detail.startswith(
+        "single-role topology on etabs_mcp, safe: on each of these servers a hung read waits as long as an analysis; "
+    )
+    assert "etabs_mcp" in timeouts.detail
+    assert "safe" in timeouts.detail
+    assert "other sections keep their own timeouts" not in timeouts.detail
+    assert "etabs_mcp/main call_timeout_s=30" in timeouts.detail
+    assert "safe/main call_timeout_s=30" in timeouts.detail
+    assert "Sasaah default 120 s" in timeouts.detail
     assert code == 0
 
 

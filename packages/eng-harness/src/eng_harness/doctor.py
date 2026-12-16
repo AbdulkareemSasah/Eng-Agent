@@ -505,13 +505,20 @@ def _collect(
         rows.append(_row("workspace", "ok", resolve_workspace(deps.env, deps.location).classification.value))
     except ContractError as error:
         rows.append(_row("workspace", "fail", str(error)))
-    single = any(len(server.roles) == 1 for server in config.servers.values())
+    single_names = [n for n, s in config.servers.items() if len(s.roles) == 1]
+    single = bool(single_names)
     bits = [f"{n}/{k} call_timeout_s={v.call_timeout_s}" for n, s in config.servers.items() for k, v in s.roles.items()]
     bits += [f"{n} client_grace_s={s.client_grace_s}" for n, s in config.servers.items()]
     bits += [f"{n} timeout_s={t.timeout_s}" for n, t in config.cli_tools.items()]
     listed = "; ".join(bits)
-    if single:
+    if single and len(config.servers) == 1:
         listed = "single topology: a hung read waits as long as an analysis; " + listed
+    elif single:
+        others = "" if len(single_names) == len(config.servers) else "other sections keep their own timeouts; "
+        listed = (
+            f"single-role topology on {', '.join(single_names)}: "
+            f"on each of these servers a hung read waits as long as an analysis; {others}"
+        ) + listed
     suffix = f"Sasaah default {_SASAAH_S} s"
     rows.append(_row("timeouts", "warn" if single else "ok", f"{listed}; {suffix}" if listed else suffix))
     rows.append(_locks(config, deps))
