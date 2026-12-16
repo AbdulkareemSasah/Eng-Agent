@@ -86,7 +86,7 @@ ALLOWED_NAMES = {
     "eng_contract.errors": {"ContractError", "ErrorCode"},
     "eng_contract.params": {"eng_param"},
     # Registered host kind models only (spec 0003 §4.3, amendment B-592); no function calls, no registry mutation.
-    "eng_harness._kinds": {"ModelPoints", "JointLoads", "BaseReactions"},
+    "eng_harness._kinds": {"ModelPoints", "JointLoads", "BaseReactions", "EtabsAnalysisMessages"},
 }
 FORBIDDEN_CALLS = {"open", "input", "eval", "exec", "compile", "__import__", "globals", "vars", "setattr", "breakpoint"}
 MUTABLE_CALLS = {"list", "dict", "set", "bytearray", "defaultdict", "deque", "Counter"}

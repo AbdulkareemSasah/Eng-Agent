@@ -1,8 +1,23 @@
 [
   {
     "name": "apply_change_set",
-    "version": 6,
-    "code_sha256": "e8f098c12f7d2cefba02fffd8cae30063251e8400d2368304694b32ffb97e242"
+    "version": 8,
+    "code_sha256": "3c62ebf427df6fff7261a94d6273ae1afd13ff1a39f34805fdb31790a7ede461"
+  },
+  {
+    "name": "column_cycle_once",
+    "version": 3,
+    "code_sha256": "b6538c0b74f51d0ac0995fa41acd6803a69b2819c72b03607dbb75253d957f6f"
+  },
+  {
+    "name": "column_design",
+    "version": 2,
+    "code_sha256": "7eeeca639f468dce9ab0690061fa01389a843e26fbcea9e39b2c5a344d3ae5c8"
+  },
+  {
+    "name": "column_revit_update",
+    "version": 2,
+    "code_sha256": "22245fc4d73ba00cb0ff713da89f2fbe0fcf8eb490bf17b8e8663123cf92cf5d"
   },
   {
     "name": "design_isolated_footing",
@@ -11,8 +26,8 @@
   },
   {
     "name": "edit_cycle_once",
-    "version": 6,
-    "code_sha256": "e8f098c12f7d2cefba02fffd8cae30063251e8400d2368304694b32ffb97e242"
+    "version": 8,
+    "code_sha256": "3c62ebf427df6fff7261a94d6273ae1afd13ff1a39f34805fdb31790a7ede461"
   },
   {
     "name": "engineer_turn_only",
@@ -41,8 +56,8 @@
   },
   {
     "name": "obtain_change_set",
-    "version": 6,
-    "code_sha256": "e8f098c12f7d2cefba02fffd8cae30063251e8400d2368304694b32ffb97e242"
+    "version": 8,
+    "code_sha256": "3c62ebf427df6fff7261a94d6273ae1afd13ff1a39f34805fdb31790a7ede461"
   },
   {
     "name": "promote_revision",
@@ -51,13 +66,13 @@
   },
   {
     "name": "read_state",
-    "version": 6,
-    "code_sha256": "e8f098c12f7d2cefba02fffd8cae30063251e8400d2368304694b32ffb97e242"
+    "version": 8,
+    "code_sha256": "3c62ebf427df6fff7261a94d6273ae1afd13ff1a39f34805fdb31790a7ede461"
   },
   {
     "name": "run_and_summarize",
-    "version": 6,
-    "code_sha256": "e8f098c12f7d2cefba02fffd8cae30063251e8400d2368304694b32ffb97e242"
+    "version": 8,
+    "code_sha256": "3c62ebf427df6fff7261a94d6273ae1afd13ff1a39f34805fdb31790a7ede461"
   },
   {
     "name": "sign_off_run",

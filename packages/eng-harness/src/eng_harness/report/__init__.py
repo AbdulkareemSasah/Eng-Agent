@@ -1,5 +1,6 @@
 """Run report package (spec 0006 section 4.6): build, write, release marks and cycle timings."""
 
+from eng_harness.report._column_design import register as _register_column
 from eng_harness.report._document import build_report
 from eng_harness.report._edit_cycle import edit_cycle_timings
 from eng_harness.report._footing import footing_notes
@@ -20,3 +21,4 @@ __all__ = [
 ]
 
 _register_footing()
+_register_column()

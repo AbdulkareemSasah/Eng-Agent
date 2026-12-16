@@ -54,6 +54,7 @@ import copy
 import hashlib
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -678,6 +679,18 @@ def _pid_alive(pid: int) -> bool:
     """Whether a pid still names a live process (a permission refusal means it is alive)."""
     if pid == os.getpid():
         return True
+    if sys.platform == "win32":
+        # `os.kill(pid, 0)` raises a generic OSError (WinError 87) for a dead pid on Windows, not
+        # ProcessLookupError, so it cannot tell dead from alive there; ask the kernel instead.
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if handle:
+            kernel32.CloseHandle(handle)
+            return True
+        return kernel32.GetLastError() != 87  # ERROR_INVALID_PARAMETER: no such process; anything else: alive
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

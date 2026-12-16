@@ -31,7 +31,7 @@ from eng_harness.servers._buildcheck import BuildExpectation, tool_list_fingerpr
 from eng_harness.servers._hostlock import HostLocks
 from eng_harness.servers._launcher import JobPolicy, LaunchedProcess, LaunchSpec, ProcessLauncher
 from eng_harness.servers._platform import platform_inspector, platform_launcher
-from eng_harness.servers._procinfo import ProcessIdentity
+from eng_harness.servers._procinfo import KILLED_EXIT_CODE, ProcessIdentity
 
 ConfigFactory = Callable[..., ServersConfig]
 
@@ -258,7 +258,7 @@ def test_crash_between_calls_restarts_before_next_call(
     async def body(manager: ServerManager) -> None:
         await manager.call("csi", "main", "csi_status", {}, CallEffect.READ)
         before = manager.session_epoch("csi")
-        os.kill(launcher.started[0].pid, signal.SIGKILL)
+        launcher.started[0].terminate_job()  # Windows has no SIGKILL; ending the job is the crash
         assert launcher.started[0].wait(10) is not None
         result = await manager.call("csi", "main", "csi_status", {}, CallEffect.READ)
         assert result.is_error is False
@@ -274,8 +274,9 @@ def test_backstop_timeout_restarts_role(
         await manager.call("csi", "main", "csi_attach", {"pid": 4242, "product": "ETABS"}, CallEffect.WRITE)
         before = manager.session_epoch("csi")
         _arm(control, {"fault": "slow_analysis", "tool": "csi_run_analysis", "seconds": 30})
-        # The backstop (2 s call timeout + 1 s grace) is the behavior under test and the fake sleeps 30 s, so a loaded
-        # container can only make this test slower, not wrong; the assertions do not read a clock.
+        # The backstop (10 s call timeout + 2 s grace) is the behavior under test and the fake sleeps 30 s, so a loaded
+        # machine can only make this test slower, not wrong; the assertions do not read a clock. The budget also
+        # bounds the restart handshake that follows, which a cold interpreter start must fit inside.
         with pytest.raises(ToolFailed) as failure:
             await manager.call("csi", "main", "csi_run_analysis", {"confirm": True}, CallEffect.WRITE)
         assert failure.value.detail.code is ErrorCode.TIMEOUT_UNKNOWN_OUTCOME
@@ -283,7 +284,7 @@ def test_backstop_timeout_restarts_role(
         await manager.call("csi", "main", "csi_status", {}, CallEffect.READ)  # a new process serves it
         assert len(launcher.started) == 2
 
-    _run(tmp_path, make_config(call_timeout_s=2, client_grace_s=1), launcher, body)
+    _run(tmp_path, make_config(call_timeout_s=10, client_grace_s=2), launcher, body)
 
 
 def test_unknown_server_and_role(tmp_path: Path, make_config: ConfigFactory, launcher: RecordingLauncher) -> None:
@@ -329,7 +330,8 @@ def test_shutdown_terminates_job_after_grace(
     # only then did the manager end the job.
     assert (tmp_path / "run" / "eof.marker").exists()
     process = launcher.started[0]
-    assert process.wait(10) == -signal.SIGKILL
+    # POSIX reports the kill as -SIGKILL; a Windows job ended by TerminateJobObject exits KILLED_EXIT_CODE (1).
+    assert process.wait(10) == (-signal.SIGKILL if sys.platform != "win32" else KILLED_EXIT_CODE)
     assert process.job_members() == []
 
 
@@ -1040,7 +1042,10 @@ def etabs_fake_control(tmp_path: Path) -> Path:
 
 def _etabs_launch_args(server_workspace: Path) -> tuple[str, ...]:
     """Launch-mode server flags with a workspace the test owns."""
-    return ("--toolsets", "core,read", "--host-mode", "launch", "--workspace", str(server_workspace))
+    return (
+        "--toolsets", "core,read", "--host-mode", "launch", "--workspace", str(server_workspace),
+        "--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200",
+    )  # fmt: skip
 
 
 def _write_etabs_record(server_workspace: Path, server_pid: int) -> None:
@@ -1071,7 +1076,10 @@ def test_etabs_mcp_build_mismatch_stops_run(tmp_path: Path, etabs_fake_control: 
     workspace = Workspace(root=tmp_path / "ws", classification=LocationClass.LOCAL)
     states = ModelStateStore(workspace, clock)
     run_dir = tmp_path / "run"
-    config = _etabs_server_config(etabs_fake_control, "--toolsets", "core,read")
+    config = _etabs_server_config(
+        etabs_fake_control, "--toolsets", "core,read",
+        "--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200",
+    )  # fmt: skip
     wrong = replace(etabs_build_expectation(), tool_fingerprint="0" * 64)
     manager = ServerManager(
         config, run_dir, launcher=platform_launcher(platform_inspector()), check={"etabs_mcp": wrong}
