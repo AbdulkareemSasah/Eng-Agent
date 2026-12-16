@@ -74,6 +74,20 @@ ETABS_TOOLS = (
 
 Effects, actions and model parameters mirror the served `EtabsToolPort` descriptors (plan 0016 T10)."""
 
+SAFE_TOOLS = (
+    ToolInfo(name="safe_read_model_state", effect="read", action="plain", host_key="safe", model_param="model"),
+    ToolInfo(name="safe_assign_joint_loads", effect="write", action="plain", host_key="safe", model_param="model"),
+    ToolInfo(
+        name="safe_define_load_combinations", effect="write", action="plain", host_key="safe", model_param="model"
+    ),
+    ToolInfo(name="safe_save_model", effect="write", action="save", host_key="safe", model_param="model"),
+    ToolInfo(name="safe_run_analysis", effect="write", action="analysis", host_key="safe", model_param="model"),
+    ToolInfo(name="safe_get_analysis_status", effect="read", action="plain", host_key="safe", model_param="model"),
+    ToolInfo(name="safe_get_soil_pressures", effect="read", action="plain", host_key="safe", model_param="model"),
+    ToolInfo(name="safe_get_base_reactions", effect="read", action="plain", host_key="safe", model_param="model"),
+)
+"""The SAFE tools the footing cross-check calls (plan 0010 T11): effects mirror the `SafeToolPort` descriptors."""
+
 # Synthetic engineer basis for the workflow runs (spec 0010 4.7): T8 BASIS_VALUES plus the workflow-only paths.
 WORKFLOW_BASIS: dict[str, tuple[JsonValue, str | None]] = {
     "design.code_pack": ("aci318_14", None),

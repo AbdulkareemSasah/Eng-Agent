@@ -1,8 +1,9 @@
 """T9 workflow and block registration (spec 0010 AC1, Q30, Q32)."""
 
 from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
+from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
 from eng_harness.block import LOCK_PATH, ModelFile, WorkflowDef, discover, load_lock
-from eng_harness.workflows.isolated_footing import design_isolated_footing
+from eng_harness.workflows.isolated_footing import design_isolated_footing, footing_safe_cross_check
 
 QUANTITIES = {
     "foundation.allowable_bearing_pressure_kPa": "kPa",
@@ -48,10 +49,14 @@ def test_workflow_and_blocks() -> None:
     blocks = {block.name: block for block in discover().blocks}
     flow = blocks.get("isolated_footing_design")
     assert isinstance(flow, WorkflowDef), "isolated_footing_design is not registered as a workflow"
-    assert flow.version == 2  # bumped for the re-pinned etabs-mcp build (block lock)
-    assert design_isolated_footing.version == 1
+    assert flow.version == 3  # v3: the etabs-mcp re-pin (v2) and the SAFE stage wiring of plan 0010 T11 (block lock)
+    assert design_isolated_footing.version == footing_safe_cross_check.version == 1
     assert blocks.get("design_isolated_footing") is design_isolated_footing
-    assert dict(flow.min_server_builds) == {"etabs_mcp": etabs_mcp_allowlist().sasaah_commit}
+    assert blocks.get("footing_safe_cross_check") is footing_safe_cross_check  # Q32: T11 asserts this block
+    assert dict(flow.min_server_builds) == {
+        "etabs_mcp": etabs_mcp_allowlist().sasaah_commit,
+        "safe_mcp": safe_mcp_allowlist().sasaah_commit,
+    }
     assert flow.copy_on_open is True
     assert flow.always_ask == ()
     assert flow.input_model.model_fields["model"].annotation is ModelFile
@@ -74,6 +79,5 @@ def test_workflow_and_blocks() -> None:
     assert {path for path, field in fields.items() if field.kind == "count"} == COUNTS
 
     lock = {entry["name"]: entry for entry in load_lock(LOCK_PATH)}
-    for block in (flow, design_isolated_footing):
-        # The workflow bumped to 2 for the re-pinned etabs-mcp build (block lock); the design block stays at 1.
+    for block in (flow, design_isolated_footing, footing_safe_cross_check):
         assert lock[block.name] == {"name": block.name, "version": block.version, "code_sha256": block.code_sha256}
