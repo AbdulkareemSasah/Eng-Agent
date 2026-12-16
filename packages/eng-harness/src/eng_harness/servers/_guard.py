@@ -116,11 +116,24 @@ class ProcessGuard:
                 logger.warning("%s pid %d could not be ended: %s", instance.program, instance.pid, error)
                 self._left_open[key] = instance
         path = self._run_dir / "hosts" / "left_open.json"
-        if self._left_open or path.exists():  # an emptied listing is rewritten, not left stale
-            path.parent.mkdir(parents=True, exist_ok=True)
-            listed = [
-                {"pid": i.pid, "started_at": i.started_at, "program": i.program} for i in self._left_open.values()
+        handled = {(i.pid, i.started_at) for i in instances}
+        if self._left_open or (handled and path.exists()):
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            except OSError, ValueError:
+                raw = []
+            existing: list[Any] = raw if isinstance(raw, list) else []
+            own_keys = handled | set(self._left_open)
+            kept = [
+                row
+                for row in existing
+                if isinstance(row, dict) and (row.get("pid"), row.get("started_at")) not in own_keys
             ]
+            listed = [
+                *kept,
+                *({"pid": i.pid, "started_at": i.started_at, "program": i.program} for i in self._left_open.values()),
+            ]
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(listed), encoding="utf-8")
         return [i for i in instances if (i.pid, i.started_at) in self._left_open]
 
