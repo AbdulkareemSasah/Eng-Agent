@@ -7,23 +7,26 @@ types and designs nothing; every other method still refuses through `NotLinkedGa
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from collections.abc import Mapping, Sequence
 from contextlib import closing
 from datetime import UTC, datetime
-from importlib import resources
 from pathlib import Path
 from typing import ClassVar
 
 from eng_harness import runs
+from eng_harness.basis import SetupSection
 from eng_harness.block import WorkflowDef, discover
 from eng_harness.errors import JournalIntegrityError
 from eng_harness.journal import RunView, StepView
 from eng_harness.servers import ConfigError, ServerConfig, load_servers_config
-from eng_harness.templates import TemplateRepository
+from eng_harness.templates import TemplateInvalid
 
 from eng_ui.gateway import (
+    BasisSection,
+    BasisValue,
     ConnState,
     GatewayError,
     PermissionMode,
@@ -42,9 +45,35 @@ from eng_ui.not_linked import NotLinkedGateway
 
 def _shipped_templates() -> tuple[str, ...]:
     """Every shipped template as ``NAME@VERSION``; the harness reads shipped templates only (spec 0004 Q22 interim)."""
-    shipped = Path(str(resources.files("eng_harness.templates") / "shipped"))
-    repo = TemplateRepository(shipped, shipped.parent / "user")
-    return tuple(f"{t.meta.name}@{t.meta.version}" for t in repo.list())
+    return tuple(t.ref for t in runs.list_templates())
+
+
+def _text(value: object) -> str:
+    """A basis value as the setup screen shows it: a number or text as written, a list or table as its JSON."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _section(section: SetupSection) -> BasisSection:
+    return BasisSection(
+        section_id=section.name,
+        title=section.name,  # the harness names a section by its top-level key
+        values=tuple(
+            BasisValue(
+                name=row.path,
+                label=row.label,
+                value="" if row.state == "missing" else _text(row.value),
+                source="asked each run" if row.state == "missing" else (row.source or row.state),
+                unit=row.unit or "",
+                minimum=float(row.min.value) if row.min is not None else None,
+                maximum=float(row.max.value) if row.max is not None else None,
+            )
+            for row in section.rows
+        ),
+    )
 
 
 def _harness_maps(mode: PermissionMode) -> bool:
@@ -257,15 +286,27 @@ class LinkedGateway(NotLinkedGateway):
         one first; the harness checks the template against the workflow when the run starts.
         """
         templates = _shipped_templates()
+        servers = {b.name: b.min_server_builds for b in discover().blocks if isinstance(b, WorkflowDef)}
+        try:
+            flows = runs.list_workflows(self._services)
+        except runs.RunRefusedError as exc:
+            raise GatewayError(str(exc)) from exc
         return [
             WorkflowOption(
-                workflow_id=wf.name,
+                workflow_id=flow.name,
                 template_id=templates[0] if templates else "",
-                title=wf.name,
-                server=", ".join(sorted(wf.min_server_builds)),
+                title=flow.name,
+                server=", ".join(sorted(servers.get(flow.name, {}))),
                 templates=templates,
-                description=wf.description,
+                description=flow.description,
             )
-            for wf in discover().blocks
-            if isinstance(wf, WorkflowDef)
+            for flow in flows
         ]
+
+    def design_basis(self, workflow_id: str, template_id: str) -> Sequence[BasisSection]:
+        """The basis draft a start would show (`draft_basis`), missing rows empty; none for a workflow without basis."""
+        try:
+            draft = runs.draft_basis(self._services, workflow_id, template=template_id or None)
+        except (runs.RunRefusedError, TemplateInvalid) as exc:
+            raise GatewayError(str(exc)) from exc
+        return [] if draft is None else [_section(section) for section in draft.sections]
