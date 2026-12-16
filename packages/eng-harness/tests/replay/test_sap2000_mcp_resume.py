@@ -245,7 +245,7 @@ def test_fresh_port_relocates_saved_copy(tmp_path: Path) -> None:
             copy_path = fresh.model_files(copy_key)[0]
             assert copy_path.name == source.name and copy_path.is_file()
             saved = SavedModel(
-                model_id="mdl_lane17", revision=0, fingerprint="",
+                model_id="mdl_01ARZ3NDEKTSV4RRFFQ69G5FAV", revision=0, fingerprint="",
                 file_sha256=hashlib.sha256(copy_path.read_bytes()).hexdigest(), file_name=copy_path.name,
             )
             restored = await fresh.restore(copy_key, saved)
