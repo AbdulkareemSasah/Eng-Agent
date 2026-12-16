@@ -19,7 +19,7 @@ from eng_ui.context import UiContext
 from eng_ui.demo import DemoGateway
 from eng_ui.gateway import LinkState
 from eng_ui.i18n import LANGS, Lang, direction
-from eng_ui.screens._common import act, act_busy, badge, button, failure, go, note
+from eng_ui.screens._common import act, act_busy, badge, button, clickable, failure, go, note
 from eng_ui.screens.approval import approval, sign_off
 from eng_ui.screens.audit import audit
 from eng_ui.screens.connectors import connector, connector_new, connectors
@@ -166,11 +166,11 @@ def _sidebar(ctx: UiContext, current: str, dark: ui.dark_mode) -> None:
         ui.label(ctx.tr(group)).classes("eng-label eng-section")
         with ui.column().classes("w-full gap-1"):
             for key, path, icon in items:
-                with (
+                with clickable(
                     ui.element("div")
                     .classes("eng-nav" + (" is-active" if _active(path, current) else ""))
-                    .mark(f"nav-{path}")
-                    .on("click", go(path))
+                    .mark(f"nav-{path}"),
+                    go(path),
                 ):
                     ui.icon(icon)
                     ui.label(ctx.tr(key)).classes("eng-body")
@@ -181,11 +181,11 @@ def _sidebar(ctx: UiContext, current: str, dark: ui.dark_mode) -> None:
         ui.label(ctx.tr("side.none_waiting")).classes("eng-small eng-subtle q-px-sm")
     for r in waiting:
         path = f"/runs/{r.run_id}"
-        with (
+        with clickable(
             ui.column()
             .classes("eng-session w-full gap-1" + (" is-active" if _active(path, current) else ""))
-            .mark(f"session-{r.run_id}")
-            .on("click", go(path))
+            .mark(f"session-{r.run_id}"),
+            go(path),
         ):
             ui.label(r.title).classes("eng-body ellipsis")
             with ui.row().classes("items-center gap-2"):
@@ -204,11 +204,11 @@ def _sidebar(ctx: UiContext, current: str, dark: ui.dark_mode) -> None:
         ui.toggle({"ar": "ع", "en": "EN"}, value=ctx.lang, on_change=lambda e: switch_lang(e.value)).props(
             "dense no-caps unelevated toggle-color=none"
         ).classes("eng-seg")
-    with (
+    with clickable(
         ui.row()
         .classes("eng-nav w-full items-center no-wrap q-mt-sm" + (" is-active" if _active("/profile", current) else ""))
-        .mark("nav-/profile")
-        .on("click", go("/profile"))
+        .mark("nav-/profile"),
+        go("/profile"),
     ):
         ui.icon("badge")
         ui.label(gw.profile().name or ctx.tr("profile.unset")).classes("eng-body ellipsis col")
@@ -220,9 +220,11 @@ def _project_switch(ctx: UiContext) -> None:
     """The open project, and a menu to open another one or manage them."""
     gw = ctx.gateway
     active = gw.active_project()
-    with (
+    switch = (
         ui.button(icon="folder").props("flat no-caps dense").classes("eng-project-switch eng-muted").mark("top-project")
-    ):
+    )
+    switch.props["aria-label"] = ctx.tr("top.project", name=active.name) if active else ctx.tr("projects.none_open")
+    with switch:
         ui.label(active.name if active else ctx.tr("projects.none_open")).classes("eng-body ellipsis q-mx-xs")
         if active is not None:
             ui.label(active.folder).classes("eng-mono eng-small eng-subtle ellipsis gt-sm").mark("top-workspace")
@@ -244,12 +246,14 @@ def _top_bar(ctx: UiContext, refresh: Callable[[], object], unread: int, palette
     with ui.row().classes("eng-topbar w-full items-center no-wrap gap-3 q-mb-lg").mark("top-bar"):
         _project_switch(ctx)
         if palette is not None:
-            with (
+            search_button = (
                 ui.button(icon="search", on_click=palette.open)
                 .props("flat no-caps dense")
                 .classes("eng-search-btn eng-muted")
                 .mark("top-search")
-            ):
+            )
+            search_button.props["aria-label"] = ctx.tr("top.search")
+            with search_button:
                 ui.label(ctx.tr("palette.open")).classes("eng-small q-mx-xs gt-sm")
                 ui.label("Ctrl+K").classes("eng-mono eng-kbd gt-sm")
         ui.space()
@@ -257,24 +261,24 @@ def _top_bar(ctx: UiContext, refresh: Callable[[], object], unread: int, palette
             if not entry.enabled:
                 continue
             state = {"connected": "ok", "error": "error"}.get(entry.state.value, "idle")
-            with (
-                ui.element("span")
-                .classes(f"eng-badge is-{state} cursor-pointer")
-                .mark(f"top-server-{entry.name}")
-                .on("click", go(f"/connectors/{entry.name}"))
+            with clickable(
+                ui.element("span").classes(f"eng-badge is-{state} cursor-pointer").mark(f"top-server-{entry.name}"),
+                go(f"/connectors/{entry.name}"),
             ):
                 ui.element("span").classes("eng-dot")
                 ui.label(entry.program or entry.name).classes("eng-label")
         roles = gw.decisions()
         assigned = sum(1 for p in (roles.decision_provider, roles.llm_provider) if p)
         badge(ctx.tr("top.roles", n=assigned), "info" if assigned else "idle").mark("top-roles")
-        with (
+        bell = (
             ui.button(icon="notifications" if unread else "notifications_none", on_click=go("/notifications"))
             .props("flat round dense")
             .classes("eng-muted")
             .tooltip(ctx.tr("top.notices"))
             .mark("top-bell")
-        ):
+        )
+        bell.props["aria-label"] = ctx.tr("top.notices")
+        with bell:
             if unread:
                 ui.badge(str(unread), color="negative").props("floating").mark("top-unread")
 

@@ -13,7 +13,7 @@ from nicegui import events, ui
 
 from eng_ui.context import UiContext
 from eng_ui.gateway import FieldKind, GatewayError, InputField, InputRequestView
-from eng_ui.screens._common import badge, button, card, notify_error, notify_ok
+from eng_ui.screens._common import badge, button, card, clickable, notify_error, notify_ok, number
 
 ValueReader = Callable[[], str]
 
@@ -21,9 +21,9 @@ ValueReader = Callable[[], str]
 def _limits(ctx: UiContext, f: InputField) -> str:
     parts = []
     if f.minimum is not None:
-        parts.append(ctx.tr("input.min", v=f"{f.minimum:g}"))
+        parts.append(ctx.tr("input.min", v=number(f.minimum)))
     if f.maximum is not None:
-        parts.append(ctx.tr("input.max", v=f"{f.maximum:g}"))
+        parts.append(ctx.tr("input.max", v=number(f.maximum)))
     return " · ".join(parts)
 
 
@@ -46,19 +46,24 @@ def _choice(ctx: UiContext, f: InputField, marker: str) -> ValueReader:
             for name, row in rows.items():
                 if name == choice:
                     row.classes(add="is-active")
+                    row.props["aria-checked"] = "true"
                 else:
                     row.classes(remove="is-active")
+                    row.props["aria-checked"] = "false"
+                row.update()
 
         return select
 
     with ui.column().classes("w-full gap-2"):
         for i, choice in enumerate(f.choices):
-            with (
+            with clickable(
                 ui.row()
                 .classes("eng-option w-full items-center no-wrap gap-3 cursor-pointer")
-                .mark(f"{marker}-{f.name}-{choice}")
-                .on("click", pick(choice)) as row
-            ):
+                .mark(f"{marker}-{f.name}-{choice}"),
+                pick(choice),
+                role="radio",
+            ) as row:
+                row.props["aria-checked"] = "false"
                 ui.icon("radio_button_unchecked").classes("eng-option-mark eng-muted")
                 with ui.column().classes("gap-0 col"):
                     ui.label(choice).classes("eng-body")

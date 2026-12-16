@@ -43,6 +43,7 @@ from eng_ui.screens._common import (
     note,
     notify_error,
     notify_ok,
+    number,
     section,
     stamp,
     table,
@@ -250,6 +251,7 @@ def results_panel(ctx: UiContext, e: RunEngineering) -> None:
             rows,
             row_key="id",
             mono_columns=("member", "section", "before", "delta", "combo"),
+            wrap_columns=("check",),
         ).mark("results-members")
         ratio_column(grid)
         badge_column(grid, "status")
@@ -292,8 +294,8 @@ def results_panel(ctx: UiContext, e: RunEngineering) -> None:
                 "id": f"{x.quantity}-{i}",
                 "quantity": ctx.tr(f"eng.qty.{x.quantity}"),
                 "location": x.location,
-                "value": f"{x.value:g} {x.unit}",
-                "limit": f"{x.limit:g} {x.unit}",
+                "value": f"{number(x.value)} {x.unit}",
+                "limit": f"{number(x.limit)} {x.unit}",
                 **_ratio_cells(x.ratio),
                 "ref": x.limit_ref,
                 "program": f"{x.program} · {x.combo}".strip(" ·"),
@@ -316,6 +318,7 @@ def results_panel(ctx: UiContext, e: RunEngineering) -> None:
             rows,
             row_key="id",
             mono_columns=("value", "limit", "location"),
+            wrap_columns=("ref",),
         ).mark("results-limits")
         ratio_column(grid)
         badge_column(grid, "status")
@@ -350,6 +353,7 @@ def messages_table(ctx: UiContext, e: RunEngineering) -> None:
         rows,
         row_key="id",
         mono_columns=("subject", "code", "step"),
+        wrap_columns=("text",),
     ).mark("host-messages")
     badge_column(grid, "severity")
 
@@ -480,6 +484,7 @@ def checks_panel(ctx: UiContext, run_id: str, e: RunEngineering) -> None:
             _verdict_rows(ctx, picked),
             row_key="id",
             mono_columns=("subject", "code", "demand", "capacity"),
+            wrap_columns=("note",),
         ).mark("checks-table")
         ratio_column(grid)
         badge_column(grid, "status")

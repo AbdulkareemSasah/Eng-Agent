@@ -154,7 +154,8 @@ a { color: var(--eng-blue); text-decoration: none; }
 .eng-nav:hover { background: var(--eng-surface-2); color: var(--eng-text); }
 .eng-nav.is-active { background: var(--eng-surface-2); color: var(--eng-text); font-weight: 700; }
 .eng-nav .q-icon { font-size: 20px; }
-.eng-session { padding: 8px 12px; border-radius: 10px; cursor: pointer; border-inline-end: 2px solid transparent; }
+.eng-session { min-width: 0; overflow: hidden; padding: 8px 12px; border-radius: 10px; cursor: pointer;
+  border-inline-end: 2px solid transparent; }
 .eng-session:hover, .eng-session.is-active { background: var(--eng-surface-2); }
 .eng-session.is-active { border-inline-end-color: var(--eng-coral); }
 .eng-rule { border-top: 1px solid var(--eng-border); margin: 14px 0; }
@@ -237,9 +238,9 @@ a { color: var(--eng-blue); text-decoration: none; }
   color: var(--eng-text) !important; }
 
 /* filter pills */
-.eng-pill { border-radius: 999px; min-height: 32px; padding: 0 16px; background: var(--eng-surface-2) !important;
+.q-btn.eng-pill { border-radius: 999px; min-height: 32px; padding: 0 16px; background: var(--eng-surface-2) !important;
   color: var(--eng-text) !important; border: 1px solid var(--eng-border); }
-.eng-pill.is-active { background: var(--eng-coral) !important; color: var(--eng-on-accent) !important;
+.q-btn.eng-pill.is-active { background: var(--eng-coral) !important; color: var(--eng-on-accent) !important;
   border-color: var(--eng-coral); }
 
 /* tables: header on surface-2, rows split by 1px edges */
@@ -257,6 +258,11 @@ a { color: var(--eng-blue); text-decoration: none; }
 .q-table__bottom { display: none; }
 .eng-clickable tbody tr { cursor: pointer; }
 .q-table th, .q-table td { text-align: start !important; }
+.q-table td { unicode-bidi: plaintext; }
+[dir=rtl] .q-table td { text-align: right !important; }
+.q-table td.eng-wrap { white-space: normal; min-width: 220px; }
+.eng-data { unicode-bidi: plaintext; }
+.eng-topbar .q-btn__content { flex-wrap: nowrap; white-space: nowrap; }
 
 /* notifications */
 .q-notification { background: var(--eng-raised) !important; color: var(--eng-text) !important;

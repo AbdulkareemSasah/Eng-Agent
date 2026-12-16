@@ -28,6 +28,8 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "nav.setup": _l("التجهيز", "Setup"),
     "top.check": _l("فحص الخوادم", "Check servers"),
     "top.roles": _l("أدوار النماذج: {n} من 2", "Model roles: {n} of 2"),
+    "top.search": _l("بحث وأوامر", "Search and commands"),
+    "top.project": _l("المشروع المفتوح: {name}", "Open project: {name}"),
     # ---- connection states --------------------------------------------------------------------------------------
     "conn.unchecked": _l("لم يُفحص", "Not checked"),
     "conn.connected": _l("متصل", "Connected"),
@@ -314,6 +316,7 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     ),
     "setup.confirm_section": _l("راجعت هذا القسم", "I reviewed this section"),
     "setup.browse": _l("استعراض", "Browse"),
+    "setup.from_project": _l("من المشروع المفتوح", "From the open project"),
     "setup.freeze_note": _l(
         "عند البدء يُجمَّد الأساس ولا يتغير أثناء التشغيل", "Starting freezes the basis for the whole run"
     ),
@@ -446,6 +449,9 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "preview.kind.drawing": _l("رسم", "Drawing"),
     "preview.kind.model": _l("نموذج", "Model"),
     "preview.download": _l("تنزيل الملف", "Download the file"),
+    "preview.zoom_in": _l("تكبير", "Zoom in"),
+    "preview.zoom_out": _l("تصغير", "Zoom out"),
+    "preview.zoom_fit": _l("ملاءمة النافذة", "Fit to the window"),
     "preview.pan_hint": _l("اسحب للتحريك، وعجلة الفأرة للتكبير", "Drag to pan, scroll to zoom"),
     "preview.model_hint": _l(
         "اسحب للتدوير، وزر الفأرة الأيمن للتحريك، والعجلة للتكبير",

@@ -19,6 +19,7 @@ from eng_ui.screens._common import (
     badge_column,
     button,
     card,
+    clickable,
     confirm,
     empty,
     go,
@@ -66,11 +67,9 @@ def open_and_go(ctx: UiContext, project_id: str, path: str) -> Callable[[], None
 
 def _project_card(ctx: UiContext, project: ProjectView) -> None:
     models = sum(1 for f in project.files if f.kind in (FileKind.MODEL, FileKind.CONNECTION))
-    with (
-        card(raised=project.active)
-        .classes("eng-project-card cursor-pointer")
-        .mark(f"project-{project.project_id}")
-        .on("click", go(f"/projects/{project.project_id}"))
+    with clickable(
+        card(raised=project.active).classes("eng-project-card cursor-pointer").mark(f"project-{project.project_id}"),
+        go(f"/projects/{project.project_id}"),
     ):
         with ui.row().classes("w-full items-start justify-between no-wrap"):
             with ui.column().classes("gap-1 col"):

@@ -13,6 +13,7 @@ from nicegui.elements.mixins.value_element import ValueElement
 
 from eng_ui.context import UiContext
 from eng_ui.gateway import BasisSection, BasisValue, GatewayError, PermissionMode
+from eng_ui.projects import FileKind
 from eng_ui.screens._common import badge, button, card, go, note, notify_error, page_header, section
 
 _SOURCE_STATE = {"template": "idle", "project": "idle", "detected": "info", "asked each run": "waiting"}
@@ -85,7 +86,7 @@ def run_setup(ctx: UiContext) -> None:
             with ui.row().classes("items-center gap-2"):
                 badge(chosen.server, "info")
                 if chosen.description:
-                    ui.label(chosen.description).classes("eng-small eng-muted")
+                    ui.label(chosen.description).classes("eng-small eng-muted eng-data")
             if chosen.note:
                 note(chosen.note, kind="warn")
 
@@ -129,6 +130,21 @@ def run_setup(ctx: UiContext) -> None:
                 button(ctx.tr("setup.browse"), kind="secondary", icon="folder_open", on_click=_browse(ctx, model)).mark(
                     "setup-browse"
                 )
+        active = gw.active_project()
+        model_files = (
+            [f for f in active.files if f.kind in (FileKind.MODEL, FileKind.CONNECTION) and f.size is not None]
+            if active is not None
+            else []
+        )
+        if model_files:
+            with ui.row().classes("items-center gap-2").mark("setup-model-files"):
+                ui.label(ctx.tr("setup.from_project")).classes("eng-small eng-muted")
+                for f in model_files:
+
+                    def choose(path: str = f.path) -> None:
+                        model.value = path
+
+                    button(f.name, kind="secondary", small=True, on_click=choose).mark(f"setup-model-file-{f.name}")
         ui.label(ctx.tr("setup.model_hint")).classes("eng-small eng-subtle")
         modes = {m.value: ctx.tr(f"mode.{m.value}") for m in PermissionMode}
         mode = (

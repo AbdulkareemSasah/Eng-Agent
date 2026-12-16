@@ -13,7 +13,7 @@ from nicegui import ui
 from eng_ui.context import UiContext
 from eng_ui.gateway import ConnState, PermissionMode
 from eng_ui.i18n import LANGS
-from eng_ui.screens._common import act, button, card, field_pair, go, mono, page_header, section
+from eng_ui.screens._common import act, button, card, clickable, field_pair, go, mono, page_header, section
 from eng_ui.screens.maintenance import settings_files
 
 
@@ -109,11 +109,9 @@ def settings(ctx: UiContext) -> None:
         )
         with ui.grid(columns="repeat(auto-fill, minmax(240px, 1fr))").classes("w-full gap-3"):
             for key, target, icon, line in tiles:
-                with (
-                    ui.column()
-                    .classes("eng-card eng-tile gap-1 cursor-pointer")
-                    .mark(f"tile-{target}")
-                    .on("click", go(target))
+                with clickable(
+                    ui.column().classes("eng-card eng-tile gap-1 cursor-pointer").mark(f"tile-{target}"),
+                    go(target),
                 ):
                     ui.icon(icon).classes("eng-muted text-2xl")
                     ui.label(ctx.tr(key)).classes("eng-body text-weight-bold")

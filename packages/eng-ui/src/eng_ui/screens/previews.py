@@ -18,7 +18,7 @@ from nicegui import ui
 from eng_ui import theme
 from eng_ui.context import UiContext
 from eng_ui.gateway import HarnessGateway, Preview, PreviewKind, PreviewSummary, RunDetail, Segment
-from eng_ui.screens._common import badge, button, card, empty, go, mono, page_header, section, stamp, table
+from eng_ui.screens._common import badge, button, card, clickable, empty, go, mono, page_header, section, stamp, table
 from eng_ui.screens.run_engineering import NEAR_LIMIT, ratio_state
 
 PREVIEW_URL = "/eng-preview"
@@ -187,7 +187,10 @@ def _image(ctx: UiContext, found: Preview) -> None:
     target = f"c{viewer.id}"
     with ui.row().classes("gap-2"):
         for icon, factor, mark in (("zoom_in", "1.25", "in"), ("zoom_out", "0.8", "out"), ("fit_screen", "0", "fit")):
-            ui.button(icon=icon, on_click=_zoomer(target, factor)).props("flat round dense").mark(f"zoom-{mark}")
+            zoom_button = (
+                ui.button(icon=icon, on_click=_zoomer(target, factor)).props("flat round dense").mark(f"zoom-{mark}")
+            )
+            zoom_button.props["aria-label"] = ctx.tr(f"preview.zoom_{mark}")
         ui.label(ctx.tr("preview.pan_hint")).classes("eng-small eng-subtle self-center")
 
 
@@ -239,11 +242,9 @@ def preview_cards(ctx: UiContext, previews: Sequence[PreviewSummary]) -> None:
     """Small cards that open each preview; used in the run view and the results browser."""
     with ui.grid(columns="repeat(auto-fill, minmax(240px, 1fr))").classes("w-full gap-3"):
         for p in previews:
-            with (
-                card()
-                .classes("gap-1 cursor-pointer eng-preview-card")
-                .mark(f"preview-{p.preview_id}")
-                .on("click", go(f"/previews/{p.preview_id}"))
+            with clickable(
+                card().classes("gap-1 cursor-pointer eng-preview-card").mark(f"preview-{p.preview_id}"),
+                go(f"/previews/{p.preview_id}"),
             ):
                 with ui.row().classes("items-center gap-2 no-wrap"):
                     ui.icon("view_in_ar" if p.kind is PreviewKind.MODEL else "draw").classes("eng-muted text-xl")

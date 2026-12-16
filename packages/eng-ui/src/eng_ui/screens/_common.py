@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import datetime
+from decimal import Decimal
 from typing import Literal
 
 from nicegui import run, ui
@@ -176,6 +177,35 @@ def stamp(at: datetime) -> str:
     return at.strftime("%Y-%m-%d %H:%M")
 
 
+def number(value: float) -> str:
+    """A plain number: at most six significant digits, never an exponent, no trailing zeros or dot."""
+    if value == 0:
+        return "0"
+    if value.is_integer():
+        return f"{value:.0f}"
+    text = format(Decimal(f"{value:.6g}"), "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text
+
+
+def ltr(text: str) -> str:
+    """Wrap text in left-to-right isolates, so numbers and times keep their order in a right-to-left page."""
+    if not text:
+        return text
+    return "\u2066" + text + "\u2069"
+
+
+def clickable(element: ui.element, on_activate: Callable[..., object], *, role: str = "link") -> ui.element:
+    """Make a click-only element reachable and usable by keyboard: focusable, with a role, activated by Enter or
+    space as well as by click."""
+    element.props(f"tabindex=0 role={role}")
+    element.on("click", on_activate)
+    element.on("keydown.enter", on_activate)
+    element.on("keydown.space", on_activate)
+    return element
+
+
 def notify_ok(ctx: UiContext) -> None:
     ui.notify(ctx.tr("done"), type="positive", classes="eng-ok", icon="check_circle")
 
@@ -264,18 +294,23 @@ def table(
     *,
     row_key: str,
     mono_columns: tuple[str, ...] = (),
+    wrap_columns: tuple[str, ...] = (),
     clickable: bool = False,
 ) -> ui.table:
-    cols = [
-        {
-            "name": key,
-            "label": label,
-            "field": key,
-            "align": "left",
-            "classes": "eng-mono" if key in mono_columns else "",
-        }
-        for key, label in columns
-    ]
+    cols = []
+    for key, label in columns:
+        classes = " ".join(
+            part for part, wanted in (("eng-mono", key in mono_columns), ("eng-wrap", key in wrap_columns)) if wanted
+        )
+        cols.append(
+            {
+                "name": key,
+                "label": label,
+                "field": key,
+                "align": "left",
+                "classes": classes,
+            }
+        )
     grid = ui.table(columns=cols, rows=rows, row_key=row_key, pagination=0)
     grid.classes("w-full" + (" eng-clickable" if clickable else "")).props("flat dense hide-bottom")
     return grid

@@ -8,7 +8,7 @@ from nicegui import events, ui
 
 from eng_ui.context import UiContext
 from eng_ui.palette import Hit, search
-from eng_ui.screens._common import act
+from eng_ui.screens._common import act, clickable
 
 # (keys, label key); shown in the shortcuts dialog, handled in ``Palette.key``
 SHORTCUTS: tuple[tuple[str, str], ...] = (
@@ -71,11 +71,12 @@ class Palette:
             if not found:
                 ui.label(self.ctx.tr("palette.none")).classes("eng-small eng-muted q-pa-sm").mark("palette-none")
             for hit in found:
-                with (
+                with clickable(
                     ui.row()
                     .classes("eng-palette-hit w-full items-center no-wrap gap-3 cursor-pointer")
-                    .mark(f"hit-{hit.kind}-{hit.title}")
-                    .on("click", lambda _e, h=hit: self.pick(h))
+                    .mark(f"hit-{hit.kind}-{hit.title}"),
+                    lambda _e, h=hit: self.pick(h),
+                    role="option",
                 ):
                     ui.icon(hit.icon).classes("eng-muted")
                     with ui.column().classes("gap-0 col"):

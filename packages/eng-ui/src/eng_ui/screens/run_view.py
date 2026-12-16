@@ -33,6 +33,7 @@ from eng_ui.screens._common import (
     card,
     empty,
     go,
+    ltr,
     mono,
     note,
     notify_error,
@@ -287,7 +288,7 @@ def run_view(ctx: UiContext, run_id: str) -> None:
             return
         s = detail.summary
         live = s.state in _LIVE
-        subtitle = f"{ctx.tr('mode.' + detail.mode.value)} · {ctx.tr('run.started')} {stamp(s.started_at)}"
+        subtitle = f"{ctx.tr('mode.' + detail.mode.value)} · {ctx.tr('run.started')} {ltr(stamp(s.started_at))}"
         with page_header(s.title, subtitle, back=(ctx.tr("back"), "/")), ui.row().classes("items-center gap-2"):
             badge(ctx.tr(f"mode.{detail.mode.value}"), "warn" if detail.mode.value == "production" else "info")
             state_badge(ctx, s.state.value)
