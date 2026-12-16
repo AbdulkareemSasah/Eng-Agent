@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from eng_harness.engine import RunStatus
+from eng_harness.journal import _events as ev
 from eng_harness.ports import ApprovalRequest, InputRequest
 
 from .conftest import (
@@ -124,6 +125,16 @@ def test_edit_while_stopped(tmp_path: Path) -> None:
 
     async def finish() -> Any:
         async with stand.ports() as ports:
+            # the host-state check on resume presents and answers in one call (no pause): the engineer accepts
+            present = stand.inputs.present
+
+            async def accept_host_state(request: InputRequest) -> None:
+                await present(request)
+                if request.kind == "engine.host_state":
+                    stand.inputs.script(request.request_id, stand.choose(request, "accept"))
+
+            attr = "present"
+            setattr(stand.inputs, attr, accept_host_state)
             engine = stand.engine(ports, flow)
             outcome = await engine.resume(paused.run_id)
             for _ in range(40):
@@ -138,6 +149,13 @@ def test_edit_while_stopped(tmp_path: Path) -> None:
 
     done = asyncio.run(finish())
     assert done.status is RunStatus.COMPLETED, done
+    host_state = [
+        e.payload
+        for e in stand.events()
+        if isinstance(e.payload, ev.InputRequested) and e.payload.kind == "engine.host_state"
+    ]
+    assert len(host_state) == 1, host_state  # AC14: the stop's hand edit is asked about once, on the resume
+    assert "original.EDB@copy" in host_state[0].title, host_state[0]
     diffs = stand.results("harness.model_diff")
     assert any(c for d in diffs for c in d["changes"] if c["section"] == "model.load_set/1"), diffs
 
