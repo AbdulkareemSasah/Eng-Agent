@@ -307,6 +307,32 @@ def test_revit_ledger_check_catches_a_duplicated_write(tmp_path: Path) -> None:
         _check_revit_ledger(twice, run_id, events, root, expected, ("after_completed", 3))
 
 
+def test_revit_host_snapshot_keeps_session_identities(tmp_path: Path) -> None:
+    """The crash snapshot carries the identities a Revit session keeps across an engine crash (spec 0011
+    section 4.12, AC24): loading it into a rebuilt stand restores the dead host's bound instances, model
+    states (model id, revision, fingerprint), units and epochs, not the rebuilt stand's fresh ones."""
+    first = worker._revit_stand.build_stand(tmp_path / "first")
+    first.host._bump(worker._revit_stand.REVIT_NAME)
+    resume_root = tmp_path / "second"
+    resume_root.mkdir()
+    (resume_root / worker.SNAPSHOT).write_text(json.dumps(worker._host_snapshot(first.host)), encoding="utf-8")
+    second = worker._revit_stand.build_stand(resume_root)
+    assert second.host._states[worker._revit_stand.REVIT_NAME] != first.host._states[worker._revit_stand.REVIT_NAME]
+    worker._load_host_snapshot(second.host, resume_root)
+    assert second.host._states == first.host._states
+    assert second.host._bound == first.host._bound
+    assert second.host._instances == first.host._instances
+    assert second.host._units == first.host._units
+    assert second.host._epochs == first.host._epochs
+    assert (
+        second.host._revisions
+        == first.host._revisions
+        == {worker._revit_stand.ETABS_NAME: 0, worker._revit_stand.REVIT_NAME: 1}
+    )
+    state = second.host._states[worker._revit_stand.REVIT_NAME]
+    assert (state.revision, state.fingerprint) == (1, "fp1")
+
+
 def _case_design(
     root: Path,
     key: tuple[str, int],

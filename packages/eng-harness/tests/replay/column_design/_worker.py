@@ -28,7 +28,16 @@ from eng_harness._kinds import HARNESS_KINDS
 from eng_harness.engine import RunOutcome, RunStatus
 from eng_harness.journal import JournalReader
 from eng_harness.journal import _events as ev
-from eng_harness.ports import ApprovalAnswer, ApprovalRequest, InputAnswer, InputRequest
+from eng_harness.ports import (
+    ApprovalAnswer,
+    ApprovalRequest,
+    HostInstance,
+    HostModelState,
+    InputAnswer,
+    InputRequest,
+    SavedModel,
+    UnitsState,
+)
 
 HOUR_MS = 3_600_000
 SNAPSHOT = "revit-host.json"
@@ -122,7 +131,15 @@ def _existing_revit_stand(root: Path) -> _revit_stand.Stand:
 
 
 def _host_snapshot(host: Any) -> dict[str, Any]:
-    """The Revit stand host's model state as JSON: elements, types, revisions, ledger, successes."""
+    """The Revit stand host's state as JSON: the document content and the session identities it was bound under.
+
+    An engine crash does not restart Revit (spec 0011 section 4.12: the adapter never starts, exits or
+    closes Revit or a document, AC24): the bound instance, each model's identity and state (model id,
+    revision, fingerprint, file hash), its units and the session epochs survive it, as §4.5.1 step 6 and
+    §4.5.4 of spec 0001 compare them with the journal on resume. The snapshot therefore carries those
+    identities beside the elements, types, revisions, ledger and successes, and `_load_host_snapshot`
+    puts them back over the rebuilt stand's fresh ones.
+    """
     return {
         "elements": host._elements,
         "types": host._types,
@@ -131,11 +148,27 @@ def _host_snapshot(host: Any) -> dict[str, Any]:
         "ledger": [{"tool": c.tool, "args": dict(c.args), "op_id": c.op_id, "model": c.model} for c in host.ledger],
         "succeeded": sorted(host._succeeded),
         "restores": host.restores,
+        "states": {key: state.model_dump(mode="json") for key, state in host._states.items()},
+        "bound": dict(host._bound),
+        "instances": {
+            key: [instance.model_dump(mode="json") for instance in group] for key, group in host._instances.items()
+        },
+        "units": {key: units.model_dump(mode="json") for key, units in host._units.items()},
+        "epochs": {key: int(epoch) for key, epoch in host._epochs.items()},
+        "saved": [saved.model_dump(mode="json") for saved in host.saved],
     }
 
 
 def _load_host_snapshot(host: Any, root: Path) -> None:
-    """Restore a crash snapshot into a rebuilt stand host (its seeded identities are unchanged)."""
+    """Restore a crash snapshot into a rebuilt stand host, its session identities included.
+
+    `_existing_revit_stand` mints fresh instance and model ids for its `add_model` calls (a resume
+    generation draws its own result ids, as `_fresh_generation` intends); the snapshot's bound
+    instances, model states, units and epochs replace them, because a real Revit session keeps the
+    identities the journal recorded across an engine crash (spec 0011 section 4.12, AC24; spec 0001
+    section 4.5.1 step 6). Leases are not restored: the dead engine's leases are gone, and the resume
+    acquires its own (spec 0001 section 4.5.1 step 5).
+    """
     data = json.loads((root / SNAPSHOT).read_text(encoding="utf-8"))
     host._elements = data["elements"]
     host._types = data["types"]
@@ -146,6 +179,14 @@ def _load_host_snapshot(host: Any, root: Path) -> None:
     ]
     host._succeeded = set(data["succeeded"])
     host.restores = data["restores"]
+    host._states = {str(k): HostModelState.model_validate(v) for k, v in data["states"].items()}
+    host._bound = {str(k): str(v) for k, v in data["bound"].items()}
+    host._instances = {
+        str(k): [HostInstance.model_validate(row) for row in group] for k, group in data["instances"].items()
+    }
+    host._units = {str(k): UnitsState.model_validate(v) for k, v in data["units"].items()}
+    host._epochs = {str(k): int(v) for k, v in data["epochs"].items()}
+    host.saved = [SavedModel.model_validate(row) for row in data["saved"]]
 
 
 class _CrashAt(CrashSink):
