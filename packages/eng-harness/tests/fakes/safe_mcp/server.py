@@ -2734,7 +2734,11 @@ async def on_call_tool(ctx: ServerRequestContext[Any], params: types.CallToolReq
 
 async def main() -> None:
     """Serve over stdio until the client closes the pipe."""
-    server: Server[Any] = Server("safe-mcp-fake", on_list_tools=on_list_tools, on_call_tool=on_call_tool)
+    # Lane 12: the initialize version is the pinned server version, as the live server reports it,
+    # so a preflight against the real pin passes (the library's own version did not).
+    server: Server[Any] = Server(
+        "safe-mcp-fake", version=SERVER_VERSION, on_list_tools=on_list_tools, on_call_tool=on_call_tool
+    )
     try:
         async with stdio_server() as (read_stream, write_stream):
             await server.run(read_stream, write_stream, server.create_initialization_options())
