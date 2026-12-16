@@ -50,8 +50,12 @@ uv run --package eng-dev-gate eng-gate check --package eng-ui
 Expected today: 374 tests pass on `feat/eng-ui-harness-gateway` (301 on `claude/project-thread-nrxa23`). (This file
 first said 289: a miscount. The tree at `25dfe25a` collects and passes 279, and the owner took 279 as the baseline;
 item 5 below added 22.) Every test but `tests/test_harness_link.py` runs with `eng_harness` unimportable, so the demo
-app is proven to run without the harness. The gate fails on two things that are not eng-ui's:
-`imports` (149 IM006 errors in other packages, none in eng-ui) and `secrets` (see open decision 1).
+app is proven to run without the harness. The gate fails on two steps. `secrets`: see open decision 1. `imports`: on
+`claude/project-thread-nrxa23`, 149 IM006 errors in other packages and none in eng-ui; on
+`feat/eng-ui-harness-gateway`, also 63 eng-ui findings at `117934f0`, because eng-ui imports eng-harness (see open
+decision 5).
+An earlier version of this file said the linking branch had no eng-ui import findings; that was read from output
+filtered for IM006 only, and was wrong. Gate steps are reported from their full output.
 
 ## What is done (on demo data)
 
@@ -107,7 +111,27 @@ app is proven to run without the harness. The gate fails on two things that are 
 3. ADR-0027 keeps phase 1 read-only (approve, reject, sign) and ADR-0028 puts the interface in phase 2: the screens
    that write settings and the model view go beyond that.
 4. Bundled font files under `static/fonts/` (OFL): whether they count as vendor files under A11.
-5. Whether the interface ships as `packages/eng-ui` (today) or an `eng-harness[ui]` extra.
+5. Whether the interface ships as `packages/eng-ui` (today) or an `eng-harness[ui]` extra. The gate's `imports` step
+   decides part of it: `uv run --package eng-dev-gate eng-gate check --all --only imports` on
+   `feat/eng-ui-harness-gateway` at `117934f0` reports 63 eng-ui findings, in `src/eng_ui/harness_link.py` and the
+   harness test files (each later harness test file adds its own; a first count of 82 was taken on a working tree
+   that also held the uncommitted `tests/test_harness_engineering.py`, which alone adds 19):
+   - IM001, 27: "eng-ui (layer 4) must not import eng-harness (layer 4)". Rule: `checks/imports.py` `_layer_ok`
+     allows importing a lower layer only (or a declared layer-3 package of the same layer); a non-integer layer is
+     outside the order. Both packages declare `layer = 4` in `[tool.eng-gate]`.
+   - IM003, 27: "eng-harness is imported but not a declared dependency of eng-ui". Rule: the check reads
+     `[project].dependencies` only; the optional `harness` extra does not count.
+   - IM002, 9: "'eng_harness.runs' (and `settings`, `answers`, `server_probe`, `testing`) is not in public_modules
+     of eng-harness". Rule: an import must name a module listed in the target's `public_modules`.
+   Options, for the owner:
+   - (a) eng-ui leaves the layer order: `packages/eng-ui/pyproject.toml` `[tool.eng-gate] layer` becomes a
+     non-integer product layer; eng-harness moves from the `harness` extra into `[project].dependencies` (ADR-0002
+     changes from an extra to a dependency, and the demo app then installs the harness); lane 22 adds `runs`,
+     `settings`, `answers`, `server_probe` and `testing` to `public_modules` in `packages/eng-harness/pyproject.toml`.
+   - (b) the interface moves into eng-harness as an `eng-harness[ui]` extra (ADR-0002 lists what moves), so its
+     imports are within one package; eng-harness's `public_modules` still names the interface's public modules.
+   - (c) a change to the gate's rule (protected, `tools/eng-dev-gate`).
+   The gateway's code is the same under (a) and (b).
 6. The items in "Gaps that need a spec or ADR first" above.
 7. ADR-0002 (eng-harness as the optional `harness` extra) is `Proposed`; it does not decide 5.
 8. How the interface's modes (dry run, trial, production) map to the harness's `PermissionMode` and `RunClass`: no
