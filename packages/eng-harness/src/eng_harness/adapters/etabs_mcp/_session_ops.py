@@ -45,6 +45,7 @@ from eng_harness.ports import HostInstance, HostLease, HostModelState, SavedMode
 from eng_harness.servers import CallEffect, ConfigError, ServerConfig, ServerManager, ServersConfig
 from eng_harness.servers._buildcheck import BuildExpectation
 from eng_harness.servers._hostlock import HostLocks
+from eng_harness.servers._left_open import update_left_open
 from eng_harness.servers._procinfo import ProcessIdentity, ProcessInspector
 from eng_harness.servers._session import reply_body
 
@@ -249,15 +250,20 @@ def _required_str(data: Mapping[str, Any], tool: str, key: str) -> str:
     return value
 
 
-def _merge_left_open(path: Path, mine: list[dict[str, JsonValue]]) -> list[dict[str, JsonValue]]:
-    """The left-open listing with `mine` replacing this run's entries, keeping other runs' rows."""
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except OSError, ValueError:
-        raw = []
-    own = {(row.get("pid"), row.get("started_at")) for row in mine}
-    kept = [row for row in raw if isinstance(row, dict) and (row.get("pid"), row.get("started_at")) not in own]
-    return [*kept, *mine]
+def _merge_left_open(
+    path: Path, mine: list[dict[str, JsonValue]], *, drop: set[tuple[Any, Any, str]] | None = None
+) -> list[dict[str, JsonValue]] | None:
+    """Update the shared left-open listing on disk with `mine` replacing this run's entries.
+
+    Delegates to the common `servers._left_open.update_left_open` (the same logic
+    `ProcessGuard.close_started` uses): other programs' valid rows stay, rows whose key
+    is in `drop` are removed, a malformed/non-list/mixed listing is quarantined to a
+    unique sibling backup with its exact bytes before an atomic replacement, and
+    unreadable input or a failed backup never overwrites the listing (returns `None`,
+    records retained separately when possible). Returns the written rows.
+    """
+    merged = update_left_open(path, mine, drop=drop or (), log=logger)
+    return None if merged is None else [dict(row) for row in merged]
 
 
 def _contract_error(detail: ErrorDetail) -> ContractError:
@@ -300,6 +306,11 @@ class _Slot:
     def identity(self) -> ProcessIdentity:
         """The process identity the inspector compares."""
         return ProcessIdentity(self.pid, self.started_at, self.exe)
+
+    @property
+    def left_open_key(self) -> tuple[int, str, str]:
+        """The shared left-open row key: `_left_entry` writes `_PROGRAM`, so the key carries it."""
+        return (self.pid, self.started_at, _PROGRAM.casefold())
 
 
 def _attach_args(args: Sequence[str], host_pid: int) -> tuple[str, ...]:
@@ -361,7 +372,7 @@ class EtabsSession:
         self._host_key = host_key
         self._slots: dict[str, _Slot] = {}
         self._stopped: set[str] = set()
-        self._left_open: dict[tuple[int, str], _Slot] = {}
+        self._left_open: dict[tuple[int, str, str], _Slot] = {}
 
     def session_epoch(self, host_key: str) -> int:
         """The counter that grows on timeout, crash, restart or reconnect of the host's servers."""
@@ -370,6 +381,18 @@ class EtabsSession:
     def slot(self, instance_id: str | None) -> _Slot | None:
         """The slot with `instance_id`, or `None`."""
         return self._slots.get(instance_id) if instance_id is not None else None
+
+    def live_slot(self) -> _Slot | None:
+        """The sole existing slot whose process still runs, or `None` when none or several run.
+
+        Never launches or attaches.
+        """
+        live = [slot for slot in self._slots.values() if self.alive(slot)]
+        return live[0] if len(live) == 1 else None
+
+    def has_slots(self) -> bool:
+        """Whether this session holds any slot, live or dead."""
+        return bool(self._slots)
 
     def launched(self) -> list[_Slot]:
         """The instances this run launched, oldest first."""
@@ -532,29 +555,29 @@ class EtabsSession:
 
     async def close_started(self, instances: Sequence[HostInstance]) -> None:
         """Close launched instances by stopping their server; attached ones are never closed (AC5)."""
+        handled: set[tuple[Any, Any, str]] = set()
         for item in instances:
             slot = self._slots.get(item.instance_id)
             if slot is None or not slot.launched or item.instance_id in self._stopped:
                 continue
+            handled.add(slot.left_open_key)
+            if not self.alive(slot):
+                self._left_open.pop(slot.left_open_key, None)  # gone: its stale row leaves the listing
+                continue
             if self._sessions.role_session(self._server, _ROLE) != slot.session:
                 self._fall_back(slot)  # a crash or reconnect ended the launch ownership
                 continue
-            if not self.alive(slot):
-                continue  # gone, or the pid belongs to another process now
             if slot.visible:
                 logger.warning("visible etabs pid %d left open", slot.pid)
                 self._list_left_open(slot)
             elif await self._stop_server():
                 self._stopped.add(slot.instance_id)
+                self._left_open.pop(slot.left_open_key, None)
             else:
                 self._fall_back(slot)  # the server is already down: end the hidden host itself
         listing = self._run_dir / "hosts" / "left_open.json"
-        if self._left_open or listing.exists():
-            listing.parent.mkdir(parents=True, exist_ok=True)
-            listing.write_text(
-                json.dumps(_merge_left_open(listing, [self._left_entry(slot) for slot in self._left_open.values()])),
-                encoding="utf-8",
-            )
+        if self._left_open or (handled and listing.exists()):
+            _merge_left_open(listing, [self._left_entry(slot) for slot in self._left_open.values()], drop=handled)
 
     async def _stop_server(self) -> bool:
         """Stop this run's server process (whose close exits the host it launched); `False` when down."""
@@ -577,13 +600,14 @@ class EtabsSession:
                 self._list_left_open(slot)
             else:
                 self._inspector.terminate(slot.identity)
+                self._left_open.pop(slot.left_open_key, None)  # ended: no stale row stays listed
         except OSError as error:
             logger.warning("etabs pid %d could not be ended: %s", slot.pid, error)
             self._list_left_open(slot)
 
     def _list_left_open(self, slot: _Slot) -> None:
         """Remember a visible instance for the left-open listing."""
-        self._left_open[(slot.pid, slot.started_at)] = slot
+        self._left_open[slot.left_open_key] = slot
 
     @staticmethod
     def _left_entry(slot: _Slot) -> dict[str, JsonValue]:
@@ -705,8 +729,14 @@ class EtabsHostPort:
         return self._instance_of(await self._session.ensure())
 
     async def locate(self, model_key: str) -> HostInstance | None:
-        """The bound instance holding the model, or `None`; never raises for an absent model."""
+        """The bound instance holding the model, or `None`; never raises for an absent model.
+
+        A model with no instance binding in this port (a fresh port at a resume) is rebound when
+        this port's own live session instance holds exactly its file: see `_rebind`.
+        """
         iid = self._bound.get(model_key)
+        if iid is None:
+            return await self._rebind(model_key)
         slot = self._session.slot(iid)
         if slot is None or not self._session.alive(slot):
             return None
@@ -716,6 +746,43 @@ class EtabsHostPort:
         reported = status.get("model_path")
         if not isinstance(reported, str) or self._norm(reported) != self._norm(self._file(model_key)):
             return None
+        return self._instance_of(slot)
+
+    async def _rebind(self, model_key: str) -> HostInstance | None:
+        """Bind an unbound model to this port's own session instance when it holds its file, else `None`.
+
+        Only this session's instance is ever considered: its sole live slot (several live slots
+        are ambiguous, so `None`), else, in attach mode only and only when the session holds no
+        slot at all, the configured instance `ensure` attaches to (never a scan for any other
+        instance, and never a launch identification: a launch-mode port rebinds only through a
+        slot it already has). The open path must equal the model's full normalised path, and
+        exactly one model key of this port may map to that path. Working copies (`<key>@copy`, the
+        suffix `working_copy` mints) are not rebound here: they carry a saved baseline that
+        `restore` reopens, so this path covers originals only.
+        """
+        if model_key.endswith("@copy"):
+            return None
+        path = self._files.get(model_key)
+        if path is None:
+            return None
+        if sum(1 for item in self._files.values() if self._norm(item) == self._norm(path)) != 1:
+            return None
+        slot = self._session.live_slot()
+        if slot is None and not self._session.has_slots() and not self._session.launch_mode():
+            try:
+                slot = await self._session.ensure()
+            except ContractError:
+                return None
+        if slot is None:
+            return None
+        status = await self._status_quiet()
+        if status is None:
+            return None
+        reported = status.get("model_path")
+        if not isinstance(reported, str) or self._norm(reported) != self._norm(path):
+            return None
+        self._bind(model_key, path, self._identity.resolve(path).model_id, slot.instance_id)
+        self._persist()
         return self._instance_of(slot)
 
     async def model_state(self, model_key: str, instance_id: str) -> HostModelState:

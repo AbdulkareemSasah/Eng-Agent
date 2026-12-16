@@ -29,7 +29,7 @@ from eng_harness.ctx import ApprovalKind, BasisView
 from eng_harness.engine import PermissionMode, RunOutcome, RunStatus
 from eng_harness.journal import EventType
 from eng_harness.journal import _events as ev
-from eng_harness.ports import Reconciliation, ToolInfo
+from eng_harness.ports import Reconciliation, SavedModel, ToolInfo
 
 T = EventType
 COPY, EACH, AUTO = PermissionMode.WORK_ON_COPY, PermissionMode.APPROVE_EACH_WRITE, PermissionMode.AUTONOMOUS_LOGGED
@@ -420,6 +420,86 @@ def test_save_under_approval_keeps_chain(tmp_path: Path) -> None:
     rig, voided, _ = run("revision", other_revision, "before_save")  # changed before the save: void before the call
     assert [e.tool for e in rig.host.ledger] == []
     assert len(voided) == 2
+
+
+def test_pre_analysis_save_under_approval_keeps_chain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """EC5 (owner decision 2026-12-16, lane 18): the invariant-7 `p~pre.save` (role `pre_analysis`) before a step
+    under an approval likewise becomes the expected state, as `p~post.save` does; the state it saved from must
+    still be as expected, and a later outside change still voids the approval."""
+
+    def bumping(rig: Rig, after: Callable[[Rig], None] | None) -> Callable[..., Any]:
+        """A host save that bumps revision, fingerprint and file hash, as a real save does."""
+
+        async def save(model_key: str, role: str) -> SavedModel:
+            state = rig.host.models[model_key]
+            assert state.model_id is not None
+            assert state.revision is not None
+            n = state.revision + 1
+            made = SavedModel(
+                model_id=state.model_id,
+                revision=n,
+                fingerprint=f"fp{n}",
+                file_sha256=f"{n:064x}",
+                file_name=f"{role}-{n}.edb",
+            )
+            rig.host.models[model_key] = state.model_copy(
+                update={"revision": n, "fingerprint": f"fp{n}", "file_sha256": f"{n:064x}"}
+            )
+            if after is not None:
+                after(rig)
+            return made
+
+        return save
+
+    def run(name: str, when: str) -> tuple[Rig, list[str], RunOutcome]:
+        rig = make_rig(tmp_path / name)
+        rig.host._tools["run_a"] = ToolInfo(
+            name="run_a", effect="write", action="analysis", host_key="csi", model_param="model"
+        )
+
+        def moved(_r: Rig) -> None:
+            rig.host.models["m1"] = rig.host.models["m1"].model_copy(update={"revision": 9, "fingerprint": "fp9"})
+
+        monkeypatch.setattr(rig.host, "save", bumping(rig, moved if when == "after" else None))
+        rig.host.script("write_b", saved(rig, "m1", 1))
+        rig.host.script("run_a", saved(rig, "m1", 2))
+        voided: list[str] = []
+
+        async def body(ctx: Any) -> list[str]:
+            approval = await ctx.approve("Plan", change_set(rig, "i1"))
+            steps = [("write_b", {"n": 1, "model": "m1"}), ("run_a", {"model": "m1"})]
+            if when == "first":
+                steps.reverse()
+            for number, (tool, args) in enumerate(steps):
+                if when == "between" and number == 1:
+                    rig.host.models["m1"] = rig.host.models["m1"].model_copy(
+                        update={"revision": 5, "fingerprint": "fp5"}
+                    )
+                try:
+                    await ctx.tool(tool, args, under=approval, item="i1")
+                except errors.ApprovalVoid as void:
+                    voided.append(void.message)
+            return []
+
+        return rig, voided, drive(rig, wf(body), AUTO)
+
+    rig, voided, outcome = run("plain", "")
+    assert (outcome.status, voided, [e.tool for e in rig.host.ledger]) == (
+        RunStatus.COMPLETED,
+        [],
+        ["write_b", "run_a"],
+    )
+    assert [s.role for _, s in revisions(rig, outcome.run_id)] == ["pre_analysis"]
+    rig, voided, _ = run("between", "between")  # outside change before the pre-save: void, port not called
+    assert ([e.tool for e in rig.host.ledger], len(voided)) == (["write_b"], 1)
+    rig, voided, _ = run("after", "after")  # outside change after the pre-save: still void, port not called
+    assert ([e.tool for e in rig.host.ledger], len(voided)) == (["write_b"], 1)
+    rig, voided, outcome = run("first", "first")  # pre-save before the first step under the approval
+    assert (outcome.status, voided, [e.tool for e in rig.host.ledger]) == (
+        RunStatus.COMPLETED,
+        [],
+        ["run_a", "write_b"],
+    )
 
 
 def test_revision_save_no_write_preview(tmp_path: Path) -> None:

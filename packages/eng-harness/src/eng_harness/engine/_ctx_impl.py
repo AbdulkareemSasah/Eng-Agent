@@ -266,9 +266,14 @@ class Ctx:
             await self._pending.bind(  # the model is bound and its units read before its first step
                 self, path, key, info.host_key, info.action
             )
-            await self._guard.prepare(self, path, key, info.effect, info.action)
+            matches = False
+            if save_first and under is not None and key is not None:
+                matches = await self._approvals.pre_save_matches(under.request_id, key)
+            saved_pre = await self._guard.prepare(self, path, key, info.effect, info.action)
             if save_first:
                 under = await self._modes.preview(self, path, name, args, info, prior, under, item, original_key)
+            if matches and saved_pre is not None and under is not None and key is not None:
+                self._approvals.pre_saved(under.request_id, key, saved_pre)
         await self._approvals.authorize(under, item, key, write=info.effect == "write")  # before any port call
         last = attempt + (self._settings.step_retry_limit if info.effect == "read" else 0)
         free = info.effect == "write" and info.action == "open" and info.opens_model_without_writing(args)

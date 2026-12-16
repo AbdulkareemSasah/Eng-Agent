@@ -253,10 +253,12 @@ class SafeMcpSession:
         await self._call("safe_open_model", {"op_id": self._ids.new_ulid(), "path": str(path)}, CallEffect.WRITE)
         return instance
 
-    async def working_copy(self, source: Path, folder: Path, observed_at: Timestamp) -> WorkingCopy:
+    async def working_copy(
+        self, source: Path, folder: Path, observed_at: Timestamp, instance: OpenedInstance | None = None
+    ) -> WorkingCopy:
         """Copy the `.FDB` bytes, open the copy on the launched instance, and record its units (AC6)."""
         dest = _copied(source, folder, self._ids)
-        opened = await self.open_model(dest, None, observed_at)
+        opened = await self.open_model(dest, instance, observed_at)
         status = await self._call("safe_get_model_status", {}, CallEffect.READ)
         units = _required_str(status, "present_units", self._ids)
         model_id = _required_str(status, "model_id", self._ids)

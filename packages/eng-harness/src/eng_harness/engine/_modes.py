@@ -115,6 +115,14 @@ class ModeApprovals(_approvals.Approvals):
         """As `Approvals.stepped`, for the model name the approval binds."""
         super().stepped(under, key if under is None or key is None else self._named(under, key), ref, saved)
 
+    async def pre_save_matches(self, rid: str, key: str) -> bool:
+        """As `Approvals.pre_save_matches`, for the model name the approval binds."""
+        return await super().pre_save_matches(rid, self._named(rid, key))
+
+    def pre_saved(self, rid: str | None, key: str | None, saved: ev.ModelSaved) -> None:
+        """As `Approvals.pre_saved`, for the model name the approval binds."""
+        super().pre_saved(rid, key if rid is None or key is None else self._named(rid, key), saved)
+
     def expire(self, model: str) -> None:
         """As `Approvals.expire`, also for approvals bound to the original of the copy `model`."""
         super().expire(model)

@@ -9,7 +9,6 @@ the run only attached to is never passed here, hence never closed. Start times a
 the call began" is checked as "absent from the snapshot taken just before the call".
 """
 
-import json
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -20,6 +19,8 @@ from eng_contract.errors import ContractError, ErrorCode
 from mcp import types
 
 from eng_harness.errors import ToolFailed
+from eng_harness.servers._left_open import row_key as _row_key
+from eng_harness.servers._left_open import update_left_open
 from eng_harness.servers._procinfo import ProcessIdentity, ProcessInspector
 from eng_harness.servers._session import CallEffect, reply_body
 
@@ -67,9 +68,9 @@ class ProcessGuard:
         """`host_exes` are the image names of the host program; any other child of a job member is a helper."""
         self._inspector, self._run_dir, self._exes = inspector, run_dir, list(host_exes)
         self._exes_folded = {e.casefold() for e in host_exes}  # image names are compared without case
-        self._launches: dict[tuple[int, str], _Launch] = {}
+        self._launches: dict[tuple[int, str, str], _Launch] = {}
         self._helpers: dict[str, dict[tuple[int, str], ProcessIdentity]] = {}
-        self._left_open: dict[tuple[int, str], StartedInstance] = {}
+        self._left_open: dict[tuple[int, str, str], StartedInstance] = {}
 
     def snapshot(self) -> list[ProcessIdentity]:
         """Host program processes now running; take it just before `csi_launch`."""
@@ -93,13 +94,14 @@ class ProcessGuard:
         self, sessions: Sessions, identity: ProcessIdentity, *, visible: bool, server: str = "csi", role: str = "main"
     ) -> StartedInstance:
         """Remember who launched `identity` and the role's session counter now; return what the engine journals."""
-        self._launches[identity.pid, identity.started_at] = _Launch(server, role, sessions.role_session(server, role))
+        launch_key = _row_key(identity.pid, identity.started_at, identity.exe_name)
+        self._launches[launch_key] = _Launch(server, role, sessions.role_session(server, role))
         return StartedInstance(identity.pid, identity.started_at, identity.exe_name, visible)
 
     async def close_started(self, sessions: Sessions, instances: Sequence[StartedInstance]) -> list[StartedInstance]:
         """Close the given instances (run end only); return those left open. Idempotent."""
         for instance in instances:
-            key = (instance.pid, instance.started_at)
+            key = _row_key(instance.pid, instance.started_at, instance.program)
             if not self._inspector.alive(instance.identity):
                 self._left_open.pop(key, None)
                 continue  # gone, or the pid belongs to another process now
@@ -116,13 +118,15 @@ class ProcessGuard:
                 logger.warning("%s pid %d could not be ended: %s", instance.program, instance.pid, error)
                 self._left_open[key] = instance
         path = self._run_dir / "hosts" / "left_open.json"
-        if self._left_open or path.exists():  # an emptied listing is rewritten, not left stale
-            path.parent.mkdir(parents=True, exist_ok=True)
-            listed = [
-                {"pid": i.pid, "started_at": i.started_at, "program": i.program} for i in self._left_open.values()
-            ]
-            path.write_text(json.dumps(listed), encoding="utf-8")
-        return [i for i in instances if (i.pid, i.started_at) in self._left_open]
+        handled = {_row_key(i.pid, i.started_at, i.program) for i in instances}
+        if self._left_open or (handled and path.exists()):
+            update_left_open(
+                path,
+                ({"pid": i.pid, "started_at": i.started_at, "program": i.program} for i in self._left_open.values()),
+                drop=handled,
+                log=logger,
+            )
+        return [i for i in instances if _row_key(i.pid, i.started_at, i.program) in self._left_open]
 
     async def _exit(self, sessions: Sessions, instance: StartedInstance, launch: _Launch | None) -> bool:
         """`csi_exit` when the launching role still owns the launch and the instance is the current target."""
