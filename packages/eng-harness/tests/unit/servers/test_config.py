@@ -998,7 +998,7 @@ def _safe(
     args: str = (
         '"run", "--project", "/opt/safe-mcp", "--no-sync", "--locked", '
         '"safe-mcp", "--host-mode", "launch", "--toolsets", "core,read,file", '
-        '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"'
+        '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200", "--include-unverified"'
     ),
     extra: str = "",
     roles: str | None = None,
@@ -1074,6 +1074,33 @@ call_timeout_s = 10
         "long",
     ),
     (_safe(extra='toolsets = ["core", "plans"]'), "servers.safe.toolsets", "plans"),
+    (_safe(extra='toolsets = ["evaluate"]'), "servers.safe.toolsets", "escape"),
+    (
+        _safe(
+            args='"safe-mcp", "--host-mode", "launch", "--toolsets", "core,file", '
+            '"--toolsets", "core,file,plans", '
+            '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200", "--include-unverified"'
+        ),
+        "servers.safe.args",
+        "repeat --toolsets",
+    ),
+    (
+        _safe(
+            args='"safe-mcp", "--host-mode", "launch", "--host-mode", "attach", "--toolsets", "core,read,file", '
+            '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200", "--include-unverified"'
+        ),
+        "servers.safe.args",
+        "repeat --host-mode",
+    ),
+    (
+        _safe(
+            args='"safe-mcp", "--host-mode", "launch", "--toolsets", "core,read,file", '
+            '"--timeout-fast", "10", "--timeout-fast=99", "--timeout-normal", "60", "--timeout-long", "7200", '
+            '"--include-unverified"'
+        ),
+        "servers.safe.args",
+        "repeat --timeout-fast",
+    ),
     (_safe(extra='toolsets = ["view"]'), "servers.safe.toolsets", "view"),
     (_safe(extra='toolsets = ["HOST_DESIGN"]'), "servers.safe.toolsets", "HOST_DESIGN"),
     (
@@ -1152,6 +1179,23 @@ call_timeout_s = 10
         ),
         "servers.safe.args",
         "--timeout-long",
+    ),
+    (
+        _safe(
+            args='"safe-mcp", "--host-mode", "launch", "--toolsets", "core,read,file", '
+            '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"'
+        ),
+        "servers.safe.args",
+        "--include-unverified",
+    ),
+    (
+        _safe(
+            args='"safe-mcp", "--host-mode", "launch", "--toolsets", "core,read,file", '
+            '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200", '
+            '"--include-unverified", "--no-include-unverified"'
+        ),
+        "servers.safe.args",
+        "--no-include-unverified",
     ),
     (
         _safe(
@@ -1473,7 +1517,7 @@ def test_standalone_repeated_flags_refused(tmp_path: Path) -> None:
     assert load_servers_config(_write(tmp_path, _etabs(args=etabs_base))).servers["etabs_mcp"].args[-1] == "7200"
 
     safe_base = (
-        '"safe-mcp", "--host-mode", "launch", "--toolsets", "core,read,file", '
+        '"safe-mcp", "--host-mode", "launch", "--toolsets", "core,read,file", "--include-unverified", '
         '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"'
     )
     for repeated in (

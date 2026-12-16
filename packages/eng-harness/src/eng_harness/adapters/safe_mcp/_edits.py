@@ -207,7 +207,17 @@ async def _send_batch(
         detail = SafeErrorMapper(ids).map(reply, effect=CallEffect.WRITE, tool=tool, op_id=op_id)
         extra = {
             name: getattr(detail, name)
-            for name in ("incident_id", "host_code", "host_method", "precondition", "hint", "field", "op_id")
+            for name in (
+                "incident_id",
+                "host_code",
+                "host_method",
+                "precondition",
+                "hint",
+                "field",
+                "op_id",
+                "expected",
+                "received",
+            )
             if getattr(detail, name) is not None
         }
         raise ContractError(detail.code, detail.message, retryable=detail.retryable, **extra)

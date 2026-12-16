@@ -22,12 +22,22 @@ _SAFE_LOCK = "8" * 64
 _SAFE_VERSION = "0.1.0"
 
 
-def make_safe_config(tmp_path: Path, control: Path, *, call_timeout_s: int = 30) -> ServersConfig:
+def make_safe_config(
+    tmp_path: Path,
+    control: Path,
+    *,
+    call_timeout_s: int = 30,
+    commit: str = _SAFE_COMMIT,
+    lock: str = _SAFE_LOCK,
+    version: str = _SAFE_VERSION,
+) -> ServersConfig:
     """A `ServersConfig` with one `safe` server (the single `main` role) driving the fake.
 
     The section carries the spec 0017 section 4.1 shape: the `safe-mcp` adapter, the server
     timeout flags and `--host-mode launch` in `args`, and the shared build pin. The fake
     ignores the server flags; the control file reaches it through `SAFE_MCP_FAKE_CONTROL`.
+    The pin is a shape pin unless `commit`/`lock`/`version` carry the allowlist's real ones
+    (the build_ports preflight slice, lane 12).
     """
     # Validated from a plain dict in one pass: a second pass would re-read the normalized pin.
     return ServersConfig.model_validate(
@@ -48,6 +58,7 @@ def make_safe_config(tmp_path: Path, control: Path, *, call_timeout_s: int = 30)
                         "30",
                         "--timeout-long",
                         "60",
+                        "--include-unverified",
                         "--workspace",
                         str(tmp_path),
                         "--plans-dir",
@@ -59,9 +70,9 @@ def make_safe_config(tmp_path: Path, control: Path, *, call_timeout_s: int = 30)
                     "max_restarts_per_run": 1,
                     "shutdown_grace_s": 5,
                     "build": {
-                        "server_commit": _SAFE_COMMIT,
-                        "uv_lock_sha256": _SAFE_LOCK,
-                        "version": _SAFE_VERSION,
+                        "server_commit": commit,
+                        "uv_lock_sha256": lock,
+                        "version": version,
                     },
                     "host_key": "safe",
                     "product": "SAFE",

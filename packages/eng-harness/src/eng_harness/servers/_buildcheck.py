@@ -5,6 +5,8 @@ Revit extensions (plan 0011 T4; spec 0011 section 4.3): code-toolset hatch names
 `revit_connection_status` ping and catalog version.
 Sap2000 extension (lane 9b; spec 0018 section 4.1): when the section launches through
 `uv run --project <checkout>`, the checkout HEAD and `uv.lock` hash are compared with the pin at preflight.
+Safe extension (lane 12; spec 0017 section 4.1): the same `--project` checkout comparison, and the run-path
+status facts of `safe_get_server_info` (connected, pinned server version, no forbidden toolset enabled).
 """
 
 import hashlib
@@ -38,6 +40,8 @@ _REVIT_CODE_TOOLS = frozenset(
 )
 _CSI_STATUS_TOOLS = frozenset({"csi_status", "idea_status"})
 _IDEA_STATICA_STATUS_TOOL = "idea_get_server_info"  # spec 0020 section 4.3: backend facts come from this tool
+_SAFE_STATUS_TOOL = "safe_get_server_info"  # spec 0017 section 4.3: connected, version and toolsets come from here
+_SAFE_FORBIDDEN_TOOLSETS = frozenset({"plans", "view", "host_design"})  # spec 0017 section 4.1 rule 3
 _REVIT_STATUS_TOOL = "revit_connection_status"
 _DESTRUCTIVE_REASON = "destructive toolset disabled in Revit (`bridgeToolsets`)"
 
@@ -152,10 +156,39 @@ def _idea_statica_failures(want: BuildExpectation, status: Mapping[str, Any]) ->
     return failures
 
 
-def _status_failures(want: BuildExpectation, status: Mapping[str, Any]) -> list[tuple[bool, str]]:
-    """Status-tool checks: CSI/IDEA flags, or Revit ping_status and catalog_version (spec 0011 §4.3 item 6)."""
+def _safe_failures(pin: BuildPin, status: Mapping[str, Any]) -> list[tuple[bool, str]]:
+    """SAFE rows of spec 0017 sections 4.1 and 4.9, read off the `safe_get_server_info` reply envelope:
+    the server is connected, reports the pinned version, and enables no forbidden toolset."""
+    raw = status.get("data")
+    data: Mapping[str, Any] = raw if isinstance(raw, Mapping) else status
+    pinned = pin.server_info_version or pin.version
+    toolsets = data.get("enabled_toolsets")
+    forbidden = (
+        sorted(_SAFE_FORBIDDEN_TOOLSETS & {item.lower() for item in toolsets if isinstance(item, str)})
+        if isinstance(toolsets, list)
+        else []
+    )
+    return [
+        (data.get("server_name") != "safe-mcp", f"safe_get_server_info server_name is {data.get('server_name')!r}"),
+        (data.get("connected") is not True, "safe_get_server_info connected is not true"),
+        (
+            pinned is not None and data.get("server_version") != pinned,
+            f"safe_get_server_info server_version is {data.get('server_version')!r}, not the pinned {pinned!r}",
+        ),
+        (not isinstance(toolsets, list), "safe_get_server_info enabled_toolsets is not a list"),
+        (bool(forbidden), f"safe_get_server_info enables the forbidden toolset(s): {', '.join(forbidden)}"),
+    ]
+
+
+def _status_failures(
+    want: BuildExpectation, status: Mapping[str, Any], pin: BuildPin | None = None
+) -> list[tuple[bool, str]]:
+    """Status-tool checks: CSI/IDEA flags, Revit ping_status and catalog_version (spec 0011 §4.3 item 6),
+    or the safe-mcp server-info facts (lane 12, spec 0017 section 4.9)."""
     if want.status_tool == _IDEA_STATICA_STATUS_TOOL:
         return _idea_statica_failures(want, status)
+    if want.status_tool == _SAFE_STATUS_TOOL:
+        return _safe_failures(pin or BuildPin(), status)
     if want.status_tool in _CSI_STATUS_TOOLS:
         flags = [f for f in ("read_only", "script_enabled") if status.get(f) is not False]
         return [(bool(flags), f"{want.status_tool} {' and '.join(flags)} is not false")]
@@ -219,7 +252,7 @@ def check_build(
         (bool(missing), _missing_reason(missing, want)),
         (bool(hatch), f"{', '.join(hatch)} is listed: the start options failed"),
         (fingerprint != want.tool_fingerprint, "tool-list fingerprint differs from the allowlist's"),
-        *_status_failures(want, seen.status),
+        *_status_failures(want, seen.status, pin),
     ]
     reason = next((why for failed, why in failures if failed), None)
     # The etabs-mcp pin carries no executable (spec 0016 section 4.2, ADR-0037); the commit is normalized onto the
@@ -323,6 +356,48 @@ def check_sap2000_mcp_build(
         (
             checkout.head is None,
             "the checkout named by --project has no .git, so its HEAD cannot be read (spec 0018 section 4.1)",
+        ),
+        (checkout.head != commit, "checkout HEAD differs from the pinned commit"),
+        (checkout.lock_sha256 != pin.uv_lock_sha256, "uv.lock SHA-256 differs from the pinned build or cannot be read"),
+    ]
+    reason = next((why for failed, why in failures if failed), base.reason)
+    build = f"{(commit or '')[:12]}+{(pin.uv_lock_sha256 or '')[:12]}"
+    return base.model_copy(update={"build": build, "ok": reason is None, "reason": reason})
+
+
+def safe_checkout_path(args: tuple[str, ...]) -> Path | None:
+    """The checkout a safe-mcp section launches from: the `--project` value in its `args`
+    (`uv run --project <checkout> safe-mcp`, spec 0017 section 4.1); `None` for the installed-package form."""
+    value = _flag_value(args, "--project")
+    return Path(value) if value else None
+
+
+def check_safe_mcp_build(
+    server: str,
+    pin: BuildPin,
+    want: BuildExpectation,
+    seen: Observed,
+    checkout: CheckoutObserved | None,
+    minimum: str = "",
+    *,
+    product: str | None = None,
+) -> ServerCheck:
+    """Compare a started safe-mcp server and, when the section names a checkout (`--project`), that checkout
+    with the pin (spec 0017 section 4.1, AC4).
+
+    With a checkout, its HEAD must equal the pinned commit and its `uv.lock` hash the pinned hash; those causes
+    are named first, as in the revit-mcp check. Without one (the installed-package form) only the shared checks
+    of spec 0002 section 4.3.4 run. `build` is "<commit[:12]>+<lock sha256[:12]>". No executable is checked:
+    a Python server pins none (ADR-0037).
+    """
+    base = check_build(server, pin, want, seen, minimum, product=product or want.product)
+    if checkout is None:
+        return base
+    commit = pin.server_commit or pin.sasaah_commit
+    failures = [
+        (
+            checkout.head is None,
+            "the checkout named by --project has no .git, so its HEAD cannot be read (spec 0017 section 4.1)",
         ),
         (checkout.head != commit, "checkout HEAD differs from the pinned commit"),
         (checkout.lock_sha256 != pin.uv_lock_sha256, "uv.lock SHA-256 differs from the pinned build or cannot be read"),

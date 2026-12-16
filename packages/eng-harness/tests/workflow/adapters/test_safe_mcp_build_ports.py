@@ -71,15 +71,24 @@ def _ports(
     ids: SeededIdSource,
     *,
     files: dict[str, Path] | None = None,
+    pin: tuple[str, str, str] | None = None,
 ) -> Any:
-    """The wired ports over the fake; the inspector knows this test process as the engine."""
+    """The wired ports over the fake; the inspector knows this test process as the engine.
+
+    `pin` (commit, lock hash, version) replaces the shape pin, for the preflight slice.
+    """
     inspector = SafeLaunchInspector(control)
     engine = platform_inspector().identity(os.getpid())
     assert engine is not None
     inspector.running[os.getpid()] = engine
     workspace = Workspace(root=tmp_path / "ws", classification=LocationClass.LOCAL)
+    config = (
+        make_safe_config(tmp_path, control)
+        if pin is None
+        else make_safe_config(tmp_path, control, commit=pin[0], lock=pin[1], version=pin[2])
+    )
     return build_ports(
-        make_safe_config(tmp_path, control),
+        config,
         workspace,
         store,
         run_dir,
@@ -397,5 +406,83 @@ def test_readback_tolerance_frozen_after_build_ports(
         codes = [issue["code"] for issue in issues]
         assert "READBACK_UNAVAILABLE" not in codes
         assert "READBACK_MISMATCH" not in codes
+
+    anyio.run(body)
+
+
+def test_preflight_write_and_save_through_build_ports(
+    tmp_path: Path,
+    control: Path,
+    store: ResultStore,
+    run_dir: Path,
+    clock: FixedClock,
+    ids: SeededIdSource,
+) -> None:
+    """Lane 12 (task item 8): the end-to-end slice through `build_ports` against the fake with the
+    section pinned to the allowlist's real commit, lock hash and version: preflight (the build
+    check: fingerprint over the fake's listed schemas, `safe_get_server_info` facts), then a
+    state read, one write with read-back, and a save.
+
+    The phases run on separate port instances on purpose: `SafeMcpSession.launch` confirms the
+    instance by before/after snapshot (spec 0017 section 4.2), and a preflight on the same
+    session starts the fake's instance before that snapshot, so the launched pid is no longer
+    new. That ordering interaction is pre-existing; it is reported in the lane 12 handoff, not hidden.
+    """
+    from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
+
+    allowlist = safe_mcp_allowlist()
+    # The pinned lock hash (the one the allowlist header and the doctor name for this commit).
+    pin = (
+        allowlist.sasaah_commit,
+        "c91dd105848db7fafcd1e9934a22f869d56ee23e8b32e437998534573455a59d",
+        "0.1.0",
+    )
+    source = tmp_path / "model.FDB"
+    source.write_bytes(b"model-v1")
+
+    async def body() -> None:
+        preflight_ports = _ports(tmp_path, control, store, run_dir / "preflight", clock, ids, pin=pin)
+        async with preflight_ports:
+            checks = await preflight_ports.host_port.preflight({})
+            assert [check.ok for check in checks] == [True], checks
+            assert checks[0].server == "safe"
+        # A fresh control for the second phase: the preflight fake's launch record (and bind) names
+        # the same pid, and the launch snapshot must start from no launched instance (as a fresh
+        # run does), so the second phase drives its own fake process over its own control file.
+        control2 = tmp_path / "control2.json"
+        control2.write_text(json.dumps({"faults": [], "seed": {}}), encoding="utf-8")
+        ports = _ports(tmp_path, control2, store, run_dir, clock, ids, files={"model": source}, pin=pin)
+        async with ports:
+            copy_key = await ports.host_port.working_copy("model", tmp_path / "copies")
+            state_answer = await ports.tool_port.call(
+                "safe_read_model_state", {"model": copy_key}, op_id=ids.new_ulid(), model=copy_key
+            )
+            assert isinstance(state_answer, SuccessEnvelope), state_answer
+            assert set(state_answer.summary) == set(PARTS)
+            outcome = await ports.tool_port.call(
+                "safe_assign_joint_loads",
+                {
+                    "model": copy_key,
+                    "loads": [
+                        {
+                            "joint": "P1",
+                            "pattern": "Dead",
+                            "FX_kN": 1.0,
+                            "FY_kN": 0.0,
+                            "FZ_kN": -100.0,
+                            "MX_kNm": 0.0,
+                            "MY_kNm": 0.0,
+                            "MZ_kNm": 0.0,
+                        }
+                    ],
+                },
+                op_id="op-slice-1",
+                model=copy_key,
+            )
+            assert isinstance(outcome, SuccessEnvelope), outcome
+            saved = await ports.tool_port.call(
+                "safe_save_model", {"model": copy_key}, op_id=ids.new_ulid(), model=copy_key
+            )
+            assert isinstance(saved, SuccessEnvelope), saved
 
     anyio.run(body)

@@ -75,7 +75,7 @@ _REVIT_MCP_FORBIDDEN_ENV = ("ENG_", "REVIT_MCP_")
 KNOWN_PRODUCTS = ("ETABS", "SAFE", "SAP2000")
 # Substrings that mark an escape-hatch tool name (script, generic invoke, table write); the full deny list is the
 # allowlist's (spec 0002 section 4.5.1).
-_ESCAPE_MARKERS = ("script", "invoke", "tables_apply")
+_ESCAPE_MARKERS = ("script", "invoke", "eval", "tables_apply")
 
 
 class ConfigError(Exception):
@@ -220,7 +220,13 @@ _STANDALONE_ADAPTERS = (
 )  # one shared pin, no per-adapter commit field
 # Flags a safe-mcp section must never carry in `args` (spec 0017 section 4.1: runs close what they started,
 # keep the server backup on, and never address an instance the run did not launch).
-_SAFE_FORBIDDEN_ARGS = ("--allow-replace-model", "--keep-host-on-exit", "--no-backup", "--host-instance")
+_SAFE_FORBIDDEN_ARGS = (
+    "--allow-replace-model",
+    "--keep-host-on-exit",
+    "--no-backup",
+    "--host-instance",
+    "--no-include-unverified",
+)
 # The server-side timeouts travel in `args`, never as section keys, so no server default ever governs a run.
 _SAFE_TIMEOUT_FLAGS = ("--timeout-fast", "--timeout-normal", "--timeout-long")
 # Toolsets the harness never enables (spec 0017 section 4.1 rule 3: sequencing lives in the harness engine).
@@ -486,6 +492,14 @@ class ServerConfig(_Model):
             for flag in _SAFE_TIMEOUT_FLAGS:
                 if not _flag_present(value, flag):
                     raise ValueError(f"args must contain {flag} (no server default ever governs a run)")
+            if "--include-unverified" not in value:
+                # The server lists only verified tools without it, and no safe-mcp tool is verified
+                # at the pinned commit, so a section without the flag gets an empty tools/list and
+                # every run stops at the build check (lane 12, proved against the installed server).
+                raise ValueError(
+                    "args must contain --include-unverified (the server lists only verified tools "
+                    "without it, and none is verified at the pinned commit)"
+                )
         if adapter == _SAP2000_ADAPTER:
             toolsets = _flag_value(value, "--toolsets")
             if not toolsets:

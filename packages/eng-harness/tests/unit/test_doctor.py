@@ -1467,9 +1467,12 @@ effect = "write"
     assert doctor._generic_status_tool(writes_only) == "test_write_only"
 
 
-def _write_safe_mcp(path: Path, command: str, commit: str, lock: str, version: str, install: str) -> None:
-    """Minimal `[servers.safe]` section (spec 0017 section 4.1)."""
+def _write_safe_mcp(
+    path: Path, command: str, commit: str, lock: str, version: str, install: str, *, project: str | None = None
+) -> None:
+    """Minimal `[servers.safe]` section (spec 0017 section 4.1); `project` adds the `uv run --project` prefix."""
     args = [
+        *(["run", "--project", project, "--no-sync", "--locked", "safe-mcp"] if project is not None else []),
         "--host-mode",
         "launch",
         "--toolsets",
@@ -1480,6 +1483,7 @@ def _write_safe_mcp(path: Path, command: str, commit: str, lock: str, version: s
         "30",
         "--timeout-long",
         "60",
+        "--include-unverified",
     ]
     path.write_text(
         "\n".join(
@@ -1634,6 +1638,72 @@ def test_safe_mcp_checks_and_output(tmp_path: Path) -> None:
         assert code == 1, detail
         assert "fail | safe_get_server_info safe | " in broken, detail
         assert detail in broken, detail
+
+
+def test_safe_mcp_pinned_build_reads_the_project_checkout(tmp_path: Path) -> None:
+    """Lane 12 (spec 0017 section 4.1, AC4): with `uv run --project <checkout>` in args, the doctor's
+    pinned-build row compares the checkout HEAD and uv.lock hash with the pin, not only the pin strings."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
+
+    checkout, head, lock = _git_checkout(tmp_path / "safe-checkout")
+    # The injected allowlist is re-pinned on the throwaway checkout's HEAD, as in the sap2000-mcp doctor test.
+    allow = safe_mcp_allowlist().model_copy(update={"sasaah_commit": head})
+    uv_command = str(tmp_path / "uv")
+    install = tmp_path / "SAFE"
+    install.mkdir()
+    home = tmp_path / "home"
+    (home / ".local" / "state" / "eng" / "locks").mkdir(parents=True)
+    config = tmp_path / "harness.toml"
+    fake = Path(__file__).resolve().parents[1] / "fakes" / "safe_mcp" / "schemas.json"
+    schemas = {tool["name"]: tool["input_schema"] for tool in json.loads(fake.read_text(encoding="utf-8"))["tools"]}
+
+    def which(name: str) -> str | None:
+        return "/usr/bin/uv" if name in {"uv", uv_command} else None
+
+    def run_with() -> tuple[int, str]:
+        facts = {("safe", "main"): doctor.RoleFacts(dict(schemas), _safe_status_envelope(), None)}
+        deps = _deps(
+            doctor,
+            home,
+            which=which,
+            programs=_Dirs({str(install)}),
+            roles=_Roles(facts),
+            allowlist_for=lambda _adapter: allow,
+            inspector=_Procs({}),
+        )
+        return _run(doctor, config, deps, json_output=False, show_paths=False)
+
+    _write_safe_mcp(config, uv_command, head, lock, "0.1.0", str(install), project=str(checkout))
+    code, table = run_with()
+    assert code == 0, table
+    assert "ok | safe-mcp pinned build safe |" in table
+
+    # The section pin moves off the checkout HEAD (the allowlist follows the section, so only the
+    # checkout comparison can fail the row).
+    allow = allow.model_copy(update={"sasaah_commit": "0" * 40})
+    _write_safe_mcp(config, uv_command, "0" * 40, lock, "0.1.0", str(install), project=str(checkout))
+    code, stale_head = run_with()
+    assert code == 1
+    assert "fail | safe-mcp pinned build safe |" in stale_head
+    assert "checkout HEAD" in stale_head
+
+    allow = allow.model_copy(update={"sasaah_commit": head})
+    _write_safe_mcp(config, uv_command, head, "0" * 64, "0.1.0", str(install), project=str(checkout))
+    code, stale_lock = run_with()
+    assert code == 1
+    assert "fail | safe-mcp pinned build safe |" in stale_lock
+    assert "uv.lock" in stale_lock
+
+    # A --project directory without .git cannot give a HEAD.
+    plain = tmp_path / "plain-checkout"
+    plain.mkdir()
+    (plain / "uv.lock").write_bytes((checkout / "uv.lock").read_bytes())
+    _write_safe_mcp(config, uv_command, head, lock, "0.1.0", str(install), project=str(plain))
+    code, no_git = run_with()
+    assert code == 1
+    assert "fail | safe-mcp pinned build safe |" in no_git
+    assert ".git" in no_git
 
 
 @pytest.mark.skipif(
