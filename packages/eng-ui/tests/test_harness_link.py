@@ -3,6 +3,7 @@ test is the harness itself, never a copied value."""
 
 from importlib import resources
 from pathlib import Path
+from typing import get_args
 
 import pytest
 from eng_harness import runs
@@ -73,5 +74,10 @@ def test_pausing_an_unknown_run_is_the_harness_refusal(tmp_path: Path) -> None:
 
 
 def test_the_interface_records_itself_as_the_stop_origin() -> None:
-    assert runs.StopOrigin.INTERFACE.value == "interface"
-    assert LinkedGateway.STOP_ORIGIN is runs.StopOrigin.INTERFACE
+    assert "interface" in get_args(runs.StopOrigin.__value__)
+    assert LinkedGateway.STOP_ORIGIN == "interface"
+
+
+def test_no_workspace_is_a_refusal_not_a_crash() -> None:
+    with pytest.raises(GatewayError, match=r"no workspace is configured"):  # the harness's own words
+        LinkedGateway({}).workspace()
