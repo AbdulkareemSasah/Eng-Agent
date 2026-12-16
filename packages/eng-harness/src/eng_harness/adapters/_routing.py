@@ -8,6 +8,7 @@ names several server sections (lane 18, option A); a single-section run keeps it
 """
 
 from collections.abc import Mapping, Sequence
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -15,6 +16,10 @@ from eng_contract.envelope import Envelope
 from eng_contract.errors import ContractError, ErrorCode
 from pydantic import JsonValue
 
+from eng_harness.adapters.csi.products import profile as _product_profile
+from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
+from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
+from eng_harness.adapters.sap2000_mcp import sap2000_mcp_allowlist
 from eng_harness.ctx import Preview
 from eng_harness.errors import NotImplementedGap
 from eng_harness.ports import (
@@ -41,27 +46,46 @@ __all__ = ["RoutedHostPort", "RoutedToolPort", "adapter_extensions", "route_mode
 _Obj = Mapping[str, JsonValue]
 _PROPOSAL = "docs/build/proposals/multi-server-runs.md"
 
-# Model file extensions by adapter (lane 18; extensions compare case-insensitively). Sources: etabs-mcp `.edb`
-# (spec 0016), safe-mcp `.fdb` (spec 0017), sap2000-mcp `.sdb` (spec 0018), revit-mcp `.rvt` (spec 0019),
-# idea-statica-mcp `.ideacon` (spec 0020), the CSI products' profiles ETABS `.EDB` / SAFE `.FDB` / SAP2000 `.SDB`
-# (spec 0008 section 4.1, spec 0012 section 4.3; `adapters/csi/products/`), sasaah-revit-mcp `.rvt` (spec 0011)
-# and sasaah-idea-mcp `.ideacon` (spec 0014). generic-mcp claims its profile's `[session]` extensions instead
-# (spec 0022 section 4.10; `adapter_extensions` below).
+# Model file extensions by adapter (lane 18; extensions compare case-insensitively). A pinned CSI adapter
+# (etabs-mcp, safe-mcp, sap2000-mcp) claims the extensions of the one product its packaged allowlist pins,
+# asked from that product's CSI profile (`adapters/csi/products/`, spec 0008 section 4.1); sasaah-csi-mcp
+# claims the extensions of its section's product profile the same way. revit-mcp `.rvt` (spec 0019) and
+# idea-statica-mcp `.ideacon` (spec 0020) keep their literals here, as do sasaah-revit-mcp `.rvt` (spec 0011)
+# and sasaah-idea-mcp `.ideacon` (spec 0014) in `adapter_extensions` below. generic-mcp claims its profile's
+# `[session]` extensions instead (spec 0022 section 4.10; `adapter_extensions` below).
 _ADAPTER_EXTENSIONS: Mapping[str, frozenset[str]] = {
-    "etabs-mcp": frozenset({".edb"}),
-    "safe-mcp": frozenset({".fdb"}),
-    "sap2000-mcp": frozenset({".sdb"}),
     "revit-mcp": frozenset({".rvt"}),
     "idea-statica-mcp": frozenset({".ideacon"}),
 }
-_CSI_PRODUCT_EXTENSIONS: Mapping[str, str] = {"ETABS": ".edb", "SAFE": ".fdb", "SAP2000": ".sdb"}
+_PINNED_ALLOWLISTS = {
+    "etabs-mcp": etabs_mcp_allowlist,
+    "safe-mcp": safe_mcp_allowlist,
+    "sap2000-mcp": sap2000_mcp_allowlist,
+}
+
+
+def _profile_extensions(name: str) -> frozenset[str]:
+    """The extensions of the product profile `name`, lower-case with the dot; empty when it has none."""
+    try:
+        found = _product_profile(name)
+    except KeyError:
+        return frozenset()
+    return frozenset(ext.lower() for ext in found.model_extensions)
+
+
+@cache
+def _pinned_extensions(adapter: str) -> frozenset[str]:
+    """The extensions of the one product `adapter`'s allowlist pins, from its profile, lower-case with the dot."""
+    pinned = _product_profile(_PINNED_ALLOWLISTS[adapter]().product)
+    return frozenset(ext.lower() for ext in pinned.model_extensions)
 
 
 def adapter_extensions(adapter: str, product: str = "", profile: GenericProfile | None = None) -> frozenset[str]:
     """The model file extensions `adapter` (for `product`) claims, lower-case with the dot; empty when it claims none.
 
     A generic-mcp section claims the native and import extensions of its profile's `[session]` table, and none
-    without one.
+    without one. A sasaah-csi-mcp section claims its `product` profile's extensions, and none for an unknown or
+    empty `product`.
     """
     if adapter == "generic-mcp":
         session = profile.session if profile is not None else None
@@ -69,8 +93,9 @@ def adapter_extensions(adapter: str, product: str = "", profile: GenericProfile 
             return frozenset()
         return frozenset(ext.lower() for ext in (*session.native_extensions, *session.import_extensions))
     if adapter == "sasaah-csi-mcp":
-        extension = _CSI_PRODUCT_EXTENSIONS.get(product)
-        return frozenset({extension}) if extension is not None else frozenset()
+        return _profile_extensions(product)
+    if adapter in _PINNED_ALLOWLISTS:
+        return _pinned_extensions(adapter)
     if adapter == "sasaah-revit-mcp":
         return frozenset({".rvt"})
     if adapter == "sasaah-idea-mcp":
