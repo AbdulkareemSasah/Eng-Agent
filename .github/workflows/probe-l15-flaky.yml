@@ -44,3 +44,32 @@ jobs:
             tail -150 /tmp/first-failure.txt
           fi
           exit 0
+
+  every-step-diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Use build/v1 e0ca2667 for the code under test, keep the probe script
+        shell: bash
+        run: |
+          cp .github/probe-l15/every_step_diag.py /tmp/every_step_diag.py
+          git checkout --quiet e0ca2667f9d4abdd9ade5bd54a9a60512e820870
+          git log -1 --oneline
+      - uses: ./tools/eng-dev-gate/actions/setup
+      - name: Crash matrix case by case (sample ${{ matrix.sample }})
+        shell: bash
+        working-directory: packages/eng-harness
+        run: |
+          set +e
+          uv run python /tmp/every_step_diag.py "$(mktemp -d)" > /tmp/diag.txt 2>&1
+          echo "diag exit $?"
+          grep -E "^(CASE FAIL|SUMMARY|cases|base worker)|^    " /tmp/diag.txt
+          exit 0
