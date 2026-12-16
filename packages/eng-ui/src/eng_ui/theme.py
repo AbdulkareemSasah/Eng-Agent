@@ -1,8 +1,9 @@
 """Design tokens: colors and fonts from the owner's Penpot library, turned into CSS variables and Quasar brand colors.
 
-``tokens.json`` (DTCG format) is the single source. Only colors and fonts are taken from it, as the owner decided on
-2026-12-16; spacing, radii and shadows stay with the UI library defaults. The fonts are not bundled yet: the CSS names
-them first and falls back to fonts that Windows ships.
+``tokens.json`` (DTCG format) is the single source of every color and text style, as the owner decided on 2026-12-16
+(colors and fonts only from the Penpot library). The usage rules written on the library's boards are applied here too:
+coral acts, blue informs, a state carries a dot or icon plus text and never color alone, focus rings are 2px blue,
+disabled is 40% opacity, mono is for identifiers, code and data. The fonts are bundled in ``static/fonts`` (OFL 1.1).
 """
 
 from __future__ import annotations
@@ -74,32 +75,180 @@ def load_tokens() -> Tokens:
     return Tokens(colors=colors, accents=accents, text=text)
 
 
+FONTS_URL = "/eng-static/fonts/fonts.css"
+STATE_COLORS = {  # state -> accent role; the badge also carries a dot and the state's word
+    "running": "blue",
+    "waiting": "warning",
+    "paused": "text-muted",
+    "failed": "danger",
+    "cancelled": "text-subtle",
+    "done": "success",
+    "pending": "text-subtle",
+    "skipped": "text-subtle",
+    "ok": "success",
+    "warn": "warning",
+    "error": "danger",
+    "info": "blue",
+    "idle": "text-subtle",
+}
+
+# Component rules. Every color is a token variable; sizes are the UI's own (radius 10px, 1px edges, 40px controls).
+_RULES = """
+html, body, .q-layout, .q-page-container, .q-page { background: var(--eng-bg); color: var(--eng-text); }
+body { -webkit-font-smoothing: antialiased; }
+a { color: var(--eng-blue); text-decoration: none; }
+:focus-visible { outline: 2px solid var(--eng-blue) !important; outline-offset: 2px; }
+.q-focus-helper { display: none !important; }
+::selection { background: color-mix(in srgb, var(--eng-blue) 35%, transparent); }
+
+/* shell */
+.eng-side { background: var(--eng-surface) !important; color: var(--eng-text); }
+.eng-side.q-drawer--right { border-left: 1px solid var(--eng-border) !important; }
+.eng-side.q-drawer--left { border-right: 1px solid var(--eng-border) !important; }
+.eng-brand-mark { width: 28px; height: 28px; border-radius: 8px; background: var(--eng-coral);
+  color: var(--eng-on-accent); display: inline-flex; align-items: center; justify-content: center; }
+.eng-section { color: var(--eng-text-muted); margin-top: 18px; margin-bottom: 6px; }
+.eng-nav { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px; cursor: pointer;
+  color: var(--eng-text-muted); }
+.eng-nav:hover { background: var(--eng-surface-2); color: var(--eng-text); }
+.eng-nav.is-active { background: var(--eng-surface-2); color: var(--eng-text); font-weight: 700; }
+.eng-nav .q-icon { font-size: 20px; }
+.eng-session { padding: 8px 12px; border-radius: 10px; cursor: pointer; border-inline-end: 2px solid transparent; }
+.eng-session:hover, .eng-session.is-active { background: var(--eng-surface-2); }
+.eng-session.is-active { border-inline-end-color: var(--eng-coral); }
+.eng-rule { border-top: 1px solid var(--eng-border); margin: 14px 0; }
+[dir=rtl] .eng-back .q-icon, [dir=rtl] .eng-flip .q-icon { transform: scaleX(-1); }
+.eng-main { max-width: 1180px; margin-inline: auto; padding: 32px 40px 48px; }
+
+/* surfaces */
+.eng-card { background: var(--eng-surface); border: 1px solid var(--eng-border); border-radius: 14px;
+  padding: 20px 24px; }
+.eng-raised { background: var(--eng-raised); border: 1px solid var(--eng-border); border-radius: 14px;
+  padding: 24px 28px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18); }
+.eng-inset { background: var(--eng-surface-2); border: 1px solid var(--eng-border); border-radius: 10px;
+  padding: 12px 14px; }
+.eng-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--eng-border); }
+.eng-row:last-child { border-bottom: 0; }
+.eng-progress { height: 3px; background: var(--eng-surface-2); border-radius: 2px; overflow: hidden; }
+.eng-progress > div { height: 100%; background: var(--eng-coral); }
+
+/* buttons: primary coral acts, secondary neutral, ghost blue, danger outlined */
+.q-btn { text-transform: none; letter-spacing: 0; border-radius: 10px; font-weight: 700; min-height: 40px;
+  padding: 0 18px; }
+.q-btn:before { box-shadow: none !important; }
+.q-btn.disabled, .q-btn[disabled] { opacity: 0.4 !important; }
+.eng-btn-primary { background: var(--eng-coral) !important; color: var(--eng-on-accent) !important; }
+.eng-btn-primary:hover { background: var(--eng-coral-hover) !important; }
+.eng-btn-secondary { background: var(--eng-surface-2) !important; color: var(--eng-text) !important;
+  border: 1px solid var(--eng-border); }
+.eng-btn-secondary:hover { background: var(--eng-raised) !important; }
+.eng-btn-ghost { background: transparent !important; color: var(--eng-blue) !important; padding: 0 10px; }
+.eng-btn-danger { background: transparent !important; color: var(--eng-danger) !important;
+  border: 1px solid var(--eng-danger); }
+.eng-btn-small { min-height: 32px; padding: 0 12px; }
+.eng-btn-small.eng-btn-ghost { padding: 0 6px; }
+
+/* status: dot plus word, never color alone */
+.eng-badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+  background: var(--eng-surface-2); border: 1px solid var(--eng-border); white-space: nowrap; }
+.eng-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+
+/* fields */
+.q-field__native, .q-field__input, .q-field__prefix, .q-field__suffix, .q-select__dropdown-icon
+  { color: var(--eng-text) !important; }
+.q-field__suffix { color: var(--eng-text-muted) !important; font-family: var(--eng-font-mono); }
+.q-field__label { color: var(--eng-text-muted) !important; }
+.q-field--outlined .q-field__control { background: var(--eng-surface); border-radius: 10px; }
+.q-field--outlined .q-field__control:before { border: 1px solid var(--eng-border) !important; }
+.q-field--outlined.q-field--focused .q-field__control:after { border: 2px solid var(--eng-blue) !important; }
+.q-field--outlined .q-field__control:hover:before { border-color: var(--eng-text-subtle) !important; }
+.eng-mono-input input { font-family: var(--eng-font-mono); }
+.q-field--error .q-field__control:after { border: 1px solid var(--eng-danger) !important; }
+.q-field__bottom, .q-field__messages { color: var(--eng-text-subtle); }
+.q-field--error .q-field__bottom { color: var(--eng-danger); }
+.q-field--disabled { opacity: 0.4; }
+.q-menu { background: var(--eng-raised) !important; color: var(--eng-text) !important;
+  border: 1px solid var(--eng-border); border-radius: 10px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18) !important; }
+.q-item { color: var(--eng-text); }
+.q-item.q-manual-focusable--focused > .q-focus-helper, .q-item:hover { background: var(--eng-surface-2); }
+.q-item--active, .q-item.text-primary { color: var(--eng-blue) !important; }
+
+/* toggle and segmented choice */
+.q-toggle__track { background: var(--eng-surface-2) !important; opacity: 1 !important;
+  border: 1px solid var(--eng-border); }
+.q-toggle__inner--truthy .q-toggle__track { background: var(--eng-coral) !important; border-color: var(--eng-coral); }
+.q-toggle__thumb:after { background: var(--eng-text-muted) !important; }
+.q-toggle__inner--truthy .q-toggle__thumb:after { background: var(--eng-bg) !important; }
+.q-toggle__label { color: var(--eng-text-muted); }
+.eng-seg { background: var(--eng-surface-2); border: 1px solid var(--eng-border); border-radius: 10px; }
+.eng-seg .q-btn { min-height: 30px; padding: 0 12px; color: var(--eng-text-muted); font-weight: 700; }
+.eng-seg .q-btn.bg-primary, .eng-seg .q-btn[aria-pressed="true"] { background: var(--eng-raised) !important;
+  color: var(--eng-text) !important; }
+
+/* filter pills */
+.eng-pill { border-radius: 999px; min-height: 32px; padding: 0 16px; background: var(--eng-surface-2) !important;
+  color: var(--eng-text) !important; border: 1px solid var(--eng-border); }
+.eng-pill.is-active { background: var(--eng-coral) !important; color: var(--eng-on-accent) !important;
+  border-color: var(--eng-coral); }
+
+/* tables: header on surface-2, rows split by 1px edges */
+.q-table__container, .q-table__card { background: transparent !important; color: var(--eng-text) !important;
+  box-shadow: none !important; }
+.q-table__container.q-table--bordered, .q-table--bordered { border: 0 !important; }
+.q-table thead tr { background: var(--eng-surface-2); }
+.q-table thead th { color: var(--eng-text-muted); font-size: 12px; font-weight: 700; border: 0 !important; }
+.q-table thead th:first-child { border-start-start-radius: 10px; border-end-start-radius: 10px; }
+.q-table thead th:last-child { border-start-end-radius: 10px; border-end-end-radius: 10px; }
+.q-table tbody td { border-bottom: 1px solid var(--eng-border) !important; border-top: 0 !important;
+  font-size: 14px; height: 52px; }
+.q-table tbody tr:hover > td { background: var(--eng-surface); }
+.q-table--dense .q-table th, .q-table--dense .q-table td { padding: 8px 12px; }
+.q-table__bottom { display: none; }
+.eng-clickable tbody tr { cursor: pointer; }
+.q-table th, .q-table td { text-align: start !important; }
+
+/* notifications */
+.q-notification { background: var(--eng-raised) !important; color: var(--eng-text) !important;
+  border: 1px solid var(--eng-border); border-radius: 10px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18) !important; }
+.q-notification .q-icon { font-size: 22px; }
+.q-notification.eng-ok .q-icon { color: var(--eng-success); }
+.q-notification.eng-err .q-icon { color: var(--eng-danger); }
+
+.q-tooltip { background: var(--eng-raised); color: var(--eng-text); border: 1px solid var(--eng-border); }
+"""
+
+
 def css(tokens: Tokens | None = None) -> str:
-    """Return the stylesheet: color variables per mode, accent variables and one class per text style."""
+    """Return the stylesheet: color variables per mode, accent variables, one class per text style, component rules."""
     t = tokens or load_tokens()
 
     def block(selector: str, values: dict[str, str]) -> str:
         body = " ".join(f"--eng-{name}: {value};" for name, value in values.items())
         return f"{selector} {{ {body} }}"
 
+    mono = t.text["mono"]
     rules = [
-        block(":root", {**t.colors["light"], **t.accents}),
+        block(":root", {**t.colors["light"], **t.accents, "on-accent": t.colors["dark"]["bg"]}),
         block("body.body--dark", t.colors["dark"]),
+        f':root {{ --eng-font-mono: "{mono.family}", {_FALLBACKS[mono.family]}; }}',
         f"body {{ background: var(--eng-bg); color: var(--eng-text); {t.text['body'].css()} }}",
         *(f".eng-{name} {{ {style.css()} }}" for name, style in t.text.items()),
         ".eng-muted { color: var(--eng-text-muted); }",
         ".eng-subtle { color: var(--eng-text-subtle); }",
-        ".eng-surface { background: var(--eng-surface); border: 1px solid var(--eng-border); }",
-        ".q-drawer, .q-header { background: var(--eng-surface) !important; color: var(--eng-text); }",
-        ".q-header { border-bottom: 1px solid var(--eng-border); }",
+        *(f".is-{state} {{ color: var(--eng-{role}); }}" for state, role in STATE_COLORS.items()),
+        _RULES,
     ]
     return "\n".join(rules)
 
 
 def brand_colors(tokens: Tokens | None = None) -> dict[str, str]:
-    """Quasar brand colors mapped from the accent tokens."""
-    a = (tokens or load_tokens()).accents
+    """Quasar brand colors mapped from the tokens, so no Quasar default color shows anywhere."""
+    t = tokens or load_tokens()
+    a = t.accents
     return {
+        "dark": t.colors["dark"]["surface"],
+        "dark_page": t.colors["dark"]["bg"],
+        "info": a["blue"],
         "primary": a["coral"],
         "secondary": a["blue"],
         "accent": a["coral-hover"],

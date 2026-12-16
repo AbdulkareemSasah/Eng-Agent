@@ -81,6 +81,63 @@ LABELS: dict[str, dict[Lang, str]] = {
     "settings.pinned": {"ar": "مثبّت", "en": "Pinned"},
     "settings.unchecked": {"ar": "لم يُفحص", "en": "Not checked"},
     "done": {"ar": "تم", "en": "Done"},
+    "app.brand": {"ar": "Eng-Agent", "en": "Eng-Agent"},
+    "back": {"ar": "رجوع", "en": "Back"},
+    "demo.pill": {"ar": "بيانات تجريبية", "en": "Demo data"},
+    "side.none_waiting": {"ar": "لا شيء ينتظرك", "en": "Nothing waits on you"},
+    "server.ok": {"ar": "متصل", "en": "Connected"},
+    "server.error": {"ar": "لا يرد", "en": "Unreachable"},
+    "home.subtitle": {"ar": "التشغيلات وما ينتظر قرارك", "en": "Runs and what waits on your decision"},
+    "home.pending_count": {"ar": "طلبات مفتوحة: {n}", "en": "Open requests: {n}"},
+    "col.pending": {"ar": "ينتظرك", "en": "Waiting"},
+    "setup.subtitle": {
+        "ar": "اختر سير العمل وملف النموذج ووضع الإذن",
+        "en": "Choose the workflow, the model file and the permission mode",
+    },
+    "setup.model_hint": {"ar": "مسار ملف النموذج على هذا الجهاز", "en": "Path to the model file on this machine"},
+    "run.progress": {"ar": "{done} من {total} خطوات", "en": "{done} of {total} steps"},
+    "run.started": {"ar": "البدء", "en": "Started"},
+    "run.waiting_note": {"ar": "التشغيل ينتظر قرارك ليكمل", "en": "The run waits on your decision to go on"},
+    "run.sign_off_note": {"ar": "التشغيل ينتظر توقيعك", "en": "The run waits on your sign-off"},
+    "run.failed_note": {
+        "ar": "توقفت خطوة بخطأ: يمكنك إعادتها أو تولّي قرارها",
+        "en": "A step stopped with an error: retry it or take its decision over",
+    },
+    "run.paused_note": {"ar": "التشغيل متوقف عند نقطة آمنة", "en": "The run is paused at a safe point"},
+    "run.controls": {"ar": "التحكم", "en": "Controls"},
+    "approval.subtitle": {
+        "ar": "راجع التغييرات قبل أن تصل إلى النموذج",
+        "en": "Review the changes before they reach the model",
+    },
+    "approval.changes": {"ar": "التغييرات", "en": "Changes"},
+    "approval.total": {"ar": "{n} تغييرات", "en": "{n} changes"},
+    "approval.shown": {"ar": "بصمة ما تراه", "en": "Fingerprint of what you see"},
+    "approval.answer": {"ar": "قرارك", "en": "Your decision"},
+    "signoff.subtitle": {"ar": "وقّع على نتيجة التشغيل باسمك", "en": "Sign the run's result in your name"},
+    "input.limits": {"ar": "الحدود", "en": "Limits"},
+    "input.min": {"ar": "الحد الأدنى {v}", "en": "Minimum {v}"},
+    "input.max": {"ar": "الحد الأعلى {v}", "en": "Maximum {v}"},
+    "input.unit": {"ar": "الوحدة", "en": "Unit"},
+    "audit.subtitle": {
+        "ar": "كل حدث وكل استدعاء أداة، بترتيب وقوعه",
+        "en": "Every event and tool call, in the order it happened",
+    },
+    "audit.export": {"ar": "تصدير CSV", "en": "Export CSV"},
+    "audit.empty": {"ar": "لا أحداث لهذا الاختيار", "en": "No events for this choice"},
+    "col.kind_event": {"ar": "النوع", "en": "Type"},
+    "settings.subtitle": {
+        "ar": "إعدادات المحرك كما يقرؤها، للعرض فقط في الإصدار الأول",
+        "en": "The harness configuration as it reads it, read-only in v1",
+    },
+    "settings.general": {"ar": "عام", "en": "General"},
+    "settings.version": {"ar": "الإصدار", "en": "Version"},
+    "settings.status": {"ar": "الحالة", "en": "Status"},
+    "settings.name": {"ar": "الاسم", "en": "Name"},
+    "settings.model": {"ar": "النموذج", "en": "Model"},
+    "settings.base_url": {"ar": "العنوان", "en": "Base URL"},
+    "settings.key": {"ar": "المفتاح", "en": "Key"},
+    "settings.point": {"ar": "نقطة القرار", "en": "Decision point"},
+    "settings.tier": {"ar": "من يقرر", "en": "Decided by"},
     "state.running": {"ar": "يعمل", "en": "Running"},
     "state.waiting": {"ar": "ينتظرك", "en": "Waiting"},
     "state.paused": {"ar": "متوقف مؤقتًا", "en": "Paused"},
@@ -99,10 +156,11 @@ LABELS: dict[str, dict[Lang, str]] = {
 }
 
 
-def t(key: str, lang: Lang) -> str:
-    """Return the label; a missing key shows itself so it is visible, never an empty space."""
+def t(key: str, lang: Lang, **values: object) -> str:
+    """Return the label, with ``{name}`` slots filled; a missing key shows itself, never an empty space."""
     entry = LABELS.get(key)
-    return entry[lang] if entry else key
+    text = entry[lang] if entry else key
+    return text.format(**values) if values else text
 
 
 def direction(lang: Lang) -> str:

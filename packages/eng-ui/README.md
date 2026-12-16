@@ -15,6 +15,7 @@ engineering value, host program or harness file is touched. Linking to the harne
 | Native window (needs the `native` extra) | `uv run --package eng-ui --extra native eng-ui` |
 | In the browser on 127.0.0.1 | `uv run --package eng-ui eng-ui --browser` |
 | English labels | add `--lang en` (Arabic is the default and lays out right to left) |
+| Light mode | add `--theme light` (dark is the default; the switch in the sidebar changes it while running) |
 | Fixed port | add `--port 8765` (a free port is picked otherwise) |
 | Tests | `uv run --package eng-ui pytest packages/eng-ui -c packages/eng-ui/pyproject.toml` |
 | Gate for this package | `uv run --package eng-dev-gate eng-gate check --package eng-ui` |
@@ -42,13 +43,24 @@ The native window has not been tried on Windows yet (owner's local test, see `LO
 
 ## Design
 
-Colors and fonts only, from the owner's Penpot library (his choice of 2026-12-16): `src/eng_ui/tokens.json` holds them
-as design tokens, and `eng_ui.theme` turns them into CSS variables for light and dark mode and the Quasar brand colors.
-`tests/test_theme.py` pins every value. Nothing else from that design system (layout, components) is used.
+Colors and fonts from the owner's Penpot library "Sasaah Agent" (his choice of 2026-12-16: colors and fonts only, no
+Sasaah Agent screens or components). `src/eng_ui/tokens.json` holds them as design tokens; `eng_ui.theme` turns them
+into CSS variables for light and dark mode, one class per text style, and the Quasar brand colors.
+`tests/test_theme.py` pins every value and checks that the stylesheet uses no color outside the tokens.
 
-- The font files are not bundled; the CSS names IBM Plex Sans Arabic, IBM Plex Mono and Source Serif 4 and falls back to
-  Segoe UI, Tahoma and Consolas when they are not installed. Bundling them is an owner decision (vendor files, OFL).
-- Line height is 1.2 for every text style, as in the Penpot file. A body line height of 1.5 is an open owner decision.
+The usage rules written on the library's boards are applied to every screen:
+
+- Coral acts (the one primary action per view), blue informs (links, notes, focus), green, amber and red are states.
+- A state is a dot or an icon plus its word, never color alone.
+- Focus is a 2px blue ring; a disabled control is 40% opacity.
+- IBM Plex Sans Arabic speaks the interface in both scripts; IBM Plex Mono carries identifiers, file names, times and
+  data; Source Serif 4 is for English display text only.
+- Surfaces follow the token roles: page on `bg`, cards on `surface` with a 1px `border`, headers and insets on
+  `surface-2`, dialogs and menus on `raised`.
+
+Fonts are bundled in `src/eng_ui/static/fonts` (see the README there for source and license: SIL Open Font License 1.1)
+and served by the app itself, so the window looks the same with no internet and nothing installed. Line height is 1.2
+for every text style, as in the Penpot file; a body line height of 1.5 is an open owner decision.
 
 ## Layout
 
@@ -57,6 +69,7 @@ as design tokens, and `eng_ui.theme` turns them into CSS variables for light and
 | `gateway.py` | The port: read models (frozen dataclasses), controls and answers. |
 | `demo.py` | In-memory demo implementation with the same refusals the harness makes (stale approval, missing reason, field limits). |
 | `screens/` | One module per screen; each takes the context and the route parameters. |
-| `app.py` | Shell (header, navigation, language and dark mode), routes, `main()`. |
+| `app.py` | Shell (start-side bar: brand, new run, navigation, what waits on you, servers, mode and language), routes, `main()`. |
 | `security.py` | Loopback and launch-token middleware. |
-| `theme.py`, `tokens.json`, `i18n.py` | Colors and fonts, Arabic and English labels. |
+| `theme.py`, `tokens.json`, `static/fonts/`, `i18n.py` | Colors, fonts and their usage rules; Arabic and English labels. |
+| `screens/_common.py` | Shared pieces: page header, card, note, state pill, the four button kinds, tables. |

@@ -35,3 +35,6 @@ Facts from `uv.lock` (read 2026-12-16):
 - The interface is plain Python, tested with NiceGUI's user simulation (no browser in CI).
 - The docutils license is the owner's decision; until then the gate reports LC001 for this package.
 - S-09 can still overturn the choice; only `app.py` and `screens/` depend on NiceGUI. `gateway.py` and `demo.py` do not.
+- The three Penpot font families are committed as WOFF2 files under `src/eng_ui/static/fonts` (SIL OFL 1.1, 288 KB,
+  only the weights the tokens use) and served by the app. They are not a Python dependency, but they are third-party
+  files in the repository (AGENTS.md A11); keeping them there or moving them to a release asset is the owner's choice.

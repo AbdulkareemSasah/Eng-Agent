@@ -6,33 +6,53 @@ from __future__ import annotations
 from nicegui import ui
 
 from eng_ui.context import UiContext
-from eng_ui.screens._common import heading, subheading
+from eng_ui.screens._common import badge, card, field_pair, page_header, section
 
 
 def settings(ctx: UiContext) -> None:
     s = ctx.gateway.settings()
-    heading(ctx.tr("settings.title"))
-    with ui.grid(columns=2).classes("gap-x-6 gap-y-1"):
-        for key, value in (
-            ("settings.workspace", s.workspace),
-            ("settings.config", s.config_path),
-            ("settings.engine", s.engine_version),
-            ("settings.mode", ctx.tr(f"mode.{s.default_mode.value}")),
-        ):
-            ui.label(ctx.tr(key)).classes("eng-label")
-            ui.label(value).classes("eng-mono" if key != "settings.mode" else "")
+    page_header(ctx.tr("settings.title"), ctx.tr("settings.subtitle"))
 
-    subheading(ctx.tr("settings.servers"))
-    for server in s.servers:
-        reach = ctx.tr("settings.unchecked") if server.reachable is None else ("✓" if server.reachable else "✗")
-        pinned = ctx.tr("settings.pinned") if server.pinned else ""
-        ui.label(f"{server.name} · {server.version} · {pinned} · {reach}")
+    section(ctx.tr("settings.general"))
+    with card(), ui.grid(columns="repeat(auto-fill, minmax(220px, 1fr))").classes("w-full gap-6"):
+        field_pair(ctx.tr("settings.workspace"), s.workspace, mono_value=True)
+        field_pair(ctx.tr("settings.config"), s.config_path, mono_value=True)
+        field_pair(ctx.tr("settings.engine"), s.engine_version, mono_value=True)
+        field_pair(ctx.tr("settings.mode"), ctx.tr(f"mode.{s.default_mode.value}"))
 
-    subheading(ctx.tr("settings.providers"))
-    for p in s.providers:
-        key = ctx.tr("settings.key_stored") if p.key_stored else ctx.tr("settings.key_missing")
-        ui.label(f"{p.name} · {p.model} · {p.base_url} · {key}")
+    section(ctx.tr("settings.servers"))
+    with card().classes("gap-0 q-py-sm"):
+        for server in s.servers:
+            with ui.row().classes("eng-row w-full items-center no-wrap").mark(f"server-{server.name}"):
+                ui.icon("dns").classes("eng-muted text-xl")
+                ui.label(server.name).classes("eng-mono text-weight-bold col")
+                ui.label(server.version).classes("eng-mono eng-muted")
+                if server.pinned:
+                    badge(ctx.tr("settings.pinned"), "idle")
+                if server.reachable is None:
+                    badge(ctx.tr("settings.unchecked"), "idle")
+                elif server.reachable:
+                    badge(ctx.tr("server.ok"), "ok")
+                else:
+                    badge(ctx.tr("server.error"), "error")
 
-    subheading(ctx.tr("settings.policy"))
-    for point, tier in s.decision_policy.items():
-        ui.label(f"{point}: {ctx.tr(f'tier.{tier.value}')}")
+    section(ctx.tr("settings.providers"))
+    with card().classes("gap-0 q-py-sm"):
+        for p in s.providers:
+            with ui.row().classes("eng-row w-full items-center no-wrap").mark(f"provider-{p.name}"):
+                ui.icon("hub").classes("eng-muted text-xl")
+                with ui.column().classes("gap-1 col"):
+                    ui.label(p.name).classes("eng-body text-weight-bold")
+                    ui.label(p.base_url).classes("eng-mono eng-muted")
+                ui.label(p.model).classes("eng-mono")
+                if p.key_stored:
+                    badge(ctx.tr("settings.key_stored"), "ok")
+                else:
+                    badge(ctx.tr("settings.key_missing"), "warn")
+
+    section(ctx.tr("settings.policy"))
+    with card().classes("gap-0 q-py-sm"):
+        for point, tier in s.decision_policy.items():
+            with ui.row().classes("eng-row w-full items-center no-wrap"):
+                ui.label(point).classes("eng-mono col")
+                badge(ctx.tr(f"tier.{tier.value}"), "info" if tier.value == "engineer" else "idle")

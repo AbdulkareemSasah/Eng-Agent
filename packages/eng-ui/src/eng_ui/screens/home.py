@@ -1,39 +1,84 @@
+"""Home: what waits on the engineer first, then every run."""
+
 from __future__ import annotations
 
 from nicegui import ui
 
 from eng_ui.context import UiContext
-from eng_ui.screens._common import heading, stamp, subheading, table
+from eng_ui.screens._common import (
+    badge_column,
+    button,
+    card,
+    empty,
+    go,
+    page_header,
+    section,
+    stamp,
+    state_badge,
+    table,
+)
 
 
 def home(ctx: UiContext) -> None:
     gw = ctx.gateway
-    heading(ctx.tr("nav.home"))
     runs = list(gw.runs())
+    with page_header(ctx.tr("nav.home"), ctx.tr("home.subtitle")):
+        button(ctx.tr("nav.new_run"), kind="primary", icon="add", on_click=go("/runs/new"))
 
-    subheading(ctx.tr("home.pending"))
+    section(ctx.tr("home.pending"))
     waiting = [r for r in runs if r.pending]
     if not waiting:
-        ui.label(ctx.tr("home.nothing_pending")).classes("eng-muted")
-    for r in waiting:
-        detail = gw.run(r.run_id)
-        with ui.row().classes("items-center gap-2"):
-            ui.link(f"{r.title} · {r.pending}", f"/runs/{r.run_id}")
-            if detail:
-                for request_id in detail.approvals:
-                    ui.link(ctx.tr("run.open_approval"), f"/approvals/{request_id}").classes("eng-small")
-                for request_id in detail.inputs:
-                    ui.link(ctx.tr("run.open_input"), f"/inputs/{request_id}").classes("eng-small")
+        empty(ctx.tr("home.nothing_pending"), "task_alt")
+    with ui.grid(columns="repeat(auto-fill, minmax(320px, 1fr))").classes("w-full gap-4"):
+        for r in waiting:
+            detail = gw.run(r.run_id)
+            with card().classes("eng-pending-card"):
+                with ui.row().classes("w-full items-start justify-between no-wrap"):
+                    with ui.column().classes("gap-1"):
+                        ui.label(r.title).classes("eng-h2")
+                        ui.label(r.model_file).classes("eng-mono eng-muted")
+                    state_badge(ctx, r.state.value)
+                ui.label(ctx.tr("home.pending_count", n=r.pending)).classes("eng-small eng-muted")
+                with ui.row().classes("gap-2"):
+                    if detail:
+                        for request_id in detail.approvals:
+                            button(
+                                ctx.tr("run.open_approval"),
+                                kind="primary",
+                                small=True,
+                                on_click=go(f"/approvals/{request_id}"),
+                            )
+                        for request_id in detail.inputs:
+                            button(
+                                ctx.tr("run.open_input"),
+                                kind="secondary",
+                                small=True,
+                                on_click=go(f"/inputs/{request_id}"),
+                            )
+                        if detail.awaiting_sign_off:
+                            button(
+                                ctx.tr("run.sign_off"),
+                                kind="primary",
+                                small=True,
+                                on_click=go(f"/runs/{r.run_id}/sign-off"),
+                            )
+                    button(
+                        ctx.tr("run.title"),
+                        kind="ghost",
+                        small=True,
+                        on_click=go(f"/runs/{r.run_id}"),
+                    )
 
-    subheading(ctx.tr("home.runs"))
+    section(ctx.tr("home.runs"))
     if not runs:
-        ui.label(ctx.tr("home.none")).classes("eng-muted")
+        empty(ctx.tr("home.none"))
         return
     rows: list[dict[str, object]] = [
         {
             "run_id": r.run_id,
             "title": r.title,
             "state": ctx.tr(f"state.{r.state.value}"),
+            "state_key": r.state.value,
             "started": stamp(r.started_at),
             "model": r.model_file,
         }
@@ -48,5 +93,8 @@ def home(ctx: UiContext) -> None:
         ],
         rows,
         row_key="run_id",
+        mono_columns=("started", "model"),
+        clickable=True,
     )
+    badge_column(grid, "state")
     grid.on("rowClick", lambda e: ui.navigate.to(f"/runs/{e.args[1]['run_id']}"))

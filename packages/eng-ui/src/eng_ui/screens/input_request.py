@@ -5,46 +5,52 @@ from __future__ import annotations
 from nicegui import ui
 
 from eng_ui.context import UiContext
-from eng_ui.gateway import GatewayError
-from eng_ui.screens._common import heading
+from eng_ui.gateway import GatewayError, InputField
+from eng_ui.screens._common import button, card, empty, note, notify_error, notify_ok, page_header
+
+
+def _limits(ctx: UiContext, f: InputField) -> str:
+    parts = []
+    if f.minimum is not None:
+        parts.append(ctx.tr("input.min", v=f"{f.minimum:g}"))
+    if f.maximum is not None:
+        parts.append(ctx.tr("input.max", v=f"{f.maximum:g}"))
+    return " · ".join(parts)
 
 
 def input_request(ctx: UiContext, request_id: str) -> None:
     gw = ctx.gateway
     view = gw.input_request(request_id)
-    heading(ctx.tr("input.title"))
     if view is None:
-        ui.label(ctx.tr("input.not_found")).classes("eng-muted")
+        page_header(ctx.tr("input.title"), back=(ctx.tr("back"), "/"))
+        empty(ctx.tr("input.not_found"), "search_off")
         return
-    ui.label(view.title).classes("eng-h2")
-    ui.label(view.reason).classes("eng-muted")
+    page_header(view.title, ctx.tr("input.title"), back=(ctx.tr("back"), f"/runs/{view.run_id}"))
     widgets: dict[str, ui.input | ui.select] = {}
-    with ui.column().classes("w-full max-w-xl gap-2 q-mt-md"):
+    with card(raised=True).classes("max-w-2xl gap-4"):
+        note(view.reason)
         for f in view.fields:
-            label = f"{f.label} ({f.unit})" if f.unit else f.label
             if f.choices:
-                widgets[f.name] = ui.select(list(f.choices), label=label).classes("w-full")
-            else:
-                limits = " ".join(
-                    x
-                    for x in (
-                        f"≥ {f.minimum:g}" if f.minimum is not None else "",
-                        f"≤ {f.maximum:g}" if f.maximum is not None else "",
-                    )
-                    if x
-                )
-                widgets[f.name] = ui.input(label, placeholder=limits).classes("w-full")
-        engineer = ui.input(ctx.tr("engineer"), value=ctx.engineer).classes("w-full max-w-sm")
+                widgets[f.name] = ui.select(list(f.choices), label=f.label).props("outlined").classes("w-full")
+                continue
+            widget = ui.input(f.label).props("outlined").classes("w-full eng-mono-input")
+            if f.unit:
+                widget.props(f'suffix="{f.unit}"')
+            limits = _limits(ctx, f)
+            if limits:
+                widget.props(f'hint="{limits}"')
+            widgets[f.name] = widget
+        engineer = ui.input(ctx.tr("engineer"), value=ctx.engineer).props("outlined").classes("w-full max-w-sm")
 
         def submit() -> None:
             values = {name: str(w.value or "") for name, w in widgets.items()}
             try:
                 gw.answer_input(request_id, values, str(engineer.value or ""))
             except GatewayError as exc:
-                ui.notify(str(exc), type="negative")
+                notify_error(str(exc))
                 return
             ctx.engineer = str(engineer.value or "")
-            ui.notify(ctx.tr("done"), type="positive")
+            notify_ok(ctx)
             ui.navigate.to(f"/runs/{view.run_id}")
 
-        ui.button(ctx.tr("input.submit"), on_click=submit).props("unelevated color=primary")
+        button(ctx.tr("input.submit"), kind="primary", icon="send", on_click=submit).classes("eng-flip")

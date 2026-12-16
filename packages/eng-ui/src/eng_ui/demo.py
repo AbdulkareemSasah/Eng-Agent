@@ -76,7 +76,9 @@ class DemoGateway:
             pending=2,
         )
         steps = tuple(
-            StepView(f"s{i}", title, state, tier, seconds)
+            StepView(
+                f"s{i}", title, state, tier, seconds, warnings=("demo: a warning from the dry run",) if i == 3 else ()
+            )
             for i, (title, state, tier, seconds) in enumerate(
                 (
                     ("Read model", StepState.DONE, DecisionTier.RULE, 4.0),

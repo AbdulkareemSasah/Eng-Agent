@@ -6,29 +6,55 @@ from nicegui import ui
 
 from eng_ui.context import UiContext
 from eng_ui.gateway import GatewayError
-from eng_ui.screens._common import heading, subheading, table
+from eng_ui.screens._common import (
+    badge,
+    button,
+    card,
+    empty,
+    field_pair,
+    notify_error,
+    notify_ok,
+    page_header,
+    section,
+    table,
+)
 
 
 def _engineer_input(ctx: UiContext) -> ui.input:
-    return ui.input(ctx.tr("engineer"), value=ctx.engineer).classes("w-full max-w-sm")
+    return ui.input(ctx.tr("engineer"), value=ctx.engineer).props("outlined").classes("w-full max-w-sm")
 
 
 def approval(ctx: UiContext, request_id: str) -> None:
     gw = ctx.gateway
     view = gw.approval(request_id)
-    heading(ctx.tr("approval.title"))
     if view is None:
-        ui.label(ctx.tr("approval.not_found")).classes("eng-muted")
+        page_header(ctx.tr("approval.title"), back=(ctx.tr("back"), "/"))
+        empty(ctx.tr("approval.not_found"), "search_off")
         return
-    ui.label(view.title).classes("eng-h2")
-    ui.label(f"{ctx.tr('approval.host')}: {view.host_model}").classes("eng-small eng-muted")
-    if view.counts:
-        subheading(ctx.tr("approval.counts"))
-        for kind, count in view.counts.items():
-            ui.label(f"{kind}: {count}")
-    if view.sheets:
-        subheading(ctx.tr("approval.sheets"))
-        ui.label("، ".join(view.sheets) if ctx.lang == "ar" else ", ".join(view.sheets))
+    with page_header(view.title, ctx.tr("approval.subtitle"), back=(ctx.tr("back"), f"/runs/{view.run_id}")):
+        badge(ctx.tr("approval.total", n=len(view.changes)), "waiting")
+
+    with card():
+        with ui.row().classes("w-full gap-10"):
+            field_pair(ctx.tr("approval.host"), view.host_model, mono_value=True)
+            field_pair(ctx.tr("col.run"), view.run_id, mono_value=True)
+            field_pair(ctx.tr("approval.shown"), view.shown_sha256[:12], mono_value=True)
+        if view.counts or view.sheets:
+            ui.element("div").classes("eng-rule w-full")
+        with ui.row().classes("w-full gap-10"):
+            if view.counts:
+                with ui.column().classes("gap-1"):
+                    ui.label(ctx.tr("approval.counts")).classes("eng-label eng-muted")
+                    for kind, count in view.counts.items():
+                        ui.label(f"{kind}: {count}").classes("eng-mono")
+            if view.sheets:
+                with ui.column().classes("gap-1"):
+                    ui.label(ctx.tr("approval.sheets")).classes("eng-label eng-muted")
+                    with ui.row().classes("gap-2"):
+                        for sheet in view.sheets:
+                            badge(sheet, "idle").classes("eng-sheet")
+
+    section(ctx.tr("approval.changes"))
     rows: list[dict[str, object]] = [
         {"i": i, "element": c.element, "kind": c.kind, "field": c.field, "before": c.before, "after": c.after}
         for i, c in enumerate(view.changes)
@@ -43,11 +69,13 @@ def approval(ctx: UiContext, request_id: str) -> None:
         ],
         rows,
         row_key="i",
+        mono_columns=("element", "field", "before", "after"),
     )
 
-    with ui.column().classes("w-full max-w-xl gap-2 q-mt-md"):
+    section(ctx.tr("approval.answer"))
+    with card(raised=True).classes("max-w-2xl"):
         engineer = _engineer_input(ctx)
-        reason = ui.textarea(ctx.tr("approval.reason")).classes("w-full")
+        reason = ui.textarea(ctx.tr("approval.reason")).props("outlined autogrow").classes("w-full")
 
         def answer(approve: bool) -> None:
             try:
@@ -59,35 +87,39 @@ def approval(ctx: UiContext, request_id: str) -> None:
                     engineer=str(engineer.value or ""),
                 )
             except GatewayError as exc:
-                ui.notify(str(exc), type="negative")
+                notify_error(str(exc))
                 return
             ctx.engineer = str(engineer.value or "")
-            ui.notify(ctx.tr("done"), type="positive")
+            notify_ok(ctx)
             ui.navigate.to(f"/runs/{view.run_id}")
 
         with ui.row().classes("gap-2"):
-            ui.button(ctx.tr("approval.approve"), on_click=lambda: answer(True)).props("unelevated color=primary")
-            ui.button(ctx.tr("approval.reject"), on_click=lambda: answer(False)).props("outline color=negative")
+            button(ctx.tr("approval.approve"), kind="primary", icon="check", on_click=lambda: answer(True))
+            button(ctx.tr("approval.reject"), kind="danger", icon="close", on_click=lambda: answer(False))
 
 
 def sign_off(ctx: UiContext, run_id: str) -> None:
     gw = ctx.gateway
-    heading(ctx.tr("run.sign_off"))
     detail = gw.run(run_id)
     if detail is None or not detail.awaiting_sign_off:
-        ui.label(ctx.tr("run.not_found") if detail is None else ctx.tr("home.nothing_pending")).classes("eng-muted")
+        page_header(ctx.tr("run.sign_off"), back=(ctx.tr("back"), "/"))
+        empty(ctx.tr("run.not_found") if detail is None else ctx.tr("home.nothing_pending"), "search_off")
         return
-    ui.label(detail.summary.title).classes("eng-h2")
-    engineer = _engineer_input(ctx)
+    page_header(ctx.tr("run.sign_off"), ctx.tr("signoff.subtitle"), back=(ctx.tr("back"), f"/runs/{run_id}"))
+    with card(raised=True).classes("max-w-2xl"):
+        with ui.row().classes("w-full gap-10"):
+            field_pair(ctx.tr("col.run"), detail.summary.title)
+            field_pair(ctx.tr("col.model"), detail.summary.model_file, mono_value=True)
+        engineer = _engineer_input(ctx)
 
-    def sign() -> None:
-        try:
-            gw.sign_off(run_id, str(engineer.value or ""))
-        except GatewayError as exc:
-            ui.notify(str(exc), type="negative")
-            return
-        ctx.engineer = str(engineer.value or "")
-        ui.notify(ctx.tr("done"), type="positive")
-        ui.navigate.to(f"/runs/{run_id}")
+        def sign() -> None:
+            try:
+                gw.sign_off(run_id, str(engineer.value or ""))
+            except GatewayError as exc:
+                notify_error(str(exc))
+                return
+            ctx.engineer = str(engineer.value or "")
+            notify_ok(ctx)
+            ui.navigate.to(f"/runs/{run_id}")
 
-    ui.button(ctx.tr("run.sign_off"), on_click=sign).props("unelevated color=primary")
+        button(ctx.tr("run.sign_off"), kind="primary", icon="draw", on_click=sign)

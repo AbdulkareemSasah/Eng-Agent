@@ -1,12 +1,60 @@
+"""Building blocks shared by the screens, each one styled by the identity rules in ``eng_ui.theme``.
+
+Buttons come in four kinds: ``primary`` (coral, the one action that moves the work on), ``secondary`` (neutral),
+``ghost`` (blue text, a link-like action) and ``danger`` (outlined, the action that rejects or stops). A state is
+always a dot or an icon plus its word, never color alone.
+"""
+
 from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import datetime
+from typing import Literal
 
 from nicegui import ui
 
 from eng_ui.context import UiContext
 from eng_ui.gateway import GatewayError
+
+ButtonKind = Literal["primary", "secondary", "ghost", "danger"]
+
+STEP_ICONS = {  # step state -> (icon, state class); the step's word stays beside the icon
+    "done": ("check_circle", "is-done"),
+    "running": ("play_circle", "is-running"),
+    "waiting": ("pause_circle", "is-waiting"),
+    "pending": ("schedule", "is-pending"),
+    "failed": ("cancel", "is-failed"),
+    "skipped": ("remove_circle_outline", "is-skipped"),
+}
+
+
+def go(path: str) -> Callable[[], None]:
+    """A click handler that opens ``path``."""
+
+    def open_path() -> None:
+        ui.navigate.to(path)
+
+    return open_path
+
+
+def page_header(title: str, subtitle: str = "", *, back: tuple[str, str] | None = None) -> ui.row:
+    """Title row of a screen; the returned row's end holds the screen's actions."""
+    if back is not None:
+        label, path = back
+        button(label, kind="ghost", icon="arrow_back", small=True, on_click=go(path)).classes("eng-back q-mb-sm")
+    row = ui.row().classes("w-full items-start justify-between no-wrap gap-4 q-mb-lg")
+    with row, ui.column().classes("gap-1"):
+        ui.label(title).classes("eng-h1")
+        if subtitle:
+            ui.label(subtitle).classes("eng-body eng-muted")
+    return row
+
+
+def section(title: str, hint: str = "") -> None:
+    with ui.row().classes("w-full items-baseline justify-between q-mt-lg q-mb-sm"):
+        ui.label(title).classes("eng-h2")
+        if hint:
+            ui.label(hint).classes("eng-small eng-muted")
 
 
 def heading(text: str) -> None:
@@ -14,11 +62,77 @@ def heading(text: str) -> None:
 
 
 def subheading(text: str) -> None:
-    ui.label(text).classes("eng-h2 q-mt-md")
+    section(text)
+
+
+def card(*, raised: bool = False) -> ui.column:
+    return ui.column().classes(("eng-raised" if raised else "eng-card") + " w-full gap-3")
+
+
+def inset() -> ui.column:
+    return ui.column().classes("eng-inset w-full gap-1")
+
+
+def note(text: str, *, kind: Literal["info", "warn", "error"] = "info") -> ui.row:
+    """A message that informs (blue), warns (amber) or reports a failure (red), with its icon."""
+    icon = {"info": "info", "warn": "warning", "error": "error"}[kind]
+    with ui.row().classes(f"eng-inset w-full items-start no-wrap gap-2 eng-note-{kind}") as row:
+        ui.icon(icon).classes(f"is-{kind} text-lg")
+        ui.label(text).classes("eng-body")
+    return row
+
+
+def empty(text: str, icon: str = "inbox") -> None:
+    with ui.column().classes("eng-card w-full items-center gap-2 q-py-xl eng-empty"):
+        ui.icon(icon).classes("eng-subtle text-4xl")
+        ui.label(text).classes("eng-body eng-muted")
+
+
+def button(
+    text: str,
+    *,
+    kind: ButtonKind = "secondary",
+    on_click: Callable[[], object] | None = None,
+    icon: str | None = None,
+    small: bool = False,
+) -> ui.button:
+    b = ui.button(text, on_click=on_click, icon=icon).props("unelevated no-caps")
+    b.classes(f"eng-btn-{kind}" + (" eng-btn-small" if small else ""))
+    return b
+
+
+def badge(text: str, state: str) -> ui.element:
+    """A state pill: colored dot plus the state's word."""
+    with ui.element("span").classes(f"eng-badge is-{state}") as pill:
+        ui.element("span").classes("eng-dot")
+        ui.label(text).classes("eng-label")
+    return pill
+
+
+def state_badge(ctx: UiContext, state: str) -> ui.element:
+    return badge(ctx.tr(f"state.{state}"), state)
+
+
+def mono(text: str, *, muted: bool = False) -> ui.label:
+    return ui.label(text).classes("eng-mono" + (" eng-muted" if muted else ""))
+
+
+def field_pair(label: str, value: str, *, mono_value: bool = False) -> None:
+    with ui.column().classes("gap-1"):
+        ui.label(label).classes("eng-label eng-muted")
+        ui.label(value).classes("eng-mono" if mono_value else "eng-body")
 
 
 def stamp(at: datetime) -> str:
     return at.strftime("%Y-%m-%d %H:%M")
+
+
+def notify_ok(ctx: UiContext) -> None:
+    ui.notify(ctx.tr("done"), type="positive", classes="eng-ok", icon="check_circle")
+
+
+def notify_error(text: str) -> None:
+    ui.notify(text, type="negative", classes="eng-err", icon="error")
 
 
 def act(ctx: UiContext, action: Callable[[], object], then: Callable[[], object] | None = None) -> None:
@@ -26,13 +140,45 @@ def act(ctx: UiContext, action: Callable[[], object], then: Callable[[], object]
     try:
         action()
     except GatewayError as exc:
-        ui.notify(str(exc), type="negative")
+        notify_error(str(exc))
         return
-    ui.notify(ctx.tr("done"), type="positive")
+    notify_ok(ctx)
     if then is not None:
         then()
 
 
-def table(columns: list[tuple[str, str]], rows: list[dict[str, object]], *, row_key: str) -> ui.table:
-    cols = [{"name": key, "label": label, "field": key, "align": "left"} for key, label in columns]
-    return ui.table(columns=cols, rows=rows, row_key=row_key).classes("w-full").props("flat bordered dense")
+def table(
+    columns: list[tuple[str, str]],
+    rows: list[dict[str, object]],
+    *,
+    row_key: str,
+    mono_columns: tuple[str, ...] = (),
+    clickable: bool = False,
+) -> ui.table:
+    cols = [
+        {
+            "name": key,
+            "label": label,
+            "field": key,
+            "align": "left",
+            "classes": "eng-mono" if key in mono_columns else "",
+        }
+        for key, label in columns
+    ]
+    grid = ui.table(columns=cols, rows=rows, row_key=row_key, pagination=0)
+    grid.classes("w-full" + (" eng-clickable" if clickable else "")).props("flat dense hide-bottom")
+    return grid
+
+
+def badge_column(grid: ui.table, column: str) -> None:
+    """Draw the column's cells as state pills; each row carries ``<column>`` (the word) and ``<column>_key``."""
+    grid.add_slot(
+        f"body-cell-{column}",
+        f"""
+        <q-td :props="props">
+          <span :class="'eng-badge is-' + props.row.{column}_key">
+            <span class="eng-dot"></span><span class="eng-label">{{{{ props.value }}}}</span>
+          </span>
+        </q-td>
+        """,
+    )
