@@ -34,7 +34,7 @@ from eng_harness.cli._config import load_config
 from eng_harness.engine import Engine, PermissionMode, RunOutcome, RunStatus
 from eng_harness.journal import Event, JournalReader
 from eng_harness.journal import _events as ev
-from eng_harness.ports import ApprovalRequest, InputRequest, RunClass
+from eng_harness.ports import ApprovalRequest, InputAnswer, InputRequest, RunClass
 from eng_harness.servers import servers_config
 from eng_harness.servers._platform import platform_inspector, platform_launcher
 from eng_harness.servers._procinfo import ProcessIdentity
@@ -52,12 +52,6 @@ ETABS_NAME = "tower.EDB"
 SAFE_NAME = "footing.FDB"
 _START_MS = 1_700_000_000_000
 _HOUR_MS = 3_600_000
-_PRE_SAVE_VOID = (
-    "engine: the invariant-7 p~pre.save before safe_run_analysis records a new revision, and "
-    "spec 0001 section 4.9 continues an approval chain only after tool saves and p~post.save, so "
-    "the change-set approval is voided before the analysis (ApprovalVoid, run NEEDS_ENGINEER); "
-    "pending the coordinator's decision"
-)
 
 
 def _q(value: str) -> str:
@@ -557,7 +551,7 @@ async def _drive(engine: Engine, outcome: RunOutcome, stand: Stand, host_states:
             stand.inputs.script(shown.request_id, _decision_answer(stand, shown))
         else:
             answer = accept_all(stand, shown)
-            assert not isinstance(answer, ApprovalRequest)
+            assert isinstance(answer, InputAnswer)
             stand.inputs.script(shown.request_id, answer)
         outcome = await engine.resume(outcome.run_id)
     raise AssertionError(f"pause budget exceeded: {outcome}")
@@ -573,11 +567,34 @@ def _assert_completed(
     assert output.safe_status == "OK"
     assert output.safe is not None
     equilibrium = cast(dict[str, Any], store.payload(output.safe.ref))
-    rows = cast(list[dict[str, Any]], equilibrium["rows"])
-    assert {row["pattern"]: row["status"] for row in rows} == {"DEAD": "PASS", "LIVE": "PASS"}
-    pressures = cast(list[dict[str, Any]], equilibrium["joint_pressures"])
-    assert pressures[0]["area"] == "A1"
-    assert pressures[0]["pressure_kPa"] == pytest.approx(250.0)
+    patterns = cast(list[dict[str, Any]], equilibrium["patterns"])
+    assert {row["pattern"]: row["status"] for row in patterns} == {"DEAD": "PASS", "LIVE": "PASS"}
+    # The workflow output carries only the equilibrium ref; the SAFE stage output in the journal
+    # (`FootingSafeOutput`) names both refs, and its equilibrium ref is the workflow's `safe`.
+    events = rig.events(outcome.run_id)
+    block_paths = {
+        e.path
+        for e in events
+        if isinstance(e.payload, ev.StepStarted)
+        and e.payload.kind == "block"
+        and e.payload.name == "footing_safe_cross_check"
+    }
+    stage_refs = [
+        e.payload.output_ref for e in events if isinstance(e.payload, ev.StepCompleted) and e.path in block_paths
+    ]
+    stage_ref = next(ref for ref in reversed(stage_refs) if ref is not None)
+    stage = cast(dict[str, Any], cast(dict[str, Any], store.payload(stage_ref))["value"])
+    assert cast(dict[str, Any], stage["equilibrium"])["$ref"] == output.safe.ref
+    soil = cast(dict[str, Any], store.payload(cast(dict[str, Any], stage["soil_pressures"])["$ref"]))
+    assert soil["field_map_status"] == "reference"
+    soil_row = cast(list[dict[str, Any]], soil["rows"])[0]
+    assert soil_row["area"] == "A1"
+    assert soil_row["joint"] == "P1"
+    assert soil_row["pressure_kPa"] == pytest.approx(250.0)
+    assert "status" not in soil
+    assert "verdict" not in soil
+    assert "status" not in soil_row
+    assert "verdict" not in soil_row
 
     etabs_tools = [tool for tool, _args in rig.sent["etabs_mcp"]]
     safe_tools = [tool for tool, _args in rig.sent["safe_mcp"]]
@@ -596,7 +613,7 @@ def _assert_completed(
 
     # The journal names each tool step's host key, on its own section.
     steps = [
-        cast(ev.StepStarted, e.payload)
+        e.payload
         for e in rig.events(outcome.run_id)
         if isinstance(e.payload, ev.StepStarted) and e.payload.kind == "tool"
     ]
@@ -675,7 +692,6 @@ def _crash_and_resume(rig: _Rig, crash_at: str) -> tuple[RunOutcome, ResultStore
     return outcome, store, host_states
 
 
-@pytest.mark.xfail(strict=True, reason=_PRE_SAVE_VOID)
 def test_safe_stage_two_sections(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Spec 0010 section 4.7/4.9 over two sections: ETABS reads/design and SAFE writes stay on their fakes."""
     rig = _Rig(tmp_path, monkeypatch)
@@ -709,7 +725,6 @@ def test_safe_stage_crash_and_resume_in_etabs_part(tmp_path: Path, monkeypatch: 
     _assert_completed(rig, outcome, store, etabs_before, safe_before)
 
 
-@pytest.mark.xfail(strict=True, reason=_PRE_SAVE_VOID)
 def test_safe_stage_crash_and_resume_in_safe_part(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Crash after SAFE combinations are defined: the resume finishes without repeating the loads write."""
     rig = _Rig(tmp_path, monkeypatch)
@@ -725,10 +740,6 @@ def test_safe_stage_crash_and_resume_in_safe_part(tmp_path: Path, monkeypatch: p
     calls = json.loads(rig.safe_control.read_text(encoding="utf-8")).get("calls", [])
     assert [call["tool"] for call in calls].count("safe_assign_joint_loads") == 1
     completed = [e for e in rig.events(rig.run_id) if e.type == "step_completed"]
-    started = {
-        e.path: cast(ev.StepStarted, e.payload).name
-        for e in rig.events(rig.run_id)
-        if isinstance(e.payload, ev.StepStarted)
-    }
+    started = {e.path: e.payload.name for e in rig.events(rig.run_id) if isinstance(e.payload, ev.StepStarted)}
     live_assign = [e for e in completed if started.get(e.path) == "safe_assign_joint_loads"]
     assert len(live_assign) == 1, host_states
