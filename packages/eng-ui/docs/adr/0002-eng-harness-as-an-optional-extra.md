@@ -26,6 +26,9 @@ supply-chain risk beyond what the workspace already holds.
 ## Decision (proposed)
 1. Add the optional extra `harness = ["eng-harness"]` to eng-ui, with `eng-harness = { workspace = true }` under
    `[tool.uv.sources]`. The runtime dependencies of eng-ui stay nicegui alone, so the demo app runs without the harness.
+   The extra also names `pydantic>=2.14,<3` (the range eng-harness itself requires, already installed by nicegui and
+   eng-harness), because the harness's ports take its types: a provider key is handed to the credential store as a
+   `SecretStr`, and inputs are `JsonValue`. Only `eng_ui.harness_link` and the harness tests import it.
 2. Every `eng_harness` import sits in one module, `eng_ui.harness_link`, imported only when the real gateway is
    selected (`eng-ui --gateway harness`). A test scans the package for any other `eng_harness` import.
 3. The demo gateway stays the default. Selecting the real gateway without the extra stops with a clear message that
