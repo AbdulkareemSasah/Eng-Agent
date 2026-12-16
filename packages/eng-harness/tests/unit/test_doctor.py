@@ -2488,3 +2488,74 @@ def test_idea_statica_no_servers(tmp_path: Path) -> None:
     assert allow.sasaah_commit in rows["idea-statica-mcp pinned build idea"][1]
     assert rows["idea-statica-mcp route idea"][0] == "ok"
     assert rows["idea-statica-mcp timeout idea"][1] != "not started (--no-servers)"
+
+
+def _write_two_sections(path: Path, command: str, sha: str, install: str) -> None:
+    """A two-section CSI configuration (ETABS and SAFE products) with a `[model_servers]` override."""
+
+    def section(name: str, product: str, host_key: str) -> list[str]:
+        return [
+            f"[servers.{name}]",
+            'adapter = "sasaah-csi-mcp"',
+            f"command = {json.dumps(command)}",
+            'args = ["--disable-script"]',
+            "client_grace_s = 5",
+            "shutdown_grace_s = 1",
+            f'build = {{ sasaah_commit = "{COMMIT}", exe_sha256 = "{sha}" }}',
+            f'host_key = "{host_key}"',
+            f'product = "{product}"',
+            "",
+            f"[servers.{name}.roles.main]",
+            'classes = ["session", "call"]',
+            "call_timeout_s = 30",
+            "",
+        ]
+
+    blocks = section("csi", "ETABS", "csi") + section("csi_safe", "SAFE", "csi_safe")
+    blocks += [
+        "[host_programs.etabs]",
+        'executables = ["ETABS.exe"]',
+        f"install_dirs = [{json.dumps(install)}]",
+        "",
+        "[model_servers]",
+        'tower = "csi"',
+        "",
+    ]
+    path.write_text("\n".join(blocks), encoding="utf-8")
+
+
+def test_doctor_multi_section_run_row(tmp_path: Path) -> None:
+    """Lane 18: several sections keep their per-section rows and gain one row naming the multi-section run."""
+    import eng_harness.doctor as doctor
+
+    exe = tmp_path / "sasaah-csi-mcp"
+    exe.write_bytes(b"server-bytes")
+    install = tmp_path / "ETABS"
+    install.mkdir()
+    config = tmp_path / "harness.toml"
+    _write_two_sections(config, str(exe), _sha(exe), str(install))
+    deps = _deps(
+        doctor,
+        tmp_path / "home",
+        programs=_Dirs({str(install)}),
+        roles=_Roles({}),
+        allowlist_for=lambda _adapter: _allowlist([_tool("csi_status")], {"csi_status": SCHEMA}),
+        inspector=_Procs({}),
+    )
+    code, text = _run(doctor, config, deps, json_output=True, show_paths=False)
+    report = doctor.DoctorReport.model_validate_json(text)
+    by_name = {check.name: check for check in report.checks}
+    assert "server executable csi" in by_name
+    assert "server executable csi_safe" in by_name
+    multi = by_name["multi-section run"]
+    assert multi.status == "ok"
+    assert "2 server sections" in multi.detail
+    assert "csi (adapter sasaah-csi-mcp, host_key csi)" in multi.detail
+    assert "csi_safe (adapter sasaah-csi-mcp, host_key csi_safe)" in multi.detail
+    assert "[model_servers]" in multi.detail
+    assert "extension" in multi.detail
+    assert "tower -> csi" in multi.detail
+    # The single-topology warning is about roles inside one server, so it stays as it was (each section
+    # here still serves every class on its one role).
+    assert "single topology" in by_name["timeouts"].detail
+    assert code == 1  # the uninspected fingerprint rows fail, as they do for one section

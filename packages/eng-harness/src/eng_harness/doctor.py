@@ -422,6 +422,18 @@ def _collect(
             rows.append(_fingerprint(name, role, hit, allow, no_servers))
             if hit.status is not None:
                 statuses.append(hit.status)
+    if len(config.servers) > 1:
+        sections = "; ".join(
+            f"{name} (adapter {server.adapter}, host_key {server.host_key})" for name, server in config.servers.items()
+        )
+        routing = (
+            "models routed by [model_servers] override, else by the one section claiming the model file "
+            "extension; unrouted or ambiguous models are refused"
+        )
+        if config.model_servers:
+            overrides = ", ".join(f"{key} -> {section}" for key, section in sorted(config.model_servers.items()))
+            routing += f"; [model_servers] {overrides}"
+        rows.append(_row("multi-section run", "ok", f"{len(config.servers)} server sections: {sections}; {routing}"))
     parts, failed = [], False
     for name, program in config.host_programs.items():
         parts += [f"{name} no install_dirs"] if not program.install_dirs else []
