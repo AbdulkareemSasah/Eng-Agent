@@ -1,0 +1,96 @@
+{
+  "source": "eng-harness spec 0010 section 4.9, synthetic prepared SAFE model fixture for plan 0010 T11",
+  "synthetic": true,
+  "derivation": "All values synthetic. Subject J1 sits at plan (0, 0) mm; SAFE point P1 sits at (0, 0, 0) mm, so the plan distance squared is 0 <= compare.length_mm^2 (50 mm in the stand basis) and M2 matches J1 to P1. ETABS pattern reactions on J1 (synthetic): DEAD FX=10, FY=0, FZ=600 kN, MX=0, MY=50, MZ=0; LIVE FZ=400 kN, all else 0. M3 loads are the negatives: P1/DEAD FZ=-600, P1/LIVE FZ=-400. Chosen combinations: service S1 = 1.0*DEAD, factored U1 = 1.2*DEAD + 1.6*LIVE, so M1 transferred patterns are DEAD and LIVE and SAFE (which holds patterns DEAD and LIVE but no S1 or U1) receives both combinations. Equilibrium (step 6, tol = checks.equilibrium_relative_tolerance_ratio = 0.01 in the stand basis): DEAD applied A=-600, reaction R=605, |605-600|=5 <= 0.01*600=6, PASS; LIVE A=-400, R=402, |402-400|=2 <= 0.01*400=4, PASS. The soil pressure row is a raw synthetic host value 250 kPa under S1, above the stand allowable bearing pressure of 200 kPa, carried with field_map_status reference and no verdict.",
+  "model_name": "footing.FDB",
+  "safe_points": {
+    "points": [
+      {"name": "P1", "x_mm": 0.0, "y_mm": 0.0, "z_mm": 0.0},
+      {"name": "P2", "x_mm": 6000.0, "y_mm": 0.0, "z_mm": 0.0}
+    ]
+  },
+  "safe_load_set": {
+    "patterns": [
+      {"name": "DEAD", "type": "dead", "self_weight_ratio": 0.0},
+      {"name": "LIVE", "type": "live", "self_weight_ratio": 0.0}
+    ],
+    "combinations": [],
+    "frame_loads": [],
+    "area_loads": []
+  },
+  "etabs_load_set": {
+    "patterns": [
+      {"name": "DEAD", "type": "dead", "self_weight_ratio": 0.0},
+      {"name": "LIVE", "type": "live", "self_weight_ratio": 0.0}
+    ],
+    "combinations": [
+      {
+        "name": "S1",
+        "type": "linear_add",
+        "items": [
+          {"case": {"case": "DEAD", "case_type": "load_pattern", "step": null}, "scale_ratio": 1.0}
+        ]
+      },
+      {
+        "name": "U1",
+        "type": "linear_add",
+        "items": [
+          {"case": {"case": "DEAD", "case_type": "load_pattern", "step": null}, "scale_ratio": 1.2},
+          {"case": {"case": "LIVE", "case_type": "load_pattern", "step": null}, "scale_ratio": 1.6}
+        ]
+      }
+    ],
+    "frame_loads": [],
+    "area_loads": []
+  },
+  "pattern_reactions": [
+    {"joint": "J1", "case": {"case": "DEAD", "case_type": "load_pattern", "step": null}, "FX_kN": 10.0, "FY_kN": 0.0, "FZ_kN": 600.0, "MX_kNm": 0.0, "MY_kNm": 50.0, "MZ_kNm": 0.0},
+    {"joint": "J1", "case": {"case": "LIVE", "case_type": "load_pattern", "step": null}, "FX_kN": 0.0, "FY_kN": 0.0, "FZ_kN": 400.0, "MX_kNm": 0.0, "MY_kNm": 0.0, "MZ_kNm": 0.0}
+  ],
+  "written_loads": {
+    "axes": "global",
+    "loads": [
+      {"joint": "P1", "pattern": "DEAD", "FX_kN": -10.0, "FY_kN": 0.0, "FZ_kN": -600.0, "MX_kNm": 0.0, "MY_kNm": -50.0, "MZ_kNm": 0.0, "punch_x_mm": null, "punch_y_mm": null},
+      {"joint": "P1", "pattern": "LIVE", "FX_kN": 0.0, "FY_kN": 0.0, "FZ_kN": -400.0, "MX_kNm": 0.0, "MY_kNm": 0.0, "MZ_kNm": 0.0, "punch_x_mm": null, "punch_y_mm": null}
+    ]
+  },
+  "soil_pressures": {
+    "source_table": "synthetic safe soil pressures (test fixture)",
+    "sign_convention": "host_unconfirmed/1",
+    "field_map_status": "reference",
+    "rows": [
+      {
+        "area": "A1",
+        "element": null,
+        "joint": "P1",
+        "case": {"case": "S1", "case_type": "load_combination", "step": null},
+        "step_type": "",
+        "case_type": null,
+        "pressure_kPa": 250.0,
+        "spring": "SOIL",
+        "ks_kN_m3": 20000.0,
+        "u3_mm": -12.5,
+        "nonlinearity": "compression_only"
+      }
+    ],
+    "summary": {"count": 1, "min_kPa": 250.0, "max_kPa": 250.0}
+  },
+  "base_reactions": {
+    "moment_reference": "host_unconfirmed/1",
+    "centroid_x_mm": 0.0,
+    "centroid_y_mm": 0.0,
+    "rows": [
+      {"case": {"case": "DEAD", "case_type": "load_pattern", "step": null}, "FX_kN": 0.0, "FY_kN": 0.0, "FZ_kN": 605.0, "MX_kNm": 0.0, "MY_kNm": 0.0, "MZ_kNm": 0.0},
+      {"case": {"case": "LIVE", "case_type": "load_pattern", "step": null}, "FX_kN": 0.0, "FY_kN": 0.0, "FZ_kN": 402.0, "MX_kNm": 0.0, "MY_kNm": 0.0, "MZ_kNm": 0.0}
+    ]
+  },
+  "analysis_status": {
+    "locked": true,
+    "analysis_current": true,
+    "all_finished": true,
+    "cases": [
+      {"case": "S1", "status_code": 4, "status_label": "Finished"},
+      {"case": "U1", "status_code": 4, "status_label": "Finished"}
+    ]
+  }
+}

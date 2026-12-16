@@ -40,9 +40,14 @@
     "code_sha256": "186c2dcc6b2d032d787e78b546decefde37ba4cac314cdcb4da94fcb8d220f3e"
   },
   {
+    "name": "footing_safe_cross_check",
+    "version": 1,
+    "code_sha256": "40f9a70f0e862067f89168d0a1253369a238be6da5f6183a67249fc299e6c326"
+  },
+  {
     "name": "isolated_footing_design",
-    "version": 2,
-    "code_sha256": "ce68916b13453742004f7a7dab3ed94aa8ee6ed5c04ba075cd2496778b96d32d"
+    "version": 3,
+    "code_sha256": "cffc87fd3f50b3469af5490db1923cfc126a9b72156f68bd90605c5b0cdb19dd"
   },
   {
     "name": "model_edit_cycle",
