@@ -491,7 +491,7 @@ class RevitMcpHostPort:
             tool="revit-mcp/revit_check_model",
             kind="issues.model_check/1",
             payload=payload,
-            summary={},
+            summary=summary.model_dump(mode="json"),
             reply={"ok": True},
             check=check,
             host=HostInfo(program=_PROGRAM, version="", model_id=self._models[model_key], model_revision=revision),
