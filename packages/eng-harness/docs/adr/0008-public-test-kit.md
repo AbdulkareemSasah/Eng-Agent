@@ -32,8 +32,12 @@ Conditions, each pinned by `tests/workflow/test_testing_kit.py`:
 3. A kit run is marked as a test run in its journal: the header's `decision_runtime` is `{"test_kit": true}`. It is
    recorded by the engine as given, with no engine or journal change. Its workflow name is `testing_kit`.
 4. A production run class is refused (`RunRefusedError`, `refused`): kit runs are trial runs.
-5. The kit imports no process, socket, HTTP or credential-store module, and its host refuses every call.
-6. The configuration writer writes only `harness.toml` in the given folder, without secrets, and refuses to overwrite.
+5. The kit's ports start no process, open no socket and read no credential store, and its host refuses every call.
+   A runtime guard proves it: a full kit run with process creation, socket connects and the keyring patched to fail.
+   The kit module's own imports include none of those libraries, but importing it loads the harness, whose other
+   modules do.
+6. The configuration writer writes only `harness.toml` in the given folder, without secrets, refuses to overwrite,
+   and removes a file the harness refuses.
 
 ## Alternatives
 - (b), the rig in eng-ui's tests: no fakes ship in the runtime package, but every caller writes and keeps its own fake
