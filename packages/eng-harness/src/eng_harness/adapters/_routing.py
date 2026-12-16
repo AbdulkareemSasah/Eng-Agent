@@ -3,8 +3,8 @@
 Purpose: one `ToolPort` and one `HostPort` that fan out to the per-section ports: a tool goes to the one section
 whose allowlist or profile serves it, a host-keyed call goes to the section with that `host_key`, and a
 model-keyed call goes to the section the model-to-section map names. Approval and path gates stay inside each
-section's own port, so every argument passes through unchanged. Not here: wiring into `build_ports`, which still
-refuses several sections until the owner chooses how they are assembled.
+section's own port, so every argument passes through unchanged. `build_ports` wires them when the configuration
+names several server sections (lane 18, option A); a single-section run keeps its own ports.
 """
 
 from collections.abc import Mapping, Sequence
