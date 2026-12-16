@@ -109,7 +109,8 @@ def test_previews_are_valid_files(gateway: DemoGateway) -> None:
     assert model is not None
     assert model.summary.kind is PreviewKind.MODEL
     assert len(model.frames) == len(demo_previews.frames())
-    assert {s.label for s in model.frames if s.changed} == {"demo-CB2", "demo-CC2"}
+    assert {s.label for s in model.frames if s.changed} == {"demo-B12-S2", "demo-CB2", "demo-CC2"}
+    assert {s.label: s.ratio for s in model.frames if s.label == "demo-CB2"} == {"demo-CB2": 1.08}
     assert gateway.preview("nope") is None
 
 
@@ -307,7 +308,7 @@ async def test_pdf_and_model_previews(user: User) -> None:
     await user.should_see(marker="preview-pdf")
     await user.open("/previews/pv-demo-model")
     await user.should_see(marker="preview-model")
-    await user.should_see("Members this run changed: demo-CB2, demo-CC2")
+    await user.should_see("Members this run changed: demo-B12-S2, demo-CB2, demo-CC2")
     await user.open("/previews/nope")
     await user.should_see("This preview was not found")
 

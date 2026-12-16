@@ -62,6 +62,8 @@ def test_routes() -> None:
         "/runs/new",
         "/runs/{run_id}",
         "/runs/{run_id}/sign-off",
+        "/runs/{run_id}/calc-note",
+        "/usage",
         "/approvals/{request_id}",
         "/inputs/{request_id}",
         "/audit",
@@ -138,7 +140,7 @@ async def test_run_setup_starts_a_run(user: User, gateway: DemoGateway) -> None:
         set_value(user, f"confirm-{section}", True)
     user.find(marker="setup-start").click()
     await user.should_see("Pause at a safe point")
-    assert len(gateway.runs()) == 6
+    assert len(gateway.runs()) == 7
 
 
 async def test_retry_a_failed_step(user: User, gateway: DemoGateway) -> None:

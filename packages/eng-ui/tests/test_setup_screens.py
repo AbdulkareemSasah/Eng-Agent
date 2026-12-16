@@ -435,7 +435,7 @@ async def test_run_setup_refuses_until_every_section_is_confirmed(user: User, ga
     await user.should_see("Writes to the file itself after you approve each change")
     _set(user, "setup-workflow", "isolated_footing_design")
     await _settle()
-    assert len(gateway.runs()) == 5
+    assert len(gateway.runs()) == 6
 
 
 async def test_reconcile_question(user: User, gateway: DemoGateway) -> None:
