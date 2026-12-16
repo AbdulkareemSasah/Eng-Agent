@@ -24,8 +24,8 @@ from http import HTTPStatus
 from eng_contract.errors import ContractError
 from pydantic import JsonValue
 
-from eng_harness.engine._inputs import MARKER, check_answer
-from eng_harness.pages._answers import CHOICE, REASON, REJECT, AnswerError, bound_sha256, engineer_name, parse
+from eng_harness.engine import _inputs
+from eng_harness.pages import _answers
 from eng_harness.ports import ApprovalAnswer, ApprovalRequest, InputAnswer, InputRequest
 
 _STALE = "the page was shown for another version of this request"
@@ -41,7 +41,7 @@ class AnswerRefusedError(Exception):
 
 def answer_sha256(request: ApprovalRequest | InputRequest) -> str:
     """The hash an answer to `request` quotes: `shown_sha256` of an approval, `fields_schema_sha256` of an input."""
-    return bound_sha256(request)
+    return _answers.bound_sha256(request)
 
 
 def approval_answer(
@@ -66,12 +66,12 @@ def approval_answer(
         "reason": reason or "",
     }
     for item, text in (rejected_items or {}).items():
-        form[REJECT + item], form[REASON + item] = "on", text
+        form[_answers.REJECT + item], form[_answers.REASON + item] = "on", text
     if acknowledged_unreleased:
         form["acknowledged_unreleased"] = "on"
     try:
-        submission = parse(request, form)
-    except AnswerError as refused:
+        submission = _answers.parse(request, form)
+    except _answers.AnswerError as refused:
         raise AnswerRefusedError(str(refused), stale=refused.status == HTTPStatus.CONFLICT) from None
     answer = submission.answer()
     if not isinstance(answer, ApprovalAnswer):  # `parse` of an approval request gives an approval
@@ -86,10 +86,10 @@ def choice_answer(request: InputRequest, *, shown_sha256: str, choices: Mapping[
         AnswerRefusedError: stale for another `fields_schema_sha256`; otherwise for an invalid name, no choice, an
             unknown question or option, a missing question, or a request that takes data, not a choice.
     """
-    form = {"shown_sha256": shown_sha256, "by": by} | {CHOICE + name: value for name, value in choices.items()}
+    form = {"shown_sha256": shown_sha256, "by": by} | {_answers.CHOICE + name: value for name, value in choices.items()}
     try:
-        answer = parse(request, form).answer()
-    except AnswerError as refused:
+        answer = _answers.parse(request, form).answer()
+    except _answers.AnswerError as refused:
         raise AnswerRefusedError(str(refused), stale=refused.status == HTTPStatus.CONFLICT) from None
     if not isinstance(answer, InputAnswer):
         raise AnswerRefusedError("the request is not an input request")
@@ -106,11 +106,11 @@ def data_answer(request: InputRequest, *, shown_sha256: str, values: Mapping[str
     """
     if shown_sha256 != request.fields_schema_sha256:
         raise AnswerRefusedError(_STALE, stale=True)
-    if request.kind != "block" or request.fields_schema.get(MARKER) != "data":
+    if request.kind != "block" or request.fields_schema.get(_inputs.MARKER) != "data":
         raise AnswerRefusedError(f"request {request.request_id} is not a data request: answer it with a choice")
     try:
-        name = engineer_name(by)
-    except AnswerError as refused:
+        name = _answers.engineer_name(by)
+    except _answers.AnswerError as refused:
         raise AnswerRefusedError(str(refused)) from None
     answer = InputAnswer(request_id=request.request_id, shown_sha256=shown_sha256, values=dict(values), by=name)
     _engine_check(request, answer)
@@ -119,7 +119,7 @@ def data_answer(request: InputRequest, *, shown_sha256: str, values: Mapping[str
 
 def _engine_check(request: InputRequest, answer: InputAnswer) -> None:
     try:
-        check_answer(request, answer)
+        _inputs.check_answer(request, answer)
     except ContractError as refused:
         raise AnswerRefusedError(refused.detail.message) from None
 
