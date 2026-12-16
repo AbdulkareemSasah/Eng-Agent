@@ -54,13 +54,13 @@ def audit(ctx: UiContext) -> None:
     def view() -> None:
         with ui.row().classes("gap-2 q-mb-md").mark("audit-filter"):
             for run_id, label in (("", ctx.tr("audit.all")), *((r.run_id, r.title) for r in gw.runs())):
-                ui.button(label, on_click=picker("run", run_id)).props("unelevated no-caps").classes(
+                ui.button(label, on_click=picker("run", run_id), color=None).props("unelevated no-caps").classes(
                     "eng-pill" + (" is-active" if chosen["run"] == run_id else "")
                 )
         sources = sorted({e.source for e in gw.audit()})
         with ui.row().classes("gap-2 q-mb-md").mark("audit-source"):
             for source, label in (("", ctx.tr("audit.all_sources")), *((x, x) for x in sources)):
-                ui.button(label, on_click=picker("source", source)).props("unelevated no-caps").classes(
+                ui.button(label, on_click=picker("source", source), color=None).props("unelevated no-caps").classes(
                     "eng-pill" + (" is-active" if chosen["source"] == source else "")
                 ).mark(f"source-{source or 'all'}")
         entries = visible()

@@ -243,7 +243,7 @@ def _project_switch(ctx: UiContext) -> None:
 def _top_bar(ctx: UiContext, refresh: Callable[[], object], unread: int, palette: Palette | None) -> None:
     """The open project, search, and the state of every program's server and of the model roles (doc 14 section 2)."""
     gw = ctx.gateway
-    with ui.row().classes("eng-topbar w-full items-center no-wrap gap-3 q-mb-lg").mark("top-bar"):
+    with ui.row().classes("eng-topbar w-full items-center wrap gap-3 q-mb-lg").mark("top-bar"):
         _project_switch(ctx)
         if palette is not None:
             search_button = (
