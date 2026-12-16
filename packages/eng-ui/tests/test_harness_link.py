@@ -170,7 +170,8 @@ def test_servers_are_read_from_harness_toml(tmp_path: Path) -> None:
         entry = entries[name]
         assert entry.transport is Transport.STDIO  # the harness runs stdio servers only (ADR-0038)
         assert (entry.adapter, entry.command, entry.args) == (section.adapter, section.command, section.args)
-        assert entry.env == dict(section.env)
+        assert entry.env == {}  # names only: a value in harness.toml may be a credential (review finding 1)
+        assert entry.env_set == tuple(section.env)
         assert entry.toolsets == section.toolsets
         assert entry.program == section.product
         assert entry.state is ConnState.UNCHECKED  # nothing is tested by reading the file
