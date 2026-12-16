@@ -663,3 +663,180 @@ def test_route_models_zero_or_several_claimants_refused() -> None:
     with pytest.raises(ConfigError) as unknown_override:
         route_models({"tower": Path("tower.edb")}, servers, {"tower": "sap"}, {})
     assert unknown_override.value.key == "files.tower"
+
+
+def test_routed_preflight_refuses_ambiguous_min_builds_before_any_child(ids: IdSource, clock: Clock) -> None:
+    """Blocker 4: with `servers=...`, an ambiguous `min_builds` key is refused with zero child calls.
+
+    The key `etabs_mcp` matches section `etabs_mcp` (a safe-mcp section) by name and section
+    `other` (an etabs-mcp section) by adapter, under `-`/`_` normalization.
+    """
+    first = FakeHostPort("safe", ids, clock)
+    second = FakeHostPort("etabs", ids, clock)
+    servers = {"etabs_mcp": _section("safe-mcp", "SAFE"), "other": _section("etabs-mcp", "ETABS")}
+    routed = RoutedHostPort(
+        {"etabs_mcp": (first, "safe"), "other": (second, "etabs")},
+        {},
+        servers=servers,
+    )
+
+    async def body() -> None:
+        with pytest.raises(ConfigError) as raised:
+            await routed.preflight({"etabs_mcp": "1"})
+        assert raised.value.key == "min_server_builds.etabs_mcp"
+
+    anyio.run(body)
+    assert first.calls == []
+    assert second.calls == []
+
+
+def _ambiguous_min_builds_config(tmp_path: Path, model_servers: Mapping[str, str] | None = None) -> ServersConfig:
+    """Section `etabs_mcp` (adapter safe-mcp) beside section `other` (adapter etabs-mcp), so the
+    `min_builds` key `etabs_mcp` matches both sections. Mirrors the multi-section workflow fakes'
+    section shapes (safe-mcp carries `--include-unverified`; both pins carry a non-empty version)."""
+    pin = {"server_commit": "9" * 40, "uv_lock_sha256": "8" * 64, "version": "0.1.0"}
+    safe_section: dict[str, Any] = {
+        "adapter": "safe-mcp",
+        "command": sys.executable,
+        "args": [
+            str(FAKE.parent / "safe_mcp" / "server.py"),
+            "--toolsets",
+            "core,read,file,define,edit,loads,analysis,results,tables",
+            "--host-mode",
+            "launch",
+            "--timeout-fast",
+            "5",
+            "--timeout-normal",
+            "30",
+            "--timeout-long",
+            "60",
+            "--include-unverified",
+            "--workspace",
+            str(tmp_path),
+            "--plans-dir",
+            str(tmp_path),
+        ],
+        "audit_log": False,
+        "client_grace_s": 5,
+        "build": pin,
+        "host_key": "safe",
+        "product": "SAFE",
+        "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 30}},
+    }
+    etabs_section: dict[str, Any] = {
+        "adapter": "etabs-mcp",
+        "command": sys.executable,
+        "args": [
+            str(FAKE.parent / "etabs_mcp" / "server.py"),
+            "--timeout-fast",
+            "10",
+            "--timeout-normal",
+            "60",
+            "--timeout-long",
+            "7200",
+            "--toolsets",
+            "core,read,results,file,define,edit,loads,analysis,tables,host_design",
+            "--host-mode",
+            "attach",
+            "--host-instance",
+            "4242",
+        ],
+        "audit_log": False,
+        "client_grace_s": 5,
+        "build": pin,
+        "host_key": "etabs",
+        "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 30}},
+    }
+    return ServersConfig.model_validate(
+        {
+            "servers": {"etabs_mcp": safe_section, "other": etabs_section},
+            "host_programs": {"etabs": {"executables": ["ETABS.exe"]}},
+            "model_servers": dict(model_servers or {}),
+        }
+    )
+
+
+def test_build_ports_preflight_refuses_ambiguous_min_builds_before_any_child(
+    tmp_path: Path,
+    store: ResultStore,
+    run_dir: Path,
+    clock: Clock,
+    ids: IdSource,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Blocker 4 through the real `build_ports`: a `min_builds` key matching two sections is a
+    `ConfigError` on `min_server_builds.etabs_mcp` before any child host port is called (each
+    child's single-section manager would never see the ambiguity on its own)."""
+    workspace = Workspace(root=tmp_path / "ws-ambiguous", classification=LocationClass.LOCAL)
+    ports = build_ports(
+        _ambiguous_min_builds_config(tmp_path),
+        workspace,
+        store,
+        run_dir,
+        clock,
+        ids,
+        lock_dir=tmp_path / "locks",
+        files={},
+    )
+    assert isinstance(ports.host_port, RoutedHostPort)
+    called: list[str] = []
+    for child in ports._children:
+        original = child.host_port.preflight
+
+        async def spy(min_builds: Mapping[str, str], _original: Any = original) -> list[ServerCheck]:
+            called.append("preflight")
+            return cast(list[ServerCheck], await _original(min_builds))
+
+        monkeypatch.setattr(child.host_port, "preflight", spy)
+
+    async def body() -> None:
+        with pytest.raises(ConfigError) as raised:
+            await ports.host_port.preflight({"etabs_mcp": "1"})
+        assert raised.value.key == "min_server_builds.etabs_mcp"
+
+    anyio.run(body)
+    assert called == []
+
+
+def test_route_models_copy_key_falls_back_to_base_model_server() -> None:
+    """Observation 2: a `tower@copy` key matches `[model_servers]` under its base name `tower`.
+
+    The base override wins over the extension claimant (`etabs_mcp` claims `.edb`, the override
+    names `safe`), and an explicit `tower@copy` entry still wins over the base entry.
+    """
+    servers = {"etabs_mcp": _section("etabs-mcp", "ETABS"), "safe": _section("safe-mcp", "SAFE")}
+    routed = route_models({"tower@copy": Path("tower.edb")}, servers, {"tower": "safe"}, {})
+    assert routed == {"tower@copy": "safe"}
+    explicit = route_models(
+        {"tower@copy": Path("tower.edb")},
+        servers,
+        {"tower@copy": "etabs_mcp", "tower": "safe"},
+        {},
+    )
+    assert explicit == {"tower@copy": "etabs_mcp"}
+
+
+def test_multi_ports_copy_key_never_synthesizes_double_copy(
+    tmp_path: Path,
+    store: ResultStore,
+    run_dir: Path,
+    clock: Clock,
+    ids: IdSource,
+) -> None:
+    """Observation 2 in `_multi_ports`: an explicit `tower@copy` file key is preserved as-is and
+    never synthesizes a `tower@copy@copy` model route."""
+    workspace = Workspace(root=tmp_path / "ws-copy", classification=LocationClass.LOCAL)
+    ports = build_ports(
+        _ambiguous_min_builds_config(tmp_path, model_servers={"tower": "other"}),
+        workspace,
+        store,
+        run_dir,
+        clock,
+        ids,
+        lock_dir=tmp_path / "locks",
+        files={"tower@copy": Path("tower.edb")},
+    )
+    assert isinstance(ports.host_port, RoutedHostPort)
+    model_sections = ports.host_port._model_sections
+    assert model_sections == {"tower@copy": "other"}
+    assert "tower@copy@copy" not in model_sections

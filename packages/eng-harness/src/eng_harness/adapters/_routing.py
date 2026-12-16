@@ -30,6 +30,7 @@ from eng_harness.ports import (
     UnitsState,
 )
 from eng_harness.servers._config import ConfigError
+from eng_harness.servers._session import _refuse_ambiguous_min_builds
 
 if TYPE_CHECKING:
     from eng_harness.adapters.generic_mcp._profile import GenericProfile
@@ -93,6 +94,8 @@ def route_models(
     routed: dict[str, str] = {}
     for key, path in files.items():
         override = model_servers.get(key)
+        if override is None and key.endswith("@copy"):
+            override = model_servers.get(key.removesuffix("@copy"))
         if override is not None:
             if override not in servers:
                 raise ConfigError(
@@ -182,12 +185,23 @@ class RoutedToolPort:
 class RoutedHostPort:
     """Hosts of several sections, routed by `host_key` where the protocol carries one, else by model key."""
 
-    def __init__(self, sections: Mapping[str, tuple[HostPort, str]], model_sections: Mapping[str, str]) -> None:
+    def __init__(
+        self,
+        sections: Mapping[str, tuple[HostPort, str]],
+        model_sections: Mapping[str, str],
+        *,
+        servers: Mapping[str, ServerConfig] | None = None,
+    ) -> None:
         """Hold each section's port by section name and by `host_key`, and the model-to-section map.
+
+        `servers` is every section of the run (`config.servers`), kept so `preflight` can refuse a
+        `min_server_builds` key matching two sections before any child is called; `None` (direct
+        unit callers) skips that check.
 
         Raises:
             ValueError: two sections carry the same `host_key`, or `model_sections` names no section.
         """
+        self._servers: Mapping[str, ServerConfig] | None = dict(servers) if servers is not None else None
         self._ports: dict[str, HostPort] = {}
         self._by_host_key: dict[str, HostPort] = {}
         host_key_section: dict[str, str] = {}
@@ -226,7 +240,13 @@ class RoutedHostPort:
         return self._ports[section]
 
     async def preflight(self, min_builds: Mapping[str, str]) -> list[ServerCheck]:
-        """Every section's preflight with the same `min_builds`, concatenated in section order."""
+        """Every section's preflight with the same `min_builds`, concatenated in section order.
+
+        A `min_server_builds` key matching two sections of the run is refused before any child
+        port is called (each child's single-section manager would otherwise never see ambiguity).
+        """
+        if self._servers is not None:
+            _refuse_ambiguous_min_builds(min_builds, self._servers)
         checks: list[ServerCheck] = []
         for port in self._ports.values():
             checks.extend(await port.preflight(min_builds))
