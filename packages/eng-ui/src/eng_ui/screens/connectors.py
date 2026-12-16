@@ -148,12 +148,43 @@ def _form(ctx: UiContext, entry: ServerEntry | None) -> None:
             .classes("w-full eng-mono-input")
             .mark("server-command")
         )
-        args = (
-            ui.textarea(ctx.tr("server.args"), value="" if entry is None else "\n".join(entry.args))
-            .props("outlined autogrow")
-            .classes("w-full eng-mono-input")
-            .mark("server-args")
-        )
+        # Arguments may hold a credential: a server whose argument values are not carried shows them only when the
+        # engineer asks, and what the gateway reveals stays in this open editor alone (never stored or logged).
+        args_hidden = entry is not None and entry.args_hidden
+        args_box = ui.column().classes("w-full gap-1")
+        held: dict[str, ui.textarea | None] = {"field": None}
+        revealed: dict[str, tuple[str, ...] | None] = {"args": None}
+
+        def args_field(value: str) -> ui.textarea:
+            with args_box:
+                field = (
+                    ui.textarea(ctx.tr("server.args"), value=value)
+                    .props("outlined autogrow")
+                    .classes("w-full eng-mono-input")
+                    .mark("server-args")
+                )
+            held["field"] = field
+            return field
+
+        if entry is not None and args_hidden:
+            with args_box:
+                ui.label(ctx.tr("server.args_count", n=entry.arg_count)).classes("eng-small eng-muted")
+
+                def show() -> None:
+                    try:
+                        shown = gw.reveal_server_args(entry.name)
+                    except GatewayError as exc:
+                        notify_error(str(exc))
+                        return
+                    revealed["args"] = shown
+                    show_button.set_visibility(False)
+                    args_field("\n".join(shown))
+
+                show_button = button(ctx.tr("server.args_show"), kind="secondary", small=True, on_click=show).mark(
+                    "server-args-show"
+                )
+        else:
+            args_field("" if entry is None else "\n".join(entry.args))
         env = (
             ui.textarea(
                 ctx.tr("server.env"),
@@ -179,10 +210,9 @@ def _form(ctx: UiContext, entry: ServerEntry | None) -> None:
             .classes("w-full eng-mono-input")
             .mark("server-headers")
         )
-        for field in (command, args, env):
-            field.bind_visibility_from(transport, "value", value=Transport.STDIO.value)
-        if entry is not None and entry.args_hidden:
-            args.disable()  # some arguments carry a hidden value: they are kept as stored
+        for shown_field in (command, args_box, env):
+            shown_field.bind_visibility_from(transport, "value", value=Transport.STDIO.value)
+        if args_hidden:
             note(ctx.tr("server.args_hidden"), kind="info")
         if entry is not None and entry.env_set:
             note(ctx.tr("server.env_hidden"), kind="info")
@@ -208,16 +238,18 @@ def _form(ctx: UiContext, entry: ServerEntry | None) -> None:
         ui.label(ctx.tr("server.secrets_hint")).classes("eng-small eng-subtle")
 
         def save() -> None:
+            field = held["field"]
             draft = ServerDraft(
                 name=str(name.value or ""),
                 transport=Transport(str(transport.value)),
                 command=str(command.value or ""),
-                args=lines(args.value),
+                args=() if field is None else lines(field.value),
+                args_shown=revealed["args"] or (),
                 env=pairs(env.value),
                 keep_env=tuple(
                     n for n, v in pairs(env.value).items() if entry is not None and n in entry.env_set and not v
                 ),
-                keep_args=entry is not None and entry.args_hidden,
+                keep_args=args_hidden and revealed["args"] is None,  # never revealed: kept as stored
                 url=str(url.value or ""),
                 headers=header_pairs(headers.value),
                 toolsets=tuple(t.strip() for t in str(toolsets.value or "").split(",") if t.strip()),

@@ -167,6 +167,9 @@ class NotLinkedGateway:
     def save_server(self, draft: ServerDraft, *, new: bool) -> None:
         raise not_linked("save_server")
 
+    def reveal_server_args(self, name: str) -> tuple[str, ...]:
+        raise not_linked("reveal_server_args")
+
     def remove_server(self, name: str) -> None:
         raise not_linked("remove_server")
 

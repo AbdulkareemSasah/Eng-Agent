@@ -266,10 +266,12 @@ _URL_CREDENTIALS = re.compile(r"(?P<scheme>[a-z][a-z0-9+.-]*://)[^/@\s]+@", re.I
 
 
 def _hidden_args(args: Sequence[str]) -> tuple[tuple[str, ...], bool]:
-    """The arguments as the screens may show them, and whether any was hidden.
+    """The arguments as a reveal shows them, and whether any was masked: the second layer behind the reveal.
 
-    Hidden: the value of a flag that names a credential (`--api-key=v`, or `--token v`), and the user and password
-    of a URL (`https://user:pass@host`). Everything else is shown as written.
+    Masked: the value of a flag that names a credential (`--api-key=v`, or `--token v`), any argument whose own text
+    names one (`Authorization: Bearer v`), and the user and password of a URL (`https://user:pass@host`). A value that
+    names nothing (a positional secret) cannot be told apart, which is why no argument value is in a server entry and
+    the reveal is an explicit request.
     """
     shown: list[str] = []
     hidden = False
@@ -286,24 +288,27 @@ def _hidden_args(args: Sequence[str]) -> tuple[tuple[str, ...], bool]:
                 masked = f"{flag}={HIDDEN}"
             else:
                 value_next = True
+        elif _CREDENTIAL_FLAG.search(masked):
+            masked = HIDDEN  # an argument that names a credential in its own text, such as an Authorization header
         hidden = hidden or masked != arg
         shown.append(masked)
     return tuple(shown), hidden
 
 
 def _server(name: str, section: ServerConfig) -> ServerEntry:
-    """A `[servers.<name>]` section for the screens: no value of `env` and no credential in `args` is ever copied
-    here (any of them may be a credential kept in harness.toml); the names of the set variables are."""
-    args, args_hidden = _hidden_args(section.args)
+    """A `[servers.<name>]` section for the screens: no value of `env` and no argument is ever copied here (any of
+    them may be a credential kept in harness.toml); the names of the set variables and the number of arguments are.
+    The arguments are shown only by `reveal_server_args`, on the engineer's request."""
     return ServerEntry(
         name=name,
         transport=Transport.STDIO,  # the harness runs stdio servers only (ADR-0038)
         adapter=section.adapter,
         command=_URL_CREDENTIALS.sub(lambda m: f"{m.group('scheme')}{HIDDEN}@", section.command),
-        args=args,
+        args=(),
         env={},
         env_set=tuple(section.env),
-        args_hidden=args_hidden,
+        args_hidden=bool(section.args),
+        arg_count=len(section.args),
         testable=server_probe.attach_refusal(section) is None,
         toolsets=tuple(section.toolsets),
         program=section.product,
@@ -928,12 +933,21 @@ class LinkedGateway(NotLinkedGateway):
         # A variable the engineer did not retype keeps its stored value byte for byte; it was never shown.
         env = {name: stored_env[name] for name in draft.keep_env if name in stored_env}
         env |= {name: value for name, value in draft.env.items() if name not in draft.keep_env}
+        stored_args = section.get("args", [])
+        stored_args = list(stored_args) if isinstance(stored_args, list | tuple) else []
         if draft.keep_args:
-            args = list(section.get("args", []))
-        elif any(HIDDEN in arg for arg in draft.args):
-            raise GatewayError("retype the hidden arguments, or leave every argument as it is shown")
+            args = stored_args  # never revealed: kept as stored
         else:
-            args = list(draft.args)
+            # An argument left exactly as revealed, at its place, keeps its stored value byte for byte; a masked one
+            # that moved or was changed cannot be told back and is refused.
+            args = [
+                stored_args[i]
+                if i < len(draft.args_shown) and i < len(stored_args) and arg == draft.args_shown[i]
+                else arg
+                for i, arg in enumerate(draft.args)
+            ]
+            if any(HIDDEN in arg for arg in args):
+                raise GatewayError("retype the masked arguments, or leave them where they were shown")
         if HIDDEN in draft.command:
             table["command"] = section.get("command", draft.command)
         else:
@@ -944,6 +958,22 @@ class LinkedGateway(NotLinkedGateway):
             settings.save_server(current, draft.name, table)
         except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
+
+    def reveal_server_args(self, name: str) -> tuple[str, ...]:
+        """The section's arguments for the open editor, on the engineer's request; credentials named are still masked.
+
+        Nothing of the result is kept, cached or logged here: the editor holds it while it is open.
+        """
+        path = self._config_path()
+        if path is None:
+            raise GatewayError(f"there is no server section {name!r}")
+        try:
+            section = load_servers_config(path).servers.get(name)
+        except ConfigError as exc:
+            raise GatewayError(str(exc)) from exc
+        if section is None:
+            raise GatewayError(f"there is no server section {name!r}")
+        return _hidden_args(section.args)[0]
 
     def remove_server(self, name: str) -> None:
         """Remove the `[servers.<name>]` section through the harness's own writer."""

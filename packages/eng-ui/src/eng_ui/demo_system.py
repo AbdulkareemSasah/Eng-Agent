@@ -454,6 +454,13 @@ class DemoSystem:
         self._secrets.setdefault(name, set())
         self._log("", "settings", "event", f"server {'added' if new else 'changed'}: {name}")
 
+    def reveal_server_args(self, name: str) -> tuple[str, ...]:
+        """The demo's arguments are shown with the entry already (demo values, nothing kept elsewhere)."""
+        entry = self.server(name)
+        if entry is None:
+            raise GatewayError(f"no server {name}")
+        return entry.args
+
     def remove_server(self, name: str) -> None:
         self._entry(name)
         del self._servers[name]

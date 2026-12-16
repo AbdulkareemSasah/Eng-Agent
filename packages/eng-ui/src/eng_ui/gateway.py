@@ -384,7 +384,8 @@ class ServerDraft:
     toolsets: tuple[str, ...] = ()
     program: str = ""  # the host program it drives, if any
     keep_env: tuple[str, ...] = ()  # variables whose stored value is kept as it is (it was never shown)
-    keep_args: bool = False  # the stored arguments are kept as they are (some were hidden when shown)
+    keep_args: bool = False  # the stored arguments are kept as they are (they were never revealed)
+    args_shown: tuple[str, ...] = ()  # the arguments as revealed; an argument left as revealed keeps its stored value
 
 
 @dataclass(frozen=True)
@@ -421,6 +422,7 @@ class ServerEntry:
     # arguments are hidden for the same reason; testable is false when the harness refuses to test the server.
     env_set: tuple[str, ...] = ()
     args_hidden: bool = False
+    arg_count: int = 0  # how many arguments the section holds, when their values are not carried here
     testable: bool = True
 
     @property
@@ -719,6 +721,7 @@ class HarnessGateway(Protocol):
     def server(self, name: str) -> ServerEntry | None: ...
     def save_server(self, draft: ServerDraft, *, new: bool) -> None: ...
     def remove_server(self, name: str) -> None: ...
+    def reveal_server_args(self, name: str) -> tuple[str, ...]: ...  # on request only; held by the open editor
     def set_server_enabled(self, name: str, enabled: bool) -> None: ...
     def set_server_secret(self, name: str, variable: str, value: str) -> None: ...
     def delete_server_secret(self, name: str, variable: str) -> None: ...

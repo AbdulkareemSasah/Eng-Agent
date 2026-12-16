@@ -78,9 +78,12 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
         "type NAME=value to change it",
     ),
     "server.args_hidden": _l(
-        "بعض الوسائط تحمل قيمة مخفية، فتُحفظ كما هي؛ غيّرها في harness.toml",
-        "Some arguments carry a hidden value, so they are kept as stored; change them in harness.toml",
+        "قيم الوسائط لا تُعرض لأنها قد تحمل بيانات اعتماد؛ اضغط «عرض الوسائط» لهذا الخادم، وما لا تغيّره يُحفظ كما هو",
+        "Argument values are not shown, as they may hold a credential; press Show arguments for this server, and "
+        "what you leave unchanged is kept as stored",
     ),
+    "server.args_count": _l("{n} وسائط، مخفية", "{n} arguments, hidden"),
+    "server.args_show": _l("عرض الوسائط", "Show arguments"),
     "server.env": _l("المتغيرات NAME=value، واحد في كل سطر", "Variables NAME=value, one per line"),
     "server.secrets_hint": _l(
         "لا تكتب مفتاحًا أو كلمة سر هنا. أضفها في القيم السرية بعد الحفظ",
