@@ -98,7 +98,9 @@ def _existing_revit_stand(root: Path) -> _revit_stand.Stand:
     host = _revit_stand.RevitStandHost(store, clock, ids, etabs=_revit_stand.etabs_parts())
     host.add_model(_revit_stand.ETABS_NAME, "etabs")
     host.add_model(_revit_stand.REVIT_NAME, "revit")
-    inputs = store.payload(parse_ref(header.input_ref)[0])
+    stored = store.payload(parse_ref(header.input_ref)[0])
+    value = stored.get("value")
+    inputs: dict[str, Any] = value if isinstance(value, dict) else {}
 
     def ref_of(key: str) -> str:
         body = inputs.get(key)
@@ -290,7 +292,10 @@ def resume_design(root: Path) -> tuple[RunOutcome, ResultStore]:
             async def accept_host_state(request: InputRequest) -> None:
                 await present(request)
                 if request.kind == "engine.host_state":
-                    stand.inputs.script(request.request_id, stand.choose(request, "accept"))
+                    props: dict[str, Any] = cast(dict[str, Any], request.fields_schema["properties"])
+                    offered = cast(list[str], props["state"]["enum"])
+                    option = "accept" if "accept" in offered else "restore"
+                    stand.inputs.script(request.request_id, stand.choose(request, option))
 
             attr = "present"  # a variable name, as Stand.play sets it
             setattr(stand.inputs, attr, accept_host_state)
