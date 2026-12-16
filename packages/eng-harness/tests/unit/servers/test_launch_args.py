@@ -265,3 +265,37 @@ executables = ["SAP2000.exe"]
     assert argv == ["/opt/sap2000-mcp", *sap.args]
     assert "--call-timeout-sec" not in argv
     assert "--audit-log" not in argv
+
+
+def test_safe_mcp_argv_has_no_call_timeout_or_audit_log(tmp_path: Path) -> None:
+    """Lane 12 (spec 0017 section 4.1): the safe-mcp argv is the command plus the section args only: the
+    args already carry `--host-mode launch`, `--toolsets`, the three server timeouts and
+    `--include-unverified`, and the real server's argparse refuses `--call-timeout-sec` and `--audit-log`
+    (its CLI has neither flag, proved against the installed server)."""
+    from eng_harness.servers._launch_args import launch_argv
+
+    text = f"""
+[servers.safe]
+adapter = "safe-mcp"
+command = "/opt/safe-mcp"
+args = [
+  "safe-mcp", "--host-mode", "launch", "--toolsets",
+  "core,read,file,define,edit,loads,analysis,results,tables",
+  "--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200", "--include-unverified",
+]
+client_grace_s = 5
+build = {{ server_commit = "{COMMIT}", uv_lock_sha256 = "{SHA}", version = "0.1.0" }}
+host_key = "safe"
+audit_log = false
+[servers.safe.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 90
+[host_programs.safe]
+executables = ["SAFE.exe"]
+"""
+    run_dir = tmp_path / "run"
+    safe = load_servers_config(_write(tmp_path, text)).servers["safe"]
+    argv = launch_argv(safe, "safe", "main", safe.roles["main"], run_dir)
+    assert argv == ["/opt/safe-mcp", *safe.args]
+    assert "--call-timeout-sec" not in argv
+    assert "--audit-log" not in argv

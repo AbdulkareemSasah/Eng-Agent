@@ -201,6 +201,7 @@ class GenericProfile(_Model):
             version=self.build.version,
             tool_fingerprint=self.fingerprint,
             tool_names=frozenset(tool.name for tool in self.tools),
+            uv_lock_sha256=self.build.uv_lock_sha256,
         )
 
 

@@ -37,6 +37,7 @@ from eng_contract.envelope import SuccessEnvelope, make_success
 from eng_contract.ids import Clock, FixedClock, SeededIdSource
 from eng_contract.store import LocationClass, ResultStore, Workspace
 from fakes.ports import ENVELOPE, FakeHost
+from helpers.run_process import run_process
 from pydantic import JsonValue
 from structural_codes.pack import Registry as PackRegistry
 from workflow.footing.conftest import (
@@ -702,12 +703,10 @@ def _run_script(args: list[str], what: str) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     env["PYTHONPATH"] = str(PACKAGE / "tests") + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     try:
-        return subprocess.run(  # noqa: S603  # fixed argv, our own interpreter, no shell
+        return run_process(
             [sys.executable, str(Path(__file__).resolve()), *args],
             cwd=PACKAGE,
             env=env,
-            capture_output=True,
-            text=True,
             timeout=WORKER_TIMEOUT,
         )
     except subprocess.TimeoutExpired as timed_out:
@@ -839,12 +838,10 @@ def test_hash_seed(tmp_path: Path) -> None:
             "hash_seed_run(Path(sys.argv[1]), Path(sys.argv[2]))"
         )
         try:
-            done = subprocess.run(  # noqa: S603  # fixed argv, our own interpreter, no shell
+            done = run_process(
                 [sys.executable, "-c", code, str(root), str(out)],
                 cwd=PACKAGE,
                 env=env,
-                capture_output=True,
-                text=True,
                 timeout=WORKER_TIMEOUT,
             )
         except subprocess.TimeoutExpired as timed_out:

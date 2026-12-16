@@ -3,10 +3,11 @@
 import os
 import shutil
 import stat
-import subprocess
 from pathlib import Path
 
 import pytest
+
+from helpers.run_process import run_process
 
 INTEGRATION_BRANCH = "build/v1"
 LOG_BRANCH = "eng-tasklog"
@@ -16,13 +17,7 @@ def git(directory: Path, *args: str) -> str:
     """Run Git in a fixture directory and return stdout."""
     executable = shutil.which("git")
     assert executable is not None, "Git is required for task-log tests"
-    result = subprocess.run(  # noqa: S603  # B-626: resolved executable, fixture arguments, no shell
-        [executable, *args],
-        cwd=directory,
-        capture_output=True,
-        encoding="utf-8",
-        check=False,
-    )
+    result = run_process([executable, *args], cwd=directory)
     assert result.returncode == 0, f"git {args!r} in {directory}: {result.stderr}"
     return result.stdout
 

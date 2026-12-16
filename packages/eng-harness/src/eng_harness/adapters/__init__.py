@@ -59,6 +59,7 @@ from eng_harness.adapters.revit._toolport import _WRITE_RESULT, RevitToolPort
 from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
 from eng_harness.adapters.safe_mcp._checks import invoke_tool as _safe_invoke_tool
 from eng_harness.adapters.safe_mcp._checks import map_check_issues as _safe_map_check_issues
+from eng_harness.adapters.safe_mcp._checks import read_area_details as _safe_read_area_details
 from eng_harness.adapters.safe_mcp._checks import soil_issues as _safe_soil_issues
 from eng_harness.adapters.safe_mcp._errors import SafeErrorMapper
 from eng_harness.adapters.safe_mcp._session_ops import OpenedInstance as _SafeOpenedInstance
@@ -99,7 +100,13 @@ from eng_harness.servers import (
     platform_inspector,
     platform_launcher,
 )
-from eng_harness.servers._buildcheck import Observed, check_generic_build
+from eng_harness.servers._buildcheck import (
+    Observed,
+    check_generic_build,
+    observe_checkout,
+    requires_standalone_checkout,
+    standalone_checkout,
+)
 from eng_harness.servers._guard import ProcessGuard, StartedInstance
 from eng_harness.servers._hostlock import HostLocks, default_lock_dir
 from eng_harness.servers._launcher import ProcessLauncher
@@ -869,8 +876,7 @@ class SafeRunHostPort:
         started = self._clock.now()
         reply = await _safe_invoke_tool(self._call, self._ids, "safe_check_model", {})
         issues = _safe_map_check_issues(reply["data"].get("issues"))
-        details = await _safe_invoke_tool(self._call, self._ids, "safe_get_area_details", {})
-        issues.extend(_safe_soil_issues(details["data"].get("items")))
+        issues.extend(_safe_soil_issues(await _safe_read_area_details(self._call, self._ids)))
         status = await _safe_invoke_tool(self._call, self._ids, "safe_get_model_status", {})
         if status["data"].get("locked") is True:
             issues.append(
@@ -943,6 +949,10 @@ class SafeRunHostPort:
     def model_files(self, model_key: str) -> tuple[Path, ...]:
         return (self._files[model_key],)
 
+    def model_path(self, model_key: str) -> Path | None:
+        """The file behind `model_key` (a working copy included), or `None` when the run holds none."""
+        return self._files.get(model_key)
+
     async def started_instances(self, host_key: str) -> list[HostInstance]:
         if host_key != self._host_key:
             return []
@@ -971,6 +981,10 @@ class _SafeBinder:
 
     def __init__(self, host: SafeRunHostPort, states: ModelStateStore, host_key: str, product: str) -> None:
         self._host, self._states, self._host_key, self._product = host, states, host_key, product
+
+    def model_file(self, model_key: str) -> Path | None:
+        """The file behind `model_key`, for the tool port's save verification (lane 12, review 7.1)."""
+        return self._host.model_path(model_key)
 
     async def binding(self, host_key: str, model: str | None, descriptor: ToolDescriptor) -> Binding:
         del descriptor
@@ -1167,10 +1181,11 @@ class _GenericRunHostPort:
         command: str,
         ids: IdSource,
         pin: BuildPin,
+        args: tuple[str, ...] = (),
     ) -> None:
         self._profile, self._server, self._role = profile, server, role
         self._servers, self._command, self._ids = servers, command, ids
-        self._pin = pin
+        self._pin, self._args = pin, args
 
     async def preflight(self, min_builds: Mapping[str, str]) -> list[ServerCheck]:
         """The generic build check against the profile pin, over the live tool list and server info."""
@@ -1201,7 +1216,17 @@ class _GenericRunHostPort:
             tools={tool.name: tool.input_schema for tool in listed},
             status={},
         )
-        return [check_generic_build(self._server, self._profile.build_expectation(), seen)]
+        # Lane 20: an owner-pinned profile also pins the `--project`/entry-point checkout,
+        # fail closed when the section must name one but named none; a third-party profile
+        # pins no commit and is unaffected, and an interpreter section keeps today's check.
+        expectation = self._profile.build_expectation()
+        checkout = None
+        fail_closed = False
+        if expectation.server_commit is not None and expectation.uv_lock_sha256 is not None:
+            path = standalone_checkout(self._command, self._args)
+            checkout = observe_checkout(path) if path is not None else None
+            fail_closed = requires_standalone_checkout(self._command, self._args)
+        return [check_generic_build(self._server, expectation, seen, checkout, fail_closed=fail_closed)]
 
     def session_epoch(self, host_key: str) -> int:
         return self._servers.session_epoch(host_key)
@@ -1623,8 +1648,10 @@ def build_ports(
             check=check,
         )
         host_port = safe_host
+        safe_binder = _SafeBinder(safe_host, states, section.host_key, product)
         safe_tool = SafeToolPort(
-            binder=_SafeBinder(safe_host, states, section.host_key, product),
+            binder=safe_binder,
+            model_file=safe_binder.model_file,
             config=config,
             server=name,
             caller=servers,
@@ -1704,6 +1731,7 @@ def build_ports(
             command=section.command,
             ids=ids,
             pin=section.build,
+            args=section.args,
         )
         if generic_profile.session is None:
             generic_host: HostPort = gap_host

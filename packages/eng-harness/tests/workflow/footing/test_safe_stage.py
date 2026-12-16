@@ -76,7 +76,7 @@ def safe_stand(root: Path, *, soil_limit: bool = False) -> Stand:
         MODEL,
         HostInstance(instance_id="safe-1", pid=4242, process_started_at=stand.clock.now(), program="SAFE"),
     )
-    stand.etabs_loads_ref = store_part(stand, "model.load_set/1", FIXTURE["etabs_load_set"])  # type: ignore[attr-defined]
+    stand.etabs_loads_ref = store_part(stand, "model.load_set/1", FIXTURE["etabs_load_set"])
     points = store_part(stand, "harness.model_points/1", FIXTURE["safe_points"])
     loads = store_part(stand, "model.load_set/1", FIXTURE["safe_load_set"])
     before = store_part(stand, "harness.joint_loads/1", {"axes": "global", "loads": []})
@@ -138,7 +138,7 @@ def safe_flow(stand: Stand) -> tuple[BlockDef[Any, Any], BlockDef[Any, Any]]:
         model=MODEL,
         subjects=Ref.model_validate({"$ref": stand.subjects_ref}),
         reactions=Ref.model_validate({"$ref": stand.reactions_ref}),
-        etabs_load_set=Ref.model_validate({"$ref": stand.etabs_loads_ref}),  # type: ignore[attr-defined]
+        etabs_load_set=Ref.model_validate({"$ref": stand.etabs_loads_ref}),
         service_cases=Ref.model_validate({"$ref": stand.service_ref}),
         factored_cases=Ref.model_validate({"$ref": stand.factored_ref}),
     )

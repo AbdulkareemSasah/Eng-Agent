@@ -340,6 +340,10 @@ def run_revit_worker(root: str, seq: int | None) -> None:
                 "output": outcome.output.model_dump(mode="json"),
                 "elements": {row["unique_id"]: row["type_name"] for row in stand.host._elements},
                 "ledger": [call.op_id for call in stand.host.ledger],
+                "ledger_calls": [
+                    {"tool": c.tool, "args": dict(c.args), "op_id": c.op_id, "model": c.model}
+                    for c in stand.host.ledger
+                ],
             }
         ),
         encoding="utf-8",

@@ -1,8 +1,8 @@
 {
   "source": "eng-harness spec 0007 section 4.4.3 (host design verdicts, steel), S-12 inventory step 13, synthetic fixture",
-  "method_ref": "§4.4.3 steel: PASS when the host ratio is at most the basis limit, else FAIL",
+  "method_ref": "§4.4.3 steel v2: FAIL above the basis limit; within the limit NEEDS_ENGINEER when the host status was not read (no error_summary or warning_summary column)",
   "synthetic": true,
-  "derivation": "Synthetic fixture. Steel rows as S-12 step 13 names them (frame, ratio, ratio_type, location, combo); basis limits.ratio_limit_ratio 0.95, so every verdict has ratio_limit 0.95. One verdict per row, in the row order, with check_id host.steel_design_ratio, code host_steel_design and subject {frame, row frame, case row combo}. C1 1.25 > 0.95 is FAIL. B2 0.95 is equal to the limit and not above it, so PASS. B1 0.4 <= 0.95 is PASS. B3 0.96 > 0.95 is FAIL, just above the limit. The ratio is the host's, copied. Counts: PASS 2 (B2, B1), FAIL 2 (C1, B3), the other statuses 0. No verdict cites a trace, so traces is empty.",
+  "derivation": "Synthetic fixture. Steel rows as S-12 step 13 names them (frame, ratio, ratio_type, location, combo) with no error_summary or warning_summary column; basis limits.ratio_limit_ratio 0.95, so every verdict has ratio_limit 0.95. One verdict per row, in the row order, with check_id host.steel_design_ratio, code host_steel_design and subject {frame, row frame, case row combo}. C1 1.25 > 0.95 is FAIL. B2 0.95 is equal to the limit and not above it, but neither status column is present, so NEEDS_ENGINEER keeping ratio 0.95 with the assumption \"host design status not read: error_summary and warning_summary absent\" (v1 read PASS here: the upgrade v2 removes). B1 0.4 <= 0.95 likewise gives NEEDS_ENGINEER keeping ratio 0.4 with the same assumption. B3 0.96 > 0.95 is FAIL, just above the limit. The ratio is the host's, copied. Counts: PASS 0, FAIL 2 (C1, B3), NEEDS_ENGINEER 2 (B2, B1), the other statuses 0. No verdict cites a trace, so traces is empty.",
   "input": {
     "results": {
       "rows": [
@@ -91,10 +91,12 @@
         "capacity": null,
         "ratio": 0.95,
         "ratio_limit": 0.95,
-        "status": "PASS",
+        "status": "NEEDS_ENGINEER",
         "governing": false,
         "trace_ref": null,
-        "assumptions": []
+        "assumptions": [
+          "host design status not read: error_summary and warning_summary absent"
+        ]
       },
       {
         "source": "host",
@@ -111,10 +113,12 @@
         "capacity": null,
         "ratio": 0.4,
         "ratio_limit": 0.95,
-        "status": "PASS",
+        "status": "NEEDS_ENGINEER",
         "governing": false,
         "trace_ref": null,
-        "assumptions": []
+        "assumptions": [
+          "host design status not read: error_summary and warning_summary absent"
+        ]
       },
       {
         "source": "host",
@@ -139,10 +143,10 @@
     ],
     "traces": [],
     "counts": {
-      "PASS": 2,
+      "PASS": 0,
       "FAIL": 2,
       "NOT_APPLICABLE": 0,
-      "NEEDS_ENGINEER": 0,
+      "NEEDS_ENGINEER": 2,
       "ERROR": 0
     }
   }
