@@ -121,8 +121,8 @@ class AdapterPorts:
     """The ports of a run; `async with` enters and leaves its `ServerManager` (spec 0002 AC48).
 
     A multi-section run (lane 18) carries `_children`, one `AdapterPorts` per server section: entering enters
-    each child in order, and leaving leaves them all in order even when one leaver fails. The composite's own
-    `servers` is never entered; each child's manager is.
+    each child in section order, and leaving leaves them all in reverse order (their lifetimes nest) even when
+    one leaver fails. The composite's own `servers` is never entered; each child's manager is.
     """
 
     tool_port: ToolPort
@@ -149,7 +149,7 @@ class AdapterPorts:
     async def __aexit__(self, *exc: Any) -> None:
         if self._children:
             failure: BaseException | None = None
-            for child in self._children:
+            for child in reversed(self._children):
                 try:
                     await child.__aexit__(*exc)
                 except BaseException as error:
@@ -1326,6 +1326,21 @@ def _cli_port(
         raise ConfigError("cli_tools", str(error)) from error
 
 
+def _section_tool_names(port: ToolPort) -> frozenset[str]:
+    """The tool names one section's port serves: its own served allowlist (which includes its composed local
+    reads, not only the packaged allowlist file), its generic profile, or its CSI-plus-cli routing."""
+    allowlist = getattr(port, "_allowlist", None)
+    if allowlist is not None:
+        return frozenset(tool.name for tool in allowlist.tools)
+    profile = getattr(port, "_profile", None)
+    if profile is not None:
+        return frozenset(tool.name for tool in profile.tools)
+    csi = getattr(port, "_csi", None)
+    if csi is not None:
+        return _section_tool_names(csi) | frozenset(getattr(port, "_cli_tools", frozenset()))
+    return frozenset()
+
+
 def _multi_ports(
     config: ServersConfig,
     workspace: Workspace,
@@ -1356,10 +1371,14 @@ def _multi_ports(
     routed = route_models(files or {}, config.servers, config.model_servers, generic_profiles)
     children: dict[str, AdapterPorts] = {}
     for name, section in config.servers.items():
-        sub_config = ServersConfig(
-            servers={name: section},
-            cli_tools=config.cli_tools if section.adapter == "sasaah-csi-mcp" else {},
-            host_programs=config.host_programs,
+        # A copy, not a rebuild: the section is already validated (its standalone pin is normalized), and
+        # revalidating it would refuse its own normalized build fields.
+        sub_config = config.model_copy(
+            update={
+                "servers": {name: section},
+                "cli_tools": config.cli_tools if section.adapter == "sasaah-csi-mcp" else {},
+                "model_servers": {},
+            }
         )
         subset = {key: path for key, path in (files or {}).items() if routed[key] == name}
         children[name] = build_ports(
@@ -1380,10 +1399,12 @@ def _multi_ports(
     tool_sections: dict[str, tuple[ToolPort, frozenset[str]]] = {}
     host_sections: dict[str, tuple[HostPort, str]] = {}
     for name, section in config.servers.items():
-        if section.adapter == "generic-mcp":
-            tools = frozenset(tool.name for tool in generic_profiles[name].tools)
-        else:
-            tools = frozenset(tool.name for tool in loaded[name].tools)
+        tools = _section_tool_names(children[name].tool_port)
+        if not tools:
+            if section.adapter == "generic-mcp":
+                tools = frozenset(tool.name for tool in generic_profiles[name].tools)
+            else:
+                tools = frozenset(tool.name for tool in loaded[name].tools)
         if section.adapter == "sasaah-csi-mcp":
             tools = tools | frozenset(config.cli_tools)
         tool_sections[name] = (children[name].tool_port, tools)
