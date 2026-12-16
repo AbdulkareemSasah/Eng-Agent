@@ -284,7 +284,8 @@ class _Slot:
 
     `session` is the role session counter at launch (launch ownership: a crash or reconnect ends
     it); `-1` for an attached instance, which is never owned. `observed_at` journals the instance;
-    `started_at` guards against pid reuse.
+    `started_at` guards against pid reuse. `loaded` marks a slot rebuilt from the persisted run
+    state of an earlier port (never owned, never launched by this session).
     """
 
     instance_id: str
@@ -295,6 +296,7 @@ class _Slot:
     launched: bool
     session: int
     visible: bool
+    loaded: bool = False
 
     @property
     def identity(self) -> ProcessIdentity:
@@ -375,6 +377,14 @@ class EtabsSession:
         """The instances this run launched, oldest first."""
         return [slot for slot in self._slots.values() if slot.launched]
 
+    def slots(self) -> tuple[_Slot, ...]:
+        """Every slot of this session, oldest first (the persisted run state's instance rows)."""
+        return tuple(self._slots.values())
+
+    def load_slot(self, slot: _Slot) -> None:
+        """Register a slot rebuilt from the persisted run state (unowned; `ensure` never returns it)."""
+        self._slots.setdefault(slot.instance_id, slot)
+
     def alive(self, slot: _Slot) -> bool:
         """Whether the slot's pid and start time still match a running process."""
         return self._inspector.alive(slot.identity)
@@ -408,10 +418,12 @@ class EtabsSession:
         """The bound slot: a live launched or attached instance, or a fresh launch/attach (AC4, AC6).
 
         Live slots win whatever the flags now say: after a launch the role args are rewritten to
-        attach (AC6), so the mode alone cannot tell a re-entry from a first attach.
+        attach (AC6), so the mode alone cannot tell a re-entry from a first attach. A slot rebuilt
+        from the persisted run state (`loaded`) never wins: this session must still identify or
+        launch its own instance, and only `locate`/`restore` read the rebuilt record.
         """
         for slot in self._slots.values():
-            if self.alive(slot):
+            if self.alive(slot) and not slot.loaded:
                 return slot
         if host_mode(self._args) == "attach":
             return await self._ensure_attached()
@@ -680,6 +692,7 @@ class EtabsHostPort:
         self._units: dict[str, str] = {}
         self._results_survived: dict[str, bool] = {}
         self._reader = reader if reader is not None else _StatusModelReader(identity, ids)
+        self._load()
 
     async def preflight(self, min_builds: Mapping[str, str]) -> list[ServerCheck]:
         """Check the etabs-mcp server build (AC2); the engine stops the run when it fails."""
@@ -892,6 +905,59 @@ class EtabsHostPort:
         """The comparable form of a model path (separators and case do not distinguish files)."""
         return os.path.normcase(os.path.normpath(os.fspath(path)))
 
+    def _load(self) -> None:
+        """Take the run state of an earlier port as a cache (cf. CSI `AdapterHostPort._load`; the journal wins).
+
+        Restores the file bindings (the constructor's files win), model ids, instance bindings, expected
+        units and results-survival flags, and rebuilds the instance slots unowned (`loaded`, session `-1`),
+        so a fresh port on a resume can locate and restore a working copy its predecessor saved: without
+        this the copy is unknown here although the journal holds its save. A missing or unreadable state
+        file leaves the port as constructed.
+        """
+        path = self._run_dir / "adapter" / "etabs_state.json"
+        if not path.is_file():
+            return
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        except OSError, ValueError:
+            return
+        if not isinstance(saved, dict):
+            return
+        files = saved.get("files")
+        if isinstance(files, dict):
+            for key, item in files.items():
+                if isinstance(item, str):
+                    self._files.setdefault(key, Path(item).resolve())
+        for field, target in (
+            ("models", self._models),
+            ("bound", self._bound),
+            ("expected_units", self._units),
+            ("results_survived", self._results_survived),
+        ):
+            rows = saved.get(field)
+            if isinstance(rows, dict):
+                target.update(rows)
+        slots = saved.get("slots")
+        if isinstance(slots, list):
+            for row in slots:
+                if not isinstance(row, dict):
+                    continue
+                try:
+                    slot = _Slot(
+                        instance_id=str(row["instance_id"]),
+                        pid=int(row["pid"]),
+                        started_at=str(row["started_at"]),
+                        exe=str(row["exe"]),
+                        observed_at=Timestamp(str(row["observed_at"])),
+                        launched=False,
+                        session=-1,
+                        visible=bool(row.get("visible", False)),
+                        loaded=True,
+                    )
+                except KeyError, TypeError, ValueError:
+                    continue
+                self._session.load_slot(slot)
+
     def _persist(self) -> None:
         """Journal the bindings, expected units and results-survival flags for this run."""
         path = self._run_dir / "adapter" / "etabs_state.json"
@@ -904,6 +970,17 @@ class EtabsHostPort:
                     "bound": self._bound,
                     "expected_units": self._units,
                     "results_survived": self._results_survived,
+                    "slots": [
+                        {
+                            "instance_id": slot.instance_id,
+                            "pid": slot.pid,
+                            "started_at": slot.started_at,
+                            "exe": slot.exe,
+                            "observed_at": str(slot.observed_at),
+                            "visible": slot.visible,
+                        }
+                        for slot in self._session.slots()
+                    ],
                 }
             ),
             encoding="utf-8",
