@@ -6,6 +6,7 @@ inventory describes (its instance has the fixed pid 4242). The host programs the
 """
 
 import json
+import logging
 import os
 import sys
 from collections.abc import Callable, Mapping
@@ -921,5 +922,91 @@ def test_left_open_merges_own_entry_and_removes_only_it(tmp_path: Path) -> None:
         del inspector.running[202]  # SAFE exits; closing again removes only SAFE's row
         assert await guard.close_started(sessions, [safe]) == []
         assert json.loads(listing.read_text()) == [etabs_entry]
+
+    anyio.run(scenario)
+
+
+# ---- Unreadable/malformed shared left_open.json is preserved, never overwritten ----
+# A transient read failure (PermissionError, Windows sharing violation) or corrupted JSON from a
+# concurrent writer must not erase other sections' entries: warn and leave the bytes on disk intact.
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [b"{not json", b'{"not": "a list"}'],
+    ids=["malformed-json", "non-list-json"],
+)
+def test_left_open_malformed_listing_is_preserved_with_warning(
+    tmp_path: Path, payload: bytes, caplog: pytest.LogCaptureFixture
+) -> None:
+    etabs_entry = {"pid": 101, "started_at": "e1", "program": ETABS}
+    run_dir, listing = _seeded_run_dir(tmp_path, etabs_entry)
+    listing.write_bytes(payload)
+    inspector = FakeInspector()
+    inspector.running[202] = ProcessIdentity(202, "s1", SAFE_EXE)  # visible SAFE left open by this guard
+    guard = ProcessGuard(inspector, run_dir, host_exes=[SAFE_EXE])
+    safe = StartedInstance(pid=202, started_at="s1", program=SAFE_EXE, visible=True)
+    sessions = _StubSessions()
+    left: list[StartedInstance] = []
+
+    async def scenario() -> None:
+        left.extend(await guard.close_started(sessions, [safe]))
+
+    with caplog.at_level(logging.WARNING, logger="eng_harness.servers._guard"):
+        anyio.run(scenario)
+
+    assert left == [safe]
+    assert listing.read_bytes() == payload  # exact bytes preserved: not overwritten
+    assert str(listing) in caplog.text
+    assert "preserved" in caplog.text
+
+
+def test_left_open_unreadable_listing_is_preserved_with_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    etabs_entry = {"pid": 101, "started_at": "e1", "program": ETABS}
+    run_dir, listing = _seeded_run_dir(tmp_path, etabs_entry)
+    payload = listing.read_bytes()
+    original_read_text = Path.read_text
+
+    def denied_read_text(self: Path, *args: Any, **kwargs: Any) -> str:
+        if self.name == "left_open.json":
+            raise PermissionError("simulated permission denied")
+        return original_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", denied_read_text)
+    inspector = FakeInspector()
+    inspector.running[202] = ProcessIdentity(202, "s1", SAFE_EXE)
+    guard = ProcessGuard(inspector, run_dir, host_exes=[SAFE_EXE])
+    safe = StartedInstance(pid=202, started_at="s1", program=SAFE_EXE, visible=True)
+    sessions = _StubSessions()
+    left: list[StartedInstance] = []
+
+    async def scenario() -> None:
+        left.extend(await guard.close_started(sessions, [safe]))
+
+    with caplog.at_level(logging.WARNING, logger="eng_harness.servers._guard"):
+        anyio.run(scenario)
+
+    assert left == [safe]
+    assert listing.read_bytes() == payload  # existing file preserved despite the read failure
+    assert str(listing) in caplog.text
+    assert "simulated permission denied" in caplog.text
+    assert "preserved" in caplog.text
+
+
+def test_left_open_missing_file_writes_new_listing(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    listing = run_dir / "hosts" / "left_open.json"
+    inspector = FakeInspector()
+    inspector.running[202] = ProcessIdentity(202, "s1", SAFE_EXE)  # visible SAFE left open
+    guard = ProcessGuard(inspector, run_dir, host_exes=[SAFE_EXE])
+    safe = StartedInstance(pid=202, started_at="s1", program=SAFE_EXE, visible=True)
+    sessions = _StubSessions()
+
+    async def scenario() -> None:
+        assert not listing.exists()
+        assert await guard.close_started(sessions, [safe]) == [safe]
+        assert json.loads(listing.read_text()) == [{"pid": 202, "started_at": "s1", "program": SAFE_EXE}]
 
     anyio.run(scenario)
