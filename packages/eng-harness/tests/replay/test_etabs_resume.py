@@ -135,9 +135,7 @@ def test_resume_after_working_copy_before_copy_binding(tmp_path: Path) -> None:
     worker = importlib.import_module("replay.column_design._worker")
 
     def run_worker(root: Path, seq: int | None) -> int | None:
-        process = multiprocessing.get_context("spawn").Process(
-            target=worker.run_design_worker, args=(str(root), seq)
-        )
+        process = multiprocessing.get_context("spawn").Process(target=worker.run_design_worker, args=(str(root), seq))
         process.start()
         process.join()
         return process.exitcode
@@ -151,9 +149,7 @@ def test_resume_after_working_copy_before_copy_binding(tmp_path: Path) -> None:
     finally:
         reader.close()
     bound = next(
-        e.seq
-        for e in events
-        if isinstance(e.payload, ev.ModelBound) and e.payload.model_key.endswith("@copy")
+        e.seq for e in events if isinstance(e.payload, ev.ModelBound) and e.payload.model_key.endswith("@copy")
     )
     crash_seq = bound - 1  # the working-copy completion: saved, not yet bound
     assert any(

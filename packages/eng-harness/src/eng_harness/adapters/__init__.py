@@ -483,7 +483,10 @@ class SapRunHostPort:
         opened = saved.get("opened")
         if isinstance(opened, dict):
             for key, row in opened.items():
-                if not isinstance(row, dict) or (instance := _opened_from_row(row.get("instance"), OpenedInstance)) is None:
+                if not isinstance(row, dict):
+                    continue
+                instance = _opened_from_row(row.get("instance"), OpenedInstance)
+                if instance is None:
                     continue
                 self._opened[key] = WorkingCopy(
                     path=Path(str(row["path"])), instance=instance,
@@ -780,7 +783,10 @@ class SafeRunHostPort:
         opened = saved.get("opened")
         if isinstance(opened, dict):
             for key, row in opened.items():
-                if not isinstance(row, dict) or (instance := _opened_from_row(row.get("instance"), _SafeOpenedInstance)) is None:
+                if not isinstance(row, dict):
+                    continue
+                instance = _opened_from_row(row.get("instance"), _SafeOpenedInstance)
+                if instance is None:
                     continue
                 self._opened[key] = _SafeWorkingCopy(
                     path=Path(str(row["path"])), instance=instance,
@@ -923,9 +929,7 @@ class SafeRunHostPort:
         if bound is not None and self._session.alive(bound) and not self._session.owns(bound):
             instance = await self._session.reopen(bound, self._files[model_key], saved.file_sha256)
         else:
-            instance = await self._session.restore(
-                self._files[model_key], saved.file_sha256, bound, self._clock.now()
-            )
+            instance = await self._session.restore(self._files[model_key], saved.file_sha256, bound, self._clock.now())
         self._bound[model_key] = instance
         self._bound["__host__"] = instance
         self._persist_state()
