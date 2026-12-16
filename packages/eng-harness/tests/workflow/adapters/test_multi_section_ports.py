@@ -149,6 +149,7 @@ def _safe_section(tmp_path: Path, safe_control: Path) -> dict[str, Any]:
             "30",
             "--timeout-long",
             "60",
+            "--include-unverified",
             "--workspace",
             str(tmp_path),
             "--plans-dir",
