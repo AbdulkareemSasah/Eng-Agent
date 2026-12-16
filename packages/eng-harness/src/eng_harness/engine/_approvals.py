@@ -209,10 +209,9 @@ class Approvals:
             raise errors.BlockRuleViolation(f"approval {rid} is not bound to model {key}")
         await self._recheck(rid, grant, key)
 
-    async def _recheck(self, rid: str, grant: _Grant, key: str) -> None:
-        """The model is as bound (identity, revision, fingerprint, file) before the first write, and at the revision the
-        step before left for the next."""
-        bound, state = grant.binding[key], await self._state(key)
+    def _matches(self, grant: _Grant, key: str, state: HostModelState | None) -> bool:
+        """Whether `state` is the model `grant` bound, at the state its expected next step must find."""
+        bound = grant.binding[key]
         if key in grant.next:
             revision, fingerprint, file = grant.next[key]
             same = state is not None and state.revision == revision
@@ -225,8 +224,26 @@ class Approvals:
             same = state is not None and (state.revision, state.fingerprint, state.file_sha256) == (
                 bound.revision, bound.fingerprint, bound.file_sha256
             )  # fmt: skip
-        if not same or state is None or state.model_id != bound.model_id:
+        return same and state is not None and state.model_id == bound.model_id
+
+    async def _recheck(self, rid: str, grant: _Grant, key: str) -> None:
+        """The model is as bound (identity, revision, fingerprint, file) before the first write, and at the revision the
+        step before left for the next."""
+        if not self._matches(grant, key, await self._state(key)):
             raise errors.ApprovalVoid(f"model {key} changed since approval {rid} was shown", evidence=[rid])
+
+    async def pre_save_matches(self, rid: str, key: str) -> bool:
+        """Whether model `key` is now as approval `rid` expects it: only then may the engine's own invariant-7
+        pre-analysis save become the expected state of the step it precedes (spec 4.9)."""
+        grant = self._grants.get(rid)
+        return grant is not None and key in grant.binding and self._matches(grant, key, await self._state(key))
+
+    def pre_saved(self, rid: str | None, key: str | None, saved: ev.ModelSaved) -> None:
+        """The engine's pre-analysis save of `key` under approval `rid` produced `saved`: the next step under it
+        must find its revision, fingerprint and file hash, like after a tool save or a `p~post.save` (spec 4.9)."""
+        if rid is None or key is None or (grant := self._grants.get(rid)) is None or key not in grant.binding:
+            return
+        grant.next[key] = (saved.revision, saved.fingerprint, saved.file_sha256)
 
     def stepped(self, under: str | None, key: str | None, ref: str, saved: ev.ModelSaved | None = None) -> None:
         """A write under `under` produced the stored result `ref`: the next step must find its revision or, after a tool
