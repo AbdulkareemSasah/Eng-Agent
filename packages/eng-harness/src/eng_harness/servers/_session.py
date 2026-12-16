@@ -32,7 +32,7 @@ from eng_harness.servers._buildcheck import (
     sap2000_checkout_path,
     tool_list_fingerprint,
 )
-from eng_harness.servers._config import RoleConfig, ServerConfig, ServersConfig
+from eng_harness.servers._config import ConfigError, RoleConfig, ServerConfig, ServersConfig
 from eng_harness.servers._launch_args import launch_argv
 from eng_harness.servers._launcher import (
     JobPolicy,
@@ -107,6 +107,48 @@ class _Role:
     def backstop_s(self) -> float:
         """Client-side limit of one call: the server's own timeout plus the grace (spec section 4.3.3), s."""
         return float(self.role.call_timeout_s + self.config.client_grace_s)
+
+
+def _normalized_key(key: str) -> str:
+    """`min_server_builds` keys compare with `-` and `_` treated as equal (lane 18)."""
+    return key.replace("-", "_")
+
+
+def _min_build_for(min_builds: Mapping[str, str], server: str, adapter: str) -> str:
+    """The `min_server_builds` value for one section: its section name or its adapter name may key it.
+
+    An exact section-name key wins (today's lookup), then an exact adapter-name key, then the first key
+    equal under `-`/`_` normalization (`safe_mcp` matches adapter `safe-mcp`); `""` when no key matches.
+    """
+    if server in min_builds:
+        return min_builds[server]
+    if adapter in min_builds:
+        return min_builds[adapter]
+    wanted = {_normalized_key(server), _normalized_key(adapter)}
+    for key, value in min_builds.items():
+        if _normalized_key(key) in wanted:
+            return value
+    return ""
+
+
+def _refuse_ambiguous_min_builds(min_builds: Mapping[str, str], servers: Mapping[str, ServerConfig]) -> None:
+    """Refuse a `min_server_builds` key matching two sections of this manager (lane 18).
+
+    Raises:
+        ConfigError: `min_server_builds.<key>` names the key and both sections it matches.
+    """
+    for key in min_builds:
+        matched = [
+            name
+            for name, section in servers.items()
+            if _normalized_key(key) in {_normalized_key(name), _normalized_key(section.adapter)}
+        ]
+        if len(matched) > 1:
+            raise ConfigError(
+                f"min_server_builds.{key}",
+                f"min_server_builds key {key!r} matches sections {', '.join(matched)}; "
+                "name each section's minimum build under its own key",
+            )
 
 
 def _fail(code: ErrorCode, message: str, *, tool: str | None = None, host_code: str | None = None) -> ToolFailed:
@@ -216,6 +258,7 @@ class ServerManager:
     async def preflight(self, min_builds: Mapping[str, str]) -> list[ServerCheck]:
         """Check each server's build (spec 4.3.4); Revit checks every role (spec 0011 section 4.3)."""
         self._min_builds = dict(min_builds)
+        _refuse_ambiguous_min_builds(min_builds, self._config.servers)
         checks: list[ServerCheck] = []
         for name, server in self._config.servers.items():
             role_names = list(server.roles) if server.adapter == _REVIT_ADAPTER else [next(iter(server.roles))]
@@ -231,7 +274,8 @@ class ServerManager:
         return checks
 
     def _unchecked(self, role: _Role, reason: str) -> ServerCheck:
-        pin, minimum = role.config.build, self._min_builds.get(role.server, "")
+        pin = role.config.build
+        minimum = _min_build_for(self._min_builds, role.server, role.config.adapter)
         # Collateral of B-685 (plan 0016 T1): the etabs-mcp pin carries no executable (spec 0016 section 4.2),
         # so the build label tolerates the missing half; a plan amendment should own this file for the etabs-mcp
         # session wiring. Behavior is unchanged for pins that name an executable.
@@ -280,7 +324,7 @@ class ServerManager:
             tool_list_fingerprint(seen.tools),
             catalog,
         )
-        minimum = self._min_builds.get(role.server, "")
+        minimum = _min_build_for(self._min_builds, role.server, role.config.adapter)
         # Revit allowlist products are the role names `read`/`write` (plan 0011 T3), not ServerConfig.product.
         product = expected.product if role.config.adapter == _REVIT_ADAPTER else role.config.product
         if role.config.adapter == _SAP2000_MCP_ADAPTER:
