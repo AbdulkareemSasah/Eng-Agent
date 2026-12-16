@@ -153,7 +153,7 @@ def test_a_change_to_the_file_since_it_was_read_is_refused(gw: LinkedGateway, ro
 @pytest.mark.parametrize(
     ("call", "words"),
     [
-        (lambda gw: gw.set_server_secret("csi", "TOKEN", "value"), "server secrets are not supported yet"),
+        (lambda gw: gw.set_server_secret("csi", "ALPHA", "value"), "server secrets are not supported yet"),
         (lambda gw: gw.declare_tool("csi", "tool", ToolEffect.READ, Confirm.NEVER), "reviewed edit to the profile"),
         (lambda gw: gw.pin_fingerprint("csi"), "reviewed edit to the profile"),
         (lambda gw: gw.set_server_toolsets("csi", ("x",)), "reviewed edit to the profile"),
@@ -250,7 +250,7 @@ HIDDEN_VALUE = "hidden-value-shown-nowhere"
 HIDDEN_TOML = TOML.replace(
     'args = ["--disable-script"]',
     f'args = ["--disable-script", "--api-key={HIDDEN_VALUE}", "--token", "{HIDDEN_VALUE}", "https://u:{HIDDEN_VALUE}@host.invalid/x"]\n'
-    f'env = {{ TOKEN = "{HIDDEN_VALUE}", PLAIN = "{HIDDEN_VALUE}" }}',
+    f'env = {{ ALPHA = "{HIDDEN_VALUE}", PLAIN = "{HIDDEN_VALUE}" }}',
 )
 
 
@@ -266,7 +266,7 @@ def test_env_values_and_credential_args_never_reach_a_server_entry(hidden_root: 
     gw = LinkedGateway({"ENG_WORKSPACE": str(hidden_root)}, credentials=store)
     [entry] = gw.servers()
     assert entry.env == {}  # names only: every value of harness.toml may be a credential
-    assert set(entry.env_set) == {"TOKEN", "PLAIN"}
+    assert set(entry.env_set) == {"ALPHA", "PLAIN"}
     assert (entry.args, entry.arg_count) == ((), 5)  # no argument value in a listed entry, only how many
     assert HIDDEN_VALUE not in repr(entry)
     assert HIDDEN_VALUE not in repr(gw.server("csi"))
@@ -304,14 +304,14 @@ def test_a_retyped_value_replaces_only_that_variable(hidden_root: Path, store: M
         transport=entry.transport,
         command=entry.command,
         args=(),
-        env={"TOKEN": "", "PLAIN": "new"},
-        keep_env=("TOKEN",),
+        env={"ALPHA": "", "PLAIN": "new"},
+        keep_env=("ALPHA",),
         keep_args=True,
         toolsets=entry.toolsets,
     )
     gw.save_server(draft, new=False)
     after = load_servers_config(hidden_root / "harness.toml").servers["csi"]
-    assert dict(after.env) == {"TOKEN": HIDDEN_VALUE, "PLAIN": "new"}
+    assert dict(after.env) == {"ALPHA": HIDDEN_VALUE, "PLAIN": "new"}
 
 
 async def test_the_server_editor_shows_names_only_and_its_save_keeps_the_values(
@@ -328,7 +328,7 @@ async def test_the_server_editor_shows_names_only_and_its_save_keeps_the_values(
         user.find(marker="server-save").click()
         await user.should_not_see("refused")
     after = load_servers_config(hidden_root / "harness.toml").servers["csi"]
-    assert dict(after.env) == {"TOKEN": HIDDEN_VALUE, "PLAIN": HIDDEN_VALUE}
+    assert dict(after.env) == {"ALPHA": HIDDEN_VALUE, "PLAIN": HIDDEN_VALUE}
     assert after.args == load_servers_config_text(before).servers["csi"].args
     assert HIDDEN_VALUE in before
 
