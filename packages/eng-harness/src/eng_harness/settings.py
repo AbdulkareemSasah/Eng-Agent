@@ -227,26 +227,44 @@ def _replace(current: SettingsFile, text: str) -> None:
         raise SettingsConflictError(f"{path.name} changed on disk since it was read")
     if raw is not None:
         if not raw.decode("utf-8-sig", errors="replace").startswith(MARKER):
-            _atomic(_free_original(path), raw)  # a hand-written file: keep it whole, never over an earlier copy
+            _keep_original(path, raw)  # a hand-written file: keep it whole, never over an earlier copy
         _atomic(path.with_name(path.name + ".bak"), raw)
     _atomic(path, text.encode("utf-8"))
 
 
-def _free_original(path: Path) -> Path:
-    """`harness.toml.orig`, else the first free `harness.toml.orig.<n>` (n from 2)."""
-    candidate, number = path.with_name(path.name + ".orig"), 2
-    while candidate.exists():
-        candidate, number = path.with_name(f"{path.name}.orig.{number}"), number + 1
-    return candidate
+def _keep_original(path: Path, data: bytes) -> None:
+    """Keep `data` at the first free name of `harness.toml.orig`, `.orig.2`, `.orig.3`, ...; never over a file.
+
+    The copy is written and flushed under a temporary name, then hard-linked to its name: the link fails when the name
+    exists (even one created a moment before), and the next name is tried.
+    """
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        _flushed(temporary, data)
+        number = 1
+        while True:
+            name = path.with_name(path.name + ".orig" + ("" if number == 1 else f".{number}"))
+            try:
+                os.link(temporary, name)
+            except FileExistsError:
+                number += 1
+                continue
+            return
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _flushed(path: Path, data: bytes) -> None:
+    with path.open("xb") as file:
+        file.write(data)
+        file.flush()
+        os.fsync(file.fileno())  # durable before it is linked or replaced, not only atomic
 
 
 def _atomic(path: Path, data: bytes) -> None:
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
-        with temporary.open("wb") as file:
-            file.write(data)
-            file.flush()
-            os.fsync(file.fileno())  # durable before the replace, not only atomic
+        _flushed(temporary, data)
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
