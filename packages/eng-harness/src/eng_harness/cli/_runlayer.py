@@ -9,6 +9,7 @@ only because `cli/__init__.py` imports `_run.py`, which calls it: a module outsi
 
 import asyncio
 import re
+import sqlite3
 import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing, suppress
@@ -671,8 +672,9 @@ def run_folder(workspace: Workspace, run_id: str) -> Path:
 def list_runs(workspace: Workspace, *, limit: int | None = None) -> list[RunListing]:
     """The workspace's runs, newest first (by start time, then id), as `eng-harness status` lists them.
 
-    Folders that are not run ids or hold no journal are left out; a journal that fails verification is listed last
-    with its error. `limit` keeps the first entries.
+    Folders that are not run ids or hold no journal are left out. A journal that cannot be read (it fails
+    verification, its schema is not written yet, it is locked, or it changes while it is read) is listed last with its
+    error, and the other runs are still listed. `limit` keeps the first entries.
     """
     runs_dir = workspace.root / "runs"
     rows: list[tuple[str, RunListing]] = []
@@ -685,6 +687,9 @@ def list_runs(workspace: Workspace, *, limit: int | None = None) -> list[RunList
                     view = reader.run()
             except JournalIntegrityError as error:
                 rows.append(("", RunListing(folder.name, error=error.message)))
+                continue
+            except (sqlite3.Error, OSError) as error:  # a run starting or ending while the list is read
+                rows.append(("", RunListing(folder.name, error=f"journal cannot be read: {error}")))
                 continue
             rows.append((view.started_at, RunListing(folder.name, view=view)))
     rows.sort(key=lambda row: (row[0], row[1].run_id), reverse=True)
