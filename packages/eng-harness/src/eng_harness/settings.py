@@ -236,7 +236,8 @@ def _keep_original(path: Path, data: bytes) -> None:
     """Keep `data` at the first free name of `harness.toml.orig`, `.orig.2`, `.orig.3`, ...; never over a file.
 
     The copy is written and flushed under a temporary name, then hard-linked to its name: the link fails when the name
-    exists (even one created a moment before), and the next name is tried.
+    exists (even one created a moment before), and the next name is tried. Where the file system has no hard links, the
+    copy is created at its name with exclusive mode instead, which also fails on an existing name.
     """
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
@@ -249,6 +250,12 @@ def _keep_original(path: Path, data: bytes) -> None:
             except FileExistsError:
                 number += 1
                 continue
+            except OSError:  # no hard links here (FAT, exFAT, some shares): an exclusive create is never over a file
+                try:
+                    _flushed(name, data)
+                except FileExistsError:
+                    number += 1
+                    continue
             return
     finally:
         temporary.unlink(missing_ok=True)
