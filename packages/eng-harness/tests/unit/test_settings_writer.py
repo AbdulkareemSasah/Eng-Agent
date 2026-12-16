@@ -269,3 +269,20 @@ def test_a_kept_copy_created_meanwhile_is_never_overwritten(tmp_path: Path, monk
     settings.save_local_only(settings.read_settings(path), True)
     assert intruder.read_text(encoding="utf-8") == "created meanwhile"
     assert path.with_name("harness.toml.orig.2").read_text(encoding="utf-8") == ORIGINAL
+
+
+def test_a_kept_copy_is_made_where_hard_links_are_not_supported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without hard links (FAT, exFAT, some shares) the copy falls back to an exclusive create, never over a file."""
+    path = _file(tmp_path / "ws")
+    path.with_name("harness.toml.orig").write_text("an earlier copy", encoding="utf-8")
+
+    def no_links(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        raise OSError(1, "hard links are not supported on this file system")
+
+    monkeypatch.setattr(os, "link", no_links)
+    settings.save_local_only(settings.read_settings(path), True)
+    assert path.with_name("harness.toml.orig").read_text(encoding="utf-8") == "an earlier copy"
+    assert path.with_name("harness.toml.orig.2").read_text(encoding="utf-8") == ORIGINAL
+    assert not [p.name for p in path.parent.iterdir() if p.name.endswith(".tmp")]
