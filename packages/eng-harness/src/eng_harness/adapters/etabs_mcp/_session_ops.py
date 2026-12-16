@@ -382,6 +382,18 @@ class EtabsSession:
         """The slot with `instance_id`, or `None`."""
         return self._slots.get(instance_id) if instance_id is not None else None
 
+    def live_slot(self) -> _Slot | None:
+        """The sole existing slot whose process still runs, or `None` when none or several run.
+
+        Never launches or attaches.
+        """
+        live = [slot for slot in self._slots.values() if self.alive(slot)]
+        return live[0] if len(live) == 1 else None
+
+    def has_slots(self) -> bool:
+        """Whether this session holds any slot, live or dead."""
+        return bool(self._slots)
+
     def launched(self) -> list[_Slot]:
         """The instances this run launched, oldest first."""
         return [slot for slot in self._slots.values() if slot.launched]
@@ -717,8 +729,14 @@ class EtabsHostPort:
         return self._instance_of(await self._session.ensure())
 
     async def locate(self, model_key: str) -> HostInstance | None:
-        """The bound instance holding the model, or `None`; never raises for an absent model."""
+        """The bound instance holding the model, or `None`; never raises for an absent model.
+
+        A model with no instance binding in this port (a fresh port at a resume) is rebound when
+        this port's own live session instance holds exactly its file: see `_rebind`.
+        """
         iid = self._bound.get(model_key)
+        if iid is None:
+            return await self._rebind(model_key)
         slot = self._session.slot(iid)
         if slot is None or not self._session.alive(slot):
             return None
@@ -728,6 +746,43 @@ class EtabsHostPort:
         reported = status.get("model_path")
         if not isinstance(reported, str) or self._norm(reported) != self._norm(self._file(model_key)):
             return None
+        return self._instance_of(slot)
+
+    async def _rebind(self, model_key: str) -> HostInstance | None:
+        """Bind an unbound model to this port's own session instance when it holds its file, else `None`.
+
+        Only this session's instance is ever considered: its sole live slot (several live slots
+        are ambiguous, so `None`), else, in attach mode only and only when the session holds no
+        slot at all, the configured instance `ensure` attaches to (never a scan for any other
+        instance, and never a launch identification: a launch-mode port rebinds only through a
+        slot it already has). The open path must equal the model's full normalised path, and
+        exactly one model key of this port may map to that path. Working copies (`<key>@copy`, the
+        suffix `working_copy` mints) are not rebound here: they carry a saved baseline that
+        `restore` reopens, so this path covers originals only.
+        """
+        if model_key.endswith("@copy"):
+            return None
+        path = self._files.get(model_key)
+        if path is None:
+            return None
+        if sum(1 for item in self._files.values() if self._norm(item) == self._norm(path)) != 1:
+            return None
+        slot = self._session.live_slot()
+        if slot is None and not self._session.has_slots() and not self._session.launch_mode():
+            try:
+                slot = await self._session.ensure()
+            except ContractError:
+                return None
+        if slot is None:
+            return None
+        status = await self._status_quiet()
+        if status is None:
+            return None
+        reported = status.get("model_path")
+        if not isinstance(reported, str) or self._norm(reported) != self._norm(path):
+            return None
+        self._bind(model_key, path, self._identity.resolve(path).model_id, slot.instance_id)
+        self._persist()
         return self._instance_of(slot)
 
     async def model_state(self, model_key: str, instance_id: str) -> HostModelState:
