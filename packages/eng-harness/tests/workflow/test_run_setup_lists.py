@@ -1,5 +1,6 @@
 """The run-setup lists of `eng_harness.runs`: workflows, shipped templates and the basis draft (linking item 3)."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -92,3 +93,29 @@ def test_draft_basis_of_a_workflow_without_basis_and_refusals(tmp_path: Path) ->
         with pytest.raises(runs.RunRefusedError) as refused:
             runs.draft_basis(services, name, template=template)
         assert refused.value.kind is kind
+
+
+@pytest.mark.parametrize(
+    ("workflow", "template", "first"),
+    [
+        ("needs_basis", "blank", "declaration_mismatch"),  # declaration before template
+        ("needs_basis", None, "declaration_mismatch"),  # declaration before the basis file
+        (BASIS_FLOW, "blank", "template 'blank' must have the form NAME@VERSION"),  # template before the basis file
+    ],
+)
+def test_basis_refusals_keep_the_build_v1_order(
+    tmp_path: Path, workflow: str, template: str | None, first: str
+) -> None:
+    """The basis step checks the declaration, then the template, then reads the values file (as on build/v1)."""
+    registry = BASIS_REGISTRY if workflow == BASIS_FLOW else Rig(tmp_path).deps().workflow_registry
+    services = Rig(tmp_path).deps(workflow_registry=registry)
+    rig = Rig(tmp_path)
+    rig.workspace.mkdir(parents=True)
+    workspace = runs.open_workspace({"ENG_WORKSPACE": str(rig.workspace)})
+    request = runs.StartRequest(
+        workflow, runs.PermissionMode.WORK_ON_COPY, runs.RunClass.TRIAL, template=template,
+        basis_file=tmp_path / "missing.yaml",
+    )  # fmt: skip
+    with pytest.raises((runs.RunRefusedError, runs.ContractError), match=re.escape(first)) as refused:
+        runs.check_start(services, runs.load_config(None), workspace, request)
+    assert "cannot read the basis file" not in str(refused.value)
