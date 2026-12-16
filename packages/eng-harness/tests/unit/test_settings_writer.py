@@ -1,0 +1,204 @@
+"""`eng_harness.settings`: the harness.toml writers of the setup pages (lane 22 item 4; ADR-0009, Proposed).
+
+Each condition of the writer is pinned here: validation by the harness's own models, the read-back comparison that
+keeps every other section as it was, refusal when the file changed on disk, the `.orig` and `.bak` copies, the atomic
+replace, the refusal of values the writer does not handle and of server secrets, and non-ASCII paths.
+"""
+
+import datetime
+import math
+import os
+import sys
+import tomllib
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from eng_harness import settings
+from eng_harness._toml import TomlValueError, dumps
+from eng_harness.cli._config import load_config
+
+ORIGINAL = """# The engineer's own file, with comments.
+[engine]
+engineer = "Ada"  # who signs
+
+[progress]
+heartbeat_s = 5  # seconds between heartbeat lines
+
+[page]
+open_browser = false
+
+[project_lane.tool_a]
+record = "gap-1"
+
+[decisions]
+max_options = 16
+"""
+
+DECISION: dict[str, Any] = {
+    "base_url": "https://endpoint.example.test/v1",
+    "model": "m",
+    "model_version": "1",
+    "request_timeout_ms": 1500,
+    "key_ref": "decision_key",
+}
+
+# Built from parts, as tests/unit/cli/test_decision_wiring.py does, so no literal credential assignment is committed.
+FORBIDDEN_FIELD = "_".join(("api", "key"))
+SENTINEL = "-".join(("never", "written", "value"))
+
+
+def _server(name: str = "test") -> dict[str, Any]:
+    return {
+        "adapter": "generic-mcp", "command": sys.executable, "args": ["server.py"], "env": {"MODE": "fake"},
+        "client_grace_s": 5, "max_restarts_per_run": 1, "shutdown_grace_s": 5, "build": {"version": "0.1.0"},
+        "host_key": name, "profile": "test_fake",
+        "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 30}},
+    }  # fmt: skip
+
+
+def _file(folder: Path, text: str = ORIGINAL) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "harness.toml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _sections(path: Path) -> dict[str, Any]:
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def test_a_server_is_written_validated_and_every_other_section_kept(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    before = _sections(path)
+    after = settings.save_server(settings.read_settings(path), "test", _server())
+    written = _sections(path)
+    assert written["servers"] == {"test": _server()}
+    assert {k: v for k, v in written.items() if k != "servers"} == before  # nothing else changed or dropped
+    assert after.data == written
+    assert load_config(path).servers["test"]["adapter"] == "generic-mcp"  # the harness reads its own result
+    assert path.read_text(encoding="utf-8").startswith(settings.MARKER)
+
+
+def test_the_engineers_file_is_kept_once_as_orig_and_each_previous_file_as_bak(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    first = settings.save_server(settings.read_settings(path), "test", _server())
+    orig, bak = path.with_name("harness.toml.orig"), path.with_name("harness.toml.bak")
+    assert orig.read_text(encoding="utf-8") == ORIGINAL  # the comments survive here
+    assert bak.read_text(encoding="utf-8") == ORIGINAL
+    written_once = path.read_text(encoding="utf-8")
+    settings.save_local_only(first, True)
+    assert orig.read_text(encoding="utf-8") == ORIGINAL  # never overwritten afterwards
+    assert bak.read_text(encoding="utf-8") == written_once  # the rolling copy is the previous file
+    assert _sections(path)["decisions"] == {"max_options": 16, "local_only": True}
+
+
+def test_a_file_changed_on_disk_since_it_was_read_is_refused_and_left_alone(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    current = settings.read_settings(path)
+    path.write_text(ORIGINAL + "\n[calc]\nmax_items = 5\n", encoding="utf-8")
+    changed = path.read_bytes()
+    with pytest.raises(settings.SettingsConflictError):
+        settings.save_server(current, "test", _server())
+    assert path.read_bytes() == changed
+    assert sorted(p.name for p in path.parent.iterdir()) == ["harness.toml"]
+
+
+def test_an_invalid_result_is_refused_and_nothing_is_written(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    bad = _server() | {"adapter": "no-such-adapter"}
+    with pytest.raises(settings.SettingsRefusedError):
+        settings.save_server(settings.read_settings(path), "test", bad)
+    with pytest.raises(settings.SettingsRefusedError) as refused:
+        settings.save_provider(settings.read_settings(path), "decision", DECISION | {FORBIDDEN_FIELD: SENTINEL})
+    assert SENTINEL not in str(refused.value)
+    assert path.read_text(encoding="utf-8") == ORIGINAL
+    assert sorted(p.name for p in path.parent.iterdir()) == ["harness.toml"]  # no copy, no temporary file
+
+
+def test_a_file_with_an_unknown_section_is_refused_as_the_harness_refuses_it(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws", ORIGINAL + "\n[someone_elses]\nx = 1\n")
+    with pytest.raises(settings.SettingsRefusedError, match="someone_elses: unknown section"):
+        settings.save_local_only(settings.read_settings(path), True)
+    assert "someone_elses" in path.read_text(encoding="utf-8")
+
+
+def test_server_secrets_are_refused_never_written_and_not_named(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    with pytest.raises(settings.SettingsRefusedError) as refused:
+        settings.save_server(settings.read_settings(path), "test", _server(), secret_env=("API_TOKEN_VALUE_NAME",))
+    assert "server secrets are not supported yet" in str(refused.value)
+    assert "API_TOKEN_VALUE_NAME" not in str(refused.value)
+    assert path.read_text(encoding="utf-8") == ORIGINAL
+
+
+def test_providers_are_written_and_removed_with_their_key_ref_only(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    current = settings.save_provider(settings.read_settings(path), "decision", DECISION)
+    assert _sections(path)["providers"] == {"decision": DECISION}
+    assert "key_ref" in path.read_text(encoding="utf-8")
+    settings.remove_provider(current, "decision")
+    assert "providers" not in _sections(path)
+    with pytest.raises(settings.SettingsRefusedError):
+        settings.remove_provider(settings.read_settings(path), "llm")
+
+
+def test_model_servers_round_trip_and_name_a_real_section(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    current = settings.save_server(settings.read_settings(path), "test", _server())
+    current = settings.save_model_servers(current, {"frame.EDB": "test"})
+    assert _sections(path)["model_servers"] == {"frame.EDB": "test"}
+    with pytest.raises(settings.SettingsRefusedError):
+        settings.save_model_servers(current, {"frame.EDB": "missing"})
+    with pytest.raises(settings.SettingsRefusedError):
+        settings.remove_server(current, "test")  # [model_servers] still names it
+    current = settings.save_model_servers(current, {})
+    settings.remove_server(current, "test")
+    assert "servers" not in _sections(path)
+    assert "model_servers" not in _sections(path)
+
+
+def test_a_non_ascii_path_and_a_missing_file(tmp_path: Path) -> None:
+    folder = tmp_path / "مشروع" / "كود"
+    folder.mkdir(parents=True)
+    path = folder / "harness.toml"
+    current = settings.read_settings(path)
+    assert (current.data, current.sha256) == ({}, "")
+    settings.save_server(current, "اختبار", _server("اختبار"))
+    assert _sections(path)["servers"] == {"اختبار": _server("اختبار")}
+    assert not path.with_name("harness.toml.orig").exists()  # there was no engineer's file to keep
+
+
+def test_the_replace_is_atomic_and_leaves_no_temporary_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = _file(tmp_path / "ws")
+    replaced: list[tuple[str, str]] = []
+    real = os.replace
+
+    def spy(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        replaced.append((Path(src).name, Path(dst).name))
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", spy)
+    settings.save_local_only(settings.read_settings(path), True)
+    assert [dst for _, dst in replaced] == ["harness.toml.orig", "harness.toml.bak", "harness.toml"]
+    assert all(src.endswith(".tmp") and src.startswith(".") for src, _ in replaced)
+    assert sorted(p.name for p in path.parent.iterdir()) == ["harness.toml", "harness.toml.bak", "harness.toml.orig"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [None, datetime.date(2026, 1, 1), math.inf, math.nan, [1, "a"], [{"a": 1}], b"bytes", object()],
+)
+def test_the_writer_refuses_values_it_does_not_handle(value: object) -> None:
+    with pytest.raises(TomlValueError):
+        dumps({"section": {"key": value}})
+
+
+def test_the_writer_round_trips_the_values_it_handles() -> None:
+    data: dict[str, Any] = {
+        "a": {"text": 'quote " back \\ tab \t new\nline \x01 عربي', "n": -3, "x": 0.1, "on": True, "empty": []},
+        "b": {"c": {"list": ["x", "y"], "nums": [1, 2]}, "dotted.key": "v"},
+        "empty_table": {},
+    }
+    assert tomllib.loads(dumps(data)) == data
