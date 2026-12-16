@@ -179,6 +179,7 @@ class Stand:
     run_schedule: bool = False
     extra_allowed: tuple[str, ...] = ()
     hosts: list[FakeHost] = field(default_factory=list)
+    etabs_loads_ref: str | None = None
 
     @property
     def early_refs(self) -> dict[str, dict[str, str]]:
