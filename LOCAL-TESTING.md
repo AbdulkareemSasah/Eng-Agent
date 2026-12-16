@@ -319,6 +319,8 @@ S-08 IDEA ([spec 0014](packages/eng-harness/docs/specs/0014-idea-adapter.md) §1
 
 ### 3.1 The workspace and `harness.toml`
 
+> **Since ADR-0037 (December 2026)** the host programs are reached through the owner's standalone servers (etabs-mcp, safe-mcp, sap2000-mcp, revit-mcp, idea-statica-mcp, dxf-mcp); the `[servers.csi]` example below is the older Sasaah route. The section for each standalone server, and its live checks, are in `packages/eng-harness/docs/local-testing.md` (plans 0016 to 0020 and 0022), with the checks added on 2026-12-16 at its end (N1 to N7). The current build state is in `docs/build/resume/PAUSE-2026-12-16.md`.
+
 **The workspace** is the folder where runs, results and settings are stored. By default it is
 `%LOCALAPPDATA%\eng\workspaces\default`. In PowerShell this folder is written `$env:LOCALAPPDATA\eng\workspaces\default`;
 to open it in File Explorer, run `explorer "$env:LOCALAPPDATA\eng\workspaces\default"`. To use another folder for
