@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from eng_harness import runs, settings
+from eng_harness import runs, server_probe, settings
 from eng_harness.providers import key_status
 from eng_harness.servers import load_servers_config
 from pydantic import SecretStr
@@ -213,3 +213,13 @@ def test_assigning_a_provider_to_the_language_model_role(gw: LinkedGateway, root
 def test_local_only_is_written(gw: LinkedGateway, root: Path) -> None:
     gw.set_local_only(True)
     assert gw.decisions().local_only is True
+
+
+def test_a_server_that_attaches_to_a_running_program_says_so_before_the_test(gw: LinkedGateway, root: Path) -> None:
+    section = load_servers_config(root / "harness.toml").servers["csi"]
+    refusal = server_probe.attach_refusal(section)
+    assert refusal == server_probe.ATTACH_REFUSAL  # a CSI section attaches (the harness's rule is the oracle)
+    [entry] = [s for s in gw.servers() if s.name == "csi"]
+    assert entry.test_note == refusal
+    with pytest.raises(GatewayError, match=r"cannot be tested from here"):
+        gw.test_server("csi")
