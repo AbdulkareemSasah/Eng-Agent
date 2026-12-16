@@ -8,6 +8,7 @@ path outside the allowed roots with nothing sent, journaled or previewed.
 import asyncio
 import json
 import os
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -148,11 +149,14 @@ def test_symlink_inside_run_pointing_outside_refused(rig: Rig, tmp_path: Path) -
     try:
         os.symlink(outside, link, target_is_directory=True)
     except OSError:
-        try:
-            import _winapi
+        if sys.platform == "win32":
+            try:
+                import _winapi
 
-            _winapi.CreateJunction(str(outside), str(link))
-        except Exception:
+                _winapi.CreateJunction(str(outside), str(link))
+            except Exception:
+                pytest.skip("symlink and junction creation not permitted on this account (B-990, expires 2027-06-30)")
+        else:
             pytest.skip("symlink and junction creation not permitted on this account (B-990, expires 2027-06-30)")
     envelope = rig.call("dxf_open_drawing", {"path": str(link / "plan.dxf")})
     assert isinstance(envelope, FailureEnvelope)

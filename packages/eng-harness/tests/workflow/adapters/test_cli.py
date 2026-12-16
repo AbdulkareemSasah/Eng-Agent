@@ -79,9 +79,7 @@ def rig(tmp_path: Path) -> Rig:
         shell.chmod(shell.stat().st_mode | stat.S_IXUSR)
         shell_name = str(shell)
 
-    def script_path(script: str) -> str:
-        if sys.platform != "win32":
-            return str(tools / script)
+    def ps1_path(script: str) -> str:
         ps1 = tools / f"{Path(script).stem}.ps1"
         ps1.write_text(
             f'& "{sys.executable}" "{tools / "pwsh.py"}" -NoProfile -NonInteractive -File "{tools / script}" @args\n'
@@ -89,6 +87,9 @@ def rig(tmp_path: Path) -> Rig:
             encoding="utf-8",
         )
         return str(ps1)
+
+    def script_path(script: str) -> str:
+        return ps1_path(script) if sys.platform == "win32" else str(tools / script)
 
     artifact = tmp_path / "prep.exe"
     artifact.write_bytes(b"cached-cli-v1")
