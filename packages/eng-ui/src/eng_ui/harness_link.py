@@ -17,7 +17,7 @@ from eng_harness import runs
 from eng_harness.block import WorkflowDef, discover
 from eng_harness.templates import TemplateRepository
 
-from eng_ui.gateway import GatewayError, StopMode, WorkflowOption
+from eng_ui.gateway import GatewayError, PermissionMode, StopMode, WorkflowOption
 from eng_ui.not_linked import NotLinkedGateway
 
 
@@ -26,6 +26,15 @@ def _shipped_templates() -> tuple[str, ...]:
     shipped = Path(str(resources.files("eng_harness.templates") / "shipped"))
     repo = TemplateRepository(shipped, shipped.parent / "user")
     return tuple(f"{t.meta.name}@{t.meta.version}" for t in repo.list())
+
+
+def _harness_maps(mode: PermissionMode) -> bool:
+    """True when the harness runs this interface mode; it refuses dry run, since each of its permission modes writes."""
+    try:
+        runs.interface_run_settings(mode.value)
+    except runs.RunRefusedError:
+        return False
+    return True
 
 
 class LinkedGateway(NotLinkedGateway):
@@ -44,6 +53,10 @@ class LinkedGateway(NotLinkedGateway):
             return str(runs.open_workspace(self._environ).root)
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
+
+    def run_modes(self) -> tuple[PermissionMode, ...]:
+        """The interface's run modes the harness maps to a permission mode and run class (ADR-0007, Proposed)."""
+        return tuple(m for m in PermissionMode if _harness_maps(m))
 
     def stop_modes(self) -> tuple[StopMode, ...]:
         """The harness pauses a run at its next safe point (spec 0006 4.4.8); it has no cancel."""

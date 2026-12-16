@@ -146,9 +146,13 @@ def run_setup(ctx: UiContext) -> None:
 
                     button(f.name, kind="secondary", small=True, on_click=choose).mark(f"setup-model-file-{f.name}")
         ui.label(ctx.tr("setup.model_hint")).classes("eng-small eng-subtle")
-        modes = {m.value: ctx.tr(f"mode.{m.value}") for m in PermissionMode}
+        supported = gw.run_modes()  # offer only what the gateway can run (the harness has no dry run)
+        modes = {m.value: ctx.tr(f"mode.{m.value}") for m in supported}
+        default = gw.settings().default_mode
         mode = (
-            ui.select(modes, label=ctx.tr("setup.mode"), value=gw.settings().default_mode.value)
+            ui.select(
+                modes, label=ctx.tr("setup.mode"), value=(default if default in supported else supported[0]).value
+            )
             .props("outlined")
             .classes("w-full")
             .mark("setup-mode")

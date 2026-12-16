@@ -860,6 +860,9 @@ class DemoGateway(DemoSystem):
         self._eng[run_id] = replace(e, revisions=(*e.revisions, restored), programs=programs)
         self._log(run_id, "journal", "answer", f"revision {revision} restored by {name}")
 
+    def run_modes(self) -> tuple[PermissionMode, ...]:
+        return tuple(PermissionMode)
+
     def stop_modes(self) -> tuple[StopMode, ...]:
         return (StopMode.PAUSE, StopMode.CANCEL)
 

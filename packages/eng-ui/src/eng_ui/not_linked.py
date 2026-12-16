@@ -104,6 +104,9 @@ class NotLinkedGateway:
     ) -> str:
         raise not_linked("start_run")
 
+    def run_modes(self) -> tuple[PermissionMode, ...]:
+        raise not_linked("run_modes")
+
     def stop_modes(self) -> tuple[StopMode, ...]:
         raise not_linked("stop_modes")
 
