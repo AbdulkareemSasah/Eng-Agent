@@ -3,11 +3,10 @@
 import json
 from pathlib import Path
 
-from unit.edit_cycle.test_definition import SPEC_FIELDS
-
 import eng_harness
 from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
 from eng_harness.block import ModelFile, WorkflowDef, discover
+from unit.edit_cycle.test_definition import SPEC_FIELDS
 
 COLUMN_FIELDS = (
     ("materials.concrete_fc_MPa", "quantity", "MPa"),
