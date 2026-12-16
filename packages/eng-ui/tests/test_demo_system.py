@@ -404,7 +404,7 @@ def test_setup_state_and_guide(gateway: DemoGateway) -> None:
 
 def test_doctor_covers_every_area(gateway: DemoGateway) -> None:
     rows = gateway.doctor()
-    assert {r.area for r in rows} == {"workspace", "server", "provider", "program", "decisions"}
+    assert {r.area for r in rows} == {"workspace", "server", "provider", "program", "decisions", "skills"}
     states = {(r.area, r.name): r.state for r in rows}
     assert states[("server", "safe-mcp")] == "error"
     assert states[("server", "dxf-mcp")] == "error"  # its tools drifted
