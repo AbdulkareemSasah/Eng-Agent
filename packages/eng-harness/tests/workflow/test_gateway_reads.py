@@ -143,7 +143,7 @@ def test_list_runs_lists_a_locked_journal_and_the_other_runs(tmp_path: Path) -> 
     assert "locked" in (listed[1].error or "")
 
 
-@pytest.mark.parametrize("error", [sqlite3.InterfaceError("closed"), sqlite3.Warning("busy"), OSError("vanished")])
+@pytest.mark.parametrize("error", [sqlite3.InterfaceError("closed"), sqlite3.Error("busy"), OSError("vanished")])
 def test_list_runs_lists_a_run_whose_reading_fails_and_goes_on(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
 ) -> None:
