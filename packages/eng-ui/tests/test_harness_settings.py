@@ -9,8 +9,12 @@ import pytest
 from eng_harness import runs, server_probe, settings
 from eng_harness.providers import key_status
 from eng_harness.servers import load_servers_config
+from nicegui.elements.mixins.value_element import ValueElement
+from nicegui.testing.user_simulation import user_simulation
 from pydantic import SecretStr
 
+from eng_ui.app import build_root
+from eng_ui.context import UiContext
 from eng_ui.gateway import (
     Confirm,
     GatewayError,
@@ -23,6 +27,8 @@ from eng_ui.gateway import (
     Transport,
 )
 from eng_ui.harness_link import LinkedGateway
+
+pytestmark = pytest.mark.anyio
 
 COMMIT = "0" * 40  # test data: a build pin the harness checks for its shape only
 SHA = "1" * 64
@@ -233,3 +239,92 @@ def test_a_server_that_attaches_to_a_running_program_says_so_before_the_test(gw:
     assert entry.test_note == refusal
     with pytest.raises(GatewayError, match=r"cannot be tested from here"):
         gw.test_server("csi")
+
+
+# ---- no credential from harness.toml reaches the interface (reviewer's finding 1) -----------------------------------
+
+HIDDEN_VALUE = "hidden-value-shown-nowhere"
+HIDDEN_TOML = TOML.replace(
+    'args = ["--disable-script"]',
+    f'args = ["--disable-script", "--api-key={HIDDEN_VALUE}", "--token", "{HIDDEN_VALUE}", "https://u:{HIDDEN_VALUE}@host.invalid/x"]\n'
+    f'env = {{ TOKEN = "{HIDDEN_VALUE}", PLAIN = "{HIDDEN_VALUE}" }}',
+)
+
+
+@pytest.fixture
+def hidden_root(tmp_path: Path) -> Path:
+    folder = tmp_path / "sws"
+    folder.mkdir()
+    (folder / "harness.toml").write_text(HIDDEN_TOML, encoding="utf-8")
+    return folder
+
+
+def test_env_values_and_credential_args_never_reach_a_server_entry(hidden_root: Path, store: MemoryStore) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(hidden_root)}, credentials=store)
+    [entry] = gw.servers()
+    assert entry.env == {}  # names only: every value of harness.toml may be a credential
+    assert set(entry.env_set) == {"TOKEN", "PLAIN"}
+    assert entry.args_hidden is True
+    assert entry.args[0] == "--disable-script"
+    assert HIDDEN_VALUE not in repr(entry)
+    assert HIDDEN_VALUE not in repr(gw.server("csi"))
+    assert HIDDEN_VALUE not in repr(gw.settings())
+
+
+def test_saving_the_editor_unchanged_keeps_every_stored_value_byte_identical(
+    hidden_root: Path, store: MemoryStore
+) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(hidden_root)}, credentials=store)
+    before = load_servers_config(hidden_root / "harness.toml").servers["csi"]
+    [entry] = gw.servers()
+    draft = ServerDraft(
+        name=entry.name,
+        transport=entry.transport,
+        command=entry.command,
+        args=entry.args,  # as shown: masked
+        env=dict.fromkeys(entry.env_set, ""),  # as shown: names only
+        keep_env=entry.env_set,
+        keep_args=entry.args_hidden,
+        toolsets=entry.toolsets,
+        program=entry.program,
+    )
+    gw.save_server(draft, new=False)
+    after = load_servers_config(hidden_root / "harness.toml").servers["csi"]
+    assert dict(after.env) == dict(before.env)
+    assert after.args == before.args
+
+
+def test_a_retyped_value_replaces_only_that_variable(hidden_root: Path, store: MemoryStore) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(hidden_root)}, credentials=store)
+    [entry] = gw.servers()
+    draft = ServerDraft(
+        name=entry.name,
+        transport=entry.transport,
+        command=entry.command,
+        args=entry.args,
+        env={"TOKEN": "", "PLAIN": "new"},
+        keep_env=("TOKEN",),
+        keep_args=True,
+        toolsets=entry.toolsets,
+    )
+    gw.save_server(draft, new=False)
+    after = load_servers_config(hidden_root / "harness.toml").servers["csi"]
+    assert dict(after.env) == {"TOKEN": HIDDEN_VALUE, "PLAIN": "new"}
+
+
+async def test_the_server_editor_shows_names_only_and_its_save_keeps_the_values(
+    hidden_root: Path, store: MemoryStore
+) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(hidden_root)}, credentials=store)
+    before = (hidden_root / "harness.toml").read_text(encoding="utf-8")
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/connectors/csi")
+        for marker in ("server-env", "server-args"):
+            field = user.find(marker=marker).elements.pop()
+            assert isinstance(field, ValueElement)
+            assert HIDDEN_VALUE not in str(field.value)
+        user.find(marker="server-save").click()
+        await user.should_not_see("refused")
+    after = load_servers_config(hidden_root / "harness.toml").servers["csi"]
+    assert dict(after.env) == {"TOKEN": HIDDEN_VALUE, "PLAIN": HIDDEN_VALUE}
+    assert HIDDEN_VALUE in before

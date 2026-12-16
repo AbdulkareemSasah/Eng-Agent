@@ -1,9 +1,24 @@
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 
 from eng_ui.demo import DemoGateway
 from eng_ui.gateway import GatewayError, HarnessGateway, PermissionMode, RunState, StopMode
+
+
+def _input_hash(gw: Any, request_id: str) -> str:
+    """The hash of the input request as the ask card showed it (what an answer must quote)."""
+    view = gw.input_request(request_id)
+    assert view is not None
+    return str(view.shown_sha256)
+
+
+def _sign_off_hash(gw: Any, run_id: str) -> str:
+    """The hash of the sign-off as the sign-off page showed it (what a sign-off must quote)."""
+    detail = gw.run(run_id)
+    assert detail is not None
+    return str(detail.sign_off_sha256)
 
 
 def test_demo_satisfies_the_port() -> None:
@@ -34,11 +49,16 @@ def test_approve_then_sign_off_clears_the_wait(gateway: DemoGateway) -> None:
     view = gateway.approval("apr-demo-1")
     assert view is not None
     gateway.answer_approval("apr-demo-1", shown_sha256=view.shown_sha256, approve=True, reason="", engineer="eng")
-    gateway.answer_input("inp-demo-1", {"demo_value": "1", "demo_choice": "demo-option-a"}, "eng")
+    gateway.answer_input(
+        "inp-demo-1",
+        {"demo_value": "1", "demo_choice": "demo-option-a"},
+        "eng",
+        shown_sha256=_input_hash(gateway, "inp-demo-1"),
+    )
     detail = gateway.run("run-demo-1")
     assert detail is not None
     assert detail.awaiting_sign_off
-    gateway.sign_off("run-demo-1", "eng", {})
+    gateway.sign_off("run-demo-1", "eng", {}, shown_sha256=_sign_off_hash(gateway, "run-demo-1"))
     detail = gateway.run("run-demo-1")
     assert detail is not None
     assert detail.summary.pending == 0
@@ -57,7 +77,7 @@ def test_approve_then_sign_off_clears_the_wait(gateway: DemoGateway) -> None:
 )
 def test_input_is_checked_against_the_field_schema(gateway: DemoGateway, values: dict[str, str], message: str) -> None:
     with pytest.raises(GatewayError, match=message):
-        gateway.answer_input("inp-demo-1", values, "eng")
+        gateway.answer_input("inp-demo-1", values, "eng", shown_sha256=_input_hash(gateway, "inp-demo-1"))
 
 
 def _state(gateway: DemoGateway, run_id: str) -> RunState:
@@ -96,3 +116,12 @@ def test_only_a_failed_step_is_retried(gateway: DemoGateway) -> None:
 def test_audit_filters_by_run(gateway: DemoGateway) -> None:
     assert {e.run_id for e in gateway.audit("run-demo-1")} == {"run-demo-1"}
     assert len(gateway.audit()) >= len(gateway.audit("run-demo-1"))
+
+
+def test_the_demo_binds_sign_off_and_input_answers_to_what_was_shown(gateway: DemoGateway) -> None:
+    with pytest.raises(GatewayError, match=r"another version"):
+        gateway.answer_input(
+            "inp-demo-1", {"demo_value": "1", "demo_choice": "demo-option-a"}, "eng", shown_sha256="0" * 64
+        )
+    with pytest.raises(GatewayError, match=r"another version"):
+        gateway.sign_off("run-demo-2", "e", {"c2": "r", "c3": "r"}, shown_sha256="0" * 64)

@@ -24,6 +24,20 @@ from eng_ui.hosts import Found
 COMMAND = r"C:\servers\my-mcp\my-mcp.exe"
 
 
+def _input_hash(gw: Any, request_id: str) -> str:
+    """The hash of the input request as the ask card showed it (what an answer must quote)."""
+    view = gw.input_request(request_id)
+    assert view is not None
+    return str(view.shown_sha256)
+
+
+def _sign_off_hash(gw: Any, run_id: str) -> str:
+    """The hash of the sign-off as the sign-off page showed it (what a sign-off must quote)."""
+    detail = gw.run(run_id)
+    assert detail is not None
+    return str(detail.sign_off_sha256)
+
+
 def _draft(**changes: Any) -> ServerDraft:
     base = ServerDraft("my-mcp", Transport.STDIO, command=COMMAND, args=("--demo",), env={"LOG_LEVEL": "info"})
     return replace(base, **changes)
@@ -509,7 +523,12 @@ def test_mark_read_one_and_all(gateway: DemoGateway) -> None:
 
 
 def test_answering_removes_the_waiting_notice(gateway: DemoGateway) -> None:
-    gateway.answer_input("inp-demo-1", {"demo_value": "1", "demo_choice": "demo-option-a"}, "demo engineer")
+    gateway.answer_input(
+        "inp-demo-1",
+        {"demo_value": "1", "demo_choice": "demo-option-a"},
+        "demo engineer",
+        shown_sha256=_input_hash(gateway, "inp-demo-1"),
+    )
     assert all(n.notice_id != "input:inp-demo-1" for n in gateway.notices())
 
 

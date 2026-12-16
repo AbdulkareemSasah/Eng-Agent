@@ -34,6 +34,20 @@ from eng_ui.screens.previews import PREVIEW_URL, PreviewFiles, preview_response,
 pytestmark = pytest.mark.anyio
 
 
+def _input_hash(gw: Any, request_id: str) -> str:
+    """The hash of the input request as the ask card showed it (what an answer must quote)."""
+    view = gw.input_request(request_id)
+    assert view is not None
+    return str(view.shown_sha256)
+
+
+def _sign_off_hash(gw: Any, run_id: str) -> str:
+    """The hash of the sign-off as the sign-off page showed it (what a sign-off must quote)."""
+    detail = gw.run(run_id)
+    assert detail is not None
+    return str(detail.sign_off_sha256)
+
+
 async def _settle() -> None:
     for _ in range(5):
         await asyncio.sleep(0.01)
@@ -177,8 +191,10 @@ def test_attach_file_rules(gateway: DemoGateway) -> None:
 def test_a_file_answer_must_have_an_accepted_type(gateway: DemoGateway) -> None:
     values = {"demo_value": "1", "demo_choice": "demo-option-a", "demo_drawing": "notes.txt"}
     with pytest.raises(GatewayError, match="one of"):
-        gateway.answer_input("inp-demo-1", values, "eng")
-    gateway.answer_input("inp-demo-1", {**values, "demo_drawing": "plan.pdf"}, "eng")
+        gateway.answer_input("inp-demo-1", values, "eng", shown_sha256=_input_hash(gateway, "inp-demo-1"))
+    gateway.answer_input(
+        "inp-demo-1", {**values, "demo_drawing": "plan.pdf"}, "eng", shown_sha256=_input_hash(gateway, "inp-demo-1")
+    )
     assert gateway.input_request("inp-demo-1") is None
 
 
@@ -200,7 +216,9 @@ def test_a_started_run_moves_on_and_asks(gateway: DemoGateway, start: Callable[.
     ask = gateway.input_request(f"inp-{run_id}")
     assert ask is not None
     choice = ask.fields[0]
-    gateway.answer_input(ask.request_id, {choice.name: choice.suggested}, "eng")
+    gateway.answer_input(
+        ask.request_id, {choice.name: choice.suggested}, "eng", shown_sha256=_input_hash(gateway, ask.request_id)
+    )
     for _ in range(10):
         gateway.advance(run_id)
     detail = gateway.run(run_id)

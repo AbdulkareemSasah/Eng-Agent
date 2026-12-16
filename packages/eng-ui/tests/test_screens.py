@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 from nicegui import ui
@@ -12,6 +13,20 @@ from eng_ui.demo import DemoGateway
 from eng_ui.gateway import PermissionMode, RunState, StopMode
 
 pytestmark = pytest.mark.anyio
+
+
+def _input_hash(gw: Any, request_id: str) -> str:
+    """The hash of the input request as the ask card showed it (what an answer must quote)."""
+    view = gw.input_request(request_id)
+    assert view is not None
+    return str(view.shown_sha256)
+
+
+def _sign_off_hash(gw: Any, run_id: str) -> str:
+    """The hash of the sign-off as the sign-off page showed it (what a sign-off must quote)."""
+    detail = gw.run(run_id)
+    assert detail is not None
+    return str(detail.sign_off_sha256)
 
 
 def _step_titles(user: User) -> list[str]:
@@ -223,8 +238,18 @@ async def test_home_with_nothing_pending(user: User, gateway: DemoGateway) -> No
     view = gateway.approval("apr-demo-1")
     assert view is not None
     gateway.answer_approval("apr-demo-1", shown_sha256=view.shown_sha256, approve=False, reason="demo", engineer="e")
-    gateway.answer_input("inp-demo-1", {"demo_value": "1", "demo_choice": "demo-option-b"}, "e")
-    gateway.sign_off("run-demo-2", "e", {"c2": "demo reason", "c3": "demo reason"})
+    gateway.answer_input(
+        "inp-demo-1",
+        {"demo_value": "1", "demo_choice": "demo-option-b"},
+        "e",
+        shown_sha256=_input_hash(gateway, "inp-demo-1"),
+    )
+    gateway.sign_off(
+        "run-demo-2",
+        "e",
+        {"c2": "demo reason", "c3": "demo reason"},
+        shown_sha256=_sign_off_hash(gateway, "run-demo-2"),
+    )
     gateway.answer_reconcile("run-demo-5", "s5", applied=True, engineer="e")
     await user.open("/")
     await user.should_see("Nothing waits on you")

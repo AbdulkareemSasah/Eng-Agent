@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 import pytest
 from eng_harness import runs
@@ -16,6 +17,20 @@ from eng_ui.harness_link import LinkedGateway
 
 ENGINEER = "Test Engineer"
 TIMEOUT_S = 30.0
+
+
+def _input_hash(gw: Any, request_id: str) -> str:
+    """The hash of the input request as the ask card showed it (what an answer must quote)."""
+    view = gw.input_request(request_id)
+    assert view is not None
+    return str(view.shown_sha256)
+
+
+def _sign_off_hash(gw: Any, run_id: str) -> str:
+    """The hash of the sign-off as the sign-off page showed it (what a sign-off must quote)."""
+    detail = gw.run(run_id)
+    assert detail is not None
+    return str(detail.sign_off_sha256)
 
 
 def _gateway(tmp_path: Path, steps: list[str]) -> tuple[LinkedGateway, dict[str, str]]:
@@ -62,10 +77,10 @@ def test_a_whole_run_from_start_to_sign_off(tmp_path: Path) -> None:
     assert asked is not None
     assert [f.name for f in asked.fields] == ["label"]
     assert asked.fields[0].field_kind is FieldKind.TEXT
-    gw.answer_input(asked.request_id, {"label": "kit label"}, ENGINEER)
+    gw.answer_input(asked.request_id, {"label": "kit label"}, ENGINEER, shown_sha256=_input_hash(gw, asked.request_id))
 
     detail = _until(gw, run_id, lambda d: d.awaiting_sign_off)
-    gw.sign_off(run_id, ENGINEER, {})
+    gw.sign_off(run_id, ENGINEER, {}, shown_sha256=_sign_off_hash(gw, run_id))
 
     detail = _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
     assert _journal_status(environ, run_id) == "COMPLETED"
@@ -141,3 +156,26 @@ def test_a_run_with_no_requests_completes(tmp_path: Path) -> None:
     run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
     _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
     assert _journal_status(environ, run_id) == "COMPLETED"
+
+
+def test_a_sign_off_quoting_what_another_version_showed_is_refused(tmp_path: Path) -> None:
+    gw, _ = _gateway(tmp_path, ["sign_off"])
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    detail = _until(gw, run_id, lambda d: d.awaiting_sign_off and bool(d.sign_off_sha256))
+    with pytest.raises(GatewayError, match=r"another version"):
+        gw.sign_off(run_id, ENGINEER, {}, shown_sha256="0" * 64)
+    gw.sign_off(run_id, ENGINEER, {}, shown_sha256=detail.sign_off_sha256)  # the hash the page drew is bound
+    _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
+
+
+def test_an_input_answer_quoting_what_another_version_showed_is_refused(tmp_path: Path) -> None:
+    gw, _ = _gateway(tmp_path, ["data"])
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    detail = _until(gw, run_id, lambda d: bool(d.inputs))
+    asked = gw.input_request(detail.inputs[0])
+    assert asked is not None
+    assert asked.shown_sha256
+    with pytest.raises(GatewayError, match=r"another version"):
+        gw.answer_input(asked.request_id, {"label": "x"}, ENGINEER, shown_sha256="0" * 64)
+    gw.answer_input(asked.request_id, {"label": "x"}, ENGINEER, shown_sha256=asked.shown_sha256)
+    _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
