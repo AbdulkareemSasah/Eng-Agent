@@ -33,6 +33,9 @@ says why; the engine's own refusals (`eng_harness.errors.RunRefused`, `RunLocked
 `ConfigError` and a `ContractError` pass through unchanged.
 """
 
+from eng_contract.errors import ContractError
+
+from eng_harness.cli import CliDeps
 from eng_harness.cli._config import HarnessConfig, load_config, resolve_config_path
 from eng_harness.cli._control import StopOrigin
 from eng_harness.cli._runlayer import (
@@ -73,6 +76,7 @@ from eng_harness.servers import ConfigError
 
 __all__ = [
     "ConfigError",
+    "ContractError",
     "EngineerPorts",
     "HarnessConfig",
     "PendingRequest",
@@ -106,6 +110,7 @@ __all__ = [
     "open_workspace",
     "plan_resume",
     "plan_start",
+    "production_services",
     "request_stop",
     "resolve_config_path",
     "resume_run",
@@ -113,3 +118,8 @@ __all__ = [
     "wait_stopped",
     "workflow_for_start",
 ]
+
+
+def production_services() -> CliDeps:
+    """The production collaborators of a run (the command line's own defaults): real engine, ports and decisions."""
+    return CliDeps()
