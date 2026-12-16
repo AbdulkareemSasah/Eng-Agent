@@ -83,6 +83,45 @@ def test_update_by_reference(tmp_path: Path) -> None:
     assert plan["no_change"] == [{"unique_id": "col-3003", "type_id": "2003"}]
 
 
+def test_readback_before_is_initial_pre_write_snapshot(tmp_path: Path) -> None:
+    """The read-back `"before"` is the first (pre-write) Revit structure, not a refresh snapshot."""
+    stand = build_stand(tmp_path / "readback-before")
+    outcome = stand.play()
+    assert outcome.status is RunStatus.COMPLETED, outcome
+
+    def _structure_refs() -> list[str]:
+        refs: list[str] = []
+        for started in stand.events():
+            if type(started.payload).__name__ != "StepStarted" or started.payload.name != "revit_read_model_state":
+                continue
+            completed = [
+                e.payload
+                for e in stand.events()
+                if type(e.payload).__name__ == "StepCompleted" and e.path == started.path
+            ]
+            assert completed
+            assert completed[0].result is not None
+            refs.append(str(completed[0].result.summary["structure"]))
+        return refs
+
+    structure_refs = _structure_refs()
+    assert len(structure_refs) >= 2, structure_refs  # initial read plus at least one refresh
+
+    readbacks = [s for s in stand.steps("calc") if s.name == "harness.revit_column_readback"]
+    assert len(readbacks) == 1
+    step = readbacks[0]
+    if step.args is not None:
+        args: object = step.args
+    else:
+        assert step.args_ref is not None
+        args = stand.store.payload(step.args_ref)["value"]
+    assert isinstance(args, dict)
+    before = args["before"]
+    before_text = str(before["$ref"]) if isinstance(before, dict) else str(before)
+    assert before_text == structure_refs[0]
+    assert before_text not in structure_refs[1:]
+
+
 def test_lengths_by_reference(tmp_path: Path) -> None:
     """AC26: every length sent to Revit is a reference into this run's ETABS `model.sections/1` read."""
     stand = build_stand(tmp_path / "lengths")
