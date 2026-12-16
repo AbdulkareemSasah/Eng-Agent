@@ -926,9 +926,21 @@ def test_left_open_merges_own_entry_and_removes_only_it(tmp_path: Path) -> None:
     anyio.run(scenario)
 
 
-# ---- Unreadable/malformed shared left_open.json is preserved, never overwritten ----
-# A transient read failure (PermissionError, Windows sharing violation) or corrupted JSON from a
-# concurrent writer must not erase other sections' entries: warn and leave the bytes on disk intact.
+# ---- Malformed/non-list/mixed shared left_open.json is quarantined, then replaced ----
+# Coordinator decision: preserve the exact original bytes in a unique sibling backup before
+# atomically replacing the listing; valid rows of a mixed list survive and newly open hosts
+# are recorded. Unreadable input or a failed backup never overwrites the listing: warn and
+# retain the current records separately.
+
+
+def _left_open_backups(listing: Path) -> list[Path]:
+    """The quarantine backups beside `listing`, oldest first by name."""
+    return sorted(listing.parent.glob("left_open.json.bak-*"))
+
+
+def _left_open_unapplied(listing: Path) -> list[Path]:
+    """The separately retained record files beside `listing`."""
+    return sorted(listing.parent.glob("left_open.json.unapplied-*"))
 
 
 @pytest.mark.parametrize(
@@ -936,7 +948,7 @@ def test_left_open_merges_own_entry_and_removes_only_it(tmp_path: Path) -> None:
     [b"{not json", b'{"not": "a list"}'],
     ids=["malformed-json", "non-list-json"],
 )
-def test_left_open_malformed_listing_is_preserved_with_warning(
+def test_left_open_malformed_listing_is_quarantined_with_warning(
     tmp_path: Path, payload: bytes, caplog: pytest.LogCaptureFixture
 ) -> None:
     etabs_entry = {"pid": 101, "started_at": "e1", "program": ETABS}
@@ -956,9 +968,78 @@ def test_left_open_malformed_listing_is_preserved_with_warning(
         anyio.run(scenario)
 
     assert left == [safe]
-    assert listing.read_bytes() == payload  # exact bytes preserved: not overwritten
+    safe_entry = {"pid": 202, "started_at": "s1", "program": SAFE_EXE}
+    assert json.loads(listing.read_text()) == [safe_entry]  # replaced, newly open host recorded
+    backups = _left_open_backups(listing)
+    assert len(backups) == 1
+    assert backups[0].read_bytes() == payload  # exact original bytes quarantined
     assert str(listing) in caplog.text
+    assert str(backups[0]) in caplog.text
+    assert "backed up" in caplog.text
+
+
+def test_left_open_mixed_listing_is_quarantined_keeping_valid_rows(tmp_path: Path) -> None:
+    etabs_entry = {"pid": 101, "started_at": "e1", "program": ETABS}
+    other_entry = {"pid": 303, "started_at": "x1", "program": "SAP2000.exe"}
+    run_dir, listing = _seeded_run_dir(tmp_path, etabs_entry)
+    payload = json.dumps(
+        [etabs_entry, "junk", 42, None, {"pid": "bad", "started_at": "z", "program": "nope"}, other_entry]
+    ).encode()
+    listing.write_bytes(payload)
+    inspector = FakeInspector()
+    inspector.running[202] = ProcessIdentity(202, "s1", SAFE_EXE)
+    guard = ProcessGuard(inspector, run_dir, host_exes=[SAFE_EXE])
+    safe = StartedInstance(pid=202, started_at="s1", program=SAFE_EXE, visible=True)
+    safe_entry = {"pid": 202, "started_at": "s1", "program": SAFE_EXE}
+
+    async def scenario() -> None:
+        assert await guard.close_started(_StubSessions(), [safe]) == [safe]
+
+    anyio.run(scenario)
+
+    assert json.loads(listing.read_text()) == [etabs_entry, other_entry, safe_entry]
+    backups = _left_open_backups(listing)
+    assert len(backups) == 1
+    assert backups[0].read_bytes() == payload  # exact bytes, invalid rows only in the backup
+
+
+def test_left_open_backup_failure_never_overwrites_and_retains_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    payload = b"{not json"
+    run_dir, listing = _seeded_run_dir(tmp_path, {"pid": 101, "started_at": "e1", "program": ETABS})
+    listing.write_bytes(payload)
+    original_write_bytes = Path.write_bytes
+
+    def denied_backup(self: Path, data: bytes) -> int:
+        if ".bak-" in self.name:
+            raise PermissionError("simulated backup denied")
+        return original_write_bytes(self, data)
+
+    monkeypatch.setattr(Path, "write_bytes", denied_backup)
+    inspector = FakeInspector()
+    inspector.running[202] = ProcessIdentity(202, "s1", SAFE_EXE)
+    guard = ProcessGuard(inspector, run_dir, host_exes=[SAFE_EXE])
+    safe = StartedInstance(pid=202, started_at="s1", program=SAFE_EXE, visible=True)
+    safe_entry = {"pid": 202, "started_at": "s1", "program": SAFE_EXE}
+    left: list[StartedInstance] = []
+
+    async def scenario() -> None:
+        left.extend(await guard.close_started(_StubSessions(), [safe]))
+
+    with caplog.at_level(logging.WARNING, logger="eng_harness.servers._guard"):
+        anyio.run(scenario)
+
+    assert left == [safe]
+    assert listing.read_bytes() == payload  # never overwritten: backup failed first
+    assert _left_open_backups(listing) == []
+    retained = _left_open_unapplied(listing)
+    assert len(retained) == 1
+    assert json.loads(retained[0].read_text()) == [safe_entry]  # current records kept separately
+    assert str(listing) in caplog.text
+    assert "could not be backed up" in caplog.text
     assert "preserved" in caplog.text
+    assert "retained separately" in caplog.text
 
 
 def test_left_open_unreadable_listing_is_preserved_with_warning(
@@ -967,32 +1048,37 @@ def test_left_open_unreadable_listing_is_preserved_with_warning(
     etabs_entry = {"pid": 101, "started_at": "e1", "program": ETABS}
     run_dir, listing = _seeded_run_dir(tmp_path, etabs_entry)
     payload = listing.read_bytes()
-    original_read_text = Path.read_text
+    original_read_bytes_impl = Path.read_bytes
 
-    def denied_read_text(self: Path, *args: Any, **kwargs: Any) -> str:
+    def denied_read_bytes(self: Path) -> bytes:
         if self.name == "left_open.json":
             raise PermissionError("simulated permission denied")
-        return original_read_text(self, *args, **kwargs)
+        return original_read_bytes_impl(self)
 
-    monkeypatch.setattr(Path, "read_text", denied_read_text)
+    monkeypatch.setattr(Path, "read_bytes", denied_read_bytes)
     inspector = FakeInspector()
     inspector.running[202] = ProcessIdentity(202, "s1", SAFE_EXE)
     guard = ProcessGuard(inspector, run_dir, host_exes=[SAFE_EXE])
     safe = StartedInstance(pid=202, started_at="s1", program=SAFE_EXE, visible=True)
-    sessions = _StubSessions()
+    safe_entry = {"pid": 202, "started_at": "s1", "program": SAFE_EXE}
     left: list[StartedInstance] = []
 
     async def scenario() -> None:
-        left.extend(await guard.close_started(sessions, [safe]))
+        left.extend(await guard.close_started(_StubSessions(), [safe]))
 
     with caplog.at_level(logging.WARNING, logger="eng_harness.servers._guard"):
         anyio.run(scenario)
 
+    monkeypatch.undo()
     assert left == [safe]
     assert listing.read_bytes() == payload  # existing file preserved despite the read failure
+    retained = _left_open_unapplied(listing)
+    assert len(retained) == 1
+    assert json.loads(retained[0].read_text()) == [safe_entry]
     assert str(listing) in caplog.text
     assert "simulated permission denied" in caplog.text
     assert "preserved" in caplog.text
+    assert "retained separately" in caplog.text
 
 
 def test_left_open_missing_file_writes_new_listing(tmp_path: Path) -> None:
@@ -1214,57 +1300,92 @@ _ETABS_LOGGER = "eng_harness.adapters.etabs_mcp._session_ops"
     [b"{not json", b'{"not": "a list"}'],
     ids=["malformed-json", "non-list-json"],
 )
-def test_left_open_etabs_malformed_listing_is_preserved_with_warning(
+def test_left_open_etabs_malformed_listing_is_quarantined_with_warning(
     tmp_path: Path, payload: bytes, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """`EtabsSession.close_started` warns and leaves a malformed listing's bytes intact, never overwriting."""
+    """`EtabsSession.close_started` quarantines a malformed listing, then records the open host."""
     run_dir = tmp_path / "run"
     listing = run_dir / "hosts" / "left_open.json"
     manager, port, spy, inspector, server_workspace = _etabs_rig(tmp_path, run_dir=run_dir)
+    etabs_entry = {"pid": _T3_HOST_PID, "started_at": "t1", "program": "etabs"}
 
     async def body() -> None:
         async with manager:
             instance = await _etabs_ensure_visible(port, manager, spy, inspector, server_workspace, "t1")
             await port.close_started("etabs", [instance])
-            assert json.loads(listing.read_text()) == [{"pid": _T3_HOST_PID, "started_at": "t1", "program": "etabs"}]
+            assert json.loads(listing.read_text()) == [etabs_entry]
             listing.write_bytes(payload)
             with caplog.at_level(logging.WARNING, logger=_ETABS_LOGGER):
                 await port.close_started("etabs", [instance])
-            assert listing.read_bytes() == payload  # exact bytes preserved: not overwritten
+            assert json.loads(listing.read_text()) == [etabs_entry]  # replaced, host re-recorded
 
     anyio.run(body)
+    backups = _left_open_backups(listing)
+    assert len(backups) == 1
+    assert backups[0].read_bytes() == payload  # exact original bytes quarantined
     assert str(listing) in caplog.text
-    assert "preserved" in caplog.text
+    assert str(backups[0]) in caplog.text
+    assert "backed up" in caplog.text
+
+
+def test_left_open_etabs_mixed_listing_is_quarantined_keeping_valid_rows(tmp_path: Path) -> None:
+    """`EtabsSession.close_started` keeps valid rows of a mixed listing and backs up its exact bytes."""
+    run_dir = tmp_path / "run"
+    listing = run_dir / "hosts" / "left_open.json"
+    manager, port, spy, inspector, server_workspace = _etabs_rig(tmp_path, run_dir=run_dir)
+    safe_entry = {"pid": 999, "started_at": "s1", "program": SAFE_EXE}
+    etabs_entry = {"pid": _T3_HOST_PID, "started_at": "t1", "program": "etabs"}
+    payload = json.dumps([safe_entry, "junk", {"pid": "bad", "started_at": "z", "program": "x"}]).encode()
+
+    async def body() -> None:
+        async with manager:
+            instance = await _etabs_ensure_visible(port, manager, spy, inspector, server_workspace, "t1")
+            listing.parent.mkdir(parents=True, exist_ok=True)
+            listing.write_bytes(payload)
+            await port.close_started("etabs", [instance])
+
+    anyio.run(body)
+    assert json.loads(listing.read_text()) == [safe_entry, etabs_entry]
+    backups = _left_open_backups(listing)
+    assert len(backups) == 1
+    assert backups[0].read_bytes() == payload
 
 
 def test_left_open_etabs_unreadable_listing_is_preserved_with_warning(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """`EtabsSession.close_started` warns and preserves an unreadable listing, as the guard does."""
+    """`EtabsSession.close_started` warns, preserves an unreadable listing and retains records, as the guard does."""
     run_dir = tmp_path / "run"
     listing = run_dir / "hosts" / "left_open.json"
     manager, port, spy, inspector, server_workspace = _etabs_rig(tmp_path, run_dir=run_dir)
-    original_read_text = Path.read_text
+    original_read_bytes = Path.read_bytes
 
-    def denied_read_text(self: Path, *args: Any, **kwargs: Any) -> str:
+    def denied_read_bytes(self: Path) -> bytes:
         if self.name == "left_open.json":
             raise PermissionError("simulated permission denied")
-        return original_read_text(self, *args, **kwargs)
+        return original_read_bytes(self)
 
     async def body() -> None:
         async with manager:
             instance = await _etabs_ensure_visible(port, manager, spy, inspector, server_workspace, "t1")
             await port.close_started("etabs", [instance])
             payload = listing.read_bytes()
-            monkeypatch.setattr(Path, "read_text", denied_read_text)
+            monkeypatch.setattr(Path, "read_bytes", denied_read_bytes)
             with caplog.at_level(logging.WARNING, logger=_ETABS_LOGGER):
                 await port.close_started("etabs", [instance])
-            assert listing.read_bytes() == payload  # existing file preserved despite the read failure
+            monkeypatch.undo()
+            assert listing.read_bytes() == payload  # preserved: never overwritten on unreadable input
+            retained = _left_open_unapplied(listing)
+            assert len(retained) == 1
+            assert json.loads(retained[0].read_text()) == [
+                {"pid": _T3_HOST_PID, "started_at": "t1", "program": "etabs"}
+            ]
 
     anyio.run(body)
     assert str(listing) in caplog.text
     assert "simulated permission denied" in caplog.text
     assert "preserved" in caplog.text
+    assert "retained separately" in caplog.text
 
 
 class _RoutedSafeInspector:
@@ -1402,5 +1523,109 @@ def test_left_open_routed_etabs_safe_shared_run_dir(tmp_path: Path, etabs_first:
             safe_inspector.drop()  # SAFE exits: its row goes too
             await routed.close_started("safe", [safe_instance])
             assert json.loads(listing.read_text()) == []
+
+    anyio.run(body)
+
+
+# ---- Blocker 3: SAFE open_original then working_copy reuses the one launched instance ----
+# `open_original` launches and binds `__host__`; `working_copy` must reopen the copy on that
+# owned live instance instead of launching again (a second launch read finds no new process
+# at the fixed pid and refuses CONFLICT, leaking the first instance).
+
+
+def test_safe_open_original_then_working_copy_launches_once(tmp_path: Path) -> None:
+    """`open_original -> working_copy -> close_started` launches exactly one SAFE instance."""
+    from eng_contract.store import ResultStore
+
+    from eng_harness._kinds import HARNESS_KINDS
+    from eng_harness.adapters import SafeRunHostPort
+    from eng_harness.ports import ServerCheck
+
+    pid, started = FAKE_PID, "t1"
+    run_dir = tmp_path / "run"
+    control = tmp_path / "safe_control.json"
+    control.write_text(json.dumps({"faults": [], "seed": {}}))
+    source = tmp_path / "model.FDB"
+    source.write_bytes(b"model-v1")
+    config = _safe_config(control, tmp_path)
+    clock = FixedClock(_T3_START)
+    ids = SeededIdSource(b"guard-safe-open-copy", clock)
+    workspace = Workspace(root=tmp_path / "safe-store", classification=LocationClass.LOCAL)
+    inspector = _RoutedSafeInspector(pid, started)
+    manager = ServerManager(config, run_dir)
+    port = SafeRunHostPort(
+        identity=IdentityStore(workspace=workspace, states=ModelStateStore(workspace, clock), ids=ids),
+        states=ModelStateStore(workspace, clock),
+        sessions=manager,
+        inspector=inspector,
+        locks=HostLocks(
+            tmp_path / "locks-safe",
+            run_id="blocker3-safe",
+            engine=ProcessIdentity(os.getpid(), "t0", "python"),
+            clock=clock,
+        ),
+        clock=clock,
+        ids=ids,
+        run_dir=run_dir,
+        files={"m": source},
+        server="safe",
+        config=config.servers["safe"],
+        visible=False,
+        store=ResultStore(workspace, HARNESS_KINDS, ids, clock),
+        check=ServerCheck(
+            server="safe",
+            build="test-build",
+            min_build="",
+            fingerprint="d" * 64,
+            expected_fingerprint="d" * 64,
+            ok=True,
+            reason=None,
+        ),
+    )
+
+    async def body() -> None:
+        async with manager:
+            await port.open_original("m")
+            copy_key = await port.working_copy("m", tmp_path / "copies")
+            started_instances = await port.started_instances("safe")
+            assert len(started_instances) == 1
+            assert started_instances[0].pid == pid
+            calls = json.loads(control.read_text()).get("calls", [])
+            assert [call["tool"] for call in calls].count("safe_get_server_info") == 1  # one launch only
+            assert port.model_files(copy_key)[0].read_bytes() == b"model-v1"
+
+            await port.close_started("safe", started_instances)
+            assert inspector.terminated == [ProcessIdentity(pid, started, SAFE_EXE)]
+            assert not inspector.alive(ProcessIdentity(pid, started, SAFE_EXE))
+            listing = run_dir / "hosts" / "left_open.json"
+            assert not listing.exists() or json.loads(listing.read_text()) == []
+
+    anyio.run(body)
+
+
+# ---- Blocker 4(b): a dead visible ETABS row leaves the listing even after a reconnect ----
+# When the role session advanced (server restart) and the visible process then exited,
+# `close_started` must remove its stale row instead of `_fall_back` re-listing the dead slot.
+
+
+def test_left_open_etabs_dead_after_reconnect_removes_only_own_row(tmp_path: Path) -> None:
+    """Reconnect + exit: the dead visible ETABS row is removed; another program's row stays."""
+    run_dir = tmp_path / "run"
+    listing = run_dir / "hosts" / "left_open.json"
+    safe_entry = {"pid": 999, "started_at": "s1", "program": SAFE_EXE}
+    manager, port, spy, inspector, server_workspace = _etabs_rig(tmp_path, run_dir=run_dir)
+
+    async def body() -> None:
+        async with manager:
+            instance = await _etabs_ensure_visible(port, manager, spy, inspector, server_workspace, "t1")
+            await port.close_started("etabs", [instance])  # visible: left open and listed
+            etabs_entry = {"pid": _T3_HOST_PID, "started_at": "t1", "program": "etabs"}
+            assert json.loads(listing.read_text()) == [etabs_entry]
+            listing.write_text(json.dumps([etabs_entry, safe_entry]))
+
+            manager.invalidate_session("etabs_mcp", "main")  # server restarted: launch ownership ended
+            inspector.running.pop(_T3_HOST_PID)  # the visible ETABS process then exited on its own
+            await port.close_started("etabs", [instance])
+            assert json.loads(listing.read_text()) == [safe_entry]  # ETABS row gone, SAFE row kept
 
     anyio.run(body)

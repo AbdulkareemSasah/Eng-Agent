@@ -9,7 +9,6 @@ the run only attached to is never passed here, hence never closed. Start times a
 the call began" is checked as "absent from the snapshot taken just before the call".
 """
 
-import json
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -20,19 +19,12 @@ from eng_contract.errors import ContractError, ErrorCode
 from mcp import types
 
 from eng_harness.errors import ToolFailed
+from eng_harness.servers._left_open import row_key as _row_key
+from eng_harness.servers._left_open import update_left_open
 from eng_harness.servers._procinfo import ProcessIdentity, ProcessInspector
 from eng_harness.servers._session import CallEffect, reply_body
 
 logger = logging.getLogger(__name__)
-
-
-def _row_key(pid: Any, started_at: Any, program: Any) -> tuple[Any, Any, str]:
-    """The shared `hosts/left_open.json` identity of a row: pid, start time and program without case.
-
-    A missing or non-string `program` keys as the empty string, so such a row matches only a
-    likewise program-less row, never another program sharing pid and start time.
-    """
-    return (pid, started_at, program.casefold() if isinstance(program, str) else "")
 
 
 @dataclass(frozen=True)
@@ -128,38 +120,12 @@ class ProcessGuard:
         path = self._run_dir / "hosts" / "left_open.json"
         handled = {_row_key(i.pid, i.started_at, i.program) for i in instances}
         if self._left_open or (handled and path.exists()):
-            try:
-                raw = json.loads(path.read_text(encoding="utf-8"))
-            except FileNotFoundError:
-                raw = []
-            except (OSError, ValueError) as error:
-                logger.warning(
-                    "left_open listing %s could not be read (%s); existing file preserved",
-                    path,
-                    error,
-                )
-                return [i for i in instances if _row_key(i.pid, i.started_at, i.program) in self._left_open]
-            if not isinstance(raw, list):
-                logger.warning(
-                    "left_open listing %s is not a list (%r); existing file preserved",
-                    path,
-                    raw,
-                )
-                return [i for i in instances if _row_key(i.pid, i.started_at, i.program) in self._left_open]
-            existing: list[Any] = raw
-            own_keys = handled | set(self._left_open)
-            kept = [
-                row
-                for row in existing
-                if isinstance(row, dict)
-                and _row_key(row.get("pid"), row.get("started_at"), row.get("program")) not in own_keys
-            ]
-            listed = [
-                *kept,
-                *({"pid": i.pid, "started_at": i.started_at, "program": i.program} for i in self._left_open.values()),
-            ]
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(listed), encoding="utf-8")
+            update_left_open(
+                path,
+                ({"pid": i.pid, "started_at": i.started_at, "program": i.program} for i in self._left_open.values()),
+                drop=handled,
+                log=logger,
+            )
         return [i for i in instances if _row_key(i.pid, i.started_at, i.program) in self._left_open]
 
     async def _exit(self, sessions: Sessions, instance: StartedInstance, launch: _Launch | None) -> bool:
