@@ -155,7 +155,7 @@ def ask_card(ctx: UiContext, view: InputRequestView, on_done: Callable[[], objec
         def submit() -> None:
             values = {name: read() for name, read in readers.items()}
             try:
-                gw.answer_input(view.request_id, values, str(engineer.value or ""))
+                gw.answer_input(view.request_id, values, str(engineer.value or ""), shown_sha256=view.shown_sha256)
             except GatewayError as exc:
                 notify_error(str(exc))
                 return

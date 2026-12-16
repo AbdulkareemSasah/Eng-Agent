@@ -72,6 +72,15 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     ),
     "server.command": _l("الأمر (مسار مطلق)", "Command (absolute path)"),
     "server.args": _l("الوسائط، واحدة في كل سطر", "Arguments, one per line"),
+    "server.env_hidden": _l(
+        "قيم المتغيرات لا تُعرض: المتغير المذكور باسمه فقط يحتفظ بقيمته المحفوظة، واكتب NAME=value لتغييرها",
+        "Variable values are not shown: a variable listed by its name alone keeps its stored value; "
+        "type NAME=value to change it",
+    ),
+    "server.args_hidden": _l(
+        "بعض الوسائط تحمل قيمة مخفية، فتُحفظ كما هي؛ غيّرها في harness.toml",
+        "Some arguments carry a hidden value, so they are kept as stored; change them in harness.toml",
+    ),
     "server.env": _l("المتغيرات NAME=value، واحد في كل سطر", "Variables NAME=value, one per line"),
     "server.secrets_hint": _l(
         "لا تكتب مفتاحًا أو كلمة سر هنا. أضفها في القيم السرية بعد الحفظ",

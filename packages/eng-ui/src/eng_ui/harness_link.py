@@ -11,6 +11,7 @@ import asyncio
 import itertools
 import json
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -258,14 +259,52 @@ def _test_note(section: ServerConfig) -> str:
     return ""
 
 
+HIDDEN = "•••"  # what the screens show in place of a value that may be a credential
+# An argument whose flag names one of these words carries a value that may be a credential.
+_CREDENTIAL_FLAG = re.compile(r"key|token|secret|passw|auth|credential|bearer|cookie", re.IGNORECASE)
+_URL_CREDENTIALS = re.compile(r"(?P<scheme>[a-z][a-z0-9+.-]*://)[^/@\s]+@", re.IGNORECASE)
+
+
+def _hidden_args(args: Sequence[str]) -> tuple[tuple[str, ...], bool]:
+    """The arguments as the screens may show them, and whether any was hidden.
+
+    Hidden: the value of a flag that names a credential (`--api-key=v`, or `--token v`), and the user and password
+    of a URL (`https://user:pass@host`). Everything else is shown as written.
+    """
+    shown: list[str] = []
+    hidden = False
+    value_next = False
+    for arg in args:
+        if value_next:
+            shown.append(HIDDEN)
+            hidden, value_next = True, False
+            continue
+        masked = _URL_CREDENTIALS.sub(lambda m: f"{m.group('scheme')}{HIDDEN}@", arg)
+        flag, equals, _value = masked.partition("=")
+        if flag.startswith("-") and _CREDENTIAL_FLAG.search(flag):
+            if equals:
+                masked = f"{flag}={HIDDEN}"
+            else:
+                value_next = True
+        hidden = hidden or masked != arg
+        shown.append(masked)
+    return tuple(shown), hidden
+
+
 def _server(name: str, section: ServerConfig) -> ServerEntry:
+    """A `[servers.<name>]` section for the screens: no value of `env` and no credential in `args` is ever copied
+    here (any of them may be a credential kept in harness.toml); the names of the set variables are."""
+    args, args_hidden = _hidden_args(section.args)
     return ServerEntry(
         name=name,
         transport=Transport.STDIO,  # the harness runs stdio servers only (ADR-0038)
         adapter=section.adapter,
-        command=section.command,
-        args=tuple(section.args),
-        env=dict(section.env),
+        command=_URL_CREDENTIALS.sub(lambda m: f"{m.group('scheme')}{HIDDEN}@", section.command),
+        args=args,
+        env={},
+        env_set=tuple(section.env),
+        args_hidden=args_hidden,
+        testable=server_probe.attach_refusal(section) is None,
         toolsets=tuple(section.toolsets),
         program=section.product,
         third_party=section.adapter == "generic-mcp",
@@ -791,6 +830,7 @@ class LinkedGateway(NotLinkedGateway):
         except (sqlite3.Error, OSError) as exc:  # a journal being written: as list_runs reports it
             raise GatewayError(f"journal cannot be read: {exc}") from exc
         open_requests = [r for r in requests if r.resolution is None]
+        presented = self._exchange.sign_off_request(run_id)  # the sign-off as this session shows it
         inputs = tuple(r.request_id for r in open_requests if r.kind.startswith(_INPUT_KINDS))
         approvals = tuple(r.request_id for r in open_requests if not r.kind.startswith(_INPUT_KINDS))
         summary = _summary(view)
@@ -803,6 +843,7 @@ class LinkedGateway(NotLinkedGateway):
             approvals=approvals,
             inputs=inputs,
             awaiting_sign_off=any(r.kind == "sign_off" for r in open_requests),
+            sign_off_sha256=presented[1].shown_sha256 if presented is not None else "",
         )
 
     def servers(self) -> Sequence[ServerEntry]:
@@ -882,9 +923,23 @@ class LinkedGateway(NotLinkedGateway):
         if tuple(draft.toolsets) != existing:
             raise GatewayError(_PROFILE_REFUSAL)
         table = dict(section)
-        table["command"] = draft.command
-        table["args"] = list(draft.args)
-        table["env"] = dict(draft.env)
+        stored_env = section.get("env", {})
+        stored_env = stored_env if isinstance(stored_env, Mapping) else {}
+        # A variable the engineer did not retype keeps its stored value byte for byte; it was never shown.
+        env = {name: stored_env[name] for name in draft.keep_env if name in stored_env}
+        env |= {name: value for name, value in draft.env.items() if name not in draft.keep_env}
+        if draft.keep_args:
+            args = list(section.get("args", []))
+        elif any(HIDDEN in arg for arg in draft.args):
+            raise GatewayError("retype the hidden arguments, or leave every argument as it is shown")
+        else:
+            args = list(draft.args)
+        if HIDDEN in draft.command:
+            table["command"] = section.get("command", draft.command)
+        else:
+            table["command"] = draft.command
+        table["args"] = args
+        table["env"] = env
         try:
             settings.save_server(current, draft.name, table)
         except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
@@ -1257,6 +1312,7 @@ class LinkedGateway(NotLinkedGateway):
             fields=_input_fields(request),
             step_id="",
             asked_by=request.kind,
+            shown_sha256=answers.answer_sha256(request),  # what the ask card shows; an answer quotes it
         )
 
     def answer_approval(self, request_id: str, *, shown_sha256: str, approve: bool, reason: str, engineer: str) -> None:
@@ -1273,13 +1329,13 @@ class LinkedGateway(NotLinkedGateway):
             raise GatewayError(str(exc)) from exc
         self._exchange.store_answer(request_id, answer)
 
-    def answer_input(self, request_id: str, values: dict[str, str], engineer: str) -> None:
+    def answer_input(self, request_id: str, values: dict[str, str], engineer: str, *, shown_sha256: str) -> None:
         """Answer a presented input request: a data request takes the engineer's values, a choice their picks."""
         presented = self._exchange.presented_input(request_id)
         if presented is None:
             raise GatewayError(f"no open input {request_id} in this session: resume the run to show it again")
         request = presented[1]
-        shown = answers.answer_sha256(request)
+        shown = shown_sha256  # the hash the ask card drew; a stale one is refused
         try:
             if request.kind == "block":
                 answer = answers.data_answer(
@@ -1291,7 +1347,7 @@ class LinkedGateway(NotLinkedGateway):
             raise GatewayError(str(exc)) from exc
         self._exchange.store_answer(request_id, answer)
 
-    def sign_off(self, run_id: str, engineer: str, exceptions: dict[str, str]) -> None:
+    def sign_off(self, run_id: str, engineer: str, exceptions: dict[str, str], *, shown_sha256: str) -> None:
         """Sign off a run awaiting it: approve its presented sign-off request with the hash that was shown."""
         presented = self._exchange.sign_off_request(run_id)
         if presented is None:
@@ -1300,7 +1356,7 @@ class LinkedGateway(NotLinkedGateway):
             raise GatewayError("sign-off exceptions are not linked to the harness yet")
         request_id, request = presented
         try:
-            answer = answers.approval_answer(request, shown_sha256=request.shown_sha256, approve=True, by=engineer)
+            answer = answers.approval_answer(request, shown_sha256=shown_sha256, approve=True, by=engineer)
         except answers.AnswerRefusedError as exc:
             raise GatewayError(str(exc)) from exc
         self._exchange.store_answer(request_id, answer)

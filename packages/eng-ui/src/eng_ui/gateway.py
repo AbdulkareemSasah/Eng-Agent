@@ -233,6 +233,7 @@ class RunDetail:
     signed_by: str = ""
     signed_at: datetime | None = None
     goal: str = ""  # what the run is for, in the engineer's terms
+    sign_off_sha256: str = ""  # the hash of what the sign-off page shows; a sign-off must quote it
     tasks: tuple[RunTask, ...] = ()
 
     @property
@@ -310,6 +311,7 @@ class InputRequestView:
     fields: tuple[InputField, ...]
     step_id: str = ""
     asked_by: str = ""  # the decision point or step that asks
+    shown_sha256: str = ""  # the hash of the request as shown; an answer must quote it
 
 
 @dataclass(frozen=True)
@@ -381,6 +383,8 @@ class ServerDraft:
     headers: dict[str, str] = field(default_factory=dict)  # plain request headers of a remote server, never secrets
     toolsets: tuple[str, ...] = ()
     program: str = ""  # the host program it drives, if any
+    keep_env: tuple[str, ...] = ()  # variables whose stored value is kept as it is (it was never shown)
+    keep_args: bool = False  # the stored arguments are kept as they are (some were hidden when shown)
 
 
 @dataclass(frozen=True)
@@ -413,6 +417,11 @@ class ServerEntry:
     toolset_counts: tuple[tuple[str, int], ...] = ()
     catalog_commit: str = ""  # the server repository commit the toolset catalog comes from (demo data)
     test_note: str = ""  # why testing this server needs care, shown by its test button; "" when nothing is special
+    # Names of variables that hold a value the interface does not show (it may be a credential), and whether some
+    # arguments are hidden for the same reason; testable is false when the harness refuses to test the server.
+    env_set: tuple[str, ...] = ()
+    args_hidden: bool = False
+    testable: bool = True
 
     @property
     def drifted(self) -> bool:
@@ -687,10 +696,14 @@ class HarnessGateway(Protocol):
     def answer_approval(
         self, request_id: str, *, shown_sha256: str, approve: bool, reason: str, engineer: str
     ) -> None: ...
-    def answer_input(self, request_id: str, values: dict[str, str], engineer: str) -> None: ...
+    def answer_input(
+        self, request_id: str, values: dict[str, str], engineer: str, *, shown_sha256: str
+    ) -> None: ...  # shown_sha256: the hash of the request as the ask card showed it
     def attach_file(self, request_id: str, field: str, name: str, data: bytes) -> None: ...  # into the run folder
     def answer_reconcile(self, run_id: str, step_id: str, *, applied: bool, engineer: str) -> None: ...
-    def sign_off(self, run_id: str, engineer: str, exceptions: dict[str, str]) -> None: ...
+    def sign_off(
+        self, run_id: str, engineer: str, exceptions: dict[str, str], *, shown_sha256: str
+    ) -> None: ...  # shown_sha256: RunDetail.sign_off_sha256 as the sign-off page showed it
 
     # settings
     def set_default_mode(self, mode: PermissionMode) -> None: ...

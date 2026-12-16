@@ -176,6 +176,11 @@ def _check_value(label: str, raw: str, *, choices: Sequence[str], minimum: float
             raise GatewayError(f"{label}: above the maximum")
 
 
+def _shown_hash(*shown: object) -> str:
+    """The demo's hash of what a page shows; an answer quotes it, as the harness binds `shown_sha256`."""
+    return hashlib.sha256(repr(shown).encode("utf-8")).hexdigest()
+
+
 class DemoGateway(DemoSystem):
     """In-memory gateway with one run in each state. Actions change the in-memory state only."""
 
@@ -599,7 +604,10 @@ class DemoGateway(DemoSystem):
         moved = self._live.get(run_id)
         if moved is not None and time.monotonic() - moved >= LIVE_SECONDS:
             self.advance(run_id)
-        return self._details.get(run_id)
+        d = self._details.get(run_id)
+        if d is None or not d.awaiting_sign_off:
+            return d
+        return replace(d, sign_off_sha256=_shown_hash(run_id, d.checks))
 
     def previews(self, run_id: str | None = None) -> Sequence[PreviewSummary]:
         found = [p.summary for p in self._previews.values() if run_id is None or p.summary.run_id == run_id]
@@ -612,7 +620,8 @@ class DemoGateway(DemoSystem):
         return self._approvals.get(request_id)
 
     def input_request(self, request_id: str) -> InputRequestView | None:
-        return self._inputs.get(request_id)
+        view = self._inputs.get(request_id)
+        return None if view is None else replace(view, shown_sha256=_shown_hash(view.title, view.fields))
 
     def audit(self, run_id: str | None = None) -> Sequence[AuditEntry]:
         rows = [e for e in self._audit if run_id is None or e.run_id == run_id]
@@ -916,10 +925,12 @@ class DemoGateway(DemoSystem):
         self._refresh_pending(view.run_id)
         self._log(view.run_id, "journal", "answer", f"{'approved' if approve else 'rejected'} {request_id} by {name}")
 
-    def answer_input(self, request_id: str, values: dict[str, str], engineer: str) -> None:
+    def answer_input(self, request_id: str, values: dict[str, str], engineer: str, *, shown_sha256: str) -> None:
         view = self._inputs.get(request_id)
         if view is None:
             raise GatewayError(f"no input request {request_id}")
+        if shown_sha256 != _shown_hash(view.title, view.fields):
+            raise GatewayError("the page was shown for another version of this request: open it again")
         for f in view.fields:
             raw = values.get(f.name, "").strip()
             if not f.required and not raw:
@@ -964,10 +975,12 @@ class DemoGateway(DemoSystem):
         self._refresh_pending(run_id)
         self._log(run_id, "journal", "answer", f"{step_id} {'applied' if applied else 'not applied'}, said {name}")
 
-    def sign_off(self, run_id: str, engineer: str, exceptions: dict[str, str]) -> None:
+    def sign_off(self, run_id: str, engineer: str, exceptions: dict[str, str], *, shown_sha256: str) -> None:
         d = self._detail(run_id)
         if not d.awaiting_sign_off:
             raise GatewayError("nothing to sign off")
+        if shown_sha256 != _shown_hash(run_id, d.checks):
+            raise GatewayError("the page was shown for another version of this request: open it again")
         name = self._engineer(engineer)
         for check in d.checks:
             if check.verdict is not Verdict.PASSED and not exceptions.get(check.check_id, "").strip():

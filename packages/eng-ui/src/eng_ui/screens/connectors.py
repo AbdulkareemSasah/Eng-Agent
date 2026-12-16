@@ -38,12 +38,6 @@ from eng_ui.screens._common import (
     table,
 )
 
-# The harness's attach refusal (`eng_harness.server_probe.ATTACH_REFUSAL`), repeated here because only
-# `eng_ui.harness_link` may import the harness; a server with this note may not be tested from this screen.
-_ATTACH_REFUSAL = (
-    "a server that attaches to a running program cannot be tested from here: a run could bind the same instance"
-)
-
 
 def _where(entry: ServerEntry) -> str:
     return entry.url if entry.transport.remote else entry.command
@@ -67,7 +61,7 @@ def _server_row(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object
             if entry.drifted:
                 ui.label(ctx.tr("server.drifted")).classes("eng-small is-error")
             if entry.test_note:
-                note(entry.test_note, kind="error" if entry.test_note == _ATTACH_REFUSAL else "warn")
+                note(entry.test_note, kind="error" if not entry.testable else "warn")
         with ui.column().classes("items-end gap-1"):
             conn_badge(ctx, entry.state.value)
             if entry.checked_at is not None:
@@ -84,7 +78,7 @@ def _server_row(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object
             small=True,
             on_click=lambda: act(ctx, lambda: gw.test_server(entry.name), refresh),
         ).mark(f"test-{entry.name}")
-        if entry.test_note == _ATTACH_REFUSAL:
+        if not entry.testable:
             test_button.disable()
         button(ctx.tr("open"), kind="ghost", small=True, on_click=go(f"/connectors/{entry.name}")).mark(
             f"open-{entry.name}"
@@ -163,7 +157,8 @@ def _form(ctx: UiContext, entry: ServerEntry | None) -> None:
         env = (
             ui.textarea(
                 ctx.tr("server.env"),
-                value="" if entry is None else "\n".join(f"{k}={v}" for k, v in entry.env.items()),
+                # a variable whose value is not shown is listed by its name alone; saving keeps its stored value
+                value="" if entry is None else "\n".join([*(f"{k}={v}" for k, v in entry.env.items()), *entry.env_set]),
             )
             .props("outlined autogrow")
             .classes("w-full eng-mono-input")
@@ -186,6 +181,11 @@ def _form(ctx: UiContext, entry: ServerEntry | None) -> None:
         )
         for field in (command, args, env):
             field.bind_visibility_from(transport, "value", value=Transport.STDIO.value)
+        if entry is not None and entry.args_hidden:
+            args.disable()  # some arguments carry a hidden value: they are kept as stored
+            note(ctx.tr("server.args_hidden"), kind="info")
+        if entry is not None and entry.env_set:
+            note(ctx.tr("server.env_hidden"), kind="info")
         http_note = note(ctx.tr("server.http_note"), kind="warn")
         for shown in (url, headers, http_note):
             shown.bind_visibility_from(transport, "value", backward=_is_remote)
@@ -214,6 +214,10 @@ def _form(ctx: UiContext, entry: ServerEntry | None) -> None:
                 command=str(command.value or ""),
                 args=lines(args.value),
                 env=pairs(env.value),
+                keep_env=tuple(
+                    n for n, v in pairs(env.value).items() if entry is not None and n in entry.env_set and not v
+                ),
+                keep_args=entry is not None and entry.args_hidden,
                 url=str(url.value or ""),
                 headers=header_pairs(headers.value),
                 toolsets=tuple(t.strip() for t in str(toolsets.value or "").split(",") if t.strip()),
@@ -527,7 +531,7 @@ def connector(ctx: UiContext, name: str) -> None:
                 icon="network_check",
                 on_click=lambda: act(ctx, lambda: gw.test_server(name), body.refresh),
             ).mark("server-test")
-            if entry.test_note == _ATTACH_REFUSAL:
+            if not entry.testable:
                 test_button.disable()
             button(
                 ctx.tr("remove"),
@@ -538,7 +542,7 @@ def connector(ctx: UiContext, name: str) -> None:
                 ),
             ).mark("server-remove")
         if entry.test_note:
-            note(entry.test_note, kind="error" if entry.test_note == _ATTACH_REFUSAL else "warn")
+            note(entry.test_note, kind="error" if not entry.testable else "warn")
         if entry.error:
             note(entry.error, kind="error")
         if entry.third_party:

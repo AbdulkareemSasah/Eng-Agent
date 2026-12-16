@@ -125,7 +125,7 @@ class NotLinkedGateway:
     def answer_approval(self, request_id: str, *, shown_sha256: str, approve: bool, reason: str, engineer: str) -> None:
         raise not_linked("answer_approval")
 
-    def answer_input(self, request_id: str, values: dict[str, str], engineer: str) -> None:
+    def answer_input(self, request_id: str, values: dict[str, str], engineer: str, *, shown_sha256: str) -> None:
         raise not_linked("answer_input")
 
     def attach_file(self, request_id: str, field: str, name: str, data: bytes) -> None:
@@ -134,7 +134,7 @@ class NotLinkedGateway:
     def answer_reconcile(self, run_id: str, step_id: str, *, applied: bool, engineer: str) -> None:
         raise not_linked("answer_reconcile")
 
-    def sign_off(self, run_id: str, engineer: str, exceptions: dict[str, str]) -> None:
+    def sign_off(self, run_id: str, engineer: str, exceptions: dict[str, str], *, shown_sha256: str) -> None:
         raise not_linked("sign_off")
 
     def set_default_mode(self, mode: PermissionMode) -> None:

@@ -129,6 +129,7 @@ def sign_off(ctx: UiContext, run_id: str) -> None:
     if checks:
         section(ctx.tr("signoff.checks"))
         checks_table(ctx, checks)
+    shown = detail.sign_off_sha256
     reasons: dict[str, ui.textarea] = {}
     with card(raised=True).classes("max-w-2xl q-mt-md"):
         if exceptions:
@@ -149,6 +150,7 @@ def sign_off(ctx: UiContext, run_id: str) -> None:
                     run_id,
                     str(engineer.value or ""),
                     {check_id: str(box.value or "") for check_id, box in reasons.items()},
+                    shown_sha256=shown,  # the hash of what this page drew, never looked up at the click
                 )
             except GatewayError as exc:
                 notify_error(str(exc))
