@@ -1,0 +1,46 @@
+# Lane 15 CI probe (do not merge): fail rate of tests seen failing in some Linux runs and not others.
+name: probe-l15-flaky
+
+on:
+  pull_request:
+    branches: [build/v1]
+
+permissions:
+  contents: read
+
+jobs:
+  repeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        test:
+          - tests/replay/test_etabs_resume.py::test_resume_after_working_copy_before_copy_binding
+          - tests/replay/test_footing_replay.py::test_safe_stage_cuts_180_and_193_resume
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./tools/eng-dev-gate/actions/setup
+      - name: Run the test alone 20 times
+        shell: bash
+        working-directory: packages/eng-harness
+        run: |
+          set +e
+          fails=0
+          for i in $(seq 1 20); do
+            timeout 900 uv run pytest -c pyproject.toml -p no:cacheprovider -q -rfE "${{ matrix.test }}" > "/tmp/run-$i.txt" 2>&1
+            rc=$?
+            echo "run $i exit $rc: $(tail -1 /tmp/run-$i.txt)"
+            if [ $rc -ne 0 ]; then
+              fails=$((fails + 1))
+              if [ ! -f /tmp/first-failure.txt ]; then cp "/tmp/run-$i.txt" /tmp/first-failure.txt; fi
+            fi
+          done
+          echo "FAIL RATE: $fails of 20 for ${{ matrix.test }}"
+          if [ -f /tmp/first-failure.txt ]; then
+            echo "===== first failure output ====="
+            tail -150 /tmp/first-failure.txt
+          fi
+          exit 0
