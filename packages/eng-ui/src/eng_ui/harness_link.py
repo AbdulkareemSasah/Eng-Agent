@@ -21,6 +21,13 @@ from eng_harness.basis import SetupSection
 from eng_harness.block import WorkflowDef, discover
 from eng_harness.errors import JournalIntegrityError
 from eng_harness.journal import RunView, StepView
+from eng_harness.providers import (
+    CredentialStore,
+    DecisionProviderConfig,
+    KeyringCredentialStore,
+    LLMProviderConfig,
+    key_status,
+)
 from eng_harness.servers import ConfigError, ServerConfig, load_servers_config
 from eng_harness.templates import TemplateInvalid
 
@@ -30,6 +37,8 @@ from eng_ui.gateway import (
     ConnState,
     GatewayError,
     PermissionMode,
+    ProviderKind,
+    ProviderView,
     RunDetail,
     RunState,
     RunSummary,
@@ -175,6 +184,32 @@ def _server(name: str, section: ServerConfig) -> ServerEntry:
     )
 
 
+_STORE_DOWN = "credential_store"  # spec 0009 ProviderErrorCode.CREDENTIAL_STORE
+
+
+def _provider(section: DecisionProviderConfig | LLMProviderConfig, store: CredentialStore) -> ProviderView:
+    """One `[providers.*]` table; whether its key is set comes from `key_status`, which never returns the key."""
+    status = key_status(store, section.key_ref) if section.key_ref is not None else "key absent"
+    if isinstance(section, DecisionProviderConfig):
+        kind = ProviderKind.TYPESAFE if section.backend == "typesafe" else ProviderKind.OPENAI_COMPATIBLE
+        max_output = None
+    else:
+        kind = ProviderKind.OPENAI_COMPATIBLE  # spec 0009 names the OpenAI-compatible style only
+        max_output = section.max_output_tokens
+    return ProviderView(
+        name=section.name,
+        base_url=section.base_url,
+        model=section.model,
+        key_stored=status == "key present",
+        kind=kind,
+        model_version=section.model_version,
+        request_timeout_ms=section.request_timeout_ms,
+        max_output_tokens=max_output,
+        local=section.local,
+        error=_STORE_DOWN if status == "credential store unavailable" else "",
+    )
+
+
 class LinkedGateway(NotLinkedGateway):
     """`HarnessGateway` over eng-harness. Served so far: `workspace`, `workflows` (docs/linking.md item 3),
     `stop_modes` and `request_stop` (item 1), `runs` and `run` (item 2, journal reads), and `servers` and `server`,
@@ -182,9 +217,10 @@ class LinkedGateway(NotLinkedGateway):
 
     STOP_ORIGIN: ClassVar[runs.StopOrigin] = "interface"  # who asks, in stop.json (spec 0006 4.4.8)
 
-    def __init__(self, environ: Mapping[str, str] | None = None) -> None:
+    def __init__(self, environ: Mapping[str, str] | None = None, *, credentials: CredentialStore | None = None) -> None:
         """``environ`` names the workspace (``ENG_WORKSPACE``) as for the command line; the process's by default."""
         self._environ = dict(os.environ if environ is None else environ)
+        self._credentials: CredentialStore = credentials or KeyringCredentialStore()
         self._services = runs.production_services()  # the command line's collaborators: the same clock and ids
 
     def _config_path(self) -> Path | None:
@@ -248,6 +284,17 @@ class LinkedGateway(NotLinkedGateway):
         except ConfigError as exc:
             raise GatewayError(str(exc)) from exc
         return [_server(name, section) for name, section in config.servers.items()]
+
+    def providers(self) -> Sequence[ProviderView]:
+        """The `[providers.decision]` and `[providers.llm]` tables, read only; a key's value never reaches here."""
+        path = self._config_path()
+        if path is None:
+            return []
+        try:
+            config = runs.load_providers(self._services, runs.load_config(path))
+        except (runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        return [_provider(section, self._credentials) for section in (config.decision, config.llm) if section]
 
     def server(self, name: str) -> ServerEntry | None:
         return next((s for s in self.servers() if s.name == name), None)
