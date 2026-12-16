@@ -12,7 +12,6 @@ stand's in-memory host. Every value is synthetic.
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import hashlib
 import json
 import sys
@@ -20,6 +19,10 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
+from eng_contract.ids import FixedClock, SeededIdSource
+from eng_contract.store import ResultStore
+
+from eng_harness._kinds import HARNESS_KINDS
 from eng_harness.adapters import build_ports
 from eng_harness.adapters.revit import revit_allowlist
 from eng_harness.cli._config import load_config
@@ -38,6 +41,34 @@ FAKES = Path(__file__).resolve().parents[2] / "fakes"
 FAKE_ETABS = FAKES / "etabs_mcp" / "server.py"
 FAKE_REVIT = FAKES / "sasaah_revit" / "server.py"
 ETABS_COMMIT = "cfa7b2b0b660bb182163efa8787a02d141de4961"  # the pinned etabs-mcp commit (plan 0016 T1)
+
+
+class _SimulatedCrash(BaseException):
+    """A process crash injected through the progress sink; `BaseException` so the engine does not swallow it."""
+
+
+class _CrashSink:
+    """Progress sink that crashes the run right after the named step's `step_completed` is committed."""
+
+    def __init__(self, step_name: str) -> None:
+        self.step_name = step_name
+        self.names: dict[str | None, str] = {}
+        self.fired = False
+
+    def emit(self, event: Any) -> None:
+        payload = event.payload
+        if isinstance(payload, ev.StepStarted):
+            self.names[event.path] = payload.name
+        elif isinstance(payload, ev.StepCompleted) and self.names.get(event.path) == self.step_name:
+            self.fired = True
+            raise _SimulatedCrash(self.step_name)
+
+
+def _is_crash(error: BaseException) -> bool:
+    """Whether `error` is the simulated crash, possibly wrapped by a server task group on exit."""
+    if isinstance(error, _SimulatedCrash):
+        return True
+    return isinstance(error, BaseExceptionGroup) and any(_is_crash(item) for item in error.exceptions)
 
 
 def _q(value: str) -> str:
@@ -279,7 +310,9 @@ class _Rig:
         self.revit_file = tmp_path / REVIT_NAME
         self.revit_file.write_bytes(b"synthetic revit model")
         self.etabs_control = tmp_path / "etabs-control.json"
-        self.etabs_control.write_text(json.dumps({"faults": [], "seed": _etabs_seed()}), encoding="utf-8")
+        self.etabs_control.write_text(
+            json.dumps({"faults": [], "seed": _etabs_seed(), "persist_model": True}), encoding="utf-8"
+        )
         self.revit_control = tmp_path / "revit-control.json"
         self.revit_control.write_text(
             json.dumps({"faults": [], "seed": _revit_seed(self.revit_file)}), encoding="utf-8"
@@ -322,30 +355,188 @@ class _Rig:
         self.closes: list[tuple[str, tuple[str, ...]]] = []
 
     def record(self) -> None:
-        """Record each child manager's call boundary, and the composite's leases and closes."""
-        for name, child in self.children.items():
+        """Record the first generation's call boundaries, leases and closes."""
+        self.record_on(
+            self.ports, self.children, self.sent, self.leases, self.closes, opener=self.children["etabs_mcp"].host_port
+        )
+
+    @staticmethod
+    def record_on(
+        ports: Any,
+        children: dict[str, Any],
+        sent: dict[str, list[tuple[str, dict[str, Any]]]],
+        leases: list[str],
+        closes: list[tuple[str, tuple[str, ...]]],
+        opener: Any = None,
+    ) -> None:
+        """Record each child manager's call boundary, and the composite's leases and closes, into `sent`.
+
+        With `opener` (the ETABS child host port), the first `etabs` lease opens the ETABS original before
+        the lease is taken: the engine binds a model before its first step, so the caller must hold it open,
+        and opening it before `engine.start` would create the run folder that `start` refuses to reuse for
+        a supplied run id. Leasing happens after that check, inside the run.
+        """
+        for name, child in children.items():
             send = child.servers.call
 
             async def record(
                 server: str, role: str, tool: str, arguments: Any, effect: Any, _send: Any = send, _name: str = name
             ) -> Any:
-                self.sent[_name].append((tool, dict(arguments)))
+                sent[_name].append((tool, dict(arguments)))
                 return await _send(server, role, tool, arguments, effect)
 
             child.servers.call = record
-        host = self.ports.host_port
+        host = ports.host_port
         acquire, close_started = host.acquire, host.close_started
+        opened = {"done": False}
 
         async def acquire_rec(host_key: str, _acquire: Any = acquire) -> Any:
-            self.leases.append(host_key)
+            if opener is not None and host_key == "etabs" and not opened["done"]:
+                opened["done"] = True
+                await opener.open_original(ETABS_NAME)
+            leases.append(host_key)
             return await _acquire(host_key)
 
         async def close_rec(host_key: str, instances: Any, _close: Any = close_started) -> None:
-            self.closes.append((host_key, tuple(item.instance_id for item in instances)))
+            closes.append((host_key, tuple(item.instance_id for item in instances)))
             await _close(host_key, instances)
 
         host.acquire = acquire_rec
         host.close_started = close_rec
+
+    def make_engine(
+        self,
+        tool: Any,
+        host: Any,
+        *,
+        store: Any = None,
+        clock: Any = None,
+        ids: Any = None,
+        progress: Any = None,
+    ) -> Any:
+        """An engine over the stand's scripted engineer, wired to the given real tool and host ports."""
+        from eng_harness._calc._approvals import ApprovalsFile
+        from eng_harness._calc._port import CalcSettings, HarnessCalcPort
+        from eng_harness.basis import StoreBasisPort
+        from eng_harness.block import Registry
+        from eng_harness.calcs import REGISTRY
+        from eng_harness.decisions import Cascade, LabelStore
+        from eng_harness.decisions._points import discover
+        from eng_harness.decisions._policy import DecisionSettings
+        from eng_harness.engine import Engine, EnginePorts, EngineSettings, rule_guard
+        from eng_harness.ports import RunClass
+        from eng_harness.workflows.column_design import column_revit_update
+
+        stand = self.stand
+        store = stand.store if store is None else store
+        clock = stand.clock if clock is None else clock
+        ids = stand.ids if ids is None else ids
+        calc = HarnessCalcPort(
+            REGISTRY,
+            ApprovalsFile.model_validate({"schema": 1, "approvals": [], "withdrawn": []}),
+            store,
+            CalcSettings(max_items=10_000),
+            RunClass.TRIAL,
+            clock,
+            ids,
+        )
+        labels = LabelStore(stand.workspace.root.parent, DecisionSettings(), clock, ids)
+        stand.labels.append(labels)
+        cascade = Cascade(
+            discover(),
+            DecisionSettings(),
+            labels,
+            clock=clock,
+            monotonic=lambda: 0.0,
+            rule_guard=rule_guard,
+            max_concurrent_decisions=EngineSettings().max_concurrent_decisions,
+        )
+        ports = EnginePorts(
+            tool=tool,
+            host=host,
+            calc=calc,
+            basis=StoreBasisPort(store),
+            approvals=stand.approvals,
+            inputs=stand.inputs,
+            decision=cascade,
+            progress=progress,
+        )
+        return Engine(stand.workspace, Registry((column_revit_update,)), ports, store, EngineSettings(), clock, ids)
+
+    def fresh_generation(self) -> tuple[ResultStore, FixedClock, SeededIdSource]:
+        """Fresh clock, ids and store over the same workspace, for a brand-new port generation."""
+        clock = FixedClock(1_700_000_000_000, 1)
+        ids = SeededIdSource(b"b292-resume-" + self.tmp_path.name.encode(), clock)
+        return ResultStore(self.stand.workspace, HARNESS_KINDS, ids, clock), clock, ids
+
+    def fresh_ports(self, store: ResultStore, clock: FixedClock, ids: SeededIdSource) -> tuple[Any, dict[str, Any]]:
+        """Brand-new `build_ports` over the same `harness.toml` sections and the same run folder."""
+        ports = build_ports(
+            self.config,
+            self.stand.workspace,
+            store,
+            self.run_dir,
+            clock,
+            ids,
+            inspector=_combined_inspector(self.tmp_path / "safe-control.json"),
+            launcher=platform_launcher(platform_inspector()),
+            lock_dir=self.tmp_path / "locks",
+            files={ETABS_NAME: self.etabs_file, REVIT_NAME: self.revit_file},
+        )
+        children = dict(zip(self.config.servers, ports._children, strict=True))
+        return ports, children
+
+    async def drive(self, engine: Any, outcome: Any) -> Any:
+        """Answer every pause of `outcome` until the run ends, as the stand's play loop does."""
+        stand = self.stand
+        for _ in range(60):
+            if outcome.status is not RunStatus.PAUSED:
+                return outcome
+            [pending] = outcome.pending
+            shown = stand.shown(pending)
+            from eng_harness.ports import ApprovalRequest
+
+            if isinstance(shown, ApprovalRequest):
+                stand.approvals.script(shown.request_id, stand.answer_approval(shown))
+            else:
+                assert stand.decisions, shown
+                stand.inputs.script(shown.request_id, stand.choose(shown, stand.decisions.pop(0)))
+            outcome = await engine.resume(outcome.run_id)
+        raise AssertionError(f"pause budget exceeded: {outcome}")
+
+    async def crash_generation(self, step_name: str) -> None:
+        """Run the first generation until the crash sink fires after `step_name` completes, then stop its servers.
+
+        Pauses on the way (the engine's pre-write approvals) are answered as the happy path answers them; the
+        crash then unwinds whichever `start` or `resume` call commits the target step.
+        """
+        await self.seal_design_record()
+        sink = _CrashSink(step_name)
+        try:
+            async with self.ports:
+                engine = self.make_engine(self.ports.tool_port, self.ports.host_port, progress=sink)
+                await self.drive(engine, await engine.start(self.stand.request()))
+        except BaseException as error:
+            if not _is_crash(error):
+                raise
+        assert sink.fired, step_name
+
+    async def resume_generation(self) -> Any:
+        """Resume on brand-new ports over the persisted journal and adapter state; record its calls separately."""
+        store, clock, ids = self.fresh_generation()
+        ports, children = self.fresh_ports(store, clock, ids)
+        self.resume_sent: dict[str, list[tuple[str, dict[str, Any]]]] = {name: [] for name in self.config.servers}
+        self.resume_leases: list[str] = []
+        self.resume_closes: list[tuple[str, tuple[str, ...]]] = []
+        self.record_on(ports, children, self.resume_sent, self.resume_leases, self.resume_closes)
+        async with ports:
+            # The caller re-opens the ETABS original on the fresh port, as on the first generation: the
+            # journal owns the crashed session's instance, and the resume rebinds the model to the new
+            # instance the fresh fake server attaches to (the persisted snapshot keeps it openable).
+            await children["etabs_mcp"].host_port.open_original(ETABS_NAME)
+            engine = self.make_engine(ports.tool_port, ports.host_port, store=store, clock=clock, ids=ids)
+            outcome = await engine.resume(self.stand.run_id)
+            return await self.drive(engine, outcome)
 
     def calc(self) -> Any:
         """The harness calc port over the stand's store, as `Stand.engine` builds it."""
@@ -409,30 +600,11 @@ def test_update_by_reference_two_sections(tmp_path: Path) -> None:
     async def body() -> Any:
         await rig.seal_design_record()
         async with rig.ports:
-            # The engine binds a model only when a host instance already holds it open, so the caller
-            # opens the ETABS original first (the edit-cycle rigs' pattern). Opening persists adapter
-            # state under the ports' run folder, so the engine draws its own run id for the journal;
-            # the Revit read-back tolerance reads the basis from the journal header, so point its
-            # folder at the journal once the run id is known.
-            await rig.children["etabs_mcp"].host_port.open_original(ETABS_NAME)
-            engine = stand.engine()
-            engine._ports = dataclasses.replace(engine._ports, tool=rig.ports.tool_port, host=rig.ports.host_port)
-            outcome = await engine.start(stand.request().model_copy(update={"run_id": None}))
-            rig.children["revit"].host_port._tolerance._run_dir = rig.stand.workspace.root / "runs" / outcome.run_id
-            for _ in range(60):
-                if outcome.status is not RunStatus.PAUSED:
-                    return outcome
-                [pending] = outcome.pending
-                shown = stand.shown(pending)
-                from eng_harness.ports import ApprovalRequest
-
-                if isinstance(shown, ApprovalRequest):
-                    stand.approvals.script(shown.request_id, stand.answer_approval(shown))
-                else:
-                    assert stand.decisions, shown
-                    stand.inputs.script(shown.request_id, stand.choose(shown, stand.decisions.pop(0)))
-                outcome = await engine.resume(outcome.run_id)
-            raise AssertionError(f"pause budget exceeded: {outcome}")
+            # `stand.request()` carries the run id `build_ports` was given, so the Revit read-back
+            # tolerance reads the basis from the journal header in that folder with no patching; the
+            # recorded first `etabs` lease opens the ETABS original (see `_Rig.record_on`).
+            engine = rig.make_engine(rig.ports.tool_port, rig.ports.host_port)
+            return await rig.drive(engine, await engine.start(stand.request()))
 
     try:
         outcome = asyncio.run(body())
@@ -497,6 +669,21 @@ def test_update_by_reference_two_sections(tmp_path: Path) -> None:
     assert all(ids == () for _key, ids in rig.closes)  # attach starts none; Revit starts none
 
     # The Revit fake's persisted model shows the writes: col-3001 on the new C500x500 type at 500 mm.
+    _assert_final_revit_model(rig)
+
+
+_R7_WRITES = [
+    "revit_duplicate_family_type",
+    "revit_change_element_type",
+    "revit_change_element_type",
+    "revit_set_type_parameter_values",
+    "revit_set_type_parameter_values",
+]
+_WRITE_TOOLS = frozenset(_R7_WRITES)
+
+
+def _assert_final_revit_model(rig: _Rig) -> None:
+    """The Revit fake's persisted model: col-3001 on C500x500, col-3002 on the existing C450x450."""
     control = json.loads(rig.revit_control.read_text(encoding="utf-8"))
     model = control.get("model") or control.get("seed") or {}
     types = {row["name"]: row for row in model.get("types", [])}
@@ -504,3 +691,110 @@ def test_update_by_reference_two_sections(tmp_path: Path) -> None:
     elements = {row["unique_id"]: row for row in model.get("elements", [])}
     assert types[elements["col-3001"]["type_name"]]["name"] == "C500x500"
     assert types[elements["col-3002"]["type_name"]]["name"] == "C450x450"
+
+
+def _assert_completed(rig: _Rig, outcome: Any) -> None:
+    """The resumed run's output: two written elements, unsaved Revit document, signed, read-back PASS."""
+    assert outcome.status is RunStatus.COMPLETED, outcome
+    assert outcome.output is not None
+    assert outcome.output.written == 2
+    assert outcome.output.revit_unsaved is True
+    assert outcome.output.signed is True
+    assert outcome.output.readback is not None
+    assert rig.stand.store.payload(outcome.output.readback.ref)["status"] == "PASS"
+
+
+def _both_generations(rig: _Rig) -> tuple[list[str], list[str]]:
+    """The tool names each fake received across the crashed and resumed generations, per section."""
+    etabs_tools = [tool for tool, _args in rig.sent["etabs_mcp"] + rig.resume_sent["etabs_mcp"]]
+    revit_tools = [tool for tool, _args in rig.sent["revit"] + rig.resume_sent["revit"]]
+    return etabs_tools, revit_tools
+
+
+def _assert_routing_and_leases(rig: _Rig, etabs_tools: list[str], revit_tools: list[str]) -> None:
+    """ETABS reads only on `etabs_mcp`, Revit writes only on `revit` in R7 order, leases and closes per section."""
+    assert any(tool.startswith("etabs_list_") for tool in etabs_tools)
+    assert not any(tool.startswith("revit_") for tool in etabs_tools)
+    assert not any(tool.startswith("etabs_") for tool in revit_tools)
+    writes = [tool for tool in revit_tools if tool in _WRITE_TOOLS]
+    assert writes == _R7_WRITES
+    assert set(rig.leases + rig.resume_leases) >= {"etabs", "revit"}
+    closes = rig.closes + rig.resume_closes
+    assert {key for key, _ids in closes} <= {"etabs", "revit"}
+    assert all(ids == () for _key, ids in closes)  # attach starts none; Revit starts none
+
+
+def _run_crash_resume(rig: _Rig, step_name: str) -> Any:
+    """Crash the first generation after `step_name`, then resume to completion on brand-new ports."""
+
+    async def body() -> Any:
+        await rig.crash_generation(step_name)
+        return await rig.resume_generation()
+
+    try:
+        return asyncio.run(body())
+    finally:
+        for store in rig.stand.labels:
+            store.close()
+        rig.stand.labels.clear()
+
+
+def test_update_crash_and_resume_in_etabs_part(tmp_path: Path) -> None:
+    """Crash after the ETABS read completes; a fresh generation resumes and writes both columns."""
+    rig = _Rig(tmp_path)
+    rig.record()
+    outcome = _run_crash_resume(rig, "etabs_read_model_state")
+    _assert_completed(rig, outcome)
+    etabs_tools, revit_tools = _both_generations(rig)
+    _assert_routing_and_leases(rig, etabs_tools, revit_tools)
+    _assert_final_revit_model(rig)
+
+
+def test_update_crash_and_resume_after_revit_open_model(tmp_path: Path) -> None:
+    """Crash after `revit_open_model`; the resumed generation replays it from the journal, never re-opens."""
+    rig = _Rig(tmp_path)
+    rig.record()
+
+    async def body() -> Any:
+        await rig.crash_generation("revit_open_model")
+        # The open persisted its bindings and ledger before the crash, on the run folder itself.
+        assert (rig.run_dir / "adapter" / "revit-bindings.json").is_file()
+        assert (rig.run_dir / "adapter" / "ops.jsonl").is_file()
+        return await rig.resume_generation()
+
+    try:
+        outcome = asyncio.run(body())
+    finally:
+        for store in rig.stand.labels:
+            store.close()
+        rig.stand.labels.clear()
+    _assert_completed(rig, outcome)
+    etabs_tools, revit_tools = _both_generations(rig)
+    assert revit_tools.count("revit_open_model") == 1
+    _assert_routing_and_leases(rig, etabs_tools, revit_tools)
+    _assert_final_revit_model(rig)
+
+
+def test_update_crash_and_resume_in_revit_writes(tmp_path: Path) -> None:
+    """Crash after the type duplication; no R7 write is applied twice across the two generations."""
+    rig = _Rig(tmp_path)
+    rig.record()
+    outcome = _run_crash_resume(rig, "revit_duplicate_family_type")
+    _assert_completed(rig, outcome)
+    etabs_tools, revit_tools = _both_generations(rig)
+    assert revit_tools.count("revit_duplicate_family_type") == 1
+    _assert_routing_and_leases(rig, etabs_tools, revit_tools)
+    # Each R7 write was journaled once, under its own op id, and the shared ledger kept all of them unique.
+    write_steps = [
+        e.payload
+        for e in rig.events(outcome.run_id)
+        if isinstance(e.payload, ev.StepStarted) and e.payload.kind == "tool" and e.payload.name in _WRITE_TOOLS
+    ]
+    assert [step.name for step in write_steps] == _R7_WRITES
+    op_ids = [step.op_id for step in write_steps]
+    assert None not in op_ids
+    assert len(set(op_ids)) == len(op_ids)
+    ledger = rig.run_dir / "adapter" / "ops.jsonl"
+    ledger_op_ids = [json.loads(line)["op_id"] for line in ledger.read_text(encoding="utf-8").splitlines() if line]
+    assert len(set(ledger_op_ids)) == len(ledger_op_ids)
+    _assert_final_revit_model(rig)
