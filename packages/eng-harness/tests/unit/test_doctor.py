@@ -657,16 +657,23 @@ def _write_etabs(
     version: str,
     lock: str = "1" * 64,
     host_key: str = "etabs",
+    project: str | None = None,
 ) -> None:
     """Minimal `[servers.etabs_mcp]` section (spec 0016 section 4.2)."""
+    serve_args = (
+        f'["run", "--project", {json.dumps(project)}, "etabs-mcp", "serve", "--toolsets", "core,read", '
+        '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"]'
+        if project is not None
+        else '["serve", "--toolsets", "core,read", "--timeout-fast", "10", "--timeout-normal", "60", '
+        '"--timeout-long", "7200"]'
+    )
     path.write_text(
         "\n".join(
             [
                 "[servers.etabs_mcp]",
                 'adapter = "etabs-mcp"',
                 f"command = {json.dumps(command)}",
-                'args = ["serve", "--toolsets", "core,read", "--timeout-fast", "10", "--timeout-normal", "60", '
-                '"--timeout-long", "7200"]',
+                f"args = {serve_args}",
                 "client_grace_s = 5",
                 "max_restarts_per_run = 1",
                 "shutdown_grace_s = 5",
@@ -1155,6 +1162,86 @@ def test_sap2000_mcp_pinned_build_reads_the_project_checkout(tmp_path: Path) -> 
     assert ".git" in no_git
 
 
+def test_etabs_mcp_pinned_build_reads_the_checkout(tmp_path: Path) -> None:
+    """Lane 20: the ETABS pinned-build row compares the entry-point/`--project` checkout HEAD and
+    `uv.lock` with the pin (fail closed outside a checkout), warns for an interpreter section,
+    and still runs under `--no-servers`."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
+
+    checkout, head, lock = _git_checkout(tmp_path / "etabs-checkout")
+    entry = checkout / ".venv" / "Scripts" / "etabs-mcp.exe"
+    entry.parent.mkdir(parents=True)
+    entry.write_bytes(b"")
+    allow = etabs_mcp_allowlist().model_copy(update={"sasaah_commit": head})
+    install = tmp_path / "ETABS"
+    install.mkdir()
+    home = tmp_path / "home"
+    config = tmp_path / "harness.toml"
+    schemas, status = _etabs_schemas(), _etabs_status()
+
+    def run_with(*, no_servers: bool = False) -> tuple[int, str]:
+        facts = {("etabs_mcp", "main"): doctor.RoleFacts(dict(schemas), status, None)}
+        hosts = _NeverRoles() if no_servers else _Roles(facts)
+        deps = _deps(
+            doctor,
+            home,
+            programs=_Dirs({str(install)}),
+            roles=hosts,
+            allowlist_for=lambda _adapter: allow,
+            inspector=_Procs({}),
+        )
+        return _run(doctor, config, deps, json_output=False, show_paths=False, no_servers=no_servers)
+
+    _write_etabs(config, str(entry), str(install), commit=head, version="0.1.0", lock=lock)
+    code, table = run_with()
+    assert code == 0, table
+    assert "ok | ETABS pinned build etabs_mcp |" in table
+
+    code, table = run_with(no_servers=True)
+    assert code == 0, table
+    assert "ok | ETABS pinned build etabs_mcp |" in table
+
+    _write_etabs(config, str(entry), str(install), commit="0" * 40, version="0.1.0", lock=lock)
+    # The allowlist follows the section pin, so only the checkout comparison can fail the row.
+    allow = allow.model_copy(update={"sasaah_commit": "0" * 40})
+    code, table = run_with()
+    assert code == 1
+    assert "fail | ETABS pinned build etabs_mcp |" in table
+    assert "checkout HEAD differs" in table
+    allow = allow.model_copy(update={"sasaah_commit": head})
+
+    _write_etabs(config, str(entry), str(install), commit=head, version="0.1.0", lock="0" * 64)
+    code, table = run_with()
+    assert code == 1
+    assert "fail | ETABS pinned build etabs_mcp |" in table
+    assert "uv.lock SHA-256 differs" in table
+
+    outside = tmp_path / "elsewhere" / ".venv" / "Scripts" / "etabs-mcp.exe"
+    outside.parent.mkdir(parents=True)
+    outside.write_bytes(b"")
+    _write_etabs(config, str(outside), str(install), commit=head, version="0.1.0", lock=lock)
+    code, table = run_with()
+    assert code == 1
+    assert "fail | ETABS pinned build etabs_mcp |" in table
+    assert "checkout cannot be found" in table
+
+    uv = tmp_path / "uv"
+    uv.write_bytes(b"")
+    _write_etabs(config, str(uv), str(install), commit=head, version="0.1.0", lock=lock, project=str(checkout))
+    code, table = run_with()
+    assert code == 0, table
+    assert "ok | ETABS pinned build etabs_mcp |" in table
+
+    interpreter = checkout / ".venv" / "Scripts" / "python.exe"
+    interpreter.write_bytes(b"")
+    _write_etabs(config, str(interpreter), str(install), commit=head, version="0.1.0", lock=lock)
+    code, table = run_with()
+    assert code == 0, table
+    assert "warn | ETABS pinned build etabs_mcp |" in table
+    assert "checkout not checked: the section runs an interpreter, not a server entry point" in table
+
+
 def _write_generic(
     path: Path,
     command: str,
@@ -1163,18 +1250,24 @@ def _write_generic(
     version: str,
     commit: str | None = None,
     lock: str | None = None,
+    project: str | None = None,
 ) -> None:
     """Minimal `[servers.draw]` section (spec 0022 section 4.3): the owner triple or the version alone."""
     pin = f'version = "{version}"'
     if commit is not None or lock is not None:
         pin = f'server_commit = "{commit}", uv_lock_sha256 = "{lock}", version = "{version}"'
+    serve_args = (
+        f'["run", "--project", {json.dumps(project)}, "test-mcp", "serve", "--toolsets", "core,read"]'
+        if project is not None
+        else '["serve", "--toolsets", "core,read"]'
+    )
     path.write_text(
         "\n".join(
             [
                 "[servers.draw]",
                 'adapter = "generic-mcp"',
                 f"command = {json.dumps(command)}",
-                'args = ["serve", "--toolsets", "core,read"]',
+                f"args = {serve_args}",
                 "client_grace_s = 5",
                 "max_restarts_per_run = 1",
                 "shutdown_grace_s = 5",
@@ -1402,6 +1495,89 @@ def test_generic_mcp_checks_and_output(tmp_path: Path) -> None:
     assert "fail | tool-list fingerprint draw/main | no profile is packaged for this adapter" in no_profile
 
 
+def test_generic_pinned_build_reads_the_checkout(tmp_path: Path) -> None:
+    """Lane 20: an owner generic profile's pinned-build row compares the entry-point/`--project`
+    checkout HEAD and `uv.lock` with the pin (fail closed outside a checkout), warns for an
+    interpreter section, and still runs under `--no-servers`."""
+    import eng_harness.doctor as doctor
+
+    checkout, head, lock = _git_checkout(tmp_path / "generic-checkout")
+    entry = checkout / ".venv" / "Scripts" / "test-mcp.exe"
+    entry.parent.mkdir(parents=True)
+    entry.write_bytes(b"")
+    profile = _generic_owner_profile(head, lock)
+    install = tmp_path / "test"
+    install.mkdir()
+    home = tmp_path / "home"
+    config = tmp_path / "harness.toml"
+    schemas, status = _generic_schemas(), _generic_status()
+
+    def run_with(*, no_servers: bool = False) -> tuple[int, str]:
+        facts = {("draw", "main"): doctor.RoleFacts(dict(schemas), status, None)}
+        hosts = _NeverRoles() if no_servers else _Roles(facts)
+        deps = _deps(
+            doctor,
+            home,
+            programs=_Dirs({str(install)}),
+            roles=hosts,
+            allowlist_for=lambda _adapter: profile,
+            inspector=_Procs({}),
+        )
+        return _run(doctor, config, deps, json_output=False, show_paths=False, no_servers=no_servers)
+
+    def write(command: str, *, commit: str = head, pin_lock: str = lock, project: str | None = None) -> None:
+        _write_generic(config, command, str(install), version="0.1.0", commit=commit, lock=pin_lock, project=project)
+
+    write(str(entry))
+    code, table = run_with()
+    assert code == 0, table
+    assert "ok | generic-mcp pinned build draw |" in table
+
+    code, table = run_with(no_servers=True)
+    assert code == 0, table
+    assert "ok | generic-mcp pinned build draw |" in table
+
+    write(str(entry), commit="0" * 40)
+    profile = _generic_owner_profile("0" * 40, lock)
+    code, table = run_with()
+    assert code == 1
+    assert "fail | generic-mcp pinned build draw |" in table
+    assert "checkout HEAD differs" in table
+    profile = _generic_owner_profile(head, lock)
+
+    write(str(entry), pin_lock="0" * 64)
+    profile = _generic_owner_profile(head, "0" * 64)
+    code, table = run_with()
+    assert code == 1
+    assert "fail | generic-mcp pinned build draw |" in table
+    assert "uv.lock SHA-256 differs" in table
+    profile = _generic_owner_profile(head, lock)
+
+    outside = tmp_path / "elsewhere" / ".venv" / "Scripts" / "test-mcp.exe"
+    outside.parent.mkdir(parents=True)
+    outside.write_bytes(b"")
+    write(str(outside))
+    code, table = run_with()
+    assert code == 1
+    assert "fail | generic-mcp pinned build draw |" in table
+    assert "checkout cannot be found" in table
+
+    uv = tmp_path / "uv"
+    uv.write_bytes(b"")
+    write(str(uv), project=str(checkout))
+    code, table = run_with()
+    assert code == 0, table
+    assert "ok | generic-mcp pinned build draw |" in table
+
+    interpreter = checkout / ".venv" / "Scripts" / "python.exe"
+    interpreter.write_bytes(b"")
+    write(str(interpreter))
+    code, table = run_with()
+    assert code == 0, table
+    assert "warn | generic-mcp pinned build draw |" in table
+    assert "checkout not checked: the section runs an interpreter, not a server entry point" in table
+
+
 def _generic_tool_entry(tool: Any) -> str:
     """One `[[tool]]` entry round-tripping the reviewed entry (only declared fields are written)."""
     lines = [
@@ -1420,7 +1596,7 @@ def _generic_tool_entry(tool: Any) -> str:
     return "\n".join(lines)
 
 
-def _generic_owner_profile() -> Any:
+def _generic_owner_profile(commit: str = "a" * 40, lock: str = "b" * 64) -> Any:
     """A third-party test profile re-pinned as an owner build (the commit and lock beside the version)."""
     from eng_harness.adapters.generic_mcp import load_profile
 
@@ -1432,8 +1608,8 @@ server = "test-mcp"
 fingerprint = "{profile.fingerprint}"
 fingerprint_source = "recording"
 [build]
-server_commit = "{"a" * 40}"
-uv_lock_sha256 = "{"b" * 64}"
+server_commit = "{commit}"
+uv_lock_sha256 = "{lock}"
 version = "0.1.0"
 {tools}
 """,
@@ -2272,6 +2448,7 @@ def _write_idea_statica(
     commit: str,
     host_instance: str | None = None,
     service_url: str | None = "http://127.0.0.1:5000",
+    lock: str = _IDEA_STATICA_LOCK,
 ) -> None:
     """Minimal `[servers.idea]` section for idea-statica-mcp (spec 0020 section 4.2)."""
     args = ["--timeout-fast", "5", "--timeout-normal", "30", "--timeout-long", "7200"]
@@ -2291,7 +2468,7 @@ def _write_idea_statica(
         "client_grace_s = 5",
         "max_restarts_per_run = 1",
         "shutdown_grace_s = 5",
-        f'build = {{ server_commit = "{commit}", uv_lock_sha256 = "{_IDEA_STATICA_LOCK}", version = "0.1.0" }}',
+        f'build = {{ server_commit = "{commit}", uv_lock_sha256 = "{lock}", version = "0.1.0" }}',
         'host_key = "idea"',
         "audit_log = false",
         "",
@@ -2569,6 +2746,91 @@ def test_idea_statica_section(tmp_path: Path) -> None:
     code, gone = _run(doctor, config, deps, json_output=False, show_paths=False)
     assert code == 1
     assert "fail | server executable idea |" in gone
+
+
+def test_idea_statica_pinned_build_reads_the_checkout(tmp_path: Path) -> None:
+    """Lane 20: the idea-statica-mcp pinned-build row compares the entry-point checkout HEAD and
+    `uv.lock` with the pin (fail closed outside a checkout), warns for an interpreter section,
+    and still runs under `--no-servers`."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist
+
+    checkout, head, lock = _git_checkout(tmp_path / "idea-checkout")
+    entry = checkout / ".venv" / "Scripts" / "idea-statica-mcp.exe"
+    entry.parent.mkdir(parents=True)
+    entry.write_bytes(b"")
+    allow = idea_statica_mcp_allowlist("legacy21").model_copy(update={"sasaah_commit": head})
+    install = tmp_path / "IDEA"
+    install.mkdir()
+    home = tmp_path / "home"
+    (home / ".local" / "state" / "eng" / "locks").mkdir(parents=True)
+    config = tmp_path / "harness.toml"
+    schemas, status = _idea_statica_schemas("legacy21"), _idea_statica_status("legacy21")
+
+    def run_with(*, no_servers: bool = False) -> tuple[int, str]:
+        facts = {("idea", "main"): doctor.RoleFacts(dict(schemas), status, None)}
+        hosts = _NeverRoles() if no_servers else _Roles(facts)
+        deps = _deps(
+            doctor,
+            home,
+            programs=_Dirs({str(install)}),
+            roles=hosts,
+            allowlist_for=lambda _adapter: allow,
+            inspector=_Procs({}),
+        )
+        return _run(doctor, config, deps, json_output=False, show_paths=False, no_servers=no_servers)
+
+    def write(command: str, *, commit: str = head, pin_lock: str = lock) -> None:
+        _write_idea_statica(
+            config,
+            command,
+            str(install),
+            route="legacy21",
+            commit=commit,
+            host_instance="21.1",
+            service_url=None,
+            lock=pin_lock,
+        )
+
+    write(str(entry))
+    code, table = run_with()
+    assert code == 0, table
+    assert "ok | idea-statica-mcp pinned build idea |" in table
+
+    code, table = run_with(no_servers=True)
+    assert code == 0, table
+    assert "ok | idea-statica-mcp pinned build idea |" in table
+
+    write(str(entry), commit="0" * 40)
+    allow = allow.model_copy(update={"sasaah_commit": "0" * 40})
+    code, table = run_with()
+    assert code == 1
+    assert "fail | idea-statica-mcp pinned build idea |" in table
+    assert "checkout HEAD differs" in table
+    allow = allow.model_copy(update={"sasaah_commit": head})
+
+    write(str(entry), pin_lock="0" * 64)
+    code, table = run_with()
+    assert code == 1
+    assert "fail | idea-statica-mcp pinned build idea |" in table
+    assert "uv.lock SHA-256 differs" in table
+
+    outside = tmp_path / "elsewhere" / ".venv" / "Scripts" / "idea-statica-mcp.exe"
+    outside.parent.mkdir(parents=True)
+    outside.write_bytes(b"")
+    write(str(outside))
+    code, table = run_with()
+    assert code == 1
+    assert "fail | idea-statica-mcp pinned build idea |" in table
+    assert "checkout cannot be found" in table
+
+    interpreter = checkout / ".venv" / "Scripts" / "python.exe"
+    interpreter.write_bytes(b"")
+    write(str(interpreter))
+    code, table = run_with()
+    assert code == 0, table
+    assert "warn | idea-statica-mcp pinned build idea |" in table
+    assert "checkout not checked: the section runs an interpreter, not a server entry point" in table
 
 
 def test_idea_statica_no_servers(tmp_path: Path) -> None:

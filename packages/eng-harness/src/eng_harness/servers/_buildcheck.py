@@ -79,6 +79,7 @@ class GenericExpectation:
     version: str  # the pinned serverInfo version, owner or third-party
     tool_fingerprint: str  # over the profiled tools
     tool_names: frozenset[str]  # every profiled tool
+    uv_lock_sha256: str | None = None  # the owner uv.lock hash; None for a third-party pin
 
 
 @dataclass(frozen=True)
@@ -357,6 +358,120 @@ def standalone_checkout(command: str, args: tuple[str, ...]) -> Path | None:
     return None
 
 
+# Lane 20: the fail-closed checkout comparison of the remaining owner-pinned adapters. A section
+# launching through `uv run --project <checkout>` or naming a server entry point in a checkout's
+# `.venv` (`Scripts`/`bin`) must name a checkout whose HEAD and `uv.lock` match the pin; a section
+# run through an interpreter (`python*`/`uv` without `--project`, as the test fakes are) names no
+# server checkout by its command, so preflight keeps the shared checks and the doctor only warns.
+INTERPRETER_CHECKOUT_DETAIL = "checkout not checked: the section runs an interpreter, not a server entry point"
+CHECKOUT_NOT_FOUND_REASON = (
+    "the checkout cannot be found for the pinned build "
+    "(no --project, and the command is not an entry point in a checkout .venv with .git and uv.lock)"
+)
+
+
+def _command_stem(command: str) -> str:
+    """The command's file stem, lowercased (`etabs-mcp.exe` to `etabs-mcp`, `python` to `python`)."""
+    name = command.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].lower()
+    return name.rsplit(".", 1)[0] if "." in name else name
+
+
+def is_interpreter_command(command: str, args: tuple[str, ...]) -> bool:
+    """Whether a section runs an interpreter itself (`python*`/`uv` without `--project`)."""
+    if _flag_value(args, "--project"):
+        return False
+    stem = _command_stem(command)
+    return stem == "uv" or stem.startswith("python")
+
+
+def _is_venv_entry_point(command: str) -> bool:
+    """Whether `command` sits in a `.venv` folder's `Scripts`/`bin` folder (an entry point's shape)."""
+    parts = [part.lower() for part in command.replace("\\", "/").split("/") if part not in ("", ".")]
+    return len(parts) >= 3 and parts[-2] in {"scripts", "bin"} and parts[-3] == ".venv"
+
+
+def requires_standalone_checkout(command: str, args: tuple[str, ...]) -> bool:
+    """Whether a section must name a checkout: it carries `--project`, or its command is a server
+    entry point in a `.venv` folder. An interpreter command and a plain installed-package command
+    (outside any `.venv`) require none, as `standalone_checkout` finds none for them either."""
+    if _flag_value(args, "--project"):
+        return True
+    if is_interpreter_command(command, args):
+        return False
+    return _is_venv_entry_point(command)
+
+
+def checkout_pin_reason(commit: str | None, lock: str | None, observed: CheckoutObserved) -> str | None:
+    """The first checkout-versus-pin mismatch reason (the safe-mcp texts), or `None` on a match."""
+    if observed.head is None:
+        return "the checkout has no .git, so its HEAD cannot be read"
+    if observed.head != commit:
+        return "checkout HEAD differs from the pinned commit"
+    if observed.lock_sha256 != lock:
+        return "uv.lock SHA-256 differs from the pinned build or cannot be read"
+    return None
+
+
+def check_etabs_mcp_build(
+    server: str,
+    pin: BuildPin,
+    want: BuildExpectation,
+    seen: Observed,
+    checkout: CheckoutObserved | None,
+    minimum: str = "",
+    *,
+    product: str | None = None,
+    fail_closed: bool = False,
+) -> ServerCheck:
+    """Compare a started etabs-mcp server and its checkout with the pin (spec 0016 section 4.2).
+
+    With a checkout (`--project`, or the installed entry point inside a checkout's `.venv`), its HEAD
+    must equal the pinned commit and its `uv.lock` hash the pinned hash; those causes are named
+    first, as in the safe-mcp check. `fail_closed` (a section that must name a checkout but named
+    none) fails with `CHECKOUT_NOT_FOUND_REASON`. Without either, only the shared checks of spec
+    0002 section 4.3.4 run. `build` is "<commit[:12]>+<lock sha256[:12]>" once a checkout is compared.
+    """
+    base = check_build(server, pin, want, seen, minimum, product=product or want.product)
+    if checkout is None:
+        if fail_closed:
+            return base.model_copy(update={"ok": False, "reason": CHECKOUT_NOT_FOUND_REASON})
+        return base
+    commit = pin.server_commit or pin.sasaah_commit
+    reason = checkout_pin_reason(commit, pin.uv_lock_sha256, checkout) or base.reason
+    build = f"{(commit or '')[:12]}+{(pin.uv_lock_sha256 or '')[:12]}"
+    return base.model_copy(update={"build": build, "ok": reason is None, "reason": reason})
+
+
+def check_idea_statica_mcp_build(
+    server: str,
+    pin: BuildPin,
+    want: BuildExpectation,
+    seen: Observed,
+    checkout: CheckoutObserved | None,
+    minimum: str = "",
+    *,
+    product: str | None = None,
+    fail_closed: bool = False,
+) -> ServerCheck:
+    """Compare a started idea-statica-mcp server and its checkout with the pin (spec 0020 section 4.3).
+
+    The lane-20 twin of `check_etabs_mcp_build`: with a checkout (`--project`, or the installed
+    entry point inside a checkout's `.venv`), its HEAD must equal the pinned commit and its
+    `uv.lock` hash the pinned hash, named first as in the safe-mcp check; `fail_closed` fails a
+    section that must name a checkout but named none. The IDEA route checks of `check_build`
+    (backend, refused/unknown tools) run unchanged.
+    """
+    base = check_build(server, pin, want, seen, minimum, product=product or want.product)
+    if checkout is None:
+        if fail_closed:
+            return base.model_copy(update={"ok": False, "reason": CHECKOUT_NOT_FOUND_REASON})
+        return base
+    commit = pin.server_commit or pin.sasaah_commit
+    reason = checkout_pin_reason(commit, pin.uv_lock_sha256, checkout) or base.reason
+    build = f"{(commit or '')[:12]}+{(pin.uv_lock_sha256 or '')[:12]}"
+    return base.model_copy(update={"build": build, "ok": reason is None, "reason": reason})
+
+
 def sap2000_checkout_path(args: tuple[str, ...], command: str = "") -> Path | None:
     """The checkout a sap2000-mcp section launches from: the `--project` value in its `args`
     (`uv run --project <checkout> sap2000-mcp`, spec 0018 section 4.1), or the checkout holding the
@@ -441,12 +556,25 @@ def check_safe_mcp_build(
     return base.model_copy(update={"build": build, "ok": reason is None, "reason": reason})
 
 
-def check_generic_build(server: str, want: GenericExpectation, seen: Observed) -> ServerCheck:
+def check_generic_build(
+    server: str,
+    want: GenericExpectation,
+    seen: Observed,
+    checkout: CheckoutObserved | None = None,
+    *,
+    fail_closed: bool = False,
+) -> ServerCheck:
     """Compare a started generic-mcp server with its profile pin (spec 0022 AC11, section 4.3 rule 4).
 
     A Python server pins no executable and a third-party server pins no commit: only the reported `serverInfo`
     version, the listed profiled tools and the tool-list fingerprint are checked, before any call. A mismatch
     stops the run. The result is `ok`, or not `ok` with the first reason.
+
+    Lane 20: an owner profile (a pinned `server_commit` and `uv_lock_sha256`, as `dxf_mcp.toml`) also
+    compares the `--project`/entry-point checkout named by the section: its HEAD must equal the pinned
+    commit and its `uv.lock` hash the pinned hash, named first as in the safe-mcp check, fail closed
+    when a section that must name a checkout named none. A third-party profile pins no commit
+    (ADR-0038 item 4) and keeps today's behaviour, as does an interpreter section.
     """
     fingerprint = tool_list_fingerprint({n: s for n, s in seen.tools.items() if n in want.tool_names})
     version = seen.server_info.version if seen.server_info else None
@@ -459,6 +587,11 @@ def check_generic_build(server: str, want: GenericExpectation, seen: Observed) -
         (fingerprint != want.tool_fingerprint, "tool-list fingerprint differs from the profile's"),
     ]
     reason = next((why for failed, why in failures if failed), None)
+    if want.server_commit is not None:
+        if checkout is not None:
+            reason = checkout_pin_reason(want.server_commit, want.uv_lock_sha256, checkout) or reason
+        elif fail_closed:
+            reason = CHECKOUT_NOT_FOUND_REASON
     return ServerCheck(
         server=server,
         build=f"{(want.server_commit or '')[:12]}+{seen.exe_sha256[:12]}",
