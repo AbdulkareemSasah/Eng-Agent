@@ -1,11 +1,12 @@
 """Adapters from the engine's ports to host tools: descriptors and allowlists (spec 0002 section 4.5)."""
 
+import contextlib
 import hashlib
 import importlib.resources
 import json
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Self
 
@@ -28,6 +29,7 @@ from eng_harness.adapters._envelope import make_envelope
 from eng_harness.adapters._hostport import AdapterHostPort
 from eng_harness.adapters._identity import IdentityStore
 from eng_harness.adapters._ledger import WriteLedger
+from eng_harness.adapters._routing import RoutedHostPort, RoutedToolPort, route_models
 from eng_harness.adapters._toolport import Binding
 from eng_harness.adapters.cli import CLI_KINDS, CliToolPort
 from eng_harness.adapters.csi import csi_allowlist
@@ -115,17 +117,46 @@ from eng_harness.servers._procinfo import ProcessIdentity, ProcessInspector
 
 @dataclass(frozen=True)
 class AdapterPorts:
-    """The ports of a run; `async with` enters and leaves its `ServerManager` (spec 0002 AC48)."""
+    """The ports of a run; `async with` enters and leaves its `ServerManager` (spec 0002 AC48).
+
+    A multi-section run (lane 18) carries `_children`, one `AdapterPorts` per server section: entering enters
+    each child in order, and leaving leaves them all in order even when one leaver fails. The composite's own
+    `servers` is never entered; each child's manager is.
+    """
 
     tool_port: ToolPort
     host_port: HostPort
     servers: ServerManager
+    _children: tuple[AdapterPorts, ...] = field(default=())
 
     async def __aenter__(self) -> Self:
+        if self._children:
+            entered: list[AdapterPorts] = []
+            try:
+                for child in self._children:
+                    await child.__aenter__()
+                    entered.append(child)
+            except BaseException as error:
+                for done in reversed(entered):
+                    with contextlib.suppress(BaseException):
+                        await done.__aexit__(type(error), error, error.__traceback__)
+                raise
+            return self
         await self.servers.__aenter__()
         return self
 
     async def __aexit__(self, *exc: Any) -> None:
+        if self._children:
+            failure: BaseException | None = None
+            for child in self._children:
+                try:
+                    await child.__aexit__(*exc)
+                except BaseException as error:
+                    if failure is None:
+                        failure = error
+            if failure is not None:
+                raise failure
+            return None
         await self.servers.__aexit__(*exc)
 
 
@@ -1294,6 +1325,80 @@ def _cli_port(
         raise ConfigError("cli_tools", str(error)) from error
 
 
+def _multi_ports(
+    config: ServersConfig,
+    workspace: Workspace,
+    store: ResultStore,
+    run_dir: Path,
+    clock: Clock,
+    ids: IdSource,
+    *,
+    inspector: ProcessInspector | None,
+    launcher: ProcessLauncher | None,
+    lock_dir: Path | None,
+    files: Mapping[str, Path] | None,
+    checks: Mapping[str, ServerCheck] | None,
+    allowlists: Mapping[str, Callable[[str | None], Allowlist]] | None,
+    visible: bool,
+    loaded: Mapping[str, Allowlist],
+    generic_profiles: Mapping[str, GenericProfile],
+) -> AdapterPorts:
+    """Wire one run over several server sections (lane 18, option A of docs/build/proposals/multi-server-runs.md).
+
+    Each section's ports are built exactly as the single-section path builds them, on a `ServersConfig` holding
+    only that section (the shared `host_programs`, and the shared `cli_tools` for a CSI section, which is the
+    one that serves them) and with the `files` subset routed to it. The result's tool port routes each tool to
+    the section whose loaded allowlist or profile serves it; its host port routes by `host_key` and by the model
+    map of `route_models` (plus each model's `@copy` key). Model routing is settled — and refused when a model
+    is claimed by no section or several — before any section is built, so nothing is started or sent.
+    """
+    routed = route_models(files or {}, config.servers, config.model_servers, generic_profiles)
+    children: dict[str, AdapterPorts] = {}
+    for name, section in config.servers.items():
+        sub_config = ServersConfig(
+            servers={name: section},
+            cli_tools=config.cli_tools if section.adapter == "sasaah-csi-mcp" else {},
+            host_programs=config.host_programs,
+        )
+        subset = {key: path for key, path in (files or {}).items() if routed[key] == name}
+        children[name] = build_ports(
+            sub_config,
+            workspace,
+            store,
+            run_dir,
+            clock,
+            ids,
+            inspector=inspector,
+            launcher=launcher,
+            lock_dir=lock_dir,
+            files=subset,
+            checks=checks,
+            allowlists=allowlists,
+            visible=visible,
+        )
+    tool_sections: dict[str, tuple[ToolPort, frozenset[str]]] = {}
+    host_sections: dict[str, tuple[HostPort, str]] = {}
+    for name, section in config.servers.items():
+        if section.adapter == "generic-mcp":
+            tools = frozenset(tool.name for tool in generic_profiles[name].tools)
+        else:
+            tools = frozenset(tool.name for tool in loaded[name].tools)
+        if section.adapter == "sasaah-csi-mcp":
+            tools = tools | frozenset(config.cli_tools)
+        tool_sections[name] = (children[name].tool_port, tools)
+        host_sections[name] = (children[name].host_port, section.host_key)
+    model_sections = {**routed, **{f"{key}@copy": section for key, section in routed.items()}}
+    try:
+        tool_port: ToolPort = RoutedToolPort(tool_sections)
+        host_port: HostPort = RoutedHostPort(host_sections, model_sections)
+    except ValueError as error:
+        raise ConfigError("servers", str(error)) from error
+    # The composite's own manager is never entered (each child's is, through `_children`); it only satisfies
+    # the `AdapterPorts.servers` field of a multi-section run.
+    servers = ServerManager(config, run_dir, launcher=launcher)
+    return AdapterPorts(tool_port, host_port, servers, _children=tuple(children.values()))
+
+
 def build_ports(
     config: ServersConfig,
     workspace: Workspace,
@@ -1361,11 +1466,22 @@ def build_ports(
         allowlist = loaders[section.adapter](section.route)
         loaded[name] = allowlist if section.adapter == "sasaah-revit-mcp" else allowlist.for_product(section.product)
     if len(config.servers) > 1:
-        names = ", ".join(config.servers)
-        raise ConfigError(
-            "servers",
-            f"the run names several server sections ({names}); assembling one run over several sections is "
-            "not yet specified (docs/build/proposals/multi-server-runs.md)",
+        return _multi_ports(
+            config,
+            workspace,
+            store,
+            run_dir,
+            clock,
+            ids,
+            inspector=inspector,
+            launcher=launcher,
+            lock_dir=lock_dir,
+            files=files,
+            checks=checks,
+            allowlists=allowlists,
+            visible=visible,
+            loaded=loaded,
+            generic_profiles=generic_profiles,
         )
     if len(config.servers) != 1:
         raise ConfigError("servers", "CSI port wiring requires one server section")
