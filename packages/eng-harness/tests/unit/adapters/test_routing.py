@@ -36,6 +36,8 @@ from eng_harness.ports import (
 )
 from eng_harness.servers import ConfigError, ServersConfig
 from eng_harness.servers._config import ServerConfig
+from eng_harness.servers._launcher import LaunchedProcess, LaunchSpec
+from eng_harness.servers._platform import platform_inspector, platform_launcher
 
 _Obj = Mapping[str, JsonValue]
 FAKE = Path(__file__).resolve().parents[2] / "fakes" / "generic_mcp"
@@ -690,6 +692,22 @@ def test_routed_preflight_refuses_ambiguous_min_builds_before_any_child(ids: IdS
     assert second.calls == []
 
 
+class RecordingLauncher:
+    """The platform launcher that remembers every process it started, in order."""
+
+    def __init__(self) -> None:
+        self.started: list[LaunchedProcess] = []
+        self.specs: list[LaunchSpec] = []
+        self._inner = platform_launcher(platform_inspector())
+
+    def start(self, spec: LaunchSpec) -> LaunchedProcess:
+        """Start `spec` through the platform launcher and record the result."""
+        process = self._inner.start(spec)
+        self.started.append(process)
+        self.specs.append(spec)
+        return process
+
+
 def _ambiguous_min_builds_config(tmp_path: Path, model_servers: Mapping[str, str] | None = None) -> ServersConfig:
     """Section `etabs_mcp` (adapter safe-mcp) beside section `other` (adapter etabs-mcp), so the
     `min_builds` key `etabs_mcp` matches both sections. Mirrors the multi-section workflow fakes'
@@ -762,12 +780,13 @@ def test_build_ports_preflight_refuses_ambiguous_min_builds_before_any_child(
     run_dir: Path,
     clock: Clock,
     ids: IdSource,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Blocker 4 through the real `build_ports`: a `min_builds` key matching two sections is a
     `ConfigError` on `min_server_builds.etabs_mcp` before any child host port is called (each
-    child's single-section manager would never see the ambiguity on its own)."""
+    child's single-section manager would never see the ambiguity on its own). No child `preflight`
+    is stubbed: the refusal must happen in the routed port, with zero server launches."""
     workspace = Workspace(root=tmp_path / "ws-ambiguous", classification=LocationClass.LOCAL)
+    launcher = RecordingLauncher()
     ports = build_ports(
         _ambiguous_min_builds_config(tmp_path),
         workspace,
@@ -775,27 +794,20 @@ def test_build_ports_preflight_refuses_ambiguous_min_builds_before_any_child(
         run_dir,
         clock,
         ids,
+        launcher=launcher,
         lock_dir=tmp_path / "locks",
         files={},
     )
     assert isinstance(ports.host_port, RoutedHostPort)
-    called: list[str] = []
-    for child in ports._children:
-        original = child.host_port.preflight
-
-        async def spy(min_builds: Mapping[str, str], _original: Any = original) -> list[ServerCheck]:
-            called.append("preflight")
-            return cast(list[ServerCheck], await _original(min_builds))
-
-        monkeypatch.setattr(child.host_port, "preflight", spy)
 
     async def body() -> None:
-        with pytest.raises(ConfigError) as raised:
-            await ports.host_port.preflight({"etabs_mcp": "1"})
-        assert raised.value.key == "min_server_builds.etabs_mcp"
+        async with ports:
+            with pytest.raises(ConfigError) as raised:
+                await ports.host_port.preflight({"etabs_mcp": "1"})
+            assert raised.value.key == "min_server_builds.etabs_mcp"
 
     anyio.run(body)
-    assert called == []
+    assert launcher.started == []
 
 
 def test_route_models_copy_key_falls_back_to_base_model_server() -> None:
@@ -840,3 +852,33 @@ def test_multi_ports_copy_key_never_synthesizes_double_copy(
     model_sections = ports.host_port._model_sections
     assert model_sections == {"tower@copy": "other"}
     assert "tower@copy@copy" not in model_sections
+
+
+def test_multi_ports_explicit_copy_override_wins_over_synthesized_default(
+    tmp_path: Path,
+    store: ResultStore,
+    run_dir: Path,
+    clock: Clock,
+    ids: IdSource,
+) -> None:
+    """Observation 2 in `_multi_ports`: with both `tower` and an explicit `tower@copy` in `files`,
+    the synthesized `tower@copy` default (from `tower`) must not overwrite the explicit
+    `[model_servers]` routing of `tower@copy`."""
+    workspace = Workspace(root=tmp_path / "ws-copy-override", classification=LocationClass.LOCAL)
+    ports = build_ports(
+        _ambiguous_min_builds_config(tmp_path, model_servers={"tower": "other", "tower@copy": "etabs_mcp"}),
+        workspace,
+        store,
+        run_dir,
+        clock,
+        ids,
+        lock_dir=tmp_path / "locks",
+        files={"tower": Path("tower.edb"), "tower@copy": Path("tower.edb")},
+    )
+    assert isinstance(ports.host_port, RoutedHostPort)
+    assert ports.host_port._model_sections == {"tower": "other", "tower@copy": "etabs_mcp"}
+    assert "tower@copy@copy" not in ports.host_port._model_sections
+    assert ports.host_port.model_files("tower") == (Path("tower.edb").resolve(),)
+    assert ports.host_port.model_files("tower@copy") == (Path("tower.edb").resolve(),)
+    with pytest.raises(NotImplementedGap):
+        ports.host_port.model_files("tower@copy@copy")

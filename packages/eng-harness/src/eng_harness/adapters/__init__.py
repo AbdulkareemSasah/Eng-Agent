@@ -862,6 +862,33 @@ class SafeRunHostPort:
         self._persist_state()
         return f"{model_key}@copy"
 
+    async def open_original(self, model_key: str) -> Path:
+        """Open the file of `model_key` on the run's own instance and bind it (cf. `EtabsHostPort.open_original`)."""
+        try:
+            source = self._files[model_key]
+        except KeyError:
+            raise ContractError(ErrorCode.NOT_FOUND, f"no file is bound for {model_key}", received=model_key) from None
+        self._identity.resolve(source)
+        opened = await self._session.open_model(source, self._bound.get("__host__"), self._clock.now())
+        status = await _safe_invoke_tool(self._call, self._ids, "safe_get_model_status", {})
+        data = status["data"]
+        units = data.get("present_units")
+        server_model_id = data.get("model_id")
+        if not isinstance(units, str) or not units or not isinstance(server_model_id, str) or not server_model_id:
+            raise ContractError(
+                ErrorCode.INTERNAL,
+                "safe_get_model_status gave no usable present_units/model_id",
+                incident_id=self._ids.new_ulid(),
+            )
+        self._bound[model_key] = opened
+        self._bound["__host__"] = opened
+        # `read_units` reads the expected units from `_opened[model_key]`; `working_copy` fills it the same way.
+        self._opened[model_key] = _SafeWorkingCopy(
+            path=source, instance=opened, units=units, server_model_id=server_model_id
+        )
+        self._persist_state()
+        return source
+
     async def ensure_launched(self) -> _SafeOpenedInstance:
         instance = self._bound.get("__host__")
         if instance is not None and self._session.owns(instance) and self._session.alive(instance):
@@ -1437,8 +1464,8 @@ def _multi_ports(
         tool_sections[name] = (children[name].tool_port, tools)
         host_sections[name] = (children[name].host_port, section.host_key)
     model_sections = {
-        **routed,
         **{f"{key}@copy": section for key, section in routed.items() if not key.endswith("@copy")},
+        **routed,
     }
     try:
         tool_port: ToolPort = RoutedToolPort(tool_sections)
