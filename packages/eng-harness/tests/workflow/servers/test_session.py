@@ -1410,7 +1410,7 @@ def _standalone_section(adapter: str, host_key: str) -> dict[str, Any]:
     """One standalone (`etabs-mcp`/`safe-mcp`) section dict; no server ever starts in these tests."""
     timeouts = ["--timeout-fast", "5", "--timeout-normal", "30", "--timeout-long", "60"]
     if adapter == "safe-mcp":
-        args = ["--toolsets", "core,read", "--host-mode", "launch", *timeouts]
+        args = ["--toolsets", "core,read", "--host-mode", "launch", *timeouts, "--include-unverified"]
         product = "SAFE"
     else:
         args = ["--toolsets", "core,read", "--host-mode", "attach", "--host-instance", "4242", *timeouts]
