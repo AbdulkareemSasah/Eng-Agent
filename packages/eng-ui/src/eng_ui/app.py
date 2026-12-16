@@ -18,6 +18,7 @@ from eng_ui import applog, hosts, theme
 from eng_ui.context import UiContext
 from eng_ui.demo import DemoGateway
 from eng_ui.gateway import LinkState
+from eng_ui.gateways import DEFAULT_GATEWAY, GATEWAYS, GatewayUnavailableError, select_gateway
 from eng_ui.i18n import LANGS, Lang, direction
 from eng_ui.screens._common import act, act_busy, badge, button, clickable, failure, go, note
 from eng_ui.screens.approval import approval, sign_off
@@ -393,18 +394,31 @@ def free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def main(argv: Sequence[str] | None = None) -> None:
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="eng-ui", description="Eng-Agent desktop interface (demo data until linked)")
     parser.add_argument("--browser", action="store_true", help="open in the browser instead of a native window")
     parser.add_argument("--port", type=int, default=0, help="loopback port; 0 picks a free one")
     parser.add_argument("--lang", choices=LANGS, default="ar")
     parser.add_argument("--theme", choices=("dark", "light"), default="dark")
-    args = parser.parse_args(argv)
+    parser.add_argument(
+        "--gateway",
+        choices=GATEWAYS,
+        default=DEFAULT_GATEWAY,
+        help="demo (default, in memory) or harness (the real one; needs the eng-ui[harness] extra)",
+    )
+    return parser.parse_args(argv)
 
+
+def main(argv: Sequence[str] | None = None) -> None:
+    args = parse_args(argv)
     lang: Lang = args.lang
     registry = hosts.system_registry()
-    gateway = DemoGateway(scanner=lambda: hosts.scan(registry))  # the program scan is real; it only reads
-    ctx = UiContext(gateway=gateway, lang=lang, demo=True, dark=args.theme == "dark")
+    try:  # the program scan is real for the demo; it only reads
+        gateway = select_gateway(args.gateway, scanner=lambda: hosts.scan(registry))
+    except GatewayUnavailableError as exc:
+        sys.stderr.write(f"eng-ui: {exc}\n")
+        raise SystemExit(2) from None
+    ctx = UiContext(gateway=gateway, lang=lang, demo=isinstance(gateway, DemoGateway), dark=args.theme == "dark")
     token = new_token()
     nicegui_app.add_middleware(LaunchTokenMiddleware, token=token)
     native = not args.browser and importlib.util.find_spec("webview") is not None
