@@ -11,6 +11,8 @@ dependencies = [
 [project.optional-dependencies]
 # Native window (pywebview over WebView2 on Windows). Without it the interface opens in the browser on 127.0.0.1.
 native = ["pywebview>=5,<7"]
+# The real harness gateway (ADR-0002, Proposed): the workspace package eng-harness; the demo app runs without it.
+harness = ["eng-harness"]
 
 [dependency-groups]
 dev = [
@@ -23,6 +25,9 @@ eng-ui = "eng_ui.app:main"
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]
 build-backend = "uv_build"
+
+[tool.uv.sources]
+eng-harness = { workspace = true }
 
 [tool.uv.build-backend]
 module-name = "eng_ui"
