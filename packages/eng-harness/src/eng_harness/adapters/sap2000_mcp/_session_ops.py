@@ -3,7 +3,9 @@
 One server process drives one SAP2000 instance for its whole life: no tool takes a `target`, so the
 session learns the bound pid from `sap_get_server_info` (the real server launches its instance at bind,
 before it serves anything, so no before/after process diff can confirm it; spec 0018 section 4.2),
-locks it, and records the launch in the guard. `working_copy` copies the `.SDB` bytes (a hash-equal
+confirms independently that this run's server launched it (the server's per-instance lock record naming
+this server process, and a host start time no earlier than the server's), locks it, and records the
+launch in the guard. `working_copy` copies the `.SDB` bytes (a hash-equal
 copy), opens the copy, and records the present units with the server's own model id as evidence
 only (ADR-0032 stays authoritative). Every write carries a fresh ledger `op_id` through to the
 server; a repeated `op_id` is the server's `CONFLICT`. The error mapping is the session-path use
@@ -11,8 +13,9 @@ of spec 0018 section 4.8, owned by `_errors`.
 """
 
 import hashlib
+import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NoReturn
@@ -32,6 +35,8 @@ __all__ = [
     "OpenedInstance",
     "SapMcpSession",
     "WorkingCopy",
+    "lock_record_path",
+    "server_workspace",
 ]
 
 _ROLE = "main"  # spec 0018 section 4.1: the single topology serves every harness class on one role
@@ -39,6 +44,59 @@ _PROGRAM = "SAP2000"  # the host-program name the machine lock and the guard rec
 _EXE = "SAP2000.exe"  # the image name that identifies a SAP2000 instance (spec 0018 section 4.1)
 
 _LOG = logging.getLogger(__name__)
+
+
+def _flag_value(args: Sequence[str], flag: str) -> str | None:
+    """The value of `--flag value` or `--flag=value` in server `args`; `None` when absent or bare."""
+    for index, arg in enumerate(args):
+        if arg == flag and index + 1 < len(args) and not args[index + 1].startswith("--"):
+            return args[index + 1]
+        if arg.startswith(flag + "="):
+            return arg.partition("=")[2]
+    return None
+
+
+def server_workspace(args: Sequence[str]) -> Path | None:
+    """The `--workspace` the sap2000-mcp server runs with, or `None` when the section omits it."""
+    value = _flag_value(args, "--workspace")
+    return None if value is None else Path(value)
+
+
+def lock_record_path(workspace: Path, host_pid: int) -> Path:
+    """Path of the server's per-instance lock record (`safety/lock.py: InstanceLock.path`)."""
+    return workspace / ".eng" / "state" / "locks" / f"instance-{host_pid}.lock.json"
+
+
+def _lock_server_pid(path: Path, host_pid: int) -> int | None:
+    """The `server_pid` of the lock record at `path` for `host_pid`; `None` when missing or unusable."""
+    if not path.is_file():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    recorded_host, recorded_server = raw.get("host_pid"), raw.get("server_pid")
+    if recorded_host != host_pid or not isinstance(recorded_server, int) or isinstance(recorded_server, bool):
+        return None
+    return recorded_server
+
+
+def _creation_key(started_at: str) -> int | None:
+    """A comparable creation time from an inspector `started_at`; `None` when it carries none.
+
+    Windows identities are the decimal FILETIME; POSIX identities are `<boot id>:<ticks>`, whose tick
+    part compares on one boot.
+    """
+    try:
+        return int(started_at)
+    except ValueError:
+        suffix = started_at.rpartition(":")[2]
+        try:
+            return int(suffix)
+        except ValueError:
+            return None
 
 
 @dataclass(frozen=True)
@@ -69,10 +127,11 @@ class SapMcpSession:
 
     def __init__(
         self, *, sessions: Sessions, guard: ProcessGuard, inspector: ProcessInspector, locks: HostLocks,
-        ids: IdSource, server: str = "sap2000", visible: bool = False,
+        ids: IdSource, server: str = "sap2000", visible: bool = False, workspace: Path | None = None,
     ) -> None:  # fmt: skip
         self._sessions, self._guard, self._inspector, self._locks, self._ids = sessions, guard, inspector, locks, ids
         self._server, self._visible = server, visible  # every launch of the run is shown or hidden alike
+        self._workspace = workspace  # the server's `--workspace`, holding its per-instance lock records
 
     def owns(self, instance: OpenedInstance) -> bool:
         """Whether the role still holds the launch the instance was recorded with."""
@@ -83,11 +142,13 @@ class SapMcpSession:
         return self._inspector.alive(ProcessIdentity(instance.pid, instance.started_at, instance.exe_name))
 
     async def launch(self, observed_at: Timestamp) -> OpenedInstance:
-        """Bind the server's instance: read its pid, confirm it through the inspector, lock and record it.
+        """Bind the server's instance: read its pid, confirm this run launched it, lock and record it.
 
         Lane 9b: the real server launches its host at bind, before serving (the preflight has usually
         started it already), so the pid is already running when this reads it; confirming the named
-        pid itself, not a before/after diff, is what spec 0018 section 4.2 prescribes.
+        pid itself, not a before/after diff, is what spec 0018 section 4.2 prescribes. The pid alone
+        does not prove this run's server launched it (the engineer may have had one open), so the
+        launch is confirmed independently in `_confirm_launched` before anything is recorded.
         """
         pid = _bound_pid(await self._call("sap_get_server_info", {}, CallEffect.READ))
         found = self._inspector.identity(pid)
@@ -95,12 +156,76 @@ class SapMcpSession:
             raise ContractError(
                 ErrorCode.CONFLICT, f"launched instance not identified: pid {pid} is not a running SAP2000"
             )
+        self._confirm_launched(found)
         self._locks.acquire(_PROGRAM, found)
         self._guard.record_launch(self._sessions, found, visible=self._visible, server=self._server, role=_ROLE)
         return OpenedInstance(
             self._ids.new_ulid(), found.pid, found.started_at, observed_at, found.exe_name,
             self._sessions.role_session(self._server, _ROLE), self._visible,
         )  # fmt: skip
+
+    def _live_pid(self) -> int | None:
+        """The pid of the running sap2000-mcp server process, or `None` when it is not running.
+
+        The mechanism the etabs-mcp session uses (`EtabsSession._live_pid`): the `ServerManager`
+        role's launched process, read without widening the `Sessions` port.
+        """
+        roles = getattr(self._sessions, "_roles", {})
+        role = roles.get((self._server, _ROLE))
+        pid = getattr(getattr(role, "live", None), "launched", None)
+        pid = getattr(pid, "pid", None)
+        return pid if isinstance(pid, int) else None
+
+    def _confirm_launched(self, found: ProcessIdentity) -> None:
+        """Refuse unless this run's server launched `found`; nothing is recorded on refusal.
+
+        When the server workspace is known, its per-instance lock record for the pid must name this
+        server process as `server_pid` (the real server writes it when it takes the instance in
+        launch mode, `host/binding.py`); when the workspace cannot be known, the creation-time rule
+        alone is used. Either way the host process must have started no earlier than this server
+        process, both times from the inspector, so an instance the engineer already had open (started
+        before this server) is never adopted as launched.
+
+        "This server process" is the launched process or a direct child of it: a launcher shim
+        (`uv run`, a venv interpreter) is the launched process while the real server is its child
+        and records its own pid, so either pid names this run's server.
+        """
+        launched_pid = self._live_pid()
+        server_pid = launched_pid
+        if self._workspace is not None:
+            recorded = _lock_server_pid(lock_record_path(self._workspace, found.pid), found.pid)
+            if recorded is None or recorded not in self._server_pids(launched_pid, found.pid):
+                raise ContractError(
+                    ErrorCode.CONFLICT,
+                    f"launched instance not identified: pid {found.pid} has no lock record naming this server",
+                )
+            server_pid = recorded
+        if server_pid is None:
+            raise ContractError(
+                ErrorCode.CONFLICT, f"launched instance not identified: pid {found.pid} server process unknown"
+            )
+        server = self._inspector.identity(server_pid)
+        if server is None:
+            raise ContractError(
+                ErrorCode.CONFLICT,
+                f"launched instance not identified: server process {server_pid} is not identified",
+            )
+        host_key, server_key = _creation_key(found.started_at), _creation_key(server.started_at)
+        if host_key is None or server_key is None or host_key < server_key:
+            raise ContractError(
+                ErrorCode.CONFLICT,
+                f"launched instance not identified: pid {found.pid} started before this server process",
+            )
+
+    def _server_pids(self, launched_pid: int | None, host_pid: int) -> list[int]:
+        """Pids that name this run's server process: the launched process and its direct children."""
+        if launched_pid is None:
+            return []
+        try:
+            children = self._inspector.children(launched_pid)
+        except OSError:
+            children = []
+        return [launched_pid, *[child.pid for child in children if child.pid != host_pid]]
 
     async def open_model(self, path: Path, instance: OpenedInstance | None, observed_at: Timestamp) -> OpenedInstance:
         """Open `path` on the owned live instance, else launch and open there (an attached instance is refused)."""

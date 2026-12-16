@@ -8,7 +8,7 @@ Units: none in this module (loads units are declared on the kinds). Errors: `Con
 
 import json
 from collections.abc import Mapping, Sequence
-from pathlib import PurePath, PureWindowsPath
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any, cast
 
 from eng_contract.errors import ContractError, ErrorCode
@@ -48,17 +48,17 @@ def _is_absolute_path(value: str) -> bool:
     """True when `value` looks like an absolute filesystem path (POSIX or Windows)."""
     if not value:
         return False
-    posix = PurePath(value)
+    posix = PurePosixPath(value)
     windows = PureWindowsPath(value)
-    return posix.is_absolute() or windows.is_absolute()
+    return posix.is_absolute() or windows.is_absolute() or bool(windows.root)
 
 
 def _basename(value: str) -> str:
     """The base name of an absolute path; Windows and POSIX separators both apply."""
     windows = PureWindowsPath(value)
-    if windows.is_absolute():
+    if windows.is_absolute() or windows.root:
         return windows.name
-    return PurePath(value).name
+    return PurePosixPath(value).name
 
 
 def reduce_paths(value: Any) -> Any:

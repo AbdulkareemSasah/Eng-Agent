@@ -7,7 +7,7 @@ Spec 0006 owns where the file is found and its `[engine]` section; this module r
 import ipaddress
 import re
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Annotated, Any, Literal, Self
 from urllib.parse import urlsplit
@@ -137,6 +137,30 @@ def _flag_value(args: tuple[str, ...], flag: str) -> str | None:
 def _flag_present(args: tuple[str, ...], flag: str) -> bool:
     """Whether server `args` carry `--flag`, bare or with a value."""
     return flag in args or any(arg.startswith(flag + "=") for arg in args)
+
+
+# Single-value flags every standalone section may carry at most once (lane 13): this validator reads
+# the first occurrence while a server's argparse takes the last, so a repeat could smuggle a
+# different value (attach mode, a plans toolset) past the per-adapter checks below. `--allow-dir` is
+# the exception on revit-mcp, whose server appends each occurrence (the doctor reads them all).
+_REPEATED_FLAG_GUARD = (
+    "--toolsets",
+    "--host-mode",
+    "--host-instance",
+    "--workspace",
+    "--plans-dir",
+    "--allow-dir",
+    "--timeout-fast",
+    "--timeout-normal",
+    "--timeout-long",
+)
+
+
+def _refuse_repeated_flags(args: tuple[str, ...], flags: Sequence[str]) -> None:
+    """Refuse more than one occurrence of any `flags` entry in `args`, in either spelling."""
+    for flag in flags:
+        if sum(1 for arg in args if arg == flag or arg.startswith(flag + "=")) > 1:
+            raise ValueError(f"args must not repeat {flag} (the validator reads the first, argparse the last)")
 
 
 def _idea_statica_args(args: tuple[str, ...]) -> None:
@@ -437,6 +461,11 @@ class ServerConfig(_Model):
                     "argument --allow-replace-model is forbidden "
                     "(an open, create or close on an attached host stays host_owned, spec 0016 section 4.8)"
                 )
+        if adapter in (*_STANDALONE_ADAPTERS, _GENERIC_ADAPTER):
+            guard = tuple(
+                flag for flag in _REPEATED_FLAG_GUARD if adapter != _REVIT_MCP_ADAPTER or flag != "--allow-dir"
+            )
+            _refuse_repeated_flags(value, guard)
         if adapter == _ETABS_ADAPTER:
             toolsets = _flag_value(value, "--toolsets")
             if not toolsets:
@@ -478,12 +507,6 @@ class ServerConfig(_Model):
                     "without it, and none is verified at the pinned commit)"
                 )
         if adapter == _SAP2000_ADAPTER:
-            for flag in ("--toolsets", "--host-mode", *_SAP2000_TIMEOUT_FLAGS):
-                occurrences = sum(1 for arg in value if arg == flag or arg.startswith(flag + "="))
-                if occurrences > 1:
-                    # This validator reads the first occurrence while the server's argparse takes the
-                    # last, so a repeated flag could smuggle a different value past the checks below.
-                    raise ValueError(f"args must not repeat {flag} (the validator reads the first, argparse the last)")
             toolsets = _flag_value(value, "--toolsets")
             if not toolsets:
                 # Without --toolsets the server default enables the plans toolset, which the harness never serves.

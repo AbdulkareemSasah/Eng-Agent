@@ -1493,6 +1493,61 @@ def test_sap2000_mcp_include_unverified_required(tmp_path: Path) -> None:
     assert caught.value.key == "servers.sap2000.args"
 
 
+def test_standalone_repeated_flags_refused(tmp_path: Path) -> None:
+    """Lane 13: the repeated-flag refusal covers every standalone section, not only sap2000-mcp:
+    the validator reads the first occurrence while the server's argparse takes the last, so a
+    repeated `--host-mode` or `--toolsets` on etabs-mcp or safe-mcp is refused in either spelling,
+    as are repeated server timeouts on revit-mcp and idea-statica-mcp and a repeated `--toolsets`
+    on generic-mcp; a single occurrence still loads, and revit-mcp `--allow-dir` repeats load
+    (that server appends each occurrence)."""
+    etabs_base = (
+        '"serve", "--toolsets", "core,read", "--host-mode", "launch", '
+        '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"'
+    )
+    for repeated in (
+        ', "--host-mode", "attach"',
+        ', "--host-mode=attach"',
+        ', "--toolsets", "core,plans"',
+        ', "--toolsets=core,plans"',
+        ', "--timeout-long", "90"',
+    ):
+        with pytest.raises(ConfigError, match="must not repeat") as caught:
+            load_servers_config(_write(tmp_path, _etabs(args=etabs_base + repeated)))
+        assert caught.value.key == "servers.etabs_mcp.args"
+    assert load_servers_config(_write(tmp_path, _etabs(args=etabs_base))).servers["etabs_mcp"].args[-1] == "7200"
+
+    safe_base = (
+        '"safe-mcp", "--host-mode", "launch", "--toolsets", "core,read,file", '
+        '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"'
+    )
+    for repeated in (
+        ', "--host-mode", "attach"',
+        ', "--host-mode=attach"',
+        ', "--toolsets", "core,plans"',
+        ', "--timeout-fast=10"',
+    ):
+        with pytest.raises(ConfigError, match="must not repeat") as caught:
+            load_servers_config(_write(tmp_path, _safe(args=safe_base + repeated)))
+        assert caught.value.key == "servers.safe.args"
+    assert load_servers_config(_write(tmp_path, _safe(args=safe_base))).servers["safe"].args[-1] == "7200"
+
+    with pytest.raises(ConfigError, match="must not repeat") as caught:
+        load_servers_config(_write(tmp_path, _revit_mcp(args=_REVIT_MCP_ARGS + ', "--timeout-fast", "10"')))
+    assert caught.value.key == "servers.revit.args"
+    revit_dirs = _revit_mcp(args=_REVIT_MCP_ARGS + ', "--allow-dir", "/opt/a", "--allow-dir", "/opt/b"')
+    assert load_servers_config(_write(tmp_path, revit_dirs)).servers["revit"].args[-1] == "/opt/b"
+
+    with pytest.raises(ConfigError, match="must not repeat") as caught:
+        load_servers_config(_write(tmp_path, _idea_statica(args=_IDS_TIMEOUTS + ', "--timeout-normal=60"')))
+    assert caught.value.key == "servers.idea.args"
+
+    with pytest.raises(ConfigError, match="must not repeat") as caught:
+        load_servers_config(
+            _write(tmp_path, _generic(args='"serve", "--toolsets", "core,read", "--toolsets", "core,plans"'))
+        )
+    assert caught.value.key == "servers.dxf_mcp.args"
+
+
 def test_sap2000_mcp_repeated_flags_refused(tmp_path: Path) -> None:
     """Lane 9b: the section validator reads the first `--toolsets`/`--host-mode`/`--timeout-*` while
     the server's argparse takes the last, so a repeated flag is refused (also in `--flag=value` form)."""

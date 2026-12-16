@@ -10,6 +10,7 @@ Units: none. Errors: `verify_manifest` returns the problems it finds.
 import getpass
 import hashlib
 import json
+import os
 import posixpath
 import re
 from collections.abc import AsyncIterator
@@ -47,6 +48,16 @@ _FILE = re.compile(
 
 def _slash(path: str) -> str:
     return path.replace("\\", "/").rstrip("/")
+
+
+def _default_user() -> str:
+    """The user name from the environment: `USER`/`LOGNAME` (POSIX), then `USERNAME` (Windows)."""
+    return os.environ.get("USER") or os.environ.get("LOGNAME") or os.environ.get("USERNAME") or getpass.getuser()
+
+
+def _default_home() -> str:
+    """The home folder from the environment: `HOME` (POSIX), then `USERPROFILE` (Windows)."""
+    return os.environ.get("HOME") or os.environ.get("USERPROFILE") or str(Path.home())
 
 
 class Sanitizer:
@@ -172,8 +183,8 @@ class Recording:
         """`tool_names` selects the tools of the fingerprint; `user` and `home` default to the environment's."""
         self._directory, self._run_dir, self._adapter, self._build = directory, run_dir, adapter, build
         self._tool_names = tool_names
-        self._user = getpass.getuser() if user is None else user
-        self._home = str(Path.home()) if home is None else home
+        self._user = _default_user() if user is None else user
+        self._home = _default_home() if home is None else home
         self._sanitize_titles = sanitize_titles
         self._sanitize_ids = sanitize_ids
         self._raw: list[_Raw] = []
