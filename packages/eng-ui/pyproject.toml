@@ -1,0 +1,51 @@
+[project]
+name = "eng-ui"
+version = "0.1.0.dev0"
+description = "Desktop interface of the Eng-Agent harness (doc 14): seven v1 screens over a gateway port, demo data until linking."
+readme = "README.md"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "nicegui>=3,<4",
+]
+
+[project.optional-dependencies]
+# Native window (pywebview over WebView2 on Windows). Without it the interface opens in the browser on 127.0.0.1.
+native = ["pywebview>=5,<7"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[project.scripts]
+eng-ui = "eng_ui.app:main"
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "eng_ui"
+
+[tool.ruff]
+line-length = 120
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "N", "S", "T20", "C4", "PIE", "RUF", "PT"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.pytest.ini_options]
+addopts = "-ra -q --strict-markers --strict-config --import-mode=importlib"
+testpaths = ["tests"]
+
+# The interface belongs to the harness layer (ADR-0015, doc 14), so it takes the harness floors of process/05 section 2.
+[tool.eng-gate]
+profile = "harness"
+layer = 4
+import_names = ["eng_ui"]
+public_modules = ["eng_ui", "eng_ui.gateway", "eng_ui.demo", "eng_ui.app"]
+coverage_line = 85
+coverage_branch = 75
