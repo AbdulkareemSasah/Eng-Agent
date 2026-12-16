@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections import defaultdict
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -91,6 +92,7 @@ from eng_harness.ports import (
     InputRequest,
     Reconciliation,
     RunClass,
+    SavedModel,
     UnitsState,
 )
 
@@ -100,6 +102,8 @@ WORKER_TIMEOUT = 600
 """Seconds a worker or hash-seed subprocess may run before it is killed and the test fails, never a hang."""
 HOUR_MS = 3_600_000
 LEDGER = "host-ledger.jsonl"
+HOST_STATE = "host-state.json"
+"""The surviving host's session file: the live models, bindings, units and instances of `AnswerHost`."""
 RUN_INFO = "run.json"
 OUTCOME = "outcome.json"
 FIXTURE = Path(__file__).resolve().parents[1] / "data" / "journals" / "footing"
@@ -161,19 +165,77 @@ class AnswerHost(FakeHost):
     ) -> None:
         super().__init__([*ETABS_TOOLS, *SAFE_TOOLS], ids, clock)
         self._store, self._answers, self._root, self._crash = store, answers, root, crash
+        self._state_loaded = False
+
+    def _persist_state(self) -> None:
+        """Write the host's live session to `HOST_STATE` in `root`, atomically (a surviving host across a crash)."""
+        payload: dict[str, Any] = {
+            "models": {key: state.model_dump(mode="json") for key, state in self.models.items()},
+            "bound": dict(self.bound),
+            "units": {key: state.model_dump(mode="json") for key, state in self.units.items()},
+            "instances": {
+                program: [instance.model_dump(mode="json") for instance in group]
+                for program, group in self.instances.items()
+            },
+            "epochs": dict(self.epochs),
+            "saved": [saved.model_dump(mode="json") for saved in self.saved],
+        }
+        temporary = self._root / f"{HOST_STATE}.tmp"
+        temporary.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+        os.replace(temporary, self._root / HOST_STATE)
+
+    def _load_persisted(self) -> bool:
+        """Reload the surviving host's session from `HOST_STATE`; false when the file is absent (legacy fixture)."""
+        path = self._root / HOST_STATE
+        if not path.exists():
+            return False
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        self.models = {key: HostModelState.model_validate(state) for key, state in payload["models"].items()}
+        self.bound = {str(key): str(value) for key, value in payload["bound"].items()}
+        self.units = {key: UnitsState.model_validate(state) for key, state in payload["units"].items()}
+        self.instances = defaultdict(
+            list,
+            {
+                program: [HostInstance.model_validate(instance) for instance in group]
+                for program, group in payload["instances"].items()
+            },
+        )
+        self.epochs = defaultdict(int, payload["epochs"])
+        self.saved = [SavedModel.model_validate(saved) for saved in payload["saved"]]
+        self._state_loaded = True
+        return True
 
     def add_model(self, model_key: str, instance: HostInstance, *, units: str = "unit-system-a") -> None:
         """Register a model; the SAFE model keeps the fixture model id in every process (host-state check)."""
         super().add_model(model_key, instance, units=units)
         if model_key == "footing.FDB":
             self.models[model_key] = self.models[model_key].model_copy(update={"model_id": _SAFE_MODEL_ID})
+        self._persist_state()
 
     async def working_copy(self, model_key: str, folder: Path) -> str:
         """Open the working copy, keeping the fixture model id the scripted write envelopes carry."""
         copy_key = await super().working_copy(model_key, folder)
         if model_key == "footing.FDB":
             self.models[copy_key] = self.models[copy_key].model_copy(update={"model_id": _SAFE_MODEL_ID})
+        self._persist_state()
         return copy_key
+
+    async def save(self, model_key: str, role: str) -> SavedModel:
+        """Save as `FakeHost.save` does (it does not mutate `models`); persist that unchanged live state."""
+        saved = await super().save(model_key, role)
+        self._persist_state()
+        return saved
+
+    async def restore(self, model_key: str, saved: SavedModel) -> HostInstance:
+        """Restore as `FakeHost.restore` does, then persist the restored live state."""
+        instance = await super().restore(model_key, saved)
+        self._persist_state()
+        return instance
+
+    def crash(self, host_key: str) -> None:
+        """Crash as `FakeHost.crash` does, then persist the crashed live state."""
+        super().crash(host_key)
+        self._persist_state()
 
     async def call(self, tool: str, args: Mapping[str, JsonValue], *, op_id: str, model: str | None) -> ENVELOPE:
         info = await self.describe(tool)
@@ -191,6 +253,7 @@ class AnswerHost(FakeHost):
                 if state.loaded and state.revision is not None:
                     n = state.revision + 1
                     self.models[model] = state.model_copy(update={"revision": n, "fingerprint": f"fp{n}"})
+        self._persist_state()
         entry = {
             "tool": tool,
             "args": dict(args),
@@ -213,9 +276,18 @@ class AnswerHost(FakeHost):
         return Reconciliation(outcome="not_applied")
 
     async def model_state(self, model_key: str, instance_id: str) -> HostModelState:
-        """A `@copy` key this process never opened: its state from the ledger writes every process noted."""
+        """A `@copy` key this process never opened: its state from the ledger writes every process noted.
+
+        Only for a root with no persisted session (the recorded fixture): a reloaded session is authoritative
+        and never synthesizes a copy `working_copy` has not opened in the surviving host.
+        """
         source = model_key.removesuffix("@copy")
-        if model_key.endswith("@copy") and source in self.models and self.bound.get(model_key) != instance_id:
+        if (
+            not self._state_loaded
+            and model_key.endswith("@copy")
+            and source in self.models
+            and self.bound.get(model_key) != instance_id
+        ):
             writes = [
                 e for e in read_ledger(self._root) if e["ok"] and e["effect"] == "write" and e["model"] == model_key
             ]
@@ -226,6 +298,8 @@ class AnswerHost(FakeHost):
 
     async def read_units(self, model_key: str, instance_id: str) -> UnitsState:
         if model_key not in self.units:
+            if self._state_loaded:
+                return UnitsState(loaded=False, ok=True, present=None, expected="unit-system-a")
             origin = model_key.removesuffix("@copy")
             if origin in self.units:
                 return self.units[origin]
@@ -397,14 +471,16 @@ def reopen(root: Path, generation: int) -> Case:
         for tool, rows in info["answers"].items()
     }
     host = AnswerHost(store, ids, clock, root, answers, None)
-    host.add_model(
-        "tower.EDB",
-        HostInstance(instance_id="etabs-1", pid=4242, process_started_at=clock.now(), program="ETABS"),
-    )
-    host.add_model(
-        "footing.FDB",
-        HostInstance(instance_id="safe-1", pid=4243, process_started_at=clock.now(), program="SAFE"),
-    )
+    if not host._load_persisted():
+        # A root with no persisted session (the recorded fixture): open the two originals as a fresh host would.
+        host.add_model(
+            "tower.EDB",
+            HostInstance(instance_id="etabs-1", pid=4242, process_started_at=clock.now(), program="ETABS"),
+        )
+        host.add_model(
+            "footing.FDB",
+            HostInstance(instance_id="safe-1", pid=4243, process_started_at=clock.now(), program="SAFE"),
+        )
     return Case(
         root=root,
         workspace=workspace,
@@ -639,6 +715,8 @@ def record_fixture(scratch: Path) -> None:
     shutil.copytree(scratch / "workspace", FIXTURE / "workspace")
     shutil.copy(scratch / RUN_INFO, FIXTURE / RUN_INFO)
     shutil.copy(scratch / LEDGER, FIXTURE / LEDGER)
+    if (scratch / HOST_STATE).exists():
+        shutil.copy(scratch / HOST_STATE, FIXTURE / HOST_STATE)
     shutil.copy(scratch / "tower.EDB", FIXTURE / "tower.EDB")
     shutil.copy(scratch / "footing.FDB", FIXTURE / "footing.FDB")
     expected = json.dumps(projection(resumed, replayed), indent=2, sort_keys=True)
@@ -853,6 +931,116 @@ def test_hash_seed(tmp_path: Path) -> None:
         )
         outputs.append(out.read_bytes())
     assert outputs[0] == outputs[1]
+
+
+def _bumped_copy(root: Path) -> dict[str, Any]:
+    """Bump the persisted working copy of `root` by one revision, as an outside hand edit while stopped would."""
+    path = root / HOST_STATE
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    copy = payload["models"]["footing.FDB@copy"]
+    assert copy["loaded"] is True
+    copy["revision"] += 1
+    copy["fingerprint"] = f"fp{copy['revision']}"
+    path.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+    return cast(dict[str, Any], copy)
+
+
+def test_safe_stage_cuts_180_and_193_resume(tmp_path: Path) -> None:
+    """Cuts 180 and 193 resume with the full matrix assertions, from the surviving host's persisted session.
+
+    Cut 180 is `24/10~pre.working_copy.footing.FDB` completed (`model_saved` journaled, copy not yet bound);
+    cut 193 is `24/13~pre.save` completed with its `model_saved` not yet journaled. Spot-checked beside them:
+    `after_effect` of `safe_assign_joint_loads`, and `after_completed` of `safe_save_model` and
+    `safe_run_analysis`. The resumed host is the persisted live session, so the copy is loaded at both cuts.
+    """
+    base = tmp_path / "uninterrupted"
+    reference_case = build_case(base, None)
+    reference = asyncio.run(drive(reference_case, None, resume=False))
+    assert reference.status is RunStatus.COMPLETED, reference
+    expected = projection(reference_case, reference)
+    _, events, identities = _journal(base)
+    writes = _writes(base)
+    tool_sequence = [e["tool"] for e in read_ledger(base)]
+    cases = _matrix(base)
+    by_seq = {event.seq: event for event in events}
+    assert by_seq[180].path is not None
+    assert "working_copy.footing.FDB" in by_seq[180].path
+    assert by_seq[193].path is not None
+    assert "~pre.save." in by_seq[193].path
+
+    def completed_seq(tool: str) -> int:
+        started = next(e for e in events if e.type is T.STEP_STARTED and getattr(e.payload, "name", None) == tool)
+        return next(e.seq for e in events if e.path == started.path and e.type is T.STEP_COMPLETED)
+
+    assign_call = next(
+        number for number, entry in enumerate(read_ledger(base), start=1) if entry["tool"] == "safe_assign_joint_loads"
+    )
+    cuts = [
+        cases[("after_completed", 180)],
+        cases[("after_completed", 193)],
+        Crash("after_effect", call=assign_call),
+        Crash("after_completed", seq=completed_seq("safe_save_model")),
+        Crash("after_completed", seq=completed_seq("safe_run_analysis")),
+    ]
+    for number, crash in enumerate(cuts):
+        root, out = tmp_path / f"cut-{number}", tmp_path / f"cut-{number}-resume.json"
+        assert _spawn_worker(root, crash) == CRASH_EXIT, crash
+        if crash.seq == 180:
+            persisted = json.loads((root / HOST_STATE).read_text(encoding="utf-8"))
+            copy = persisted["models"]["footing.FDB@copy"]
+            assert copy["loaded"] is True, copy
+            assert copy["revision"] == 0, copy
+            assert copy["fingerprint"] == "fp0", copy
+            assert persisted["bound"]["footing.FDB@copy"] == "safe-1", persisted["bound"]
+        _spawn_resume(root, out)
+        bundle = json.loads(out.read_text(encoding="utf-8"))
+        assert bundle["status"] == RunStatus.COMPLETED.value, crash
+        assert bundle["projection"] == expected, crash
+        assert {tuple(s) for s in bundle["identities"]} == identities, crash
+        assert [tuple(w) for w in bundle["writes"]] == writes, crash
+        assert bundle["tools"] == tool_sequence, crash
+
+
+def test_external_edit_of_working_copy_escalates(tmp_path: Path) -> None:
+    """Negative control: a copy changed while stopped (cut 180, revision bumped) stops with `host_state_mismatch`."""
+    root = tmp_path / "case"
+    assert _spawn_worker(root, Crash("after_completed", seq=180)) == CRASH_EXIT
+    tools_before = [entry["tool"] for entry in read_ledger(root)]
+    _bumped_copy(root)
+    case, outcome = _resume_case(root)
+    assert outcome.status is RunStatus.NEEDS_ENGINEER, outcome
+    assert outcome.escalation is not None, outcome
+    assert outcome.escalation.reason == "host_state_mismatch", outcome.escalation
+    assert "footing.FDB@copy" in outcome.escalation.detail, outcome.escalation
+    assert [request.kind for request in case.inputs.presented] == ["engine.host_state"]
+    assert [entry["tool"] for entry in read_ledger(root)] == tools_before, "a live tool ran after the edit"
+
+
+def test_stale_working_copy_at_pre_save_escalates(tmp_path: Path) -> None:
+    """Negative control: a copy changed while stopped at cut 193 never reaches `safe_run_analysis`."""
+    root = tmp_path / "case"
+    assert _spawn_worker(root, Crash("after_completed", seq=193)) == CRASH_EXIT
+    tools_before = [entry["tool"] for entry in read_ledger(root)]
+    assert "safe_run_analysis" not in tools_before
+    _bumped_copy(root)
+    _case, outcome = _resume_case(root)
+    assert outcome.status is RunStatus.NEEDS_ENGINEER, outcome
+    assert outcome.escalation is not None, outcome
+    assert outcome.escalation.reason == "host_state_mismatch", outcome.escalation
+    assert [entry["tool"] for entry in read_ledger(root)] == tools_before, "the analysis ran on a changed model"
+
+
+def test_no_working_copy_before_working_copy_step(tmp_path: Path) -> None:
+    """Negative control: before `24/10~pre.working_copy` runs, a reopened host does not report the copy as loaded."""
+    root = tmp_path / "case"
+    assert _spawn_worker(root, Crash("before_started", seq=177)) == CRASH_EXIT
+    _, events, _ = _journal(root)
+    assert not any(event.path is not None and "working_copy.footing.FDB" in event.path for event in events)
+    assert events[-1].seq == 177, events[-1]
+    case = reopen(root, generation=1)
+    assert "footing.FDB@copy" not in case.host.models
+    assert asyncio.run(case.host.locate("footing.FDB@copy")) is None
+    assert asyncio.run(case.host.model_state("footing.FDB@copy", "safe-1")).loaded is False
 
 
 if __name__ == "__main__":
