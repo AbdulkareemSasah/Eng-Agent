@@ -34,7 +34,7 @@ from eng_harness.cli._config import load_config
 from eng_harness.engine import Engine, PermissionMode, RunOutcome, RunStatus
 from eng_harness.journal import Event, JournalReader
 from eng_harness.journal import _events as ev
-from eng_harness.ports import ApprovalRequest, InputAnswer, InputRequest, RunClass
+from eng_harness.ports import ApprovalRequest, HostLease, InputAnswer, InputRequest, RunClass
 from eng_harness.servers import servers_config
 from eng_harness.servers._platform import platform_inspector, platform_launcher
 from eng_harness.servers._procinfo import ProcessIdentity
@@ -432,6 +432,7 @@ class _Rig:
         self.closes: list[tuple[str, tuple[str, ...]]] = []
         self._stands: list[Stand] = [self.stand]
         self._generation = 0
+        self._generations: list[AdapterPorts] = []
 
     def generation(
         self, *, fresh: bool
@@ -459,6 +460,7 @@ class _Rig:
             files={ETABS_NAME: self.etabs_file, SAFE_NAME: self.safe_file},
         )
         children = dict(zip(self.config.servers, ports._children, strict=True))
+        self._generations.append(ports)
         return stand, ports, children, ids, store
 
     def record(self, ports: AdapterPorts, children: dict[str, AdapterPorts]) -> None:
@@ -686,6 +688,14 @@ def _crash_and_resume(rig: _Rig, crash_at: str) -> tuple[RunOutcome, ResultStore
         if not any(isinstance(item, _SimulatedCrash) for item in group.exceptions):
             raise
     rig.close_labels()
+
+    # The simulated death runs in this process, so close generation one's host locks explicitly:
+    # a real process death would close its lock fds, and the engine only released the hosts it leased.
+    async def _release_crashed() -> None:
+        for host_key in ("etabs", "safe"):
+            await rig._generations[-1].host_port.release(HostLease(host_key=host_key, lease_id="crashed"))
+
+    asyncio.run(_release_crashed())
     host_states: list[str] = []
     outcome = asyncio.run(_second_generation(rig, host_states))
     store = rig._stands[-1].store
@@ -704,14 +714,6 @@ def test_safe_stage_two_sections(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     _assert_completed(rig, outcome, rig.stand.store, etabs_before, safe_before)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="etabs-mcp resume of an original opened before the crash: at resume the units read finds "
-    "tower.EDB not loaded (never written, so no host-state request) and nothing reopens it; "
-    "the next etabs read fails PRECONDITION_FAILED 'no unique open model' "
-    "(engine/_hostsafety.py bind / etabs-mcp host port, lane 17 area; #758 covers only a crash "
-    "before the working copy is bound)",
-)
 def test_safe_stage_crash_and_resume_in_etabs_part(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Crash after the ETABS state read: the resume replays it and finishes the SAFE stage once."""
     rig = _Rig(tmp_path, monkeypatch)
