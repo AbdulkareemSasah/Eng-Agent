@@ -621,12 +621,12 @@ version = "0.1.0.dev0"
 source = { editable = "packages/eng-ui" }
 dependencies = [
     { name = "nicegui" },
+    { name = "pydantic" },
 ]
 
 [package.optional-dependencies]
 harness = [
     { name = "eng-harness" },
-    { name = "pydantic" },
 ]
 native = [
     { name = "pywebview" },
@@ -641,7 +641,7 @@ dev = [
 requires-dist = [
     { name = "eng-harness", marker = "extra == 'harness'", editable = "packages/eng-harness" },
     { name = "nicegui", specifier = ">=3,<4" },
-    { name = "pydantic", marker = "extra == 'harness'", specifier = ">=2.14,<3" },
+    { name = "pydantic", specifier = ">=2.14,<3" },
     { name = "pywebview", marker = "extra == 'native'", specifier = ">=5,<7" },
 ]
 provides-extras = ["native", "harness"]
