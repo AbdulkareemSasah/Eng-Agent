@@ -9,10 +9,22 @@ from typing import get_args
 import pytest
 from eng_harness import runs
 from eng_harness.block import WorkflowDef, discover
+from eng_harness.decisions.interfaces import ProviderError, ProviderErrorCode
+from eng_harness.providers import key_status
 from eng_harness.servers import load_servers_config
 from eng_harness.templates import TemplateRepository
+from pydantic import SecretStr
 
-from eng_ui.gateway import ConnState, GatewayError, HarnessGateway, PermissionMode, RunState, StopMode, Transport
+from eng_ui.gateway import (
+    ConnState,
+    GatewayError,
+    HarnessGateway,
+    PermissionMode,
+    ProviderKind,
+    RunState,
+    StopMode,
+    Transport,
+)
 from eng_ui.gateways import select_gateway
 from eng_ui.harness_link import LinkedGateway
 
@@ -211,3 +223,88 @@ def test_the_design_basis_is_the_harness_draft() -> None:
 def test_a_template_the_harness_does_not_have_is_a_refusal() -> None:
     with pytest.raises(GatewayError):
         LinkedGateway().design_basis("model_edit_cycle", "nope@9.9.9")
+
+
+# ---- providers, read only: whether a key is set, never the key (linking item 4 writes them later) -----------------
+
+PROVIDERS_TOML = """
+[providers.llm]
+name = "model_a"
+base_url = "https://llm.example.invalid/v1"
+model = "model-a"
+model_version = "1"
+key_ref = "model_a_key"
+request_timeout_ms = 30000
+max_output_tokens = 2000
+
+[providers.decision]
+name = "jev"
+backend = "typesafe"
+base_url = "https://decide.example.invalid/v1"
+model = "jev"
+model_version = "1"
+key_ref = "jev_key"
+request_timeout_ms = 30000
+"""
+
+
+class FakeStore:
+    """A credential store in memory; `down` makes it unavailable, as a locked keyring is."""
+
+    def __init__(self, keys: dict[str, str], *, down: bool = False) -> None:
+        self.keys, self.down = keys, down
+
+    def get(self, key_ref: str) -> SecretStr | None:
+        if self.down:
+            raise ProviderError(ProviderErrorCode.CREDENTIAL_STORE)
+        return SecretStr(self.keys[key_ref]) if key_ref in self.keys else None
+
+    def set(self, key_ref: str, secret: SecretStr) -> None:
+        raise AssertionError("the interface writes no key until item 4")
+
+    def delete(self, key_ref: str) -> bool:
+        raise AssertionError("the interface deletes no key until item 4")
+
+
+def test_providers_are_read_from_harness_toml_with_only_whether_a_key_is_set(tmp_path: Path) -> None:
+    environ = _workspace(tmp_path, PROVIDERS_TOML)
+    store = FakeStore({"model_a_key": "test-only-value"})
+    shown = {p.name: p for p in LinkedGateway(environ, credentials=store).providers()}
+    config = runs.load_providers(
+        runs.production_services(), runs.load_config(Path(environ["ENG_WORKSPACE"]) / "harness.toml")
+    )
+    assert config.llm is not None
+    assert config.decision is not None
+    assert set(shown) == {config.llm.name, config.decision.name}
+    llm, decision = shown[config.llm.name], shown[config.decision.name]
+    assert (llm.base_url, llm.model, llm.model_version) == (
+        config.llm.base_url,
+        config.llm.model,
+        config.llm.model_version,
+    )
+    assert llm.kind is ProviderKind.OPENAI_COMPATIBLE
+    assert llm.max_output_tokens == config.llm.max_output_tokens
+    assert llm.request_timeout_ms == config.llm.request_timeout_ms
+    assert decision.kind is ProviderKind.TYPESAFE
+    assert (llm.key_stored, decision.key_stored) == (True, False)
+    assert key_status(store, "model_a_key") == "key present"  # the harness's own answer is the oracle
+    assert "test-only-value" not in repr(list(shown.values()))
+
+
+def test_an_unavailable_credential_store_is_shown_as_such(tmp_path: Path) -> None:
+    environ = _workspace(tmp_path, PROVIDERS_TOML)
+    for view in LinkedGateway(environ, credentials=FakeStore({}, down=True)).providers():
+        assert view.key_stored is False
+        assert view.error == ProviderErrorCode.CREDENTIAL_STORE.value
+
+
+def test_no_providers_section_means_no_providers(tmp_path: Path) -> None:
+    assert LinkedGateway(_workspace(tmp_path), credentials=FakeStore({})).providers() == []
+
+
+def test_provider_writes_stay_refused(tmp_path: Path) -> None:
+    gw = LinkedGateway(_workspace(tmp_path, PROVIDERS_TOML), credentials=FakeStore({}))
+    with pytest.raises(GatewayError, match=r"set_key: not linked to the harness yet"):
+        gw.set_key("model_a", "x")
+    with pytest.raises(GatewayError, match=r"remove_provider: not linked to the harness yet"):
+        gw.remove_provider("model_a")
