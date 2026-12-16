@@ -1198,8 +1198,22 @@ def _generic_checks(
     else:
         short = lock[:12] if isinstance(lock, str) else lock
         build = f"commit {commit}, version {version}, uv_lock {short}"
-    detail = build if not problems else f"{build}; {'; '.join(problems)}"
-    rows = [_row(f"generic-mcp pinned build {name}", "ok" if not problems else "fail", detail)]
+    # Lane 20: an owner profile also compares the `--project`/entry-point checkout with its pin;
+    # a third-party profile pins no commit and keeps today's row.
+    checkout_problems, interpreter = _pinned_checkout(
+        want_commit is not None and want_lock is not None, want_commit, want_lock, server
+    )
+    problems.extend(checkout_problems)
+    if problems:
+        detail = f"{build}; {'; '.join(problems)}"
+        pinned_status = "fail"
+    elif interpreter:
+        detail = f"{build}; {INTERPRETER_CHECKOUT_DETAIL}"
+        pinned_status = "warn"
+    else:
+        detail = build
+        pinned_status = "ok"
+    rows = [_row(f"generic-mcp pinned build {name}", pinned_status, detail)]
     rows.append(_generic_status_row(name, facts, profile, no_servers))
     rows.append(_generic_fingerprint_row(name, role, facts, profile, no_servers))
     rows.append(_generic_converters(name, facts.status, no_servers))

@@ -79,6 +79,7 @@ class GenericExpectation:
     version: str  # the pinned serverInfo version, owner or third-party
     tool_fingerprint: str  # over the profiled tools
     tool_names: frozenset[str]  # every profiled tool
+    uv_lock_sha256: str | None = None  # the owner uv.lock hash; None for a third-party pin
 
 
 @dataclass(frozen=True)
@@ -555,12 +556,25 @@ def check_safe_mcp_build(
     return base.model_copy(update={"build": build, "ok": reason is None, "reason": reason})
 
 
-def check_generic_build(server: str, want: GenericExpectation, seen: Observed) -> ServerCheck:
+def check_generic_build(
+    server: str,
+    want: GenericExpectation,
+    seen: Observed,
+    checkout: CheckoutObserved | None = None,
+    *,
+    fail_closed: bool = False,
+) -> ServerCheck:
     """Compare a started generic-mcp server with its profile pin (spec 0022 AC11, section 4.3 rule 4).
 
     A Python server pins no executable and a third-party server pins no commit: only the reported `serverInfo`
     version, the listed profiled tools and the tool-list fingerprint are checked, before any call. A mismatch
     stops the run. The result is `ok`, or not `ok` with the first reason.
+
+    Lane 20: an owner profile (a pinned `server_commit` and `uv_lock_sha256`, as `dxf_mcp.toml`) also
+    compares the `--project`/entry-point checkout named by the section: its HEAD must equal the pinned
+    commit and its `uv.lock` hash the pinned hash, named first as in the safe-mcp check, fail closed
+    when a section that must name a checkout named none. A third-party profile pins no commit
+    (ADR-0038 item 4) and keeps today's behaviour, as does an interpreter section.
     """
     fingerprint = tool_list_fingerprint({n: s for n, s in seen.tools.items() if n in want.tool_names})
     version = seen.server_info.version if seen.server_info else None
@@ -573,6 +587,11 @@ def check_generic_build(server: str, want: GenericExpectation, seen: Observed) -
         (fingerprint != want.tool_fingerprint, "tool-list fingerprint differs from the profile's"),
     ]
     reason = next((why for failed, why in failures if failed), None)
+    if want.server_commit is not None:
+        if checkout is not None:
+            reason = checkout_pin_reason(want.server_commit, want.uv_lock_sha256, checkout) or reason
+        elif fail_closed:
+            reason = CHECKOUT_NOT_FOUND_REASON
     return ServerCheck(
         server=server,
         build=f"{(want.server_commit or '')[:12]}+{seen.exe_sha256[:12]}",

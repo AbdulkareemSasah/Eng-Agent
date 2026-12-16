@@ -1217,3 +1217,90 @@ def test_idea_statica_mcp_checkout_pin(tmp_path: Path) -> None:
     assert is_interpreter_command(str(interpreter), ()) is True
     assert requires_standalone_checkout(str(interpreter), ()) is False
     assert check_idea_statica_mcp_build("idea", pin, want, seen, None).ok is True
+
+
+def test_generic_owner_checkout_pin(tmp_path: Path) -> None:
+    """Lane 20: an owner generic profile (commit and lock, as `dxf_mcp.toml`) pins the
+    `--project`/entry-point checkout, fail closed outside one; the interpreter form keeps
+    today's preflight result."""
+    from eng_harness.servers._buildcheck import (
+        CHECKOUT_NOT_FOUND_REASON,
+        check_generic_build,
+        is_interpreter_command,
+        observe_checkout,
+        requires_standalone_checkout,
+        standalone_checkout,
+    )
+
+    checkout, entry, head, lock = _entry_point_checkout(tmp_path / "checkout", "dxf-mcp.exe")
+    tools: dict[str, Any] = {"dxf_get_server_info": {"type": "object"}}
+    want = GenericExpectation(
+        server_commit=head,
+        version="0.1.0",
+        tool_fingerprint=tool_list_fingerprint(tools),
+        tool_names=frozenset(tools),
+        uv_lock_sha256=lock,
+    )
+    seen = Observed(
+        exe_sha256="",
+        server_info=types.Implementation(name="dxf-mcp", version="0.1.0"),
+        tools=tools,
+        status={},
+    )
+    observed = observe_checkout(checkout)
+    assert standalone_checkout(str(entry), ()) == checkout.resolve()
+    assert requires_standalone_checkout(str(entry), ()) is True
+    assert check_generic_build("dxf_mcp", want, seen, observed, fail_closed=True).ok is True
+
+    stale_head = replace(want, server_commit=OTHER_COMMIT)
+    failed = check_generic_build("dxf_mcp", stale_head, seen, observed, fail_closed=True)
+    assert failed.ok is False
+    assert failed.reason == "checkout HEAD differs from the pinned commit"
+
+    stale_lock = replace(want, uv_lock_sha256="0" * 64)
+    failed = check_generic_build("dxf_mcp", stale_lock, seen, observed, fail_closed=True)
+    assert failed.ok is False
+    assert failed.reason == "uv.lock SHA-256 differs from the pinned build or cannot be read"
+
+    outside = tmp_path / "elsewhere" / ".venv" / "Scripts" / "dxf-mcp.exe"
+    outside.parent.mkdir(parents=True)
+    outside.write_bytes(b"")
+    assert standalone_checkout(str(outside), ()) is None
+    assert requires_standalone_checkout(str(outside), ()) is True
+    failed = check_generic_build("dxf_mcp", want, seen, None, fail_closed=True)
+    assert failed.ok is False
+    assert failed.reason == CHECKOUT_NOT_FOUND_REASON
+
+    project_args = ("run", "--project", str(checkout), "dxf-mcp")
+    assert standalone_checkout("uv", project_args) == checkout
+    assert requires_standalone_checkout("uv", project_args) is True
+    assert check_generic_build("dxf_mcp", want, seen, observed, fail_closed=True).ok is True
+
+    interpreter = checkout / ".venv" / "Scripts" / "python.exe"
+    interpreter.write_bytes(b"")
+    assert is_interpreter_command(str(interpreter), ()) is True
+    assert requires_standalone_checkout(str(interpreter), ()) is False
+    assert check_generic_build("dxf_mcp", want, seen, None).ok is True
+
+
+def test_generic_third_party_profile_ignores_the_checkout() -> None:
+    """Lane 20: a third-party generic profile pins no commit (ADR-0038 item 4), so the checkout
+    comparison never applies to it, even fail-closed arguments aside."""
+    from eng_harness.servers._buildcheck import CheckoutObserved, check_generic_build
+
+    tools: dict[str, Any] = {"dxf_get_server_info": {"type": "object"}}
+    want = GenericExpectation(
+        server_commit=None,
+        version="0.1.0",
+        tool_fingerprint=tool_list_fingerprint(tools),
+        tool_names=frozenset(tools),
+    )
+    seen = Observed(
+        exe_sha256="",
+        server_info=types.Implementation(name="dxf-mcp", version="0.1.0"),
+        tools=tools,
+        status={},
+    )
+    stale = CheckoutObserved(head=OTHER_COMMIT, lock_sha256="0" * 64, years=frozenset())
+    assert check_generic_build("dxf_mcp", want, seen, stale, fail_closed=True).ok is True
+    assert check_generic_build("dxf_mcp", want, seen, None, fail_closed=True).ok is True
