@@ -5,23 +5,25 @@ from __future__ import annotations
 from nicegui import ui
 
 from eng_ui.context import UiContext
-from eng_ui.gateway import GatewayError
+from eng_ui.gateway import GatewayError, Verdict
 from eng_ui.screens._common import (
     badge,
     button,
     card,
     empty,
     field_pair,
+    note,
     notify_error,
     notify_ok,
     page_header,
     section,
     table,
 )
+from eng_ui.screens.run_view import checks_table
 
 
 def _engineer_input(ctx: UiContext) -> ui.input:
-    return ui.input(ctx.tr("engineer"), value=ctx.engineer).props("outlined").classes("w-full max-w-sm")
+    return ui.input(ctx.tr("engineer"), value=ctx.engineer_name).props("outlined").classes("w-full max-w-sm")
 
 
 def approval(ctx: UiContext, request_id: str) -> None:
@@ -99,6 +101,8 @@ def approval(ctx: UiContext, request_id: str) -> None:
 
 
 def sign_off(ctx: UiContext, run_id: str) -> None:
+    """Sign-off (doc 14 section 6): allowed when every check passes, or each exception is accepted with a written
+    reason. The outputs stay DRAFT until then."""
     gw = ctx.gateway
     detail = gw.run(run_id)
     if detail is None or not detail.awaiting_sign_off:
@@ -106,20 +110,46 @@ def sign_off(ctx: UiContext, run_id: str) -> None:
         empty(ctx.tr("run.not_found") if detail is None else ctx.tr("home.nothing_pending"), "search_off")
         return
     page_header(ctx.tr("run.sign_off"), ctx.tr("signoff.subtitle"), back=(ctx.tr("back"), f"/runs/{run_id}"))
-    with card(raised=True).classes("max-w-2xl"):
+    checks = detail.checks
+    exceptions = [c for c in checks if c.verdict is not Verdict.PASSED]
+    with card():
         with ui.row().classes("w-full gap-10"):
             field_pair(ctx.tr("col.run"), detail.summary.title)
             field_pair(ctx.tr("col.model"), detail.summary.model_file, mono_value=True)
+            field_pair(ctx.tr("setup.mode"), ctx.tr(f"mode.{detail.mode.value}"))
+        if checks:
+            ui.label(ctx.tr("signoff.summary", passed=len(checks) - len(exceptions), total=len(checks))).classes(
+                "eng-body"
+            )
+    if checks:
+        section(ctx.tr("signoff.checks"))
+        checks_table(ctx, checks)
+    reasons: dict[str, ui.textarea] = {}
+    with card(raised=True).classes("max-w-2xl q-mt-md"):
+        if exceptions:
+            note(ctx.tr("signoff.exceptions_note"), kind="warn")
+        for c in exceptions:
+            reasons[c.check_id] = (
+                ui.textarea(ctx.tr("signoff.reason", title=c.title))
+                .props("outlined autogrow")
+                .classes("w-full")
+                .mark(f"reason-{c.check_id}")
+            )
         engineer = _engineer_input(ctx)
+        ui.label(ctx.tr("signoff.draft_note")).classes("eng-small eng-subtle")
 
         def sign() -> None:
             try:
-                gw.sign_off(run_id, str(engineer.value or ""))
+                gw.sign_off(
+                    run_id,
+                    str(engineer.value or ""),
+                    {check_id: str(box.value or "") for check_id, box in reasons.items()},
+                )
             except GatewayError as exc:
                 notify_error(str(exc))
                 return
-            ctx.engineer = str(engineer.value or "")
+            ctx.engineer = str(engineer.value or "").strip()
             notify_ok(ctx)
             ui.navigate.to(f"/runs/{run_id}")
 
-        button(ctx.tr("run.sign_off"), kind="primary", icon="draw", on_click=sign)
+        button(ctx.tr("run.sign_off"), kind="primary", icon="draw", on_click=sign).mark("sign")

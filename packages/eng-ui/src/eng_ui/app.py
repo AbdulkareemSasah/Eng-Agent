@@ -13,18 +13,23 @@ from pathlib import Path
 from nicegui import app as nicegui_app
 from nicegui import ui
 
-from eng_ui import theme
+from eng_ui import hosts, theme
 from eng_ui.context import UiContext
 from eng_ui.demo import DemoGateway
 from eng_ui.i18n import LANGS, Lang, direction
-from eng_ui.screens._common import badge, button, go
+from eng_ui.screens._common import act, badge, button, go
 from eng_ui.screens.approval import approval, sign_off
 from eng_ui.screens.audit import audit
+from eng_ui.screens.connectors import connector, connector_new, connectors
+from eng_ui.screens.decisions import decisions
 from eng_ui.screens.home import home
 from eng_ui.screens.input_request import input_request
+from eng_ui.screens.programs import programs
+from eng_ui.screens.providers import provider, provider_new, providers
 from eng_ui.screens.run_setup import run_setup
 from eng_ui.screens.run_view import run_view
 from eng_ui.screens.settings import settings
+from eng_ui.screens.system import doctor, profile, welcome, workflows
 from eng_ui.security import LaunchTokenMiddleware, new_token
 
 ROUTES: dict[str, Callable[..., None]] = {
@@ -36,12 +41,39 @@ ROUTES: dict[str, Callable[..., None]] = {
     "/inputs/{request_id}": input_request,
     "/audit": audit,
     "/settings": settings,
+    "/workflows": workflows,
+    "/connectors": connectors,
+    "/connectors/new": connector_new,
+    "/connectors/{name}": connector,
+    "/programs": programs,
+    "/providers": providers,
+    "/providers/new": provider_new,
+    "/providers/{name}": provider,
+    "/decisions": decisions,
+    "/profile": profile,
+    "/doctor": doctor,
+    "/welcome": welcome,
 }
 
-_NAV = (
-    ("nav.home", "/", "home"),
-    ("nav.audit", "/audit", "history"),
-    ("nav.settings", "/settings", "tune"),
+_NAV = (  # (group label, items)
+    (
+        "nav.work",
+        (
+            ("nav.home", "/", "home"),
+            ("workflows.title", "/workflows", "account_tree"),
+            ("nav.audit", "/audit", "history"),
+        ),
+    ),
+    (
+        "nav.setup",
+        (
+            ("connectors.title", "/connectors", "dns"),
+            ("programs.title", "/programs", "apps"),
+            ("providers.title", "/providers", "hub"),
+            ("decisions.title", "/decisions", "alt_route"),
+            ("nav.settings", "/settings", "tune"),
+        ),
+    ),
 )
 STATIC_URL = "/eng-static"
 STATIC_DIR = Path(__file__).parent / "static"
@@ -61,16 +93,18 @@ def _sidebar(ctx: UiContext, current: str, dark: ui.dark_mode) -> None:
             ui.label(ctx.tr("app.brand")).classes("eng-h2")
             ui.label(ctx.tr("app.title")).classes("eng-small eng-muted")
     button(ctx.tr("nav.new_run"), kind="primary", icon="add", on_click=go("/runs/new")).classes("w-full eng-new-run")
-    with ui.column().classes("w-full gap-1 q-mt-md"):
-        for key, path, icon in _NAV:
-            with (
-                ui.element("div")
-                .classes("eng-nav" + (" is-active" if _active(path, current) else ""))
-                .mark(f"nav-{path}")
-                .on("click", go(path))
-            ):
-                ui.icon(icon)
-                ui.label(ctx.tr(key)).classes("eng-body")
+    for group, items in _NAV:
+        ui.label(ctx.tr(group)).classes("eng-label eng-section")
+        with ui.column().classes("w-full gap-1"):
+            for key, path, icon in items:
+                with (
+                    ui.element("div")
+                    .classes("eng-nav" + (" is-active" if _active(path, current) else ""))
+                    .mark(f"nav-{path}")
+                    .on("click", go(path))
+                ):
+                    ui.icon(icon)
+                    ui.label(ctx.tr(key)).classes("eng-body")
 
     ui.label(ctx.tr("home.pending")).classes("eng-label eng-section")
     waiting = [r for r in gw.runs() if r.pending]
@@ -89,20 +123,6 @@ def _sidebar(ctx: UiContext, current: str, dark: ui.dark_mode) -> None:
                 ui.element("span").classes("eng-dot is-waiting")
                 ui.label(ctx.tr("home.pending_count", n=r.pending)).classes("eng-small eng-muted")
 
-    ui.label(ctx.tr("settings.servers")).classes("eng-label eng-section")
-    with ui.column().classes("eng-inset w-full gap-2"):
-        for server in gw.settings().servers:
-            state, word = (
-                ("idle", "settings.unchecked")
-                if server.reachable is None
-                else (("ok", "server.ok") if server.reachable else ("error", "server.error"))
-            )
-            with ui.row().classes("w-full items-center justify-between no-wrap"):
-                ui.label(server.name).classes("eng-mono")
-                with ui.row().classes(f"items-center gap-1 no-wrap is-{state}"):
-                    ui.element("span").classes("eng-dot")
-                    ui.label(ctx.tr(word)).classes("eng-small")
-
     ui.space()
     ui.element("div").classes("eng-rule w-full")
     with ui.row().classes("w-full items-center justify-between no-wrap"):
@@ -115,10 +135,45 @@ def _sidebar(ctx: UiContext, current: str, dark: ui.dark_mode) -> None:
         ui.toggle({"ar": "ع", "en": "EN"}, value=ctx.lang, on_change=lambda e: switch_lang(e.value)).props(
             "dense no-caps unelevated toggle-color=none"
         ).classes("eng-seg")
-    with ui.row().classes("w-full items-center justify-between no-wrap q-mt-sm"):
-        ui.label(gw.workspace()).classes("eng-mono eng-muted ellipsis")
+    with (
+        ui.row()
+        .classes("eng-nav w-full items-center no-wrap q-mt-sm" + (" is-active" if _active("/profile", current) else ""))
+        .mark("nav-/profile")
+        .on("click", go("/profile"))
+    ):
+        ui.icon("badge")
+        ui.label(gw.profile().name or ctx.tr("profile.unset")).classes("eng-body ellipsis col")
         if ctx.demo:
             badge(ctx.tr("demo.pill"), "waiting").tooltip(ctx.tr("demo.banner"))
+
+
+def _top_bar(ctx: UiContext, refresh: Callable[[], object]) -> None:
+    """The active workspace and the state of every program's server and of the model roles (doc 14 section 2)."""
+    gw = ctx.gateway
+    with ui.row().classes("eng-topbar w-full items-center no-wrap gap-3 q-mb-lg").mark("top-bar"):
+        ui.icon("folder").classes("eng-muted")
+        ui.label(gw.workspace()).classes("eng-mono eng-muted ellipsis").mark("top-workspace")
+        ui.space()
+        for entry in gw.servers():
+            if not entry.enabled:
+                continue
+            state = {"connected": "ok", "error": "error"}.get(entry.state.value, "idle")
+            with (
+                ui.element("span")
+                .classes(f"eng-badge is-{state} cursor-pointer")
+                .mark(f"top-server-{entry.name}")
+                .on("click", go(f"/connectors/{entry.name}"))
+            ):
+                ui.element("span").classes("eng-dot")
+                ui.label(entry.program or entry.name).classes("eng-label")
+        roles = gw.decisions()
+        assigned = sum(1 for p in (roles.decision_provider, roles.llm_provider) if p)
+        badge(ctx.tr("top.roles", n=assigned), "info" if assigned else "idle").mark("top-roles")
+
+        def check() -> None:
+            act(ctx, gw.check_servers, refresh)
+
+        button(ctx.tr("top.check"), kind="ghost", icon="network_check", small=True, on_click=check).mark("top-check")
 
 
 def build_root(ctx: UiContext) -> Callable[[], None]:
@@ -149,7 +204,17 @@ def build_root(ctx: UiContext) -> Callable[[], None]:
             sidebar.refresh()
 
         router.on_path_changed(follow)
+
+        @ui.refreshable
+        def top() -> None:
+            _top_bar(ctx, top.refresh)
+
+        def follow_top(_path: str) -> None:
+            top.refresh()
+
+        router.on_path_changed(follow_top)
         with ui.column().classes("eng-main w-full gap-0"):
+            top()
             if ctx.demo:
                 with ui.row().classes("eng-badge is-waiting q-mb-lg eng-demo-banner"):
                     ui.icon("science").classes("text-base")
@@ -157,6 +222,18 @@ def build_root(ctx: UiContext) -> Callable[[], None]:
             ui.sub_pages(ROUTES, data={"ctx": ctx}).classes("w-full")
 
     return root
+
+
+MODEL_FILE_TYPES = ("Model files (*.EDB;*.FDB;*.SDB;*.rvt;*.dxf)", "All files (*.*)")
+
+
+async def native_file_picker() -> str | None:
+    """The native window's open-file dialog; the chosen path, or None when the engineer closes it."""
+    window = nicegui_app.native.main_window
+    if window is None:
+        return None
+    chosen = await window.create_file_dialog(allow_multiple=False, file_types=MODEL_FILE_TYPES)
+    return str(chosen[0]) if chosen else None
 
 
 def free_port() -> int:
@@ -174,7 +251,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     lang: Lang = args.lang
-    ctx = UiContext(gateway=DemoGateway(), lang=lang, demo=True, dark=args.theme == "dark")
+    registry = hosts.system_registry()
+    gateway = DemoGateway(scanner=lambda: hosts.scan(registry))  # the program scan is real; it only reads
+    ctx = UiContext(gateway=gateway, lang=lang, demo=True, dark=args.theme == "dark")
     token = new_token()
     nicegui_app.add_middleware(LaunchTokenMiddleware, token=token)
     native = not args.browser and importlib.util.find_spec("webview") is not None
@@ -186,6 +265,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         sys.stdout.flush()
     if native:  # the native window opens its own URL, so it must carry the launch token too
         nicegui_app.native.window_args["url"] = f"http://127.0.0.1:{port}{launch}"
+        ctx.pick_file = native_file_picker
     ui.run(
         build_root(ctx),
         host="127.0.0.1",

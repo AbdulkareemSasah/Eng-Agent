@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from eng_ui.i18n_setup import SETUP_LABELS
+from eng_ui.i18n_setup import Lang as Lang
 
-Lang = Literal["ar", "en"]
 LANGS: tuple[Lang, ...] = ("ar", "en")
 
 LABELS: dict[str, dict[Lang, str]] = {
@@ -126,8 +126,8 @@ LABELS: dict[str, dict[Lang, str]] = {
     "audit.empty": {"ar": "لا أحداث لهذا الاختيار", "en": "No events for this choice"},
     "col.kind_event": {"ar": "النوع", "en": "Type"},
     "settings.subtitle": {
-        "ar": "إعدادات المحرك كما يقرؤها، للعرض فقط في الإصدار الأول",
-        "en": "The harness configuration as it reads it, read-only in v1",
+        "ar": "مساحة العمل ووضع الإذن واللغة؛ بقية التجهيز في صفحاته",
+        "en": "The workspace, the permission mode and the language; the rest of the setup is in its own pages",
     },
     "settings.general": {"ar": "عام", "en": "General"},
     "settings.version": {"ar": "الإصدار", "en": "Version"},
@@ -154,6 +154,7 @@ LABELS: dict[str, dict[Lang, str]] = {
     "mode.trial": {"ar": "تشغيل تجريبي", "en": "Trial"},
     "mode.production": {"ar": "إنتاجي", "en": "Production"},
 }
+LABELS.update(SETUP_LABELS)
 
 
 def t(key: str, lang: Lang, **values: object) -> str:

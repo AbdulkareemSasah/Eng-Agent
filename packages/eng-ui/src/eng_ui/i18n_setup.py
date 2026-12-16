@@ -1,0 +1,352 @@
+"""Labels of the setup screens (servers, programs, providers, decision models, guide, profile, system check) and of
+the run additions (basis, reconciliation, sign-off). Kept apart from i18n.py so that each file stays readable."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+Lang = Literal["ar", "en"]
+
+
+def _l(ar: str, en: str) -> dict[Lang, str]:
+    return {"ar": ar, "en": en}
+
+
+SETUP_LABELS: dict[str, dict[Lang, str]] = {
+    # ---- shared words -------------------------------------------------------------------------------------------
+    "test": _l("اختبار", "Test"),
+    "test_all": _l("اختبار الكل", "Test all"),
+    "open": _l("فتح", "Open"),
+    "save": _l("حفظ", "Save"),
+    "cancel": _l("إلغاء", "Cancel"),
+    "confirm": _l("تأكيد", "Confirm"),
+    "delete": _l("حذف", "Delete"),
+    "remove": _l("إزالة", "Remove"),
+    "store": _l("حفظ في مخزن المفاتيح", "Store in the keyring"),
+    "next": _l("التالي", "Next"),
+    "nav.work": _l("العمل", "Work"),
+    "nav.setup": _l("التجهيز", "Setup"),
+    "top.check": _l("فحص الخوادم", "Check servers"),
+    "top.roles": _l("أدوار النماذج: {n} من 2", "Model roles: {n} of 2"),
+    # ---- connection states --------------------------------------------------------------------------------------
+    "conn.unchecked": _l("لم يُفحص", "Not checked"),
+    "conn.connected": _l("متصل", "Connected"),
+    "conn.error": _l("خطأ", "Error"),
+    "conn.disabled": _l("معطّل", "Disabled"),
+    # ---- MCP servers --------------------------------------------------------------------------------------------
+    "connectors.title": _l("خوادم MCP", "MCP servers"),
+    "connectors.subtitle": _l(
+        "خادم مستقل لكل برنامج، وأي خادم MCP آخر تضيفه بنفسك",
+        "One standalone server per program, and any other MCP server you add",
+    ),
+    "connectors.count": _l("{n} متصل من {total}", "{n} of {total} connected"),
+    "connectors.add": _l("إضافة خادم", "Add server"),
+    "connectors.add_subtitle": _l(
+        "خادم stdio يشغّله المحرك بأمر مطلق، أو خادم HTTP بعنوانه",
+        "A stdio server the harness starts by an absolute command, or an HTTP server by its address",
+    ),
+    "connectors.empty": _l(
+        "لا خوادم بعد. أضف خادم البرنامج الذي تعمل عليه", "No servers yet. Add your program's server"
+    ),
+    "connectors.not_found": _l("لا يوجد خادم بهذا الاسم", "No server by that name"),
+    "connectors.remove_q": _l("إزالة الخادم {name} وأسراره؟", "Remove the server {name} and its secret values?"),
+    "connectors.rules": _l(
+        "كل أداة لا تُعلن قراءةً أو كتابةً تُعامل ككتابة تحتاج موافقتك. أدوات التنفيذ الحر "
+        "(script وeval وما يشبهها) مرفوضة. بصمة قائمة الأدوات تُثبّت، وأي تغيير فيها يوقف التشغيل.",
+        "Any tool not declared read or write is treated as a write that needs your approval. Free execution tools "
+        "(script, eval and the like) are refused. The tool list's fingerprint is pinned, and any change stops the run.",
+    ),
+    "server.stdio": _l("stdio (أمر محلي)", "stdio (local command)"),
+    "server.http": _l("HTTP (عنوان)", "HTTP (address)"),
+    "server.command": _l("الأمر (مسار مطلق)", "Command (absolute path)"),
+    "server.args": _l("الوسائط، واحدة في كل سطر", "Arguments, one per line"),
+    "server.env": _l("المتغيرات NAME=value، واحد في كل سطر", "Variables NAME=value, one per line"),
+    "server.secrets_hint": _l(
+        "لا تكتب مفتاحًا أو كلمة سر هنا. أضفها في القيم السرية بعد الحفظ",
+        "Do not write a key or password here. Add it under secret values after saving",
+    ),
+    "server.url": _l("العنوان (https، أو http على هذا الجهاز فقط)", "Address (https, or http on this computer only)"),
+    "server.http_note": _l(
+        "المحرك الحالي يشغّل خوادم stdio فقط؛ خادم HTTP يُحفظ ولا يُستعمل قبل أن يضيف المحرك هذا النقل",
+        "The harness runs stdio servers only today; an HTTP server is saved but not used until the harness adds it",
+    ),
+    "server.toolsets": _l("مجموعات الأدوات المفعّلة، مفصولة بفاصلة", "Enabled toolsets, comma separated"),
+    "server.program": _l("البرنامج الذي يخدمه", "Program it serves"),
+    "server.no_program": _l("لا برنامج (أداة عامة)", "No program (general tool)"),
+    "server.dedicated": _l("محوّل مخصص", "Dedicated adapter"),
+    "server.generic": _l("محوّل عام بملف تعريف", "Generic adapter with a profile"),
+    "server.third_party": _l("خادم طرف ثالث", "Third-party server"),
+    "server.third_party_note": _l(
+        "خادم ليس من خوادم المنظومة: أعلن أثر كل أداة قبل أن يستعملها أي تشغيل",
+        "Not one of the platform's servers: declare every tool's effect before any run uses it",
+    ),
+    "server.settings": _l("الإعدادات", "Settings"),
+    "server.secrets": _l("القيم السرية", "Secret values"),
+    "server.secrets_store": _l(
+        "تُحفظ في مخزن المفاتيح وتُمرَّر للخادم كمتغيرات، ولا تظهر مرة أخرى",
+        "Kept in the keyring and passed to the server as variables; never shown again",
+    ),
+    "server.no_secrets": _l("لا قيم سرية", "No secret values"),
+    "server.secret_name": _l("اسم المتغير", "Variable name"),
+    "server.secret_value": _l("القيمة", "Value"),
+    "server.tools": _l("الأدوات", "Tools"),
+    "server.tools_hint": _l(
+        "ما تقرؤه كل أداة أو تكتبه، ومتى تحتاج موافقتك", "What each tool reads or writes, and when it needs you"
+    ),
+    "server.no_tools": _l("اختبر الاتصال لقراءة الأدوات", "Test the connection to read the tools"),
+    "server.fingerprint": _l("بصمة الأدوات", "Tool fingerprint"),
+    "server.pinned": _l("المثبّتة", "Pinned"),
+    "server.pin": _l("تثبيت البصمة الحالية", "Pin the current fingerprint"),
+    "server.drifted": _l("تغيّرت الأدوات منذ التثبيت", "Tools changed since pinning"),
+    "tool.declare": _l("إعلان", "Declare"),
+    "tool.refused": _l("مرفوضة: تنفيذ حر", "Refused: free execution"),
+    "tool.undeclared": _l("غير معلنة: تُعامل ككتابة", "Undeclared: treated as a write"),
+    "effect.read": _l("قراءة", "Read"),
+    "effect.write": _l("كتابة", "Write"),
+    "confirm.never": _l("بلا موافقة", "No approval"),
+    "confirm.approved": _l("بموافقتك", "With your approval"),
+    "confirm.owned": _l("على ما أنشأه التشغيل فقط", "Only on what the run created"),
+    "confirm.host_dialog": _l("نافذة البرنامج", "Program dialog"),
+    # ---- installed programs -------------------------------------------------------------------------------------
+    "programs.title": _l("البرامج المثبتة", "Installed programs"),
+    "programs.subtitle": _l(
+        "البرامج الهندسية المدعومة على هذا الجهاز وخادم كل منها",
+        "Supported engineering programs here and their servers",
+    ),
+    "programs.count": _l("{n} برنامج", "{n} programs"),
+    "programs.scan": _l("إعادة الفحص", "Scan again"),
+    "programs.none": _l("لم يُعثر على برنامج مدعوم", "No supported program found"),
+    "programs.demo": _l(
+        "هذا ليس جهاز ويندوز فيه البرامج، فالقائمة تجريبية",
+        "This is not a Windows computer with the programs, so the list is a demo",
+    ),
+    "programs.real": _l("قُرئت من سجل ويندوز لهذا الجهاز، للقراءة فقط", "Read from this computer's Windows registry"),
+    "programs.not_tested": _l("لم يُختبر حيًا", "Not tested live"),
+    "programs.no_server": _l("لا خادم مسجّل لهذا البرنامج", "No server registered for this program"),
+    "programs.missing": _l("غير موجودة هنا", "Not found here"),
+    # ---- model providers ----------------------------------------------------------------------------------------
+    "providers.title": _l("مزوّدو النماذج", "Model providers"),
+    "providers.subtitle": _l(
+        "نموذج القرار ونموذج اللغة، وكل مزوّد بعنوانه ومفتاحه", "The decision model and the LLM, each with its key"
+    ),
+    "providers.count": _l("{n} مزوّد", "{n} providers"),
+    "providers.add": _l("إضافة مزوّد", "Add provider"),
+    "providers.add_subtitle": _l(
+        "أي خدمة متوافقة مع OpenAI، أو Anthropic، أو نموذج محلي على هذا الجهاز",
+        "Any OpenAI-compatible service, Anthropic, or a local model on this computer",
+    ),
+    "providers.empty": _l("لا مزوّدين بعد", "No providers yet"),
+    "providers.not_found": _l("لا يوجد مزوّد بهذا الاسم", "No provider by that name"),
+    "providers.remove_q": _l("إزالة المزوّد {name} ومفتاحه؟", "Remove the provider {name} and its key?"),
+    "providers.keys_note": _l(
+        "المفاتيح في مخزن المفاتيح فقط، لا في ملف ولا في سجل", "Keys live in the keyring only, never in a file or log"
+    ),
+    "providers.keys_store": _l("مفتاح هذا المزوّد", "This provider's key"),
+    "providers.phase_note": _l(
+        "في المرحلة الأولى يقرر المحرك بالقواعد والمهندس فقط؛ النماذج تعمل في الظل حتى تُطلقها",
+        "In phase 1 the harness decides by rules and the engineer only; models run in shadow until you release them",
+    ),
+    "provider.kind": _l("النوع", "Kind"),
+    "provider.local": _l("محلي", "Local"),
+    "provider.local_switch": _l("نموذج محلي على هذا الجهاز", "Local model on this computer"),
+    "provider.local_no_key": _l("المزوّد المحلي لا يحتاج مفتاحًا", "A local provider needs no key"),
+    "provider.model_version": _l("إصدار النموذج", "Model version"),
+    "provider.timeout": _l("مهلة الطلب (ms)", "Request timeout (ms)"),
+    "provider.timeout_hint": _l("مطلوبة، بلا قيمة افتراضية", "Required, with no default"),
+    "provider.tokens": _l("أقصى رموز للرد (لنموذج اللغة)", "Max output tokens (for the LLM)"),
+    "provider.anthropic_note": _l(
+        "مواصفة المحرك 0009 تسمّي خدمات OpenAI المتوافقة وJev فقط؛ مزوّد Anthropic يُحفظ ولا يستدعيه المحرك قبل "
+        "تعديل المواصفة",
+        "Harness spec 0009 names OpenAI-compatible services and Jev only; an Anthropic provider is saved but not "
+        "called until the spec changes",
+    ),
+    "provider.new_key": _l("مفتاح جديد", "New key"),
+    "provider.ok": _l("متصل", "Connected"),
+    "kind.openai-compatible": _l("متوافق مع OpenAI", "OpenAI-compatible"),
+    "kind.anthropic": _l("Anthropic", "Anthropic"),
+    "kind.typesafe": _l("Jev (typesafe)", "Jev (typesafe)"),
+    "role.decision": _l("نموذج القرار", "Decision model"),
+    "role.llm": _l("نموذج اللغة", "LLM"),
+    "role.decision_hint": _l(
+        "يختار بين خيارات معروفة عند نقاط القرار، بمهلة قصيرة", "Picks between known options at decision points, fast"
+    ),
+    "role.llm_hint": _l(
+        "يقرأ رسائل التحليل والحالات غير المألوفة، بمهلة أطول", "Reads analysis messages and unusual cases, slower"
+    ),
+    "perr.no_key": _l("لا مفتاح محفوظ", "No key stored"),
+    "perr.credential_store": _l("تعذّرت قراءة مخزن المفاتيح", "The keyring could not be read"),
+    "perr.network": _l("تعذّر الوصول إلى العنوان", "The address could not be reached"),
+    "perr.timeout": _l("انتهت المهلة", "Timed out"),
+    "perr.auth": _l("رُفض المفتاح", "The key was refused"),
+    "perr.rate_limited": _l("تجاوز حد الطلبات", "Rate limited"),
+    "perr.http_status": _l("رد الخادم بخطأ", "The server answered with an error"),
+    "perr.bad_response": _l("رد غير مفهوم", "The answer could not be read"),
+    "perr.invalid_output": _l("المخرجات خارج الخيارات", "The output was outside the options"),
+    "perr.redaction_blocked": _l("أوقفه فحص البيانات الخاصة", "Stopped by the private-data check"),
+    "perr.not_implemented": _l("غير مدعوم في المحرك بعد", "Not supported by the harness yet"),
+    # ---- decision models ----------------------------------------------------------------------------------------
+    "decisions.title": _l("نماذج القرار", "Decision models"),
+    "decisions.subtitle": _l(
+        "من يقرر عند كل نقطة، ومتى يُسمح للنموذج أن يقرر وحده", "Who decides at each point, and when a model may alone"
+    ),
+    "decisions.count": _l("{n} نقطة في الظل", "{n} points in shadow"),
+    "decisions.roles": _l("الأدوار", "Roles"),
+    "decisions.none": _l("لا أحد", "None"),
+    "decisions.local_only": _l("نماذج محلية فقط", "Local models only"),
+    "decisions.local_only_hint": _l("لا يغادر أي طلب هذا الجهاز", "No request leaves this computer"),
+    "decisions.points": _l("نقاط القرار", "Decision points"),
+    "decisions.points_hint": _l(
+        "حدود السياسة من مواصفة المحرك: الثقة بين 0.85 و1.0",
+        "Policy bounds from the harness spec: confidence 0.85 to 1.0",
+    ),
+    "decisions.phase1": _l(
+        "المرحلة الأولى: يقرر المحرك بالقواعد والمهندس فقط. نماذج القرار تعمل في الظل: تُقيَّم ولا يُعمل بقرارها "
+        "حتى تُطلق النقطة بسجل منك",
+        "Phase 1: the harness decides by rules and the engineer only. Decision models run in shadow: they are "
+        "evaluated, and their answers are not used until you release the point with a record",
+    ),
+    "decisions.shadow": _l("في الظل", "In shadow"),
+    "decisions.released": _l("مُطلقة", "Released"),
+    "decisions.require_engineer": _l("المهندس يقرر دائمًا", "The engineer always decides"),
+    "decisions.min_confidence": _l("أدنى ثقة", "Minimum confidence"),
+    "decisions.timeout_model": _l("مهلة نموذج القرار", "Decision model timeout"),
+    "decisions.timeout_llm": _l("مهلة نموذج اللغة", "LLM timeout"),
+    "decisions.evaluation": _l("التقييم", "Evaluation"),
+    "decisions.cases": _l("الحالات: {n} من 50", "Cases: {n} of 50"),
+    "decisions.agreement": _l("التوافق: {v} (المطلوب 0.95)", "Agreement: {v} (needs 0.95)"),
+    "decisions.eligible": _l("مؤهلة للإطلاق", "Eligible for release"),
+    "decisions.not_eligible": _l("غير مؤهلة بعد", "Not eligible yet"),
+    "decisions.record": _l("سجل قرار الإطلاق", "Release decision record"),
+    "decisions.release": _l("إطلاق", "Release"),
+    "decisions.record_shown": _l("أُطلقت بالسجل: {record}", "Released by record: {record}"),
+    "decisions.to_shadow": _l("إعادتها إلى الظل", "Return to shadow"),
+    "reason.too_few_cases": _l("حالات أقل من 50", "Fewer than 50 cases"),
+    "reason.low_agreement": _l("توافق أقل من 0.95", "Agreement below 0.95"),
+    "reason.calibration_not_evaluated": _l("المعايرة لم تُقيَّم بعد", "Calibration not evaluated yet"),
+    # ---- guide, profile, system check, workflows ----------------------------------------------------------------
+    "home.guide": _l(
+        "ثلاث خطوات قبل أول تشغيل: المزوّد، البرنامج، اسمك", "Three steps before the first run: provider, program, you"
+    ),
+    "home.open_guide": _l("ابدأ", "Start"),
+    "welcome.title": _l("دليل البدء", "Getting started"),
+    "welcome.subtitle": _l("جهّز المزوّد والبرنامج واسمك", "Set up the provider, the program and your name"),
+    "welcome.provider": _l("المزوّد", "Provider"),
+    "welcome.programs": _l("البرنامج", "Program"),
+    "welcome.profile": _l("أنت", "You"),
+    "welcome.provider_text": _l(
+        "اختبر مزوّدًا واحدًا على الأقل. يمكنك المتابعة بدونه لأن المرحلة الأولى تعمل بالقواعد والمهندس",
+        "Test at least one provider. You can go on without one, since phase 1 runs on rules and the engineer",
+    ),
+    "welcome.provider_optional": _l("المزوّد اختياري في المرحلة الأولى", "A provider is optional in phase 1"),
+    "welcome.programs_text": _l(
+        "افحص البرامج المثبتة واختبر خادم البرنامج الذي ستعمل عليه",
+        "Scan the installed programs and test the server of the one you will use",
+    ),
+    "welcome.no_server": _l("لا خادم متصل بعد", "No server connected yet"),
+    "welcome.profile_text": _l("اسمك يُكتب في كل موافقة وتوقيع", "Your name goes on every approval and sign-off"),
+    "welcome.ready": _l("جاهز: مزوّد وخادم متصلان", "Ready: a provider and a server are connected"),
+    "welcome.finish": _l("إنهاء", "Finish"),
+    "welcome.skip": _l("تخطٍّ الآن", "Skip for now"),
+    "profile.title": _l("الملف الشخصي", "Profile"),
+    "profile.subtitle": _l("من يوافق ويوقّع في هذا الجهاز", "Who approves and signs on this computer"),
+    "profile.role": _l("الصفة", "Role"),
+    "profile.note": _l(
+        "الاسم يُسجّل مع كل قرار في سجل التدقيق", "The name is recorded with every decision in the audit journal"
+    ),
+    "profile.unset": _l("بلا اسم", "No name"),
+    "doctor.title": _l("فحص النظام", "System check"),
+    "doctor.subtitle": _l(
+        "الخوادم والمزوّدون والبرامج ومساحة العمل في فحص واحد", "Servers, providers, programs and workspace at once"
+    ),
+    "doctor.run": _l("تشغيل الفحص", "Run the check"),
+    "doctor.empty": _l("لم يُشغّل الفحص بعد", "The check has not run yet"),
+    "doctor.area": _l("الجزء", "Area"),
+    "doctor.detail": _l("التفاصيل", "Detail"),
+    "area.workspace": _l("مساحة العمل", "Workspace"),
+    "area.server": _l("خادم", "Server"),
+    "area.provider": _l("مزوّد", "Provider"),
+    "area.program": _l("البرامج", "Programs"),
+    "area.decisions": _l("القرار", "Decisions"),
+    "check.ok": _l("سليم", "OK"),
+    "check.warn": _l("تنبيه", "Warning"),
+    "check.error": _l("خطأ", "Error"),
+    "check.idle": _l("معلومة", "Info"),
+    "workflows.title": _l("سير العمل", "Workflows"),
+    "workflows.subtitle": _l(
+        "ما يستطيع المحرك تشغيله، وقوالب أساس التصميم لكل منها", "What the harness can run, with design basis templates"
+    ),
+    "workflows.start": _l("تشغيل", "Run"),
+    "workflows.template": _l("القالب: {t}", "Template: {t}"),
+    # ---- settings additions -------------------------------------------------------------------------------------
+    "settings.open": _l("فتح", "Open"),
+    "settings.open_path": _l("مسار مساحة عمل أخرى", "Another workspace's path"),
+    "settings.recent": _l("المفتوحة مؤخرًا", "Recent"),
+    "settings.setup": _l("التجهيز", "Setup"),
+    # ---- run setup ----------------------------------------------------------------------------------------------
+    "setup.step_workflow": _l("1. سير العمل", "1. Workflow"),
+    "setup.step_basis": _l("2. أساس التصميم", "2. Design basis"),
+    "setup.step_model": _l("3. الملف ووضع الإذن", "3. File and permission mode"),
+    "setup.template": _l("القالب", "Template"),
+    "setup.template_hint": _l("آخر قالب استعملته يأتي أولًا", "The template you used last comes first"),
+    "setup.basis_hint": _l(
+        "راجع كل قسم وأكّده. القيم المطلوبة في كل تشغيل فارغة وعليك إدخالها",
+        "Review and confirm every section. Values asked each run are empty and need you",
+    ),
+    "setup.detected_note": _l(
+        "قُرئت من النموذج؛ تأكد منها كأي قيمة أخرى", "Read from the model; confirm them like any other value"
+    ),
+    "setup.confirm_section": _l("راجعت هذا القسم", "I reviewed this section"),
+    "setup.browse": _l("استعراض", "Browse"),
+    "setup.freeze_note": _l(
+        "عند البدء يُجمَّد الأساس ولا يتغير أثناء التشغيل", "Starting freezes the basis for the whole run"
+    ),
+    "setup.mode_note.dry_run": _l(
+        "لا يكتب شيئًا في النموذج: يقرأ ويحسب ويعرض ما كان سيفعله",
+        "Writes nothing to the model: reads, computes and shows what it would do",
+    ),
+    "setup.mode_note.trial": _l(
+        "يكتب على نسخة من الملف، والأصل لا يُلمس", "Writes to a copy of the file; the original is untouched"
+    ),
+    "setup.mode_note.production": _l(
+        "يكتب في الملف نفسه بعد موافقتك على كل تغيير. احفظ نسخة قبل البدء",
+        "Writes to the file itself after you approve each change. Keep a copy before starting",
+    ),
+    "source.template": _l("القالب", "Template"),
+    "source.project": _l("المشروع", "Project"),
+    "source.detected": _l("من النموذج", "From the model"),
+    "source.asked each run": _l("يُطلب كل تشغيل", "Asked each run"),
+    # ---- run view, reconciliation, sign-off ---------------------------------------------------------------------
+    "run.details": _l("التفاصيل", "Details"),
+    "run.inputs": _l("المدخلات", "Inputs"),
+    "run.result": _l("النتيجة", "Result"),
+    "run.draft": _l("مسودة: غير موقّعة", "Draft: not signed"),
+    "run.signed": _l("موقّعة", "Signed"),
+    "run.signed_by": _l("وقّعها {name} في {at}", "Signed by {name} at {at}"),
+    "run.report": _l("التقرير", "Report"),
+    "run.reconcile_q": _l(
+        "توقف التشغيل أثناء الكتابة في «{step}» ({status}). هل وصلت التغييرات إلى النموذج؟",
+        "The run stopped while writing in “{step}” ({status}). Did the changes reach the model?",
+    ),
+    "run.applied": _l("نعم، وصلت", "Yes, they did"),
+    "run.not_applied": _l("لا، لم تصل", "No, they did not"),
+    "write.partial": _l("جزئيًا", "partly"),
+    "write.unknown": _l("غير معروف", "unknown"),
+    "col.check": _l("الفحص", "Check"),
+    "col.verdict": _l("النتيجة", "Verdict"),
+    "col.ratio": _l("النسبة", "Ratio"),
+    "col.clause": _l("البند", "Clause"),
+    "verdict.pass": _l("ناجح", "Pass"),
+    "verdict.fail": _l("راسب", "Fail"),
+    "verdict.needs_engineer": _l("يحتاج المهندس", "Needs the engineer"),
+    "signoff.summary": _l("{passed} من {total} فحوص ناجحة", "{passed} of {total} checks pass"),
+    "signoff.checks": _l("الفحوص", "Checks"),
+    "signoff.exceptions_note": _l(
+        "كل فحص غير ناجح يحتاج سببًا مكتوبًا قبل التوقيع", "Every check that does not pass needs a written reason"
+    ),
+    "signoff.reason": _l("سبب قبول «{title}»", "Reason to accept “{title}”"),
+    "signoff.draft_note": _l(
+        "حتى توقّع تبقى النتائج والتقرير مسودة", "Until you sign, the results and the report stay a draft"
+    ),
+    "audit.search": _l("بحث في السجل", "Search the journal"),
+    "audit.all_sources": _l("كل المصادر", "All sources"),
+}

@@ -25,6 +25,17 @@ def home(ctx: UiContext) -> None:
     with page_header(ctx.tr("nav.home"), ctx.tr("home.subtitle")):
         button(ctx.tr("nav.new_run"), kind="primary", icon="add", on_click=go("/runs/new"))
 
+    if not gw.setup_state().done:
+        with (
+            card(raised=True).classes("q-mb-md").mark("home-guide"),
+            ui.row().classes("w-full items-center no-wrap gap-3"),
+        ):
+            ui.icon("flag").classes("is-info text-2xl")
+            with ui.column().classes("gap-1 col"):
+                ui.label(ctx.tr("welcome.title")).classes("eng-h2")
+                ui.label(ctx.tr("home.guide")).classes("eng-small eng-muted")
+            button(ctx.tr("home.open_guide"), kind="primary", on_click=go("/welcome")).mark("open-guide")
+
     section(ctx.tr("home.pending"))
     waiting = [r for r in runs if r.pending]
     if not waiting:

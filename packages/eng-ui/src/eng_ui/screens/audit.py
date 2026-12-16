@@ -24,23 +24,46 @@ def to_csv(entries: Sequence[AuditEntry]) -> str:
 
 def audit(ctx: UiContext) -> None:
     gw = ctx.gateway
-    chosen: dict[str, str] = {"run": ""}
+    chosen: dict[str, str] = {"run": "", "source": "", "text": ""}
+
+    def visible() -> list[AuditEntry]:
+        needle = chosen["text"].casefold()
+        return [
+            e
+            for e in gw.audit(chosen["run"] or None)
+            if (not chosen["source"] or e.source == chosen["source"])
+            and (not needle or needle in f"{e.run_id} {e.source} {e.kind} {e.text}".casefold())
+        ]
 
     def export() -> None:
         name = f"audit-{chosen['run'] or 'all'}.csv"
-        ui.download.content(to_csv(gw.audit(chosen["run"] or None)), name, media_type="text/csv")
+        ui.download.content(to_csv(visible()), name, media_type="text/csv")
 
     with page_header(ctx.tr("audit.title"), ctx.tr("audit.subtitle")):
         button(ctx.tr("audit.export"), kind="secondary", icon="download", on_click=export)
+
+    def search(value: object) -> None:
+        chosen["text"] = str(value or "")
+        view.refresh()
+
+    ui.input(ctx.tr("audit.search"), on_change=lambda e: search(e.value)).props("outlined dense clearable").classes(
+        "w-full max-w-md q-mb-sm"
+    ).mark("audit-search")
 
     @ui.refreshable
     def view() -> None:
         with ui.row().classes("gap-2 q-mb-md").mark("audit-filter"):
             for run_id, label in (("", ctx.tr("audit.all")), *((r.run_id, r.title) for r in gw.runs())):
-                ui.button(label, on_click=picker(run_id)).props("unelevated no-caps").classes(
+                ui.button(label, on_click=picker("run", run_id)).props("unelevated no-caps").classes(
                     "eng-pill" + (" is-active" if chosen["run"] == run_id else "")
                 )
-        entries = gw.audit(chosen["run"] or None)
+        sources = sorted({e.source for e in gw.audit()})
+        with ui.row().classes("gap-2 q-mb-md").mark("audit-source"):
+            for source, label in (("", ctx.tr("audit.all_sources")), *((x, x) for x in sources)):
+                ui.button(label, on_click=picker("source", source)).props("unelevated no-caps").classes(
+                    "eng-pill" + (" is-active" if chosen["source"] == source else "")
+                ).mark(f"source-{source or 'all'}")
+        entries = visible()
         if not entries:
             empty(ctx.tr("audit.empty"))
             return
@@ -48,7 +71,7 @@ def audit(ctx: UiContext) -> None:
             {
                 "i": i,
                 "at": stamp(e.at),
-                "run": e.run_id,
+                "run": e.run_id or "-",
                 "source": e.source,
                 "source_key": "idle" if e.source == "journal" else "info",
                 "kind": e.kind,
@@ -70,9 +93,9 @@ def audit(ctx: UiContext) -> None:
         )
         badge_column(grid, "source")
 
-    def picker(run_id: str) -> Callable[[], None]:
+    def picker(key: str, value: str) -> Callable[[], None]:
         def pick() -> None:
-            chosen["run"] = run_id
+            chosen[key] = value
             view.refresh()
 
         return pick

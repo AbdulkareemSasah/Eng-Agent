@@ -62,10 +62,33 @@ class PermissionMode(StrEnum):
 @dataclass(frozen=True)
 class WorkflowOption:
     workflow_id: str
-    template_id: str
+    template_id: str  # the template used last for this project, offered first
     title: str
     server: str
     note: str = ""
+    templates: tuple[str, ...] = ()  # every template that fits this workflow
+    description: str = ""
+
+
+@dataclass(frozen=True)
+class BasisValue:
+    """One value of the design basis the workflow will use, with where it comes from (doc 13 section 4)."""
+
+    name: str
+    label: str
+    value: str  # empty when the value is asked each run
+    source: str  # "template", "project", "detected" or "asked each run"
+    unit: str = ""
+    choices: tuple[str, ...] = ()
+    minimum: float | None = None
+    maximum: float | None = None
+
+
+@dataclass(frozen=True)
+class BasisSection:
+    section_id: str
+    title: str
+    values: tuple[BasisValue, ...]
 
 
 @dataclass(frozen=True)
@@ -79,6 +102,33 @@ class RunSummary:
     pending: int = 0  # approvals, inputs and sign-offs waiting on the engineer
 
 
+class Verdict(StrEnum):
+    PASSED = "pass"
+    FAILED = "fail"
+    NEEDS_ENGINEER = "needs_engineer"
+
+
+@dataclass(frozen=True)
+class Check:
+    """One row of a step's verdict table. Every value comes from the harness's calculation trace."""
+
+    check_id: str
+    title: str
+    verdict: Verdict
+    ratio: str = ""
+    clause: str = ""
+
+
+@dataclass(frozen=True)
+class ReconcileQuestion:
+    """A write that started before a stop and was not confirmed: the engineer says whether it reached the model."""
+
+    step_id: str
+    title: str
+    status: str  # "partial" or "unknown", as the harness's reconciliation reports it
+    detail: str = ""
+
+
 @dataclass(frozen=True)
 class StepView:
     step_id: str
@@ -88,6 +138,9 @@ class StepView:
     seconds: float | None = None
     detail: str = ""
     warnings: tuple[str, ...] = ()
+    inputs: tuple[str, ...] = ()  # result references (res_...) the step read
+    result: str = ""  # summary of what the step produced
+    checks: tuple[Check, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -98,6 +151,19 @@ class RunDetail:
     approvals: tuple[str, ...] = ()  # request ids of open approvals
     inputs: tuple[str, ...] = ()  # request ids of open input requests
     awaiting_sign_off: bool = False
+    reconcile: tuple[ReconcileQuestion, ...] = ()
+    template_id: str = ""
+    signed_by: str = ""
+    signed_at: datetime | None = None
+
+    @property
+    def checks(self) -> tuple[Check, ...]:
+        return tuple(c for step in self.steps for c in step.checks)
+
+    @property
+    def draft(self) -> bool:
+        """Outputs stay DRAFT until the engineer signs off (doc 14 section 6)."""
+        return not self.signed_by
 
 
 @dataclass(frozen=True)
@@ -150,6 +216,89 @@ class AuditEntry:
     text: str
 
 
+class ConnState(StrEnum):
+    """Health of a server or a provider as the last check found it."""
+
+    UNCHECKED = "unchecked"
+    CONNECTED = "connected"
+    ERROR = "error"
+    DISABLED = "disabled"
+
+
+class Transport(StrEnum):
+    STDIO = "stdio"  # a process the harness launches (the only transport the harness speaks today)
+    HTTP = "http"  # a remote MCP server over HTTP; the harness has no HTTP transport yet (docs/linking.md)
+
+
+class ToolEffect(StrEnum):
+    READ = "read"
+    WRITE = "write"
+
+
+class Confirm(StrEnum):
+    """When a tool call needs the engineer's approval (the ``ToolDescriptor.confirm`` values of ADR-0038)."""
+
+    NEVER = "never"
+    APPROVED = "approved"
+    OWNED = "owned"
+    HOST_DIALOG = "host_dialog"
+
+
+@dataclass(frozen=True)
+class ServerTool:
+    """One tool a server lists, with the declaration the profile gives it (ADR-0038 item 3)."""
+
+    name: str
+    description: str = ""
+    effect: ToolEffect = ToolEffect.WRITE  # an undeclared tool is treated as a write (ADR-0038 item 6)
+    confirm: Confirm = Confirm.APPROVED
+    declared: bool = False
+    refused: bool = False  # an escape hatch: never allowlisted, whatever the declaration says
+
+
+@dataclass(frozen=True)
+class ServerDraft:
+    """What the engineer types to add or change a server. Secrets are not here: they go to ``set_server_secret``."""
+
+    name: str
+    transport: Transport
+    command: str = ""
+    args: tuple[str, ...] = ()
+    env: dict[str, str] = field(default_factory=dict)
+    url: str = ""
+    toolsets: tuple[str, ...] = ()
+    program: str = ""  # the host program it drives, if any
+
+
+@dataclass(frozen=True)
+class ServerEntry:
+    """A ``[servers.<name>]`` section as the interface shows it."""
+
+    name: str
+    transport: Transport
+    adapter: str  # a dedicated CSI adapter, or "generic-mcp" for every other server (ADR-0038)
+    command: str = ""
+    args: tuple[str, ...] = ()
+    env: dict[str, str] = field(default_factory=dict)
+    secret_env: tuple[str, ...] = ()  # names of values kept in the credential store; never their values
+    url: str = ""
+    toolsets: tuple[str, ...] = ()
+    program: str = ""
+    enabled: bool = True
+    third_party: bool = False
+    state: ConnState = ConnState.UNCHECKED
+    version: str = ""
+    checked_at: datetime | None = None
+    error: str = ""
+    tools: tuple[ServerTool, ...] = ()
+    fingerprint: str = ""  # of the tool list the last test read
+    pinned_fingerprint: str = ""  # what the profile pins; a run refuses a server whose fingerprint differs
+
+    @property
+    def drifted(self) -> bool:
+        return bool(self.fingerprint and self.pinned_fingerprint and self.fingerprint != self.pinned_fingerprint)
+
+
 @dataclass(frozen=True)
 class ServerStatus:
     name: str
@@ -159,11 +308,132 @@ class ServerStatus:
 
 
 @dataclass(frozen=True)
+class InstalledProgram:
+    """An engineering program found on this computer."""
+
+    program: str  # ETABS, SAFE, SAP2000, Revit, AutoCAD, IDEA StatiCa
+    version: str
+    path: str
+    source: str  # "this computer" (read from the system) or "demo"
+    server: str = ""  # the MCP server that drives it, "" when none does
+    server_state: ConnState = ConnState.UNCHECKED
+    tested_live: bool = False  # ADR-0019: a version is supported only with a live acceptance record
+
+
+class ProviderKind(StrEnum):
+    OPENAI_COMPATIBLE = "openai-compatible"  # OpenRouter, OpenAI, a local model server, any compatible endpoint
+    ANTHROPIC = "anthropic"
+    TYPESAFE = "typesafe"  # the Jev decision model through the TypeSafe API
+
+
+class ProviderRole(StrEnum):
+    """The two provider interfaces of ADR-0012: the decision model (tier 2) and the language model (tier 3)."""
+
+    DECISION = "decision"
+    LLM = "llm"
+
+
+ROLE_KINDS: dict[ProviderRole, tuple[ProviderKind, ...]] = {
+    ProviderRole.DECISION: (ProviderKind.OPENAI_COMPATIBLE, ProviderKind.TYPESAFE),
+    ProviderRole.LLM: (ProviderKind.OPENAI_COMPATIBLE, ProviderKind.ANTHROPIC),
+}
+
+
+@dataclass(frozen=True)
+class ProviderDraft:
+    """A provider as typed by the engineer. Software settings only; the key goes to ``set_key``."""
+
+    name: str
+    kind: ProviderKind
+    base_url: str
+    model: str
+    model_version: str
+    request_timeout_ms: int | None = None  # spec 0009 section 4.2: required, no default
+    max_output_tokens: int | None = None  # required for a language model, no default
+    local: bool = False
+
+
+@dataclass(frozen=True)
 class ProviderView:
     name: str
     base_url: str
     model: str
     key_stored: bool
+    kind: ProviderKind = ProviderKind.OPENAI_COMPATIBLE
+    model_version: str = ""
+    request_timeout_ms: int | None = None
+    max_output_tokens: int | None = None
+    local: bool = False
+    state: ConnState = ConnState.UNCHECKED
+    error: str = ""  # a ProviderErrorCode value (spec 0009 section 4.3), never a remote text
+    latency_ms: int | None = None
+    checked_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class Evaluation:
+    """Latest evaluation of a decision point (12 section 6)."""
+
+    cases: int
+    agreement: float | None
+    eligible: bool
+    reasons: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class PointPolicy:
+    """The ``DecisionPolicy`` of one decision point (spec 0005 section 4.3) and its shadow release."""
+
+    point: str
+    title: str
+    workflow: str
+    model: bool = True
+    llm: bool = False
+    min_confidence: float = 0.85  # spec 0005 AC6, 12 section 3; bounds [0.85, 1.0]
+    timeout_ms_model: int = 1500  # 12 section 3
+    timeout_ms_llm: int = 20000  # 12 section 3
+    require_engineer: bool = False
+    released: str = ""  # the owner's written record when the point left shadow mode; "" while in shadow
+    evaluation: Evaluation | None = None
+
+    @property
+    def shadow(self) -> bool:
+        return not self.released
+
+
+@dataclass(frozen=True)
+class DecisionsView:
+    decision_provider: str  # the provider serving tier 2, "" when none
+    llm_provider: str  # the provider serving tier 3, "" when none
+    local_only: bool
+    phase: int  # 1: rules and the engineer decide, tiers 2 and 3 are not run (ADR-0025)
+    points: tuple[PointPolicy, ...]
+
+
+@dataclass(frozen=True)
+class Profile:
+    """The engineer who answers on this computer; the name signs approvals, inputs and sign-offs."""
+
+    name: str = ""
+    role: str = ""
+
+
+@dataclass(frozen=True)
+class SetupState:
+    """What the first-run guide checks: a provider that passed its test, a program found, a server connected."""
+
+    provider_ok: bool
+    programs_found: bool
+    server_ok: bool
+    done: bool  # the engineer finished or skipped the guide
+
+
+@dataclass(frozen=True)
+class DoctorRow:
+    area: str  # "workspace", "server", "provider", "program", "decisions"
+    name: str
+    state: str  # ok, warn, error, idle
+    detail: str = ""
 
 
 @dataclass(frozen=True)
@@ -175,7 +445,7 @@ class SettingsView:
     language: str
     servers: tuple[ServerStatus, ...]
     providers: tuple[ProviderView, ...]
-    decision_policy: dict[str, DecisionTier]
+    recent_workspaces: tuple[str, ...] = ()
 
 
 class GatewayError(Exception):
@@ -194,9 +464,19 @@ class HarnessGateway(Protocol):
     def input_request(self, request_id: str) -> InputRequestView | None: ...
     def audit(self, run_id: str | None = None) -> Sequence[AuditEntry]: ...
     def settings(self) -> SettingsView: ...
+    def design_basis(self, workflow_id: str, template_id: str) -> Sequence[BasisSection]: ...
+    def report_html(self, run_id: str) -> str: ...
 
     # run setup and control (doc 14 section 4)
-    def start_run(self, template_id: str, model_file: str, mode: PermissionMode) -> str: ...
+    def start_run(
+        self,
+        workflow_id: str,
+        template_id: str,
+        model_file: str,
+        mode: PermissionMode,
+        basis: dict[str, str],
+        confirmed: Sequence[str],
+    ) -> str: ...
     def request_stop(self, run_id: str, mode: StopMode) -> None: ...
     def resume(self, run_id: str) -> None: ...
     def retry_step(self, run_id: str, step_id: str) -> None: ...
@@ -207,4 +487,47 @@ class HarnessGateway(Protocol):
         self, request_id: str, *, shown_sha256: str, approve: bool, reason: str, engineer: str
     ) -> None: ...
     def answer_input(self, request_id: str, values: dict[str, str], engineer: str) -> None: ...
-    def sign_off(self, run_id: str, engineer: str) -> None: ...
+    def answer_reconcile(self, run_id: str, step_id: str, *, applied: bool, engineer: str) -> None: ...
+    def sign_off(self, run_id: str, engineer: str, exceptions: dict[str, str]) -> None: ...
+
+    # settings
+    def set_default_mode(self, mode: PermissionMode) -> None: ...
+    def open_workspace(self, path: str) -> None: ...
+    def profile(self) -> Profile: ...
+    def save_profile(self, name: str, role: str) -> None: ...
+    def setup_state(self) -> SetupState: ...
+    def finish_setup(self) -> None: ...
+    def doctor(self) -> Sequence[DoctorRow]: ...
+
+    # MCP servers (connectors)
+    def servers(self) -> Sequence[ServerEntry]: ...
+    def server(self, name: str) -> ServerEntry | None: ...
+    def save_server(self, draft: ServerDraft, *, new: bool) -> None: ...
+    def remove_server(self, name: str) -> None: ...
+    def set_server_enabled(self, name: str, enabled: bool) -> None: ...
+    def set_server_secret(self, name: str, variable: str, value: str) -> None: ...
+    def delete_server_secret(self, name: str, variable: str) -> None: ...
+    def test_server(self, name: str) -> ServerEntry: ...
+    def declare_tool(self, name: str, tool: str, effect: ToolEffect, confirm: Confirm) -> None: ...
+    def pin_fingerprint(self, name: str) -> None: ...
+    def check_servers(self) -> Sequence[ServerStatus]: ...
+
+    # engineering programs on this computer
+    def programs(self) -> Sequence[InstalledProgram]: ...
+    def scan_programs(self) -> Sequence[InstalledProgram]: ...
+
+    # model providers
+    def providers(self) -> Sequence[ProviderView]: ...
+    def save_provider(self, draft: ProviderDraft, *, new: bool) -> None: ...
+    def remove_provider(self, name: str) -> None: ...
+    def set_key(self, provider: str, key: str) -> None: ...
+    def delete_key(self, provider: str) -> None: ...
+    def test_provider(self, name: str) -> ProviderView: ...
+
+    # decision models (ADR-0012, spec 0005, spec 0009)
+    def decisions(self) -> DecisionsView: ...
+    def assign_role(self, role: ProviderRole, provider: str) -> None: ...
+    def set_local_only(self, local_only: bool) -> None: ...
+    def set_point_policy(self, policy: PointPolicy) -> None: ...
+    def release_point(self, point: str, record: str) -> None: ...
+    def return_to_shadow(self, point: str) -> None: ...

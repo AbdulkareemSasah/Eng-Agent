@@ -113,6 +113,43 @@ def state_badge(ctx: UiContext, state: str) -> ui.element:
     return badge(ctx.tr(f"state.{state}"), state)
 
 
+CONN_STATES = {"unchecked": "idle", "connected": "ok", "error": "error", "disabled": "idle"}
+
+
+def conn_badge(ctx: UiContext, state: str) -> ui.element:
+    """Health of a server or a provider: connected, error, not checked or disabled."""
+    return badge(ctx.tr(f"conn.{state}"), CONN_STATES[state])
+
+
+def lines(text: object) -> tuple[str, ...]:
+    """The non-empty lines of a text field."""
+    return tuple(line.strip() for line in str(text or "").splitlines() if line.strip())
+
+
+def pairs(text: object) -> dict[str, str]:
+    """``NAME=value`` lines of a text field; a line without ``=`` is refused by the caller's gateway as a bad name."""
+    out: dict[str, str] = {}
+    for line in lines(text):
+        name, _sep, value = line.partition("=")
+        out[name.strip()] = value.strip()
+    return out
+
+
+def confirm(ctx: UiContext, text: str, action: Callable[[], object], then: Callable[[], object] | None = None) -> None:
+    """Ask before an action that cannot be undone (remove a server, a provider); the gateway still decides."""
+    with ui.dialog() as dialog, ui.card().classes("eng-raised gap-4").mark("confirm-dialog"):
+        ui.label(text).classes("eng-body")
+        with ui.row().classes("gap-2 justify-end w-full"):
+            button(ctx.tr("cancel"), kind="ghost", on_click=dialog.close)
+
+            def yes() -> None:
+                dialog.close()
+                act(ctx, action, then)
+
+            button(ctx.tr("confirm"), kind="danger", on_click=yes).mark("confirm-yes")
+    dialog.open()
+
+
 def mono(text: str, *, muted: bool = False) -> ui.label:
     return ui.label(text).classes("eng-mono" + (" eng-muted" if muted else ""))
 
@@ -135,12 +172,20 @@ def notify_error(text: str) -> None:
     ui.notify(text, type="negative", classes="eng-err", icon="error")
 
 
-def act(ctx: UiContext, action: Callable[[], object], then: Callable[[], object] | None = None) -> None:
-    """Run a gateway action; show a refusal as a message instead of an error page."""
+def act(
+    ctx: UiContext, action: Callable[[], object], then: Callable[[], object] | None = None, *, revert: bool = False
+) -> None:
+    """Run a gateway action; show a refusal as a message instead of an error page.
+
+    ``revert`` is for a switch or a picker: on a refusal ``then`` still runs, so the control shows the real state
+    again instead of the value the gateway refused.
+    """
     try:
         action()
     except GatewayError as exc:
         notify_error(str(exc))
+        if revert and then is not None:
+            then()
         return
     notify_ok(ctx)
     if then is not None:

@@ -40,7 +40,7 @@ def input_request(ctx: UiContext, request_id: str) -> None:
             if limits:
                 widget.props(f'hint="{limits}"')
             widgets[f.name] = widget
-        engineer = ui.input(ctx.tr("engineer"), value=ctx.engineer).props("outlined").classes("w-full max-w-sm")
+        engineer = ui.input(ctx.tr("engineer"), value=ctx.engineer_name).props("outlined").classes("w-full max-w-sm")
 
         def submit() -> None:
             values = {name: str(w.value or "") for name, w in widgets.items()}
