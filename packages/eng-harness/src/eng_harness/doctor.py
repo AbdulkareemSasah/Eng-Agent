@@ -714,9 +714,10 @@ def _sap2000_checks(
 ) -> list[Check]:
     """sap2000-mcp build, status and fingerprint diagnostics (spec 0018 section 4.10).
 
-    Lane 9b: when the section launches through `uv run --project <checkout>`, the pinned-build row also
-    compares that checkout's HEAD and `uv.lock` hash with the pin (spec 0018 section 4.1, Q8), as the
-    revit-mcp rows do; the installed-package form has no checkout to compare.
+    Lane 9b: when the section launches through `uv run --project <checkout>` or names the installed
+    entry point inside a checkout's `.venv`, the pinned-build row also compares that checkout's HEAD
+    and `uv.lock` hash with the pin (spec 0018 section 4.1, Q8), as the revit-mcp rows do; an
+    installed-package form outside a checkout has no checkout to compare.
     """
     commit = server.build.server_commit
     expected = allowlist.sasaah_commit if allowlist is not None else None
@@ -725,7 +726,7 @@ def _sap2000_checks(
     pinned_ok = commit == expected
     if commit != expected:
         build += f", expected {expected}" if expected else ", no allowlist is packaged for this adapter"
-    checkout_path = sap2000_checkout_path(server.args)
+    checkout_path = sap2000_checkout_path(server.args, server.command)
     if checkout_path is not None:
         observed = observe_checkout(checkout_path)
         if observed.head is None:
@@ -786,9 +787,10 @@ def _safe_checks(
 ) -> list[Check]:
     """safe-mcp build, status and fingerprint diagnostics (spec 0017 section 4.9).
 
-    Lane 12: when the section launches through `uv run --project <checkout>`, the pinned-build row also
-    compares that checkout's HEAD and `uv.lock` hash with the pin (spec 0017 section 4.1, AC4), as the
-    revit-mcp and sap2000-mcp rows do; the installed-package form has no checkout to compare.
+    Lane 12: when the section launches through `uv run --project <checkout>` or names the installed
+    entry point inside a checkout's `.venv`, the pinned-build row also compares that checkout's HEAD
+    and `uv.lock` hash with the pin (spec 0017 section 4.1, AC4), as the revit-mcp and sap2000-mcp
+    rows do; an installed-package form outside a checkout has no checkout to compare.
     """
     commit = server.build.sasaah_commit
     expected = allowlist.sasaah_commit if allowlist is not None else None
@@ -797,7 +799,7 @@ def _safe_checks(
     pinned_ok = commit == expected
     if commit != expected:
         build += f", expected {expected}" if expected else ", no allowlist is packaged for this adapter"
-    checkout_path = safe_checkout_path(server.args)
+    checkout_path = safe_checkout_path(server.args, server.command)
     if checkout_path is not None:
         observed = observe_checkout(checkout_path)
         if observed.head is None:

@@ -288,8 +288,9 @@ class ServerManager:
         product = expected.product if role.config.adapter == _REVIT_ADAPTER else role.config.product
         if role.config.adapter == _SAP2000_MCP_ADAPTER:
             # Lane 9b (spec 0018 section 4.1): a section launching through `uv run --project <checkout>`
-            # is pinned to that checkout's HEAD and uv.lock hash, not only to the section's own pin strings.
-            checkout_path = sap2000_checkout_path(role.config.args)
+            # or naming the installed entry point inside a checkout's `.venv` is pinned to that checkout's
+            # HEAD and uv.lock hash, not only to the section's own pin strings.
+            checkout_path = sap2000_checkout_path(role.config.args, role.config.command)
             checkout = (
                 await anyio.to_thread.run_sync(observe_checkout, checkout_path) if checkout_path is not None else None
             )
@@ -298,8 +299,9 @@ class ServerManager:
             )
         if role.config.adapter == _SAFE_MCP_ADAPTER:
             # Lane 12 (spec 0017 section 4.1): a section launching through `uv run --project <checkout>`
-            # is pinned to that checkout's HEAD and uv.lock hash, not only to the section's own pin strings.
-            checkout_path = safe_checkout_path(role.config.args)
+            # or naming the installed entry point inside a checkout's `.venv` is pinned to that checkout's
+            # HEAD and uv.lock hash, not only to the section's own pin strings.
+            checkout_path = safe_checkout_path(role.config.args, role.config.command)
             checkout = (
                 await anyio.to_thread.run_sync(observe_checkout, checkout_path) if checkout_path is not None else None
             )
