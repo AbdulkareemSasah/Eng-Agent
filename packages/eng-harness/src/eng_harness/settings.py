@@ -40,9 +40,9 @@ from typing import Any, Literal
 from eng_contract.errors import ContractError
 from pydantic import ValidationError
 
-from eng_harness._toml import TomlValueError, dumps
-from eng_harness.cli._config import HarnessConfig
+from eng_harness import _toml
 from eng_harness.providers import load_providers_config
+from eng_harness.runs import HarnessConfig
 from eng_harness.servers import ConfigError, servers_config
 
 MARKER = "# Written by eng_harness.settings; the engineer's original file is kept as harness.toml.orig."
@@ -158,8 +158,8 @@ def _change(current: SettingsFile, path: tuple[str, ...], value: object) -> Sett
     intended = _with(current.data, path, value)
     _validate(intended)
     try:
-        text = f"{MARKER}\n{dumps(intended)}"
-    except TomlValueError as error:
+        text = f"{MARKER}\n{_toml.dumps(intended)}"
+    except _toml.TomlValueError as error:
         raise SettingsRefusedError(f"not written: {error}") from error
     if tomllib.loads(text) != intended:  # the writer's own check: what is read back is what was meant
         raise SettingsRefusedError("not written: the written text does not read back as the intended settings")

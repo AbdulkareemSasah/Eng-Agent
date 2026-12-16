@@ -22,21 +22,12 @@ from typing import Any
 import anyio
 from eng_contract.store import Workspace
 
-from eng_harness.adapters.etabs_mcp._session_ops import host_mode
+from eng_harness import doctor as _doctor
+from eng_harness.adapters.etabs_mcp import _session_ops
 from eng_harness.adapters.generic_mcp import GenericProfile
-from eng_harness.cli._runlayer import list_runs, open_journal
-from eng_harness.doctor import (
-    RoleFacts,
-    _doctor_allowlist,
-    _doctor_profile,
-    _generic_fingerprint_row,
-    _standalone_fingerprint,
-)
 from eng_harness.errors import ToolFailed
-from eng_harness.servers import ServerConfig, ServersConfig
-from eng_harness.servers._buildcheck import tool_list_fingerprint
-from eng_harness.servers._launcher import ProcessLauncher
-from eng_harness.servers._session import ServerManager
+from eng_harness.runs import list_runs, open_journal
+from eng_harness.servers import ServerConfig, ServerManager, ServersConfig, _buildcheck, _launcher
 
 _GENERIC = "generic-mcp"
 _ETABS = "etabs-mcp"
@@ -93,15 +84,15 @@ def attach_refusal(server: ServerConfig) -> str | None:
     """
     if server.adapter == _GENERIC or server.adapter in _ALWAYS_LAUNCH:
         return None
-    if server.adapter == _ETABS and host_mode(server.args) == "launch":
+    if server.adapter == _ETABS and _session_ops.host_mode(server.args) == "launch":
         return None
     return ATTACH_REFUSAL
 
 
 def probe_server(
     workspace: Workspace, config: ServersConfig, name: str, *, timeout_s: float,
-    launcher: ProcessLauncher | None = None,
-    profile_for: Callable[[str | None], GenericProfile | None] = _doctor_profile,
+    launcher: _launcher.ProcessLauncher | None = None,
+    profile_for: Callable[[str | None], GenericProfile | None] = _doctor._doctor_profile,
 ) -> ServerProbe:  # fmt: skip
     """Start `[servers.<name>]` once, list each role's tools and compare their fingerprint with the pin.
 
@@ -122,7 +113,7 @@ def probe_server(
     with tempfile.TemporaryDirectory(prefix="eng-server-test-") as folder:
         facts = anyio.run(_list, alone, name, Path(folder), workspace.root, launcher, timeout_s)
     profile = profile_for(server.profile) if server.adapter == _GENERIC else None
-    allowlist = None if server.adapter == _GENERIC else _doctor_allowlist(server.adapter)
+    allowlist = None if server.adapter == _GENERIC else _doctor._doctor_allowlist(server.adapter)
     return ServerProbe(
         name, server.adapter, tuple(_role(name, role, facts[role], profile, allowlist) for role in facts)
     )
@@ -141,33 +132,33 @@ def _refuse_in_use(workspace: Workspace, name: str) -> None:
 
 
 async def _list(
-    config: ServersConfig, name: str, run_dir: Path, workspace: Path, launcher: ProcessLauncher | None,
+    config: ServersConfig, name: str, run_dir: Path, workspace: Path, launcher: _launcher.ProcessLauncher | None,
     timeout_s: float,
-) -> dict[str, RoleFacts]:  # fmt: skip
-    found: dict[str, RoleFacts] = {}
+) -> dict[str, _doctor.RoleFacts]:  # fmt: skip
+    found: dict[str, _doctor.RoleFacts] = {}
     async with ServerManager(config, run_dir, launcher=launcher, workspace=workspace) as manager:
         for role in config.servers[name].roles:
             try:
                 with anyio.fail_after(timeout_s):
                     listed = await manager.list_tools(name, role)
             except TimeoutError:
-                found[role] = RoleFacts({}, None, f"no tool list within {timeout_s:g} s")
+                found[role] = _doctor.RoleFacts({}, None, f"no tool list within {timeout_s:g} s")
             except ToolFailed as error:
-                found[role] = RoleFacts({}, None, error.detail.message)
+                found[role] = _doctor.RoleFacts({}, None, error.detail.message)
             else:
-                found[role] = RoleFacts({tool.name: tool.input_schema for tool in listed}, None, None)
+                found[role] = _doctor.RoleFacts({tool.name: tool.input_schema for tool in listed}, None, None)
     return found  # leaving the manager ends every process it started
 
 
-def _role(name: str, role: str, facts: RoleFacts, profile: GenericProfile | None, allowlist: Any) -> RoleProbe:
+def _role(name: str, role: str, facts: _doctor.RoleFacts, profile: GenericProfile | None, allowlist: Any) -> RoleProbe:
     tools: Mapping[str, Any] = facts.tools
-    fingerprint = tool_list_fingerprint(tools) if tools else None
+    fingerprint = _buildcheck.tool_list_fingerprint(tools) if tools else None
     if facts.error and not tools:
         return RoleProbe(role, (), None, None, facts.error)
     if profile is not None:
-        row = _generic_fingerprint_row(name, role, facts, profile)
+        row = _doctor._generic_fingerprint_row(name, role, facts, profile)
     elif allowlist is not None:
-        row = _standalone_fingerprint(name, role, facts, allowlist)
+        row = _doctor._standalone_fingerprint(name, role, facts, allowlist)
     else:
         return RoleProbe(role, tuple(tools), fingerprint, None, "no pinned fingerprint is packaged for this server")
     return RoleProbe(role, tuple(tools), fingerprint, row.status != "ok", row.detail)
