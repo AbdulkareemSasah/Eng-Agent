@@ -11,9 +11,11 @@ into a snapshot file at the crash, which the resume loads before continuing.
 Each case must end as the uninterrupted run does: the same status, the same output (compared with result references
 resolved to their payloads, model ids left out and the ids inside strings masked -- a resuming process draws its own
 result and model ids), the same step identities (the `@` housekeeping steps of a resume and the units reads left out,
-as in the edit-cycle matrix) and the same final fake state -- the etabs-mcp fake's persisted model for the design run,
-the Revit stand host's elements and ledger op_ids for the Revit run, in which no op_id repeats: no write was applied
-twice. The cases run four at a time, each worker in a process of its own; nothing here is timed.
+as in the edit-cycle matrix) and the same final fake state -- the etabs-mcp fake's persisted model for the design
+run (without its per-session counters, and its journal as a multiset of applied calls with the resume's session
+calls left out: opening the model and the engine's save/restore of the copy repeat legitimately at a resume, spec
+0001 section 4.5.4), the Revit stand host's elements and ledger op_ids for the Revit run, in which no op_id repeats:
+no write was applied twice. The cases run four at a time, each worker in a process of its own; nothing here is timed.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ import importlib
 import json
 import multiprocessing
 import re
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -124,11 +127,89 @@ def _view(value: Any, store: ResultStore) -> Any:
     return value
 
 
+_SESSION_FIELDS = ("model_path", "model_id", "id_counter", "derived_from", "model_revision")
+"""The fake model's per-session counters and paths, each changed by a re-open: `model_path` is the case folder's
+copy, `model_id` is minted at every open (`etabs_open_model` in the fake, tests/fakes/etabs_mcp/server.py:1951)
+from `id_counter` (server.py:675), and `derived_from` is reset to `None` by that open (server.py:1953; a
+save-as sets it to the copied-from id, server.py:2074). `model_revision` is reset to 0 by the open (server.py:1952)
+and by a save-as (server.py:2073), so after a resume it counts the writes of the new session from there, not the
+run's: a resumed run's counters are its own, as `_view` already treats the outcome's model ids."""
+
+
+def _norm(value: Any, root: Path) -> Any:
+    """A journal input as it is compared across cases: the case folder, run id and minted ids masked, `op_id` left
+    out (a resuming process draws its own, as in `_view`)."""
+    if isinstance(value, dict):
+        return {k: _norm(v, root) for k, v in value.items() if k != "op_id"}
+    if isinstance(value, list):
+        return [_norm(v, root) for v in value]
+    if isinstance(value, str):
+        masked = value.replace(str(root), "<root>")
+        masked = re.sub(r"run_[0-9A-Z]{26}", "run_<id>", masked)
+        masked = re.sub(r"mdl_fake[0-9]+", "mdl_<id>", masked)
+        return re.sub(r"(res|mdl)_[0-9A-Z]{26}", r"\1_<id>", masked)
+    return value
+
+
+_SESSION_TOOLS = frozenset({"etabs_open_model", "etabs_save_model", "etabs_save_model_as"})
+"""The fake's session tools, whose repeat at a resume is the resume's own doing, not a write applied twice:
+`etabs_open_model` opens the model (`EtabsHostPort.open_original` in the resume ports, `_worker._ResumePorts`)
+and reopens the saved copy on a restore (`EtabsHostPort.restore`, adapters/etabs_mcp/_session_ops.py:785), the
+engine's save of the copy is `etabs_save_model` (`EtabsHostPort.save`, _session_ops.py:766; the baseline save of
+spec 0001 section 4.5.4's `accept` and the working-copy saves of its last paragraph) and `etabs_save_model_as`
+mints the working copy's lineage (`EtabsHostPort.working_copy`, _session_ops.py:757). Spec 0001 section 4.5.4
+(docs/specs/0001-engine.md:1079) has the restore reopen the last saved working copy before any live step, so
+these calls recur at every resume that restores or accepts."""
+
+
+def _journal_counter(journal: dict[str, Any], root: Path) -> Counter[tuple[str, str, str]]:
+    """The fake journal of a model as a multiset of (tool, status, normalized inputs), session tools left out.
+
+    A `Counter`, not a set: a set would hide a write applied twice under two op_ids with the same inputs, which
+    is what AC29's crash matrix must catch. The edit-cycle matrix does the same with its host ledger -- unique
+    op_ids asserted, then the writes compared as a sorted list that keeps duplicates
+    (tests/replay/edit_cycle_replay/test_crash_matrix.py:110 and :126; its fake model is likewise compared
+    without `model_path` at :129), as does the generic matrix (tests/replay/test_crash_matrix.py:67).
+    """
+    return Counter(
+        (
+            str(entry.get("tool")),
+            str(entry.get("status")),
+            json.dumps(_norm(entry.get("inputs", {}), root), sort_keys=True),
+        )
+        for entry in journal.values()
+        if isinstance(entry, dict) and str(entry.get("tool")) not in _SESSION_TOOLS
+    )
+
+
 def _design_model(root: Path) -> dict[str, Any]:
-    """The etabs-mcp fake's persisted model of the run in `root`, without `model_path` (each case has a folder of
-    its own, and the path is that of its copy of the model file)."""
+    """The etabs-mcp fake's persisted model of the run in `root`, as its final state is compared.
+
+    Left out are `model_path` (each case has a folder of its own) and the session counters above. The fake
+    journal is compared as the multiset of `_journal_counter` (with ids and paths masked), so a write applied
+    twice -- two entries with the same tool, status and inputs under different op_ids -- differs from the
+    uninterrupted run's one application, while the resume's own session calls (`_SESSION_TOOLS`) do not.
+    """
     model: dict[str, Any] = json.loads((root / "control.json").read_text(encoding="utf-8"))["model"]
-    return {key: value for key, value in model.items() if key != "model_path"}
+    view = {key: value for key, value in model.items() if key not in _SESSION_FIELDS and key != "journal"}
+    view["journal"] = sorted(_journal_counter(model.get("journal", {}), root).items())
+    return view
+
+
+def test_journal_counter_catches_a_duplicated_write(tmp_path: Path) -> None:
+    """The journal comparison is a multiset: one write applied twice (a second entry with the same tool, status
+    and inputs under another op_id) must differ from one application, and a repeated session call must not."""
+    root = tmp_path / "case"
+    write = {
+        "tool": "etabs_assign_frame_sections",
+        "status": "applied",
+        "inputs": {"items": [{"name": "C1", "section": "60x60"}], "op_id": "op-1"},
+    }
+    once = {"op-1": write}
+    twice = {"op-1": write, "op-2": {**write, "inputs": {**write["inputs"], "op_id": "op-2"}}}
+    assert _journal_counter(twice, root) != _journal_counter(once, root)
+    opened = {"tool": "etabs_open_model", "status": "applied", "inputs": {"path": str(root / "original.EDB")}}
+    assert _journal_counter({**once, "op-3": opened}, root) == _journal_counter(once, root)
 
 
 def _case_design(

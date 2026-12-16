@@ -6,7 +6,9 @@ which is what the OS does when the process ends.
 """
 
 import logging
+import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 from eng_contract.errors import ContractError, ErrorCode
@@ -230,3 +232,18 @@ def test_default_lock_dir() -> None:
     assert default_lock_dir({}, home=home, windows=False) == home / ".local" / "state" / "eng" / "locks"
     assert default_lock_dir({"XDG_STATE_HOME": ""}, home=home, windows=False) == home / ".local/state/eng/locks"
     assert default_lock_dir({"LOCALAPPDATA": "/appdata"}, home=home, windows=True) == Path("/appdata/eng/locks")
+
+
+def test_default_lock_dir_uses_the_session_folder(
+    session_host_lock_dir: Any, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    # Lane 17 concern 1: the session fixture (tests/conftest.py) points the environment at a fresh folder under
+    # the session temp dir, so `default_lock_dir(os.environ, ...)` — and every child worker inheriting the
+    # environment — stays out of the user's real lock folder, where parallel worktrees' seeded sessions collided.
+    lock_dir = default_lock_dir(os.environ, home=Path.home(), windows=os.name == "nt")
+    assert lock_dir == session_host_lock_dir.root / "eng" / "locks"
+    assert lock_dir.is_relative_to(tmp_path_factory.getbasetemp())
+    assert lock_dir != session_host_lock_dir.real_lock_dir
+    assert not lock_dir.is_relative_to(session_host_lock_dir.real_lock_dir.parent)
+    assert os.environ["LOCALAPPDATA"] == str(session_host_lock_dir.root)
+    assert os.environ["XDG_STATE_HOME"] == str(session_host_lock_dir.root)

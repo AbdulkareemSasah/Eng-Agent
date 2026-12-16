@@ -95,24 +95,21 @@ class _Caller:
                     field="items",
                 ).detail
             )
-        if tool == "revit_get_model_metadata":
-            return _dump(
+        replies: dict[str, types.CallToolResult] = {
+            "revit_get_model_metadata": _dump(
                 {
                     "path": str(helpers.BOUND),
                     "title": "state",
                     "is_workshared": False,
                     "revit_version": "2026",
                 }
-            )
-        if tool == "revit_list_levels":
-            return _dump({"levels": [{"element_id": 100, "name": "Level 1", "elevation_mm": 0.0}]})
-        if tool == "revit_list_grids":
-            return _dump({"grids": []})
-        if tool == "revit_list_elements":
-            items = [{"element_id": 3001}] if arguments.get("category") == "OST_StructuralColumns" else []
-            return _dump({"items": items})
-        if tool == "revit_get_element_details":
-            return _dump(
+            ),
+            "revit_list_levels": _dump({"levels": [{"element_id": 100, "name": "Level 1", "elevation_mm": 0.0}]}),
+            "revit_list_grids": _dump({"grids": []}),
+            "revit_list_elements": _dump(
+                {"items": [{"element_id": 3001}] if arguments.get("category") == "OST_StructuralColumns" else []}
+            ),
+            "revit_get_element_details": _dump(
                 {
                     "items": [
                         {
@@ -130,13 +127,12 @@ class _Caller:
                         }
                     ]
                 }
-            )
-        if tool == "revit_get_element_parameters":
-            return _dump({"items": [{"id": 3001, "parameters": [_rotation_row()]}]})
-        if tool == "revit_get_type_parameters":
-            return _dump({"items": [{"id": 2001, "parameters": [_length_row("b", 1.0), _length_row("h", 1.0)]}]})
-        if tool == "revit_list_family_types_in_family":
-            return _dump(
+            ),
+            "revit_get_element_parameters": _dump({"items": [{"id": 3001, "parameters": [_rotation_row()]}]}),
+            "revit_get_type_parameters": _dump(
+                {"items": [{"id": 2001, "parameters": [_length_row("b", 1.0), _length_row("h", 1.0)]}]}
+            ),
+            "revit_list_family_types_in_family": _dump(
                 {
                     "items": [
                         {
@@ -148,12 +144,11 @@ class _Caller:
                         }
                     ]
                 }
-            )
-        if tool == "revit_list_worksets":
-            return _dump({"items": []})
-        if tool == "revit_connection_status":
-            return _dump({"catalog_version": "test-catalog", "ping_status": "ok"})
-        raise AssertionError(f"unexpected host tool {tool}")  # pragma: no cover
+            ),
+            "revit_list_worksets": _dump({"items": []}),
+            "revit_connection_status": _dump({"catalog_version": "test-catalog", "ping_status": "ok"}),
+        }
+        return replies[tool]
 
 
 class _Host:

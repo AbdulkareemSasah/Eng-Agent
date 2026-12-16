@@ -222,19 +222,92 @@ def push_head(worktree: Path, branch: str, remote: str = "origin") -> subprocess
     return _run_git(worktree, "push", remote, f"HEAD:refs/heads/{branch}")
 
 
+def _parse_ident(value: str) -> tuple[str, str, int] | None:
+    """`(name, email, epoch)` of one raw author or committer header value, or None when malformed.
+
+    The value has the form `Name <email> <epoch> <tz>`; the name may hold spaces and unicode.
+    """
+    lt = value.find("<")
+    gt = value.find(">", lt + 1) if lt >= 0 else -1
+    if lt < 0 or gt < 0:
+        return None
+    tail = value[gt + 1 :].split()
+    if len(tail) != 2:
+        return None
+    try:
+        epoch = int(tail[0])
+    except ValueError:
+        return None
+    return value[:lt].strip(), value[lt + 1 : gt], epoch
+
+
+def _subject_from_message(message: str) -> str:
+    """The commit subject: the first paragraph of `message`, its lines joined by single spaces.
+
+    Leading blank lines are skipped, a blank (empty or whitespace-only) line ends the paragraph,
+    and each kept line loses its trailing whitespace, as git's subject formatting does. This is
+    the subject git reports for a commit, derived here from the raw message instead of asking
+    git for it through a pretty-format placeholder (spec 0006 AC58).
+    """
+    parts: list[str] = []
+    for line in message.split("\n"):
+        kept = line.rstrip(" \t\r\f\v")
+        if not kept.strip(" \t\r\f\v"):
+            if parts:
+                break
+            continue
+        parts.append(kept)
+    return " ".join(parts)
+
+
+def _parse_raw_commit(raw: str) -> tuple[str, str, str, str, str, int] | None:
+    """`(author name, author email, committer name, committer email, subject, committer epoch)`.
+
+    Parses the raw commit object text: the `author` and `committer` headers and the subject of
+    the message after the blank line. Header continuation lines (starting with a space) are
+    skipped, and an `encoding` header is ignored, so the text stays the UTF-8 text it was read
+    as, exactly as before. Returns None when the header/message separator or either identity
+    header is missing or malformed.
+    """
+    headers, separator, message = raw.replace("\r\n", "\n").partition("\n\n")
+    if not separator:
+        return None
+    author: str | None = None
+    committer: str | None = None
+    for line in headers.splitlines():
+        if line.startswith(" "):
+            continue
+        key, sep, value = line.partition(" ")
+        if not sep:
+            continue
+        if key == "author":
+            author = value
+        elif key == "committer":
+            committer = value
+    if author is None or committer is None:
+        return None
+    parsed_author = _parse_ident(author)
+    parsed_committer = _parse_ident(committer)
+    if parsed_author is None or parsed_committer is None:
+        return None
+    return (
+        parsed_author[0],
+        parsed_author[1],
+        parsed_committer[0],
+        parsed_committer[1],
+        _subject_from_message(message),
+        parsed_committer[2],
+    )
+
+
 def commit_meta(worktree: Path, commit: str) -> tuple[str, str, str, str, str, int] | None:
     """`(author name, author email, committer name, committer email, subject, committer epoch)` of `commit`.
 
-    Returns None when git cannot read the commit.
+    Reads the raw commit object and parses its headers (see `_parse_raw_commit`), so no
+    pretty-format placeholder string is needed (spec 0006 AC58). Returns None when git cannot
+    read the commit or the headers are malformed.
     """
-    result = _run_git(worktree, "show", "-s", "--format=%an%x00%ae%x00%cn%x00%ce%x00%s%x00%ct", commit)
+    result = _run_git(worktree, "cat-file", "commit", commit)
     if result.returncode != _GIT_OK:
         return None
-    fields = result.stdout.rstrip("\n").split("\0")
-    if len(fields) != 6:  # plan 0015 T8b: the six format fields above
-        return None
-    try:
-        epoch = int(fields[5])
-    except ValueError:
-        return None
-    return fields[0], fields[1], fields[2], fields[3], fields[4], epoch
+    return _parse_raw_commit(result.stdout)
