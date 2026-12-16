@@ -141,7 +141,7 @@ def _target_ref(targets: Any, ref: Ref) -> Ref:
 
 @workflow(
     name="column_revit_update",
-    version=2,
+    version=3,
     description="Update the Revit column types to the accepted column design: map, plan, preview, write, read back.",
     min_server_builds={"etabs_mcp": ETABS_BUILD, "revit": REVIT_BUILD},
     basis_fields=BASIS_FIELDS,
@@ -252,12 +252,27 @@ async def column_revit_update(ctx: Any, inp: ColumnRevitInput) -> ColumnRevitOut
                 refs=tuple(refs),
             )
         )
+    shown = Preview(items=tuple(items), diff_ref=plan.ref, models=(etabs_key, revit_key))
     approval = await ctx.approve(
         "Revit column update",
-        Preview(items=tuple(items), diff_ref=plan.ref, models=(etabs_key, revit_key)),
+        shown,
         kind=ApprovalKind.CHANGE_SET,
     )
     structure_id = _result_id(structure_ref)
+    revit_dirty = False
+
+    async def _refresh_structure() -> None:
+        nonlocal structure_ref, structure_id, structure, elements, types, revit_dirty, approval
+        refreshed = await ctx.tool("revit_read_model_state", {"model": revit_key})
+        refreshed_parts = {key: _ref(str(value)) for key, value in refreshed.summary.items()}
+        structure_ref = refreshed_parts["structure"]
+        structure_id = _result_id(structure_ref)
+        structure = await _data(ctx, structure_ref)
+        elements = structure.get("elements") or []
+        types = structure.get("types") or []
+        revit_dirty = False
+        # The read's model check expired the change-set approval (spec 4.9): approve the same preview again.
+        approval = await ctx.approve("Revit column update", shown, kind=ApprovalKind.CHANGE_SET)
 
     def element_ref(unique_id: str) -> Ref | None:
         index = _index_of(elements, "unique_id", unique_id)
@@ -271,6 +286,10 @@ async def column_revit_update(ctx: Any, inp: ColumnRevitInput) -> ColumnRevitOut
     for index, new_type in enumerate(planned.get("new_types") or []):
         if not approval.accepts(f"dup_{index}"):
             continue
+        if revit_dirty:
+            await _refresh_structure()
+            if not approval.accepts(f"dup_{index}"):
+                continue
         from_index = _index_of(elements, "unique_id", new_type["from_unique_id"])
         if from_index is None:
             continue
@@ -287,6 +306,7 @@ async def column_revit_update(ctx: Any, inp: ColumnRevitInput) -> ColumnRevitOut
         except ToolFailed:
             continue
         duplicated[str(new_type["name"])] = result.ref
+        revit_dirty = True
     groups: dict[str, list[Any]] = {}
     for assignment in planned.get("assignments") or []:
         key = str(assignment.get("new_type_name") or assignment.get("type_id"))
@@ -304,6 +324,11 @@ async def column_revit_update(ctx: Any, inp: ColumnRevitInput) -> ColumnRevitOut
         first = next(iter(accepted), None)
         if first is None or assignment is not first:
             continue
+        if revit_dirty:
+            await _refresh_structure()
+            accepted = [row for row in groups[key] if approval.accepts(f"assign_{row['unique_id']}")]
+            if assignment not in accepted:
+                continue
         refs = [ref for row in accepted if (ref := element_ref(str(row["unique_id"]))) is not None]
         if not refs:
             continue
@@ -328,6 +353,7 @@ async def column_revit_update(ctx: Any, inp: ColumnRevitInput) -> ColumnRevitOut
             done.append(row)
             if target_name is not None:
                 assigned.setdefault(str(target_name), []).append(int(row["element_id"]))
+        revit_dirty = True
     for new_type in planned.get("new_types") or []:
         name = str(new_type["name"])
         if name not in duplicated or name not in assigned:
