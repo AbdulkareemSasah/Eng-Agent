@@ -48,13 +48,21 @@ T = EventType
 POINTS = ("before_started", "after_started", "after_completed")
 LANES = 4
 """The cases run this many at a time (one crash worker and one resume each)."""
+WORKER_TIMEOUT = 600
+"""Seconds a spawned worker may run before it is killed and the test fails, never a hang."""
 
 
 def _process(target: Any, *args: Any) -> int | None:
     """Run `target` in a process of its own (started by `spawn`, so it shares nothing) and wait for it to end."""
     process = multiprocessing.get_context("spawn").Process(target=target, args=args)
     process.start()
-    process.join()
+    process.join(WORKER_TIMEOUT)
+    if process.is_alive():
+        process.kill()
+        process.join(10)
+        raise AssertionError(
+            f"{target.__name__}{args} was killed after {WORKER_TIMEOUT} seconds: the spawned worker did not end in time"
+        )
     return process.exitcode
 
 
