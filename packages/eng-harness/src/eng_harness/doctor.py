@@ -463,7 +463,27 @@ def _collect(
         if config.model_servers:
             overrides = ", ".join(f"{key} -> {section}" for key, section in sorted(config.model_servers.items()))
             routing += f"; [model_servers] {overrides}"
-        rows.append(_row("multi-section run", "ok", f"{len(config.servers)} server sections: {sections}; {routing}"))
+        by_adapter: dict[str, list[str]] = {}
+        for name, server in config.servers.items():
+            by_adapter.setdefault(server.adapter, []).append(name)
+        dupes = [adapter for adapter, names in by_adapter.items() if len(names) > 1]
+        if dupes:
+            detail = "; ".join(
+                f"adapter {adapter} is used by sections {', '.join(by_adapter[adapter])}" for adapter in dupes
+            )
+            rows.append(
+                _row(
+                    "multi-section run",
+                    "fail",
+                    f"{len(config.servers)} server sections: {sections}; duplicate adapter: {detail}; "
+                    "sections sharing an adapter have overlapping tool names, so the run is refused at "
+                    "start by build_ports (RoutedToolPort); use distinct adapters such as etabs-mcp and safe-mcp",
+                )
+            )
+        else:
+            rows.append(
+                _row("multi-section run", "ok", f"{len(config.servers)} server sections: {sections}; {routing}")
+            )
     parts, failed = [], False
     for name, program in config.host_programs.items():
         parts += [f"{name} no install_dirs"] if not program.install_dirs else []
