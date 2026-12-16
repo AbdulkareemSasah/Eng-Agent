@@ -1,5 +1,6 @@
 """What a gateway reads through `eng_harness.runs`: runs, a run's folder, journal and stop request (linking item 2)."""
 
+import sqlite3
 from contextlib import closing
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from helpers.cli_deps import WORKFLOW, Rig, approves, completes
 from eng_harness import runs
 from eng_harness._runlock import RunLock
 from eng_harness.cli._control import STOP_FILE, write_stop
+from eng_harness.journal import JournalReader, RunView
 from workflow.test_run_layer import Approvals, NoInputs
 
 MISSING = "run_01ARZ3NDEKTSV4RRFFQ69G5FAV"
@@ -98,3 +100,66 @@ def test_read_stop_request_of_a_run(tmp_path: Path) -> None:
         runs.read_stop_request(workspace, run_id)
     with pytest.raises(runs.RunRefusedError):
         runs.read_stop_request(workspace, MISSING)
+
+
+def _damaged_listing(rig: Rig, workspace: Workspace, folder: Path) -> list[runs.RunListing]:
+    """List the runs; `folder` must be listed with an error, the others with their views."""
+    listed = runs.list_runs(workspace)
+    broken = [r for r in listed if r.run_id == folder.name]
+    assert len(broken) == 1
+    assert (broken[0].view, broken[0].error is not None) == (None, True)
+    assert all(r.view is not None for r in listed if r.run_id != folder.name)
+    return listed
+
+
+def test_list_runs_lists_a_journal_whose_schema_is_not_written_yet(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, script=completes)
+    _, workspace, done = _start(rig)
+    starting = rig.runs / "run_7ZZZZZZZZZZZZZZZZZZZZZZZZZ"
+    starting.mkdir()
+    sqlite3.connect(starting / "journal.sqlite").close()  # created by a starting run, no schema yet
+    listed = _damaged_listing(rig, workspace, starting)
+    assert [r.run_id for r in listed] == [done, starting.name]
+    assert "no such table" in (listed[1].error or "")
+
+
+def test_list_runs_lists_a_locked_journal_and_the_other_runs(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, script=completes)
+    _, workspace, done = _start(rig)
+    busy = rig.runs / "run_7ZZZZZZZZZZZZZZZZZZZZZZZZZ"
+    busy.mkdir()
+    holder = sqlite3.connect(busy / "journal.sqlite")
+    try:
+        holder.execute("create table t (x)")
+        holder.commit()
+        holder.execute("PRAGMA locking_mode=EXCLUSIVE")
+        holder.execute("BEGIN EXCLUSIVE")
+        holder.execute("insert into t values (1)")
+        listed = _damaged_listing(rig, workspace, busy)
+    finally:
+        holder.rollback()
+        holder.close()
+    assert [r.run_id for r in listed] == [done, busy.name]
+    assert "locked" in (listed[1].error or "")
+
+
+@pytest.mark.parametrize("error", [sqlite3.InterfaceError("closed"), sqlite3.Error("busy"), OSError("vanished")])
+def test_list_runs_lists_a_run_whose_reading_fails_and_goes_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    rig = Rig(tmp_path, script=completes)
+    services = rig.deps()
+    _, workspace, first = _start(rig, services)
+    _, _, second = _start(rig, services)
+    real = JournalReader.run
+
+    def failing(reader: JournalReader) -> RunView:
+        if reader._run_dir.name == second:
+            raise error
+        return real(reader)
+
+    monkeypatch.setattr(JournalReader, "run", failing)
+    listed = _damaged_listing(rig, workspace, rig.runs / second)
+    assert {r.run_id for r in listed} == {first, second}
+    broken = next(r for r in listed if r.run_id == second)
+    assert broken.error == f"journal cannot be read: {error}"
