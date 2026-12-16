@@ -39,6 +39,7 @@ from eng_ui.screens._common import (
     card,
     empty,
     go,
+    linked_or_note,
     mono,
     note,
     notify_error,
@@ -179,7 +180,8 @@ def changes_panel(ctx: UiContext, run_id: str, e: RunEngineering) -> None:
     badge_column(grid, "by")
     if any(c.by == "engineer" for c in e.changes):
         note(ctx.tr("eng.changes.engineer_note"), kind="warn")
-    models = [p for p in ctx.gateway.previews(run_id) if p.kind.value == "model"]
+    found = linked_or_note(ctx, lambda: ctx.gateway.previews(run_id))
+    models = [p for p in found or () if p.kind.value == "model"]
     if models:
         button(
             ctx.tr("eng.changes.open_model"),
@@ -574,7 +576,9 @@ def calc_note_page(ctx: UiContext, run_id: str) -> None:
         page_header(ctx.tr("eng.calc.note"), back=(ctx.tr("back"), "/"))
         empty(ctx.tr("run.not_found"), "search_off")
         return
-    e = gw.run_engineering(run_id)
+    e = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
+    if e is None:
+        return
 
     def download() -> None:
         ui.download.content(calc_note_html(detail, e), f"{run_id}-calc-note.html", media_type="text/html")
@@ -674,9 +678,7 @@ def _restorer(ctx: UiContext, run_id: str, revision: int, refresh: Callable[[], 
     def ask() -> None:
         with ui.dialog() as dialog, ui.card().classes("eng-raised gap-4").mark("restore-dialog"):
             ui.label(ctx.tr("eng.revisions.confirm", n=revision)).classes("eng-body")
-            engineer = (
-                ui.input(ctx.tr("engineer"), value=ctx.engineer_name).props("outlined dense").mark("restore-engineer")
-            )
+            engineer = ui.input(ctx.tr("engineer"), value=ctx.engineer).props("outlined dense").mark("restore-engineer")
             with ui.row().classes("gap-2 justify-end w-full"):
                 button(ctx.tr("cancel"), kind="ghost", on_click=dialog.close)
 
@@ -1066,7 +1068,9 @@ def usage_figures(ctx: UiContext, records: Sequence[UsageRecord], prices: dict[s
 
 def usage_panel(ctx: UiContext, run_id: str) -> None:
     gw = ctx.gateway
-    records = gw.usage(run_id=run_id)
+    records = linked_or_note(ctx, lambda: gw.usage(run_id=run_id))
+    if records is None:
+        return
     if not records:
         _empty(ctx, "eng.tab.usage")
         return

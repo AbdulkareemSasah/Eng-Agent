@@ -92,6 +92,20 @@ def empty(text: str, icon: str = "inbox") -> None:
         ui.label(text).classes("eng-body eng-muted")
 
 
+def linked_or_note[Result](ctx: UiContext, call: Callable[[], Result]) -> Result | None:
+    """Run a gateway read the harness may not serve yet; show its refusal in place and return None.
+
+    The linked gateway refuses what the harness does not hold yet (`GatewayError`); the rest of the page still
+    works. The demo gateway never refuses, so a demo page is unchanged.
+    """
+    try:
+        return call()
+    except GatewayError as exc:
+        _log.warning("not linked: %s", exc)
+        note(str(exc), kind="error")
+        return None
+
+
 def button(
     text: str,
     *,

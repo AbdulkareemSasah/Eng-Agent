@@ -25,6 +25,7 @@ from eng_ui.screens._common import (
     conn_badge,
     empty,
     go,
+    linked_or_note,
     mono,
     note,
     notify_error,
@@ -538,7 +539,9 @@ def skill_page(ctx: UiContext, name: str) -> None:
 # ---- inside a run ----------------------------------------------------------------------------------------------------
 def run_skills_panel(ctx: UiContext, run_id: str) -> None:
     gw = ctx.gateway
-    loads = gw.skill_loads(run_id=run_id)
+    loads = linked_or_note(ctx, lambda: gw.skill_loads(run_id=run_id))
+    if loads is None:
+        return
     if not loads:
         empty(ctx.tr("eng.nothing", what=ctx.tr("eng.tab.skills")), "school")
         button(ctx.tr("skills.open_library"), kind="ghost", icon="school", small=True, on_click=go("/skills"))

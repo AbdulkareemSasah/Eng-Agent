@@ -73,7 +73,7 @@ async def test_a_whole_run_through_the_screens(user: User, linked: LinkedGateway
     await user.open(f"/runs/{run_id}")
     await user.should_see("Open approval")
     await user.open(f"/approvals/{detail.approvals[0]}")
-    user.find("Engineer").type(ENGINEER)
+    _set(user, "engineer", ENGINEER)
     user.find("Approve").click()
     await user.should_see(marker="run-tabs")
 
@@ -81,12 +81,12 @@ async def test_a_whole_run_through_the_screens(user: User, linked: LinkedGateway
     request_id = detail.inputs[0]
     await user.open(f"/inputs/{request_id}")
     user.find(marker=f"ask-{request_id}-label").type("kit label")
-    user.find(marker=f"ask-{request_id}-engineer").type(ENGINEER)
+    _set(user, f"ask-{request_id}-engineer", ENGINEER)
     user.find(marker=f"ask-{request_id}-submit").click()
 
     await _until(linked, run_id, lambda d: d.awaiting_sign_off)
     await user.open(f"/runs/{run_id}/sign-off")
-    user.find("Engineer").type(ENGINEER)
+    _set(user, "engineer", ENGINEER)
     user.find(marker="sign").click()
 
     await _until(linked, run_id, lambda d: d.summary.state is RunState.DONE)
@@ -101,7 +101,7 @@ async def test_an_in_flight_choice_is_answered_on_the_ask_card(user: User, linke
     linked._exchange.present_input("run_kit", request)  # what the run's input port does when the engine asks
     await user.open(f"/inputs/{request.request_id}")
     user.find(marker=f"ask-{request.request_id}-answer-yes").click()
-    user.find(marker=f"ask-{request.request_id}-engineer").type(ENGINEER)
+    _set(user, f"ask-{request.request_id}-engineer", ENGINEER)
     user.find(marker=f"ask-{request.request_id}-submit").click()
     for _ in range(100):
         answer = linked._exchange.take_answer(request.request_id)

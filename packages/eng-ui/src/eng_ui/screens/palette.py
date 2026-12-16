@@ -7,8 +7,9 @@ from collections.abc import Callable
 from nicegui import events, ui
 
 from eng_ui.context import UiContext
+from eng_ui.gateway import GatewayError
 from eng_ui.palette import Hit, search
-from eng_ui.screens._common import act, clickable
+from eng_ui.screens._common import act, clickable, note
 
 # (keys, label key); shown in the shortcuts dialog, handled in ``Palette.key``
 SHORTCUTS: tuple[tuple[str, str], ...] = (
@@ -66,7 +67,12 @@ class Palette:
 
     def _draw(self) -> None:
         self.results.clear()
-        found = self.hits()
+        try:
+            found = self.hits()
+        except GatewayError as exc:  # a read the harness does not serve yet: show it, keep the dialog
+            with self.results:
+                note(str(exc), kind="error")
+            return
         with self.results:
             if not found:
                 ui.label(self.ctx.tr("palette.none")).classes("eng-small eng-muted q-pa-sm").mark("palette-none")
@@ -88,7 +94,10 @@ class Palette:
                         ui.label(hit.shortcut).classes("eng-mono eng-kbd")
 
     def _first(self) -> None:
-        found = self.hits()
+        try:
+            found = self.hits()
+        except GatewayError:
+            return
         if found:
             self.pick(found[0])
 

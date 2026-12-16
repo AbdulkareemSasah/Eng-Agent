@@ -33,6 +33,7 @@ from eng_ui.screens._common import (
     card,
     empty,
     go,
+    linked_or_note,
     ltr,
     mono,
     note,
@@ -244,7 +245,7 @@ def _reconcile(ctx: UiContext, run_id: str, q: ReconcileQuestion, refresh: Calla
         if q.detail:
             ui.label(q.detail).classes("eng-small eng-muted")
         engineer = (
-            ui.input(ctx.tr("engineer"), value=ctx.engineer_name)
+            ui.input(ctx.tr("engineer"), value=ctx.engineer)
             .props("outlined dense")
             .classes("w-full max-w-sm")
             .mark(f"reconcile-engineer-{q.step_id}")
@@ -271,12 +272,28 @@ def run_view(ctx: UiContext, run_id: str) -> None:
     gw = ctx.gateway
 
     def report() -> None:
-        ui.download.content(gw.report_html(run_id), f"{run_id}-report.html", media_type="text/html")
+        try:
+            content = gw.report_html(run_id)
+        except GatewayError as exc:
+            notify_error(str(exc))
+            return
+        ui.download.content(content, f"{run_id}-report.html", media_type="text/html")
 
     shown: dict[str, object] = {"state": None, "tab": "overview"}
 
     def current() -> object:
-        return (gw.run(run_id), tuple(gw.previews(run_id)), gw.run_engineering(run_id) if gw.run(run_id) else None)
+        # The live check polls from a timer, outside any panel: a refused read reads as None here and is
+        # shown as a note where the panel is drawn, not on every poll.
+        detail = gw.run(run_id)
+        try:
+            previews = tuple(gw.previews(run_id))
+        except GatewayError:
+            previews = None
+        try:
+            engineering = gw.run_engineering(run_id) if detail is not None else None
+        except GatewayError:
+            engineering = None
+        return (detail, previews, engineering)
 
     @ui.refreshable
     def body() -> None:
@@ -322,13 +339,13 @@ def run_view(ctx: UiContext, run_id: str) -> None:
                 ui.label(ctx.tr("run.signed_by", name=detail.signed_by, at=stamp(detail.signed_at))).classes(
                     "eng-small eng-muted"
                 )
-            eng = gw.run_engineering(run_id)
-            if eng.active is not None:
-                team = gw.team()
+            eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
+            if eng is not None and eng.active is not None:
+                team = linked_or_note(ctx, gw.team)
                 with ui.row().classes("items-center gap-2").mark("run-active"):
                     ui.icon(ACTOR_ICONS[eng.active]).classes("eng-accent")
                     ui.label(ctx.tr("eng.agent.now", actor=ctx.tr(f"actor.{eng.active.value}"))).classes("eng-small")
-                    if eng.active.value in ("leader", "executor"):
+                    if team is not None and eng.active.value in ("leader", "executor"):
                         mono(team.provider_of(eng.active), muted=True).classes("eng-small")
 
         made: dict[str, ui.tab] = {}
@@ -353,19 +370,31 @@ def run_view(ctx: UiContext, run_id: str) -> None:
             with ui.tab_panel("overview").classes("q-px-none"):
                 _overview(ctx, run_id, detail, live, body.refresh)
             with ui.tab_panel("changes").classes("q-px-none"):
-                changes_panel(ctx, run_id, eng)
+                panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
+                if panel_eng is not None:
+                    changes_panel(ctx, run_id, panel_eng)
             with ui.tab_panel("results").classes("q-px-none"):
-                results_panel(ctx, eng)
+                panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
+                if panel_eng is not None:
+                    results_panel(ctx, panel_eng)
             with ui.tab_panel("checks").classes("q-px-none"):
-                checks_panel(ctx, run_id, eng)
+                panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
+                if panel_eng is not None:
+                    checks_panel(ctx, run_id, panel_eng)
             with ui.tab_panel("programs").classes("q-px-none"):
-                programs_panel(ctx, run_id, eng, body.refresh)
+                panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
+                if panel_eng is not None:
+                    programs_panel(ctx, run_id, panel_eng, body.refresh)
             with ui.tab_panel("agent").classes("q-px-none"):
-                agent_panel(ctx, eng)
+                panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
+                if panel_eng is not None:
+                    agent_panel(ctx, panel_eng)
             with ui.tab_panel("skills").classes("q-px-none"):
                 run_skills_panel(ctx, run_id)
             with ui.tab_panel("quantities").classes("q-px-none"):
-                quantities_panel(ctx, eng)
+                panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
+                if panel_eng is not None:
+                    quantities_panel(ctx, panel_eng)
             with ui.tab_panel("usage").classes("q-px-none"):
                 usage_panel(ctx, run_id)
 
@@ -384,7 +413,7 @@ def run_view(ctx: UiContext, run_id: str) -> None:
             for step in detail.steps:
                 _step_row(ctx, run_id, live, step, refresh)
 
-        previews = gw.previews(run_id)
+        previews = linked_or_note(ctx, lambda: gw.previews(run_id))
         if previews:
             section(ctx.tr("run.previews"), ctx.tr("results.count", n=len(previews)))
             preview_cards(ctx, previews)

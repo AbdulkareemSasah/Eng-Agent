@@ -20,7 +20,17 @@ from eng_ui.demo import DemoGateway
 from eng_ui.gateway import LinkState
 from eng_ui.gateways import DEFAULT_GATEWAY, GATEWAYS, GatewayUnavailableError, select_gateway
 from eng_ui.i18n import LANGS, Lang, direction
-from eng_ui.screens._common import act, act_busy, badge, button, clickable, failure, go, note
+from eng_ui.screens._common import (
+    act,
+    act_busy,
+    badge,
+    button,
+    clickable,
+    failure,
+    go,
+    linked_or_note,
+    note,
+)
 from eng_ui.screens.approval import approval, sign_off
 from eng_ui.screens.audit import audit
 from eng_ui.screens.connectors import connector, connector_new, connectors
@@ -205,6 +215,8 @@ def _sidebar(ctx: UiContext, current: str, dark: ui.dark_mode) -> None:
         ui.toggle({"ar": "ع", "en": "EN"}, value=ctx.lang, on_change=lambda e: switch_lang(e.value)).props(
             "dense no-caps unelevated toggle-color=none"
         ).classes("eng-seg")
+    profile = linked_or_note(ctx, gw.profile)
+    shown_name = profile.name if profile is not None and profile.name else ctx.tr("profile.unset")
     with clickable(
         ui.row()
         .classes("eng-nav w-full items-center no-wrap q-mt-sm" + (" is-active" if _active("/profile", current) else ""))
@@ -212,7 +224,7 @@ def _sidebar(ctx: UiContext, current: str, dark: ui.dark_mode) -> None:
         go("/profile"),
     ):
         ui.icon("badge")
-        ui.label(gw.profile().name or ctx.tr("profile.unset")).classes("eng-body ellipsis col")
+        ui.label(shown_name).classes("eng-body ellipsis col")
         if ctx.demo:
             badge(ctx.tr("demo.pill"), "waiting").tooltip(ctx.tr("demo.banner"))
 

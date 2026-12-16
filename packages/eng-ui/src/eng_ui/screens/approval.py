@@ -23,7 +23,12 @@ from eng_ui.screens.run_view import checks_table
 
 
 def _engineer_input(ctx: UiContext) -> ui.input:
-    return ui.input(ctx.tr("engineer"), value=ctx.engineer_name).props("outlined").classes("w-full max-w-sm")
+    return (
+        ui.input(ctx.tr("engineer"), value=ctx.engineer_name)
+        .props("outlined")
+        .classes("w-full max-w-sm")
+        .mark("engineer")
+    )
 
 
 def approval(ctx: UiContext, request_id: str) -> None:

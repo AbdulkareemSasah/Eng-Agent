@@ -17,6 +17,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -49,18 +50,27 @@ from eng_ui.gateway import (
     ApprovalView,
     BasisSection,
     BasisValue,
+    ConnectionView,
     ConnState,
+    DecisionsView,
     FieldKind,
     GatewayError,
     InputField,
     InputRequestView,
+    LinkState,
+    Notice,
+    NoticeKind,
+    NotifyPrefs,
     PermissionMode,
+    Profile,
     ProviderKind,
     ProviderView,
     RunDetail,
     RunState,
     RunSummary,
     ServerEntry,
+    SettingsView,
+    SetupState,
     StepState,
     StopMode,
     Transport,
@@ -68,6 +78,15 @@ from eng_ui.gateway import (
 )
 from eng_ui.gateway import StepView as ScreenStep
 from eng_ui.not_linked import NotLinkedGateway
+from eng_ui.projects import ProjectView
+
+
+def _harness_version() -> str:
+    """The installed eng-harness version, or "" when this copy has no distribution metadata."""
+    try:
+        return version("eng-harness")
+    except PackageNotFoundError:
+        return ""
 
 
 def _shipped_templates() -> tuple[str, ...]:
@@ -497,8 +516,10 @@ class LinkedGateway(NotLinkedGateway):
     """`HarnessGateway` over eng-harness. Served so far: `workspace`, `workflows` and `design_basis` (docs/linking.md
     item 3), `run_modes`, `stop_modes` and `request_stop` (item 1), `runs` and `run` (item 2, journal reads),
     `start_run`, `resume`, `approval`, `input_request`, `answer_approval`, `answer_input` and `sign_off` (items 1 to
-    2, the run layer over the exchange), and `servers`, `server` and `providers`, read only from `harness.toml`
-    (item 21; the writers wait for item 4)."""
+    2, the run layer over the exchange), `servers`, `server` and `providers`, read only from `harness.toml`
+    (item 21; the writers wait for item 4), and the shell reads: `profile`, `connection` and `reconnect`,
+    `decisions` and `settings` from `harness.toml`, the open workspace as the one project, `notices` from the open
+    requests of readable runs with its read marks and prefs kept in memory here, and `setup_state`."""
 
     STOP_ORIGIN: ClassVar[runs.StopOrigin] = "interface"  # who asks, in stop.json (spec 0006 4.4.8)
 
@@ -524,6 +545,8 @@ class LinkedGateway(NotLinkedGateway):
         self._run_input = run_input or _default_run_input(self._services)
         self._report = report
         self._exchange = _Exchange()
+        self._read_notices: set[str] = set()  # notice ids the engineer marked read in this session
+        self._notify_prefs = NotifyPrefs()  # the interface's own prefs, kept in memory until they are stored
 
     def _config_path(self) -> Path | None:
         try:
@@ -531,6 +554,147 @@ class LinkedGateway(NotLinkedGateway):
             return runs.resolve_config_path(None, self._environ, root)
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
+
+    def _harness_config(self) -> runs.HarnessConfig:
+        """`harness.toml` as the harness reads it (the defaults when there is no file)."""
+        try:
+            return runs.load_config(self._config_path())
+        except (runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def profile(self) -> Profile:
+        """The engineer named in `[engine]`; the harness holds no role for them."""
+        return Profile(name=self._harness_config().engine.engineer or "", role="")
+
+    def connection(self) -> ConnectionView:
+        """The gateway runs in this process, so the link is the connection: always connected, never offline."""
+        return ConnectionView(state=LinkState.CONNECTED)
+
+    def reconnect(self) -> ConnectionView:
+        """Nothing to reconnect: the in-process gateway is connected, as `connection` says."""
+        return self.connection()
+
+    def decisions(self) -> DecisionsView:
+        """The provider roles and `local_only` from `harness.toml`; phase 1 runs no model tier (ADR-0025)."""
+        config = self._harness_config()
+        try:
+            providers = runs.load_providers(self._services, config)
+        except (runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        # The decision points' policies are not listed yet.
+        return DecisionsView(
+            decision_provider=providers.decision.name if providers.decision else "",
+            llm_provider=providers.llm.name if providers.llm else "",
+            local_only=config.decisions.local_only,
+            phase=1,
+            points=(),
+        )
+
+    def settings(self) -> SettingsView:
+        """The workspace, its config file and version, and the default mode as `harness.toml` names it."""
+        config = self._harness_config()
+        path = self._config_path()
+        return SettingsView(
+            workspace=self.workspace(),
+            config_path=str(path.resolve()) if path is not None else "",
+            engine_version=_harness_version(),
+            default_mode=_MODES.get(config.engine.default_mode, PermissionMode.TRIAL),
+            language="",
+            servers=(),
+            providers=tuple(self.providers()),
+            recent_workspaces=(),
+        )
+
+    def _workspace_project(self) -> ProjectView:
+        """The open workspace as the one project: the harness has one workspace per folder."""
+        folder = Path(self.workspace())
+        try:
+            created_at = datetime.fromtimestamp(folder.stat().st_ctime, UTC)
+        except OSError as exc:
+            raise GatewayError(str(exc)) from exc
+        return ProjectView(
+            project_id="workspace",
+            name=folder.name or str(folder),
+            folder=str(folder),
+            created_at=created_at,
+            opened_at=datetime.now(UTC),
+            run_ids=tuple(r.run_id for r in self.runs()),
+            active=True,
+        )
+
+    def projects(self) -> Sequence[ProjectView]:
+        """The one project: the open workspace."""
+        return (self._workspace_project(),)
+
+    def project(self, project_id: str) -> ProjectView | None:
+        """The open workspace when `project_id` names it ("workspace"), else None."""
+        return self._workspace_project() if project_id == "workspace" else None
+
+    def active_project(self) -> ProjectView | None:
+        """The open workspace, which is always the active project."""
+        return self._workspace_project()
+
+    def notices(self) -> Sequence[Notice]:
+        """One notice per open request of every readable run; a run that cannot be read is skipped."""
+        found: list[Notice] = []
+
+        def add(kind: NoticeKind, notice_id: str, title: str, at: datetime, link: str) -> None:
+            found.append(
+                Notice(
+                    notice_id=notice_id,
+                    kind=kind,
+                    at=at,
+                    subject=f"{title}: {notice_id.split(':', 1)[-1]}",
+                    link=link,
+                    read=notice_id in self._read_notices,
+                )
+            )
+
+        for summary in self.runs():
+            try:
+                detail = self.run(summary.run_id)
+            except GatewayError:
+                continue  # not readable: it has no open request to show here
+            if detail is None:
+                continue
+            title, at = detail.summary.title, detail.summary.started_at
+            for request_id in detail.approvals:
+                add(NoticeKind.APPROVAL, f"approval:{request_id}", title, at, f"/approvals/{request_id}")
+            for request_id in detail.inputs:
+                add(NoticeKind.INPUT, f"input:{request_id}", title, at, f"/inputs/{request_id}")
+            if detail.awaiting_sign_off:
+                add(
+                    NoticeKind.SIGN_OFF,
+                    f"sign_off:{detail.summary.run_id}",
+                    title,
+                    at,
+                    f"/runs/{detail.summary.run_id}/sign-off",
+                )
+        return tuple(found)
+
+    def mark_read(self, notice_id: str | None = None) -> None:
+        """Keep the read marks in memory on this gateway; None marks every current notice read."""
+        if notice_id is None:
+            self._read_notices.update(n.notice_id for n in self.notices())
+        else:
+            self._read_notices.add(notice_id)
+
+    def notify_prefs(self) -> NotifyPrefs:
+        """The notification prefs kept in memory, `NotifyPrefs()` until the engineer changes them."""
+        return self._notify_prefs
+
+    def set_notify_prefs(self, prefs: NotifyPrefs) -> None:
+        """Store the notification prefs in memory; they are the interface's own, not harness data."""
+        self._notify_prefs = prefs
+
+    def setup_state(self) -> SetupState:
+        """Done, so the first-run guide does not take over the linked app; a stored or local key counts as set up."""
+        return SetupState(
+            provider_ok=any(p.key_stored or p.local for p in self.providers()),
+            programs_found=False,
+            server_ok=bool(self.servers()),
+            done=True,
+        )
 
     def runs(self) -> Sequence[RunSummary]:
         """Every run of the workspace, newest first; a run whose journal cannot be read is a row with its error."""
@@ -642,7 +806,10 @@ class LinkedGateway(NotLinkedGateway):
         one first; the harness checks the template against the workflow when the run starts.
         """
         templates = _shipped_templates()
-        servers = {b.name: b.min_server_builds for b in discover().blocks if isinstance(b, WorkflowDef)}
+        try:
+            servers = {b.name: b.min_server_builds for b in discover().blocks if isinstance(b, WorkflowDef)}
+        except ModuleNotFoundError:
+            servers = {}  # the shipped registry cannot be imported here: no server is named, none is invented
         try:
             flows = runs.list_workflows(self._services)
         except runs.RunRefusedError as exc:
@@ -740,7 +907,7 @@ class LinkedGateway(NotLinkedGateway):
             try:
                 with closing(runs.open_journal(workspace, run_id)) as journal:
                     journal.run()
-            except (runs.RunRefusedError, JournalIntegrityError, sqlite3.Error, OSError):
+            except runs.RunRefusedError, JournalIntegrityError, sqlite3.Error, OSError:
                 return False
             return True
 
