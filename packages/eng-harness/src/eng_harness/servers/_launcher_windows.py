@@ -95,16 +95,20 @@ class WindowsProcess:
         self._process, self._thread, self.pid = created
         self.started_at, (self.stdin, self.stdout) = started_at, pipes
         self._closed = False
+        self._exit_code: int | None = None
 
     def wait(self, timeout: float | None) -> int | None:
         """Return the exit code, or None when the process still runs after `timeout` seconds."""
+        if self._exit_code is not None:  # answered before `close()` released the process handle
+            return self._exit_code
         milliseconds = INFINITE if timeout is None else min(math.ceil(timeout * 1000), INFINITE - 1)
         result, code = self._k.WaitForSingleObject(self._process, milliseconds), DWORD()
         if result == pi.WAIT_TIMEOUT:
             return None
         if result != pi.WAIT_OBJECT_0 or not self._k.GetExitCodeProcess(self._process, byref(code)):
             raise pi.win32_error(self._k, "WaitForSingleObject")
-        return code.value
+        self._exit_code = code.value
+        return self._exit_code
 
     def job_members(self) -> list[pi.ProcessIdentity]:
         """Return the running processes of the job (none once it is closed)."""
