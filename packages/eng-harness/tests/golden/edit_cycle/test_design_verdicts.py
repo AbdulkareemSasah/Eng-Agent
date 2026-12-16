@@ -241,6 +241,11 @@ def test_a_long_host_summary_is_cut_at_the_contract_limit_with_an_ellipsis() -> 
         ({}, "host design status not read: error_summary and warning_summary absent"),
         ({"error_summary": 7, "warning_summary": ""}, "host design status not read: error_summary absent"),
         ({"error_summary": "", "warning_summary": None}, "host design status not read: warning_summary absent"),
+        ({"error_summary": None, "warning_summary": ""}, "host design status not read: error_summary absent"),
+        (
+            {"error_summary": None, "warning_summary": None},
+            "host design status not read: error_summary and warning_summary absent",
+        ),
     ],
 )
 def test_an_unread_host_status_within_the_limit_goes_to_the_engineer(row: dict[str, Any], assumption: str) -> None:
@@ -280,6 +285,43 @@ def test_summaries_nested_in_host_values_are_read_when_the_top_level_has_no_stri
         ("NEEDS_ENGINEER", ["host warning: drift check skipped"]),
         ("NEEDS_ENGINEER", ["host error: section not found", "host design status not read: warning_summary absent"]),
         ("NEEDS_ENGINEER", ["host design status not read: error_summary and warning_summary absent"]),
+    ]
+    assert [v["ratio"] for v in verdicts] == [0.5, 0.6, 0.7, 0.8]
+
+
+def test_a_null_host_summary_is_unread_unless_host_values_holds_a_string() -> None:
+    """Null is not a string: top level first, then `host_values` (sap2000-mcp shape), per column."""
+    case = _case()
+    rows = [
+        # No string at the top level and nulls nested: both columns unread.
+        {"frame": "Z1", "ratio": 0.5, "combo": "C", "host_values": {"error_summary": None, "warning_summary": None}},
+        # No string at the top level; a nested null error is unread, a nested empty warning is read.
+        {"frame": "Z2", "ratio": 0.6, "combo": "C", "host_values": {"error_summary": None, "warning_summary": ""}},
+        # A top-level null has no string there, so the nested empty strings are read: clean PASS.
+        {
+            "frame": "Z3",
+            "ratio": 0.7,
+            "combo": "C",
+            "error_summary": None,
+            "warning_summary": None,
+            "host_values": {"error_summary": "", "warning_summary": ""},
+        },
+        # Per column: the top-level null error falls back to the nested empty string, the top-level warning is read.
+        {
+            "frame": "Z4",
+            "ratio": 0.8,
+            "combo": "C",
+            "error_summary": None,
+            "warning_summary": "",
+            "host_values": {"error_summary": ""},
+        },
+    ]
+    verdicts = run_verdicts(case, results={"rows": rows})["verdicts"]
+    assert [(v["status"], v["assumptions"]) for v in verdicts] == [
+        ("NEEDS_ENGINEER", ["host design status not read: error_summary and warning_summary absent"]),
+        ("NEEDS_ENGINEER", ["host design status not read: error_summary absent"]),
+        ("PASS", []),
+        ("PASS", []),
     ]
     assert [v["ratio"] for v in verdicts] == [0.5, 0.6, 0.7, 0.8]
 
