@@ -1,7 +1,9 @@
 import asyncio
+from collections.abc import Callable
 
 import pytest
 from nicegui import ui
+from nicegui.elements.mixins.value_element import ValueElement
 from nicegui.testing.user import User
 
 from eng_ui.app import ROUTES
@@ -31,12 +33,31 @@ def _classes(user: User, *, marker: str) -> set[str]:
     return {cls for element in user.find(marker=marker).elements for cls in element.classes}
 
 
+def set_value(user: User, marker: str, value: object) -> None:
+    """Set the value of the one field with this marker, as the engineer would."""
+    element = user.find(marker=marker).elements.pop()
+    assert isinstance(element, ValueElement)
+    element.value = value
+
+
 def _table_cells(user: User) -> set[str]:
     return {str(value) for table in user.find(ui.table).elements for row in table.rows for value in row.values()}
 
 
-def test_seven_v1_screens_plus_sign_off_route() -> None:
+def test_routes() -> None:
     assert set(ROUTES) == {
+        "/workflows",
+        "/connectors",
+        "/connectors/new",
+        "/connectors/{name}",
+        "/programs",
+        "/providers",
+        "/providers/new",
+        "/providers/{name}",
+        "/decisions",
+        "/profile",
+        "/doctor",
+        "/welcome",
         "/",
         "/runs/new",
         "/runs/{run_id}",
@@ -98,18 +119,19 @@ async def test_audit_and_settings(user: User) -> None:
     await user.should_see("Audit log")
     assert any("apr-demo-1" in cell for cell in _table_cells(user))
     await user.open("/settings")
-    await user.should_see("Decision policy")
-    await user.should_see("demo-workspace/harness.toml")
-    await user.should_see(marker="server-etabs-mcp")
-    await user.should_see("No key")
+    await user.should_see("Workspace")
+    await user.should_see(marker="tile-/connectors")
 
 
 async def test_run_setup_starts_a_run(user: User, gateway: DemoGateway) -> None:
     await user.open("/runs/new")
-    user.find("Model file").type("demo-model.EDB")
-    user.find("Start").click()
+    user.find(marker="setup-model").type("demo-model.EDB")
+    set_value(user, "basis-value-demo_cover", 40)
+    for section in ("code", "model", "run"):
+        set_value(user, f"confirm-{section}", True)
+    user.find(marker="setup-start").click()
     await user.should_see("Pause at a safe point")
-    assert len(gateway.runs()) == 4
+    assert len(gateway.runs()) == 6
 
 
 async def test_retry_a_failed_step(user: User, gateway: DemoGateway) -> None:
@@ -122,8 +144,8 @@ async def test_retry_a_failed_step(user: User, gateway: DemoGateway) -> None:
     assert {s.step_id: s.state.value for s in detail.steps}["s2"] == "running"
 
 
-async def test_pause_then_resume_from_the_screen(user: User, gateway: DemoGateway) -> None:
-    run_id = gateway.start_run("blank@0.1.0", "demo-model.EDB", PermissionMode.DRY_RUN)
+async def test_pause_then_resume_from_the_screen(user: User, gateway: DemoGateway, start: Callable[..., str]) -> None:
+    run_id = start(gateway, PermissionMode.DRY_RUN)
     await user.open(f"/runs/{run_id}")
     user.find("Pause at a safe point").click()
     await user.should_see("Resume")
@@ -184,6 +206,8 @@ async def test_home_with_nothing_pending(user: User, gateway: DemoGateway) -> No
     assert view is not None
     gateway.answer_approval("apr-demo-1", shown_sha256=view.shown_sha256, approve=False, reason="demo", engineer="e")
     gateway.answer_input("inp-demo-1", {"demo_value": "1", "demo_choice": "demo-option-b"}, "e")
+    gateway.sign_off("run-demo-2", "e", {"c2": "demo reason", "c3": "demo reason"})
+    gateway.answer_reconcile("run-demo-5", "s5", applied=True, engineer="e")
     await user.open("/")
     await user.should_see("Nothing waits on you")
 
@@ -218,12 +242,12 @@ async def test_run_view_states(user: User, gateway: DemoGateway) -> None:
     await user.should_see("A step stopped with an error: retry it or take its decision over")
     await user.should_not_see("Pause at a safe point")  # a failed run has no controls
     await user.open("/runs/run-demo-2")
-    await user.should_see("7 of 7 steps")
+    await user.should_see("5 of 5 steps")
     await user.should_not_see("Retry step")
 
 
-async def test_cancel_from_the_screen(user: User, gateway: DemoGateway) -> None:
-    run_id = gateway.start_run("blank@0.1.0", "demo-model.EDB", PermissionMode.TRIAL)
+async def test_cancel_from_the_screen(user: User, gateway: DemoGateway, start: Callable[..., str]) -> None:
+    run_id = start(gateway, PermissionMode.TRIAL)
     await user.open(f"/runs/{run_id}")
     user.find(kind=ui.button, content="Cancel").click()
     await user.should_see("Cancelled")
@@ -233,8 +257,8 @@ async def test_cancel_from_the_screen(user: User, gateway: DemoGateway) -> None:
     assert detail.summary.state is RunState.CANCELLED
 
 
-async def test_paused_run_says_so(user: User, gateway: DemoGateway) -> None:
-    run_id = gateway.start_run("blank@0.1.0", "demo-model.EDB", PermissionMode.TRIAL)
+async def test_paused_run_says_so(user: User, gateway: DemoGateway, start: Callable[..., str]) -> None:
+    run_id = start(gateway, PermissionMode.TRIAL)
     gateway.request_stop(run_id, StopMode.PAUSE)
     await user.open(f"/runs/{run_id}")
     await user.should_see("The run is paused at a safe point")
@@ -243,7 +267,7 @@ async def test_paused_run_says_so(user: User, gateway: DemoGateway) -> None:
 async def test_sidebar_waiting_list_active_item_and_servers(user: User) -> None:
     await user.open("/audit")
     await user.should_see("Open requests: 2")  # the waiting run, in the sidebar
-    await user.should_see("Not checked")
+    await user.should_see(marker="top-server-etabs-mcp")
     assert "is-active" in _classes(user, marker="nav-/audit")
     assert "is-active" not in _classes(user, marker="nav-/")
     user.find(marker="session-run-demo-1").click()

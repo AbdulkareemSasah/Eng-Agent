@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 import pytest
 
 from eng_ui.demo import DemoGateway
@@ -36,7 +38,7 @@ def test_approve_then_sign_off_clears_the_wait(gateway: DemoGateway) -> None:
     detail = gateway.run("run-demo-1")
     assert detail is not None
     assert detail.awaiting_sign_off
-    gateway.sign_off("run-demo-1", "eng")
+    gateway.sign_off("run-demo-1", "eng", {})
     detail = gateway.run("run-demo-1")
     assert detail is not None
     assert detail.summary.pending == 0
@@ -64,8 +66,8 @@ def _state(gateway: DemoGateway, run_id: str) -> RunState:
     return detail.summary.state
 
 
-def test_pause_resume_cancel(gateway: DemoGateway) -> None:
-    run_id = gateway.start_run("blank@0.1.0", "demo-model.EDB", PermissionMode.DRY_RUN)
+def test_pause_resume_cancel(gateway: DemoGateway, start: Callable[..., str]) -> None:
+    run_id = start(gateway, PermissionMode.DRY_RUN)
     gateway.request_stop(run_id, StopMode.PAUSE)
     assert _state(gateway, run_id) is RunState.PAUSED
     gateway.resume(run_id)
@@ -77,11 +79,13 @@ def test_pause_resume_cancel(gateway: DemoGateway) -> None:
         gateway.resume(run_id)
 
 
-def test_start_needs_a_model_file_and_a_known_template(gateway: DemoGateway) -> None:
-    with pytest.raises(GatewayError):
-        gateway.start_run("blank@0.1.0", " ", PermissionMode.DRY_RUN)
-    with pytest.raises(GatewayError):
-        gateway.start_run("nope", "m", PermissionMode.DRY_RUN)
+def test_start_needs_a_model_file_and_a_known_template(gateway: DemoGateway, start: Callable[..., str]) -> None:
+    with pytest.raises(GatewayError, match="model file"):
+        start(gateway, PermissionMode.DRY_RUN, model=" ")
+    with pytest.raises(GatewayError, match="no workflow"):
+        start(gateway, PermissionMode.DRY_RUN, workflow="nope")
+    with pytest.raises(GatewayError, match="does not fit"):
+        start(gateway, PermissionMode.DRY_RUN, template="nope")
 
 
 def test_only_a_failed_step_is_retried(gateway: DemoGateway) -> None:
