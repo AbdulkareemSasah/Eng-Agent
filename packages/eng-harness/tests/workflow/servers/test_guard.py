@@ -1010,3 +1010,397 @@ def test_left_open_missing_file_writes_new_listing(tmp_path: Path) -> None:
         assert json.loads(listing.read_text()) == [{"pid": 202, "started_at": "s1", "program": SAFE_EXE}]
 
     anyio.run(scenario)
+
+
+# ---- Blocker 5: the shared row identity is (pid, started_at, program), never pid+start alone ----
+# Two programs can be seeded with the identical (pid, started_at); closing one must never drop
+# the other's visible row, and a program's row must match whatever case the file happens to use.
+
+
+class _SharedPidInspector:
+    """Running processes keyed by (pid, image without case): two programs may share one pid."""
+
+    def __init__(self) -> None:
+        self.running: dict[tuple[int, str], ProcessIdentity] = {}
+        self.terminated: list[ProcessIdentity] = []
+
+    def seed(self, pid: int, started_at: str, exe: str) -> ProcessIdentity:
+        """Mark `pid` running as `exe` started at `started_at`."""
+        identity = ProcessIdentity(pid, started_at, exe)
+        self.running[(pid, exe.casefold())] = identity
+        return identity
+
+    def end(self, pid: int, exe: str) -> None:
+        """Drop the process `exe` at `pid` (it exited on its own)."""
+        self.running.pop((pid, exe.casefold()), None)
+
+    def identity(self, pid: int) -> ProcessIdentity | None:
+        """The running process with `pid` (the first seeded), or `None`."""
+        return next((item for (seen_pid, _), item in self.running.items() if seen_pid == pid), None)
+
+    def alive(self, identity: ProcessIdentity) -> bool:
+        """True when pid, start time and image all match a running process."""
+        return self.running.get((identity.pid, identity.exe_name.casefold())) == identity
+
+    def children(self, pid: int) -> list[ProcessIdentity]:
+        """These processes have no children."""
+        del pid
+        return []
+
+    def snapshot(self, exe_names: list[str]) -> list[ProcessIdentity]:
+        """Running processes whose image is in `exe_names`."""
+        return [item for item in self.running.values() if item.exe_name in exe_names]
+
+    def terminate(self, identity: ProcessIdentity) -> bool:
+        """End a matching process."""
+        key = (identity.pid, identity.exe_name.casefold())
+        if self.running.get(key) != identity:
+            return False
+        self.terminated.append(self.running.pop(key))
+        return True
+
+
+def test_left_open_same_pid_and_start_different_programs(tmp_path: Path) -> None:
+    run_dir, listing = tmp_path / "run", tmp_path / "run" / "hosts" / "left_open.json"
+    inspector = _SharedPidInspector()
+    inspector.seed(7777, "shared-t1", ETABS)
+    inspector.seed(7777, "shared-t1", SAFE_EXE)  # identical (pid, started_at), another program
+    etabs_guard = ProcessGuard(inspector, run_dir, host_exes=[ETABS])
+    safe_guard = ProcessGuard(inspector, run_dir, host_exes=[SAFE_EXE])
+    etabs = StartedInstance(pid=7777, started_at="shared-t1", program=ETABS, visible=True)
+    safe = StartedInstance(pid=7777, started_at="shared-t1", program=SAFE_EXE, visible=True)
+    etabs_entry = {"pid": 7777, "started_at": "shared-t1", "program": ETABS}
+    safe_entry = {"pid": 7777, "started_at": "shared-t1", "program": SAFE_EXE}
+    sessions = _StubSessions()
+
+    async def scenario() -> None:
+        assert await etabs_guard.close_started(sessions, [etabs]) == [etabs]
+        assert json.loads(listing.read_text()) == [etabs_entry]
+        assert await safe_guard.close_started(sessions, [safe]) == [safe]  # closing SAFE...
+        assert json.loads(listing.read_text()) == [etabs_entry, safe_entry]  # ...keeps ETABS's row
+
+        inspector.end(7777, SAFE_EXE)  # SAFE exits: its row goes, ETABS's row stays
+        assert await safe_guard.close_started(sessions, [safe]) == []
+        assert json.loads(listing.read_text()) == [etabs_entry]
+
+        inspector.seed(7777, "shared-t1", SAFE_EXE)  # SAFE visible again beside ETABS
+        assert await safe_guard.close_started(sessions, [safe]) == [safe]
+        assert json.loads(listing.read_text()) == [etabs_entry, safe_entry]
+
+        inspector.end(7777, ETABS)  # ETABS exits: its row goes, SAFE's row stays
+        assert await etabs_guard.close_started(sessions, [etabs]) == []
+        assert json.loads(listing.read_text()) == [safe_entry]
+
+    anyio.run(scenario)
+
+
+def test_left_open_row_matching_ignores_program_case(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    listing = run_dir / "hosts" / "left_open.json"
+    listing.parent.mkdir(parents=True)
+    listing.write_text(
+        json.dumps(
+            [
+                {"pid": 7777, "started_at": "shared-t1", "program": ETABS},
+                {"pid": 7777, "started_at": "shared-t1", "program": "safe.EXE"},  # stored in another case
+            ]
+        )
+    )
+    guard = ProcessGuard(FakeInspector(), run_dir, host_exes=[SAFE_EXE])  # SAFE already exited
+    safe = StartedInstance(pid=7777, started_at="shared-t1", program=SAFE_EXE, visible=True)
+
+    async def scenario() -> None:
+        assert await guard.close_started(_StubSessions(), [safe]) == []
+        assert json.loads(listing.read_text()) == [{"pid": 7777, "started_at": "shared-t1", "program": ETABS}]
+
+    anyio.run(scenario)
+
+
+def _etabs_rig(root: Path, *, run_dir: Path) -> tuple[ServerManager, Any, _T3StartSpy, _T3Inspector, Path]:
+    """A visible-launch `EtabsHostPort` rig (the `test_etabs_close_only_started` shape, factored)."""
+    from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort
+
+    root.mkdir(parents=True, exist_ok=True)
+    control = root / "etabs_control.json"
+    control.write_text(json.dumps({"faults": [], "seed": {}}))
+    server_workspace = root / "srvws"
+    flags = [
+        "--toolsets",
+        "core,read",
+        "--timeout-fast",
+        "10",
+        "--timeout-normal",
+        "60",
+        "--timeout-long",
+        "7200",
+        "--host-mode",
+        "launch",
+        "--workspace",
+        str(server_workspace),
+        "--keep-host-on-exit",
+    ]
+    config = ServersConfig.model_validate(
+        {
+            "servers": {
+                "etabs_mcp": {
+                    "adapter": "etabs-mcp",
+                    "command": sys.executable,
+                    "args": [str(_T3_FAKE), *flags],
+                    "env": {"ETABS_MCP_FAKE_CONTROL": str(control)},
+                    "client_grace_s": 5,
+                    "max_restarts_per_run": 1,
+                    "shutdown_grace_s": 5,
+                    "build": {"server_commit": _T3_COMMIT, "uv_lock_sha256": "1" * 64, "version": "0.1.0"},
+                    "host_key": "etabs",
+                    "audit_log": False,
+                    "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 30}},
+                }
+            },
+            "host_programs": {"etabs": {"executables": ["ETABS.exe"]}},
+        }
+    )
+    clock = FixedClock(_T3_START)
+    ids = SeededIdSource(b"guard-shared", clock)
+    inspector = _T3Inspector()
+    workspace = Workspace(root=root / "ws", classification=LocationClass.LOCAL)
+    spy = _T3StartSpy(platform_launcher(platform_inspector()))
+    manager = ServerManager(config, run_dir, launcher=spy)
+    port = EtabsHostPort(
+        identity=IdentityStore(workspace=workspace, states=ModelStateStore(workspace, clock), ids=ids),
+        sessions=manager,
+        inspector=inspector,
+        locks=HostLocks(
+            root / "locks", run_id="b692", engine=ProcessIdentity(os.getpid(), "t0", "python"), clock=clock
+        ),
+        clock=clock,
+        ids=ids,
+        run_dir=run_dir,
+        files={},
+        server="etabs_mcp",
+        config=config.servers["etabs_mcp"],
+    )
+    return manager, port, spy, inspector, server_workspace
+
+
+async def _etabs_ensure_visible(
+    port: Any, manager: ServerManager, spy: _T3StartSpy, inspector: _T3Inspector, server_workspace: Path, started: str
+) -> Any:
+    """Start the fake, journal its instance record, seed the host pid and ensure the bound instance."""
+    await manager.call("etabs_mcp", "main", "etabs_get_model_status", {}, CallEffect.READ)
+    record = {
+        "host_pid": _T3_HOST_PID,
+        "server_pid": spy.processes[-1].pid,
+        "exe_path": "C:\\ETABS\\ETABS.exe",
+        "version": "22.0",
+        "launched_at": "2026-01-01T00:00:00Z",
+        "host_created_at": None,
+        "server_created_at": None,
+        "server_exe_path": None,
+        "hidden_window": None,
+        "unsaved_model": None,
+    }
+    state_dir = server_workspace / ".eng" / "state"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    (state_dir / "instances.json").write_text(json.dumps({"instances": [record]}))
+    inspector.seed(_T3_HOST_PID, started)
+    return await port.ensure_launched()
+
+
+_ETABS_LOGGER = "eng_harness.adapters.etabs_mcp._session_ops"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [b"{not json", b'{"not": "a list"}'],
+    ids=["malformed-json", "non-list-json"],
+)
+def test_left_open_etabs_malformed_listing_is_preserved_with_warning(
+    tmp_path: Path, payload: bytes, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`EtabsSession.close_started` warns and leaves a malformed listing's bytes intact, never overwriting."""
+    run_dir = tmp_path / "run"
+    listing = run_dir / "hosts" / "left_open.json"
+    manager, port, spy, inspector, server_workspace = _etabs_rig(tmp_path, run_dir=run_dir)
+
+    async def body() -> None:
+        async with manager:
+            instance = await _etabs_ensure_visible(port, manager, spy, inspector, server_workspace, "t1")
+            await port.close_started("etabs", [instance])
+            assert json.loads(listing.read_text()) == [{"pid": _T3_HOST_PID, "started_at": "t1", "program": "etabs"}]
+            listing.write_bytes(payload)
+            with caplog.at_level(logging.WARNING, logger=_ETABS_LOGGER):
+                await port.close_started("etabs", [instance])
+            assert listing.read_bytes() == payload  # exact bytes preserved: not overwritten
+
+    anyio.run(body)
+    assert str(listing) in caplog.text
+    assert "preserved" in caplog.text
+
+
+def test_left_open_etabs_unreadable_listing_is_preserved_with_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`EtabsSession.close_started` warns and preserves an unreadable listing, as the guard does."""
+    run_dir = tmp_path / "run"
+    listing = run_dir / "hosts" / "left_open.json"
+    manager, port, spy, inspector, server_workspace = _etabs_rig(tmp_path, run_dir=run_dir)
+    original_read_text = Path.read_text
+
+    def denied_read_text(self: Path, *args: Any, **kwargs: Any) -> str:
+        if self.name == "left_open.json":
+            raise PermissionError("simulated permission denied")
+        return original_read_text(self, *args, **kwargs)
+
+    async def body() -> None:
+        async with manager:
+            instance = await _etabs_ensure_visible(port, manager, spy, inspector, server_workspace, "t1")
+            await port.close_started("etabs", [instance])
+            payload = listing.read_bytes()
+            monkeypatch.setattr(Path, "read_text", denied_read_text)
+            with caplog.at_level(logging.WARNING, logger=_ETABS_LOGGER):
+                await port.close_started("etabs", [instance])
+            assert listing.read_bytes() == payload  # existing file preserved despite the read failure
+
+    anyio.run(body)
+    assert str(listing) in caplog.text
+    assert "simulated permission denied" in caplog.text
+    assert "preserved" in caplog.text
+
+
+class _RoutedSafeInspector:
+    """The SAFE fake's bound process: absent from the pre-launch snapshot, present after it."""
+
+    def __init__(self, pid: int, started_at: str) -> None:
+        self._process = ProcessIdentity(pid, started_at, SAFE_EXE)
+        self._snapshots = 0
+        self._ended = False
+        self.terminated: list[ProcessIdentity] = []
+
+    def drop(self) -> None:
+        """The process exited on its own."""
+        self._ended = True
+
+    def identity(self, pid: int) -> ProcessIdentity | None:
+        """The bound process, or `None` once it has ended."""
+        return None if self._ended or pid != self._process.pid else self._process
+
+    def alive(self, identity: ProcessIdentity) -> bool:
+        """True when the process still matches and has not ended."""
+        return not self._ended and identity == self._process
+
+    def children(self, pid: int) -> list[ProcessIdentity]:
+        """The fake's host process has no children."""
+        del pid
+        return []
+
+    def snapshot(self, exe_names: list[str]) -> list[ProcessIdentity]:
+        """Empty before the launch call, the bound process from the identifying snapshot on."""
+        self._snapshots += 1
+        if self._ended or self._snapshots < 2 or SAFE_EXE not in exe_names:
+            return []
+        return [self._process]
+
+    def terminate(self, identity: ProcessIdentity) -> bool:
+        """End the bound process."""
+        if not self.alive(identity):
+            return False
+        self._ended = True
+        self.terminated.append(identity)
+        return True
+
+
+@pytest.mark.parametrize("etabs_first", [True, False])
+def test_left_open_routed_etabs_safe_shared_run_dir(tmp_path: Path, etabs_first: bool) -> None:
+    """Real ETABS + SAFE ports under `RoutedHostPort.close_started`, one run_dir, one (pid, started_at).
+
+    Both visible instances stay listed in either close order; each exiting removes only its own row.
+    """
+    from eng_contract.store import ResultStore
+
+    from eng_harness._kinds import HARNESS_KINDS
+    from eng_harness.adapters import SafeRunHostPort
+    from eng_harness.adapters._routing import RoutedHostPort
+    from eng_harness.ports import ServerCheck
+
+    pid, started = _T3_HOST_PID, "shared-t1"  # both fakes bind pid 4242; the start is seeded identical
+    run_dir = tmp_path / "run"
+    listing = run_dir / "hosts" / "left_open.json"
+    etabs_manager, etabs_port, etabs_spy, etabs_inspector, etabs_ws = _etabs_rig(
+        tmp_path / "etabs-side", run_dir=run_dir
+    )
+
+    safe_control = tmp_path / "safe_control.json"
+    safe_control.write_text(json.dumps({"faults": [], "seed": {}}))
+    safe_ws = tmp_path / "safe-ws"
+    safe_ws.mkdir(parents=True, exist_ok=True)
+    safe_config = _safe_config(safe_control, safe_ws)
+    safe_clock = FixedClock(_T3_START)
+    safe_ids = SeededIdSource(b"guard-routed", safe_clock)
+    safe_workspace = Workspace(root=tmp_path / "safe-store", classification=LocationClass.LOCAL)
+    safe_inspector = _RoutedSafeInspector(pid, started)
+    safe_manager = ServerManager(safe_config, run_dir)
+    safe_port = SafeRunHostPort(
+        identity=IdentityStore(
+            workspace=safe_workspace, states=ModelStateStore(safe_workspace, safe_clock), ids=safe_ids
+        ),
+        states=ModelStateStore(safe_workspace, safe_clock),
+        sessions=safe_manager,
+        inspector=safe_inspector,
+        locks=HostLocks(
+            tmp_path / "locks-safe",
+            run_id="routed-safe",
+            engine=ProcessIdentity(os.getpid(), "t0", "python"),
+            clock=safe_clock,
+        ),
+        clock=safe_clock,
+        ids=safe_ids,
+        run_dir=run_dir,
+        files={},
+        server="safe",
+        config=safe_config.servers["safe"],
+        visible=True,
+        store=ResultStore(safe_workspace, HARNESS_KINDS, safe_ids, safe_clock),
+        check=ServerCheck(
+            server="safe",
+            build="test-build",
+            min_build="",
+            fingerprint="d" * 64,
+            expected_fingerprint="d" * 64,
+            ok=True,
+            reason=None,
+        ),
+    )
+    routed = RoutedHostPort({"etabs_mcp": (etabs_port, "etabs"), "safe": (safe_port, "safe")}, {})
+    safe_entry = {"pid": pid, "started_at": started, "program": SAFE_EXE}
+
+    async def body() -> None:
+        async with etabs_manager, safe_manager:
+            etabs_instance = await _etabs_ensure_visible(
+                etabs_port, etabs_manager, etabs_spy, etabs_inspector, etabs_ws, started
+            )
+            await safe_port.ensure_launched()
+            safe_instance = await safe_port.locate("__host__")
+            assert safe_instance is not None
+            assert (etabs_instance.pid, safe_instance.pid) == (pid, pid)
+
+            if etabs_first:
+                await routed.close_started("etabs", [etabs_instance])
+                await routed.close_started("safe", [safe_instance])
+            else:
+                await routed.close_started("safe", [safe_instance])
+                await routed.close_started("etabs", [etabs_instance])
+            listed = json.loads(listing.read_text())
+            assert {(row["pid"], row["started_at"], row["program"]) for row in listed} == {
+                (pid, started, "etabs"),
+                (pid, started, SAFE_EXE),
+            }  # both visible instances stay listed, in either close order
+
+            etabs_inspector.running.pop(pid)  # ETABS exits: its stale row goes, SAFE's stays
+            await routed.close_started("etabs", [etabs_instance])
+            assert json.loads(listing.read_text()) == [safe_entry]
+
+            safe_inspector.drop()  # SAFE exits: its row goes too
+            await routed.close_started("safe", [safe_instance])
+            assert json.loads(listing.read_text()) == []
+
+    anyio.run(body)

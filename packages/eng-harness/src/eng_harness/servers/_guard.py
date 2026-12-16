@@ -26,6 +26,15 @@ from eng_harness.servers._session import CallEffect, reply_body
 logger = logging.getLogger(__name__)
 
 
+def _row_key(pid: Any, started_at: Any, program: Any) -> tuple[Any, Any, str]:
+    """The shared `hosts/left_open.json` identity of a row: pid, start time and program without case.
+
+    A missing or non-string `program` keys as the empty string, so such a row matches only a
+    likewise program-less row, never another program sharing pid and start time.
+    """
+    return (pid, started_at, program.casefold() if isinstance(program, str) else "")
+
+
 @dataclass(frozen=True)
 class StartedInstance:
     """A host instance this run launched, as journaled in `host_started` (engine spec section 4.6 item 10)."""
@@ -67,9 +76,9 @@ class ProcessGuard:
         """`host_exes` are the image names of the host program; any other child of a job member is a helper."""
         self._inspector, self._run_dir, self._exes = inspector, run_dir, list(host_exes)
         self._exes_folded = {e.casefold() for e in host_exes}  # image names are compared without case
-        self._launches: dict[tuple[int, str], _Launch] = {}
+        self._launches: dict[tuple[int, str, str], _Launch] = {}
         self._helpers: dict[str, dict[tuple[int, str], ProcessIdentity]] = {}
-        self._left_open: dict[tuple[int, str], StartedInstance] = {}
+        self._left_open: dict[tuple[int, str, str], StartedInstance] = {}
 
     def snapshot(self) -> list[ProcessIdentity]:
         """Host program processes now running; take it just before `csi_launch`."""
@@ -93,13 +102,14 @@ class ProcessGuard:
         self, sessions: Sessions, identity: ProcessIdentity, *, visible: bool, server: str = "csi", role: str = "main"
     ) -> StartedInstance:
         """Remember who launched `identity` and the role's session counter now; return what the engine journals."""
-        self._launches[identity.pid, identity.started_at] = _Launch(server, role, sessions.role_session(server, role))
+        launch_key = _row_key(identity.pid, identity.started_at, identity.exe_name)
+        self._launches[launch_key] = _Launch(server, role, sessions.role_session(server, role))
         return StartedInstance(identity.pid, identity.started_at, identity.exe_name, visible)
 
     async def close_started(self, sessions: Sessions, instances: Sequence[StartedInstance]) -> list[StartedInstance]:
         """Close the given instances (run end only); return those left open. Idempotent."""
         for instance in instances:
-            key = (instance.pid, instance.started_at)
+            key = _row_key(instance.pid, instance.started_at, instance.program)
             if not self._inspector.alive(instance.identity):
                 self._left_open.pop(key, None)
                 continue  # gone, or the pid belongs to another process now
@@ -116,7 +126,7 @@ class ProcessGuard:
                 logger.warning("%s pid %d could not be ended: %s", instance.program, instance.pid, error)
                 self._left_open[key] = instance
         path = self._run_dir / "hosts" / "left_open.json"
-        handled = {(i.pid, i.started_at) for i in instances}
+        handled = {_row_key(i.pid, i.started_at, i.program) for i in instances}
         if self._left_open or (handled and path.exists()):
             try:
                 raw = json.loads(path.read_text(encoding="utf-8"))
@@ -128,20 +138,21 @@ class ProcessGuard:
                     path,
                     error,
                 )
-                return [i for i in instances if (i.pid, i.started_at) in self._left_open]
+                return [i for i in instances if _row_key(i.pid, i.started_at, i.program) in self._left_open]
             if not isinstance(raw, list):
                 logger.warning(
                     "left_open listing %s is not a list (%r); existing file preserved",
                     path,
                     raw,
                 )
-                return [i for i in instances if (i.pid, i.started_at) in self._left_open]
+                return [i for i in instances if _row_key(i.pid, i.started_at, i.program) in self._left_open]
             existing: list[Any] = raw
             own_keys = handled | set(self._left_open)
             kept = [
                 row
                 for row in existing
-                if isinstance(row, dict) and (row.get("pid"), row.get("started_at")) not in own_keys
+                if isinstance(row, dict)
+                and _row_key(row.get("pid"), row.get("started_at"), row.get("program")) not in own_keys
             ]
             listed = [
                 *kept,
@@ -149,7 +160,7 @@ class ProcessGuard:
             ]
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(listed), encoding="utf-8")
-        return [i for i in instances if (i.pid, i.started_at) in self._left_open]
+        return [i for i in instances if _row_key(i.pid, i.started_at, i.program) in self._left_open]
 
     async def _exit(self, sessions: Sessions, instance: StartedInstance, launch: _Launch | None) -> bool:
         """`csi_exit` when the launching role still owns the launch and the instance is the current target."""
