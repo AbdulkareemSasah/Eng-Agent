@@ -105,7 +105,9 @@ def rig(tmp_path: Path) -> Rig:
             "cli_tools": {
                 "dxf-prep/prepare": entry("run_prepare.py", ["prepared.json"]),
                 # the timeout test; on Windows the real shell needs its startup inside the same budget
-                "dxf-prep/inspect": entry("run_inspect.py", ["inspection.json"], timeout_s=15 if sys.platform == "win32" else 1),
+                "dxf-prep/inspect": entry(
+                    "run_inspect.py", ["inspection.json"], timeout_s=15 if sys.platform == "win32" else 1
+                ),
                 "etabs-model/build": entry("run_build.py", ["model.json"]),
             }
         }
