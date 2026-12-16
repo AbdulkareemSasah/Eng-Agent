@@ -3,6 +3,7 @@
 - Calc id: `harness.safe_equilibrium`
 - Version: 1
 - Content hash: `4eac54dd2bdb32ae6f07f4be8fe35652ef425729b86bd3488095b2dc4d330a3e` (from `calcs.lock.json`; any later change to the calc or to a module it imports changes it and the owner re-verifies)
+- Hash history: the content hash moved only through the calc's import closure (eng_harness/_kinds.py, eng_harness/kinds/*.py, eng_harness/_calc/_hash.py, eng_harness/calcs/_state.py), changed by 5e27732f, 06a29c13, b701bbdf, 3d2b3fb5, 7ad33255 (#659), 8bb92766 (#675) and 6db63dd8; the calc module (src/eng_harness/calcs/footing/safe_equilibrium.py) is byte-identical since 5235e98a (B-401), established by an empty `git log 5235e98a..HEAD -- src/eng_harness/calcs/footing/safe_equilibrium.py`; the new hash has not been re-verified by the owner, and the record stays draft.
 - Status: draft (not approved; ADR-0028 section 4: no entry in `approvals.yaml`)
 - Method source: eng-harness spec 0010 section 4.9 step 6, acceptance criterion AC25; basis field `checks.equilibrium_relative_tolerance_ratio` read as spec 0003 section 4.4 states (confirmed, unit `1`, value >= 0); magnitudes because the base-reaction sign is unconfirmed (SAFE Q6)
 - Constants: two `Cited`: zero 0 (lower bound of the relative tolerance) and calc version 1. The tolerance is the basis field, never a literal. No engineering number.
