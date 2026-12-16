@@ -187,14 +187,11 @@ def test_read_folder_lists_files_and_hashes_them(tmp_path: Path) -> None:
         read_folder(tmp_path)
 
 
-def test_links_are_not_followed(tmp_path: Path) -> None:
+def test_links_are_not_followed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     where = _skill(tmp_path, "demo-skill")
-    outside = tmp_path / "outside.md"
-    outside.write_text("secret")
-    try:
-        (where / "linked.md").symlink_to(outside)
-    except OSError:
-        pytest.skip("this system cannot make links")
+    (where / "linked.md").write_text("what a link would reach")
+    real = Path.is_symlink
+    monkeypatch.setattr(Path, "is_symlink", lambda self: self.name == "linked.md" or real(self))
     assert "linked.md" not in {f.path for f in list_files(where)}
     with pytest.raises(SkillReadError):
         read_file(where, "linked.md")
