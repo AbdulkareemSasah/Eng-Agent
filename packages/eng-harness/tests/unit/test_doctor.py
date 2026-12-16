@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -13,6 +12,7 @@ from typing import Any
 import pytest
 from eng_contract.store import FakeLocationProbe, LocationClass
 from fakes.sasaah_idea.server import DEFAULT_INSTALLED, DEFAULT_SERVICE, SCRIPT_TOOL, TOOLS
+from helpers.tasklog_git import git
 
 from eng_harness.adapters import Allowlist
 from eng_harness.servers import ServersConfig
@@ -665,7 +665,8 @@ def _write_etabs(
                 "[servers.etabs_mcp]",
                 'adapter = "etabs-mcp"',
                 f"command = {json.dumps(command)}",
-                'args = ["serve", "--toolsets", "core,read"]',
+                'args = ["serve", "--toolsets", "core,read", "--timeout-fast", "10", "--timeout-normal", "60", '
+                '"--timeout-long", "7200"]',
                 "client_grace_s = 5",
                 "max_restarts_per_run = 1",
                 "shutdown_grace_s = 5",
@@ -696,12 +697,17 @@ def _etabs_schemas() -> dict[str, Any]:
 
 
 def _etabs_status() -> dict[str, Any]:
-    """A server-info reply in the fake's shape (only what the doctor rows read)."""
+    """A server-info reply in the real server's envelope shape (version and host in `data`)."""
     return {
-        "server": "etabs-mcp",
-        "version": "0.1.0",
-        "enabled_toolsets": ["core", "read"],
-        "host": {"connected": True, "program": "ETABS", "version": "22.0.0", "mode": "launch", "pid": 4242},
+        "ok": True,
+        "kind": "etabs.server_info/1",
+        "summary": {"version": "0.1.0", "host_connected": True, "toolsets": ["core", "read"]},
+        "data": {
+            "server": "etabs-mcp",
+            "version": "0.1.0",
+            "enabled_toolsets": ["core", "read"],
+            "host": {"connected": True, "program": "ETABS", "version": "22.0.0", "mode": "launch", "pid": 4242},
+        },
     }
 
 
@@ -780,7 +786,7 @@ def test_etabs_mcp_checks_and_output(tmp_path: Path) -> None:
     assert "9.9.9" in bad_version
     _write_etabs(config, str(exe), str(install), commit=allow.sasaah_commit, version="0.1.0")
 
-    down = dict(status, version="9.9.8")
+    down = {**status, "data": {**status["data"], "version": "9.9.8"}}
     down_deps = _deps(
         doctor,
         home,
@@ -814,7 +820,10 @@ def test_etabs_mcp_checks_and_output(tmp_path: Path) -> None:
     assert code == 1
     assert "fail | etabs_get_server_info etabs_mcp |" in errored
 
-    missing_version = {key: value for key, value in status.items() if key != "version"}
+    missing_version = {
+        **status,
+        "data": {key: value for key, value in status["data"].items() if key != "version"},
+    }
     missing_deps = _deps(
         doctor,
         home,
@@ -915,9 +924,12 @@ call_timeout_s = 90
     assert any(row.startswith("warn |") and "120" in row and "90" in row and "read" in row for row in rows), report
 
 
-def _write_sap2000_mcp(path: Path, command: str, commit: str, lock: str, version: str, install: str) -> None:
-    """Minimal `[servers.sap2000]` section (spec 0018 section 4.1)."""
+def _write_sap2000_mcp(
+    path: Path, command: str, commit: str, lock: str, version: str, install: str, *, project: str | None = None
+) -> None:
+    """Minimal `[servers.sap2000]` section (spec 0018 section 4.1); `project` adds the `uv run --project` prefix."""
     args = [
+        *(["run", "--project", project] if project is not None else []),
         "--host-mode",
         "launch",
         "--toolsets",
@@ -928,6 +940,7 @@ def _write_sap2000_mcp(path: Path, command: str, commit: str, lock: str, version
         "30",
         "--timeout-long",
         "60",
+        "--include-unverified",
     ]
     path.write_text(
         "\n".join(
@@ -1077,6 +1090,69 @@ def test_sap2000_mcp_checks_and_output(tmp_path: Path) -> None:
     code, gone_table = run_with(_sap2000_status_envelope(), schemas)
     assert code == 1
     assert "fail | server executable sap2000 |" in gone_table
+
+
+def test_sap2000_mcp_pinned_build_reads_the_project_checkout(tmp_path: Path) -> None:
+    """Lane 9b (spec 0018 section 4.1, Q8): with `uv run --project <checkout>` in args, the doctor's pinned-build
+    row compares the checkout HEAD and uv.lock hash with the pin, not only the pin strings."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.sap2000_mcp import sap2000_mcp_allowlist
+
+    checkout, head, lock = _git_checkout(tmp_path / "sap2000-checkout")
+    # The injected allowlist is re-pinned on the throwaway checkout's HEAD, as in the revit-mcp doctor test.
+    allow = sap2000_mcp_allowlist().model_copy(update={"sasaah_commit": head})
+    exe = tmp_path / "sap2000-mcp"
+    exe.write_bytes(b"synthetic sap2000-mcp server")
+    install = tmp_path / "SAP2000"
+    install.mkdir()
+    home = tmp_path / "home"
+    (home / ".local" / "state" / "eng" / "locks").mkdir(parents=True)
+    config = tmp_path / "harness.toml"
+    fake = Path(__file__).resolve().parents[1] / "fakes" / "sap2000_mcp" / "schemas.json"
+    schemas = {tool["name"]: tool["input_schema"] for tool in json.loads(fake.read_text(encoding="utf-8"))["tools"]}
+
+    def run_with() -> tuple[int, str]:
+        facts = {("sap2000", "main"): doctor.RoleFacts(dict(schemas), _sap2000_status_envelope(), None)}
+        deps = _deps(
+            doctor,
+            home,
+            programs=_Dirs({str(install)}),
+            roles=_Roles(facts),
+            allowlist_for=lambda _adapter: allow,
+            inspector=_Procs({}),
+        )
+        return _run(doctor, config, deps, json_output=False, show_paths=False)
+
+    _write_sap2000_mcp(config, str(exe), head, lock, "0.1.0", str(install), project=str(checkout))
+    code, table = run_with()
+    assert code == 0, table
+    assert "ok | sap2000-mcp pinned build sap2000 |" in table
+
+    # The section pin moves off the checkout HEAD (the allowlist follows the section, so only the
+    # checkout comparison can fail the row).
+    allow = allow.model_copy(update={"sasaah_commit": "0" * 40})
+    _write_sap2000_mcp(config, str(exe), "0" * 40, lock, "0.1.0", str(install), project=str(checkout))
+    code, stale_head = run_with()
+    assert code == 1
+    assert "fail | sap2000-mcp pinned build sap2000 |" in stale_head
+    assert "checkout HEAD" in stale_head
+
+    allow = allow.model_copy(update={"sasaah_commit": head})
+    _write_sap2000_mcp(config, str(exe), head, "0" * 64, "0.1.0", str(install), project=str(checkout))
+    code, stale_lock = run_with()
+    assert code == 1
+    assert "fail | sap2000-mcp pinned build sap2000 |" in stale_lock
+    assert "uv.lock" in stale_lock
+
+    # A --project directory without .git cannot give a HEAD.
+    plain = tmp_path / "plain-checkout"
+    plain.mkdir()
+    (plain / "uv.lock").write_bytes((checkout / "uv.lock").read_bytes())
+    _write_sap2000_mcp(config, str(exe), head, lock, "0.1.0", str(install), project=str(plain))
+    code, no_git = run_with()
+    assert code == 1
+    assert "fail | sap2000-mcp pinned build sap2000 |" in no_git
+    assert ".git" in no_git
 
 
 def _write_generic(
@@ -1560,7 +1636,9 @@ def test_safe_mcp_checks_and_output(tmp_path: Path) -> None:
         assert detail in broken, detail
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows only: reads the process token integrity level")
+@pytest.mark.skipif(
+    sys.platform != "win32", reason="Windows only: reads the process token integrity level (B-847); expires 2027-12-31"
+)
 def test_windows_tokens_current_and_of_pid() -> None:
     """The mandatory integrity RID (winnt.h) of this process, by pseudo-handle and by pid."""
     import eng_harness.doctor as doctor
@@ -1649,21 +1727,11 @@ def _git_checkout(base: Path) -> tuple[Path, str, str]:
     years.mkdir(parents=True)
     (years / "2026.toml").write_text("", encoding="utf-8")
 
-    def git(*args: str) -> str:
-        identity = ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"]
-        done = subprocess.run(  # noqa: S603  # B-739: fixture git in the doctor checkout
-            ["git", *identity, *args],  # noqa: S607
-            cwd=base,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        return done.stdout.strip()
-
-    git("init", "-q")
-    git("add", "uv.lock")
-    git("commit", "-q", "-m", "pin")
-    return base, git("rev-parse", "HEAD"), _sha(base / "uv.lock")
+    identity = ("-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
+    git(base, *identity, "init", "-q")
+    git(base, *identity, "add", "uv.lock")
+    git(base, *identity, "commit", "-q", "-m", "pin")
+    return base, git(base, *identity, "rev-parse", "HEAD").strip(), _sha(base / "uv.lock")
 
 
 def _write_revit_mcp(

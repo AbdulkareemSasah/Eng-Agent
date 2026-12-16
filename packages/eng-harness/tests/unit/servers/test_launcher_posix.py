@@ -16,7 +16,9 @@ from eng_harness.servers._launcher import JobPolicy, LaunchedProcess, LaunchErro
 from eng_harness.servers._procinfo import PosixProcessInspector, ProcessIdentity
 
 pytestmark = pytest.mark.skipif(
-    os.name == "nt", reason="tests the POSIX launcher (process groups and signals); see tests/windows/test_jobs.py"
+    os.name == "nt",
+    reason="tests the POSIX launcher (process groups, signals); Windows twin tests/windows/test_jobs.py (B-874); "
+    "expires 2027-06-30",
 )
 
 _FAKES = Path(__file__).resolve().parents[2] / "fakes" / "proc"

@@ -205,6 +205,28 @@ def test_is_locked(run_dir: Path) -> None:
     second.release()
 
 
+def test_failed_open_releases_the_wal(run_dir: Path, store: ResultStore, ids: SeededIdSource) -> None:
+    """A damaged journal refuses to open, and no handle keeps its `-wal` file afterwards (Windows removes it)."""
+    writer = _writer(run_dir, store, ids)
+    writer.append(T.RUN_STARTED, HEADER)
+    _step(writer, "0")
+    writer.close()
+    conn = sqlite3.connect(run_dir / "journal.sqlite")
+    try:
+        conn.execute("DROP TRIGGER events_no_update")
+        conn.execute("UPDATE events SET chain_sha256 = ? WHERE seq = 2", ("f" * 64,))
+        conn.commit()
+    finally:
+        conn.close()
+    with pytest.raises(JournalIntegrityError, match="seq 2"):
+        JournalReader(run_dir)
+    for suffix in ("-wal", "-shm"):  # Windows refuses to delete a file another handle holds open
+        side = run_dir / f"journal.sqlite{suffix}"
+        if side.exists():
+            side.unlink()
+            assert not side.exists()
+
+
 def test_rerun_step_status(run_dir: Path, store: ResultStore, ids: SeededIdSource) -> None:
     writer = _writer(run_dir, store, ids)
     writer.append(T.RUN_STARTED, HEADER)

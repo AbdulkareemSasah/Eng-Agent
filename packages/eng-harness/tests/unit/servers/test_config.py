@@ -735,7 +735,8 @@ call_timeout_s = 10
 
 def _etabs(
     *,
-    args: str = '"serve", "--toolsets", "core,read"',
+    args: str = '"serve", "--toolsets", "core,read", "--timeout-fast", "10", "--timeout-normal", "60", '
+    '"--timeout-long", "7200"',
     extra: str = "",
     roles: str | None = None,
     build: str | None = None,
@@ -764,7 +765,17 @@ def test_etabs_mcp_server_section(tmp_path: Path) -> None:
     server = load_servers_config(_write(tmp_path, _etabs())).servers["etabs_mcp"]
     assert (server.adapter, server.product, server.host_key) == ("etabs-mcp", "ETABS", "etabs")
     assert server.command == "/opt/etabs-mcp/etabs-mcp"
-    assert server.args == ("serve", "--toolsets", "core,read")
+    assert server.args == (
+        "serve",
+        "--toolsets",
+        "core,read",
+        "--timeout-fast",
+        "10",
+        "--timeout-normal",
+        "60",
+        "--timeout-long",
+        "7200",
+    )
     assert (server.build.server_commit, server.build.uv_lock_sha256, server.build.version) == (
         _ETABS_COMMIT,
         _ETABS_LOCK,
@@ -780,13 +791,22 @@ def test_etabs_mcp_server_section(tmp_path: Path) -> None:
     )
     # Attach is the server default: --host-instance without --host-mode attaches by pid.
     attached = load_servers_config(
-        _write(tmp_path, _etabs(args='"serve", "--toolsets", "core,read", "--host-instance", "4242"'))
+        _write(
+            tmp_path,
+            _etabs(
+                args='"serve", "--toolsets", "core,read", "--timeout-fast", "10", "--timeout-normal", "60", '
+                '"--timeout-long", "7200", "--host-instance", "4242"'
+            ),
+        )
     ).servers["etabs_mcp"]
     assert attached.args[-1] == "4242"
     explicit = load_servers_config(
         _write(
             tmp_path,
-            _etabs(args='"serve", "--toolsets", "core,read", "--host-mode", "attach", "--host-instance", "4242"'),
+            _etabs(
+                args='"serve", "--toolsets", "core,read", "--timeout-fast", "10", "--timeout-normal", "60", '
+                '"--timeout-long", "7200", "--host-mode", "attach", "--host-instance", "4242"'
+            ),
         )
     ).servers["etabs_mcp"]
     assert explicit.args[-1] == "4242"
@@ -794,6 +814,7 @@ def test_etabs_mcp_server_section(tmp_path: Path) -> None:
 
 _ETABS_FORBIDDEN = [
     (_etabs(extra='toolsets = ["core", "plans"]'), "servers.etabs_mcp.toolsets", "plans"),
+    (_etabs(args='"serve", "--toolsets", "core,read"'), "servers.etabs_mcp.args", "--timeout-fast"),
     (_etabs(args='"serve", "--toolsets", "core,read,plans"'), "servers.etabs_mcp.args", "plans"),
     (_etabs(args='"serve", "--toolsets=core,plans"'), "servers.etabs_mcp.args", "plans"),
     (_etabs(args='"serve", "--toolsets", "--host-mode", "launch"'), "servers.etabs_mcp.args", "--toolsets"),
@@ -1382,6 +1403,126 @@ call_timeout_s = 10
     with pytest.raises(ConfigError, match="long") as caught:
         load_servers_config(_write(tmp_path, narrow))
     assert caught.value.key == "servers.sap2000.roles"
+
+
+def test_sap2000_mcp_classical_ini_preset_forbidden(tmp_path: Path) -> None:
+    """Lane 9b: `--allow-classical-ini-preset` rewrites the owner's SAP2000 ini at launch; a section
+    carrying it is refused like the other attach-mode flags of spec 0018 section 4.1 rule 3."""
+    preset = _sap2000(
+        args=(
+            '"sap2000-mcp", "--host-mode", "launch", "--toolsets", "'
+            + _SAP2000_TOOLSETS
+            + '", "--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200", '
+            + '"--allow-classical-ini-preset"'
+        )
+    )
+    with pytest.raises(ConfigError, match="allow-classical-ini-preset") as caught:
+        load_servers_config(_write(tmp_path, preset))
+    assert caught.value.key == "servers.sap2000.args"
+
+
+def test_sap2000_mcp_include_unverified_required(tmp_path: Path) -> None:
+    """Lane 9b: without `--include-unverified` the real server lists only verified tools, and no
+    sap2000-mcp tool is verified at the pinned commit (observed: `--list-tools` without the flag
+    returns 0 tools), so a section without it is refused at load instead of failing every run at
+    the build check; the negated spelling is refused too."""
+    missing = _sap2000(
+        args=(
+            '"sap2000-mcp", "--host-mode", "launch", "--toolsets", "'
+            + _SAP2000_TOOLSETS
+            + '", "--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"'
+        )
+    )
+    with pytest.raises(ConfigError, match="include-unverified") as caught:
+        load_servers_config(_write(tmp_path, missing))
+    assert caught.value.key == "servers.sap2000.args"
+    negated = _sap2000(
+        args=(
+            '"sap2000-mcp", "--host-mode", "launch", "--toolsets", "'
+            + _SAP2000_TOOLSETS
+            + '", "--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200", '
+            + '"--include-unverified", "--no-include-unverified"'
+        )
+    )
+    with pytest.raises(ConfigError, match="no-include-unverified") as caught:
+        load_servers_config(_write(tmp_path, negated))
+    assert caught.value.key == "servers.sap2000.args"
+
+
+def test_standalone_repeated_flags_refused(tmp_path: Path) -> None:
+    """Lane 13: the repeated-flag refusal covers every standalone section, not only sap2000-mcp:
+    the validator reads the first occurrence while the server's argparse takes the last, so a
+    repeated `--host-mode` or `--toolsets` on etabs-mcp or safe-mcp is refused in either spelling,
+    as are repeated server timeouts on revit-mcp and idea-statica-mcp and a repeated `--toolsets`
+    on generic-mcp; a single occurrence still loads, and revit-mcp `--allow-dir` repeats load
+    (that server appends each occurrence)."""
+    etabs_base = (
+        '"serve", "--toolsets", "core,read", "--host-mode", "launch", '
+        '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"'
+    )
+    for repeated in (
+        ', "--host-mode", "attach"',
+        ', "--host-mode=attach"',
+        ', "--toolsets", "core,plans"',
+        ', "--toolsets=core,plans"',
+        ', "--timeout-long", "90"',
+    ):
+        with pytest.raises(ConfigError, match="must not repeat") as caught:
+            load_servers_config(_write(tmp_path, _etabs(args=etabs_base + repeated)))
+        assert caught.value.key == "servers.etabs_mcp.args"
+    assert load_servers_config(_write(tmp_path, _etabs(args=etabs_base))).servers["etabs_mcp"].args[-1] == "7200"
+
+    safe_base = (
+        '"safe-mcp", "--host-mode", "launch", "--toolsets", "core,read,file", '
+        '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"'
+    )
+    for repeated in (
+        ', "--host-mode", "attach"',
+        ', "--host-mode=attach"',
+        ', "--toolsets", "core,plans"',
+        ', "--timeout-fast=10"',
+    ):
+        with pytest.raises(ConfigError, match="must not repeat") as caught:
+            load_servers_config(_write(tmp_path, _safe(args=safe_base + repeated)))
+        assert caught.value.key == "servers.safe.args"
+    assert load_servers_config(_write(tmp_path, _safe(args=safe_base))).servers["safe"].args[-1] == "7200"
+
+    with pytest.raises(ConfigError, match="must not repeat") as caught:
+        load_servers_config(_write(tmp_path, _revit_mcp(args=_REVIT_MCP_ARGS + ', "--timeout-fast", "10"')))
+    assert caught.value.key == "servers.revit.args"
+    revit_dirs = _revit_mcp(args=_REVIT_MCP_ARGS + ', "--allow-dir", "/opt/a", "--allow-dir", "/opt/b"')
+    assert load_servers_config(_write(tmp_path, revit_dirs)).servers["revit"].args[-1] == "/opt/b"
+
+    with pytest.raises(ConfigError, match="must not repeat") as caught:
+        load_servers_config(_write(tmp_path, _idea_statica(args=_IDS_TIMEOUTS + ', "--timeout-normal=60"')))
+    assert caught.value.key == "servers.idea.args"
+
+    with pytest.raises(ConfigError, match="must not repeat") as caught:
+        load_servers_config(
+            _write(tmp_path, _generic(args='"serve", "--toolsets", "core,read", "--toolsets", "core,plans"'))
+        )
+    assert caught.value.key == "servers.dxf_mcp.args"
+
+
+def test_sap2000_mcp_repeated_flags_refused(tmp_path: Path) -> None:
+    """Lane 9b: the section validator reads the first `--toolsets`/`--host-mode`/`--timeout-*` while
+    the server's argparse takes the last, so a repeated flag is refused (also in `--flag=value` form)."""
+    base = (
+        '"sap2000-mcp", "--host-mode", "launch", "--toolsets", "'
+        + _SAP2000_TOOLSETS
+        + '", "--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200", "--include-unverified"'
+    )
+    for repeated in (
+        ', "--toolsets", "plans"',
+        ', "--toolsets=plans"',
+        ', "--host-mode", "attach"',
+        ', "--timeout-fast", "10"',
+        ', "--timeout-normal=60"',
+        ', "--timeout-long", "7200"',
+    ):
+        with pytest.raises(ConfigError, match="must not repeat") as caught:
+            load_servers_config(_write(tmp_path, _sap2000(args=base + repeated)))
+        assert caught.value.key == "servers.sap2000.args"
 
 
 _GENERIC_COMMIT = "d" * 40

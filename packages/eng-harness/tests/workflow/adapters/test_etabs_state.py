@@ -95,6 +95,21 @@ async def _read(manager: ServerManager) -> Any:
     return await EtabsStateReader(call=call).read()
 
 
+def test_stories_exclude_the_base_datum_row() -> None:
+    """Lane 9: every real ETABS model lists a lowest `Base` row with height zero (the server's own
+    fake host seeds it that way); the neutral reader must map the stories above it, not fail."""
+    from eng_harness.adapters.etabs_mcp._replies import stories
+
+    rows = [
+        {"name": "Base", "elevation_mm": 0.0, "height_mm": 0.0, "is_master": False, "similar_to": ""},
+        {"name": "Story1", "elevation_mm": 3500.0, "height_mm": 3500.0, "is_master": True, "similar_to": "None"},
+        {"name": "Story2", "elevation_mm": 7000.0, "height_mm": 3500.0, "is_master": False, "similar_to": "Story1"},
+    ]
+    mapped = stories(rows)
+    assert mapped.base_elevation_mm == 0.0
+    assert [story.name for story in mapped.stories] == ["Story1", "Story2"]
+
+
 async def _raw(manager: ServerManager, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """Call a fake tool straight over the harness session (a host-side change, not through the adapter)."""
     result = await manager.call("etabs_mcp", "main", tool, arguments, CallEffect.WRITE)
@@ -461,8 +476,16 @@ def test_kinds_and_fingerprint(tmp_path: Path) -> None:
                         "e_MPa": 210000.0,
                         "poisson_ratio": 0.3,
                         "unit_weight_kN_m3": 78.5,
+                        "thermal_expansion": 0.000012,
                         "fy_MPa": 355.0,
                         "fu_MPa": 490.0,
+                        "efy_MPa": 390.0,
+                        "efu_MPa": 540.0,
+                        "ss_type": "parametric_simple",
+                        "sshys_type": "isotropic",
+                        "strain_hardening_ratio": 0.01,
+                        "strain_at_max_stress_ratio": 0.02,
+                        "strain_rupture_ratio": 0.1,
                     }
                 ],
             },
@@ -534,8 +557,16 @@ def test_status_identity_and_revision(tmp_path: Path) -> None:
                         "e_MPa": 210000.0,
                         "poisson_ratio": 0.3,
                         "unit_weight_kN_m3": 78.5,
+                        "thermal_expansion": 0.000012,
                         "fy_MPa": 355.0,
                         "fu_MPa": 490.0,
+                        "efy_MPa": 390.0,
+                        "efu_MPa": 540.0,
+                        "ss_type": "parametric_simple",
+                        "sshys_type": "isotropic",
+                        "strain_hardening_ratio": 0.01,
+                        "strain_at_max_stress_ratio": 0.02,
+                        "strain_rupture_ratio": 0.1,
                     }
                 ],
             },

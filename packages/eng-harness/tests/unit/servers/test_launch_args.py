@@ -135,6 +135,55 @@ call_timeout_s = 90
     assert "--audit-log" not in launch_argv(native, "idea", "main", native.roles["main"], run_dir)
 
 
+def test_etabs_argv_has_no_call_timeout_or_audit(tmp_path: Path) -> None:
+    """Spec 0016 section 4.2: the etabs-mcp CLI has neither timeout nor audit flag (argparse rejects them at
+    startup), so the launcher passes the section's command and args plus `--include-unverified` (lane 9: the
+    real server lists only verified tools without it, and none is verified at the pin, so tools/list would be
+    core-only); the role call timeout stays client-side."""
+    from eng_harness.servers._launch_args import launch_argv
+
+    text = f"""
+[servers.etabs_mcp]
+adapter = "etabs-mcp"
+command = "/opt/etabs-mcp"
+args = ["serve", "--toolsets", "core,read", "--host-mode", "launch", "--timeout-fast", "10",
+        "--timeout-normal", "60", "--timeout-long", "7200"]
+client_grace_s = 5
+build = {{ server_commit = "{COMMIT}", uv_lock_sha256 = "{SHA}", version = "0.1.0" }}
+host_key = "etabs"
+audit_log = false
+[servers.etabs_mcp.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 90
+"""
+    run_dir = tmp_path / "run"
+    etabs = load_servers_config(_write(tmp_path, text)).servers["etabs_mcp"]
+    argv = launch_argv(etabs, "etabs_mcp", "main", etabs.roles["main"], run_dir)
+    assert argv == [
+        "/opt/etabs-mcp",
+        "serve",
+        "--toolsets",
+        "core,read",
+        "--host-mode",
+        "launch",
+        "--timeout-fast",
+        "10",
+        "--timeout-normal",
+        "60",
+        "--timeout-long",
+        "7200",
+        "--include-unverified",
+    ]
+    assert "--call-timeout-sec" not in argv
+    assert "--audit-log" not in argv
+    # A section that already carries the flag is not given it twice.
+    flagged = load_servers_config(_write(tmp_path, text.replace('"7200"]', '"7200", "--include-unverified"]'))).servers[
+        "etabs_mcp"
+    ]
+    flagged_argv = launch_argv(flagged, "etabs_mcp", "main", flagged.roles["main"], run_dir)
+    assert flagged_argv.count("--include-unverified") == 1
+
+
 def test_idea_statica_argv(tmp_path: Path) -> None:
     """Spec 0020 section 4.2: the launcher builds the idea-statica argv (toolsets, host mode, host instance, service
     URL, the timeouts from args, the run folder and the launcher constants); no audit log and no call timeout."""
@@ -183,3 +232,36 @@ call_timeout_s = 90
         "--include-unverified",
     ]
     assert not any("audit" in item or item == "--call-timeout-sec" for item in argv)
+
+
+def test_sap2000_mcp_argv_has_no_call_timeout_or_audit_log(tmp_path: Path) -> None:
+    """Lane 9b: the sap2000-mcp argv is the command plus the section args only (spec 0018 section 4.1):
+    the args already carry `--host-mode launch`, `--toolsets` and the three server timeouts, and the real
+    server's argparse refuses `--call-timeout-sec` and `--audit-log`."""
+    from eng_harness.servers._launch_args import launch_argv
+
+    text = f"""
+[servers.sap2000]
+adapter = "sap2000-mcp"
+command = "/opt/sap2000-mcp"
+args = [
+  "sap2000-mcp", "--host-mode", "launch", "--toolsets",
+  "core,read,results,file,define,edit,loads,analysis,host_design,tables",
+  "--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200", "--include-unverified",
+]
+client_grace_s = 5
+build = {{ server_commit = "{COMMIT}", uv_lock_sha256 = "{SHA}", version = "0.1.0" }}
+host_key = "sap2000"
+audit_log = false
+[servers.sap2000.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 90
+[host_programs.sap2000]
+executables = ["SAP2000.exe"]
+"""
+    run_dir = tmp_path / "run"
+    sap = load_servers_config(_write(tmp_path, text)).servers["sap2000"]
+    argv = launch_argv(sap, "sap2000", "main", sap.roles["main"], run_dir)
+    assert argv == ["/opt/sap2000-mcp", *sap.args]
+    assert "--call-timeout-sec" not in argv
+    assert "--audit-log" not in argv

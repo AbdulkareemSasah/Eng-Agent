@@ -758,6 +758,7 @@ def _sap2000_config(control: Path, tmp_path: Path) -> ServersConfig:
                         "30",
                         "--timeout-long",
                         "60",
+                        "--include-unverified",
                         "--workspace",
                         str(tmp_path),
                         "--plans-dir",

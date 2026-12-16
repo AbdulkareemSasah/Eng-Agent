@@ -267,11 +267,18 @@ def etabs_status(data: Mapping[str, Any]) -> EtabsStatus:
 
 @_mapped
 def stories(items: list[dict[str, Any]]) -> Stories:
-    """Stories from the bottom up; a story without a positive height cannot validate and is unexpected."""
+    """Stories from the bottom up; a story without a positive height cannot validate and is unexpected.
+
+    The one exception is the datum row every real ETABS model carries: the lowest row, named
+    `Base`, with height zero. It is not a story (the neutral kind requires a positive height);
+    the base elevation is its elevation, and the row itself stays out.
+    """
     if not items:
         return Stories(base_elevation_mm=0.0, stories=[])
     ordered = sorted(items, key=lambda row: _num(row["elevation_mm"], field="elevation_mm"))
     base = _mm(ordered[0]["elevation_mm"], field="elevation_mm") - _mm(ordered[0]["height_mm"], field="height_mm")
+    if str(ordered[0]["name"]).casefold() == "base" and _num(ordered[0]["height_mm"], field="height_mm") == 0.0:
+        ordered = ordered[1:]
     return Stories(
         base_elevation_mm=base,
         stories=[

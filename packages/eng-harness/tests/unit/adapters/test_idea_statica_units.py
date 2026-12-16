@@ -140,3 +140,74 @@ def test_read_back_loads_canonical() -> None:
     assert loads.readback_tolerance(_basis(0.002)) == 0.002
     assert loads.readback_tolerance(_basis(0.002, confirmed=False)) is None
     assert loads.readback_tolerance(DesignBasis(template=None, fields={})) is None
+
+
+def test_compare_readback_requested_zero_must_read_back_exactly_zero() -> None:
+    """AC8: a requested zero reads back only as exact zero; specs define no absolute tolerance.
+
+    A small non-zero read-back (1e-6, far inside the old invented ``ratio x 1`` scale) is a
+    `READBACK_MISMATCH`, while the relative comparison for a non-zero request is unchanged.
+    """
+    from eng_harness.adapters.idea_statica_mcp import _loads as loads
+    from eng_harness.adapters.idea_statica_mcp._replies import StaticaLoadPage, parse_loads
+    from eng_harness.adapters.idea_statica_mcp._tools import LoadEffectItem
+
+    connection_id = "00000000-0000-0000-0000-000000000001"
+
+    def _item(n: float) -> LoadEffectItem:
+        return LoadEffectItem(
+            connection_id=connection_id,
+            load_effect_name="LE1",
+            member_id=7,
+            position=0,
+            n_kN=n,
+            qy_kN=0.0,
+            qz_kN=0.0,
+            mx_kNm=0.0,
+            my_kNm=0.0,
+            mz_kNm=0.0,
+        )
+
+    def _page(n: float) -> StaticaLoadPage:
+        return parse_loads(
+            {
+                "items": [
+                    {
+                        "name": "LE1",
+                        "id": None,
+                        "active": True,
+                        "segments": [
+                            {
+                                "member_id": 7,
+                                "position": 0,
+                                "nx_kN": n,
+                                "vy_kN": 0.0,
+                                "vz_kN": 0.0,
+                                "mx_kNm": 0.0,
+                                "my_kNm": 0.0,
+                                "mz_kNm": 0.0,
+                            }
+                        ],
+                        "connection_id": connection_id,
+                        "connection_name": "synthetic-connection",
+                        "segment_count": 1,
+                    }
+                ],
+                "total": 1,
+                "offset": 0,
+                "limit": 200,
+                "has_more": False,
+            }
+        )
+
+    zero = _item(0.0)
+    assert loads.compare_readback([zero], _page(0.0), tolerance_ratio=0.01, connection_id=connection_id) == []
+    tiny = loads.compare_readback([zero], _page(1e-6), tolerance_ratio=0.01, connection_id=connection_id)
+    assert [issue.code for issue in tiny] == ["READBACK_MISMATCH"]
+    assert "field n_kN reads 1e-06, requested 0.0" in tiny[0].message
+
+    # Relative case unchanged: within ratio x |wanted| passes, beyond it mismatches.
+    wanted = _item(10.0)
+    assert loads.compare_readback([wanted], _page(10.005), tolerance_ratio=0.001, connection_id=connection_id) == []
+    beyond = loads.compare_readback([wanted], _page(10.02), tolerance_ratio=0.001, connection_id=connection_id)
+    assert [issue.code for issue in beyond] == ["READBACK_MISMATCH"]

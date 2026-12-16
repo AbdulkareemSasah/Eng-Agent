@@ -138,9 +138,7 @@ async def _invoke(
     parsed = parse_revit_mcp_reply(dict(raw))
     if parsed.raw_error is not None:
         _raise_mapped(parsed.raw_error, tool, ids if ids is not None else SystemIdSource(SystemClock()))
-    if parsed.data is None:  # pragma: no cover - a success reply always carries data
-        _bad_reply(f"the {tool} reply carries no data object", field="data")
-    return dict(parsed.data), parsed.warnings
+    return parsed.require_data(tool), parsed.warnings
 
 
 async def check_active_document(call: HostCall, bound_model_id: str, ids: IdSource | None = None) -> dict[str, Any]:
@@ -572,15 +570,15 @@ def _endpoints(
         base = elevation_by_uid.get(str(level.get("unique_id") or ""))
         x_value = _num(position.get("x_mm"))
         y_value = _num(position.get("y_mm"))
-        offset = _num(row.get("base_offset_mm")) or 0.0
-        if x_value is not None and y_value is not None and base is not None:
+        offset = _num(row.get("base_offset_mm"))
+        if x_value is not None and y_value is not None and base is not None and offset is not None:
             point = Point3(x_mm=x_value, y_mm=y_value, z_mm=base + offset)
     top = row.get("top_level") if isinstance(row.get("top_level"), Mapping) else None
     j_point: Point3 | None = None
     if point is not None and top is not None and row.get("slanted") is not True:
         top_elevation = elevation_by_uid.get(str(top.get("unique_id") or ""))
-        top_offset = _num(row.get("top_offset_mm")) or 0.0
-        if top_elevation is not None:
+        top_offset = _num(row.get("top_offset_mm"))
+        if top_elevation is not None and top_offset is not None:
             j_point = Point3(x_mm=point.x_mm, y_mm=point.y_mm, z_mm=top_elevation + top_offset)
     return point, j_point
 

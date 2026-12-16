@@ -14,7 +14,8 @@ from eng_harness.servers._procinfo import PosixProcessInspector, ProcessIdentity
 
 pytestmark = pytest.mark.skipif(
     os.name == "nt",
-    reason="tests the POSIX process inspector (/proc and pidfd); see tests/windows/test_procinfo.py",
+    reason="tests the POSIX process inspector (/proc and pidfd); Windows twin "
+    "tests/windows/test_procinfo.py (B-874); expires 2027-06-30",
 )
 
 

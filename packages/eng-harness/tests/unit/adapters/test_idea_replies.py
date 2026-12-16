@@ -52,6 +52,12 @@ def test_reduce_paths() -> None:
     assert len(reduced["nested"][0]["note"]) == idea_replies.TEXT_LIMIT
 
 
+def test_reduce_paths_rooted_in_either_form() -> None:
+    """A rooted path without a drive is absolute in either separator form, on every host OS."""
+    for raw in ("/projects/model.idea", "\\projects\\model.idea", "C:\\data\\model.idea", "C:/data/model.idea"):
+        assert idea_replies.reduce_paths({"file": raw})["file"] == "model.idea", raw
+
+
 def test_parse_reply_json_success_and_error() -> None:
     """AC12 shape: one JSON object success; any other shape is HOST_ERROR / UNEXPECTED_REPLY."""
     body = {"offline_stub": False, "route": "native", "backend": None, "connections": []}

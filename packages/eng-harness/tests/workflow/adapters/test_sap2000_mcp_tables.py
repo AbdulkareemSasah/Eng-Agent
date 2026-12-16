@@ -309,7 +309,9 @@ def test_tables_error_paths(tmp_path: Path, control: Path) -> None:
             assert unknown.value.detail.host_code == "1"
             base = await reads.read_table("Base Reactions", cases=["Dead"])
             assert base.selected_cases == ("Dead",)
-            assert [row.OutputCase for row in base.rows] == ["Dead", "Live"]
+            # Lane 9b: the real server filters rows by the requested OutputCase selection, so only
+            # the Dead row returns (the old fake ignored the filter and returned both rows).
+            assert [row.OutputCase for row in base.rows] == ["Dead"]
             joints = await reads.read_table("Joint Coordinates")
             assert joints.columns == ("Joint", "CoordSys", "XorR", "Y", "Z")
 

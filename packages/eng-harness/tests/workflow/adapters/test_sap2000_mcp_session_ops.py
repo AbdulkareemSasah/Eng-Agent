@@ -1,9 +1,9 @@
 """SAP2000 session operations on the fake (plan 0018 T3; spec 0018 AC6, AC7, AC8, section 4.2).
 
 The server process drives one SAP2000 instance for its whole life, so the session confirms the bound
-instance by before/after snapshot around `sap_get_server_info`, locks it, opens the working copy
-with `sap_open_model`, and ends only started instances. The adapter import is inside the test so
-a missing module fails the test.
+instance was launched by this run's server (its lock record naming this server process, and a host
+start time no earlier than the server's), locks it, opens the working copy with `sap_open_model`, and
+ends only started instances. The adapter import is inside the test so a missing module fails the test.
 """
 
 import hashlib
@@ -43,7 +43,7 @@ async def _open(
     tmp_path: Path, config: ServersConfig, control: Path, clock: FixedClock, ids: SeededIdSource
 ) -> tuple[Any, ServerManager, case.SapLaunchInspector, ModelStateStore, Workspace]:
     """The session, its server, the inspector, the model-state store and the workspace, inside `async with`."""
-    from eng_harness.adapters.sap2000_mcp._session_ops import SapMcpSession
+    from eng_harness.adapters.sap2000_mcp._session_ops import SapMcpSession, server_workspace
 
     workspace = Workspace(root=tmp_path / "ws", classification=LocationClass.LOCAL)
     states = ModelStateStore(workspace, clock)
@@ -54,7 +54,14 @@ async def _open(
         tmp_path / "locks", run_id="b701", engine=ProcessIdentity(os.getpid(), "t0", "python"), clock=clock
     )
     manager = ServerManager(config, run_dir, helpers=guard)
-    session = SapMcpSession(sessions=manager, guard=guard, inspector=inspector, locks=locks, ids=ids)
+    session = SapMcpSession(
+        sessions=manager,
+        guard=guard,
+        inspector=inspector,
+        locks=locks,
+        ids=ids,
+        workspace=server_workspace(config.servers["sap2000"].args),
+    )
     return session, manager, inspector, states, workspace
 
 
@@ -318,6 +325,12 @@ def test_interim_precondition_mapping() -> None:
     assert _mapped("PRECONDITION_FAILED", precondition="model_unlocked").code is ErrorCode.HOST_LOCKED
     assert _mapped("PRECONDITION_FAILED", precondition="host_owned").code is ErrorCode.CONFLICT
     assert _mapped("PRECONDITION_FAILED", precondition="host_visible").code is ErrorCode.CONFLICT
+    # Lane 9b: the real server emits model_path_ascii (run analysis on a non-ASCII model path); the
+    # contract names no such precondition, so it maps as on etabs-mcp (HOST_ERROR, precondition kept).
+    path_ascii = _mapped("PRECONDITION_FAILED", precondition="model_path_ascii")
+    assert path_ascii.code is ErrorCode.HOST_ERROR
+    assert path_ascii.host_code == "model_path_ascii"
+    assert path_ascii.retryable is False
 
 
 def test_unmapped_replies_are_internal_with_incident() -> None:
@@ -424,6 +437,118 @@ def test_open_model_reuses_the_owned_live_instance(tmp_path: Path, control: Path
                 "sap_open_model",
                 "sap_open_model",
             ]
+
+    anyio.run(body)
+
+
+def _instance_lock(tmp_path: Path) -> Path:
+    """The fake's per-instance lock record for the bound pid, as the real server writes it."""
+    return tmp_path / ".eng" / "state" / "locks" / f"instance-{FIRST_PID}.lock.json"
+
+
+async def _start_fake(manager: ServerManager) -> None:
+    """Start the fake server (it writes its instance lock record at bind before serving)."""
+    reply = await manager.call("sap2000", "main", "sap_get_server_info", {}, CallEffect.READ)
+    assert not reply.is_error
+
+
+def _assert_nothing_recorded(session: Any, inspector: case.SapLaunchInspector) -> None:
+    """A refused launch records nothing: no guard launch, no host lock, nothing terminated."""
+    assert session._guard._launches == {}
+    held = session._locks.holder("SAP2000", ProcessIdentity(FIRST_PID, inspector.host_started_at, case.SAP2000_EXE))
+    assert held is None
+    assert inspector.terminated == []
+
+
+def test_launch_refused_without_lock_record(tmp_path: Path, control: Path) -> None:
+    """A bound pid with no lock record naming this server is not adopted as launched (nothing recorded)."""
+    clock = FixedClock(_START)
+    ids = SeededIdSource(b"nolock", clock)
+
+    async def body() -> None:
+        session, manager, inspector, _states, _workspace = await _open(
+            tmp_path, case.make_sap2000_config(tmp_path, control), control, clock, ids
+        )
+        async with manager:
+            await _start_fake(manager)
+            lock = _instance_lock(tmp_path)
+            assert lock.is_file()  # the fake wrote the record the real server writes at bind
+            lock.unlink()
+            with pytest.raises(ContractError, match="launched instance not identified") as refused:
+                await session.launch(clock.now())
+            assert refused.value.detail.code is ErrorCode.CONFLICT
+            _assert_nothing_recorded(session, inspector)
+
+    anyio.run(body)
+
+
+def test_launch_refused_for_another_servers_lock_record(tmp_path: Path, control: Path) -> None:
+    """A lock record naming another server pid does not prove this run launched the instance."""
+    clock = FixedClock(_START)
+    ids = SeededIdSource(b"otherlock", clock)
+
+    async def body() -> None:
+        session, manager, inspector, _states, _workspace = await _open(
+            tmp_path, case.make_sap2000_config(tmp_path, control), control, clock, ids
+        )
+        async with manager:
+            await _start_fake(manager)
+            lock = _instance_lock(tmp_path)
+            record = json.loads(lock.read_text())
+            record["server_pid"] = 999999
+            lock.write_text(json.dumps(record))
+            with pytest.raises(ContractError, match="launched instance not identified") as refused:
+                await session.launch(clock.now())
+            assert refused.value.detail.code is ErrorCode.CONFLICT
+            _assert_nothing_recorded(session, inspector)
+
+    anyio.run(body)
+
+
+def test_launch_refused_when_host_started_before_server(tmp_path: Path, control: Path) -> None:
+    """A host process older than this server process is the engineer's own instance, never adopted."""
+    clock = FixedClock(_START)
+    ids = SeededIdSource(b"olderhost", clock)
+
+    async def body() -> None:
+        session, manager, inspector, _states, _workspace = await _open(
+            tmp_path, case.make_sap2000_config(tmp_path, control), control, clock, ids
+        )
+        inspector.host_started_at = "500"  # before the server inspector's "1000": already open
+        async with manager:
+            await _start_fake(manager)
+            with pytest.raises(ContractError, match="launched instance not identified") as refused:
+                await session.launch(clock.now())
+            assert refused.value.detail.code is ErrorCode.CONFLICT
+            _assert_nothing_recorded(session, inspector)
+
+    anyio.run(body)
+
+
+def test_launch_without_workspace_uses_creation_time_alone(tmp_path: Path, control: Path) -> None:
+    """With no known server workspace the lock record is not consulted; the creation-time rule binds."""
+    from eng_harness.adapters.sap2000_mcp._session_ops import SapMcpSession
+
+    clock = FixedClock(_START)
+    ids = SeededIdSource(b"nows", clock)
+
+    async def body() -> None:
+        _session, manager, inspector, _states, _workspace = await _open(
+            tmp_path, case.make_sap2000_config(tmp_path, control), control, clock, ids
+        )
+        async with manager:
+            await _start_fake(manager)
+            _instance_lock(tmp_path).unlink()  # gone, and never read: the workspace is unknown here
+            plain = SapMcpSession(
+                sessions=manager,
+                guard=_session._guard,
+                inspector=inspector,
+                locks=_session._locks,
+                ids=ids,
+                workspace=None,
+            )
+            opened = await plain.launch(clock.now())
+            assert opened.pid == FIRST_PID
 
     anyio.run(body)
 

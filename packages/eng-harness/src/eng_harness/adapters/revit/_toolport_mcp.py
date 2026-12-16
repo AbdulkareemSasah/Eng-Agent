@@ -496,12 +496,12 @@ class RevitMcpToolPort(AdapterToolPort):
         """The `_edits_mcp` kwargs of one canonical call (references resolved where the store can)."""
         del raw_args  # resolved from the validated model; raw `$ref`s ride along as Ref objects
         kwargs: dict[str, Any] = {}
-        if descriptor.name == "revit_create_family_type":
-            if getattr(model, "family", None) is not None:
-                kwargs["family"] = model.family  # type: ignore[attr-defined]
-            if getattr(model, "source_type_id", None) is not None:
-                kwargs["source_type_id"] = model.source_type_id  # type: ignore[attr-defined]
-            kwargs["new_type_name"] = getattr(model, "new_type_name", None)
+        if descriptor.name == "revit_create_family_type" and isinstance(model, CreateFamilyTypeInput):
+            if model.family is not None:
+                kwargs["family"] = model.family
+            if model.source_type_id is not None:
+                kwargs["source_type_id"] = model.source_type_id
+            kwargs["new_type_name"] = model.new_type_name
             return kwargs
         for key in ("type_id", "type_unique_id", "type_family", "type_name", "expected_instances"):
             value = getattr(model, key, None)

@@ -3,6 +3,8 @@
 A mismatch is `ServerCheck(ok=False)` with the first reason, never an exception (the engine stops the run). No units.
 Revit extensions (plan 0011 T4; spec 0011 section 4.3): code-toolset hatch names, destructive-toolset reason,
 `revit_connection_status` ping and catalog version.
+Sap2000 extension (lane 9b; spec 0018 section 4.1): when the section launches through
+`uv run --project <checkout>`, the checkout HEAD and `uv.lock` hash are compared with the pin at preflight.
 """
 
 import hashlib
@@ -17,7 +19,7 @@ from eng_contract.canonical import payload_sha256
 from mcp import types
 
 from eng_harness.ports import ServerCheck
-from eng_harness.servers._config import BuildPin
+from eng_harness.servers._config import BuildPin, _flag_value
 
 # Hidden by the required start options; `csi_db_tables_apply` is always listed (S12-G7), tolerated, never callable.
 # IDEA: `idea_run_script` is hidden by `--disable-script` (spec 0014 section 4.3 item 4).
@@ -86,7 +88,8 @@ class Observed:
 
 @dataclass(frozen=True)
 class CheckoutObserved:
-    """Facts read off a revit-mcp checkout (spec 0019 section 4.3): HEAD, the uv.lock hash and the Revit years."""
+    """Facts read off a revit-mcp or sap2000-mcp checkout (spec 0019 section 4.3, spec 0018 section 4.1):
+    HEAD, the uv.lock hash and, for revit-mcp, the Revit years."""
 
     head: str | None  # `git rev-parse HEAD`; None without a `.git` or when git cannot answer
     lock_sha256: str | None  # SHA-256 of `uv.lock`; None when the file cannot be read
@@ -125,7 +128,8 @@ def _idea_statica_failures(want: BuildExpectation, status: Mapping[str, Any]) ->
     capabilities, license and server version are recorded (read here) but not required — zero tools are
     verified at the pin, so `verified: false` never fails the check.
     """
-    data = status.get("data") if isinstance(status.get("data"), Mapping) else status
+    raw = status.get("data")
+    data: Mapping[str, Any] = raw if isinstance(raw, Mapping) else status
     backend = data.get("backend")
     failures = [
         (
@@ -283,6 +287,48 @@ def check_revit_mcp_build(
         supported = ", ".join(sorted(checkout.years)) or "none"
         reason = f"no src/revit_mcp/versions/{year}.toml in the checkout (supported Revit years: {supported})"
     build = f"{(pin.server_commit or '')[:12]}+{(pin.uv_lock_sha256 or '')[:12]}"
+    return base.model_copy(update={"build": build, "ok": reason is None, "reason": reason})
+
+
+def sap2000_checkout_path(args: tuple[str, ...]) -> Path | None:
+    """The checkout a sap2000-mcp section launches from: the `--project` value in its `args`
+    (`uv run --project <checkout> sap2000-mcp`, spec 0018 section 4.1); `None` for the installed-package form."""
+    value = _flag_value(args, "--project")
+    return Path(value) if value else None
+
+
+def check_sap2000_mcp_build(
+    server: str,
+    pin: BuildPin,
+    want: BuildExpectation,
+    seen: Observed,
+    checkout: CheckoutObserved | None,
+    minimum: str = "",
+    *,
+    product: str | None = None,
+) -> ServerCheck:
+    """Compare a started sap2000-mcp server and, when the section names a checkout (`--project`), that checkout
+    with the pin (spec 0018 section 4.1 and Q8).
+
+    With a checkout, its HEAD must equal the pinned commit and its `uv.lock` hash the pinned hash; those causes
+    are named first, as in the revit-mcp check. Without one (the installed-package form) only the shared checks
+    of spec 0002 section 4.3.4 run. `build` is "<commit[:12]>+<lock sha256[:12]>". No executable is checked:
+    a Python server pins none (ADR-0037).
+    """
+    base = check_build(server, pin, want, seen, minimum, product=product or want.product)
+    if checkout is None:
+        return base
+    commit = pin.server_commit or pin.sasaah_commit
+    failures = [
+        (
+            checkout.head is None,
+            "the checkout named by --project has no .git, so its HEAD cannot be read (spec 0018 section 4.1)",
+        ),
+        (checkout.head != commit, "checkout HEAD differs from the pinned commit"),
+        (checkout.lock_sha256 != pin.uv_lock_sha256, "uv.lock SHA-256 differs from the pinned build or cannot be read"),
+    ]
+    reason = next((why for failed, why in failures if failed), base.reason)
+    build = f"{(commit or '')[:12]}+{(pin.uv_lock_sha256 or '')[:12]}"
     return base.model_copy(update={"build": build, "ok": reason is None, "reason": reason})
 
 

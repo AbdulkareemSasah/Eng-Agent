@@ -51,9 +51,19 @@ class ParsedRevitMcpReply:
     raw_error: dict[str, JsonValue] | None
     unknown_members: tuple[str, ...]
 
+    def require_data(self, tool: str) -> dict[str, JsonValue]:
+        """The success `data` object; a parsed success always carries one.
 
-def _bad_reply(message: str) -> NoReturn:
-    raise ContractError(ErrorCode.HOST_ERROR, message, retryable=False, host_code="UNEXPECTED_REPLY")
+        The parser returns `data=None` only beside a `raw_error`, so a caller that has
+        already handled the error can rely on this instead of re-checking.
+        """
+        if self.data is None:
+            _bad_reply(f"the {tool} reply carries no data object", field="data")
+        return dict(self.data)
+
+
+def _bad_reply(message: str, *, field: str | None = None) -> NoReturn:
+    raise ContractError(ErrorCode.HOST_ERROR, message, retryable=False, host_code="UNEXPECTED_REPLY", field=field)
 
 
 def _mapping(value: object, *, name: str) -> Mapping[str, Any]:
