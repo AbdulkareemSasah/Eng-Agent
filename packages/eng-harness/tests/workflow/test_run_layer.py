@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from eng_contract.errors import ContractError
 from eng_contract.store import Workspace
 from helpers.cli_deps import FILE_FLOW, WORKFLOW, Rig, approves, completes, pauses_on_stop
 from pydantic import JsonValue, ValidationError
@@ -22,6 +23,7 @@ from eng_harness import runs
 from eng_harness._runlock import RunLock
 from eng_harness.basis import EngineerValues
 from eng_harness.calc import CalcStatus
+from eng_harness.cli import CliDeps
 from eng_harness.cli._control import STOP_FILE, FileRunControl, StopRequest, read_stop, write_stop
 from eng_harness.errors import HarnessCode
 from eng_harness.journal import Event, JournalReader
@@ -483,3 +485,11 @@ def test_check_start_raises_every_refusal_before_a_run_and_creates_nothing(tmp_p
     assert refused.value.kind is runs.RefusalKind.USAGE
     assert str(refused.value) == "template 'blank' must have the form NAME@VERSION"
     assert (rig.run_ids(), rig.log, rig.built) == ([], [], [])
+
+
+def test_production_services_and_contract_error_are_public() -> None:
+    services: runs.RunServices = runs.production_services()
+    assert isinstance(services, CliDeps)
+    assert services.workflow_registry is not None
+    assert services.port_builder is not None
+    assert runs.ContractError is ContractError
