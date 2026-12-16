@@ -4,8 +4,9 @@ A mismatch is `ServerCheck(ok=False)` with the first reason, never an exception 
 Revit extensions (plan 0011 T4; spec 0011 section 4.3): code-toolset hatch names, destructive-toolset reason,
 `revit_connection_status` ping and catalog version.
 Sap2000 extension (lane 9b; spec 0018 section 4.1): when the section launches through
-`uv run --project <checkout>`, the checkout HEAD and `uv.lock` hash are compared with the pin at preflight.
-Safe extension (lane 12; spec 0017 section 4.1): the same `--project` checkout comparison, and the run-path
+`uv run --project <checkout>` or names the installed entry point inside a checkout's `.venv`, the
+checkout HEAD and `uv.lock` hash are compared with the pin at preflight.
+Safe extension (lane 12; spec 0017 section 4.1): the same checkout comparison, and the run-path
 status facts of `safe_get_server_info` (connected, pinned server version, no forbidden toolset enabled).
 """
 
@@ -323,11 +324,44 @@ def check_revit_mcp_build(
     return base.model_copy(update={"build": build, "ok": reason is None, "reason": reason})
 
 
-def sap2000_checkout_path(args: tuple[str, ...]) -> Path | None:
-    """The checkout a sap2000-mcp section launches from: the `--project` value in its `args`
-    (`uv run --project <checkout> sap2000-mcp`, spec 0018 section 4.1); `None` for the installed-package form."""
+def standalone_checkout(command: str, args: tuple[str, ...]) -> Path | None:
+    """The checkout a standalone-server section launches from, if it names one.
+
+    The `--project` value in `args` when present (`uv run --project <checkout> <server>`); otherwise,
+    when `command` is a file inside a virtual environment folder named `.venv` (its `Scripts` folder on
+    Windows or `bin` on POSIX) whose parent folder holds a `.git` entry and a `uv.lock` file, that
+    parent folder — the installed entry point inside a checkout (for example
+    `<checkout>/.venv/Scripts/safe-mcp.exe`) gets the same HEAD and `uv.lock` comparison as `--project`.
+    Otherwise `None`: a tool installed elsewhere has no checkout to compare, so only the shared checks
+    run. The path is resolved before walking up; nothing is executed. The venv interpreter itself
+    (`python`, `pythonw`, `uv`) is not an entry point: a section run through `sys.executable` names
+    no server checkout by its command.
+    """
     value = _flag_value(args, "--project")
-    return Path(value) if value else None
+    if value:
+        return Path(value)
+    if not command:
+        return None
+    resolved = Path(command).resolve()
+    if not resolved.is_file():
+        return None
+    stem = resolved.stem.lower()
+    if stem == "uv" or stem.startswith("python"):
+        return None
+    scripts, venv = resolved.parent, resolved.parent.parent
+    if scripts.name.lower() not in {"scripts", "bin"} or venv.name.lower() != ".venv":
+        return None
+    checkout = venv.parent
+    if (checkout / ".git").exists() and (checkout / "uv.lock").is_file():
+        return checkout
+    return None
+
+
+def sap2000_checkout_path(args: tuple[str, ...], command: str = "") -> Path | None:
+    """The checkout a sap2000-mcp section launches from: the `--project` value in its `args`
+    (`uv run --project <checkout> sap2000-mcp`, spec 0018 section 4.1), or the checkout holding the
+    installed entry point named by `command`; `None` for an installed-package form outside a checkout."""
+    return standalone_checkout(command, args)
 
 
 def check_sap2000_mcp_build(
@@ -340,8 +374,8 @@ def check_sap2000_mcp_build(
     *,
     product: str | None = None,
 ) -> ServerCheck:
-    """Compare a started sap2000-mcp server and, when the section names a checkout (`--project`), that checkout
-    with the pin (spec 0018 section 4.1 and Q8).
+    """Compare a started sap2000-mcp server and, when the section names a checkout (`--project` or the
+    installed entry point inside a checkout's `.venv`), that checkout with the pin (spec 0018 section 4.1).
 
     With a checkout, its HEAD must equal the pinned commit and its `uv.lock` hash the pinned hash; those causes
     are named first, as in the revit-mcp check. Without one (the installed-package form) only the shared checks
@@ -365,11 +399,11 @@ def check_sap2000_mcp_build(
     return base.model_copy(update={"build": build, "ok": reason is None, "reason": reason})
 
 
-def safe_checkout_path(args: tuple[str, ...]) -> Path | None:
+def safe_checkout_path(args: tuple[str, ...], command: str = "") -> Path | None:
     """The checkout a safe-mcp section launches from: the `--project` value in its `args`
-    (`uv run --project <checkout> safe-mcp`, spec 0017 section 4.1); `None` for the installed-package form."""
-    value = _flag_value(args, "--project")
-    return Path(value) if value else None
+    (`uv run --project <checkout> safe-mcp`, spec 0017 section 4.1), or the checkout holding the
+    installed entry point named by `command`; `None` for an installed-package form outside a checkout."""
+    return standalone_checkout(command, args)
 
 
 def check_safe_mcp_build(
@@ -382,8 +416,8 @@ def check_safe_mcp_build(
     *,
     product: str | None = None,
 ) -> ServerCheck:
-    """Compare a started safe-mcp server and, when the section names a checkout (`--project`), that checkout
-    with the pin (spec 0017 section 4.1, AC4).
+    """Compare a started safe-mcp server and, when the section names a checkout (`--project` or the
+    installed entry point inside a checkout's `.venv`), that checkout with the pin (spec 0017 section 4.1).
 
     With a checkout, its HEAD must equal the pinned commit and its `uv.lock` hash the pinned hash; those causes
     are named first, as in the revit-mcp check. Without one (the installed-package form) only the shared checks

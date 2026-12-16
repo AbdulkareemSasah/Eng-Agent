@@ -1706,6 +1706,58 @@ def test_safe_mcp_pinned_build_reads_the_project_checkout(tmp_path: Path) -> Non
     assert ".git" in no_git
 
 
+def test_safe_mcp_pinned_build_reads_the_entry_point_checkout(tmp_path: Path) -> None:
+    """Lane 20 (spec 0017 section 4.1, AC4): with `command` naming the installed entry point inside a
+    checkout's `.venv` (and no `--project`), the doctor's pinned-build row compares that checkout's
+    HEAD and uv.lock hash with the pin, so the check cannot be skipped by naming the entry point."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
+
+    checkout, head, lock = _git_checkout(tmp_path / "safe-entry-checkout")
+    # The injected allowlist is re-pinned on the throwaway checkout's HEAD, as in the project test.
+    allow = safe_mcp_allowlist().model_copy(update={"sasaah_commit": head})
+    entry = checkout / ".venv" / "Scripts" / "safe-mcp.exe"
+    entry.parent.mkdir(parents=True)
+    entry.write_bytes(b"synthetic safe-mcp entry point")
+    install = tmp_path / "SAFE"
+    install.mkdir()
+    home = tmp_path / "home"
+    (home / ".local" / "state" / "eng" / "locks").mkdir(parents=True)
+    config = tmp_path / "harness.toml"
+    fake = Path(__file__).resolve().parents[1] / "fakes" / "safe_mcp" / "schemas.json"
+    schemas = {tool["name"]: tool["input_schema"] for tool in json.loads(fake.read_text(encoding="utf-8"))["tools"]}
+
+    def which(name: str) -> str | None:
+        return "/usr/bin/uv" if name in {"uv", str(entry)} else None
+
+    def run_with() -> tuple[int, str]:
+        facts = {("safe", "main"): doctor.RoleFacts(dict(schemas), _safe_status_envelope(), None)}
+        deps = _deps(
+            doctor,
+            home,
+            which=which,
+            programs=_Dirs({str(install)}),
+            roles=_Roles(facts),
+            allowlist_for=lambda _adapter: allow,
+            inspector=_Procs({}),
+        )
+        return _run(doctor, config, deps, json_output=False, show_paths=False)
+
+    _write_safe_mcp(config, str(entry), head, lock, "0.1.0", str(install))
+    code, table = run_with()
+    assert code == 0, table
+    assert "ok | safe-mcp pinned build safe |" in table
+
+    # The section pin moves off the checkout HEAD (the allowlist follows the section, so only the
+    # checkout comparison can fail the row).
+    allow = allow.model_copy(update={"sasaah_commit": "0" * 40})
+    _write_safe_mcp(config, str(entry), "0" * 40, lock, "0.1.0", str(install))
+    code, stale_head = run_with()
+    assert code == 1
+    assert "fail | safe-mcp pinned build safe |" in stale_head
+    assert "checkout HEAD" in stale_head
+
+
 @pytest.mark.skipif(
     sys.platform != "win32", reason="Windows only: reads the process token integrity level (B-847); expires 2027-12-31"
 )

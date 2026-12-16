@@ -961,3 +961,126 @@ def test_sap2000_mcp_pins() -> None:
     assert sap2000_checkout_path(("run", "--project", "/srv/sap2000-mcp", "sap2000-mcp")) == Path("/srv/sap2000-mcp")
     assert sap2000_checkout_path(("run", "--project=/srv/sap2000-mcp", "sap2000-mcp")) == Path("/srv/sap2000-mcp")
     assert sap2000_checkout_path(("sap2000-mcp", "--host-mode", "launch")) is None
+
+
+def _entry_point_checkout(base: Path) -> tuple[Path, Path, str, str]:
+    """A throwaway git checkout holding `uv.lock` and an installed entry point in its `.venv`."""
+    from helpers.tasklog_git import git
+
+    base.mkdir(parents=True)
+    (base / "uv.lock").write_bytes(b"# standalone uv.lock fixture\n")
+    identity = ("-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
+    git(base, *identity, "init", "-q")
+    git(base, *identity, "add", "uv.lock")
+    git(base, *identity, "commit", "-q", "-m", "pin")
+    head = git(base, *identity, "rev-parse", "HEAD").strip()
+    lock = hashlib.sha256((base / "uv.lock").read_bytes()).hexdigest()
+    entry = base / ".venv" / "Scripts" / "safe-mcp.exe"
+    entry.parent.mkdir(parents=True)
+    entry.write_bytes(b"")
+    return base, entry, head, lock
+
+
+def test_standalone_checkout_from_the_installed_entry_point(tmp_path: Path) -> None:
+    """Lane 20: naming `<checkout>/.venv/Scripts/safe-mcp.exe` must not skip the checkout pin check —
+    the helper finds the checkout, `--project` still wins, and a tool outside any checkout has none."""
+    from eng_harness.servers._buildcheck import (
+        check_safe_mcp_build,
+        check_sap2000_mcp_build,
+        observe_checkout,
+        safe_checkout_path,
+        sap2000_checkout_path,
+        standalone_checkout,
+    )
+
+    checkout, entry, head, lock = _entry_point_checkout(tmp_path / "checkout")
+    found = standalone_checkout(str(entry), ())
+    assert found == checkout.resolve()
+    assert safe_checkout_path((), str(entry)) == checkout.resolve()
+    assert sap2000_checkout_path((), str(entry)) == checkout.resolve()
+    # `--project` wins when both forms are present, in either spelling.
+    other = tmp_path / "other-checkout"
+    assert standalone_checkout(str(entry), ("run", "--project", str(other), "safe-mcp")) == other
+    assert standalone_checkout(str(entry), ("run", f"--project={other}", "safe-mcp")) == other
+    assert safe_checkout_path(("run", "--project", str(other), "safe-mcp"), str(entry)) == other
+    # An entry point outside any checkout (and a plain file) names no checkout.
+    outside = tmp_path / "elsewhere" / ".venv" / "Scripts" / "safe-mcp.exe"
+    outside.parent.mkdir(parents=True)
+    outside.write_bytes(b"")
+    assert standalone_checkout(str(outside), ()) is None
+    assert safe_checkout_path((), str(outside)) is None
+    plain = tmp_path / "tool.exe"
+    plain.write_bytes(b"")
+    assert standalone_checkout(str(plain), ()) is None
+    # The venv interpreter itself (`sys.executable`) is not an installed entry point.
+    interpreter = checkout / ".venv" / "Scripts" / "python.exe"
+    interpreter.write_bytes(b"")
+    assert standalone_checkout(str(interpreter), ()) is None
+    assert safe_checkout_path((), str(interpreter)) is None
+
+    observed = observe_checkout(checkout)
+    assert (observed.head, observed.lock_sha256) == (head, lock)
+
+    safe_pin = BuildPin(server_commit=head, uv_lock_sha256=lock, version=_SAFE_VERSION)
+    safe_pin = safe_pin.model_copy(
+        update={"sasaah_commit": safe_pin.server_commit, "server_info_version": safe_pin.version}
+    )
+    safe_tools: dict[str, Any] = {
+        "safe_get_server_info": {"type": "object"},
+        "safe_get_model_status": {"type": "object"},
+    }
+    safe_want = BuildExpectation(
+        sasaah_commit=head,
+        also_tested_commits=(),
+        tool_fingerprint=tool_list_fingerprint(safe_tools),
+        tool_names=frozenset(safe_tools),
+        product="SAFE",
+        status_tool="safe_get_server_info",
+    )
+    safe_seen = Observed(
+        exe_sha256="",
+        server_info=types.Implementation(name="safe-mcp", version=_SAFE_VERSION),
+        tools=safe_tools,
+        status={
+            "ok": True,
+            "data": {
+                "server_name": "safe-mcp",
+                "server_version": _SAFE_VERSION,
+                "connected": True,
+                "enabled_toolsets": ["core", "read", "file"],
+            },
+        },
+    )
+    assert check_safe_mcp_build("safe", safe_pin, safe_want, safe_seen, observed).ok is True
+    stale_safe_pin = safe_pin.model_copy(
+        update={"server_commit": OTHER_COMMIT, "sasaah_commit": OTHER_COMMIT}
+    )
+    failed_safe = check_safe_mcp_build("safe", stale_safe_pin, safe_want, safe_seen, observed)
+    assert failed_safe.ok is False
+    assert failed_safe.reason == "checkout HEAD differs from the pinned commit"
+
+    sap_pin = BuildPin(server_commit=head, uv_lock_sha256=lock, version=_REVIT_MCP_VERSION)
+    sap_pin = sap_pin.model_copy(
+        update={"sasaah_commit": sap_pin.server_commit, "server_info_version": sap_pin.version}
+    )
+    sap_want = BuildExpectation(
+        sasaah_commit=head,
+        also_tested_commits=(),
+        tool_fingerprint=tool_list_fingerprint(_SAP2000_MCP_TOOLS),
+        tool_names=frozenset(_SAP2000_MCP_TOOLS),
+        product="SAP2000",
+        status_tool="sap_get_server_info",
+    )
+    sap_seen = Observed(
+        exe_sha256="",
+        server_info=types.Implementation(name="sap2000-mcp", version=_REVIT_MCP_VERSION),
+        tools=dict(_SAP2000_MCP_TOOLS),
+        status={},
+    )
+    assert check_sap2000_mcp_build("sap2000", sap_pin, sap_want, sap_seen, observed).ok is True
+    stale_sap_pin = sap_pin.model_copy(
+        update={"server_commit": OTHER_COMMIT, "sasaah_commit": OTHER_COMMIT}
+    )
+    failed_sap = check_sap2000_mcp_build("sap2000", stale_sap_pin, sap_want, sap_seen, observed)
+    assert failed_sap.ok is False
+    assert failed_sap.reason == "checkout HEAD differs from the pinned commit"
