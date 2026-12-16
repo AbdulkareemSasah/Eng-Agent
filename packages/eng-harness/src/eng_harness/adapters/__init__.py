@@ -113,6 +113,7 @@ from eng_harness.servers._guard import ProcessGuard, StartedInstance
 from eng_harness.servers._hostlock import HostLocks, default_lock_dir
 from eng_harness.servers._launcher import ProcessLauncher
 from eng_harness.servers._procinfo import ProcessIdentity, ProcessInspector
+from eng_harness.servers._session import _min_build_for
 
 
 @dataclass(frozen=True)
@@ -1230,7 +1231,7 @@ class _GenericRunHostPort:
                 ServerCheck(
                     server=self._server,
                     build=build,
-                    min_build=min_builds.get(self._server, ""),
+                    min_build=_min_build_for(min_builds, self._server, "generic-mcp"),
                     fingerprint="",
                     expected_fingerprint="",
                     ok=False,
