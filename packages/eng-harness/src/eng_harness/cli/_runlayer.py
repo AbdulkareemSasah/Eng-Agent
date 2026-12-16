@@ -820,7 +820,7 @@ def draft_basis(
     flow = workflow_for_start(services, workflow)
     if not flow.required_basis or services.basis_fields_of is None:
         return None
-    draft = _build_draft(services.basis_fields_of, flow, template, values)
+    draft = _build_draft(services.basis_fields_of, flow, template, lambda: values)
     return build_setup_view(draft, workflow=flow.name, setup_id=services.ids.new_ulid())
 
 
@@ -904,8 +904,10 @@ def _basis_step(
 
 def _draft(basis_fields_of: BasisFieldsOf, workflow: WorkflowDef[Any, Any], request: StartRequest) -> BasisDraft:
     """The basis draft of a start from its template and values. Raises: `RunRefusedError` for missing fields."""
-    values = request.basis_values if request.basis_values is not None else _engineer_values(request.basis_file)
-    draft = _build_draft(basis_fields_of, workflow, request.template, values)
+    draft = _build_draft(
+        basis_fields_of, workflow, request.template,
+        lambda: request.basis_values if request.basis_values is not None else _engineer_values(request.basis_file),
+    )  # fmt: skip
     if draft.pending:
         raise RunRefusedError(RefusalKind.REFUSED, f"missing required basis fields: {', '.join(draft.pending)}")
     return draft
@@ -913,13 +915,16 @@ def _draft(basis_fields_of: BasisFieldsOf, workflow: WorkflowDef[Any, Any], requ
 
 def _build_draft(
     basis_fields_of: BasisFieldsOf, workflow: WorkflowDef[Any, Any], template: str | None,
-    values: EngineerValues | None,
+    values: Callable[[], EngineerValues | None],
 ) -> BasisDraft:  # fmt: skip
-    """The basis draft of `workflow` from `template` and `values`, missing fields included."""
+    """The basis draft of `workflow` from `template` and `values()`, missing fields included.
+
+    The order is build/v1's: the declaration, then the template, then `values()` (which may read the basis file).
+    """
     fields = basis_fields_of(workflow)
     check_declaration(fields, workflow.required_basis)
     resolved, source = _template(template)
-    return build_draft(fields, resolved, values, (), source=source)
+    return build_draft(fields, resolved, values(), (), source=source)
 
 
 async def _drive(
