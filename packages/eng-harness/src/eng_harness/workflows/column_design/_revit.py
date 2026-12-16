@@ -177,9 +177,9 @@ async def column_revit_update(ctx: Any, inp: ColumnRevitInput) -> ColumnRevitOut
     await ctx.tool("revit_open_model", {"model": revit_key, "path": revit_key})
     before_read = await ctx.tool("revit_read_model_state", {"model": revit_key})
     before_parts = {key: _ref(str(value)) for key, value in before_read.summary.items()}
-    structure_ref = before_parts["structure"]
+    before_structure_ref = before_parts["structure"]
     revit_frames_ref = before_parts["frames"]
-    structure = await _data(ctx, structure_ref)
+    structure = await _data(ctx, before_structure_ref)
     elements = structure.get("elements") or []
     types = structure.get("types") or []
     mapped = await ctx.calc(
@@ -187,7 +187,7 @@ async def column_revit_update(ctx: Any, inp: ColumnRevitInput) -> ColumnRevitOut
         {
             "frames": parts["frames"],
             "elements": revit_frames_ref,
-            "structure": structure_ref,
+            "structure": before_structure_ref,
             "basis": ctx.basis.record_ref(),
         },
     )
@@ -207,7 +207,7 @@ async def column_revit_update(ctx: Any, inp: ColumnRevitInput) -> ColumnRevitOut
             "map": mapped.ref,
             "frames": parts["frames"],
             "sections": parts["sections"],
-            "revit": structure_ref,
+            "revit": before_structure_ref,
             "role_statuses": _role_statuses(structure),
             "revit_placements": revit_frames_ref,
             "changed": _ref(f"{_result_id(inp.design_record)}#/changed"),
@@ -258,16 +258,16 @@ async def column_revit_update(ctx: Any, inp: ColumnRevitInput) -> ColumnRevitOut
         shown,
         kind=ApprovalKind.CHANGE_SET,
     )
-    structure_id = _result_id(structure_ref)
+    structure_id = _result_id(before_structure_ref)
     revit_dirty = False
 
     async def _refresh_structure() -> None:
-        nonlocal structure_ref, structure_id, structure, elements, types, revit_dirty, approval
+        nonlocal structure_id, structure, elements, types, revit_dirty, approval
         refreshed = await ctx.tool("revit_read_model_state", {"model": revit_key})
         refreshed_parts = {key: _ref(str(value)) for key, value in refreshed.summary.items()}
-        structure_ref = refreshed_parts["structure"]
-        structure_id = _result_id(structure_ref)
-        structure = await _data(ctx, structure_ref)
+        refreshed_structure_ref = refreshed_parts["structure"]
+        structure_id = _result_id(refreshed_structure_ref)
+        structure = await _data(ctx, refreshed_structure_ref)
         elements = structure.get("elements") or []
         types = structure.get("types") or []
         revit_dirty = False
@@ -385,7 +385,7 @@ async def column_revit_update(ctx: Any, inp: ColumnRevitInput) -> ColumnRevitOut
         "harness.revit_column_readback",
         {
             "plan": plan.ref,
-            "before": structure_ref,
+            "before": before_structure_ref,
             "after": after_parts["structure"],
             "sections": parts["sections"],
             "basis": ctx.basis.record_ref(),
