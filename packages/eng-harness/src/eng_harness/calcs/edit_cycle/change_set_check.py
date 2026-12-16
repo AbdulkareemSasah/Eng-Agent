@@ -1,11 +1,13 @@
-"""Calc `harness.change_set_check` v1: the change set against the model and the basis (spec 0007 4.4.1, K1 to K7).
+"""Calc `harness.change_set_check` v3: the change set against the model and the basis (spec 0007 4.4.1, K1 to K7).
 
 Purpose: resolve each item's selection to sorted explicit names (K1), check every name (K2), refuse two items on one
 target and property and an item id that is not a page token (K3), check each value's source, unit and bounds (K4), name
 the gap of a refused kind (K5), warn where the engineer changed a property an item also sets (K6), and fail on any
 error (K7).
 Inputs: `change_set` (an answer field or a generated record), the step 3 read set as flat fields (`frames`, `areas`,
-`sections`, `restraints`), `names` (`harness.csi_name_lists/1`), `diff` (the step 4 `harness.model_diff/1`) and `basis`.
+`sections`, `restraints`), `names` (`harness.csi_name_lists/1`, or since version 3 a `model.load_set/1` on an
+etabs-mcp run, whose section and material lists then come from `sections`), `diff` (the step 4
+`harness.model_diff/1`) and `basis`. Version 3 (plan 0013 T12) changes no output for the inputs version 2 took.
 Units: a value is compared exactly in the canonical unit of its quantity kind (the unit of its bounds), converted by
 `eng_contract.units`; the bounds are the `bounds.*` fields of spec 0007 4.8. Resolved values hold references only, each
 pointing at the number: `.../value` of a basis field, `.../value_<suffix>` of an input (K4), so step 8 passes it as the
@@ -20,7 +22,7 @@ from typing import Any, Literal
 
 from eng_contract.errors import ContractError, ErrorCode
 from eng_contract.kinds.basis import DesignBasis
-from eng_contract.kinds.model import AreaPlacements, FramePlacements, JointRestraints, Sections
+from eng_contract.kinds.model import AreaPlacements, FramePlacements, JointRestraints, LoadSet, Sections
 from eng_contract.params import eng_param
 from eng_contract.units import kind_for_field, unit
 from pydantic import BaseModel, ConfigDict
@@ -97,7 +99,9 @@ class CheckInput(CalcInput):
     areas: AreaPlacements = _ref(_AREAS)
     sections: Sections | None = _ref(_SECTIONS, None)
     restraints: JointRestraints = _ref(_JOINTS)
-    names: CsiNameLists = _ref("harness.csi_name_lists/1")
+    names: CsiNameLists | LoadSet = eng_param(
+        ..., ref_capable=True, ref_kinds={"harness.csi_name_lists/1", _LOADS}, engineering_quantity=True
+    )
     diff: ModelDiff = _ref("harness.model_diff/1")
     basis: DesignBasis = _ref("basis.design_basis/1")
 
@@ -144,17 +148,32 @@ class _Check:
         self.claims: dict[tuple[str, tuple[str, ...], str], str] = {}
         self.added: dict[str, set[str]] = {"section": set(), "pattern": set(), "combination": set()}
         frames, areas, names = inp.frames.frames, inp.areas.areas, inp.names
+        if isinstance(names, CsiNameLists):
+            frame_sections, area_sections = set(names.frame_sections), set(names.area_sections)
+            materials, patterns = set(names.materials), set(names.patterns)
+            combinations = set(names.combinations)
+        else:  # version 3 on etabs-mcp: the load set names patterns and combinations; sections name the rest
+            frame_sections = {row.name for row in inp.sections.frame_sections} if inp.sections else set()
+            area_sections = {row.name for row in inp.sections.area_sections} if inp.sections else set()
+            materials = (
+                {row.material for row in inp.sections.frame_sections}
+                | {row.material for row in inp.sections.area_sections}
+                if inp.sections
+                else set()
+            )
+            patterns = {row.name for row in names.patterns}
+            combinations = {row.name for row in names.combinations}
         self.known = {
             "frame": {f.id for f in frames},
             "area": {a.id for a in areas},
             "joint": {r.joint for r in inp.restraints.joints}
             | {j for f in frames for j in (f.i_joint, f.j_joint) if j is not None}
             | {j for a in areas for j in a.joints or ()},
-            "frame_section": set(names.frame_sections),
-            "section": set(names.area_sections),
-            "material": set(names.materials),
-            "pattern": set(names.patterns),
-            "combination": set(names.combinations),
+            "frame_section": frame_sections,
+            "section": area_sections,
+            "material": materials,
+            "pattern": patterns,
+            "combination": combinations,
         }
 
     def issue(self, item: str, code: str, detail: str, *, gap: str | None = None, warn: bool = False) -> None:
@@ -299,7 +318,7 @@ def _conflicts(
 
 @calc(
     id="harness.change_set_check",
-    version=2,
+    version=3,
     output_kind="harness.change_set_check/1",
     title="Change-set check against the model state, the names and the basis bounds",
     method_source="eng-harness spec 0007 §4.4.1 (K1 to K7); 18 §4 step 5",

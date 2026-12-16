@@ -604,6 +604,7 @@ class State:
             self._load_snapshot(dict(control["model"]))
         else:
             self._load_seeded_lengths(seed)
+        self._persisted_model = json.dumps(control.get("model"), sort_keys=True)
 
     def _load_seeded_lengths(self, seed: dict[str, Any]) -> None:
         """Convert boundary-unit seeds to canonical storage (seeds are boundary, like replies).
@@ -757,6 +758,20 @@ class State:
         data = json.loads(path.read_text())
         data["model"] = self._snapshot()
         path.write_text(json.dumps(data))
+        self._persisted_model = json.dumps(data["model"], sort_keys=True)
+
+    def reload_if_edited(self) -> None:
+        """Reload the snapshot when a test edited the control file model between calls (a hand edit in the host)."""
+        if not CONTROL or not self.persist:
+            return
+        data = json.loads(Path(CONTROL).read_text())
+        model = data.get("model")
+        if model is None:
+            return
+        marker = json.dumps(model, sort_keys=True)
+        if marker != getattr(self, "_persisted_model", None):
+            self._load_snapshot(dict(model))
+            self._persisted_model = marker
 
 
 STATE = State()
@@ -3562,6 +3577,7 @@ def _leave_units_changed(fault: dict[str, Any] | None) -> None:
 
 
 def _call(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    STATE.reload_if_edited()
     if name not in TOOLS:
         raise FakeError("INVALID_ARGUMENT", f"Unknown tool: {name}.")
     _check_args(name, args)

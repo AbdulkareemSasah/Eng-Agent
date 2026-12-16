@@ -425,8 +425,8 @@ class RevitColumnReadback(CalcPayload):
         return self
 
 
-class ColumnDesignRecord(_P):
-    """`harness.column_design_record/1` (spec 0013 section 4.2)."""
+class ColumnDesignRecord(CalcPayload):
+    """`harness.column_design_record/1` (spec 0013 section 4.2), stored by its calc (plan 0013 T12)."""
 
     revision: Label
     fingerprint: _Fingerprint

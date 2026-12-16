@@ -49,9 +49,11 @@ class SourceBook:
 
 
 def _registry() -> dict[str, _Renderer]:
+    from eng_harness.report._column_design import register as register_column
     from eng_harness.report._edit_cycle import register  # lazy: _edit_cycle imports this module
 
     register()
+    register_column()
     return _REGISTRY
 
 

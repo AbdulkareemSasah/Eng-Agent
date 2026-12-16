@@ -205,7 +205,11 @@ def test_trace_and_schema() -> None:
         False,
     )
     assert prop["x-eng"]["ref_kinds"] == []
-    assert prop["anyOf"][0]["properties"]["value"]["exclusiveMinimum"] == 0
+    # Version 2: `required` is a quantity object or a bare number in mm (plan 0013 T12); the bound stays on both.
+    branches = prop["anyOf"][0]["anyOf"]
+    assert branches[0] == {"$ref": "#/$defs/Quantity"}
+    assert branches[1]["type"] == "number"
+    assert prop["anyOf"][0]["exclusiveMinimum"] == 0
 
 
 def test_golden_expectations_are_valid_payloads() -> None:

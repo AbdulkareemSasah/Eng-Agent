@@ -631,7 +631,7 @@ def test_etabs_close_only_started(tmp_path: Path, mode: str, visible: bool) -> N
     control = tmp_path / "etabs_control.json"
     control.write_text(json.dumps({"faults": [], "seed": {}}))
     server_workspace = tmp_path / "srvws"
-    flags = ["--toolsets", "core,read"]
+    flags = ["--toolsets", "core,read", "--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"]
     if mode == "launch":
         flags += ["--host-mode", "launch", "--workspace", str(server_workspace)]
     else:

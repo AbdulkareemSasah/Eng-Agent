@@ -458,6 +458,15 @@ L4. The SAFE stage on a prepared copy: load import with its replace semantics, a
 L5. The program comparisons PC-1 of the ACI plan section 4 against SAFE.
 L6. Decision-model suggestions with a real provider after spike S-07 (spec 0009 Q1).
 
+Plan 0013 (column workflow; listed by T14, spec 0013 section 12 items 1 to 8). Nothing here runs in CI. On copies of an owner project, ETABS through etabs-mcp and Revit in an attended session:
+1. A full `column_design` run on ETABS with steel and concrete columns, including the replies of `etabs_get_frame_forces` for the selected combinations and of `etabs_get_design_results` for columns (CW-G1).
+2. A proposal that matches an existing section, applied and read back.
+3. The sign of `P` and the local axes of `M2`, `M3` against `b_mm`, `h_mm` on a non-square column (CW-G9, CW-G10).
+4. A hand edit between cycles.
+5. A `column_revit_update` run in an attended Revit session with the owner's column families (role map, dialogs, new types, assignments, read-back), RV section 12 L3, L6, L8, L12, L14.
+6. Orientation of non-square columns in both models (CW-G7).
+7. A process kill during the Revit writes.
+8. The column-review benchmark (Q11, CA8).
 Plan 0015 T14 (task log; spec 0015 sections 4.5 to 4.7 and 4.10). Nothing here runs in CI. The owner runs
 every command himself in PowerShell from the repository root, with a `harness.toml` holding the `[tasklog]`
 section (spec 0015 4.6). In every item, `$tl` means `uv run --package eng-harness python -m eng_harness.tasklog`:

@@ -29,6 +29,7 @@ from eng_harness.calcs.column_design.column_review import (
     column_review,
 )
 from eng_harness.calcs.column_design.column_select import BASIS_FIELDS, ColumnScope, SelectInput, column_select
+from eng_harness.calcs.column_design.design_record import column_design_record
 from eng_harness.calcs.column_design.revit_readback import revit_column_readback
 from eng_harness.calcs.column_design.revit_update import revit_column_update
 from eng_harness.calcs.column_design.section_match import column_section_match
@@ -200,6 +201,7 @@ def test_registration_and_kinds() -> None:
         column_review,
         column_section_match,
         column_change_set,
+        column_design_record,
         revit_column_update,
         revit_column_readback,
     ) == COLUMN_DESIGN_CALCS

@@ -535,7 +535,7 @@ def test_registration_describe_and_trace(tmp_path: Path) -> None:
     definition = REGISTRY[CALC_ID]
     assert definition is column_demands
     assert (definition.version, definition.output_kind, definition.verification) == (
-        2,
+        3,
         "harness.column_check_items/1",
         "draft",
     )

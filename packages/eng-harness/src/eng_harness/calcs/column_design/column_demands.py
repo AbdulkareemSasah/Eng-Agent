@@ -1,5 +1,8 @@
-"""Calc `harness.column_demands` v2: check items, host-only columns and not-checked reasons (spec 0013 4.4.2,
-E1 to E8; amendment B-649, OQ-Q108, spec Q21).
+"""Calc `harness.column_demands` v3: check items, host-only columns and not-checked reasons (spec 0013 4.4.2,
+E1 to E8; amendment B-649, OQ-Q108, spec Q21). Version 3 (plan 0013 T12): only the layouts and combinations
+engineer answers are `stale_ok`, because they do not depend on the model revision (the workflow reads them once
+and reuses them every cycle, Q24); `sections` and `materials` are model reads and must come from the current
+model revision.
 
 Purpose: for each selected column, build check items for `max_axial_strength`, `axial_flexure_uniaxial` (only when
 symmetric by geometry and layout: `b_mm == h_mm` and `n_bars_b == n_bars_h`, else `AXES_UNDECLARED` `CW-G9`;
@@ -68,7 +71,12 @@ ZERO = Cited(value=0, unit="1", source="Geometry: a bar area or cover distance i
 TWO = Cited(value=2, unit="1", source="Geometry: two opposite faces per direction (b and h), AF CS S1")
 FOUR = Cited(value=4, unit="1", source="Geometry: four corner bars counted twice in 2*n_bars_b + 2*n_bars_h (AF CS S1)")
 VERSION = Cited(
-    value=2, unit="1", source="Calc version 2 of spec 0013 §4.4.2 (B-649); a change of method is a new version"
+    value=3,
+    unit="1",
+    source=(
+        "Calc version 3 of spec 0013 §4.4.2 (plan 0013 T12, Q24): stale_ok only on the layouts and combinations"
+        " answers, which do not depend on the model revision; a change of method is a new version"
+    ),
 )
 CW_G1 = "CW-G1"
 """Gap of the concrete host design verdict (spec 0013 CW-G1; E8)."""
@@ -120,10 +128,17 @@ class DemandsInput(CalcInput):
 
     selection: ColumnSelection = _ref("harness.column_selection/1")
     forces: MemberEnd = _ref("forces.member_end/1")
+    # Sections and materials are model reads: no stale_ok, so they must come from the current model revision
+    # (in the column cycle, the read taken after the analysis). Layouts and combinations below are engineer
+    # answers that do not depend on the model revision, so those two alone are stale_ok.
     sections: Sections = _ref("model.sections/1")
     materials: Materials = _ref("model.materials/1")
-    layouts: ColumnLayout = _ref("basis.engineer_input/1")
-    combinations: Annotated[list[Label], Field(min_length=NONEMPTY)] = _ref("basis.engineer_input/1")
+    layouts: ColumnLayout = eng_param(
+        ..., ref_capable=True, ref_kinds={"basis.engineer_input/1"}, stale_ok=True, engineering_quantity=True
+    )
+    combinations: Annotated[list[Label], Field(min_length=NONEMPTY)] = eng_param(
+        ..., ref_capable=True, ref_kinds={"basis.engineer_input/1"}, stale_ok=True, engineering_quantity=True
+    )
     basis: DesignBasis = _ref("basis.design_basis/1")
 
 
