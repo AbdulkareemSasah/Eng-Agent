@@ -11,6 +11,10 @@ Where to pick up the desktop interface work. Read this file, then `README.md`, `
   implementation is `eng_ui.demo.DemoGateway` (in memory, all values marked demo). One part is real: the read-only scan
   of installed engineering programs (`eng_ui.hosts`).
 - No pull request is open. None may be opened or merged without the owner's yes.
+- Linking branch: `feat/eng-ui-harness-gateway` (from `babff326`). `eng-ui --gateway harness` selects the real gateway
+  (`eng_ui.harness_link.LinkedGateway`, optional extra `eng-ui[harness]`, ADR-0002 Proposed); it serves `workflows()`
+  and `stop_modes()` so far, and every other method refuses with "not linked to the harness yet". The demo stays the
+  default until the real gateway passes the screen tests.
 
 ## Rules (the owner's, on top of AGENTS.md)
 
@@ -32,14 +36,16 @@ Where to pick up the desktop interface work. Read this file, then `README.md`, `
 uv sync
 uv run eng-ui --browser                     # the app on demo data, in the browser
 uv run eng-ui                               # native window (needs pywebview; Windows: WebView2)
-uv run --package eng-ui pytest packages/eng-ui/tests -q
+uv run --package eng-ui --extra harness pytest packages/eng-ui/tests -q
 uv run ruff format packages/eng-ui && uv run ruff check packages/eng-ui
-uv run mypy packages/eng-ui/src packages/eng-ui/tests
+uv run --package eng-ui --extra harness mypy packages/eng-ui/src packages/eng-ui/tests
 uv run --package eng-dev-gate eng-gate check --package eng-ui
 ```
 
-Expected today: 301 tests pass. (This file first said 289: a miscount. The tree at `25dfe25a` collects and passes
-279, and the owner took 279 as the baseline; item 5 below added 22.) The gate fails on two things that are not eng-ui's:
+Expected today: 315 tests pass on `feat/eng-ui-harness-gateway` (301 on `claude/project-thread-nrxa23`). (This file
+first said 289: a miscount. The tree at `25dfe25a` collects and passes 279, and the owner took 279 as the baseline;
+item 5 below added 22.) Every test but `tests/test_harness_link.py` runs with `eng_harness` unimportable, so the demo
+app is proven to run without the harness. The gate fails on two things that are not eng-ui's:
 `imports` (149 IM006 errors in other packages, none in eng-ui) and `secrets` (see open decision 1).
 
 ## What is done (on demo data)
@@ -94,6 +100,16 @@ Expected today: 301 tests pass. (This file first said 289: a miscount. The tree 
 4. Bundled font files under `static/fonts/` (OFL): whether they count as vendor files under A11.
 5. Whether the interface ships as `packages/eng-ui` (today) or an `eng-harness[ui]` extra.
 6. The items in "Gaps that need a spec or ADR first" above.
+7. ADR-0002 (eng-harness as the optional `harness` extra) is `Proposed`; it does not decide 5.
+8. How the interface's modes (dry run, trial, production) map to the harness's `PermissionMode` and `RunClass`: no
+   spec pairs them, so the linked `start_run` waits for this.
+
+## Decisions taken by the coordinator for the owner to confirm (2026-12-16, owner away)
+
+- Stop choices: the gateway states the stop modes it supports (`stop_modes()`) and the run screen offers only those.
+  The demo still pauses and cancels; the linked gateway only pauses, since the harness has no cancel, and refuses a
+  cancel with a message that says so.
+- The demo's refusal messages stay in English, as harness text is not translated by design.
 
 ## Where things are
 
