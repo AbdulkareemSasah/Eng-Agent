@@ -623,16 +623,14 @@ class SapRunHostPort:
         errors = sum(issue.severity is Severity.ERROR for issue in sap_check.issues)
         warnings = sum(issue.severity is Severity.WARNING for issue in sap_check.issues)
         infos = sum(issue.severity is Severity.INFO for issue in sap_check.issues)
-        payload = ContractModelCheck(
-            summary=CheckModelSummary(errors=errors, warnings=warnings, infos=infos, clean=errors == 0),
-            issues=sap_check.issues,
-        ).model_dump(mode="json")
+        summary = CheckModelSummary(errors=errors, warnings=warnings, infos=infos, clean=errors == 0)
+        payload = ContractModelCheck(summary=summary, issues=sap_check.issues).model_dump(mode="json")
         return make_envelope(
             self._store,
             tool="sap2000-mcp/sap_check_model",
             kind="issues.model_check/1",
             payload=payload,
-            summary={},
+            summary=summary.model_dump(mode="json"),
             reply={"ok": True},
             check=self._check,
             host=None,
@@ -718,13 +716,20 @@ class _SapBinder:
             held = await self._host.locate(model)
             if held is None or held.pid is None:
                 raise _not_open()
-            target_pid = held.pid
-            owned = self._host.owns(held.instance_id)
-        else:
-            instance = await self._host.ensure_launched()
-            target_pid = instance.pid
-            owned = self._host.owns(instance.instance_id)
-        return Binding(target=HostTarget(product=self._product, pid=target_pid), owned=owned)
+            state = await self._host.model_state(model, held.instance_id)
+            if state.model_id is None or state.revision is None:
+                raise _not_open()
+            return Binding(
+                target=HostTarget(product=self._product, pid=held.pid),
+                host=HostInfo(
+                    program=self._product.lower(), version="", model_id=state.model_id, model_revision=state.revision
+                ),
+                owned=self._host.owns(held.instance_id),
+            )
+        instance = await self._host.ensure_launched()
+        return Binding(
+            target=HostTarget(product=self._product, pid=instance.pid), owned=self._host.owns(instance.instance_id)
+        )
 
     def revision(self, model_id: str) -> int | None:
         state = self._states.get(model_id)
@@ -960,7 +965,7 @@ class SafeRunHostPort:
             tool="safe-mcp/safe_check_model",
             kind="issues.model_check/1",
             payload=ModelCheck(summary=summary, issues=issues).model_dump(mode="json"),
-            summary={},
+            summary=summary.model_dump(mode="json"),
             reply={"ok": True},
             check=self._check,
             host=None,
@@ -1056,13 +1061,20 @@ class _SafeBinder:
             held = await self._host.locate(model)
             if held is None or held.pid is None:
                 raise _not_open()
-            target_pid = held.pid
-            owned = self._host.owns(held.instance_id)
-        else:
-            instance = await self._host.ensure_launched()
-            target_pid = instance.pid
-            owned = self._host.owns(instance.instance_id)
-        return Binding(target=HostTarget(product=self._product, pid=target_pid), owned=owned)
+            state = await self._host.model_state(model, held.instance_id)
+            if state.model_id is None or state.revision is None:
+                raise _not_open()
+            return Binding(
+                target=HostTarget(product=self._product, pid=held.pid),
+                host=HostInfo(
+                    program=self._product.lower(), version="", model_id=state.model_id, model_revision=state.revision
+                ),
+                owned=self._host.owns(held.instance_id),
+            )
+        instance = await self._host.ensure_launched()
+        return Binding(
+            target=HostTarget(product=self._product, pid=instance.pid), owned=self._host.owns(instance.instance_id)
+        )
 
     def revision(self, model_id: str) -> int | None:
         state = self._states.get(model_id)
