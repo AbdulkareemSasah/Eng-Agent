@@ -22,6 +22,7 @@ from typing import Any
 import anyio
 from eng_contract.store import Workspace
 
+from eng_harness.adapters.etabs_mcp._session_ops import host_mode
 from eng_harness.adapters.generic_mcp import GenericProfile
 from eng_harness.cli._runlayer import list_runs, open_journal
 from eng_harness.doctor import (
@@ -32,12 +33,19 @@ from eng_harness.doctor import (
     _standalone_fingerprint,
 )
 from eng_harness.errors import ToolFailed
-from eng_harness.servers import ServersConfig
+from eng_harness.servers import ServerConfig, ServersConfig
 from eng_harness.servers._buildcheck import tool_list_fingerprint
 from eng_harness.servers._launcher import ProcessLauncher
 from eng_harness.servers._session import ServerManager
 
 _GENERIC = "generic-mcp"
+_ETABS = "etabs-mcp"
+# safe-mcp and sap2000-mcp: their config model refuses any section without `--host-mode launch` and any
+# `--host-instance` (servers/_config.py; specs 0017 and 0018 section 4.1), so a valid section always launches.
+_ALWAYS_LAUNCH = ("safe-mcp", "sap2000-mcp")
+ATTACH_REFUSAL = (
+    "a server that attaches to a running program cannot be tested from here: a run could bind the same instance"
+)
 
 
 class ServerProbeRefusedError(Exception):
@@ -73,6 +81,23 @@ class ServerProbe:
     roles: tuple[RoleProbe, ...]
 
 
+def attach_refusal(server: ServerConfig) -> str | None:
+    """Why `server` may not be probed, or `None` when it may (lane 22: the conservative side for tonight).
+
+    A probe's server could bind the same running instance a run binds, and no lock taken by a tools/list stops that,
+    so a server that attaches to a running program is refused. The mode is read from each adapter's own rules:
+    generic-mcp has no host program; etabs-mcp's own `host_mode(args)`; safe-mcp and sap2000-mcp always launch (their
+    config model). Every other adapter (CSI, Revit, IDEA) attaches to a running program or its mode cannot be told
+    from the configuration, and is refused. The proper fix, an adapter-level hook that names the instance a server
+    binds so that the probe can take the run's own host lock, is a gap for the owner.
+    """
+    if server.adapter == _GENERIC or server.adapter in _ALWAYS_LAUNCH:
+        return None
+    if server.adapter == _ETABS and host_mode(server.args) == "launch":
+        return None
+    return ATTACH_REFUSAL
+
+
 def probe_server(
     workspace: Workspace, config: ServersConfig, name: str, *, timeout_s: float,
     launcher: ProcessLauncher | None = None,
@@ -83,11 +108,15 @@ def probe_server(
     `profile_for` finds a generic-mcp section's profile (doctor's lookup of the packaged profiles by default).
 
     Raises:
-        ServerProbeRefusedError: no such section, or a live run of `workspace` lists the server in its header.
+        ServerProbeRefusedError: no such section, a server that attaches to a running program (`attach_refusal`), or
+            a live run of `workspace` that lists the server in its header.
     """
     server = config.servers.get(name)
     if server is None:
         raise ServerProbeRefusedError(f"there is no server section {name!r}")
+    refusal = attach_refusal(server)
+    if refusal is not None:
+        raise ServerProbeRefusedError(refusal)
     _refuse_in_use(workspace, name)
     alone = config.model_copy(update={"servers": {name: server}, "model_servers": {}})  # this section only
     with tempfile.TemporaryDirectory(prefix="eng-server-test-") as folder:
@@ -144,4 +173,6 @@ def _role(name: str, role: str, facts: RoleFacts, profile: GenericProfile | None
     return RoleProbe(role, tuple(tools), fingerprint, row.status != "ok", row.detail)
 
 
-__all__ = ["RoleProbe", "ServerProbe", "ServerProbeRefusedError", "probe_server"]
+__all__ = [
+    "ATTACH_REFUSAL", "RoleProbe", "ServerProbe", "ServerProbeRefusedError", "attach_refusal", "probe_server",
+]  # fmt: skip
