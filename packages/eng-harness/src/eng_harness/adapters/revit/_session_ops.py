@@ -120,6 +120,26 @@ class RevitHostPort:
         """The identity store used for `derived_from` lineage (ADR-0032)."""
         return self._identity
 
+    def _persist(self) -> None:
+        """Persist bindings for run-scoped host ports."""
+
+    def confirm_open(self, model_key: str, bound: Path, body: Mapping[str, Any]) -> HostInfo:
+        """Check an open reply, bind the document, persist, and return its host identity."""
+        self._check_open_reply(body, bound)
+        resolved = self._identity.resolve(bound)
+        instance = self._bind_file(model_key, bound, resolved.model_id)
+        self._instances[instance.instance_id] = instance
+        self._persist()
+        return HostInfo(program="revit", version="", model_id=resolved.model_id, model_revision=resolved.revision)
+
+    def bind_reconciled_open(self, model_key: str, bound: Path) -> HostInfo:
+        """Bind a document whose open was reconciled as applied, persist, and return its host identity."""
+        resolved = self._identity.resolve(bound)
+        instance = self._bind_file(model_key, bound, resolved.model_id)
+        self._instances[instance.instance_id] = instance
+        self._persist()
+        return HostInfo(program="revit", version="", model_id=resolved.model_id, model_revision=resolved.revision)
+
     async def preflight(self, min_builds: Mapping[str, str]) -> list[ServerCheck]:
         return await self._sessions.preflight(min_builds)
 
