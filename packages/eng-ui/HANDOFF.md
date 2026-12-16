@@ -12,9 +12,14 @@ Where to pick up the desktop interface work. Read this file, then `README.md`, `
   of installed engineering programs (`eng_ui.hosts`).
 - No pull request is open. None may be opened or merged without the owner's yes.
 - Linking branch: `feat/eng-ui-harness-gateway` (from `babff326`). `eng-ui --gateway harness` selects the real gateway
-  (`eng_ui.harness_link.LinkedGateway`, optional extra `eng-ui[harness]`, ADR-0002 Proposed); it serves `workflows()`
-  and `stop_modes()` so far, and every other method refuses with "not linked to the harness yet". The demo stays the
-  default until the real gateway passes the screen tests.
+  (`eng_ui.harness_link.LinkedGateway`, optional extra `eng-ui[harness]`, ADR-0002 Proposed) over lane 22's public
+  harness surface. It serves runs (start, resume, pause, readers, approvals, inputs, sign-off, all bound to the hash
+  the screen drew), workflows and the design basis, the shell's reads, and the setup writes through
+  `eng_harness.settings` (keys in the credential store only). What the harness lacks is refused in words; the rest
+  refuses with "not linked to the harness yet", and the screens show that note in place. A whole run is tested through
+  the screens over `eng_harness.testing`. The demo stays the default.
+- Known limit: a server argument is shown only when the engineer presses Show arguments for that server, and a value
+  that names no credential (a positional secret) is then visible, since it cannot be told apart from any other value.
 
 ## Rules (the owner's, on top of AGENTS.md)
 
@@ -42,7 +47,7 @@ uv run --package eng-ui --extra harness mypy packages/eng-ui/src packages/eng-ui
 uv run --package eng-dev-gate eng-gate check --package eng-ui
 ```
 
-Expected today: 315 tests pass on `feat/eng-ui-harness-gateway` (301 on `claude/project-thread-nrxa23`). (This file
+Expected today: 374 tests pass on `feat/eng-ui-harness-gateway` (301 on `claude/project-thread-nrxa23`). (This file
 first said 289: a miscount. The tree at `25dfe25a` collects and passes 279, and the owner took 279 as the baseline;
 item 5 below added 22.) Every test but `tests/test_harness_link.py` runs with `eng_harness` unimportable, so the demo
 app is proven to run without the harness. The gate fails on two things that are not eng-ui's:
@@ -110,6 +115,10 @@ app is proven to run without the harness. The gate fails on two things that are 
   The demo still pauses and cancels; the linked gateway only pauses, since the harness has no cancel, and refuses a
   cancel with a message that says so.
 - The demo's refusal messages stay in English, as harness text is not translated by design.
+- Server values: a linked server entry carries variable names only and no argument value; arguments are revealed per
+  server on request, held only by the open editor, and a save keeps every value left unchanged byte-identical.
+- Server secrets, profile and tool-declaration edits, re-pinning, dry run, retry and take-over stay refused when
+  linked, as lane 22's gap list records.
 
 ## Where things are
 
