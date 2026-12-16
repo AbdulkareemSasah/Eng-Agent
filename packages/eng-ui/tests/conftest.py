@@ -11,7 +11,9 @@ from eng_ui.demo import DemoGateway
 from eng_ui.gateway import PermissionMode
 
 SECTIONS = ("code", "model", "run")
-HARNESS_TESTS = frozenset({"test_harness_link.py"})  # the only tests that may import eng_harness (ADR-0002)
+HARNESS_TESTS = frozenset(
+    {"test_harness_link.py", "test_harness_runs.py"}
+)  # the only tests that may import eng_harness (ADR-0002)
 Starter = Callable[..., str]
 
 
