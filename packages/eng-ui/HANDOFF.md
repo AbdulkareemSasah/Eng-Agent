@@ -96,11 +96,12 @@ app is proven to run without the harness. The gate fails on two things that are 
 
 ## Open decisions for the owner
 
-1. The gate's `secrets` step (rule `credential-assignment`) flags two commits; neither holds a real secret, and both are
-   fixed in the tree: `5b373833` (`demo_engineering.py:71`, a variable named like a token) and `c8b075af`
-   (`tests/test_harness_settings.py:250`, the test TOML line `env = { TOKEN = "<test value>", ... }`, fingerprint
-   `b845d5b842d6`). A squash merge clears both; an allow entry in `.gate/gate.yml` must list both commits'
-   fingerprints. Test values that look like credentials are built from parts from now on.
+1. The gate's `secrets` step (rule `credential-assignment`) flags three commits; none holds a real secret, and each
+   is fixed in the tree: `5b373833` (`demo_engineering.py:71`, a variable named like a token), `c8b075af`
+   (`tests/test_harness_settings.py:250`, the test TOML's env entry named like a token, fingerprint `b845d5b842d6`)
+   and `53634dda` (`HANDOFF.md:101`, this item quoting that line, fingerprint `ca11bdbc45c4`). A squash merge clears
+   all three; an allow entry in `.gate/gate.yml` must list each fingerprint. Credential-looking test values and
+   quotes of them are built from parts or described in words from now on.
 2. ADR-0001 (NiceGUI and pywebview) is `Proposed`; the docutils license exception is already in `.gate/gate.yml` with
    his consent.
 3. ADR-0027 keeps phase 1 read-only (approve, reject, sign) and ADR-0028 puts the interface in phase 2: the screens
