@@ -7,7 +7,8 @@ and prove the other section was never called.
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import anyio
 import pytest
@@ -19,7 +20,8 @@ from pydantic import JsonValue
 
 from eng_harness import adapters
 from eng_harness.adapters import build_ports
-from eng_harness.adapters._routing import RoutedHostPort, RoutedToolPort
+from eng_harness.adapters._routing import RoutedHostPort, RoutedToolPort, adapter_extensions, route_models
+from eng_harness.adapters.generic_mcp._profile import load_profile
 from eng_harness.ctx import Preview, PreviewItem
 from eng_harness.errors import NotImplementedGap
 from eng_harness.ports import (
@@ -33,6 +35,7 @@ from eng_harness.ports import (
     UnitsState,
 )
 from eng_harness.servers import ConfigError, ServersConfig
+from eng_harness.servers._config import ServerConfig
 
 _Obj = Mapping[str, JsonValue]
 FAKE = Path(__file__).resolve().parents[2] / "fakes" / "generic_mcp"
@@ -550,3 +553,68 @@ def test_build_ports_two_sections_refuses_with_the_gap_message(
     assert "revit" in message
     assert "assembling one run over several sections is not yet specified" in message
     assert "docs/build/proposals/multi-server-runs.md" in message
+
+
+def _section(adapter: str, product: str = "") -> ServerConfig:
+    return cast(ServerConfig, SimpleNamespace(adapter=adapter, product=product))
+
+
+def test_adapter_extensions_table() -> None:
+    """Lane 18: each adapter claims its model extensions; generic-mcp claims its profile's session extensions."""
+    assert adapter_extensions("etabs-mcp") == frozenset({".edb"})
+    assert adapter_extensions("safe-mcp") == frozenset({".fdb"})
+    assert adapter_extensions("sap2000-mcp") == frozenset({".sdb"})
+    assert adapter_extensions("revit-mcp") == frozenset({".rvt"})
+    assert adapter_extensions("idea-statica-mcp") == frozenset({".ideacon"})
+    assert adapter_extensions("sasaah-csi-mcp", "ETABS") == frozenset({".edb"})
+    assert adapter_extensions("sasaah-csi-mcp", "SAFE") == frozenset({".fdb"})
+    assert adapter_extensions("sasaah-csi-mcp", "SAP2000") == frozenset({".sdb"})
+    assert adapter_extensions("sasaah-revit-mcp", "Revit") == frozenset({".rvt"})
+    assert adapter_extensions("sasaah-idea-mcp", "IDEA") == frozenset({".ideacon"})
+    assert adapter_extensions("generic-mcp") == frozenset()
+    profile = load_profile((FAKE / "profile.toml").read_text(encoding="utf-8"), "profile.toml")
+    assert adapter_extensions("generic-mcp", profile=profile) == frozenset({".dxf", ".dwg"})
+    assert adapter_extensions("no-such-adapter") == frozenset()
+
+
+def test_route_models_by_extension_case_insensitively() -> None:
+    """Lane 18: the one section claiming a file's extension owns the model, whatever the extension's case."""
+    servers = {"etabs_mcp": _section("etabs-mcp", "ETABS"), "safe": _section("safe-mcp", "SAFE")}
+    files = {"tower": Path("tower.EDB"), "footing": Path("footing.Fdb")}
+    assert route_models(files, servers, {}, {}) == {"tower": "etabs_mcp", "footing": "safe"}
+
+
+def test_route_models_generic_by_profile_extensions() -> None:
+    """Lane 18: a generic-mcp section claims its profile's native and import extensions."""
+    profile = load_profile((FAKE / "profile.toml").read_text(encoding="utf-8"), "profile.toml")
+    servers = {"dxf": _section("generic-mcp"), "safe": _section("safe-mcp", "SAFE")}
+    routed = route_models({"plan": Path("plan.DXF"), "old": Path("old.dwg")}, servers, {}, {"dxf": profile})
+    assert routed == {"plan": "dxf", "old": "dxf"}
+
+
+def test_route_models_override_wins_over_extension() -> None:
+    """Lane 18: `[model_servers]` names the section even when the extension claims another (or none)."""
+    servers = {"etabs_mcp": _section("etabs-mcp", "ETABS"), "safe": _section("safe-mcp", "SAFE")}
+    routed = route_models(
+        {"tower": Path("tower.EDB"), "odd": Path("odd.bin")},
+        servers,
+        {"tower": "safe", "odd": "etabs_mcp"},
+        {},
+    )
+    assert routed == {"tower": "safe", "odd": "etabs_mcp"}
+
+
+def test_route_models_zero_or_several_claimants_refused() -> None:
+    """Lane 18: no claimant or two claimants is a `ConfigError` on `files.<key>`; nothing is guessed."""
+    servers = {"etabs_mcp": _section("etabs-mcp", "ETABS"), "csi": _section("sasaah-csi-mcp", "ETABS")}
+    with pytest.raises(ConfigError) as unclaimed:
+        route_models({"mystery": Path("mystery.xyz")}, servers, {}, {})
+    assert unclaimed.value.key == "files.mystery"
+    with pytest.raises(ConfigError) as ambiguous:
+        route_models({"tower": Path("tower.edb")}, servers, {}, {})
+    assert ambiguous.value.key == "files.tower"
+    assert "etabs_mcp" in str(ambiguous.value)
+    assert "csi" in str(ambiguous.value)
+    with pytest.raises(ConfigError) as unknown_override:
+        route_models({"tower": Path("tower.edb")}, servers, {"tower": "sap"}, {})
+    assert unknown_override.value.key == "files.tower"

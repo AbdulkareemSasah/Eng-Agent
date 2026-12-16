@@ -9,7 +9,7 @@ refuses several sections until the owner chooses how they are assembled.
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from eng_contract.envelope import Envelope
 from eng_contract.errors import ContractError, ErrorCode
@@ -29,11 +29,94 @@ from eng_harness.ports import (
     ToolPort,
     UnitsState,
 )
+from eng_harness.servers._config import ConfigError
 
-__all__ = ["RoutedHostPort", "RoutedToolPort"]
+if TYPE_CHECKING:
+    from eng_harness.adapters.generic_mcp._profile import GenericProfile
+    from eng_harness.servers._config import ServerConfig
+
+__all__ = ["RoutedHostPort", "RoutedToolPort", "adapter_extensions", "route_models"]
 
 _Obj = Mapping[str, JsonValue]
 _PROPOSAL = "docs/build/proposals/multi-server-runs.md"
+
+# Model file extensions by adapter (lane 18; extensions compare case-insensitively). Sources: etabs-mcp `.edb`
+# (spec 0016), safe-mcp `.fdb` (spec 0017), sap2000-mcp `.sdb` (spec 0018), revit-mcp `.rvt` (spec 0019),
+# idea-statica-mcp `.ideacon` (spec 0020), the CSI products' profiles ETABS `.EDB` / SAFE `.FDB` / SAP2000 `.SDB`
+# (spec 0008 section 4.1, spec 0012 section 4.3; `adapters/csi/products/`), sasaah-revit-mcp `.rvt` (spec 0011)
+# and sasaah-idea-mcp `.ideacon` (spec 0014). generic-mcp claims its profile's `[session]` extensions instead
+# (spec 0022 section 4.10; `adapter_extensions` below).
+_ADAPTER_EXTENSIONS: Mapping[str, frozenset[str]] = {
+    "etabs-mcp": frozenset({".edb"}),
+    "safe-mcp": frozenset({".fdb"}),
+    "sap2000-mcp": frozenset({".sdb"}),
+    "revit-mcp": frozenset({".rvt"}),
+    "idea-statica-mcp": frozenset({".ideacon"}),
+}
+_CSI_PRODUCT_EXTENSIONS: Mapping[str, str] = {"ETABS": ".edb", "SAFE": ".fdb", "SAP2000": ".sdb"}
+
+
+def adapter_extensions(adapter: str, product: str = "", profile: GenericProfile | None = None) -> frozenset[str]:
+    """The model file extensions `adapter` (for `product`) claims, lower-case with the dot; empty when it claims none.
+
+    A generic-mcp section claims the native and import extensions of its profile's `[session]` table, and none
+    without one.
+    """
+    if adapter == "generic-mcp":
+        session = profile.session if profile is not None else None
+        if session is None:
+            return frozenset()
+        return frozenset(ext.lower() for ext in (*session.native_extensions, *session.import_extensions))
+    if adapter == "sasaah-csi-mcp":
+        extension = _CSI_PRODUCT_EXTENSIONS.get(product)
+        return frozenset({extension}) if extension is not None else frozenset()
+    if adapter == "sasaah-revit-mcp":
+        return frozenset({".rvt"})
+    if adapter == "sasaah-idea-mcp":
+        return frozenset({".ideacon"})
+    return _ADAPTER_EXTENSIONS.get(adapter, frozenset())
+
+
+def route_models(
+    files: Mapping[str, Path],
+    servers: Mapping[str, ServerConfig],
+    model_servers: Mapping[str, str],
+    profiles: Mapping[str, GenericProfile | None],
+) -> dict[str, str]:
+    """Map each model key of `files` to its server section (lane 18): the `[model_servers]` override when given,
+    else the one section claiming the file's extension (case-insensitive; a `@copy` suffix does not hide it).
+
+    Raises:
+        ConfigError: `files.<key>` when no section claims the extension, several do, or the override names no
+            section. Nothing is guessed.
+    """
+    routed: dict[str, str] = {}
+    for key, path in files.items():
+        override = model_servers.get(key)
+        if override is not None:
+            if override not in servers:
+                raise ConfigError(
+                    f"files.{key}", f"model server section {override!r} is not one of the server sections"
+                )
+            routed[key] = override
+            continue
+        suffix = Path(path).suffix.lower()
+        if suffix.endswith("@copy"):
+            suffix = suffix[: -len("@copy")]
+        candidates = [
+            name
+            for name, section in servers.items()
+            if suffix and suffix in adapter_extensions(section.adapter, section.product, profiles.get(name))
+        ]
+        if len(candidates) != 1:
+            claimed = ", ".join(candidates) or "none"
+            raise ConfigError(
+                f"files.{key}",
+                f"model {key!r} extension {suffix or '(none)'} is claimed by {len(candidates)} server sections "
+                f"({claimed}); name its section in [model_servers]",
+            )
+        routed[key] = candidates[0]
+    return routed
 
 
 class RoutedToolPort:
