@@ -7,15 +7,18 @@ types and designs nothing; every other method still refuses through `NotLinkedGa
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import os
+from collections.abc import Mapping, Sequence
 from importlib import resources
 from pathlib import Path
+from typing import ClassVar
 
+from eng_harness import runs
 from eng_harness.block import WorkflowDef, discover
 from eng_harness.templates import TemplateRepository
 
 from eng_ui.gateway import GatewayError, StopMode, WorkflowOption
-from eng_ui.not_linked import NotLinkedGateway, not_linked
+from eng_ui.not_linked import NotLinkedGateway
 
 
 def _shipped_templates() -> tuple[str, ...]:
@@ -26,16 +29,37 @@ def _shipped_templates() -> tuple[str, ...]:
 
 
 class LinkedGateway(NotLinkedGateway):
-    """`HarnessGateway` over eng-harness. Served so far: `workflows` (docs/linking.md item 3) and `stop_modes`."""
+    """`HarnessGateway` over eng-harness. Served so far: `workspace`, `workflows` (docs/linking.md item 3),
+    `stop_modes` and `request_stop` (item 1, over `eng_harness.runs`)."""
+
+    STOP_ORIGIN: ClassVar[runs.StopOrigin] = "interface"  # who asks, in stop.json (spec 0006 4.4.8)
+
+    def __init__(self, environ: Mapping[str, str] | None = None) -> None:
+        """``environ`` names the workspace (``ENG_WORKSPACE``) as for the command line; the process's by default."""
+        self._environ = dict(os.environ if environ is None else environ)
+        self._services = runs.production_services()  # the command line's collaborators: the same clock and ids
+
+    def workspace(self) -> str:
+        try:
+            return str(runs.open_workspace(self._environ).root)
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
 
     def stop_modes(self) -> tuple[StopMode, ...]:
         """The harness pauses a run at its next safe point (spec 0006 4.4.8); it has no cancel."""
         return (StopMode.PAUSE,)
 
     def request_stop(self, run_id: str, mode: StopMode) -> None:
+        """Ask the run to pause at its next safe point; the harness writes ``stop.json`` only while the run is live."""
         if mode is not StopMode.PAUSE:
             raise GatewayError("the harness cannot cancel a run; pause it at a safe point instead")
-        raise not_linked("request_stop")
+        try:
+            workspace = runs.open_workspace(self._environ)
+            outcome = runs.request_stop(workspace, run_id, self._services.clock, by=self.STOP_ORIGIN)
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        if outcome is runs.StopOutcome.NOT_RUNNING:
+            raise GatewayError("the run is not running, so there is nothing to pause")
 
     def workflows(self) -> Sequence[WorkflowOption]:
         """The shipped workflows of the harness registry, each offered with every shipped template.
