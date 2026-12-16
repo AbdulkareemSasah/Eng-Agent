@@ -8,6 +8,7 @@ types and designs nothing; every other method still refuses through `NotLinkedGa
 from __future__ import annotations
 
 import asyncio
+import io
 import itertools
 import json
 import os
@@ -23,7 +24,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, ClassVar, Literal, cast
 
-from eng_harness import answers, providers, runs, server_probe, settings
+from eng_harness import answers, doctor, providers, runs, server_probe, settings
 from eng_harness.basis import (
     BasisInvalid,
     BasisSetupAnswer,
@@ -51,18 +52,23 @@ from eng_harness.settings import SettingsFile
 from eng_harness.templates import TemplateInvalid
 from pydantic import JsonValue, SecretStr
 
+from eng_ui.demo_system import Scanner
 from eng_ui.gateway import (
+    AboutView,
     ApprovalView,
     BasisSection,
     BasisValue,
+    Component,
     Confirm,
     ConnectionView,
     ConnState,
     DecisionsView,
+    DoctorRow,
     FieldKind,
     GatewayError,
     InputField,
     InputRequestView,
+    InstalledProgram,
     LinkState,
     Notice,
     NoticeKind,
@@ -78,6 +84,7 @@ from eng_ui.gateway import (
     RunSummary,
     ServerDraft,
     ServerEntry,
+    ServerStatus,
     SettingsView,
     SetupState,
     StepState,
@@ -89,6 +96,15 @@ from eng_ui.gateway import (
 from eng_ui.gateway import StepView as ScreenStep
 from eng_ui.not_linked import NotLinkedGateway
 from eng_ui.projects import ProjectView
+from eng_ui.version import app_version
+
+
+def _version_of(distribution: str) -> str:
+    """An installed distribution's version, or "" when this copy has no metadata for it."""
+    try:
+        return version(distribution)
+    except PackageNotFoundError:
+        return ""
 
 
 def _harness_version() -> str:
@@ -630,6 +646,7 @@ class LinkedGateway(NotLinkedGateway):
         environ: Mapping[str, str] | None = None,
         *,
         credentials: CredentialStore | None = None,
+        scanner: Scanner | None = None,
         services: runs.RunServices | None = None,
         run_input: Callable[[str, str], Mapping[str, Any]] | None = None,
         report: bool = True,
@@ -643,6 +660,8 @@ class LinkedGateway(NotLinkedGateway):
         """
         self._environ = dict(os.environ if environ is None else environ)
         self._credentials: CredentialStore = credentials or KeyringCredentialStore()
+        self._scanner = scanner  # eng_ui.hosts' read-only scan of this computer (main passes it)
+        self._programs: tuple[InstalledProgram, ...] | None = None
         self._services: runs.RunServices = services or runs.production_services()
         self._run_input = run_input or _default_run_input(self._services)
         self._report = report
@@ -958,6 +977,56 @@ class LinkedGateway(NotLinkedGateway):
             settings.save_server(current, draft.name, table)
         except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
+
+    def programs(self) -> Sequence[InstalledProgram]:
+        """The programs found on this computer by the last scan (a scan when there was none); never demo programs."""
+        if self._programs is None:
+            return self.scan_programs()
+        states = {s.name: s.state for s in self.servers()} if self._config_path() is not None else {}
+        return tuple(replace(p, server_state=states.get(p.server, ConnState.UNCHECKED)) for p in self._programs)
+
+    def scan_programs(self) -> Sequence[InstalledProgram]:
+        """Read this computer's installed programs again (eng_ui.hosts reads the registry only, it starts nothing)."""
+        found = tuple(self._scanner()) if self._scanner is not None else ()
+        self._programs = tuple(InstalledProgram(f.program, f.version, f.path, "this computer", f.server) for f in found)
+        return self.programs()
+
+    def check_servers(self) -> Sequence[ServerStatus]:
+        """Refused: testing a server may start its host program, so each is tested on request from its own page."""
+        raise GatewayError(
+            "servers are tested one at a time from their own page, as testing one may start its host program"
+        )
+
+    def doctor(self) -> Sequence[DoctorRow]:
+        """The harness's doctor over harness.toml, without starting any server (`no_servers`); read only."""
+        path = self._config_path()
+        out = io.StringIO()
+        try:
+            doctor.run(path, json_output=True, show_paths=False, out=out, env=self._environ, no_servers=True)
+            checks = json.loads(out.getvalue())["checks"]
+        except (ConfigError, runs.ContractError, ValueError, KeyError) as exc:
+            raise GatewayError(str(exc)) from exc
+        states = {"ok": "ok", "warn": "warn", "fail": "error"}
+        return [
+            DoctorRow(
+                area="harness", name=str(c["name"]), state=states.get(str(c["status"]), "idle"), detail=str(c["detail"])
+            )
+            for c in checks
+        ]
+
+    def about(self) -> AboutView:
+        """This copy and the harness it runs with: versions, the configuration, and where runs and their logs live."""
+        root = Path(self.workspace()).resolve()
+        path = self._config_path()
+        parts = ("eng-harness", "eng-contract", "eng-ui")
+        return AboutView(
+            app_version=app_version(),
+            engine_version=_harness_version(),
+            config_path=str(path.resolve()) if path is not None else "",
+            data_folder=str(root),
+            log_folder=str(root / "runs"),  # each run's journal and logs are in its folder under runs/
+            components=tuple(Component(name, _version_of(name)) for name in parts),
+        )
 
     def reveal_server_args(self, name: str) -> tuple[str, ...]:
         """The section's arguments for the open editor, on the engineer's request; credentials named are still masked.

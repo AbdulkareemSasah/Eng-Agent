@@ -36,6 +36,6 @@ def select_gateway(name: str, *, scanner: Scanner | None = None) -> HarnessGatew
             link = importlib.import_module("eng_ui.harness_link")
         except ImportError as exc:
             raise GatewayUnavailableError(f"{EXTRA_HINT} ({exc})") from None
-        gateway: HarnessGateway = link.LinkedGateway()
+        gateway: HarnessGateway = link.LinkedGateway(scanner=scanner)
         return gateway
     raise GatewayUnavailableError(f"unknown gateway {name!r}: choose one of {', '.join(GATEWAYS)}")
