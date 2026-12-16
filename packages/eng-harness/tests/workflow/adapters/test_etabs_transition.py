@@ -259,9 +259,8 @@ def test_left_open_merge(tmp_path: Path) -> None:
         {"pid": 1, "started_at": "a", "program": "etabs"}
     ]
     path.write_text("broken")
-    assert _merge_left_open(path, [{"pid": 1, "started_at": "a", "program": "etabs"}]) == [
-        {"pid": 1, "started_at": "a", "program": "etabs"}
-    ]
+    assert _merge_left_open(path, [{"pid": 1, "started_at": "a", "program": "etabs"}]) is None
+    assert path.read_text() == "broken"
     path.write_text(json.dumps([{"pid": 2, "started_at": "b", "program": "etabs"}, "junk"]))
     assert _merge_left_open(path, [{"pid": 1, "started_at": "a", "program": "etabs"}]) == [
         {"pid": 2, "started_at": "b", "program": "etabs"},
