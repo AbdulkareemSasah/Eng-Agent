@@ -34,7 +34,7 @@ def _type(user: User, marker: str, text: str) -> None:
 async def test_server_list_test_all_and_toggle(user: User, gateway: DemoGateway) -> None:
     await user.open("/connectors")
     await user.should_see("MCP servers")
-    await user.should_see("0 of 4 connected")
+    await user.should_see("0 of 5 connected")
     await user.should_see("Third-party server")
     user.find("Test all").click()
     await _settle()

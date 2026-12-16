@@ -85,7 +85,7 @@ def test_fingerprint_ignores_order(gateway: DemoGateway) -> None:
 # ---- servers -------------------------------------------------------------------------------------------------------
 def test_seeded_servers(gateway: DemoGateway) -> None:
     names = {e.name: e for e in gateway.servers()}
-    assert set(names) == {"etabs-mcp", "safe-mcp", "dxf-mcp", "demo-third-party"}
+    assert set(names) == {"etabs-mcp", "safe-mcp", "dxf-mcp", "idea-statica-mcp", "demo-third-party"}
     assert names["etabs-mcp"].adapter == "etabs-mcp"
     assert names["dxf-mcp"].adapter == "generic-mcp"
     assert names["demo-third-party"].third_party
@@ -206,7 +206,7 @@ def test_escape_hatch_cannot_be_declared(gateway: DemoGateway) -> None:
 
 def test_check_servers_shows_error_and_drift(gateway: DemoGateway) -> None:
     statuses = {s.name: s for s in gateway.check_servers()}
-    assert set(statuses) == {"etabs-mcp", "safe-mcp", "dxf-mcp", "demo-third-party"}
+    assert set(statuses) == {"etabs-mcp", "safe-mcp", "dxf-mcp", "idea-statica-mcp", "demo-third-party"}
     states = {e.name: e.state for e in gateway.servers()}
     assert states["safe-mcp"] is ConnState.ERROR
     assert states["etabs-mcp"] is ConnState.CONNECTED

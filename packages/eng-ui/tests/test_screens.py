@@ -74,6 +74,12 @@ def test_routes() -> None:
         "/previews/{preview_id}",
         "/notifications",
         "/settings",
+        "/projects",
+        "/projects/new",
+        "/projects/{project_id}",
+        "/ecosystem",
+        "/logs",
+        "/about",
     }
 
 
