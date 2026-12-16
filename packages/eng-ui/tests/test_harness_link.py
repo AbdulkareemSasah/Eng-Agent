@@ -1,13 +1,15 @@
 """The real gateway over eng-harness's public surface (ADR-0002). Only this file imports eng_harness; the oracle of each
 test is the harness itself, never a copied value."""
 
+import io
+import json
 import re
-from importlib import resources
+from importlib import metadata, resources
 from pathlib import Path
 from typing import get_args
 
 import pytest
-from eng_harness import runs
+from eng_harness import doctor, runs
 from eng_harness.block import WorkflowDef, discover
 from eng_harness.decisions.interfaces import ProviderError, ProviderErrorCode
 from eng_harness.providers import key_status
@@ -27,6 +29,7 @@ from eng_ui.gateway import (
 )
 from eng_ui.gateways import select_gateway
 from eng_ui.harness_link import LinkedGateway
+from eng_ui.hosts import Found
 
 
 def _shipped_templates() -> tuple[str, ...]:
@@ -300,3 +303,58 @@ def test_a_basis_workflow_without_a_configured_engineer_is_refused_at_start(tmp_
     gw = LinkedGateway(_workspace(tmp_path, ""))
     with pytest.raises(GatewayError, match=r"set \[engine\] engineer in harness.toml"):
         gw.start_run("model_edit_cycle", "blank@0.1.0", "model.EDB", PermissionMode.TRIAL, {}, ())
+
+
+# ---- batch A: programs, about, doctor, the server check -------------------------------------------------------------
+
+FOUND = (Found("ETABS", "22.0.0", r"C:\Programs\ETABS 22", "etabs-mcp"),)  # test data, as eng_ui.hosts returns it
+
+
+def test_programs_come_from_this_computer_never_from_demo_data(tmp_path: Path) -> None:
+    gw = LinkedGateway(_workspace(tmp_path), scanner=lambda: FOUND)
+    [program] = gw.scan_programs()
+    found = FOUND[0]
+    assert (program.program, program.version, program.path, program.server) == (
+        found.program,
+        found.version,
+        found.path,
+        found.server,
+    )
+    assert program.source == "this computer"
+    assert gw.programs() == (program,)
+    other = tmp_path / "other"
+    other.mkdir()
+    assert LinkedGateway(_workspace(other), scanner=lambda: ()).scan_programs() == ()
+
+
+def test_the_scanner_reaches_the_linked_gateway_through_select_gateway() -> None:
+    gw = select_gateway("harness", scanner=lambda: FOUND)
+    assert isinstance(gw, LinkedGateway)
+    assert [p.program for p in gw.scan_programs()] == ["ETABS"]
+
+
+def test_about_names_the_harness_and_where_runs_live(tmp_path: Path) -> None:
+    environ = _workspace(tmp_path, SERVERS_TOML)
+    shown = LinkedGateway(environ).about()
+    root = Path(environ["ENG_WORKSPACE"])
+    assert shown.engine_version == metadata.version("eng-harness")
+    assert Path(shown.config_path) == (root / "harness.toml").resolve()
+    assert Path(shown.data_folder) == root.resolve()
+    assert ("eng-harness", metadata.version("eng-harness")) in {(c.name, c.version) for c in shown.components}
+
+
+def test_doctor_is_the_harness_doctor_without_starting_servers(tmp_path: Path) -> None:
+    environ = _workspace(tmp_path, SERVERS_TOML)
+    out = io.StringIO()
+    path = Path(environ["ENG_WORKSPACE"]) / "harness.toml"
+    doctor.run(path, json_output=True, show_paths=False, out=out, env=environ, no_servers=True)
+    checks = json.loads(out.getvalue())["checks"]
+    rows = LinkedGateway(environ).doctor()
+    assert [(r.name, r.detail) for r in rows] == [(c["name"], c["detail"]) for c in checks]
+    states = {"ok": "ok", "warn": "warn", "fail": "error"}
+    assert [r.state for r in rows] == [states.get(c["status"], "idle") for c in checks]
+
+
+def test_checking_every_server_at_once_is_refused_in_words(tmp_path: Path) -> None:
+    with pytest.raises(GatewayError, match=r"one at a time"):
+        LinkedGateway(_workspace(tmp_path, SERVERS_TOML)).check_servers()
