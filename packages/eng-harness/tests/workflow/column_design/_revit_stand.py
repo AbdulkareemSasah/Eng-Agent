@@ -13,7 +13,7 @@ stay faked here. Declined dialogs and silent no-ops are faults the scenario sele
 
 import asyncio
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -369,13 +369,13 @@ class RevitStandHost:
     async def call(self, tool: str, args: Mapping[str, JsonValue], *, op_id: str, model: str | None) -> Envelope:
         info = await self.describe(tool)
         self.ledger.append(LedgerCall(tool, dict(args), op_id, model))
-        handler = {
+        handlers: dict[str, Callable[[Mapping[str, JsonValue], str], Envelope]] = {
             "etabs_read_model_state": self._etabs_read,
             "revit_open_model": self._revit_open,
             "revit_duplicate_family_type": self._duplicate,
             "revit_change_element_type": self._change,
             "revit_set_type_parameter_values": self._set_type,
-        }.get(tool)
+        }
         declined = tool == "revit_change_element_type" and any(
             str(self._value(ref)["unique_id"]) in self._decline
             for ref in cast(Sequence[Any], args.get("element_ids") or [])
@@ -383,11 +383,10 @@ class RevitStandHost:
         if info.effect == "write" and tool != "revit_open_model" and not declined:
             self._bump(str(args.get("model")))
         # The Revit composed read is the real async reader over the stand HostCall; the rest stay sync handlers.
-        envelope = (
-            await self._revit_read(dict(args), op_id)
-            if tool == "revit_read_model_state"
-            else handler(dict(args), op_id)
-        )  # type: ignore[operator]
+        if tool == "revit_read_model_state":
+            envelope = await self._revit_read(dict(args), op_id)
+        else:
+            envelope = handlers[tool](dict(args), op_id)
         if envelope.ok and info.effect == "write":
             self._succeeded.add(op_id)
         return envelope
@@ -441,27 +440,34 @@ class RevitStandHost:
         del effect
         types = {row["type_id"]: row for row in self._types}
         elements = sorted(self._elements, key=lambda item: item["unique_id"])
-        if tool == "revit_get_model_metadata":
-            body: dict[str, JsonValue] = {
+        element_ids = {int(item) for item in cast(list[Any], arguments.get("elementIds") or [])}
+        type_ids = {int(item) for item in cast(list[Any], arguments.get("typeIds") or [])}
+        rotation: dict[str, JsonValue] = {
+            "name": "rotation",
+            "rawValue": 0.0,
+            "displayValue": "0",
+            "specId": "",
+            "builtInParameter": "STRUCTURAL_BEND_DIR_ANGLE",
+            "storageType": "Double",
+            "isReadOnly": False,
+        }
+        handlers: dict[str, Callable[[], dict[str, Any]]] = {
+            "revit_get_model_metadata": lambda: {
                 "path": REVIT_NAME,
                 "title": "revit-synthetic",
                 "is_workshared": False,
                 "revit_version": "2026",
-            }
-        elif tool == "revit_list_levels":
-            body = {"levels": [{"element_id": 100, "name": "Level 1", "elevation_mm": 0.0}]}
-        elif tool == "revit_list_grids":
-            body = {"grids": []}
-        elif tool == "revit_list_elements":
-            listed = [
-                {"element_id": row["element_id"]}
-                for row in elements
-                if arguments.get("category") == "OST_StructuralColumns"
-            ]
-            body = {"items": listed}
-        elif tool == "revit_get_element_details":
-            wanted = {int(item) for item in cast(list[Any], arguments.get("elementIds") or [])}
-            body = {
+            },
+            "revit_list_levels": lambda: {"levels": [{"element_id": 100, "name": "Level 1", "elevation_mm": 0.0}]},
+            "revit_list_grids": lambda: {"grids": []},
+            "revit_list_elements": lambda: {
+                "items": [
+                    {"element_id": row["element_id"]}
+                    for row in elements
+                    if arguments.get("category") == "OST_StructuralColumns"
+                ]
+            },
+            "revit_get_element_details": lambda: {
                 "items": [
                     {
                         "element_id": row["element_id"],
@@ -477,38 +483,24 @@ class RevitStandHost:
                         "j": row["j"],
                     }
                     for row in elements
-                    if row["element_id"] in wanted
+                    if row["element_id"] in element_ids
                 ]
-            }
-        elif tool == "revit_get_element_parameters":
-            wanted = {int(item) for item in cast(list[Any], arguments.get("elementIds") or [])}
-            rotation = {
-                "name": "rotation",
-                "rawValue": 0.0,
-                "displayValue": "0",
-                "specId": "",
-                "builtInParameter": "STRUCTURAL_BEND_DIR_ANGLE",
-                "storageType": "Double",
-                "isReadOnly": False,
-            }
-            body = {
+            },
+            "revit_get_element_parameters": lambda: {
                 "items": [
                     {"id": row["element_id"], "parameters": [rotation]}
                     for row in elements
-                    if row["element_id"] in wanted
+                    if row["element_id"] in element_ids
                 ]
-            }
-        elif tool == "revit_get_type_parameters":
-            wanted = {int(item) for item in cast(list[Any], arguments.get("typeIds") or [])}
-            body = {
+            },
+            "revit_get_type_parameters": lambda: {
                 "items": [
                     {"id": row["type_id"], "parameters": self._length_rows(row["parameters"])}
                     for row in sorted(self._types, key=lambda item: item["type_id"])
-                    if row["type_id"] in wanted
+                    if row["type_id"] in type_ids
                 ]
-            }
-        elif tool == "revit_list_family_types_in_family":
-            body = {
+            },
+            "revit_list_family_types_in_family": lambda: {
                 "items": [
                     {
                         "type_id": row["type_id"],
@@ -522,14 +514,11 @@ class RevitStandHost:
                     for row in sorted(self._types, key=lambda item: item["type_id"])
                     if row["family"] == arguments.get("family_name")
                 ]
-            }
-        elif tool == "revit_list_worksets":
-            body = {"items": []}
-        elif tool == "revit_connection_status":
-            body = {"catalog_version": "synthetic", "ping_status": "ok"}
-        else:  # pragma: no cover - the reader names no other tool
-            body = {}
-        return self._mcp(body)
+            },
+            "revit_list_worksets": lambda: {"items": []},
+            "revit_connection_status": lambda: {"catalog_version": "synthetic", "ping_status": "ok"},
+        }
+        return self._mcp(handlers[tool]())
 
     async def _revit_read(self, args: Mapping[str, JsonValue], op_id: str) -> Envelope:
         """The real composed read over the stand `HostCall`, stored as its own results like the port stores them."""
