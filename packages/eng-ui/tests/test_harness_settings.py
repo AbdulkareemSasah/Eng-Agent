@@ -94,10 +94,20 @@ def _servers(root: Path) -> dict[str, object]:
 
 
 def test_editing_a_server_writes_its_command_args_and_env(gw: LinkedGateway, root: Path) -> None:
-    draft = ServerDraft(name="csi", transport=Transport.STDIO, command="/opt/other/csi", args=("--a",), env={"X": "1"})
+    draft = ServerDraft(
+        name="csi",
+        transport=Transport.STDIO,
+        command="/opt/other/csi",
+        args=("--disable-script", "--a"),
+        env={"X": "1"},
+    )
     gw.save_server(draft, new=False)
     section = load_servers_config(root / "harness.toml").servers["csi"]
-    assert (section.command, section.args, dict(section.env)) == ("/opt/other/csi", ("--a",), {"X": "1"})
+    assert (section.command, section.args, dict(section.env)) == (
+        "/opt/other/csi",
+        ("--disable-script", "--a"),
+        {"X": "1"},
+    )
     assert section.build.sasaah_commit == COMMIT  # what the screen does not show is kept as it was
     assert (root / "harness.toml.orig").is_file()  # the engineer's own file is kept whole
 

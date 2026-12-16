@@ -189,14 +189,6 @@ def test_a_harness_toml_the_harness_refuses_is_a_refusal(tmp_path: Path) -> None
         gw.servers()
 
 
-def test_writes_stay_refused_until_the_harness_has_writers(tmp_path: Path) -> None:
-    gw = LinkedGateway(_workspace(tmp_path, SERVERS_TOML))
-    with pytest.raises(GatewayError, match=r"remove_server: not linked to the harness yet"):
-        gw.remove_server("csi")
-    with pytest.raises(GatewayError, match=r"set_server_enabled: not linked to the harness yet"):
-        gw.set_server_enabled("csi", False)
-
-
 # ---- the design basis before a run (linking item 3) ---------------------------------------------------------------
 
 
@@ -300,14 +292,6 @@ def test_an_unavailable_credential_store_is_shown_as_such(tmp_path: Path) -> Non
 
 def test_no_providers_section_means_no_providers(tmp_path: Path) -> None:
     assert LinkedGateway(_workspace(tmp_path), credentials=FakeStore({})).providers() == []
-
-
-def test_provider_writes_stay_refused(tmp_path: Path) -> None:
-    gw = LinkedGateway(_workspace(tmp_path, PROVIDERS_TOML), credentials=FakeStore({}))
-    with pytest.raises(GatewayError, match=r"set_key: not linked to the harness yet"):
-        gw.set_key("model_a", "x")
-    with pytest.raises(GatewayError, match=r"remove_provider: not linked to the harness yet"):
-        gw.remove_provider("model_a")
 
 
 def test_a_basis_workflow_without_a_configured_engineer_is_refused_at_start(tmp_path: Path) -> None:
