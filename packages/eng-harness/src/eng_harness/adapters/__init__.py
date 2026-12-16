@@ -1360,6 +1360,13 @@ def build_ports(
             raise ConfigError(f"servers.{name}.adapter", "this adapter is not implemented")
         allowlist = loaders[section.adapter](section.route)
         loaded[name] = allowlist if section.adapter == "sasaah-revit-mcp" else allowlist.for_product(section.product)
+    if len(config.servers) > 1:
+        names = ", ".join(config.servers)
+        raise ConfigError(
+            "servers",
+            f"the run names several server sections ({names}); assembling one run over several sections is "
+            "not yet specified (docs/build/proposals/multi-server-runs.md)",
+        )
     if len(config.servers) != 1:
         raise ConfigError("servers", "CSI port wiring requires one server section")
     name, section = next(iter(config.servers.items()))

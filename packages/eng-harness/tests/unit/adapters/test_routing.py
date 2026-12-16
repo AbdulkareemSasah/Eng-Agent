@@ -1,0 +1,552 @@
+"""Routed ports over several server sections, unwired (lane 18; docs/build/proposals/multi-server-runs.md).
+
+Small fake sub-ports record every call they receive, so each test can name the one section a routed call reached
+and prove the other section was never called.
+"""
+
+import sys
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import anyio
+import pytest
+from eng_contract.envelope import Envelope, FailureEnvelope, Provenance, SuccessEnvelope, make_failure
+from eng_contract.errors import ContractError, ErrorCode
+from eng_contract.ids import Clock, IdSource, new_model_id, new_result_id
+from eng_contract.store import LocationClass, ResultStore, Workspace
+from pydantic import JsonValue
+
+from eng_harness import adapters
+from eng_harness.adapters import build_ports
+from eng_harness.adapters._routing import RoutedHostPort, RoutedToolPort
+from eng_harness.ctx import Preview, PreviewItem
+from eng_harness.errors import NotImplementedGap
+from eng_harness.ports import (
+    HostInstance,
+    HostLease,
+    HostModelState,
+    Reconciliation,
+    SavedModel,
+    ServerCheck,
+    ToolInfo,
+    UnitsState,
+)
+from eng_harness.servers import ConfigError, ServersConfig
+
+_Obj = Mapping[str, JsonValue]
+FAKE = Path(__file__).resolve().parents[2] / "fakes" / "generic_mcp"
+
+
+def _success(ids: IdSource, clock: Clock, tool: str) -> SuccessEnvelope:
+    provenance = Provenance(tool="harness", tool_version="fake", inputs={}, started_at=clock.now(), duration_ms=0)
+    return SuccessEnvelope(
+        contract="eng-contract/1",
+        ok=True,
+        result_id=new_result_id(ids),
+        kind="harness.run_output/1",
+        summary={"tool": tool},
+        complete=True,
+        provenance=provenance,
+    )
+
+
+class FakeToolPort:
+    """A tool port that records its calls and answers from canned results."""
+
+    def __init__(
+        self,
+        name: str,
+        ids: IdSource,
+        clock: Clock,
+        *,
+        reconcile_tools: Sequence[str] = (),
+        unreleased: Mapping[str, str] | None = None,
+    ) -> None:
+        self._name, self._ids, self._clock = name, ids, clock
+        self._reconcile_tools = frozenset(reconcile_tools)
+        self._unreleased = dict(unreleased or {})
+        self.calls: list[tuple[Any, ...]] = []
+        self.call_error: BaseException | None = None
+        self.call_envelope: Envelope | None = None
+        self.reconciliation = Reconciliation(outcome="applied")
+        self.read_back_result: Envelope | None = _success(ids, clock, f"{name}-read-back")
+
+    async def describe(self, tool: str) -> ToolInfo:
+        self.calls.append(("describe", tool))
+        effect = "write" if "write" in tool else "read"
+        return ToolInfo(name=tool, effect=effect, action="plain", host_key=self._name)
+
+    def unreleased_tools(self) -> Mapping[str, str]:
+        self.calls.append(("unreleased_tools",))
+        return dict(self._unreleased)
+
+    async def call(self, tool: str, args: _Obj, *, op_id: str, model: str | None, **extra: Any) -> Envelope:
+        self.calls.append(("call", tool, args, op_id, model, extra))
+        if self.call_error is not None:
+            raise self.call_error
+        return self.call_envelope if self.call_envelope is not None else _success(self._ids, self._clock, tool)
+
+    def supports_reconcile(self, tool: str) -> bool:
+        self.calls.append(("supports_reconcile", tool))
+        return tool in self._reconcile_tools
+
+    async def reconcile(self, tool: str, args: _Obj, op_id: str) -> Reconciliation:
+        self.calls.append(("reconcile", tool, args, op_id))
+        return self.reconciliation
+
+    async def read_back(self, tool: str, args: _Obj) -> Envelope | None:
+        self.calls.append(("read_back", tool, args))
+        return self.read_back_result
+
+    async def preview(self, tool: str, args: _Obj) -> Preview:
+        self.calls.append(("preview", tool, args))
+        return Preview(items=(PreviewItem(id=tool, label=tool, refs=()),), diff_ref=None, models=())
+
+
+class FakeHostPort:
+    """A host port that records its calls and answers from canned results."""
+
+    def __init__(self, name: str, ids: IdSource, clock: Clock, *, epoch: int = 0) -> None:
+        self._name, self._ids, self._clock = name, ids, clock
+        self.epoch = epoch
+        self.calls: list[tuple[Any, ...]] = []
+        self.acquire_error: BaseException | None = None
+        self.instance = HostInstance(
+            instance_id=f"{name}-instance", process_started_at=clock.now(), program=name.upper()
+        )
+        self.started = [self.instance]
+        self.state = HostModelState(loaded=False)
+        self.units = UnitsState(loaded=True, ok=True, present="SI", expected="SI")
+
+    def _record(self, method: str, *args: Any) -> None:
+        self.calls.append((method, *args))
+
+    async def preflight(self, min_builds: Mapping[str, str]) -> list[ServerCheck]:
+        self._record("preflight", dict(min_builds))
+        return [
+            ServerCheck(
+                server=self._name,
+                build=f"build-{self._name}",
+                min_build=f"build-{self._name}",
+                fingerprint="fingerprint",
+                expected_fingerprint="fingerprint",
+                ok=True,
+                reason=None,
+            )
+        ]
+
+    async def acquire(self, host_key: str) -> HostLease:
+        self._record("acquire", host_key)
+        if self.acquire_error is not None:
+            raise self.acquire_error
+        return HostLease(host_key=host_key, lease_id=f"{self._name}-lease")
+
+    async def release(self, lease: HostLease) -> None:
+        self._record("release", lease)
+
+    def session_epoch(self, host_key: str) -> int:
+        self._record("session_epoch", host_key)
+        return self.epoch
+
+    async def locate(self, model_key: str) -> HostInstance | None:
+        self._record("locate", model_key)
+        return self.instance
+
+    async def model_state(self, model_key: str, instance_id: str) -> HostModelState:
+        self._record("model_state", model_key, instance_id)
+        return self.state
+
+    async def check_model(self, model_key: str) -> Envelope:
+        self._record("check_model", model_key)
+        return _success(self._ids, self._clock, "check_model")
+
+    async def save(self, model_key: str, role: str) -> SavedModel:
+        self._record("save", model_key, role)
+        return SavedModel(
+            model_id=new_model_id(self._ids),
+            revision=3,
+            fingerprint="fp3",
+            file_sha256="a" * 64,
+            file_name=f"{model_key}.edb",
+        )
+
+    async def read_units(self, model_key: str, instance_id: str) -> UnitsState:
+        self._record("read_units", model_key, instance_id)
+        return self.units
+
+    async def working_copy(self, model_key: str, folder: Path) -> str:
+        self._record("working_copy", model_key, folder)
+        return f"{model_key}@copy"
+
+    async def restore(self, model_key: str, saved: SavedModel) -> HostInstance:
+        self._record("restore", model_key, saved)
+        return self.instance
+
+    def model_files(self, model_key: str) -> tuple[Path, ...]:
+        self._record("model_files", model_key)
+        return (Path(f"{model_key}.edb"),)
+
+    async def started_instances(self, host_key: str) -> list[HostInstance]:
+        self._record("started_instances", host_key)
+        return list(self.started)
+
+    async def close_started(self, host_key: str, instances: Sequence[HostInstance]) -> None:
+        self._record("close_started", host_key, list(instances))
+
+
+def _tool_rig(ids: IdSource, clock: Clock) -> tuple[RoutedToolPort, FakeToolPort, FakeToolPort]:
+    etabs = FakeToolPort(
+        "etabs", ids, clock, reconcile_tools=("etabs_write",), unreleased={"etabs_write": "lane draft"}
+    )
+    revit = FakeToolPort(
+        "revit", ids, clock, reconcile_tools=("revit_write",), unreleased={"revit_write": "lane draft"}
+    )
+    routed = RoutedToolPort(
+        {
+            "etabs": (etabs, frozenset({"etabs_read", "etabs_write"})),
+            "revit": (revit, frozenset({"revit_read", "revit_write"})),
+        }
+    )
+    return routed, etabs, revit
+
+
+def _host_rig(ids: IdSource, clock: Clock) -> tuple[RoutedHostPort, FakeHostPort, FakeHostPort]:
+    etabs = FakeHostPort("etabs", ids, clock, epoch=7)
+    revit = FakeHostPort("revit", ids, clock, epoch=9)
+    routed = RoutedHostPort(
+        {"etabs": (etabs, "etabs"), "revit": (revit, "revit")},
+        {"tower": "etabs", "hall": "revit"},
+    )
+    return routed, etabs, revit
+
+
+def test_each_tool_served_only_by_its_section(ids: IdSource, clock: Clock) -> None:
+    """Each tool reaches only its own section's port; the unreleased tools are the union."""
+    routed, etabs, revit = _tool_rig(ids, clock)
+
+    async def body() -> None:
+        assert (await routed.describe("etabs_read")).host_key == "etabs"
+        assert (await routed.describe("revit_read")).host_key == "revit"
+        read_back = await routed.read_back("etabs_write", {"model": "tower"})
+        assert read_back is etabs.read_back_result
+        preview = await routed.preview("revit_write", {"model": "hall"})
+        assert preview.items[0].id == "revit_write"
+        assert routed.supports_reconcile("etabs_write") is True
+        assert routed.supports_reconcile("revit_read") is False
+        outcome = await routed.reconcile("revit_write", {"model": "hall"}, "op-1")
+        assert outcome is revit.reconciliation
+        assert routed.unreleased_tools() == {"etabs_write": "lane draft", "revit_write": "lane draft"}
+        assert etabs.calls[0] == ("describe", "etabs_read")
+        assert ("read_back", "etabs_write", {"model": "tower"}) in etabs.calls
+        assert ("describe", "revit_read") in revit.calls
+        assert ("reconcile", "revit_write", {"model": "hall"}, "op-1") in revit.calls
+
+    anyio.run(body)
+    assert [call[0] for call in etabs.calls] == ["describe", "read_back", "supports_reconcile", "unreleased_tools"]
+    assert [call[0] for call in revit.calls] == [
+        "describe",
+        "preview",
+        "supports_reconcile",
+        "reconcile",
+        "unreleased_tools",
+    ]
+
+
+def test_call_reaches_only_the_serving_section(ids: IdSource, clock: Clock) -> None:
+    """A call goes to the one section serving the tool, with its arguments unchanged."""
+    routed, etabs, revit = _tool_rig(ids, clock)
+    args = {"model": "tower", "value": 3}
+
+    async def body() -> None:
+        envelope = await routed.call("etabs_write", args, op_id="op-9", model="tower")
+        assert isinstance(envelope, SuccessEnvelope)
+        assert envelope.summary == {"tool": "etabs_write"}
+
+    anyio.run(body)
+    assert etabs.calls == [("call", "etabs_write", args, "op-9", "tower", {})]
+    assert etabs.calls[0][2] is args
+    assert revit.calls == []
+
+
+def test_call_passes_approved_and_every_argument_through(ids: IdSource, clock: Clock) -> None:
+    """`approved` and any other extra keyword reach the section's port exactly as given."""
+    routed, etabs, revit = _tool_rig(ids, clock)
+    args = {"model": "hall"}
+
+    async def body() -> None:
+        await routed.call("revit_write", args, op_id="op-2", model="hall", approved=True, trace="t-1")
+        await routed.call("revit_write", args, op_id="op-3", model="hall", approved=False)
+
+    anyio.run(body)
+    assert revit.calls == [
+        ("call", "revit_write", args, "op-2", "hall", {"approved": True, "trace": "t-1"}),
+        ("call", "revit_write", args, "op-3", "hall", {"approved": False}),
+    ]
+    assert etabs.calls == []
+
+
+def test_unknown_tool_refused_with_nothing_sent(ids: IdSource, clock: Clock) -> None:
+    """An unserved tool is `INVALID_ARGUMENT` on `tool` for every method, and no section is called."""
+    routed, etabs, revit = _tool_rig(ids, clock)
+
+    async def body() -> None:
+        attempts = [
+            routed.describe("nope"),
+            routed.call("nope", {}, op_id="op-x", model=None),
+            routed.preview("nope", {}),
+            routed.reconcile("nope", {}, "op-x"),
+            routed.read_back("nope", {}),
+        ]
+        for attempt in attempts:
+            with pytest.raises(ContractError) as raised:
+                await attempt
+            assert raised.value.detail.code is ErrorCode.INVALID_ARGUMENT
+            assert raised.value.detail.field == "tool"
+        assert routed.supports_reconcile("nope") is False
+
+    anyio.run(body)
+    assert etabs.calls == []
+    assert revit.calls == []
+
+
+def test_tool_served_by_two_sections_refused_at_construction(ids: IdSource, clock: Clock) -> None:
+    """A tool listed by two sections raises `ValueError` naming the tool and both sections."""
+    first = FakeToolPort("etabs", ids, clock)
+    second = FakeToolPort("revit", ids, clock)
+    with pytest.raises(ValueError, match="shared_tool") as raised:
+        RoutedToolPort(
+            {
+                "etabs": (first, frozenset({"shared_tool", "etabs_read"})),
+                "revit": (second, frozenset({"shared_tool", "revit_read"})),
+            }
+        )
+    message = str(raised.value)
+    assert "shared_tool" in message
+    assert "etabs" in message
+    assert "revit" in message
+
+
+def test_failure_from_one_section_propagates_unchanged(ids: IdSource, clock: Clock) -> None:
+    """An exception and a failure envelope come back unchanged, with no call on the other section."""
+    routed, etabs, revit = _tool_rig(ids, clock)
+    sentinel = RuntimeError("section boom")
+    etabs.call_error = sentinel
+
+    async def raising() -> None:
+        with pytest.raises(RuntimeError) as raised:
+            await routed.call("etabs_write", {}, op_id="op-f", model="tower")
+        assert raised.value is sentinel
+
+    anyio.run(raising)
+    assert revit.calls == []
+
+    routed, etabs, revit = _tool_rig(ids, clock)
+    failure: FailureEnvelope = make_failure(ContractError(ErrorCode.HOST_ERROR, "host said no", retryable=False))
+    etabs.call_envelope = failure
+
+    async def failing() -> None:
+        envelope = await routed.call("etabs_write", {}, op_id="op-f2", model="tower")
+        assert envelope is failure
+        assert isinstance(envelope, FailureEnvelope)
+
+    anyio.run(failing)
+    assert revit.calls == []
+
+
+def test_host_keyed_calls_route_by_host_key(ids: IdSource, clock: Clock) -> None:
+    """`acquire`, `release`, `session_epoch` and `started_instances` go to the section with the host key."""
+    routed, etabs, revit = _host_rig(ids, clock)
+    revit_lease = HostLease(host_key="revit", lease_id="revit-lease-1")
+
+    async def body() -> None:
+        lease = await routed.acquire("etabs")
+        assert lease == HostLease(host_key="etabs", lease_id="etabs-lease")
+        await routed.release(revit_lease)
+        assert routed.session_epoch("etabs") == 7
+        assert routed.session_epoch("revit") == 9
+        assert await routed.started_instances("revit") == revit.started
+
+    anyio.run(body)
+    assert etabs.calls == [("acquire", "etabs"), ("session_epoch", "etabs")]
+    assert revit.calls == [
+        ("release", revit_lease),
+        ("session_epoch", "revit"),
+        ("started_instances", "revit"),
+    ]
+
+
+def test_close_started_reaches_only_the_owning_section(ids: IdSource, clock: Clock) -> None:
+    """`close_started("etabs", ...)` reaches the etabs section, never the revit one."""
+    routed, etabs, revit = _host_rig(ids, clock)
+
+    async def body() -> None:
+        await routed.close_started("etabs", etabs.started)
+
+    anyio.run(body)
+    assert etabs.calls == [("close_started", "etabs", etabs.started)]
+    assert revit.calls == []
+
+
+def test_duplicate_host_key_and_unknown_model_section_refused(ids: IdSource, clock: Clock) -> None:
+    """Two sections with one `host_key`, or a model routed to no section, are refused at construction."""
+    first = FakeHostPort("etabs", ids, clock)
+    second = FakeHostPort("revit", ids, clock)
+    with pytest.raises(ValueError, match="same-host") as duplicate:
+        RoutedHostPort({"etabs": (first, "same-host"), "revit": (second, "same-host")}, {})
+    assert "same-host" in str(duplicate.value)
+    assert "etabs" in str(duplicate.value)
+    assert "revit" in str(duplicate.value)
+
+    with pytest.raises(ValueError, match="tower") as unrouted:
+        RoutedHostPort({"etabs": (first, "etabs")}, {"tower": "sap"})
+    assert "tower" in str(unrouted.value)
+    assert "sap" in str(unrouted.value)
+
+
+def test_unknown_host_key_refused_with_nothing_sent(ids: IdSource, clock: Clock) -> None:
+    """An unknown host key is `NOT_FOUND` on `host_key`, and no section is called."""
+    routed, etabs, revit = _host_rig(ids, clock)
+
+    async def body() -> None:
+        with pytest.raises(ContractError) as acquired:
+            await routed.acquire("sap")
+        assert acquired.value.detail.code is ErrorCode.NOT_FOUND
+        assert acquired.value.detail.field == "host_key"
+        with pytest.raises(ContractError) as released:
+            await routed.release(HostLease(host_key="sap", lease_id="sap-lease"))
+        assert released.value.detail.code is ErrorCode.NOT_FOUND
+        with pytest.raises(ContractError):
+            await routed.close_started("sap", [])
+        with pytest.raises(ContractError):
+            routed.session_epoch("sap")
+
+    anyio.run(body)
+    assert etabs.calls == []
+    assert revit.calls == []
+
+
+def test_model_keyed_calls_route_to_the_mapped_section(ids: IdSource, clock: Clock) -> None:
+    """Every model-keyed method for a mapped model reaches only its section."""
+    routed, etabs, revit = _host_rig(ids, clock)
+    saved = SavedModel(
+        model_id=new_model_id(ids), revision=1, fingerprint="fp1", file_sha256="b" * 64, file_name="tower.edb"
+    )
+
+    async def body() -> None:
+        assert await routed.locate("tower") is etabs.instance
+        assert await routed.model_state("tower", "etabs-instance") is etabs.state
+        assert isinstance(await routed.check_model("tower"), SuccessEnvelope)
+        assert (await routed.save("tower", "checkpoint")).file_name == "tower.edb"
+        assert await routed.read_units("tower", "etabs-instance") is etabs.units
+        assert await routed.working_copy("tower", Path("copies")) == "tower@copy"
+        assert await routed.restore("tower", saved) is etabs.instance
+        assert routed.model_files("tower") == (Path("tower.edb"),)
+        assert await routed.locate("hall") is revit.instance
+
+    anyio.run(body)
+    assert [call[0] for call in etabs.calls] == [
+        "locate",
+        "model_state",
+        "check_model",
+        "save",
+        "read_units",
+        "working_copy",
+        "restore",
+        "model_files",
+    ]
+    assert revit.calls == [("locate", "hall")]
+
+
+def test_unmapped_model_raises_gap_with_no_section_called(ids: IdSource, clock: Clock) -> None:
+    """An unmapped model is a `NotImplementedGap` naming the model and the proposal; nothing is sent."""
+    routed, etabs, revit = _host_rig(ids, clock)
+    saved = SavedModel(
+        model_id=new_model_id(ids), revision=1, fingerprint="fp1", file_sha256="b" * 64, file_name="mystery.edb"
+    )
+
+    async def body() -> None:
+        attempts = [
+            routed.locate("mystery"),
+            routed.model_state("mystery", "i-1"),
+            routed.check_model("mystery"),
+            routed.save("mystery", "checkpoint"),
+            routed.read_units("mystery", "i-1"),
+            routed.working_copy("mystery", Path("copies")),
+            routed.restore("mystery", saved),
+        ]
+        for attempt in attempts:
+            with pytest.raises(NotImplementedGap) as raised:
+                await attempt
+            assert "mystery" in raised.value.message
+            assert "docs/build/proposals/multi-server-runs.md" in raised.value.message
+        with pytest.raises(NotImplementedGap):
+            routed.model_files("mystery")
+
+    anyio.run(body)
+    assert etabs.calls == []
+    assert revit.calls == []
+
+
+def test_preflight_concatenates_both_sections(ids: IdSource, clock: Clock) -> None:
+    """`preflight` calls every section with the same `min_builds` and concatenates in section order."""
+    routed, etabs, revit = _host_rig(ids, clock)
+    min_builds = {"etabs-mcp": "build-1", "revit-mcp": "build-2"}
+
+    async def body() -> None:
+        checks = await routed.preflight(min_builds)
+        assert [check.server for check in checks] == ["etabs", "revit"]
+
+    anyio.run(body)
+    assert etabs.calls == [("preflight", min_builds)]
+    assert revit.calls == [("preflight", min_builds)]
+
+
+def _two_section_config() -> ServersConfig:
+    """Two minimal generic-mcp sections over the Python interpreter (no host program, no launcher)."""
+
+    def section(host_key: str) -> dict[str, Any]:
+        return {
+            "adapter": "generic-mcp",
+            "command": sys.executable,
+            "args": [str(FAKE / "server.py")],
+            "client_grace_s": 5,
+            "max_restarts_per_run": 1,
+            "shutdown_grace_s": 5,
+            "build": {"version": "0.1.0"},
+            "host_key": host_key,
+            "profile": "test_fake",
+            "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 30}},
+        }
+
+    return ServersConfig.model_validate({"servers": {"etabs": section("etabs"), "revit": section("revit")}})
+
+
+def test_build_ports_two_sections_refuses_with_the_gap_message(
+    tmp_path: Path,
+    store: ResultStore,
+    run_dir: Path,
+    clock: Clock,
+    ids: IdSource,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Several sections are refused on `servers`, naming them and the proposal, before any process starts."""
+    text = (FAKE / "profile.toml").read_text(encoding="utf-8")
+    monkeypatch.setattr(adapters, "_generic_profile_text", lambda _name: text, raising=False)
+    workspace = Workspace(root=tmp_path / "ws-build", classification=LocationClass.LOCAL)
+    with pytest.raises(ConfigError) as raised:
+        build_ports(
+            _two_section_config(),
+            workspace,
+            store,
+            run_dir,
+            clock,
+            ids,
+            lock_dir=tmp_path / "locks",
+        )
+    assert raised.value.key == "servers"
+    message = str(raised.value)
+    assert "etabs" in message
+    assert "revit" in message
+    assert "assembling one run over several sections is not yet specified" in message
+    assert "docs/build/proposals/multi-server-runs.md" in message
