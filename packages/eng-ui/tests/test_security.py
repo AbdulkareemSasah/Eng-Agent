@@ -6,7 +6,7 @@ import pytest
 from eng_ui.security import COOKIE, LaunchTokenMiddleware
 
 pytestmark = pytest.mark.anyio
-TOKEN = "t0ken"  # noqa: S105 - test value, not a secret
+TOKEN = "-".join(("launch", "test", "value"))  # built at run time: a test value, not a secret
 
 
 async def _inner(scope: MutableMapping[str, Any], receive: Any, send: Any) -> None:

@@ -58,12 +58,18 @@ def test_input_is_checked_against_the_field_schema(gateway: DemoGateway, values:
         gateway.answer_input("inp-demo-1", values, "eng")
 
 
+def _state(gateway: DemoGateway, run_id: str) -> RunState:
+    detail = gateway.run(run_id)
+    assert detail is not None
+    return detail.summary.state
+
+
 def test_pause_resume_cancel(gateway: DemoGateway) -> None:
     run_id = gateway.start_run("blank@0.1.0", "demo-model.EDB", PermissionMode.DRY_RUN)
     gateway.request_stop(run_id, StopMode.PAUSE)
-    assert gateway.run(run_id).summary.state is RunState.PAUSED  # type: ignore[union-attr]
+    assert _state(gateway, run_id) is RunState.PAUSED
     gateway.resume(run_id)
-    assert gateway.run(run_id).summary.state is RunState.RUNNING  # type: ignore[union-attr]
+    assert _state(gateway, run_id) is RunState.RUNNING
     gateway.request_stop(run_id, StopMode.CANCEL)
     with pytest.raises(GatewayError):
         gateway.request_stop(run_id, StopMode.PAUSE)

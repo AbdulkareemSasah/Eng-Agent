@@ -1,5 +1,7 @@
 import json
+import re
 from importlib import resources
+from pathlib import Path
 
 from eng_ui import theme
 
@@ -70,3 +72,38 @@ def test_css_has_every_variable_for_both_modes() -> None:
 def test_brand_colors_come_from_the_accents() -> None:
     assert theme.brand_colors()["primary"] == PENPOT_ACCENTS["coral"]
     assert theme.brand_colors()["negative"] == PENPOT_ACCENTS["danger"]
+    assert theme.brand_colors()["dark_page"] == PENPOT_DARK["bg"]
+    assert theme.brand_colors()["info"] == PENPOT_ACCENTS["blue"]
+
+
+def test_bundled_fonts_cover_every_family_and_weight_the_tokens_use() -> None:
+    fonts = Path(theme.__file__).parent / "static" / "fonts"
+    sheet = (fonts / "fonts.css").read_text(encoding="utf-8")
+    for url in re.findall(r"url\(\./([^)]+)\)", sheet):
+        assert (fonts / url).is_file(), url
+    faces = set(re.findall(r"font-family: '([^']+)';[^}]*font-weight: (\d+);", sheet))
+    for style in theme.load_tokens().text.values():
+        assert (style.family, str(style.weight)) in faces, style
+    for family in ("IBM-Plex-Sans-Arabic", "IBM-Plex-Mono", "Source-Serif-4"):
+        assert (fonts / f"OFL-{family}.txt").is_file()
+    assert theme.FONTS_URL.endswith("/fonts/fonts.css")
+
+
+def test_identity_rules_in_the_stylesheet() -> None:
+    sheet = theme.css()
+    # coral acts: the primary button is coral with the dark background color as its text
+    assert ".eng-btn-primary { background: var(--eng-coral) !important; color: var(--eng-on-accent)" in sheet
+    assert "--eng-on-accent: #1A1918;" in sheet
+    # focus is a 2px blue ring; disabled is 40% opacity
+    assert ":focus-visible { outline: 2px solid var(--eng-blue)" in sheet
+    assert "opacity: 0.4" in sheet
+    # every state color is one of the token colors, never a new value
+    roles = set(theme.ACCENTS) | set(theme.COLOR_ROLES)
+    assert set(theme.STATE_COLORS.values()) <= roles
+    assert ".is-failed { color: var(--eng-danger); }" in sheet
+    assert ".is-running { color: var(--eng-blue); }" in sheet
+    # no hard-coded color outside the token variables, apart from shadows
+    hexes = set(re.findall(r"#[0-9A-Fa-f]{6}\b", sheet))
+    token_hexes = {v for mode in theme.load_tokens().colors.values() for v in mode.values()}
+    token_hexes |= set(theme.load_tokens().accents.values())
+    assert hexes <= token_hexes
