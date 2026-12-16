@@ -19,7 +19,6 @@ from typing import Any, cast
 from eng_contract.ids import FixedClock, SeededIdSource
 from eng_contract.refs import parse_ref
 from eng_contract.store import LocationClass, ResultStore, Workspace
-from replay._worker import CRASH_EXIT, Crash, CrashSink
 from workflow.column_design import _revit_stand
 from workflow.column_design.conftest import ColumnStand, _EtabsPorts, run_columns
 from workflow.edit_cycle.conftest import VALUES, build_stand
@@ -38,6 +37,7 @@ from eng_harness.ports import (
     SavedModel,
     UnitsState,
 )
+from replay._worker import CRASH_EXIT, Crash, CrashSink
 
 HOUR_MS = 3_600_000
 SNAPSHOT = "revit-host.json"
