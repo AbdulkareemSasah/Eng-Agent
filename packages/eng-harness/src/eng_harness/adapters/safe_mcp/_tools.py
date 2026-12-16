@@ -394,7 +394,7 @@ class _SafeReconciler:
             return combos
         if isinstance(lost.model, SaveModelArgs) and self._model_file is not None:
             facts = _file_facts(self._model_file(lost.model.model))
-            return cast("JsonValue", facts) if facts is not None else None
+            return facts
         return None
 
     async def decide(

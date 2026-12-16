@@ -108,7 +108,7 @@ def parse_safe_error_reply(result: Mapping[str, Any]) -> ErrorReply | None:
         data["retryable"] = retryable
     expected = error.get("expected")
     if isinstance(expected, dict):
-        data["expected"] = expected  # type: ignore[assignment]  # a JSON object from the wire
+        data["expected"] = expected  # a JSON object from the wire
     elif expected is not None and isinstance(expected, str | int | float | bool | list):
         data["expected"] = {"value": expected}
     received = error.get("received")
