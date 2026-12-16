@@ -65,6 +65,9 @@ def test_routes() -> None:
         "/approvals/{request_id}",
         "/inputs/{request_id}",
         "/audit",
+        "/results",
+        "/previews/{preview_id}",
+        "/notifications",
         "/settings",
     }
 
@@ -109,9 +112,13 @@ async def test_reject_without_reason_is_refused(user: User, gateway: DemoGateway
 async def test_input_request_form(user: User, gateway: DemoGateway) -> None:
     await user.open("/inputs/inp-demo-1")
     await user.should_see("The design basis does not name this value.")
-    value = user.find(kind=ui.input, content="Demo value").elements.pop()
+    value = user.find(marker="ask-inp-demo-1-demo_value").elements.pop()
     assert value.props["suffix"] == "demo-unit"  # the unit comes from the harness, as a suffix
     assert value.props["hint"] == "Minimum 0"
+    await user.should_see("Agent's suggestion")  # marked, never preselected
+    await user.should_see(marker="ask-inp-demo-1-demo_choice-demo-option-b")
+    upload = user.find(marker="ask-inp-demo-1-demo_drawing").elements.pop()
+    assert upload.props["accept"] == ".dxf,.pdf,.png,.jpg"
 
 
 async def test_audit_and_settings(user: User) -> None:
@@ -166,9 +173,9 @@ async def test_input_refused_then_accepted(user: User, gateway: DemoGateway) -> 
     await user.open("/inputs/inp-demo-1")
     user.find("Submit").click()
     await user.should_see("Demo value: required")
-    user.find(kind=ui.input, content="Demo value").type("2")
-    user.find(ui.select).elements.pop().value = "demo-option-a"
-    user.find(kind=ui.input, content="Engineer").type("eng")
+    user.find(marker="ask-inp-demo-1-demo_value").type("2")
+    user.find(marker="ask-inp-demo-1-demo_choice-demo-option-a").click()
+    user.find(marker="ask-inp-demo-1-engineer").type("eng")
     user.find("Submit").click()
     await user.should_see("Pause at a safe point")
     assert gateway.input_request("inp-demo-1") is None

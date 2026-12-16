@@ -9,6 +9,8 @@ from eng_ui.gateway import (
     Confirm,
     ConnState,
     GatewayError,
+    NoticeKind,
+    NotifyPrefs,
     PermissionMode,
     ProviderDraft,
     ProviderKind,
@@ -87,7 +89,7 @@ def test_seeded_servers(gateway: DemoGateway) -> None:
     assert names["etabs-mcp"].adapter == "etabs-mcp"
     assert names["dxf-mcp"].adapter == "generic-mcp"
     assert names["demo-third-party"].third_party
-    assert names["demo-third-party"].secret_env == ("DEMO_TOKEN",)
+    assert names["demo-third-party"].secret_env == ("Authorization",)
     assert gateway.server("nope") is None
 
 
@@ -282,18 +284,22 @@ def test_provider_rules(gateway: DemoGateway, draft: ProviderDraft, new: bool, m
 
 
 def test_roles_follow_the_kinds(gateway: DemoGateway) -> None:
-    gateway.save_provider(_provider(name="claude", kind=ProviderKind.ANTHROPIC, max_output_tokens=1024), new=True)
-    with pytest.raises(GatewayError, match="cannot serve the decision role"):
-        gateway.assign_role(ProviderRole.DECISION, "claude")
+    gateway.save_provider(
+        _provider(name="claude", kind=ProviderKind.ANTHROPIC_COMPATIBLE, max_output_tokens=1024), new=True
+    )
+    gateway.assign_role(ProviderRole.DECISION, "claude")  # either API style serves either role
     gateway.assign_role(ProviderRole.LLM, "claude")
+    gateway.save_provider(_provider(name="jev-only", kind=ProviderKind.TYPESAFE), new=True)
+    with pytest.raises(GatewayError, match="cannot serve the llm role"):
+        gateway.assign_role(ProviderRole.LLM, "jev-only")
     with pytest.raises(GatewayError, match="output limit"):
         gateway.assign_role(ProviderRole.LLM, "demo-openrouter")
     gateway.save_provider(_provider(name="jev", kind=ProviderKind.TYPESAFE), new=True)
     gateway.assign_role(ProviderRole.DECISION, "jev")
     with pytest.raises(GatewayError, match="cannot serve"):
-        gateway.save_provider(_provider(name="jev", kind=ProviderKind.ANTHROPIC, max_output_tokens=9), new=False)
+        gateway.save_provider(_provider(name="claude", kind=ProviderKind.TYPESAFE), new=False)
     with pytest.raises(GatewayError, match="output limit"):
-        gateway.save_provider(_provider(name="claude", kind=ProviderKind.ANTHROPIC), new=False)
+        gateway.save_provider(_provider(name="claude", kind=ProviderKind.ANTHROPIC_COMPATIBLE), new=False)
     with pytest.raises(GatewayError, match="serves a decision role"):
         gateway.remove_provider("jev")
     view = gateway.decisions()
@@ -405,3 +411,112 @@ def test_doctor_covers_every_area(gateway: DemoGateway) -> None:
     assert states[("server", "demo-third-party")] == "idle"
     assert states[("provider", "demo-openrouter")] == "error"
     assert states[("provider", "demo-local")] == "ok"
+
+
+# ---- remote servers: headers and secret headers ----------------------------------------------------------------------
+def _remote(**changes: Any) -> ServerDraft:
+    base = ServerDraft("web-mcp", Transport.SSE, url="https://example.invalid/sse", headers={"Accept-Language": "ar"})
+    return replace(base, **changes)
+
+
+def test_a_remote_server_keeps_plain_headers_and_secret_headers(gateway: DemoGateway) -> None:
+    gateway.save_server(_remote(), new=True)
+    entry = gateway.server("web-mcp")
+    assert entry is not None
+    assert (entry.transport, entry.headers, entry.command) == (Transport.SSE, {"Accept-Language": "ar"}, "")
+    gateway.set_server_secret("web-mcp", "Authorization", "Bearer demo")
+    entry = gateway.server("web-mcp")
+    assert entry is not None
+    assert entry.secret_env == ("Authorization",)
+    assert all("Bearer demo" not in e.text for e in gateway.audit())
+    assert gateway.test_server("web-mcp").state is ConnState.CONNECTED
+    gateway.save_server(_remote(headers={"Accept-Language": "en"}), new=False)
+    entry = gateway.server("web-mcp")
+    assert entry is not None
+    assert entry.state is ConnState.UNCHECKED  # changed headers: test it again
+
+
+@pytest.mark.parametrize(
+    ("headers", "message"),
+    [
+        ({"Authorization": "Bearer x"}, "carries a credential"),
+        ({"X-Api-Key": "x"}, "carries a credential"),
+        ({"Cookie": "a=b"}, "carries a credential"),
+        ({"Bad Header": "x"}, "not a valid header name"),
+        ({"": "x"}, "not a valid header name"),
+        ({"X-Demo": ""}, "Name: value"),
+        ({"X-Demo": "a\nb"}, "one line"),
+    ],
+)
+def test_plain_header_rules(gateway: DemoGateway, headers: dict[str, str], message: str) -> None:
+    with pytest.raises(GatewayError, match=message):
+        gateway.save_server(_remote(headers=headers), new=True)
+
+
+def test_secret_header_rules(gateway: DemoGateway) -> None:
+    gateway.save_server(_remote(), new=True)
+    with pytest.raises(GatewayError, match="not a valid header name"):
+        gateway.set_server_secret("web-mcp", "Bad Name", "x")
+    with pytest.raises(GatewayError, match="already a plain header"):
+        gateway.set_server_secret("web-mcp", "accept-language", "x")
+    with pytest.raises(GatewayError, match="one line"):
+        gateway.set_server_secret("web-mcp", "Authorization", "a\r\nb")
+
+
+def test_switching_transport_asks_to_delete_secrets_first(gateway: DemoGateway) -> None:
+    gateway.save_server(_remote(), new=True)
+    gateway.set_server_secret("web-mcp", "Authorization", "Bearer demo")
+    with pytest.raises(GatewayError, match="delete the stored secret values first"):
+        gateway.save_server(_remote(transport=Transport.STDIO, command=COMMAND), new=False)
+    gateway.delete_server_secret("web-mcp", "Authorization")
+    gateway.save_server(_remote(transport=Transport.STDIO, command=COMMAND), new=False)
+    entry = gateway.server("web-mcp")
+    assert entry is not None
+    assert (entry.transport, entry.url, entry.headers) == (Transport.STDIO, "", {})
+
+
+# ---- providers by API style ------------------------------------------------------------------------------------------
+def test_any_provider_in_the_anthropic_style(gateway: DemoGateway) -> None:
+    draft = _provider(
+        name="any-messages", kind=ProviderKind.ANTHROPIC_COMPATIBLE, base_url="http://127.0.0.1:4000/v1", local=True
+    )
+    with pytest.raises(GatewayError, match="set max output tokens"):
+        gateway.save_provider(draft, new=True)
+    gateway.save_provider(replace(draft, max_output_tokens=512), new=True)  # a local endpoint in that style is fine
+    gateway.test_provider("any-messages")
+    assert any("any-messages (POST {base}/messages): ok" in e.text for e in gateway.audit())
+    seeded = next(p for p in gateway.providers() if p.name == "demo-messages")
+    assert seeded.kind is ProviderKind.ANTHROPIC_COMPATIBLE
+
+
+# ---- notifications ---------------------------------------------------------------------------------------------------
+def test_notices_follow_what_waits_and_what_happened(gateway: DemoGateway) -> None:
+    kinds = {n.kind.value for n in gateway.notices()}
+    assert kinds == {"approval", "input", "sign_off", "reconcile", "run_failed", "run_done"}
+    gateway.set_server_enabled("safe-mcp", True)
+    gateway.test_server("safe-mcp")  # fails in the demo
+    server = [n for n in gateway.notices() if n.kind.value == "server_error"]
+    assert [(n.subject, n.link) for n in server] == [("safe-mcp", "/connectors/safe-mcp")]
+    assert all(not n.read for n in gateway.notices())
+
+
+def test_mark_read_one_and_all(gateway: DemoGateway) -> None:
+    first = gateway.notices()[0]
+    gateway.mark_read(first.notice_id)
+    assert [n.notice_id for n in gateway.notices() if n.read] == [first.notice_id]
+    gateway.mark_read(None)
+    assert all(n.read for n in gateway.notices())
+
+
+def test_answering_removes_the_waiting_notice(gateway: DemoGateway) -> None:
+    gateway.answer_input("inp-demo-1", {"demo_value": "1", "demo_choice": "demo-option-a"}, "demo engineer")
+    assert all(n.notice_id != "input:inp-demo-1" for n in gateway.notices())
+
+
+def test_notify_prefs(gateway: DemoGateway) -> None:
+    prefs = gateway.notify_prefs()
+    assert not prefs.desktop
+    assert prefs.kinds == frozenset(NoticeKind)
+    gateway.set_notify_prefs(NotifyPrefs(desktop=True, kinds=frozenset({NoticeKind.APPROVAL})))
+    assert gateway.notify_prefs() == NotifyPrefs(True, frozenset({NoticeKind.APPROVAL}))
+    assert any("notifications: desktop on; approval" in e.text for e in gateway.audit())

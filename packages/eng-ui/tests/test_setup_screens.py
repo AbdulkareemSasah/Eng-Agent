@@ -81,14 +81,32 @@ async def test_add_a_server_from_the_form(user: User, gateway: DemoGateway) -> N
 async def test_add_an_http_server_from_the_form(user: User, gateway: DemoGateway) -> None:
     await user.open("/connectors/new")
     _type(user, "server-name", "web-mcp")
-    _set(user, "server-transport", "http")
+    _set(user, "server-transport", "sse")
     await user.should_see("The harness runs stdio servers only today")
     _type(user, "server-url", "https://example.invalid/mcp")
+    _type(user, "server-headers", "Authorization: Bearer demo")
+    user.find(marker="server-save").click()
+    await user.should_see("Authorization carries a credential")
+    _type(user, "server-headers", "Accept-Language: ar\nX-Demo-Client: eng-ui")
     user.find(marker="server-save").click()
     await user.should_see(marker="server-test")
     entry = gateway.server("web-mcp")
     assert entry is not None
-    assert entry.url == "https://example.invalid/mcp"
+    assert (entry.url, entry.transport.value) == ("https://example.invalid/mcp", "sse")
+    assert entry.headers == {"Accept-Language": "ar", "X-Demo-Client": "eng-ui"}
+    await user.should_see("Secret headers such as Authorization")
+    _type(user, "secret-name", "Authorization")
+    _type(user, "secret-value", "Bearer demo")
+    user.find(marker="secret-store").click()
+    await _settle()
+    entry = gateway.server("web-mcp")
+    assert entry is not None
+    assert entry.secret_env == ("Authorization",)
+    user.find(marker="server-test").click()
+    await _settle()
+    entry = gateway.server("web-mcp")
+    assert entry is not None
+    assert entry.state is ConnState.CONNECTED
 
 
 async def test_server_detail_test_declare_pin_and_secrets(user: User, gateway: DemoGateway) -> None:
@@ -129,12 +147,12 @@ async def test_server_detail_test_declare_pin_and_secrets(user: User, gateway: D
     assert "API_TOKEN" in entry.secret_env
     await user.should_see(marker="secret-API_TOKEN")
     user.find(marker="secret-store").click()
-    await user.should_see("not a valid variable name")
-    user.find(marker="secret-delete-DEMO_TOKEN").click()
+    await user.should_see("not a valid header name")
+    user.find(marker="secret-delete-Authorization").click()
     await _settle()
     entry = gateway.server("demo-third-party")
     assert entry is not None
-    assert "DEMO_TOKEN" not in entry.secret_env
+    assert "Authorization" not in entry.secret_env
 
 
 async def test_remove_a_server_asks_first(user: User, gateway: DemoGateway) -> None:
@@ -207,8 +225,14 @@ async def test_provider_list_and_test(user: User, gateway: DemoGateway) -> None:
 async def test_add_a_provider_store_a_key_and_test(user: User, gateway: DemoGateway) -> None:
     await user.open("/providers/new")
     _type(user, "provider-name", "my-llm")
-    _set(user, "provider-kind", "anthropic")
-    await user.should_see("an Anthropic provider is saved but not called")
+    _set(user, "provider-kind", "anthropic-compatible")
+    await user.should_see("The Anthropic style sends an output limit")
+    _type(user, "provider-url", "https://example.invalid/v1")
+    _type(user, "provider-model", "demo-model")
+    _type(user, "provider-version", "1")
+    _set(user, "provider-timeout", 20000)
+    user.find(marker="provider-save").click()
+    await user.should_see("set max output tokens")
     _type(user, "provider-url", "http://example.invalid/v1")
     _type(user, "provider-model", "demo-model")
     _type(user, "provider-version", "1")
@@ -486,8 +510,13 @@ async def test_arabic_pages_have_no_missing_labels(user: User, ctx: UiContext) -
         "/",
         "/workflows",
         "/runs/new",
+        "/runs/run-demo-1",
         "/runs/run-demo-2",
         "/runs/run-demo-5",
+        "/results",
+        "/previews/pv-demo-plan",
+        "/previews/pv-demo-model",
+        "/previews/pv-demo-schedule",
         "/runs/run-demo-2/sign-off",
         "/approvals/apr-demo-1",
         "/inputs/inp-demo-1",
@@ -499,6 +528,8 @@ async def test_arabic_pages_have_no_missing_labels(user: User, ctx: UiContext) -
         "/providers",
         "/providers/new",
         "/providers/demo-local",
+        "/providers/demo-messages",
+        "/notifications",
         "/decisions",
         "/welcome",
         "/profile",
