@@ -220,7 +220,7 @@ def host_design_verdicts(inp: VerdictsInput, meta: InputMeta, trace: TraceBuilde
     )
     trace.step(
         "steel_host_flagged_verdicts",
-        sum(1 for v in verdicts if inp.kind == "steel" and v.status is VerdictStatus.NEEDS_ENGINEER),
+        len([v for v in verdicts if inp.kind == "steel" and v.status is VerdictStatus.NEEDS_ENGINEER]),
         formula="steel rows within the limit with a non-empty host error or warning summary, or with "
         "error_summary or warning_summary absent or not a string at the top level and in host_values",
         source=_SOURCE,
