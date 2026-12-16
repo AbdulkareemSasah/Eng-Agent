@@ -267,11 +267,12 @@ def test_load_mismatch(tmp_path: Path, control: Path) -> None:
         assert found.code == READBACK_MISMATCH
         assert found.subject == Subject(kind=SubjectKind.JOINT, id="P1", case="Dead")
     exact = _row("P1", "Dead", 0.0, 0.0, 1.0)
-    exact_seen = {"object_name": "P1", "load_pattern": "Dead", "x_dim_mm": None, "y_dim_mm": None}
+    exact_seen: dict[str, Any] = {"object_name": "P1", "load_pattern": "Dead", "x_dim_mm": None, "y_dim_mm": None}
     exact_seen.update({"fx_kN": 0.0, "fy_kN": 0.0, "fz_kN": 1.5, "mx_kNm": 0.0, "my_kNm": 0.0, "mz_kNm": 0.0})
     assert compare_row(exact, exact_seen, (None, None), 0.5) is None  # on the boundary reads back
+    bad_dims: list[Any] = ["bad", None]
     with pytest.raises(ContractError) as bad_before:
-        compare_row(base, dict(seen), ("bad", None), _TOL)
+        compare_row(base, dict(seen), (bad_dims[0], None), _TOL)
     assert bad_before.value.detail.code is ErrorCode.HOST_ERROR
     assert bad_before.value.detail.host_code == "UNEXPECTED_REPLY"
     dimmed = _row("P1", "Dead", 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, punch_x_mm=400.0, punch_y_mm=600.0)

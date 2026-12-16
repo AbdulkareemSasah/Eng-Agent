@@ -40,6 +40,18 @@ CHECK = ServerCheck(
 )  # fmt: skip
 
 
+def _as_obj(value: Any) -> dict[str, Any]:
+    """A stored/envelope JSON value narrowed to the object it must be at this point."""
+    assert isinstance(value, dict)
+    return value
+
+
+def _as_list(value: Any) -> list[Any]:
+    """A stored/envelope JSON value narrowed to the list it must be at this point."""
+    assert isinstance(value, list)
+    return value
+
+
 class _Binder:
     """The bound instance of the only model; safe-mcp binds its instance at startup (no target)."""
 
@@ -284,8 +296,8 @@ def test_successful_load_write_stores_readback_mismatch(
         )
         assert isinstance(answer, SuccessEnvelope), answer
         stored = store.get(answer.result_id)
-        issues = stored.payload["value"]["readback"]["issues"]
-        assert any(issue["code"] == "READBACK_MISMATCH" for issue in issues)
+        issues = _as_list(_as_obj(_as_obj(_as_obj(stored.payload)["value"])["readback"])["issues"])
+        assert any(_as_obj(issue)["code"] == "READBACK_MISMATCH" for issue in issues)
 
     _run(tmp_path, control, store, run_dir, clock, ids, body)
 
@@ -350,13 +362,14 @@ def test_session_analysis_results_served(
         assert run_sent[0]["op_id"] == "op-run-1"
         assert run_sent[0]["wait"] is True
         run_record = store.get(ran.result_id)
-        assert run_record.payload["value"]["data"]["locked"] is True
+        assert _as_obj(_as_obj(_as_obj(run_record.payload)["value"])["data"])["locked"] is True
 
         status = await port.call("safe_get_analysis_status", {"model": "m"}, op_id="op-status-1", model="m")
         assert isinstance(status, SuccessEnvelope), status
         assert status.kind == "harness.safe_analysis_status/1"
-        assert status.data["locked"] is True
-        assert {row["case"] for row in status.data["cases"]} == {"CASE1", "COMB1"}
+        status_data = _as_obj(status.data)
+        assert status_data["locked"] is True
+        assert {_as_obj(row)["case"] for row in _as_list(status_data["cases"])} == {"CASE1", "COMB1"}
 
         soil = await port.call(
             "safe_get_soil_pressures",
@@ -366,7 +379,8 @@ def test_session_analysis_results_served(
         )
         assert isinstance(soil, SuccessEnvelope), soil
         assert soil.kind == "harness.safe_soil_pressures/1"
-        assert soil.data["rows"][0]["pressure_kPa"] == pytest.approx(60.0)
+        soil_rows = _as_list(_as_obj(soil.data)["rows"])
+        assert _as_obj(soil_rows[0])["pressure_kPa"] == pytest.approx(60.0)
 
         base = await port.call(
             "safe_get_base_reactions",
@@ -376,8 +390,10 @@ def test_session_analysis_results_served(
         )
         assert isinstance(base, SuccessEnvelope), base
         assert base.kind == "harness.base_reactions/1"
-        assert base.data["rows"][0]["FZ_kN"] == pytest.approx(300.0)
-        assert base.data["centroid_x_mm"] == pytest.approx(3000.0)
+        base_data = _as_obj(base.data)
+        base_rows = _as_list(base_data["rows"])
+        assert _as_obj(base_rows[0])["FZ_kN"] == pytest.approx(300.0)
+        assert base_data["centroid_x_mm"] == pytest.approx(3000.0)
 
         # No explicit case list: refused before any soil-pressure call is sent.
         soil_calls = len(recorder.tool_calls("safe_get_soil_pressures"))
