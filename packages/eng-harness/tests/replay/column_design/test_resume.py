@@ -14,8 +14,12 @@ result and model ids), the same step identities (the `@` housekeeping steps of a
 as in the edit-cycle matrix) and the same final fake state -- the etabs-mcp fake's persisted model for the design
 run (without its per-session counters, and its journal as a multiset of applied calls with the resume's session
 calls left out: opening the model and the engine's save/restore of the copy repeat legitimately at a resume, spec
-0001 section 4.5.4), the Revit stand host's elements and ledger op_ids for the Revit run, in which no op_id repeats:
-no write was applied twice. The cases run four at a time, each worker in a process of its own; nothing here is timed.
+0001 section 4.5.4), the Revit stand host's elements and the writes it applied for the Revit run, in which no op_id
+repeats: no write was applied twice. An op_id is a function of its own run (spec 0001 AC6 and section 4.3.1), and
+each case is a different run from the uninterrupted one, so the ledger op_ids are checked within the case's own run
+-- against its journal and the engine's `op_id` -- and only the writes themselves (tool and normalized arguments,
+`op_id` left out) are compared with the uninterrupted run's. The cases run four at a time, each worker in a process
+of its own; nothing here is timed.
 """
 
 from __future__ import annotations
@@ -29,9 +33,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+import pytest
 from eng_contract.store import ResultStore
 
 from eng_harness.engine import RunStatus
+from eng_harness.engine._steps import op_id as _engine_op_id
 from eng_harness.journal import EventType, JournalReader
 from eng_harness.journal import _events as ev
 
@@ -212,6 +218,95 @@ def test_journal_counter_catches_a_duplicated_write(tmp_path: Path) -> None:
     assert _journal_counter({**once, "op-3": opened}, root) == _journal_counter(once, root)
 
 
+_REVIT_WRITE_TOOLS = frozenset(tool.name for tool in worker._revit_stand.TOOLS if tool.effect == "write")
+"""The stand tools whose effect is a write (their `step_started` carries an `op_id`)."""
+
+
+def _revit_writes(calls: Any, root: Path) -> Counter[tuple[str, str]]:
+    """The writes of a Revit host ledger as a multiset of (tool, normalized arguments), `op_id` left out.
+
+    A `Counter`, not a set: a write applied twice under two op_ids with the same arguments must differ from the
+    uninterrupted run's one application, as in `_journal_counter`. The arguments are normalized with `_norm`
+    (the case folder, run id and minted ids masked, `op_id` dropped), so the writes of two different runs --
+    whose `op_id`s and minted ids differ by construction -- compare by what was written.
+    """
+    return Counter(
+        (str(call.tool), json.dumps(_norm(dict(call.args), root), sort_keys=True))
+        for call in calls
+        if str(call.tool) in _REVIT_WRITE_TOOLS
+    )
+
+
+def _check_revit_ledger(
+    calls: Any,
+    run_id: str,
+    events: list[ev.Event],
+    root: Path,
+    expected: Counter[tuple[str, str]],
+    key: tuple[str, int],
+) -> None:
+    """One Revit case's ledger against its own run: no `op_id` repeats, every write's `op_id` is the one its own
+    journal recorded (`step_started` carries it) and equals the engine's `op_id(run_id, path, attempt)` (spec 0001
+    AC6, section 4.3.1; a step rerun after a restore gets a new attempt and a new `op_id`, section 4.5.4), and the
+    writes are the uninterrupted run's, as a multiset with `op_id` left out.
+    """
+    op_ids = [str(call.op_id) for call in calls]
+    assert len(op_ids) == len(set(op_ids)), f"{key}: an op_id was applied twice"
+    journal_writes: dict[str, tuple[str, int]] = {}
+    for event in events:
+        if event.type is not T.STEP_STARTED or not isinstance(event.payload, ev.StepStarted):
+            continue
+        if event.payload.kind != "tool" or event.payload.effect != "write":
+            continue
+        assert event.path is not None, key
+        assert event.attempt is not None, key
+        assert event.payload.op_id is not None, key
+        journal_writes[event.payload.op_id] = (event.path, event.attempt)
+    for call in calls:
+        if str(call.tool) not in _REVIT_WRITE_TOOLS:
+            continue
+        step = journal_writes.get(str(call.op_id))
+        assert step is not None, f"{key}: ledger write {call.op_id} is not in the run's journal"
+        assert str(call.op_id) == _engine_op_id(run_id, step[0], step[1]), (
+            f"{key}: ledger op_id {call.op_id} is not the engine op_id of step {step}"
+        )
+    assert _revit_writes(calls, root) == expected, f"{key}: the resumed run applied different writes"
+
+
+def test_revit_ledger_check_catches_a_duplicated_write(tmp_path: Path) -> None:
+    """The Revit ledger comparison is a multiset within the run: one write applied twice (a second call with the
+    same tool and arguments under the rerun attempt's `op_id`, both journaled) must fail it."""
+    root = tmp_path / "case"
+    run_id = "run_case"
+    args: dict[str, Any] = {"model": "revit-synthetic.rvt", "values": [{"value_mm": 500.0}]}
+    op_ids = [_engine_op_id(run_id, "1", attempt) for attempt in (1, 2)]
+    events = [
+        ev.Event(
+            seq=number,
+            type=T.STEP_STARTED,
+            path="1",
+            attempt=number,
+            at="2026-01-01T00:00:00.000Z",
+            payload=ev.StepStarted(
+                kind="tool",
+                name="revit_set_type_parameter_values",
+                args=dict(args),
+                args_sha256="0" * 64,
+                effect="write",
+                op_id=op_ids[number - 1],
+            ),
+        )
+        for number in (1, 2)
+    ]
+    call_type = worker._revit_stand.LedgerCall
+    once = [call_type("revit_set_type_parameter_values", dict(args), op_ids[0], "revit-synthetic.rvt")]
+    twice = [*once, call_type("revit_set_type_parameter_values", dict(args), op_ids[1], "revit-synthetic.rvt")]
+    expected = _revit_writes(once, root)
+    _check_revit_ledger(once, run_id, events[:1], root, expected, ("after_completed", 3))
+    with pytest.raises(AssertionError, match="applied different writes"):
+        _check_revit_ledger(twice, run_id, events, root, expected, ("after_completed", 3))
+
+
 def _case_design(
     root: Path,
     key: tuple[str, int],
@@ -237,10 +332,10 @@ def _case_revit(
     expected: Any,
     identities: set[tuple[str, str, str]],
     elements: dict[str, str],
-    ledger: list[str],
+    writes: Counter[tuple[str, str]],
 ) -> None:
     """One Revit case: the worker dies at `seq` (snapshotting its stand host), this process resumes the run with the
-    snapshot loaded, and it ends as the uninterrupted run, with no op_id applied twice."""
+    snapshot loaded, and it ends as the uninterrupted run, with no op_id applied twice and the same writes."""
     assert _process(worker.run_revit_worker, str(root), seq) == worker.CRASH_EXIT, f"the worker did not reach {key}"
     outcome, host = worker.resume_revit(root)
     assert outcome.status is RunStatus.COMPLETED, key
@@ -249,9 +344,8 @@ def _case_revit(
     assert _view(outcome.output.model_dump(mode="json"), store) == expected, f"{key}: the resumed run ended differently"
     assert _identities(root) == identities, key
     assert {row["unique_id"]: row["type_name"] for row in host._elements} == elements, key
-    op_ids = [call.op_id for call in host.ledger]
-    assert len(op_ids) == len(set(op_ids)), f"{key}: an op_id was applied twice"
-    assert op_ids == ledger, key
+    run_id, events = _events(root)
+    _check_revit_ledger(host.ledger, run_id, events, root, writes, key)
 
 
 def test_crash_matrix_design(tmp_path: Path) -> None:
@@ -278,20 +372,29 @@ def test_crash_matrix_design(tmp_path: Path) -> None:
 
 def test_crash_matrix_revit(tmp_path: Path) -> None:
     """AC29: `column_revit_update` killed at every step boundary and resumed ends as the uninterrupted run does: the
-    same outcome and step identities, the same final stand-host elements, and every op_id applied exactly once."""
+    same outcome and step identities, the same final stand-host elements, and the same writes applied exactly once
+    (each under its own run's journaled `op_id`; see `_check_revit_ledger`)."""
     base = tmp_path / "uninterrupted"
     assert _process(worker.run_revit_worker, str(base), None) == 0
     recorded = json.loads((base / worker.OUTCOME).read_text(encoding="utf-8"))
     assert recorded["status"] == RunStatus.COMPLETED.value
     expected = _view(recorded["output"], worker._existing_revit_stand(base).store)
-    identities, elements, ledger = _identities(base), recorded["elements"], recorded["ledger"]
+    identities, elements = _identities(base), recorded["elements"]
+    call_type = worker._revit_stand.LedgerCall
+    writes = _revit_writes(
+        [
+            call_type(str(row["tool"]), dict(row["args"]), str(row["op_id"]), row["model"])
+            for row in recorded["ledger_calls"]
+        ],
+        base,
+    )
     cases = _matrix(base)
     assert {point for point, _ in cases} == set(POINTS)  # every point of every step is exercised
     assert len(cases) >= 10
     roots = {key: tmp_path / f"case-{number}" for number, key in enumerate(sorted(cases))}
     with ThreadPoolExecutor(max_workers=LANES) as lanes:
         pending = [
-            lanes.submit(_case_revit, roots[key], key, cases[key], expected, identities, elements, ledger)
+            lanes.submit(_case_revit, roots[key], key, cases[key], expected, identities, elements, writes)
             for key in sorted(cases)
         ]
         for case in pending:
