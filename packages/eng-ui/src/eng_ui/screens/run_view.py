@@ -393,18 +393,21 @@ def run_view(ctx: UiContext, run_id: str) -> None:
             section(ctx.tr("run.controls"))
             with ui.row().classes("gap-2"):
                 if live:
-                    button(
-                        ctx.tr("run.pause"),
-                        kind="secondary",
-                        icon="pause",
-                        on_click=lambda: act(ctx, lambda: gw.request_stop(run_id, StopMode.PAUSE), refresh),
-                    )
-                    button(
-                        ctx.tr("run.cancel"),
-                        kind="danger",
-                        icon="stop",
-                        on_click=lambda: act(ctx, lambda: gw.request_stop(run_id, StopMode.CANCEL), refresh),
-                    )
+                    supported = gw.stop_modes()  # offer only what the gateway can do (the harness cannot cancel)
+                    if StopMode.PAUSE in supported:
+                        button(
+                            ctx.tr("run.pause"),
+                            kind="secondary",
+                            icon="pause",
+                            on_click=lambda: act(ctx, lambda: gw.request_stop(run_id, StopMode.PAUSE), refresh),
+                        )
+                    if StopMode.CANCEL in supported:
+                        button(
+                            ctx.tr("run.cancel"),
+                            kind="danger",
+                            icon="stop",
+                            on_click=lambda: act(ctx, lambda: gw.request_stop(run_id, StopMode.CANCEL), refresh),
+                        )
                 else:
                     button(
                         ctx.tr("run.resume"),

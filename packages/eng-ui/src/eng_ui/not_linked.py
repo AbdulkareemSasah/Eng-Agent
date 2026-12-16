@@ -104,6 +104,9 @@ class NotLinkedGateway:
     ) -> str:
         raise not_linked("start_run")
 
+    def stop_modes(self) -> tuple[StopMode, ...]:
+        raise not_linked("stop_modes")
+
     def request_stop(self, run_id: str, mode: StopMode) -> None:
         raise not_linked("request_stop")
 

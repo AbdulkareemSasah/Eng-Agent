@@ -14,8 +14,8 @@ from pathlib import Path
 from eng_harness.block import WorkflowDef, discover
 from eng_harness.templates import TemplateRepository
 
-from eng_ui.gateway import WorkflowOption
-from eng_ui.not_linked import NotLinkedGateway
+from eng_ui.gateway import GatewayError, StopMode, WorkflowOption
+from eng_ui.not_linked import NotLinkedGateway, not_linked
 
 
 def _shipped_templates() -> tuple[str, ...]:
@@ -26,7 +26,16 @@ def _shipped_templates() -> tuple[str, ...]:
 
 
 class LinkedGateway(NotLinkedGateway):
-    """`HarnessGateway` over eng-harness. Served so far: `workflows` (docs/linking.md item 3)."""
+    """`HarnessGateway` over eng-harness. Served so far: `workflows` (docs/linking.md item 3) and `stop_modes`."""
+
+    def stop_modes(self) -> tuple[StopMode, ...]:
+        """The harness pauses a run at its next safe point (spec 0006 4.4.8); it has no cancel."""
+        return (StopMode.PAUSE,)
+
+    def request_stop(self, run_id: str, mode: StopMode) -> None:
+        if mode is not StopMode.PAUSE:
+            raise GatewayError("the harness cannot cancel a run; pause it at a safe point instead")
+        raise not_linked("request_stop")
 
     def workflows(self) -> Sequence[WorkflowOption]:
         """The shipped workflows of the harness registry, each offered with every shipped template.
