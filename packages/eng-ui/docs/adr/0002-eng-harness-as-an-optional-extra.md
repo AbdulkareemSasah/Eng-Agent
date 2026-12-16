@@ -29,7 +29,9 @@ supply-chain risk beyond what the workspace already holds.
    eng-ui also names `pydantic>=2.14,<3` (eng-harness's own range) as a runtime dependency. It adds nothing to an
    install, since nicegui already requires pydantic, but the gate's imports step counts only declared runtime
    dependencies, and the harness's ports take pydantic types: a provider key is handed to the credential store as a
-   `SecretStr`, and inputs are `JsonValue`. Only `eng_ui.harness_link` and the harness tests import it.
+   `SecretStr`, and inputs are `JsonValue`. Only `eng_ui.harness_link` and the harness tests import it. It adds no
+   package to `uv.lock`: the lock change is eng-ui's own metadata only (the declared requirement), and pydantic's
+   locked version and closure are unchanged.
 2. Every `eng_harness` import sits in one module, `eng_ui.harness_link`, imported only when the real gateway is
    selected (`eng-ui --gateway harness`). A test scans the package for any other `eng_harness` import.
 3. The demo gateway stays the default. Selecting the real gateway without the extra stops with a clear message that
