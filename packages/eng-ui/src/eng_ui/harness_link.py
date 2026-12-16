@@ -8,6 +8,7 @@ types and designs nothing; every other method still refuses through `NotLinkedGa
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import os
 import sqlite3
@@ -19,9 +20,9 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal, cast
 
-from eng_harness import answers, runs
+from eng_harness import answers, providers, runs, server_probe, settings
 from eng_harness.basis import (
     BasisInvalid,
     BasisSetupAnswer,
@@ -31,6 +32,7 @@ from eng_harness.basis import (
     SetupSection,
 )
 from eng_harness.block import WorkflowDef, discover
+from eng_harness.decisions.interfaces import ProviderError
 from eng_harness.errors import JournalIntegrityError
 from eng_harness.journal import RunView, StepView
 from eng_harness.ports import ApprovalAnswer, ApprovalRequest, InputAnswer, InputRequest
@@ -39,17 +41,20 @@ from eng_harness.providers import (
     DecisionProviderConfig,
     KeyringCredentialStore,
     LLMProviderConfig,
+    ProvidersConfig,
     key_status,
 )
 from eng_harness.runs import EngineerPorts
 from eng_harness.servers import ConfigError, ServerConfig, load_servers_config
+from eng_harness.settings import SettingsFile
 from eng_harness.templates import TemplateInvalid
-from pydantic import JsonValue
+from pydantic import JsonValue, SecretStr
 
 from eng_ui.gateway import (
     ApprovalView,
     BasisSection,
     BasisValue,
+    Confirm,
     ConnectionView,
     ConnState,
     DecisionsView,
@@ -63,16 +68,20 @@ from eng_ui.gateway import (
     NotifyPrefs,
     PermissionMode,
     Profile,
+    ProviderDraft,
     ProviderKind,
+    ProviderRole,
     ProviderView,
     RunDetail,
     RunState,
     RunSummary,
+    ServerDraft,
     ServerEntry,
     SettingsView,
     SetupState,
     StepState,
     StopMode,
+    ToolEffect,
     Transport,
     WorkflowOption,
 )
@@ -206,6 +215,49 @@ def _step(step: StepView) -> ScreenStep:
     )
 
 
+_PROFILE_REFUSAL = (
+    "this is a reviewed edit to the profile file of the server, not a setting: propose it as a change for review"
+)
+_HOST_TEST_NOTE = "testing starts this server, which starts its host program (a hidden program per test)"
+_LAUNCH_ADAPTERS = ("safe-mcp", "sap2000-mcp", "etabs-mcp")
+
+
+def _without_running_loop[Result](work: Callable[[], Result]) -> Result:
+    """Run `work` in a thread with no running event loop when this thread has one (the harness's checks run their
+    own loop); on a thread without a loop, `work` runs here as it is."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return work()
+    outcome: list[tuple[bool, object]] = []
+
+    def target() -> None:
+        try:
+            outcome.append((True, work()))
+        except BaseException as exc:  # handed back to the calling thread below, never swallowed
+            outcome.append((False, exc))
+
+    thread = threading.Thread(target=target, daemon=True)
+    thread.start()
+    thread.join()
+    succeeded, value = outcome[0] if outcome else (False, RuntimeError("the check did not run"))
+    if not succeeded:
+        raise value if isinstance(value, BaseException) else RuntimeError("the check did not run")
+    return cast(Result, value)
+
+
+def _test_note(section: ServerConfig) -> str:
+    """Why testing `section` needs care: the harness's attach refusal, else that a test launches its host program."""
+    refusal = server_probe.attach_refusal(section)
+    if refusal is not None:
+        return refusal
+    args = tuple(section.args)
+    launches = any(arg == "--host-mode" and following == "launch" for arg, following in itertools.pairwise(args))
+    if launches or section.adapter in _LAUNCH_ADAPTERS:
+        return _HOST_TEST_NOTE
+    return ""
+
+
 def _server(name: str, section: ServerConfig) -> ServerEntry:
     return ServerEntry(
         name=name,
@@ -218,6 +270,7 @@ def _server(name: str, section: ServerConfig) -> ServerEntry:
         program=section.product,
         third_party=section.adapter == "generic-mcp",
         state=ConnState.UNCHECKED,  # reading the file tests nothing
+        test_note=_test_note(section),
     )
 
 
@@ -516,8 +569,13 @@ class LinkedGateway(NotLinkedGateway):
     """`HarnessGateway` over eng-harness. Served so far: `workspace`, `workflows` and `design_basis` (docs/linking.md
     item 3), `run_modes`, `stop_modes` and `request_stop` (item 1), `runs` and `run` (item 2, journal reads),
     `start_run`, `resume`, `approval`, `input_request`, `answer_approval`, `answer_input` and `sign_off` (items 1 to
-    2, the run layer over the exchange), `servers`, `server` and `providers`, read only from `harness.toml`
-    (item 21; the writers wait for item 4), and the shell reads: `profile`, `connection` and `reconnect`,
+    2, the run layer over the exchange), `servers`, `server` and `providers` from `harness.toml` (items 21 and 4)
+    with their writes through the harness's own writers: `save_server` (an existing stdio section's command, args
+    and env), `remove_server`, `test_server`, `save_provider` (an existing provider's table), `remove_provider`,
+    `set_key`, `delete_key`, `test_provider`, `assign_role` when the provider already holds the role, and
+    `set_local_only`; `set_server_enabled`, `set_server_secret`, `declare_tool`, `pin_fingerprint`,
+    `set_server_toolsets` and `release_point` refuse in words what the harness does not support, and
+    `set_point_policy` stays not linked, and the shell reads: `profile`, `connection` and `reconnect`,
     `decisions` and `settings` from `harness.toml`, the open workspace as the one project, `notices` from the open
     requests of readable runs with its read marks and prefs kept in memory here, and `setup_state`."""
 
@@ -771,6 +829,233 @@ class LinkedGateway(NotLinkedGateway):
 
     def server(self, name: str) -> ServerEntry | None:
         return next((s for s in self.servers() if s.name == name), None)
+
+    def _writable_config_path(self) -> Path:
+        """The config file a write goes to: the resolved `harness.toml`, or the workspace's when there is none yet."""
+        path = self._config_path()
+        return path if path is not None else Path(self.workspace()) / "harness.toml"
+
+    def _read_settings(self) -> SettingsFile:
+        """`harness.toml` read again just before a write, so a change made since any earlier read is a conflict."""
+        try:
+            return settings.read_settings(self._writable_config_path())
+        except settings.SettingsRefusedError as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def _providers_config(self) -> ProvidersConfig:
+        """The `[providers.*]` tables as the harness validates them."""
+        try:
+            return runs.load_providers(self._services, self._harness_config())
+        except (runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def _provider_section(
+        self, name: str
+    ) -> tuple[Literal["decision", "llm"], DecisionProviderConfig | LLMProviderConfig]:
+        """The role holding the provider called `name`, and its section; a refusal when no section has that name."""
+        config = self._providers_config()
+        options: tuple[tuple[Literal["decision", "llm"], DecisionProviderConfig | LLMProviderConfig | None], ...] = (
+            ("decision", config.decision),
+            ("llm", config.llm),
+        )
+        for role, section in options:
+            if section is not None and section.name == name:
+                return role, section
+        raise GatewayError(f"no provider {name}")
+
+    def save_server(self, draft: ServerDraft, *, new: bool) -> None:
+        """Change an existing stdio server section's command, args and env; a new or remote server is refused."""
+        if new:
+            raise GatewayError(
+                "a new server section needs its adapter, build pin, host key and roles,"
+                " which this page does not ask: add it to harness.toml"
+            )
+        if draft.transport.remote or draft.headers:
+            raise GatewayError("the harness runs stdio servers only (ADR-0038)")
+        current = self._read_settings()
+        servers = current.data.get("servers")
+        section = servers.get(draft.name) if isinstance(servers, Mapping) else None
+        if not isinstance(section, Mapping):
+            raise GatewayError(f"there is no server section {draft.name!r}")
+        listed = section.get("toolsets", [])
+        existing = tuple(listed) if isinstance(listed, list | tuple) else (listed,)
+        if tuple(draft.toolsets) != existing:
+            raise GatewayError(_PROFILE_REFUSAL)
+        table = dict(section)
+        table["command"] = draft.command
+        table["args"] = list(draft.args)
+        table["env"] = dict(draft.env)
+        try:
+            settings.save_server(current, draft.name, table)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def remove_server(self, name: str) -> None:
+        """Remove the `[servers.<name>]` section through the harness's own writer."""
+        current = self._read_settings()
+        try:
+            settings.remove_server(current, name)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def set_server_enabled(self, name: str, enabled: bool) -> None:
+        """Refused: the harness has no switch to disable a server section; removing the section is the switch."""
+        raise GatewayError("the harness has no switch to disable a server section: remove it instead")
+
+    def set_server_secret(self, name: str, variable: str, value: str) -> None:
+        """Refused: server secrets are not supported yet; the harness reads server variables from the file only."""
+        raise GatewayError(
+            "server secrets are not supported yet: the harness reads server variables from harness.toml only"
+        )
+
+    def declare_tool(self, name: str, tool: str, effect: ToolEffect, confirm: Confirm) -> None:
+        """Refused: a tool declaration is a reviewed edit to the server's profile file, not a setting."""
+        raise GatewayError(_PROFILE_REFUSAL)
+
+    def set_server_toolsets(self, name: str, toolsets: Sequence[str]) -> None:
+        """Refused: a server's toolsets live in its profile file, so changing them is a reviewed edit there."""
+        raise GatewayError(_PROFILE_REFUSAL)
+
+    def pin_fingerprint(self, name: str) -> None:
+        """Refused: a new fingerprint pin is a reviewed edit to the profile file, never written from here."""
+        raise GatewayError(_PROFILE_REFUSAL)
+
+    def test_server(self, name: str) -> ServerEntry:
+        """Start the server once, list its tools and compare their pin; only ever run when this is called."""
+        path = self._config_path()
+        if path is None:
+            raise GatewayError(f"there is no server section {name!r}")
+        try:
+            config = load_servers_config(path)
+        except ConfigError as exc:
+            raise GatewayError(str(exc)) from exc
+        section = config.servers.get(name)
+        if section is None:
+            raise GatewayError(f"there is no server section {name!r}")
+        if (refusal := server_probe.attach_refusal(section)) is not None:
+            raise GatewayError(refusal)
+        try:
+            workspace = runs.open_workspace(self._environ)
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        try:
+            probe = _without_running_loop(lambda: server_probe.probe_server(workspace, config, name, timeout_s=60))
+        except server_probe.ServerProbeRefusedError as exc:
+            raise GatewayError(str(exc)) from exc
+        except (ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        connected = bool(probe.roles) and all(role.tools and not role.drifted for role in probe.roles)
+        error = "" if connected else next((role.detail for role in probe.roles if role.detail), "")
+        return replace(
+            _server(name, section),
+            state=ConnState.CONNECTED if connected else ConnState.ERROR,
+            checked_at=datetime.now(UTC),
+            error=error,
+        )
+
+    def set_key(self, provider: str, key: str) -> None:
+        """Store a provider's key in the credential store under its `key_ref`; the key itself never reaches a screen."""
+        _, section = self._provider_section(provider)
+        if section.key_ref is None:
+            raise GatewayError("this provider takes no key")
+        try:
+            self._credentials.set(section.key_ref, SecretStr(key))
+        except (ProviderError, ValueError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def delete_key(self, provider: str) -> None:
+        """Delete a provider's key from the credential store, by the `key_ref` its section names."""
+        _, section = self._provider_section(provider)
+        if section.key_ref is None:
+            raise GatewayError("this provider takes no key")
+        try:
+            self._credentials.delete(section.key_ref)
+        except (ProviderError, ValueError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def save_provider(self, draft: ProviderDraft, *, new: bool) -> None:
+        """Change an existing provider section's software settings; its `key_ref` and the rest of the table stay."""
+        if draft.kind is ProviderKind.ANTHROPIC_COMPATIBLE:
+            raise GatewayError(
+                "spec 0009 names the OpenAI-compatible style only; the Anthropic-compatible style needs a spec change"
+            )
+        if new:
+            raise GatewayError(
+                "the harness holds one provider per role:"
+                " edit the provider of that role, or assign this one in harness.toml"
+            )
+        role, _section = self._provider_section(draft.name)
+        current = self._read_settings()
+        tables = current.data.get("providers")
+        existing = tables.get(role) if isinstance(tables, Mapping) else None
+        if not isinstance(existing, Mapping):
+            raise GatewayError(f"no provider {draft.name}")
+        table = dict(existing)
+        table["base_url"] = draft.base_url
+        table["model"] = draft.model
+        table["model_version"] = draft.model_version
+        if draft.request_timeout_ms is not None:
+            table["request_timeout_ms"] = draft.request_timeout_ms
+        if role == "llm" and draft.max_output_tokens is not None:
+            table["max_output_tokens"] = draft.max_output_tokens
+        table["local"] = draft.local
+        if role == "decision" and draft.kind is ProviderKind.TYPESAFE:
+            table["backend"] = "typesafe"
+        try:
+            settings.save_provider(current, role, table)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def remove_provider(self, name: str) -> None:
+        """Remove the provider section of the role that holds it; its stored key stays in the credential store."""
+        role, _section = self._provider_section(name)
+        current = self._read_settings()
+        try:
+            settings.remove_provider(current, role)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def test_provider(self, name: str) -> ProviderView:
+        """Make spec 0009's one synthetic request for this provider and report its status code, only when called."""
+        role, section = self._provider_section(name)
+        harness_config = self._harness_config()
+        try:
+            config = runs.load_providers(self._services, harness_config)
+        except (runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        build = providers.build_providers(config, harness_config.decisions, self._credentials)
+        checks = _without_running_loop(lambda: providers.check_providers(build))
+        view = _provider(section, self._credentials)
+        check = next((item for item in checks if item.tier == role), None)
+        if check is not None and check.passed:
+            return replace(view, state=ConnState.CONNECTED, error="", checked_at=datetime.now(UTC))
+        if check is not None:
+            error_text = check.status
+        else:  # the provider was not built (local-only, or its build failed): the build summary holds its status
+            summary = build.summary.get(role)
+            status = summary.get("status") if isinstance(summary, dict) else None
+            error_text = status if isinstance(status, str) and status else "failed"
+        return replace(view, state=ConnState.ERROR, error=error_text, checked_at=datetime.now(UTC))
+
+    def assign_role(self, role: ProviderRole, provider: str) -> None:
+        """Nothing when `provider` already holds `role`; moving a provider between roles is not linked yet."""
+        config = self._providers_config()
+        section = config.decision if role is ProviderRole.DECISION else config.llm
+        if section is not None and section.name == provider:
+            return
+        raise GatewayError("moving a provider between roles is not linked yet: edit harness.toml")
+
+    def set_local_only(self, local_only: bool) -> None:
+        """Set `[decisions] local_only` through the harness's own writer."""
+        current = self._read_settings()
+        try:
+            settings.save_local_only(current, local_only)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def release_point(self, point: str, record: str) -> None:
+        """Refused: no release exists in phase 1 (spec 0005), so there is no release record to write."""
+        raise GatewayError("no release exists in phase 1 (spec 0005)")
 
     def workspace(self) -> str:
         try:

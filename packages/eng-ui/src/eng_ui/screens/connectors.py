@@ -38,6 +38,12 @@ from eng_ui.screens._common import (
     table,
 )
 
+# The harness's attach refusal (`eng_harness.server_probe.ATTACH_REFUSAL`), repeated here because only
+# `eng_ui.harness_link` may import the harness; a server with this note may not be tested from this screen.
+_ATTACH_REFUSAL = (
+    "a server that attaches to a running program cannot be tested from here: a run could bind the same instance"
+)
+
 
 def _where(entry: ServerEntry) -> str:
     return entry.url if entry.transport.remote else entry.command
@@ -60,6 +66,8 @@ def _server_row(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object
                 ui.label(entry.error).classes("eng-small is-error")
             if entry.drifted:
                 ui.label(ctx.tr("server.drifted")).classes("eng-small is-error")
+            if entry.test_note:
+                note(entry.test_note, kind="error" if entry.test_note == _ATTACH_REFUSAL else "warn")
         with ui.column().classes("items-end gap-1"):
             conn_badge(ctx, entry.state.value)
             if entry.checked_at is not None:
@@ -70,12 +78,14 @@ def _server_row(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object
                 ctx, lambda: gw.set_server_enabled(entry.name, bool(e.value)), refresh, revert=True
             ),
         ).props("dense").mark(f"enable-{entry.name}")
-        button(
+        test_button = button(
             ctx.tr("test"),
             kind="secondary",
             small=True,
             on_click=lambda: act(ctx, lambda: gw.test_server(entry.name), refresh),
         ).mark(f"test-{entry.name}")
+        if entry.test_note == _ATTACH_REFUSAL:
+            test_button.disable()
         button(ctx.tr("open"), kind="ghost", small=True, on_click=go(f"/connectors/{entry.name}")).mark(
             f"open-{entry.name}"
         )
@@ -511,12 +521,14 @@ def connector(ctx: UiContext, name: str) -> None:
             ui.row().classes("items-center gap-2"),
         ):
             conn_badge(ctx, entry.state.value)
-            button(
+            test_button = button(
                 ctx.tr("test"),
                 kind="secondary",
                 icon="network_check",
                 on_click=lambda: act(ctx, lambda: gw.test_server(name), body.refresh),
             ).mark("server-test")
+            if entry.test_note == _ATTACH_REFUSAL:
+                test_button.disable()
             button(
                 ctx.tr("remove"),
                 kind="danger",
@@ -525,6 +537,8 @@ def connector(ctx: UiContext, name: str) -> None:
                     ctx, ctx.tr("connectors.remove_q", name=name), lambda: gw.remove_server(name), go("/connectors")
                 ),
             ).mark("server-remove")
+        if entry.test_note:
+            note(entry.test_note, kind="error" if entry.test_note == _ATTACH_REFUSAL else "warn")
         if entry.error:
             note(entry.error, kind="error")
         if entry.third_party:

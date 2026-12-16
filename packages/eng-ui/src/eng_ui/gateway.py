@@ -412,6 +412,7 @@ class ServerEntry:
     # every toolset the server offers with its tool count, enabled or not (empty when the server does not group tools)
     toolset_counts: tuple[tuple[str, int], ...] = ()
     catalog_commit: str = ""  # the server repository commit the toolset catalog comes from (demo data)
+    test_note: str = ""  # why testing this server needs care, shown by its test button; "" when nothing is special
 
     @property
     def drifted(self) -> bool:
