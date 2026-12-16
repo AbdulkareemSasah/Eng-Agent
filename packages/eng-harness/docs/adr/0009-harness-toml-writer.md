@@ -18,10 +18,11 @@ guessing. Each change:
 2. is re-parsed with `tomllib` and compared with the intended data and, apart from the one section changed, with the
    file as it was read, so an unrelated section can never be altered or dropped;
 3. is refused when the file changed on disk since it was read;
-4. keeps the previous file as `harness.toml.bak`. Because the writer does not keep comments, the engineer's own file is
-   kept as `harness.toml.orig` the first time the writer replaces a file it did not write, and `.orig` is never
-   overwritten afterwards;
-5. replaces the file atomically (`os.replace` of a temporary file in the same folder, on Windows and POSIX).
+4. keeps the previous file as `harness.toml.bak`. Because the writer does not keep comments, every file it replaces
+   that it did not write (no writer marker) is kept whole: `harness.toml.orig` the first time, then
+   `harness.toml.orig.2`, `.orig.3` and so on. No copy is ever overwritten, so a comment is never lost silently;
+5. flushes each file to disk (`fsync`) and replaces it atomically (`os.replace` of a temporary file in the same
+   folder, on Windows and POSIX).
 
 `tests/unit/test_settings_writer.py` pins each point, with a commented file, an unknown section and non-ASCII paths.
 
@@ -44,6 +45,6 @@ guessing. Each change:
   the interface's release action stays refused until a spec amendment defines who may write a release record and how.
 
 ## Consequences
-- A change made through the interface drops the engineer's comments from `harness.toml`. They stay in
-  `harness.toml.orig`.
+- A change made through the interface drops the engineer's comments from `harness.toml`. They stay in the
+  `harness.toml.orig*` copy of that hand-written file.
 - Reversible: switching to `tomlkit` replaces `_toml.py` only.

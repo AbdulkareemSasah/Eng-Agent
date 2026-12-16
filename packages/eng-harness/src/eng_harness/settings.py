@@ -10,9 +10,9 @@ Purpose: change one section of `harness.toml` at a time (a `[servers.<name>]` se
    section the writer was not asked to change is compared with the file as it was read: an unrelated section is never
    altered or dropped.
 3. A write is refused when the file changed on disk since it was read (`SettingsConflictError`).
-4. The previous file is kept as `harness.toml.bak` (each write). Because the writer does not keep comments, the
-   engineer's own file is also kept as `harness.toml.orig` the first time this writer replaces a file it did not write,
-   and `.orig` is never overwritten afterwards.
+4. The previous file is kept as `harness.toml.bak` (each write). Because the writer does not keep comments, every
+   time it replaces a file it did not write (no writer marker) that file is kept whole: `harness.toml.orig` the first
+   time, then `harness.toml.orig.2`, `.orig.3` and so on; no copy is ever overwritten.
 5. The file is flushed to disk and then replaced atomically (`os.replace` of a temporary file in the same folder, on
    Windows and POSIX).
 
@@ -226,11 +226,18 @@ def _replace(current: SettingsFile, text: str) -> None:
     if (hashlib.sha256(raw).hexdigest() if raw is not None else "") != current.sha256:
         raise SettingsConflictError(f"{path.name} changed on disk since it was read")
     if raw is not None:
-        original = path.with_name(path.name + ".orig")
-        if not raw.decode("utf-8-sig", errors="replace").startswith(MARKER) and not original.exists():
-            _atomic(original, raw)
+        if not raw.decode("utf-8-sig", errors="replace").startswith(MARKER):
+            _atomic(_free_original(path), raw)  # a hand-written file: keep it whole, never over an earlier copy
         _atomic(path.with_name(path.name + ".bak"), raw)
     _atomic(path, text.encode("utf-8"))
+
+
+def _free_original(path: Path) -> Path:
+    """`harness.toml.orig`, else the first free `harness.toml.orig.<n>` (n from 2)."""
+    candidate, number = path.with_name(path.name + ".orig"), 2
+    while candidate.exists():
+        candidate, number = path.with_name(f"{path.name}.orig.{number}"), number + 1
+    return candidate
 
 
 def _atomic(path: Path, data: bytes) -> None:
