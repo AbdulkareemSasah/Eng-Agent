@@ -3,7 +3,7 @@
 A server section with `adapter = "etabs-mcp"` gets the `EtabsHostPort` and the `EtabsToolPort` of the merged T3, T5,
 T6 and T10 tasks. The first test runs no host program: it checks the wiring, the descriptors and the refusal of a tool
 outside the allowlist, with nothing sent. The second runs the composed model read over the synthetic etabs-mcp fake as
-a real process, which needs /proc (the lead runs it on Linux, or in WSL on Windows). The adapter imports are inside
+a real process; it runs on Windows too (lane 9 verified). The adapter imports are inside
 the tests so a missing module fails the test.
 """
 

@@ -38,6 +38,7 @@ from pydantic import JsonValue
 
 from eng_harness.adapters._errors import ErrorReply
 from eng_harness.adapters._identity import IdentityStore
+from eng_harness.adapters.csi import products
 from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
 from eng_harness.adapters.etabs_mcp._errors import EtabsErrorMapper, parse_etabs_error_reply
 from eng_harness.ports import HostInstance, HostLease, HostModelState, SavedModel, ServerCheck, UnitsState
@@ -133,7 +134,11 @@ def route_model_file(config: ServersConfig, path: str | Path) -> str | None:
     and SAP2000) or no `etabs-mcp` section exists. Raises `ConfigError` when several `etabs-mcp`
     sections would bind two instances.
     """
-    if Path(path).suffix.casefold() != ".edb":
+    try:
+        found = products.product_of_model(str(path))
+    except ContractError:
+        return None
+    if found is not products.profile("ETABS"):
         return None
     names = [name for name, section in config.servers.items() if section.adapter == "etabs-mcp"]
     if not names:

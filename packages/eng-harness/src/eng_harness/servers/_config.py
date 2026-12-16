@@ -7,7 +7,7 @@ Spec 0006 owns where the file is found and its `[engine]` section; this module r
 import ipaddress
 import re
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Annotated, Any, Literal, Self
 from urllib.parse import urlsplit
@@ -20,6 +20,9 @@ _ADAPTER_ONLY_ENV = "SASAAH_CSI_CALL_TIMEOUT_SEC"
 _CSI_ADAPTER = "sasaah-csi-mcp"
 _ETABS_ADAPTER = "etabs-mcp"  # spec 0016 section 4.2
 _ETABS_PRODUCT = "ETABS"  # the one product the etabs-mcp server drives (spec 0016 section 4.2)
+# The three server timeouts travel in `args`, never as section keys, so no server default ever governs a run
+# (spec 0016 section 4.2 rule 1).
+_ETABS_TIMEOUT_FLAGS = ("--timeout-fast", "--timeout-normal", "--timeout-long")
 _SAFE_ADAPTER = "safe-mcp"  # spec 0017 section 4.1
 _SAFE_PRODUCT = "SAFE"  # the one product the safe-mcp server drives (spec 0017 section 4.1)
 _SAP2000_ADAPTER = "sap2000-mcp"  # spec 0018 section 4.1
@@ -136,6 +139,30 @@ def _flag_present(args: tuple[str, ...], flag: str) -> bool:
     return flag in args or any(arg.startswith(flag + "=") for arg in args)
 
 
+# Single-value flags every standalone section may carry at most once (lane 13): this validator reads
+# the first occurrence while a server's argparse takes the last, so a repeat could smuggle a
+# different value (attach mode, a plans toolset) past the per-adapter checks below. `--allow-dir` is
+# the exception on revit-mcp, whose server appends each occurrence (the doctor reads them all).
+_REPEATED_FLAG_GUARD = (
+    "--toolsets",
+    "--host-mode",
+    "--host-instance",
+    "--workspace",
+    "--plans-dir",
+    "--allow-dir",
+    "--timeout-fast",
+    "--timeout-normal",
+    "--timeout-long",
+)
+
+
+def _refuse_repeated_flags(args: tuple[str, ...], flags: Sequence[str]) -> None:
+    """Refuse more than one occurrence of any `flags` entry in `args`, in either spelling."""
+    for flag in flags:
+        if sum(1 for arg in args if arg == flag or arg.startswith(flag + "=")) > 1:
+            raise ValueError(f"args must not repeat {flag} (the validator reads the first, argparse the last)")
+
+
 def _idea_statica_args(args: tuple[str, ...]) -> None:
     """Refuse every argument but the three server timeouts, each with a whole number of seconds (spec 0020 4.2).
 
@@ -199,13 +226,16 @@ _SAFE_TIMEOUT_FLAGS = ("--timeout-fast", "--timeout-normal", "--timeout-long")
 # Toolsets the harness never enables (spec 0017 section 4.1 rule 3: sequencing lives in the harness engine).
 _SAFE_REFUSED_TOOLSETS = frozenset({"plans", "view", "host_design"})
 # Flags a sap2000-mcp section must never carry in `args` (spec 0018 section 4.1 rule 3: runs launch what they
-# close, keep the server backup on, and never address an instance the run did not launch or the engineer's own).
+# close, keep the server backup on, and never address an instance the run did not launch or the engineer's own;
+# `--allow-classical-ini-preset` would let the server rewrite the owner's SAP2000 ini at launch).
 _SAP2000_FORBIDDEN_ARGS = (
     "--allow-replace-model",
     "--keep-host-on-exit",
     "--no-backup",
     "--host-instance",
     "--allow-view-on-attached",
+    "--allow-classical-ini-preset",
+    "--no-include-unverified",
 )
 # The server-side timeouts travel in `args`, never as section keys, so no server default ever governs a run.
 _SAP2000_TIMEOUT_FLAGS = ("--timeout-fast", "--timeout-normal", "--timeout-long")
@@ -425,6 +455,11 @@ class ServerConfig(_Model):
                     "argument --allow-replace-model is forbidden "
                     "(an open, create or close on an attached host stays host_owned, spec 0016 section 4.8)"
                 )
+        if adapter in (*_STANDALONE_ADAPTERS, _GENERIC_ADAPTER):
+            guard = tuple(
+                flag for flag in _REPEATED_FLAG_GUARD if adapter != _REVIT_MCP_ADAPTER or flag != "--allow-dir"
+            )
+            _refuse_repeated_flags(value, guard)
         if adapter == _ETABS_ADAPTER:
             toolsets = _flag_value(value, "--toolsets")
             if not toolsets:
@@ -434,6 +469,9 @@ class ServerConfig(_Model):
                 raise ValueError("args must not enable the plans toolset (sequencing lives in the harness engine)")
             if _flag_present(value, "--host-instance") and _flag_value(value, "--host-mode") == "launch":
                 raise ValueError("args must not carry --host-instance in launch mode (attach by pid only)")
+            for flag in _ETABS_TIMEOUT_FLAGS:
+                if not _flag_present(value, flag):
+                    raise ValueError(f"args must contain {flag} (no server default ever governs a run)")
         if adapter == _SAFE_ADAPTER:
             toolsets = _flag_value(value, "--toolsets")
             if not toolsets:
@@ -462,6 +500,14 @@ class ServerConfig(_Model):
             for flag in _SAP2000_TIMEOUT_FLAGS:
                 if not _flag_present(value, flag):
                     raise ValueError(f"args must contain {flag} (no server default ever governs a run)")
+            if "--include-unverified" not in value:
+                # The server lists only verified tools without it, and no sap2000-mcp tool is verified
+                # at the pinned commit, so a section without the flag gets an empty tools/list and
+                # every run stops at the build check (lane 9b, observed on the real server).
+                raise ValueError(
+                    "args must contain --include-unverified (the server lists only verified tools "
+                    "without it, and none is verified at the pinned commit)"
+                )
         if adapter == _IDEA_STATICA_ADAPTER:
             _idea_statica_args(value)
         if adapter == _GENERIC_ADAPTER:

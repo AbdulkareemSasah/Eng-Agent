@@ -2,6 +2,10 @@
 
     uv run python acceptance/scripts/record_etabs_mcp.py --config harness.toml --model D:/copies/copy.EDB
 
+The `harness.toml` etabs-mcp section's `args` must carry the three server timeouts and
+`--include-unverified` (`"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200",
+"--include-unverified"`, spec 0016 section 4.2); without them the configuration is refused at load.
+
 Starts the configured etabs-mcp server, opens the copy, reads the model state as the adapter does
 (`EtabsStateReader`), checks the model, saves with confirmation, and with `--analysis` runs the
 analysis (it locks the copy) and reads the status and the steel design results. Every probed refusal

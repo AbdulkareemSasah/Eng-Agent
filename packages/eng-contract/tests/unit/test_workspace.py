@@ -123,6 +123,11 @@ MOUNTINFO = r"""22 28 0:21 / /proc rw,nosuid - proc proc rw
 """
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="tests the POSIX mountinfo probe; Windows twin "
+    "packages/eng-contract/tests/windows/test_windows_probe.py (B-874); expires 2027-06-30",
+)
 @pytest.mark.parametrize(
     ("path", "expected"),
     [
@@ -140,6 +145,11 @@ def test_posix_probe_mounts(tmp_path: Path, path: str, expected: LocationClass) 
     assert PosixProbe(info).classify(Path(path)) is expected
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="tests the POSIX mountinfo probe; Windows twin "
+    "packages/eng-contract/tests/windows/test_windows_probe.py (B-874); expires 2027-06-30",
+)
 @pytest.mark.parametrize("fstype", ["nfs", "nfs4", "cifs", "smb3", "smbfs", "afs", "fuse.sshfs", "9p"])
 def test_posix_probe_network_types(tmp_path: Path, fstype: str) -> None:
     info = tmp_path / "mountinfo"
@@ -147,6 +157,11 @@ def test_posix_probe_network_types(tmp_path: Path, fstype: str) -> None:
     assert PosixProbe(info).classify(Path("/data/ws")) is LocationClass.NETWORK
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="tests the POSIX mountinfo probe; Windows twin "
+    "packages/eng-contract/tests/windows/test_windows_probe.py (B-874); expires 2027-06-30",
+)
 def test_posix_probe_unreadable_or_odd_input_is_local(tmp_path: Path) -> None:
     assert PosixProbe(tmp_path / "missing").classify(Path("/data/ws")) is LocationClass.LOCAL
     info = tmp_path / "mountinfo"

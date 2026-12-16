@@ -76,7 +76,7 @@ def server_wrapper(tmp_path: Path, name: str, script: Path, env: Mapping[str, st
         return wrapper  # compiled by an earlier process of this test (a crash worker shares the folder)
     source.write_text(text, encoding="utf-8")
     csc = Path(os.environ["WINDIR"]) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
-    subprocess.run(  # noqa: S603  # fixed compiler path from WINDIR, no shell
+    subprocess.run(  # noqa: S603  # B-874: fixed compiler path from WINDIR, no shell
         [str(csc), "/nologo", f"/out:{wrapper}", str(source)], check=True, capture_output=True
     )
     return wrapper

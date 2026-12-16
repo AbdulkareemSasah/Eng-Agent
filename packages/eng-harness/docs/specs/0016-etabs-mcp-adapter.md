@@ -254,7 +254,8 @@ adapter by the server section's `adapter` value (`"etabs-mcp"`).
 adapter = "etabs-mcp"
 command = "<absolute path to the etabs-mcp entry point>"
 args = ["serve", "--toolsets", "core,read,results,file,define,edit,loads,analysis,tables,host_design",
-        "--host-mode", "launch", "--timeout-long", "7200"]
+        "--host-mode", "launch", "--timeout-fast", "10", "--timeout-normal", "60",
+        "--timeout-long", "7200", "--include-unverified"]
 env = {}
 client_grace_s = <required>
 max_restarts_per_run = 1

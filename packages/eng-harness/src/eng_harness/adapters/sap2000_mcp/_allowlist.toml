@@ -89,5 +89,5 @@ tool = [
   { name = "sap_list_tables", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListTablesInput", units = "none", confirm = "never", products = ["SAP2000"] },
   { name = "sap_get_table_fields", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetTableFieldsInput", units = "none", confirm = "never", products = ["SAP2000"] },
   { name = "sap_read_table", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ReadTableInput", units = "none", confirm = "never", products = ["SAP2000"] },
-  { name = "sap_export_joint", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ExportJointInput", units = "none", confirm = "never", products = ["SAP2000"] },
+  { name = "sap_export_joint", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "ExportJointInput", units = "none", confirm = "approved", readback = "joint_package", products = ["SAP2000"] },
 ]

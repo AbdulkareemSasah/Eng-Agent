@@ -191,6 +191,25 @@ def test_user_and_home_default_to_the_environment(tmp_path: Path, monkeypatch: p
     assert saved["request"]["arguments"] == {"p": "<home>", "u": "<user>"}
 
 
+def test_user_and_home_default_to_windows_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without `HOME`/`USER`, the Windows `USERPROFILE`/`USERNAME` defaults apply on every host."""
+    for name in ("HOME", "USER", "LOGNAME"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("USERPROFILE", r"C:\Users\win-user")
+    monkeypatch.setenv("USERNAME", "win-user")
+    run, out = tmp_path / "run", tmp_path / "out"
+    run.mkdir()
+    recording = Recording(out, run, adapter="a", build="b")
+    recording.add(
+        "tools/call",
+        {"name": "t", "arguments": {"p": r"C:\Users\win-user", "u": "win-user"}},
+        result={},
+    )  # fmt: skip
+    recording.finish()
+    saved = json.loads((out / "001-t.json").read_text(encoding="utf-8"))
+    assert saved["request"]["arguments"] == {"p": "<home>", "u": "<user>"}
+
+
 @pytest.mark.parametrize(
     ("raw", "clean"),
     [
@@ -543,7 +562,8 @@ def _etabs_config(tmp_path: Path, control: Path) -> Path:
         f"command = {quoted(sys.executable)}\n"
         "args = ["
         f"{quoted(str(_ETABS_FAKE))}, "
-        '"serve", "--toolsets", "core,read,results,file,define,edit,loads,analysis,tables,host_design"]\n'
+        '"serve", "--toolsets", "core,read,results,file,define,edit,loads,analysis,tables,host_design", '
+        '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200", "--include-unverified"]\n'
         f"env = {{ ETABS_MCP_FAKE_CONTROL = {quoted(str(control))} }}\n"
         "client_grace_s = 5\nmax_restarts_per_run = 1\nshutdown_grace_s = 5\n"
         f"build = {{ server_commit = {quoted(allow_commit)}, "
