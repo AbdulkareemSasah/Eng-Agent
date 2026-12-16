@@ -125,16 +125,7 @@ def test_edit_while_stopped(tmp_path: Path) -> None:
 
     async def finish() -> Any:
         async with stand.ports() as ports:
-            # the host-state check on resume presents and answers in one call (no pause): the engineer accepts
-            present = stand.inputs.present
-
-            async def accept_host_state(request: InputRequest) -> None:
-                await present(request)
-                if request.kind == "engine.host_state":
-                    stand.inputs.script(request.request_id, stand.choose(request, "accept"))
-
-            attr = "present"
-            setattr(stand.inputs, attr, accept_host_state)
+            stand.install_host_state_accepter()
             engine = stand.engine(ports, flow)
             outcome = await engine.resume(paused.run_id)
             for _ in range(40):
@@ -147,8 +138,12 @@ def test_edit_while_stopped(tmp_path: Path) -> None:
                 outcome = await engine.resume(outcome.run_id)
             raise AssertionError(f"the run did not end: {outcome}")
 
+    presented_before_resume = len(stand.inputs.presented)
     done = asyncio.run(finish())
     assert done.status is RunStatus.COMPLETED, done
+    assert any(r.kind == "engine.host_state" for r in stand.inputs.presented[presented_before_resume:]), (
+        stand.inputs.presented
+    )
     host_state = [
         e.payload
         for e in stand.events()
