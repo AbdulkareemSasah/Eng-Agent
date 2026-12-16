@@ -249,14 +249,42 @@ def _required_str(data: Mapping[str, Any], tool: str, key: str) -> str:
     return value
 
 
-def _merge_left_open(path: Path, mine: list[dict[str, JsonValue]]) -> list[dict[str, JsonValue]]:
-    """The left-open listing with `mine` replacing this run's entries, keeping other runs' rows."""
+def _row_key(pid: Any, started_at: Any, program: Any) -> tuple[Any, Any, str]:
+    """The shared `hosts/left_open.json` identity of a row: pid, start time and program without case.
+
+    A missing or non-string `program` keys as the empty string, so such a row matches only a
+    likewise program-less row, never another program sharing pid and start time.
+    """
+    return (pid, started_at, program.casefold() if isinstance(program, str) else "")
+
+
+def _merge_left_open(
+    path: Path, mine: list[dict[str, JsonValue]], *, drop: set[tuple[Any, Any, str]] | None = None
+) -> list[dict[str, JsonValue]] | None:
+    """The left-open listing with `mine` replacing this run's entries, keeping other runs' rows.
+
+    Rows match by the 3-tuple `(pid, started_at, program.casefold())`; rows whose key is in
+    `drop` (instances this call handled and closed) are removed too. A missing file reads as
+    empty. An unreadable or malformed listing logs a warning and returns `None`, so the caller
+    preserves the existing file instead of overwriting it.
+    """
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except OSError, ValueError:
+    except FileNotFoundError:
         raw = []
-    own = {(row.get("pid"), row.get("started_at")) for row in mine}
-    kept = [row for row in raw if isinstance(row, dict) and (row.get("pid"), row.get("started_at")) not in own]
+    except (OSError, ValueError) as error:
+        logger.warning("left_open listing %s could not be read (%s); existing file preserved", path, error)
+        return None
+    if not isinstance(raw, list):
+        logger.warning("left_open listing %s is not a list (%r); existing file preserved", path, raw)
+        return None
+    own = {_row_key(row.get("pid"), row.get("started_at"), row.get("program")) for row in mine}
+    own |= drop or set()
+    kept: list[dict[str, JsonValue]] = [
+        row
+        for row in raw
+        if isinstance(row, dict) and _row_key(row.get("pid"), row.get("started_at"), row.get("program")) not in own
+    ]
     return [*kept, *mine]
 
 
@@ -300,6 +328,11 @@ class _Slot:
     def identity(self) -> ProcessIdentity:
         """The process identity the inspector compares."""
         return ProcessIdentity(self.pid, self.started_at, self.exe)
+
+    @property
+    def left_open_key(self) -> tuple[int, str, str]:
+        """The shared left-open row key: `_left_entry` writes `_PROGRAM`, so the key carries it."""
+        return (self.pid, self.started_at, _PROGRAM.casefold())
 
 
 def _attach_args(args: Sequence[str], host_pid: int) -> tuple[str, ...]:
@@ -361,7 +394,7 @@ class EtabsSession:
         self._host_key = host_key
         self._slots: dict[str, _Slot] = {}
         self._stopped: set[str] = set()
-        self._left_open: dict[tuple[int, str], _Slot] = {}
+        self._left_open: dict[tuple[int, str, str], _Slot] = {}
 
     def session_epoch(self, host_key: str) -> int:
         """The counter that grows on timeout, crash, restart or reconnect of the host's servers."""
@@ -532,29 +565,34 @@ class EtabsSession:
 
     async def close_started(self, instances: Sequence[HostInstance]) -> None:
         """Close launched instances by stopping their server; attached ones are never closed (AC5)."""
+        handled: set[tuple[Any, Any, str]] = set()
         for item in instances:
             slot = self._slots.get(item.instance_id)
             if slot is None or not slot.launched or item.instance_id in self._stopped:
                 continue
+            handled.add(slot.left_open_key)
             if self._sessions.role_session(self._server, _ROLE) != slot.session:
                 self._fall_back(slot)  # a crash or reconnect ended the launch ownership
                 continue
             if not self.alive(slot):
-                continue  # gone, or the pid belongs to another process now
+                self._left_open.pop(slot.left_open_key, None)  # gone: its stale row leaves the listing
+                continue
             if slot.visible:
                 logger.warning("visible etabs pid %d left open", slot.pid)
                 self._list_left_open(slot)
             elif await self._stop_server():
                 self._stopped.add(slot.instance_id)
+                self._left_open.pop(slot.left_open_key, None)
             else:
                 self._fall_back(slot)  # the server is already down: end the hidden host itself
         listing = self._run_dir / "hosts" / "left_open.json"
-        if self._left_open or listing.exists():
-            listing.parent.mkdir(parents=True, exist_ok=True)
-            listing.write_text(
-                json.dumps(_merge_left_open(listing, [self._left_entry(slot) for slot in self._left_open.values()])),
-                encoding="utf-8",
+        if self._left_open or (handled and listing.exists()):
+            merged = _merge_left_open(
+                listing, [self._left_entry(slot) for slot in self._left_open.values()], drop=handled
             )
+            if merged is not None:  # `None`: unreadable/malformed listing, preserved as it stands
+                listing.parent.mkdir(parents=True, exist_ok=True)
+                listing.write_text(json.dumps(merged), encoding="utf-8")
 
     async def _stop_server(self) -> bool:
         """Stop this run's server process (whose close exits the host it launched); `False` when down."""
@@ -577,13 +615,14 @@ class EtabsSession:
                 self._list_left_open(slot)
             else:
                 self._inspector.terminate(slot.identity)
+                self._left_open.pop(slot.left_open_key, None)  # ended: no stale row stays listed
         except OSError as error:
             logger.warning("etabs pid %d could not be ended: %s", slot.pid, error)
             self._list_left_open(slot)
 
     def _list_left_open(self, slot: _Slot) -> None:
         """Remember a visible instance for the left-open listing."""
-        self._left_open[(slot.pid, slot.started_at)] = slot
+        self._left_open[slot.left_open_key] = slot
 
     @staticmethod
     def _left_entry(slot: _Slot) -> dict[str, JsonValue]:
