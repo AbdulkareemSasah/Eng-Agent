@@ -1,0 +1,215 @@
+"""The setup pages' writes through the harness's own writers (eng_harness.settings, ADR-0009 Proposed), and the
+changes the harness does not support, refused with clear words. harness.toml read back by the harness is the oracle;
+no key ever reaches the file or the interface."""
+
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from eng_harness import runs, settings
+from eng_harness.providers import key_status
+from eng_harness.servers import load_servers_config
+from pydantic import SecretStr
+
+from eng_ui.gateway import (
+    Confirm,
+    GatewayError,
+    ProviderDraft,
+    ProviderKind,
+    ProviderRole,
+    ServerDraft,
+    StopMode,
+    ToolEffect,
+    Transport,
+)
+from eng_ui.harness_link import LinkedGateway
+
+COMMIT = "0" * 40  # test data: a build pin the harness checks for its shape only
+SHA = "1" * 64
+TOML = f"""
+[servers.csi]
+adapter = "sasaah-csi-mcp"
+command = "/opt/sasaah/sasaah-csi-mcp"
+args = ["--disable-script"]
+toolsets = []
+client_grace_s = 15
+build = {{ sasaah_commit = "{COMMIT}", exe_sha256 = "{SHA}", server_info_version = "1.2" }}
+host_key = "csi"
+product = "ETABS"
+
+[servers.csi.roles.main]
+classes = ["session", "call"]
+call_timeout_s = 30
+
+[providers.llm]
+name = "model_a"
+base_url = "https://llm.example.invalid/v1"
+model = "model-a"
+model_version = "1"
+key_ref = "model_a_key"
+request_timeout_ms = 30000
+max_output_tokens = 2000
+"""
+
+
+class MemoryStore:
+    """A credential store in memory (the real one is the system keyring)."""
+
+    def __init__(self) -> None:
+        self.keys: dict[str, str] = {}
+
+    def get(self, key_ref: str) -> SecretStr | None:
+        return SecretStr(self.keys[key_ref]) if key_ref in self.keys else None
+
+    def set(self, key_ref: str, secret: SecretStr) -> None:
+        self.keys[key_ref] = secret.get_secret_value()
+
+    def delete(self, key_ref: str) -> bool:
+        return self.keys.pop(key_ref, None) is not None
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    (folder / "harness.toml").write_text(TOML, encoding="utf-8")
+    return folder
+
+
+@pytest.fixture
+def store() -> MemoryStore:
+    return MemoryStore()
+
+
+@pytest.fixture
+def gw(root: Path, store: MemoryStore) -> LinkedGateway:
+    return LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+
+
+def _servers(root: Path) -> dict[str, object]:
+    return dict(load_servers_config(root / "harness.toml").servers)
+
+
+# ---- servers -------------------------------------------------------------------------------------------------------
+
+
+def test_editing_a_server_writes_its_command_args_and_env(gw: LinkedGateway, root: Path) -> None:
+    draft = ServerDraft(name="csi", transport=Transport.STDIO, command="/opt/other/csi", args=("--a",), env={"X": "1"})
+    gw.save_server(draft, new=False)
+    section = load_servers_config(root / "harness.toml").servers["csi"]
+    assert (section.command, section.args, dict(section.env)) == ("/opt/other/csi", ("--a",), {"X": "1"})
+    assert section.build.sasaah_commit == COMMIT  # what the screen does not show is kept as it was
+    assert (root / "harness.toml.orig").is_file()  # the engineer's own file is kept whole
+
+
+def test_a_new_server_section_is_refused_with_what_it_needs(gw: LinkedGateway, root: Path) -> None:
+    draft = ServerDraft(name="other", transport=Transport.STDIO, command="/opt/x")
+    with pytest.raises(GatewayError, match=r"adapter, build pin, host key and roles"):
+        gw.save_server(draft, new=True)
+    assert set(_servers(root)) == {"csi"}
+
+
+def test_remote_servers_are_refused(gw: LinkedGateway) -> None:
+    draft = ServerDraft(name="csi", transport=Transport.HTTP, url="https://mcp.example.invalid")
+    with pytest.raises(GatewayError, match=r"stdio servers only"):
+        gw.save_server(draft, new=False)
+
+
+def test_removing_a_server(gw: LinkedGateway, root: Path) -> None:
+    gw.remove_server("csi")
+    assert _servers(root) == {}
+    with pytest.raises(GatewayError, match=r"no server section"):
+        gw.remove_server("csi")
+
+
+def test_a_change_to_the_file_since_it_was_read_is_refused(gw: LinkedGateway, root: Path) -> None:
+    current = settings.read_settings(root / "harness.toml")
+    (root / "harness.toml").write_text(TOML + "\n# changed by hand\n", encoding="utf-8")
+    with pytest.raises(settings.SettingsConflictError):
+        settings.remove_server(current, "csi")  # the harness's rule, which the gateway relies on (it reads first)
+    gw.remove_server("csi")  # the gateway reads the file again for each change
+    assert _servers(root) == {}
+
+
+@pytest.mark.parametrize(
+    ("call", "words"),
+    [
+        (lambda gw: gw.set_server_secret("csi", "TOKEN", "value"), "server secrets are not supported yet"),
+        (lambda gw: gw.declare_tool("csi", "tool", ToolEffect.READ, Confirm.NEVER), "reviewed edit to the profile"),
+        (lambda gw: gw.pin_fingerprint("csi"), "reviewed edit to the profile"),
+        (lambda gw: gw.set_server_toolsets("csi", ("x",)), "reviewed edit to the profile"),
+        (lambda gw: gw.set_server_enabled("csi", False), "no switch"),
+        (lambda gw: gw.request_stop("run_x", StopMode.CANCEL), "cannot cancel"),
+        (lambda gw: gw.retry_step("run_x", "s1"), "not linked"),
+        (lambda gw: gw.take_over("run_x", "s1"), "not linked"),
+        (lambda gw: gw.release_point("point", "record"), "no release exists in phase 1"),
+    ],
+)
+def test_what_the_harness_does_not_support_is_refused_in_words(
+    gw: LinkedGateway, call: Callable[[LinkedGateway], object], words: str
+) -> None:
+    with pytest.raises(GatewayError, match=words):
+        call(gw)
+
+
+def test_testing_an_unknown_server_is_refused(gw: LinkedGateway) -> None:
+    with pytest.raises(GatewayError, match=r"no server section"):
+        gw.test_server("nope")
+
+
+# ---- providers and keys ----------------------------------------------------------------------------------------------
+
+
+def test_a_key_goes_to_the_credential_store_and_never_to_the_file(
+    gw: LinkedGateway, root: Path, store: MemoryStore
+) -> None:
+    gw.set_key("model_a", "test-only-key")
+    assert key_status(store, "model_a_key") == "key present"
+    assert "test-only-key" not in (root / "harness.toml").read_text(encoding="utf-8")
+    assert [p.key_stored for p in gw.providers() if p.name == "model_a"] == [True]
+    gw.delete_key("model_a")
+    assert key_status(store, "model_a_key") == "key absent"
+
+
+def test_editing_a_provider(gw: LinkedGateway, root: Path) -> None:
+    draft = ProviderDraft(
+        name="model_a",
+        kind=ProviderKind.OPENAI_COMPATIBLE,
+        base_url="https://llm2.example.invalid/v1",
+        model="model-b",
+        model_version="2",
+        request_timeout_ms=20000,
+        max_output_tokens=1000,
+    )
+    gw.save_provider(draft, new=False)
+    config = runs.load_providers(runs.production_services(), runs.load_config(root / "harness.toml"))
+    assert config.llm is not None
+    assert (config.llm.base_url, config.llm.model, config.llm.key_ref) == (
+        "https://llm2.example.invalid/v1",
+        "model-b",
+        "model_a_key",  # the key's name is kept; the key itself is never in the file
+    )
+
+
+def test_an_anthropic_style_provider_is_refused_until_the_spec_names_it(gw: LinkedGateway) -> None:
+    draft = ProviderDraft(
+        name="model_a",
+        kind=ProviderKind.ANTHROPIC_COMPATIBLE,
+        base_url="https://llm.example.invalid/v1",
+        model="m",
+        model_version="1",
+        request_timeout_ms=1000,
+        max_output_tokens=10,
+    )
+    with pytest.raises(GatewayError, match=r"OpenAI-compatible"):
+        gw.save_provider(draft, new=False)
+
+
+def test_assigning_a_provider_to_the_language_model_role(gw: LinkedGateway, root: Path) -> None:
+    gw.assign_role(ProviderRole.LLM, "model_a")  # already there: nothing changes and nothing fails
+    assert gw.decisions().llm_provider == "model_a"
+
+
+def test_local_only_is_written(gw: LinkedGateway, root: Path) -> None:
+    gw.set_local_only(True)
+    assert gw.decisions().local_only is True
