@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: [d1ef2c87f3e663ef529b6826e9dd0be662fdc9c1]
+        ref: [2c135fcde9af0f3632ff5637a99ad861176a1260]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,4 +33,12 @@ jobs:
           echo "pytest exit $?"
           grep -E "^(FAILED|ERROR) " /tmp/pytest.txt
           tail -3 /tmp/pytest.txt
+          exit 0
+      - name: Gate types step command (mypy --strict on eng-harness src and tests, root config)
+        shell: bash
+        run: |
+          set +e
+          uv run mypy --strict --config-file pyproject.toml packages/eng-harness/src packages/eng-harness/tests > /tmp/mypy.txt 2>&1
+          echo "mypy exit $?"
+          tail -5 /tmp/mypy.txt
           exit 0
