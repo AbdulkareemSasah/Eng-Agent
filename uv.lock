@@ -624,6 +624,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+harness = [
+    { name = "eng-harness" },
+]
 native = [
     { name = "pywebview" },
 ]
@@ -635,10 +638,11 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "eng-harness", marker = "extra == 'harness'", editable = "packages/eng-harness" },
     { name = "nicegui", specifier = ">=3,<4" },
     { name = "pywebview", marker = "extra == 'native'", specifier = ">=5,<7" },
 ]
-provides-extras = ["native"]
+provides-extras = ["native", "harness"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=9.2.0" }]
