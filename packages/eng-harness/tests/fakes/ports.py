@@ -225,6 +225,7 @@ class FakeHost:
             file_name=f"{role}-{state.revision}.edb",
         )
         self.saved.append(saved)
+        self.models[model_key] = state.model_copy(update={"file_sha256": saved.file_sha256})
         return saved
 
     async def read_units(self, model_key: str, instance_id: str) -> UnitsState:
