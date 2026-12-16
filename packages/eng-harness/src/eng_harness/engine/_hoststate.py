@@ -75,7 +75,8 @@ def _difference(rt: Resume, f: Fold, key: str, state: HostModelState) -> tuple[s
         return None  # nothing was saved: there is no state to compare with
     seq, saved = f.saved[key]
     want: tuple[str | None, int | None, str | None] = (saved.model_id, saved.revision, saved.fingerprint)
-    since = max(seq, f.bound_at[key] if f.bound[key].reason == "reopened" else 0)  # a reopened file starts at its save
+    # a reopened file starts at its save; an unbound copy (saved, never bound) has no reopening to discount
+    since = max(seq, f.bound_at[key] if key in f.bound and f.bound[key].reason == "reopened" else 0)
     results = [
         (s.closed_at, s.closing.result) for s in f.content(key)
         if isinstance(s.closing, ev.StepCompleted | ev.StepReconciled) and s.closing.result and s.closed_at > since
@@ -93,22 +94,59 @@ def _difference(rt: Resume, f: Fold, key: str, state: HostModelState) -> tuple[s
     return "model_differs", f"{key} is at revision {state.revision} ({state.fingerprint}), the journal has {want[1]}"
 
 
+def _copied_keys(f: Fold) -> set[str]:
+    """The working copies the journal saved (`model_saved` role `working_copy`), bound or not."""
+    return {saved.model_key for _seq, _path, saved in f.copies}
+
+
+def _origin_key(f: Fold, key: str) -> str | None:
+    """The original the working copy `key` was taken of, from the journal, or None when it does not say.
+
+    `Fold.copies` pairs each saved working copy with its step path; that step's completed result summary
+    records `model` (the original) and `copy` (`key`), the link `handed_off` reads. Its started step also
+    names the original as its `model_key`, for a copy step cut before its completion was journaled.
+    """
+    for _seq, path, saved in reversed(f.copies):
+        if saved.model_key != key or path is None or (step := f.steps.get(path)) is None:
+            continue
+        done = step.closing.result if isinstance(step.closing, ev.StepCompleted) else None
+        if done is not None and done.summary.get("copy") == key:
+            origin = done.summary.get("model")
+            if isinstance(origin, str) and origin != key:
+                return origin
+        if step.began.model_key not in (None, key):
+            return step.began.model_key
+    return None
+
+
 async def check(rt: Resume) -> None:
     """Step 8 of a resume (4.5.4): compare each model the run wrote with the journal; on a difference ask the engineer.
 
-    The state is read from the bound instance as `@resume<n>.model_state.<key>`; a model never bound is left alone.
+    The state is read from the bound instance as `@resume<n>.model_state.<key>`; a model never bound is left alone,
+    except a working copy the journal saved but never bound (a crash between the copy's save and its first
+    binding): its state is read from the instance `locate` finds, and a missing copy is restored like any other
+    differing model, so the steps after the save run again instead of failing at the first step addressed to it.
     A model the run never wrote is visited only for the step-8b pre-save repair, and stays silent without it (B-674).
     """
     first = Fold(rt.events())
-    for key in first.written() + _pre_save_pending(rt, first):
+    keys = [*first.written(), *(k for k in sorted(_copied_keys(first)) if k not in first.written())]
+    for key in keys + _pre_save_pending(rt, first):
         f = Fold(rt.events())  # an earlier model's answer may have added events
-        if key not in f.bound or handed_off(f, key):
+        if handed_off(f, key):
             continue
-        state = await rt.host.model_state(key, f.bound[key].instance_id)
+        if key in f.bound:
+            state = await rt.host.model_state(key, f.bound[key].instance_id)
+        elif key in _copied_keys(f):
+            held = await rt.host.locate(key)
+            state = (
+                await rt.host.model_state(key, held.instance_id) if held is not None else HostModelState(loaded=False)
+            )
+        else:
+            continue  # no baseline to compare with: step 8 never had this model (B-674)
         rt.note("model_state", key, {"loaded": state.loaded, "revision": state.revision})
         if _repair_pre_save(rt, f, key, state):
             continue
-        if key not in f.written():
+        if key not in f.written() and key not in _copied_keys(f):
             continue  # no baseline to compare with: step 8 never had this model (B-674)
         if (found := _difference(rt, f, key, state)) is not None:
             await _resolve(rt, f, key, *found)
@@ -213,7 +251,7 @@ async def _resolve(rt: Resume, f: Fold, key: str, reason: str, detail: str) -> N
     restorable = key in f.saved and not any(s.seq > seq and s.began.model_key != key for s in f.writes())
     offered = [o for o, ok in (("accept", reason == "model_differs"), ("restore", restorable), ("abandon", True)) if ok]
     question = Question(name="state", prompt="What to do with the model", options=tuple(offered))
-    rid = "hst_" + payload_sha256([rt.run_id, key, seq, reason, f.bound_at[key]])[:32]
+    rid = "hst_" + payload_sha256([rt.run_id, key, seq, reason, f.bound_at.get(key, 0)])[:32]
     title = f"A model changed while the run was stopped ({key})"
     if (await rt.ask(rid, title, question, detail, "engine.host_state"))[0] == "accept":
         saved = await rt.host.save(key, "baseline")  # the engineer's changes become the baseline
@@ -228,15 +266,38 @@ async def _restore(rt: Resume, f: Fold, key: str, seq: int) -> None:
     The cut is journaled first: a process that dies after the host restored the model finds the steps after the save
     undone whatever else was journaled, so none is reconciled against or compared with the restored model (4.5.4).
     """
-    was, old = f.saved[key][1], f.bound[key]
+    was, old = f.saved[key][1], f.bound.get(key)
     kept = was.model_dump(include={"model_id", "revision", "fingerprint", "file_sha256", "file_name"})
     instance = await rt.host.restore(key, SavedModel.model_validate(kept))
     # a second `run_resumed` with this resume's number cuts the steps after the save (the first came before the check)
     cut = {"resume_no": rt.number, "code_hash_changed": False, "servers": [], "restored_to_seq": seq}
     rt.writer.append(EventType.RUN_RESUMED, cut)
-    if instance.instance_id != old.instance_id:  # an instance the server started for the restore
-        rt.writer.append(EventType.HOST_STARTED, {"host_key": old.host_key, **instance.model_dump(mode="json")})
-    bind(rt.writer, rt.host, key, old.host_key, instance.instance_id, "restored")
+    if old is None:
+        # A copy saved but never bound: its host is the bound original's (or its own steps'), from the journal.
+        # `host_started` is journaled only for an instance the server started for the restore (4.5.4): when the
+        # restore returns the bound original's own instance, no host was started for it.
+        origin = _origin_key(f, key)
+        if origin is None:  # no recorded link: `working_copy` returns `<model_key>@copy` (spec 0002, 4.5.9)
+            origin = key[: -len("@copy")] if key.endswith("@copy") else key
+        if (base := f.bound.get(origin)) is not None:
+            host_key = base.host_key
+            if instance.instance_id != base.instance_id:
+                rt.writer.append(EventType.HOST_STARTED, {"host_key": host_key, **instance.model_dump(mode="json")})
+        else:
+            host_key = next((s.began.host_key for s in f.steps.values() if s.began.host_key), "")
+            # No bound original to compare with: journal only when the port reports this instance among the
+            # ones this run started. With no host key the port cannot be asked, so that sub-case keeps
+            # journaling it, as before.
+            started = host_key == "" or instance.instance_id in {
+                i.instance_id for i in await rt.host.started_instances(host_key)
+            }
+            if started:
+                rt.writer.append(EventType.HOST_STARTED, {"host_key": host_key, **instance.model_dump(mode="json")})
+    else:
+        if instance.instance_id != old.instance_id:  # an instance the server started for the restore
+            rt.writer.append(EventType.HOST_STARTED, {"host_key": old.host_key, **instance.model_dump(mode="json")})
+        host_key = old.host_key
+    bind(rt.writer, rt.host, key, host_key, instance.instance_id, "restored")
     await _units(rt, "units_restored", key, instance.instance_id, must_load=True)
     for step in f.pending():  # a write in flight after the save is never reconciled against the restored model
         if step.seq > seq and step.began.model_key == key:

@@ -199,3 +199,79 @@ def test_crash_matrix(tmp_path: Path, cut: str) -> None:
             assert working.instance.pid in [identity.pid for identity in inspector.terminated]
 
     anyio.run(body)
+
+
+def test_fresh_port_relocates_saved_copy(tmp_path: Path) -> None:
+    """Lane 17: a fresh `SafeRunHostPort` over the same run dir reloads the working copy's binding.
+
+    After a crash the resume builds a new port knowing only the original's file; the saved copy must
+    still be locatable by key and restorable from its file, as the CSI port's persisted state allows
+    (the engine's host-state screen restores a saved-but-unbound copy through this path).
+    """
+    import hashlib
+    import os
+
+    from eng_contract.store import LocationClass, ModelStateStore, ResultStore, Workspace
+    from workflow.test_safe_mcp_cycle import _session as safe_session
+
+    from eng_harness._kinds import HARNESS_KINDS
+    from eng_harness.adapters import SafeRunHostPort
+    from eng_harness.adapters._identity import IdentityStore
+    from eng_harness.ports import SavedModel, ServerCheck
+    from eng_harness.servers._hostlock import HostLocks
+    from eng_harness.servers._procinfo import ProcessIdentity
+
+    clock = FixedClock(_START)
+    ids = SeededIdSource(b"safe-lane17-port", clock)
+    control = _persisted_control(tmp_path)
+    source = tmp_path / "model.FDB"
+    source.write_bytes(b"model-v1")
+    workspace = Workspace(root=tmp_path / "ws", classification=LocationClass.LOCAL)
+    states = ModelStateStore(workspace, clock)
+    identity = IdentityStore(workspace=workspace, states=states, ids=ids)
+    store = ResultStore(workspace, HARNESS_KINDS, ids, clock)
+    check = ServerCheck(
+        server="safe", build="test-build", min_build="", fingerprint="d" * 64,
+        expected_fingerprint="d" * 64, ok=True, reason=None,
+    )  # fmt: skip
+
+    async def body() -> None:
+        _session, manager, inspector = safe_session(tmp_path, control, clock, ids)
+        config = case.make_safe_config(tmp_path, control)
+
+        def make_port(tag: str) -> SafeRunHostPort:
+            return SafeRunHostPort(
+                identity=identity, states=states, sessions=manager, inspector=inspector,
+                locks=HostLocks(
+                    tmp_path / f"locks-{tag}", run_id="lane17-safe",
+                    engine=ProcessIdentity(os.getpid(), "t0", "python"), clock=clock,
+                ),
+                clock=clock, ids=ids, run_dir=tmp_path / "run", files={"m": source},
+                server="safe", config=config.servers["safe"], visible=False,
+                store=store, check=check,
+            )  # fmt: skip
+
+        async with manager:
+            first = make_port("one")
+            copy_key = await first.working_copy("m", tmp_path / "run" / "copies")
+            held_first = await first.locate(copy_key)
+            assert held_first is not None
+
+            fresh = make_port("two")
+            held = await fresh.locate(copy_key)
+            assert held is not None
+            assert held.instance_id == held_first.instance_id
+            copy_path = fresh.model_files(copy_key)[0]
+            assert copy_path.name == source.name
+            assert copy_path.is_file()
+            saved = SavedModel(
+                model_id="mdl_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                revision=0,
+                fingerprint="",
+                file_sha256=hashlib.sha256(copy_path.read_bytes()).hexdigest(),
+                file_name=copy_path.name,
+            )
+            restored = await fresh.restore(copy_key, saved)
+            assert restored.pid == held.pid
+
+    anyio.run(body)

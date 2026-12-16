@@ -270,6 +270,18 @@ class SafeMcpSession:
             raise ContractError(ErrorCode.CONFLICT, "the saved file's hash differs from the record")
         return await self.open_model(copy_path, instance, observed_at)
 
+    async def reopen(self, instance: OpenedInstance, copy_path: Path, saved_sha256: str) -> OpenedInstance:
+        """Reopen the working-copy path on an already-bound instance this session does not own (lane 17).
+
+        A fresh port on a resume reloads the instance record its predecessor persisted; when that
+        host still lives, the restore reopens the copy on it directly instead of launching anew
+        (the launch identification would refuse the not-new pid). A changed file is refused first.
+        """
+        if hashlib.sha256(copy_path.read_bytes()).hexdigest() != saved_sha256:
+            raise ContractError(ErrorCode.CONFLICT, "the saved file's hash differs from the record")
+        await self._call("safe_open_model", {"op_id": self._ids.new_ulid(), "path": str(copy_path)}, CallEffect.WRITE)
+        return instance
+
     async def save(self) -> dict[str, Any]:
         """Save the bound model with a fresh ledger `op_id` passed through (AC8)."""
         op_id = self._ids.new_ulid()
