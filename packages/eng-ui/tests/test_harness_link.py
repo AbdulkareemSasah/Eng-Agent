@@ -81,3 +81,15 @@ def test_the_interface_records_itself_as_the_stop_origin() -> None:
 def test_no_workspace_is_a_refusal_not_a_crash() -> None:
     with pytest.raises(GatewayError, match=r"no workspace is configured"):  # the harness's own words
         LinkedGateway({}).workspace()
+
+
+def test_the_run_modes_are_those_the_harness_maps() -> None:
+    def mapped(mode: PermissionMode) -> bool:
+        try:
+            runs.interface_run_settings(mode.value)
+        except runs.RunRefusedError:
+            return False
+        return True
+
+    assert LinkedGateway().run_modes() == tuple(m for m in PermissionMode if mapped(m))
+    assert PermissionMode.DRY_RUN not in LinkedGateway().run_modes()
