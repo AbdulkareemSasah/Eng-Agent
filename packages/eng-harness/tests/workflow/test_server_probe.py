@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import anyio
 import pytest
 from eng_contract.canonical import payload_sha256
 from eng_contract.envelope import Provenance
@@ -19,9 +20,10 @@ from eng_harness._kinds import HARNESS_KINDS
 from eng_harness._runlock import RunLock
 from eng_harness.adapters.generic_mcp import GenericProfile, load_profile
 from eng_harness.journal import EventType, JournalWriter
-from eng_harness.server_probe import ServerProbeRefusedError, probe_server
+from eng_harness.server_probe import ServerProbe, ServerProbeRefusedError, probe_server
 from eng_harness.servers import ServersConfig
 from eng_harness.servers._platform import platform_inspector
+from eng_harness.servers._session import ServerManager
 
 _FAKE = Path(__file__).resolve().parents[1] / "fakes" / "generic_mcp"
 SHA = "a" * 64
@@ -143,3 +145,27 @@ def test_the_probe_refuses_while_a_live_run_uses_the_server(tmp_path: Path) -> N
     assert "calls" not in json.loads(control.read_text(encoding="utf-8"))  # nothing was started
     result = probe_server(workspace, config, "test", timeout_s=60, profile_for=lambda _: _profile())
     assert result.roles[0].drifted is False  # the run has ended: the test runs
+
+
+def test_a_probe_beside_a_live_generic_server_starts_its_own_process_and_both_work(tmp_path: Path) -> None:
+    """generic-mcp takes no machine lock (spec 0022 section 4.10): a probe beside a run's server is a second process
+    with no shared host, as two runs of a file-based server are; both keep working."""
+    config, _ = _fake(tmp_path)
+    workspace = _workspace(tmp_path)
+    profile = _profile()
+    seen: dict[str, Any] = {}
+
+    async def run_side() -> None:
+        run_dir = tmp_path / "run"
+        run_dir.mkdir()
+        async with ServerManager(config, run_dir, workspace=workspace.root) as manager:
+            seen["before"] = len(await manager.list_tools("test", "main"))
+            seen["probe"] = await anyio.to_thread.run_sync(
+                lambda: probe_server(workspace, config, "test", timeout_s=60, profile_for=lambda _: profile)
+            )
+            seen["after"] = len(await manager.list_tools("test", "main"))
+
+    anyio.run(run_side)
+    probe = seen["probe"]
+    assert isinstance(probe, ServerProbe)
+    assert (seen["before"], probe.roles[0].drifted, seen["after"]) == (len(profile.tools), False, len(profile.tools))
