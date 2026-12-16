@@ -58,8 +58,8 @@ def test_what_is_not_linked_yet_says_so() -> None:
     gw = LinkedGateway()
     with pytest.raises(GatewayError, match=r"audit: not linked to the harness yet"):
         gw.audit()
-    with pytest.raises(GatewayError, match=r"start_run: not linked to the harness yet"):
-        gw.start_run("model_edit_cycle", "blank@0.1.0", "model.EDB", PermissionMode.TRIAL, {}, ())
+    with pytest.raises(GatewayError, match=r"answer_reconcile: not linked to the harness yet"):
+        gw.answer_reconcile("run-1", "s1", applied=True, engineer="eng")
 
 
 def test_the_linked_gateway_has_every_method_of_the_port() -> None:
@@ -308,3 +308,9 @@ def test_provider_writes_stay_refused(tmp_path: Path) -> None:
         gw.set_key("model_a", "x")
     with pytest.raises(GatewayError, match=r"remove_provider: not linked to the harness yet"):
         gw.remove_provider("model_a")
+
+
+def test_a_basis_workflow_without_a_configured_engineer_is_refused_at_start(tmp_path: Path) -> None:
+    gw = LinkedGateway(_workspace(tmp_path, ""))
+    with pytest.raises(GatewayError, match=r"set \[engine\] engineer in harness.toml"):
+        gw.start_run("model_edit_cycle", "blank@0.1.0", "model.EDB", PermissionMode.TRIAL, {}, ())
