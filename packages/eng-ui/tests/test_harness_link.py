@@ -169,7 +169,8 @@ def test_servers_are_read_from_harness_toml(tmp_path: Path) -> None:
     for name, section in config.servers.items():
         entry = entries[name]
         assert entry.transport is Transport.STDIO  # the harness runs stdio servers only (ADR-0038)
-        assert (entry.adapter, entry.command, entry.args) == (section.adapter, section.command, section.args)
+        assert (entry.adapter, entry.command) == (section.adapter, section.command)
+        assert (entry.args, entry.arg_count) == ((), len(section.args))  # no argument value until revealed
         assert entry.env == {}  # names only: a value in harness.toml may be a credential (review finding 1)
         assert entry.env_set == tuple(section.env)
         assert entry.toolsets == section.toolsets

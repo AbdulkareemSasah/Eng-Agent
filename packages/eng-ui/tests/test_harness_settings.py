@@ -2,17 +2,19 @@
 changes the harness does not support, refused with clear words. harness.toml read back by the harness is the oracle;
 no key ever reaches the file or the interface."""
 
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from eng_harness import runs, server_probe, settings
 from eng_harness.providers import key_status
-from eng_harness.servers import load_servers_config
+from eng_harness.servers import ServersConfig, load_servers_config, servers_config
 from nicegui.elements.mixins.value_element import ValueElement
 from nicegui.testing.user_simulation import user_simulation
 from pydantic import SecretStr
 
+from eng_ui import applog
 from eng_ui.app import build_root
 from eng_ui.context import UiContext
 from eng_ui.gateway import (
@@ -27,6 +29,7 @@ from eng_ui.gateway import (
     Transport,
 )
 from eng_ui.harness_link import LinkedGateway
+from eng_ui.screens.maintenance import diagnostics
 
 pytestmark = pytest.mark.anyio
 
@@ -264,8 +267,7 @@ def test_env_values_and_credential_args_never_reach_a_server_entry(hidden_root: 
     [entry] = gw.servers()
     assert entry.env == {}  # names only: every value of harness.toml may be a credential
     assert set(entry.env_set) == {"TOKEN", "PLAIN"}
-    assert entry.args_hidden is True
-    assert entry.args[0] == "--disable-script"
+    assert (entry.args, entry.arg_count) == ((), 5)  # no argument value in a listed entry, only how many
     assert HIDDEN_VALUE not in repr(entry)
     assert HIDDEN_VALUE not in repr(gw.server("csi"))
     assert HIDDEN_VALUE not in repr(gw.settings())
@@ -281,10 +283,10 @@ def test_saving_the_editor_unchanged_keeps_every_stored_value_byte_identical(
         name=entry.name,
         transport=entry.transport,
         command=entry.command,
-        args=entry.args,  # as shown: masked
+        args=(),  # never revealed in this editor
         env=dict.fromkeys(entry.env_set, ""),  # as shown: names only
         keep_env=entry.env_set,
-        keep_args=entry.args_hidden,
+        keep_args=True,
         toolsets=entry.toolsets,
         program=entry.program,
     )
@@ -301,7 +303,7 @@ def test_a_retyped_value_replaces_only_that_variable(hidden_root: Path, store: M
         name=entry.name,
         transport=entry.transport,
         command=entry.command,
-        args=entry.args,
+        args=(),
         env={"TOKEN": "", "PLAIN": "new"},
         keep_env=("TOKEN",),
         keep_args=True,
@@ -327,4 +329,80 @@ async def test_the_server_editor_shows_names_only_and_its_save_keeps_the_values(
         await user.should_not_see("refused")
     after = load_servers_config(hidden_root / "harness.toml").servers["csi"]
     assert dict(after.env) == {"TOKEN": HIDDEN_VALUE, "PLAIN": HIDDEN_VALUE}
+    assert after.args == load_servers_config_text(before).servers["csi"].args
     assert HIDDEN_VALUE in before
+
+
+def load_servers_config_text(text: str) -> ServersConfig:
+    return servers_config(tomllib.loads(text))
+
+
+async def test_the_editor_shows_arguments_only_on_request_and_keeps_them(hidden_root: Path, store: MemoryStore) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(hidden_root)}, credentials=store)
+    before = load_servers_config(hidden_root / "harness.toml").servers["csi"].args
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/connectors/csi")
+        await user.should_not_see(marker="server-args")  # nothing of the arguments until the engineer asks
+        user.find(marker="server-args-show").click()
+        await user.should_see(marker="server-args")
+        field = user.find(marker="server-args").elements.pop()
+        assert isinstance(field, ValueElement)
+        assert HIDDEN_VALUE not in str(field.value)  # this file's arguments all name a credential: still masked
+        user.find(marker="server-save").click()
+        await user.should_not_see("refused")
+    assert load_servers_config(hidden_root / "harness.toml").servers["csi"].args == before
+    assert HIDDEN_VALUE not in applog.as_text(applog.memory().entries())
+
+
+def test_argument_values_stay_out_of_every_view_and_log_before_and_after_a_reveal(
+    tmp_path: Path, store: MemoryStore
+) -> None:
+    folder = tmp_path / "pws"
+    folder.mkdir()
+    toml = TOML.replace(
+        'args = ["--disable-script"]',
+        f'args = ["--disable-script", "{HIDDEN_VALUE}", "--header", "Authorization: Bearer {HIDDEN_VALUE}x"]',
+    )
+    (folder / "harness.toml").write_text(toml, encoding="utf-8")
+    gw = LinkedGateway({"ENG_WORKSPACE": str(folder)}, credentials=store)
+
+    def nowhere() -> None:
+        for shown in (gw.servers(), gw.server("csi"), gw.settings()):
+            assert HIDDEN_VALUE not in repr(shown)
+        assert HIDDEN_VALUE not in applog.as_text(applog.memory().entries())
+        with pytest.raises(GatewayError):
+            diagnostics(gw)  # the linked gateway does not build the diagnostics file yet, so nothing can leak there
+
+    nowhere()
+    [entry] = gw.servers()
+    assert (entry.args, entry.arg_count) == ((), 4)
+    revealed = gw.reveal_server_args("csi")  # the engineer pressed show for this one server
+    assert revealed[:3] == ("--disable-script", HIDDEN_VALUE, "--header")  # a positional value is shown on request
+    assert HIDDEN_VALUE not in revealed[3]  # an argument naming a credential stays masked even then
+    nowhere()  # the reveal is held by the editor only: never cached, logged or written
+
+
+def test_a_save_after_a_reveal_keeps_every_unchanged_argument_byte_identical(
+    tmp_path: Path, store: MemoryStore
+) -> None:
+    folder = tmp_path / "rws"
+    folder.mkdir()
+    toml = TOML.replace(
+        'args = ["--disable-script"]',
+        f'args = ["--disable-script", "{HIDDEN_VALUE}", "--header", "Authorization: Bearer {HIDDEN_VALUE}x"]',
+    )
+    (folder / "harness.toml").write_text(toml, encoding="utf-8")
+    gw = LinkedGateway({"ENG_WORKSPACE": str(folder)}, credentials=store)
+    before = load_servers_config(folder / "harness.toml").servers["csi"]
+    revealed = gw.reveal_server_args("csi")
+    [entry] = gw.servers()
+    draft = ServerDraft(
+        name="csi",
+        transport=entry.transport,
+        command=entry.command,
+        args=revealed,  # as revealed, the masked one included
+        args_shown=revealed,
+        toolsets=entry.toolsets,
+    )
+    gw.save_server(draft, new=False)
+    assert load_servers_config(folder / "harness.toml").servers["csi"].args == before.args
