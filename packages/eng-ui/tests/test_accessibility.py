@@ -195,3 +195,17 @@ async def test_long_text_columns_wrap_instead_of_being_cut(user: User) -> None:
     }
     assert {"check", "ref"} <= wrapped  # the members' source column and the limits' reference
     assert ".q-table td.eng-wrap { white-space: normal;" in theme.css()
+
+
+async def test_filter_pills_carry_no_quasar_color(user: User) -> None:
+    await user.open("/audit")
+    pills = [e for e in user.find(ui.button).elements if "eng-pill" in e.classes]
+    assert pills
+    assert all(p.props.get("color") is None for p in pills)  # no bg-primary class, so the pill's own colors show
+
+
+async def test_top_bar_wraps_rather_than_running_off_the_window(user: User) -> None:
+    await user.open("/")
+    bar = _one(user, "top-bar")
+    assert "no-wrap" not in bar.classes
+    assert "wrap" in bar.classes
