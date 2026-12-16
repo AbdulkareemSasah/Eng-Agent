@@ -1,0 +1,165 @@
+"""The ask card: when the agent needs a decision or a value from the engineer, it asks with this card, inside the run
+and on its own page. Choices show what each one does and which one the agent would take, numbers carry their unit and
+limits, a long answer gets a text box, and a file goes to the run folder through the gateway.
+
+Nothing is preselected: the agent's suggestion is marked, and the engineer picks.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from nicegui import events, ui
+
+from eng_ui.context import UiContext
+from eng_ui.gateway import FieldKind, GatewayError, InputField, InputRequestView
+from eng_ui.screens._common import badge, button, card, notify_error, notify_ok
+
+ValueReader = Callable[[], str]
+
+
+def _limits(ctx: UiContext, f: InputField) -> str:
+    parts = []
+    if f.minimum is not None:
+        parts.append(ctx.tr("input.min", v=f"{f.minimum:g}"))
+    if f.maximum is not None:
+        parts.append(ctx.tr("input.max", v=f"{f.maximum:g}"))
+    return " · ".join(parts)
+
+
+def _label(ctx: UiContext, f: InputField) -> None:
+    with ui.row().classes("items-center gap-2"):
+        ui.label(f.label).classes("eng-body text-weight-bold")
+        if not f.required:
+            ui.label(ctx.tr("ask.optional")).classes("eng-small eng-subtle")
+    if f.help:
+        ui.label(f.help).classes("eng-small eng-muted")
+
+
+def _choice(ctx: UiContext, f: InputField, marker: str) -> ValueReader:
+    picked = {"value": ""}
+    rows: dict[str, ui.element] = {}
+
+    def pick(choice: str) -> Callable[[], None]:
+        def select() -> None:
+            picked["value"] = choice
+            for name, row in rows.items():
+                if name == choice:
+                    row.classes(add="is-active")
+                else:
+                    row.classes(remove="is-active")
+
+        return select
+
+    with ui.column().classes("w-full gap-2"):
+        for i, choice in enumerate(f.choices):
+            with (
+                ui.row()
+                .classes("eng-option w-full items-center no-wrap gap-3 cursor-pointer")
+                .mark(f"{marker}-{f.name}-{choice}")
+                .on("click", pick(choice)) as row
+            ):
+                ui.icon("radio_button_unchecked").classes("eng-option-mark eng-muted")
+                with ui.column().classes("gap-0 col"):
+                    ui.label(choice).classes("eng-body")
+                    if i < len(f.choice_notes) and f.choice_notes[i]:
+                        ui.label(f.choice_notes[i]).classes("eng-small eng-muted")
+                if choice == f.suggested:
+                    badge(ctx.tr("ask.suggested"), "info")
+            rows[choice] = row
+    return lambda: picked["value"]
+
+
+def _number(ctx: UiContext, f: InputField, marker: str) -> ValueReader:
+    widget = (
+        ui.input(placeholder=ctx.tr("ask.number")).props("outlined dense").classes("w-full max-w-sm eng-mono-input")
+    )
+    widget.mark(f"{marker}-{f.name}")
+    if f.unit:
+        widget.props(f'suffix="{f.unit}"')
+    limits = _limits(ctx, f)
+    if limits:
+        widget.props(f'hint="{limits}"')
+    return lambda: str(widget.value or "")
+
+
+def _text(ctx: UiContext, f: InputField, marker: str) -> ValueReader:
+    widget = ui.textarea(placeholder=ctx.tr("ask.text")).props("outlined autogrow").classes("w-full")
+    widget.mark(f"{marker}-{f.name}")
+    return lambda: str(widget.value or "")
+
+
+def _file(ctx: UiContext, view: InputRequestView, f: InputField, marker: str) -> ValueReader:
+    chosen = {"name": ""}
+    shown = ui.label(ctx.tr("ask.no_file")).classes("eng-small eng-muted eng-mono").mark(f"{marker}-{f.name}-chosen")
+
+    async def received(event: events.UploadEventArguments) -> None:
+        name = event.file.name
+        try:
+            ctx.gateway.attach_file(view.request_id, f.name, name, await event.file.read())
+        except GatewayError as exc:
+            notify_error(str(exc))
+            return
+        chosen["name"] = name
+        shown.text = ctx.tr("ask.file_attached", name=name)
+
+    upload = (
+        ui.upload(on_upload=received, auto_upload=True, max_files=1)
+        .props("flat bordered" + (f' accept="{",".join(f.accept)}"' if f.accept else ""))
+        .classes("w-full max-w-md")
+        .mark(f"{marker}-{f.name}")
+    )
+    upload.props(f'label="{ctx.tr("ask.pick_file")}"')
+    if f.accept:
+        ui.label(ctx.tr("ask.accepts", types=", ".join(f.accept))).classes("eng-small eng-subtle")
+    return lambda: chosen["name"]
+
+
+def ask_card(ctx: UiContext, view: InputRequestView, on_done: Callable[[], object], *, compact: bool = False) -> None:
+    """The card itself. ``on_done`` runs after the gateway accepts the answer."""
+    gw = ctx.gateway
+    marker = f"ask-{view.request_id}"
+    readers: dict[str, ValueReader] = {}
+    with card(raised=True).classes("gap-4 eng-ask" + (" max-w-3xl" if not compact else "")).mark(marker):
+        with ui.row().classes("w-full items-start no-wrap gap-3"):
+            ui.icon("help").classes("eng-accent text-2xl")
+            with ui.column().classes("gap-1 col"):
+                ui.label(view.title).classes("eng-h2")
+                ui.label(view.reason).classes("eng-body eng-muted")
+            if view.asked_by:
+                badge(view.asked_by, "idle")
+        for f in view.fields:
+            with ui.column().classes("w-full gap-2"):
+                _label(ctx, f)
+                kind = f.field_kind
+                if kind is FieldKind.CHOICE:
+                    readers[f.name] = _choice(ctx, f, marker)
+                elif kind is FieldKind.NUMBER:
+                    readers[f.name] = _number(ctx, f, marker)
+                elif kind is FieldKind.FILE:
+                    readers[f.name] = _file(ctx, view, f, marker)
+                else:
+                    readers[f.name] = _text(ctx, f, marker)
+        engineer = (
+            ui.input(ctx.tr("engineer"), value=ctx.engineer_name)
+            .props("outlined dense")
+            .classes("w-full max-w-sm")
+            .mark(f"{marker}-engineer")
+        )
+
+        def submit() -> None:
+            values = {name: read() for name, read in readers.items()}
+            try:
+                gw.answer_input(view.request_id, values, str(engineer.value or ""))
+            except GatewayError as exc:
+                notify_error(str(exc))
+                return
+            ctx.engineer = str(engineer.value or "").strip()
+            notify_ok(ctx)
+            on_done()
+
+        with ui.row().classes("items-center gap-3"):
+            button(ctx.tr("input.submit"), kind="primary", icon="send", on_click=submit).classes("eng-flip").mark(
+                f"{marker}-submit"
+            )
+            ui.label(ctx.tr("ask.signed")).classes("eng-small eng-subtle")

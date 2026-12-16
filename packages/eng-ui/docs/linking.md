@@ -18,11 +18,38 @@ change. Each item below is its own work item.
    the system keyring (spec 0009 section 4.4), never in a file; the provider check of spec 0009 AC47 (one synthetic
    request); the server test, the tool declarations of a generic-mcp profile and the pinned tool-list fingerprint
    (ADR-0038); and the release of a decision point with its record (spec 0005). The program scan is already real.
-5. **Harness gaps the screens already show.** The harness runs stdio servers only, so an HTTP server is saved but not
-   used; spec 0009 names OpenAI-compatible and Jev backends only, so an Anthropic provider needs a spec change before
-   the harness can call it. Both are marked on the screens.
+5. **Harness gaps the screens already show.**
+   - *HTTP and SSE servers.* A remote server is saved with its address, plain headers and secret headers (secret
+     values go to the keyring, as for stdio variables), and the demo tests it. The harness runs stdio servers only
+     (ADR-0038), so it needs the streamable HTTP and SSE client transports of the MCP SDK, the headers sent on every
+     request, and the same escape check and fingerprint pinning as stdio.
+   - *Providers by API style.* A provider is any address with a key, a model and one of two styles: OpenAI-compatible
+     (`POST {base}/chat/completions`) or Anthropic-compatible (`POST {base}/messages`, with a required output limit).
+     Spec 0009 names the OpenAI-compatible style only, so the Anthropic-compatible style needs a spec change (the
+     request and response shape, the version header, the provider check of AC47 in that style) before the harness can
+     call it. The URL rule of AC2 stays as it is for both styles.
 6. **Process records.** A `B-NNN` entry in `BUILD-STATUS.md`, the package's entry in `.gate/agents.yml` (which renders
    its `AGENTS.md`), and the owner's decision on [ADR-0001](adr/0001-nicegui-and-pywebview.md), including the
    docutils license exception.
 7. **Windows check.** The owner tries the native window on Windows 11 with a real run on a copy of a model
    (`LOCAL-TESTING.md`).
+8. **Notifications.** The bell and the notification page read `notices()`. Linked, they come from the journal's events
+   (approval and input requests, sign-off, a question after a stop, a failed or finished run) and from the server
+   tests, with the read marks kept per workspace. Desktop alerts go through the window's notification API; in the
+   native window on Windows this rests on WebView2's notification permission, which the owner tries on Windows 11. If
+   it does not show, the fallback is a Windows toast from pywebview's side.
+9. **The ask card.** The harness `InputRequest` needs the field kinds the card shows: a choice with a note per option
+   and the option the decision point suggests (never preselected), a number with its unit and limits, a long text, and
+   a file. A file is copied into the run folder by `attach_file` and referenced in the answer by name; the answer is
+   journaled under the engineer's name as today. `asked_by` names the decision point that asked (spec 0005).
+10. **The agent's thinking.** Each step's `thoughts` come from the journal: the rule that decided, the tool calls and
+    their results (redacted as the audit log is), the decision and its tier, and the model's own reasoning text only
+    when the provider returns it and the workflow allows it to be kept. Nothing is invented when a provider returns
+    none.
+11. **Goal and tasks.** The run's `goal` and its task list come from the workflow plan in the journal: one task per
+    planned step or sub-goal, with its state (done, running, next, failed). The demo derives them from the steps.
+12. **Previews and the results browser.** Servers export what the viewer shows: a drawing or sheet as SVG, PNG, JPEG
+    or PDF (dxf-mcp, revit-mcp, the analysis servers' report exports), and the analysis model as frame lines with the
+    members the run changed marked (etabs-mcp, safe-mcp, sap2000-mcp). Each export is a result in the result store
+    with its media type, source server and step, and `previews()` lists them. Linked, the byte route keeps the sandbox
+    and no-sniff headers and serves only from the run folder. A native DXF view (no conversion) is a later item.

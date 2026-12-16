@@ -129,6 +129,76 @@ class ReconcileQuestion:
     detail: str = ""
 
 
+class ThoughtKind(StrEnum):
+    """One line of what the agent did inside a step, in the order it happened."""
+
+    RULE = "rule"  # a rule of the workflow decided
+    THOUGHT = "thought"  # the model's own reasoning text, when the provider returns it
+    TOOL_CALL = "tool_call"
+    TOOL_RESULT = "tool_result"
+    DECISION = "decision"  # what was decided and by which tier
+
+
+@dataclass(frozen=True)
+class Thought:
+    kind: ThoughtKind
+    text: str
+    tool: str = ""  # the server tool, for a call or its result
+    ms: int | None = None  # time since the step started
+
+
+class TaskState(StrEnum):
+    DONE = "done"
+    RUNNING = "running"
+    NEXT = "next"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class RunTask:
+    """One task of the run's plan, as the agent tracks it toward the goal."""
+
+    title: str
+    state: TaskState
+    step_id: str = ""  # the step that does it, when one does
+
+
+class PreviewKind(StrEnum):
+    DRAWING = "drawing"  # a sheet or plan: SVG, PNG, JPEG or PDF exported by a server
+    MODEL = "model"  # the analysis model as frame lines
+
+
+@dataclass(frozen=True)
+class Segment:
+    """One frame member of a model preview, in model units."""
+
+    start: tuple[float, float, float]
+    end: tuple[float, float, float]
+    role: str  # "column", "beam" or "brace"
+    label: str = ""
+    changed: bool = False  # touched by this run's change set
+
+
+@dataclass(frozen=True)
+class PreviewSummary:
+    preview_id: str
+    run_id: str
+    step_id: str
+    title: str
+    kind: PreviewKind
+    media: str  # image/svg+xml, image/png, image/jpeg, application/pdf, or model/frames
+    source: str  # the server that exported it
+    file_name: str = ""
+    at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class Preview:
+    summary: PreviewSummary
+    data: bytes = b""  # the exported file for a drawing; shown as an image or a PDF, never run as a page
+    frames: tuple[Segment, ...] = ()  # for a model
+
+
 @dataclass(frozen=True)
 class StepView:
     step_id: str
@@ -141,6 +211,7 @@ class StepView:
     inputs: tuple[str, ...] = ()  # result references (res_...) the step read
     result: str = ""  # summary of what the step produced
     checks: tuple[Check, ...] = ()
+    thoughts: tuple[Thought, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -155,6 +226,8 @@ class RunDetail:
     template_id: str = ""
     signed_by: str = ""
     signed_at: datetime | None = None
+    goal: str = ""  # what the run is for, in the engineer's terms
+    tasks: tuple[RunTask, ...] = ()
 
     @property
     def checks(self) -> tuple[Check, ...]:
@@ -187,8 +260,17 @@ class ApprovalView:
     sheets: tuple[str, ...] = ()
 
 
+class FieldKind(StrEnum):
+    TEXT = "text"
+    NUMBER = "number"
+    CHOICE = "choice"
+    FILE = "file"
+
+
 @dataclass(frozen=True)
 class InputField:
+    """One answer the agent asks for. The kind follows the schema: choices make a choice, a unit or a limit a number."""
+
     name: str
     label: str
     unit: str = ""
@@ -196,6 +278,21 @@ class InputField:
     minimum: float | None = None
     maximum: float | None = None
     required: bool = True
+    kind: FieldKind | None = None  # set for a file or a long text; otherwise read from the fields above
+    help: str = ""
+    choice_notes: tuple[str, ...] = ()  # one line per choice: what picking it does
+    suggested: str = ""  # the choice the agent would take; shown as a suggestion, never preselected
+    accept: tuple[str, ...] = ()  # file extensions for a file field
+
+    @property
+    def field_kind(self) -> FieldKind:
+        if self.kind is not None:
+            return self.kind
+        if self.choices:
+            return FieldKind.CHOICE
+        if self.unit or self.minimum is not None or self.maximum is not None:
+            return FieldKind.NUMBER
+        return FieldKind.TEXT
 
 
 @dataclass(frozen=True)
@@ -205,6 +302,8 @@ class InputRequestView:
     title: str
     reason: str
     fields: tuple[InputField, ...]
+    step_id: str = ""
+    asked_by: str = ""  # the decision point or step that asks
 
 
 @dataclass(frozen=True)
@@ -227,7 +326,12 @@ class ConnState(StrEnum):
 
 class Transport(StrEnum):
     STDIO = "stdio"  # a process the harness launches (the only transport the harness speaks today)
-    HTTP = "http"  # a remote MCP server over HTTP; the harness has no HTTP transport yet (docs/linking.md)
+    HTTP = "http"  # a remote MCP server over streamable HTTP; the harness has no HTTP transport yet (docs/linking.md)
+    SSE = "sse"  # a remote MCP server over the older HTTP with server-sent events; same gap
+
+    @property
+    def remote(self) -> bool:
+        return self is not Transport.STDIO
 
 
 class ToolEffect(StrEnum):
@@ -266,6 +370,7 @@ class ServerDraft:
     args: tuple[str, ...] = ()
     env: dict[str, str] = field(default_factory=dict)
     url: str = ""
+    headers: dict[str, str] = field(default_factory=dict)  # plain request headers of a remote server, never secrets
     toolsets: tuple[str, ...] = ()
     program: str = ""  # the host program it drives, if any
 
@@ -280,8 +385,11 @@ class ServerEntry:
     command: str = ""
     args: tuple[str, ...] = ()
     env: dict[str, str] = field(default_factory=dict)
-    secret_env: tuple[str, ...] = ()  # names of values kept in the credential store; never their values
+    # names of values kept in the credential store, never their values: variables of a stdio server, request headers
+    # (such as Authorization) of a remote one
+    secret_env: tuple[str, ...] = ()
     url: str = ""
+    headers: dict[str, str] = field(default_factory=dict)
     toolsets: tuple[str, ...] = ()
     program: str = ""
     enabled: bool = True
@@ -321,8 +429,10 @@ class InstalledProgram:
 
 
 class ProviderKind(StrEnum):
-    OPENAI_COMPATIBLE = "openai-compatible"  # OpenRouter, OpenAI, a local model server, any compatible endpoint
-    ANTHROPIC = "anthropic"
+    """The API style a provider speaks. The provider itself is free: any base address, key and model."""
+
+    OPENAI_COMPATIBLE = "openai-compatible"  # chat completions: OpenAI, OpenRouter, a local server, any such endpoint
+    ANTHROPIC_COMPATIBLE = "anthropic-compatible"  # the Messages API style: Anthropic or any endpoint that speaks it
     TYPESAFE = "typesafe"  # the Jev decision model through the TypeSafe API
 
 
@@ -334,8 +444,15 @@ class ProviderRole(StrEnum):
 
 
 ROLE_KINDS: dict[ProviderRole, tuple[ProviderKind, ...]] = {
-    ProviderRole.DECISION: (ProviderKind.OPENAI_COMPATIBLE, ProviderKind.TYPESAFE),
-    ProviderRole.LLM: (ProviderKind.OPENAI_COMPATIBLE, ProviderKind.ANTHROPIC),
+    ProviderRole.DECISION: (ProviderKind.OPENAI_COMPATIBLE, ProviderKind.ANTHROPIC_COMPATIBLE, ProviderKind.TYPESAFE),
+    ProviderRole.LLM: (ProviderKind.OPENAI_COMPATIBLE, ProviderKind.ANTHROPIC_COMPATIBLE),
+}
+
+# The one synthetic request a provider test sends, in the provider's API style (spec 0009 AC47 for the first)
+TEST_REQUESTS: dict[ProviderKind, str] = {
+    ProviderKind.OPENAI_COMPATIBLE: "POST {base}/chat/completions",
+    ProviderKind.ANTHROPIC_COMPATIBLE: "POST {base}/messages",
+    ProviderKind.TYPESAFE: "the TypeSafe decision call",
 }
 
 
@@ -436,6 +553,38 @@ class DoctorRow:
     detail: str = ""
 
 
+class NoticeKind(StrEnum):
+    """What a notification is about. Each kind can be turned off for desktop alerts; the list keeps them all."""
+
+    APPROVAL = "approval"
+    INPUT = "input"
+    SIGN_OFF = "sign_off"
+    RECONCILE = "reconcile"
+    RUN_FAILED = "run_failed"
+    RUN_DONE = "run_done"
+    SERVER_ERROR = "server_error"
+
+
+@dataclass(frozen=True)
+class Notice:
+    """One notification: what happened, to which run or server (``subject``), and the page that answers it."""
+
+    notice_id: str
+    kind: NoticeKind
+    at: datetime
+    subject: str
+    link: str
+    read: bool = False
+
+
+@dataclass(frozen=True)
+class NotifyPrefs:
+    """Whether new notifications also show as desktop alerts, and for which kinds."""
+
+    desktop: bool = False
+    kinds: frozenset[NoticeKind] = frozenset(NoticeKind)
+
+
 @dataclass(frozen=True)
 class SettingsView:
     workspace: str
@@ -466,6 +615,8 @@ class HarnessGateway(Protocol):
     def settings(self) -> SettingsView: ...
     def design_basis(self, workflow_id: str, template_id: str) -> Sequence[BasisSection]: ...
     def report_html(self, run_id: str) -> str: ...
+    def previews(self, run_id: str | None = None) -> Sequence[PreviewSummary]: ...
+    def preview(self, preview_id: str) -> Preview | None: ...
 
     # run setup and control (doc 14 section 4)
     def start_run(
@@ -487,6 +638,7 @@ class HarnessGateway(Protocol):
         self, request_id: str, *, shown_sha256: str, approve: bool, reason: str, engineer: str
     ) -> None: ...
     def answer_input(self, request_id: str, values: dict[str, str], engineer: str) -> None: ...
+    def attach_file(self, request_id: str, field: str, name: str, data: bytes) -> None: ...  # into the run folder
     def answer_reconcile(self, run_id: str, step_id: str, *, applied: bool, engineer: str) -> None: ...
     def sign_off(self, run_id: str, engineer: str, exceptions: dict[str, str]) -> None: ...
 
@@ -515,6 +667,12 @@ class HarnessGateway(Protocol):
     # engineering programs on this computer
     def programs(self) -> Sequence[InstalledProgram]: ...
     def scan_programs(self) -> Sequence[InstalledProgram]: ...
+
+    # notifications
+    def notices(self) -> Sequence[Notice]: ...
+    def mark_read(self, notice_id: str | None = None) -> None: ...  # None marks every notification read
+    def notify_prefs(self) -> NotifyPrefs: ...
+    def set_notify_prefs(self, prefs: NotifyPrefs) -> None: ...
 
     # model providers
     def providers(self) -> Sequence[ProviderView]: ...

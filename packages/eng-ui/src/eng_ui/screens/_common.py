@@ -135,6 +135,15 @@ def pairs(text: object) -> dict[str, str]:
     return out
 
 
+def header_pairs(text: object) -> dict[str, str]:
+    """``Name: value`` lines of a text field; a line without ``:`` keeps an empty value, which the gateway refuses."""
+    out: dict[str, str] = {}
+    for line in lines(text):
+        name, _sep, value = line.partition(":")
+        out[name.strip()] = value.strip()
+    return out
+
+
 def confirm(ctx: UiContext, text: str, action: Callable[[], object], then: Callable[[], object] | None = None) -> None:
     """Ask before an action that cannot be undone (remove a server, a provider); the gateway still decides."""
     with ui.dialog() as dialog, ui.card().classes("eng-raised gap-4").mark("confirm-dialog"):

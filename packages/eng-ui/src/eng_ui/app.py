@@ -24,6 +24,10 @@ from eng_ui.screens.connectors import connector, connector_new, connectors
 from eng_ui.screens.decisions import decisions
 from eng_ui.screens.home import home
 from eng_ui.screens.input_request import input_request
+from eng_ui.screens.notifications import SCRIPT as NOTIFY_SCRIPT
+from eng_ui.screens.notifications import Notifier, notifications
+from eng_ui.screens.previews import SCRIPT as VIEWER_SCRIPT
+from eng_ui.screens.previews import preview_page, results, serve_previews
 from eng_ui.screens.programs import programs
 from eng_ui.screens.providers import provider, provider_new, providers
 from eng_ui.screens.run_setup import run_setup
@@ -40,6 +44,9 @@ ROUTES: dict[str, Callable[..., None]] = {
     "/approvals/{request_id}": approval,
     "/inputs/{request_id}": input_request,
     "/audit": audit,
+    "/results": results,
+    "/previews/{preview_id}": preview_page,
+    "/notifications": notifications,
     "/settings": settings,
     "/workflows": workflows,
     "/connectors": connectors,
@@ -60,6 +67,7 @@ _NAV = (  # (group label, items)
         "nav.work",
         (
             ("nav.home", "/", "home"),
+            ("results.title", "/results", "photo_library"),
             ("workflows.title", "/workflows", "account_tree"),
             ("nav.audit", "/audit", "history"),
         ),
@@ -147,7 +155,7 @@ def _sidebar(ctx: UiContext, current: str, dark: ui.dark_mode) -> None:
             badge(ctx.tr("demo.pill"), "waiting").tooltip(ctx.tr("demo.banner"))
 
 
-def _top_bar(ctx: UiContext, refresh: Callable[[], object]) -> None:
+def _top_bar(ctx: UiContext, refresh: Callable[[], object], unread: int) -> None:
     """The active workspace and the state of every program's server and of the model roles (doc 14 section 2)."""
     gw = ctx.gateway
     with ui.row().classes("eng-topbar w-full items-center no-wrap gap-3 q-mb-lg").mark("top-bar"):
@@ -169,6 +177,15 @@ def _top_bar(ctx: UiContext, refresh: Callable[[], object]) -> None:
         roles = gw.decisions()
         assigned = sum(1 for p in (roles.decision_provider, roles.llm_provider) if p)
         badge(ctx.tr("top.roles", n=assigned), "info" if assigned else "idle").mark("top-roles")
+        with (
+            ui.button(icon="notifications" if unread else "notifications_none", on_click=go("/notifications"))
+            .props("flat round dense")
+            .classes("eng-muted")
+            .tooltip(ctx.tr("top.notices"))
+            .mark("top-bell")
+        ):
+            if unread:
+                ui.badge(str(unread), color="negative").props("floating").mark("top-unread")
 
         def check() -> None:
             act(ctx, gw.check_servers, refresh)
@@ -179,9 +196,12 @@ def _top_bar(ctx: UiContext, refresh: Callable[[], object]) -> None:
 def build_root(ctx: UiContext) -> Callable[[], None]:
     """The single page: start-side bar around client-side routed screens."""
     nicegui_app.add_static_files(STATIC_URL, STATIC_DIR)  # the bundled fonts
+    serve_previews(ctx.gateway)  # drawing bytes for the viewer, sandboxed
 
     def root() -> None:
         ui.add_head_html(f'<link rel="stylesheet" href="{theme.FONTS_URL}">')
+        ui.add_head_html(NOTIFY_SCRIPT)
+        ui.add_head_html(VIEWER_SCRIPT)
         ui.add_css(theme.css())
         ui.colors(**theme.brand_colors())
         dark = ui.dark_mode(ctx.dark)
@@ -205,14 +225,18 @@ def build_root(ctx: UiContext) -> Callable[[], None]:
 
         router.on_path_changed(follow)
 
+        notifier = Notifier(ctx, lambda: top.refresh())
+
         @ui.refreshable
         def top() -> None:
-            _top_bar(ctx, top.refresh)
+            _top_bar(ctx, top.refresh, notifier.unread)
 
         def follow_top(_path: str) -> None:
+            notifier.poll()  # a new notification shows on the next page, not only on the next timer tick
             top.refresh()
 
         router.on_path_changed(follow_top)
+        ui.timer(5.0, notifier.poll)
         with ui.column().classes("eng-main w-full gap-0"):
             top()
             if ctx.demo:

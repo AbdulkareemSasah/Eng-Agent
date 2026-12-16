@@ -1,0 +1,212 @@
+"""Notifications: what waits on the engineer, runs that failed or finished, servers whose test failed, and the
+alerts that tell the engineer about a new one.
+
+Every new notification shows inside the app. A desktop alert, when the engineer turns it on, goes through the window's
+own notification service (the browser Notification API, which the native window's WebView2 provides); no package is
+added for it. The page asks the window for permission when the engineer turns alerts on, because a window only asks
+after a click.
+"""
+
+from __future__ import annotations
+
+import json
+import weakref
+from collections.abc import Callable
+
+from nicegui import Client, ui
+
+from eng_ui.context import UiContext
+from eng_ui.gateway import Notice, NoticeKind, NotifyPrefs
+from eng_ui.screens._common import badge, button, card, empty, page_header, section, stamp
+
+APP_NAME = "Eng-Agent"
+PERMISSIONS = ("granted", "denied", "default", "unsupported")
+
+# Defined once in the page head. The functions return the window's permission state, so the page can show it.
+SCRIPT = """<script>
+window.engNotify = function (title, body) {
+  if (!("Notification" in window)) return "unsupported";
+  if (Notification.permission === "granted") { new Notification(title, { body: body }); }
+  return Notification.permission;
+};
+window.engAskNotify = async function () {
+  if (!("Notification" in window)) return "unsupported";
+  return await Notification.requestPermission();
+};
+</script>"""
+
+_ICONS: dict[NoticeKind, str] = {
+    NoticeKind.APPROVAL: "fact_check",
+    NoticeKind.INPUT: "edit_note",
+    NoticeKind.SIGN_OFF: "verified",
+    NoticeKind.RECONCILE: "help",
+    NoticeKind.RUN_FAILED: "error",
+    NoticeKind.RUN_DONE: "task_alt",
+    NoticeKind.SERVER_ERROR: "dns",
+}
+
+
+def notice_text(ctx: UiContext, notice: Notice) -> str:
+    return ctx.tr(f"notice.{notice.kind.value}", subject=notice.subject)
+
+
+def _permission(value: object) -> str:
+    return value if isinstance(value, str) and value in PERMISSIONS else "unknown"
+
+
+def _alert_code(text: str) -> str:
+    return f"engNotify({json.dumps(APP_NAME)}, {json.dumps(text)})"  # JSON-quoted: the text cannot become code
+
+
+async def desktop_alert(text: str) -> str:
+    """Show one desktop alert; returns the window's permission state ("unknown" when the window did not answer)."""
+    try:
+        state = await ui.run_javascript(_alert_code(text))
+    except TimeoutError:
+        return "unknown"
+    return _permission(state)
+
+
+class Notifier:
+    """Per window: remembers which notifications it has seen, and alerts on the ones that are new."""
+
+    def __init__(self, ctx: UiContext, on_change: Callable[[], object]) -> None:
+        self.ctx = ctx
+        self.on_change = on_change
+        notices = ctx.gateway.notices()
+        self.seen = {n.notice_id for n in notices}  # what was there when the window opened raises no alert
+        self.unread = sum(not n.read for n in notices)
+        _NOTIFIERS[ui.context.client] = self
+
+    def poll(self) -> None:
+        gw = self.ctx.gateway
+        notices = gw.notices()
+        prefs = gw.notify_prefs()
+        fresh = [n for n in notices if n.notice_id not in self.seen and not n.read]
+        self.seen.update(n.notice_id for n in notices)
+        for notice in fresh:
+            text = notice_text(self.ctx, notice)
+            ui.notify(text, type="info", icon=_ICONS[notice.kind], timeout=8000)
+            if prefs.desktop and notice.kind in prefs.kinds:
+                ui.run_javascript(_alert_code(text))  # sent without waiting: the poll never blocks the page
+        unread = sum(not n.read for n in notices)
+        if unread != self.unread:
+            self.unread = unread
+            self.on_change()
+
+
+_NOTIFIERS: weakref.WeakKeyDictionary[Client, Notifier] = weakref.WeakKeyDictionary()
+
+
+def recount() -> None:
+    """After the engineer read notifications on a page, the bell of this window counts again at once."""
+    notifier = _NOTIFIERS.get(ui.context.client)
+    if notifier is not None:
+        notifier.poll()
+
+
+def _opener(ctx: UiContext, notice: Notice) -> Callable[[], None]:
+    def open_notice() -> None:
+        ctx.gateway.mark_read(notice.notice_id)
+        recount()
+        ui.navigate.to(notice.link)
+
+    return open_notice
+
+
+def _row(ctx: UiContext, notice: Notice) -> None:
+    with ui.row().classes("eng-row w-full items-center no-wrap gap-3").mark(f"notice-{notice.notice_id}"):
+        ui.icon(_ICONS[notice.kind]).classes("eng-muted text-xl")
+        with ui.column().classes("gap-0 col"):
+            ui.label(notice_text(ctx, notice)).classes("eng-body" + ("" if notice.read else " text-weight-bold"))
+            ui.label(stamp(notice.at)).classes("eng-small eng-subtle")
+        if not notice.read:
+            ui.element("span").classes("eng-dot is-waiting")
+        button(ctx.tr("open"), kind="ghost", small=True, on_click=_opener(ctx, notice)).mark(
+            f"notice-open-{notice.notice_id}"
+        )
+
+
+def _prefs(ctx: UiContext) -> None:
+    gw = ctx.gateway
+    prefs = gw.notify_prefs()
+    section(ctx.tr("notices.prefs"), ctx.tr("notices.prefs_hint"))
+    with card().classes("max-w-3xl gap-3"):
+        state = ui.label(ctx.tr("notices.permission", state=ctx.tr("notices.perm.unknown"))).classes(
+            "eng-small eng-muted"
+        )
+        state.mark("notices-permission")
+
+        def show(permission: str) -> None:
+            state.text = ctx.tr("notices.permission", state=ctx.tr(f"notices.perm.{permission}"))
+
+        async def set_desktop(value: object) -> None:
+            on = bool(value)
+            gw.set_notify_prefs(NotifyPrefs(desktop=on, kinds=gw.notify_prefs().kinds))
+            if on:
+                try:
+                    show(_permission(await ui.run_javascript("engAskNotify()", timeout=30.0)))
+                except TimeoutError:
+                    show("unknown")
+
+        ui.switch(ctx.tr("notices.desktop"), value=prefs.desktop, on_change=lambda e: set_desktop(e.value)).mark(
+            "notices-desktop"
+        )
+        ui.label(ctx.tr("notices.kinds")).classes("eng-label eng-muted")
+        with ui.row().classes("gap-4"):
+            for kind in NoticeKind:
+                ui.checkbox(
+                    ctx.tr(f"notify.{kind.value}"),
+                    value=kind in prefs.kinds,
+                    on_change=_kind_toggle(ctx, kind),
+                ).mark(f"notify-{kind.value}")
+
+        async def test_alert() -> None:
+            text = ctx.tr("notices.test_body")
+            ui.notify(text, type="info", icon="notifications")
+            show(await desktop_alert(text))
+
+        button(ctx.tr("notices.test"), kind="secondary", icon="notifications_active", on_click=test_alert).mark(
+            "notices-test"
+        )
+        ui.label(ctx.tr("notices.native_note")).classes("eng-small eng-subtle")
+
+
+def _kind_toggle(ctx: UiContext, kind: NoticeKind) -> Callable[..., None]:
+    def toggle(event: object) -> None:
+        on = bool(getattr(event, "value", False))
+        current = ctx.gateway.notify_prefs()
+        kinds = current.kinds | {kind} if on else current.kinds - {kind}
+        ctx.gateway.set_notify_prefs(NotifyPrefs(desktop=current.desktop, kinds=frozenset(kinds)))
+
+    return toggle
+
+
+def notifications(ctx: UiContext) -> None:
+    gw = ctx.gateway
+
+    @ui.refreshable
+    def body() -> None:
+        notices = gw.notices()
+        unread = sum(not n.read for n in notices)
+
+        def read_all() -> None:
+            gw.mark_read(None)
+            recount()
+            body.refresh()
+
+        with page_header(ctx.tr("notices.title"), ctx.tr("notices.subtitle")), ui.row().classes("gap-2 items-center"):
+            if unread:
+                badge(ctx.tr("notices.unread", n=unread), "waiting")
+            button(ctx.tr("notices.read_all"), kind="secondary", icon="done_all", on_click=read_all).mark(
+                "notices-read-all"
+            )
+        if not notices:
+            empty(ctx.tr("notices.empty"), "notifications_none")
+        else:
+            with card().classes("gap-0 q-py-sm"):
+                for notice in notices:
+                    _row(ctx, notice)
+
+    body()
+    _prefs(ctx)

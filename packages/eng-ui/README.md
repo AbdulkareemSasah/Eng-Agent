@@ -3,13 +3,20 @@
 Desktop interface of the Eng-Agent harness, over a gateway port:
 
 - **Work:** home, workflow catalog, run setup (workflow, template, design basis by section with its source and the
-  engineer's confirmation of each section, model file, permission mode), run view (steps with their inputs, results
-  and checks, pause and cancel, retry, take over, the question after an interrupted write), approval, input request,
-  sign-off with a written reason for every check that does not pass, the HTML report (a draft until signed), and the
-  audit journal with search, filters and CSV export.
-- **Setup:** MCP servers (add any stdio or HTTP server, its variables and secret values, test it, declare each tool's
+  engineer's confirmation of each section, model file, permission mode), run view (the run's goal and the agent's task
+  list with each task's state, steps with their inputs, results and checks, a folded panel per step with how the agent
+  worked: the rule, the tool calls and results, the model's reasoning when the provider returns it, and the decision;
+  pause and cancel, retry, take over, the question after an interrupted write; it follows a live run and redraws only
+  when something changed), the ask card inline in the run and on its own page (choices with a note each and the
+  agent's suggestion marked but never preselected, numbers with unit and limits, long text, a file that goes to the
+  run folder), approval, sign-off with a written reason for every check that does not pass, previews (a drawing or
+  sheet as SVG, PNG, JPEG or PDF with pan and zoom; the model in 3D with the changed members marked), the results
+  browser across runs, notifications (a bell with the unread count, a page, and desktop alerts by kind), the HTML
+  report (a draft until signed), and the audit journal with search, filters and CSV export.
+- **Setup:** MCP servers (add any stdio, HTTP or SSE server, its variables or headers and secret values, test it, declare each tool's
   effect and approval, pin the tool-list fingerprint, see drift), installed engineering programs (a read-only scan of
-  this computer), model providers (OpenAI-compatible, Anthropic, Jev; keys go to the keyring), decision models (which
+  this computer), model providers (any provider at any address, in the OpenAI-compatible or the Anthropic-compatible API style, and
+  Jev for decisions; keys go to the keyring), decision models (which
   provider serves each role, local only, the policy of every decision point, release from shadow with a record),
   first-run guide, profile, system check, and settings (workspace, default mode, language).
 
@@ -87,4 +94,6 @@ for every text style, as in the Penpot file; a body line height of 1.5 is an ope
 | `app.py` | Shell (start-side bar: brand, new run, grouped navigation, what waits on you, profile; top bar: workspace, server states, model roles, check), routes, `main()`. |
 | `security.py` | Loopback and launch-token middleware. |
 | `theme.py`, `tokens.json`, `static/fonts/`, `i18n.py`, `i18n_setup.py` | Colors, fonts and their usage rules; Arabic and English labels. |
+| `screens/ask.py`, `screens/previews.py`, `screens/notifications.py` | The ask card; the drawing and model viewer, the sandboxed byte route and the results browser; the bell, the notification page and desktop alerts. |
+| `demo_previews.py` | The demo's drawings (SVG, PNG, PDF) and model frames, all marked DEMO. |
 | `screens/_common.py` | Shared pieces: page header, card, note, state pill, the four button kinds, tables. |

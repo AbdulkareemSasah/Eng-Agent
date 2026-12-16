@@ -1,5 +1,6 @@
-"""Model providers: add any provider (an OpenAI-compatible endpoint such as OpenRouter or a local model server,
-Anthropic, or the TypeSafe Jev API), store or delete its key, test it, and see which decision role it serves.
+"""Model providers: add any provider by its API style (OpenAI-compatible, Anthropic-compatible, or the TypeSafe Jev
+API) with a free base address, key and model; store or delete its key, test it in its style, and see which decision
+role it serves. There is no fixed list of providers.
 
 Keys go to the system key store (Windows Credential Manager through keyring, spec 0009 section 4.4): never into
 ``harness.toml``, a log or the journal, and never back onto the screen.
@@ -12,7 +13,7 @@ from collections.abc import Callable
 from nicegui import ui
 
 from eng_ui.context import UiContext
-from eng_ui.gateway import GatewayError, ProviderDraft, ProviderKind, ProviderView
+from eng_ui.gateway import TEST_REQUESTS, GatewayError, ProviderDraft, ProviderKind, ProviderView
 from eng_ui.screens._common import (
     act,
     badge,
@@ -161,7 +162,7 @@ def _form(ctx: UiContext, p: ProviderView | None) -> None:
             )
         ui.label(ctx.tr("provider.timeout_hint")).classes("eng-small eng-subtle")
         anthropic = note(ctx.tr("provider.anthropic_note"), kind="warn")
-        anthropic.bind_visibility_from(kind, "value", value=ProviderKind.ANTHROPIC.value)
+        anthropic.bind_visibility_from(kind, "value", value=ProviderKind.ANTHROPIC_COMPATIBLE.value)
 
         def save() -> None:
             draft = ProviderDraft(
@@ -221,6 +222,10 @@ def provider(ctx: UiContext, name: str) -> None:
                     ctx, ctx.tr("providers.remove_q", name=name), lambda: gw.remove_provider(name), go("/providers")
                 ),
             ).mark("provider-remove")
+        request = TEST_REQUESTS[p.kind].format(base=p.base_url.rstrip("/"))
+        ui.label(ctx.tr("provider.test_request", request=request)).classes("eng-small eng-muted eng-mono").mark(
+            "provider-test-request"
+        )
         if p.error:
             note(ctx.tr(f"perr.{p.error}"), kind="error")
         elif p.state.value == "connected":

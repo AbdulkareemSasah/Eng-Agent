@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 from eng_ui.gateway import (
     ROLE_KINDS,
+    TEST_REQUESTS,
     AuditEntry,
     Confirm,
     ConnState,
@@ -27,10 +28,14 @@ from eng_ui.gateway import (
     Evaluation,
     GatewayError,
     InstalledProgram,
+    Notice,
+    NoticeKind,
+    NotifyPrefs,
     PermissionMode,
     PointPolicy,
     Profile,
     ProviderDraft,
+    ProviderKind,
     ProviderRole,
     ProviderView,
     ServerDraft,
@@ -52,7 +57,8 @@ _SERVER_NAME = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
 _PROVIDER_NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")  # spec 0009 section 4.2
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _TOOLSET = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
-_SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|CREDENTIAL", re.IGNORECASE)
+_SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|CREDENTIAL|COOKIE|SESSION", re.IGNORECASE)
+_HEADER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")  # an HTTP header field name (token), kept simple
 _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
 Scanner = Callable[[], Sequence[Found]]
@@ -106,6 +112,19 @@ def check_url(url: str, *, local: bool = False) -> None:
         raise GatewayError("a local provider must be on this computer (127.0.0.1, ::1 or localhost)")
 
 
+def _check_headers(headers: dict[str, str]) -> None:
+    """Plain headers of a remote server: valid names, one-line values, and nothing that carries a credential."""
+    for key, value in headers.items():
+        if not _HEADER_NAME.match(key):
+            raise GatewayError(f"{key or '(empty)'}: not a valid header name; write one header per line as Name: value")
+        if not value.strip():
+            raise GatewayError(f"{key}: write each header as Name: value")
+        if _SECRET_NAME.search(key):
+            raise GatewayError(f"{key} carries a credential: add it under secret values, which go to the key store")
+        if "\r" in value or "\n" in value:
+            raise GatewayError(f"{key}: the value must be on one line")
+
+
 def _tool(name: str, effect: ToolEffect, confirm: Confirm, *, declared: bool = True) -> ServerTool:
     return ServerTool(name, f"demo: {name}", effect, confirm, declared=declared, refused=is_escape(name))
 
@@ -128,6 +147,8 @@ class DemoSystem:
         self._providers: dict[str, ProviderView] = {}
         self._keys: set[str] = set()
         self._roles: dict[ProviderRole, str] = {ProviderRole.DECISION: "", ProviderRole.LLM: ""}
+        self._prefs = NotifyPrefs()
+        self._read: set[str] = set()
         self._local_only = False
         self._points: dict[str, PointPolicy] = {
             name: PointPolicy(
@@ -188,6 +209,7 @@ class DemoSystem:
                 Transport.HTTP,
                 "generic-mcp",
                 url="https://example.invalid/mcp",
+                headers={"Accept-Language": "en"},
                 third_party=True,
                 enabled=False,
                 state=ConnState.DISABLED,
@@ -195,7 +217,7 @@ class DemoSystem:
             ),
         )
         self._servers = {e.name: e for e in entries}
-        self._secrets = {"etabs-mcp": set(), "safe-mcp": set(), "dxf-mcp": set(), "demo-third-party": {"DEMO_TOKEN"}}
+        self._secrets = {"etabs-mcp": set(), "safe-mcp": set(), "dxf-mcp": set(), "demo-third-party": {"Authorization"}}
 
     def _seed_providers(self) -> None:
         self._providers = {
@@ -216,6 +238,16 @@ class DemoSystem:
                 request_timeout_ms=20000,
                 max_output_tokens=512,
                 local=True,
+            ),
+            "demo-messages": ProviderView(
+                "demo-messages",
+                "https://example.invalid/messages/v1",
+                "demo-messages-model",
+                key_stored=False,
+                kind=ProviderKind.ANTHROPIC_COMPATIBLE,
+                model_version="demo-1",
+                request_timeout_ms=20000,
+                max_output_tokens=1024,
             ),
         }
 
@@ -307,6 +339,7 @@ class DemoSystem:
                 raise GatewayError("command: the full path of the server program")
         else:
             check_url(draft.url)
+            _check_headers(draft.headers)
         for key in draft.env:
             if not _ENV_NAME.match(key):
                 raise GatewayError(f"{key}: not a valid variable name")
@@ -318,7 +351,18 @@ class DemoSystem:
         if draft.program and draft.program not in PROGRAM_NAMES:
             raise GatewayError(f"{draft.program}: not a supported program")
         old = self._servers.get(name)
-        changed = old is None or (old.command, old.url, old.transport) != (draft.command, draft.url, draft.transport)
+        remote = draft.transport.remote
+        headers = dict(draft.headers) if remote else {}
+        changed = old is None or (old.command, old.url, old.transport, old.headers) != (
+            draft.command,
+            draft.url,
+            draft.transport,
+            headers,
+        )
+        if old is not None and old.transport.remote != remote and self._secrets.get(name):
+            raise GatewayError(
+                "delete the stored secret values first: a stdio server keeps variables, a remote one keeps headers"
+            )
         entry = ServerEntry(
             name,
             draft.transport,
@@ -326,7 +370,8 @@ class DemoSystem:
             command=draft.command.strip() if draft.transport is Transport.STDIO else "",
             args=tuple(a for a in draft.args if a),
             env=dict(draft.env),
-            url=draft.url.strip() if draft.transport is Transport.HTTP else "",
+            url=draft.url.strip() if remote else "",
+            headers=headers,
             toolsets=draft.toolsets,
             program=draft.program,
             enabled=True if old is None else old.enabled,
@@ -355,11 +400,18 @@ class DemoSystem:
         self._log("", "settings", "event", f"server {'enabled' if enabled else 'disabled'}: {name}")
 
     def set_server_secret(self, name: str, variable: str, value: str) -> None:
-        self._entry(name)
-        if not _ENV_NAME.match(variable.strip()):
+        entry = self._entry(name)
+        if entry.transport.remote:
+            if not _HEADER_NAME.match(variable.strip()):
+                raise GatewayError(f"{variable}: not a valid header name")
+            if variable.strip().lower() in (h.lower() for h in entry.headers):
+                raise GatewayError(f"{variable} is already a plain header: remove it there first")
+        elif not _ENV_NAME.match(variable.strip()):
             raise GatewayError(f"{variable}: not a valid variable name")
         if not value.strip():
             raise GatewayError("enter the value")
+        if "\r" in value or "\n" in value:
+            raise GatewayError("the value must be on one line")
         # the harness keeps it in the system key store; the demo keeps only its name, never the value
         self._secrets.setdefault(name, set()).add(variable.strip())
         self._log("", "settings", "event", f"secret value stored for {name}: {variable.strip()}")
@@ -444,6 +496,38 @@ class DemoSystem:
         self._log("", "doctor", "event", f"programs scanned: {len(self._programs)} found ({source})")
         return self.programs()
 
+    # ---- notifications ----------------------------------------------------------------------------------------------
+    def _server_notices(self) -> list[Notice]:
+        return [
+            Notice(
+                f"server:{e.name}:{e.checked_at:%Y%m%d%H%M%S}",
+                NoticeKind.SERVER_ERROR,
+                e.checked_at,
+                e.name,
+                f"/connectors/{e.name}",
+            )
+            for e in self._servers.values()
+            if e.state is ConnState.ERROR and e.checked_at is not None
+        ]
+
+    def notices(self) -> Sequence[Notice]:
+        found = sorted(self._server_notices(), key=lambda n: n.at, reverse=True)
+        return tuple(replace(n, read=n.notice_id in self._read) for n in found)
+
+    def mark_read(self, notice_id: str | None = None) -> None:
+        if notice_id is None:
+            self._read.update(n.notice_id for n in self.notices())
+        else:
+            self._read.add(notice_id)
+
+    def notify_prefs(self) -> NotifyPrefs:
+        return self._prefs
+
+    def set_notify_prefs(self, prefs: NotifyPrefs) -> None:
+        self._prefs = prefs
+        kinds = ", ".join(sorted(k.value for k in prefs.kinds)) or "none"
+        self._log("", "settings", "event", f"notifications: desktop {'on' if prefs.desktop else 'off'}; {kinds}")
+
     # ---- providers --------------------------------------------------------------------------------------------------
     def providers(self) -> Sequence[ProviderView]:
         return tuple(self._providers.values())
@@ -462,6 +546,8 @@ class DemoSystem:
             raise GatewayError(f"a provider named {name} already exists")
         if not new and name not in self._providers:
             raise GatewayError(f"no provider {name}")
+        if draft.kind is ProviderKind.ANTHROPIC_COMPATIBLE and draft.max_output_tokens is None:
+            raise GatewayError("the Anthropic style sends an output limit with every request: set max output tokens")
         check_url(draft.base_url, local=draft.local)
         if not 1 <= len(draft.model.strip()) <= 100:
             raise GatewayError("model: 1 to 100 characters")
@@ -525,7 +611,8 @@ class DemoSystem:
         else:  # demo: the synthetic request of spec 0009 AC47 is not sent
             updated = replace(provider, state=ConnState.CONNECTED, error="", latency_ms=None, checked_at=self._now)
         self._providers[name] = updated
-        self._log("", "doctor", "event", f"provider tested: {name}: {updated.error or 'ok'}")
+        style = TEST_REQUESTS[provider.kind]
+        self._log("", "doctor", "event", f"provider tested: {name} ({style}): {updated.error or 'ok'}")
         return updated
 
     # ---- decision models --------------------------------------------------------------------------------------------

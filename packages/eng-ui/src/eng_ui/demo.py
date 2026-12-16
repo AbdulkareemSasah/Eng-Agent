@@ -10,10 +10,12 @@ from __future__ import annotations
 import hashlib
 import html
 import itertools
+import time
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
 
+from eng_ui import demo_previews
 from eng_ui.demo_system import DemoSystem, Scanner
 from eng_ui.gateway import (
     ApprovalView,
@@ -23,17 +25,27 @@ from eng_ui.gateway import (
     ChangeRow,
     Check,
     DecisionTier,
+    FieldKind,
     GatewayError,
     InputField,
     InputRequestView,
+    Notice,
+    NoticeKind,
     PermissionMode,
+    Preview,
+    PreviewKind,
+    PreviewSummary,
     ReconcileQuestion,
     RunDetail,
     RunState,
     RunSummary,
+    RunTask,
     StepState,
     StepView,
     StopMode,
+    TaskState,
+    Thought,
+    ThoughtKind,
     Verdict,
     WorkflowOption,
 )
@@ -67,6 +79,15 @@ _WORKFLOWS = (
     ),
 )
 
+LIVE_SECONDS = 2.0  # a started demo run moves one step on at most this often, as the view refreshes
+_TASK_STATE = {
+    StepState.DONE: TaskState.DONE,
+    StepState.SKIPPED: TaskState.DONE,
+    StepState.RUNNING: TaskState.RUNNING,
+    StepState.WAITING: TaskState.RUNNING,
+    StepState.FAILED: TaskState.FAILED,
+    StepState.PENDING: TaskState.NEXT,
+}
 _STEP_TITLES = ("Read model", "Plan changes", "Dry run", "Approval", "Apply", "Read back", "Report")
 _DESIGN_TITLES = ("Read model", "Read forces", "Design", "Check", "Report")
 
@@ -100,6 +121,20 @@ def _basis() -> tuple[BasisSection, ...]:
     )
 
 
+def _tasks(steps: Sequence[StepView]) -> tuple[RunTask, ...]:
+    """A started demo run's plan follows its steps; the harness keeps its own task list (docs/linking.md)."""
+    return tuple(RunTask(s.title, _TASK_STATE[s.state], s.step_id) for s in steps)
+
+
+def _thoughts(step: str) -> tuple[Thought, ...]:
+    return (
+        Thought(ThoughtKind.RULE, f"demo: the workflow's rule for {step.lower()} applies", ms=0),
+        Thought(ThoughtKind.TOOL_CALL, "demo: read the elements this step needs", "demo_read", 40),
+        Thought(ThoughtKind.TOOL_RESULT, "demo: 12 elements returned", "demo_read", 380),
+        Thought(ThoughtKind.DECISION, "demo: continue; nothing needs the engineer here", ms=400),
+    )
+
+
 def _check_value(label: str, raw: str, *, choices: Sequence[str], minimum: float | None, maximum: float | None) -> None:
     """The field checks the harness makes on an engineer's value: required, one of the choices, a number in bounds."""
     if not raw:
@@ -126,9 +161,75 @@ class DemoGateway(DemoSystem):
         self._details: dict[str, RunDetail] = {}
         self._approvals: dict[str, ApprovalView] = {}
         self._inputs: dict[str, InputRequestView] = {}
+        self._previews: dict[str, Preview] = {}
+        self._live: dict[str, float] = {}  # started runs that move on by themselves, with when they last moved
         self._seed()
+        self._seed_previews()
 
     # ---- seed -------------------------------------------------------------------------------------------------------
+    def _add_preview(self, summary: PreviewSummary, data: bytes = b"", *, model: bool = False) -> None:
+        frames = demo_previews.frames() if model else ()
+        self._previews[summary.preview_id] = Preview(summary, data, frames)
+
+    def _seed_previews(self) -> None:
+        now = self._now
+        self._add_preview(
+            PreviewSummary(
+                "pv-demo-model",
+                "run-demo-1",
+                "s3",
+                "Model after the dry run (demo)",
+                PreviewKind.MODEL,
+                "model/frames",
+                "etabs-mcp",
+                "demo-model.EDB",
+                now - timedelta(minutes=8),
+            ),
+            model=True,
+        )
+        self._add_preview(
+            PreviewSummary(
+                "pv-demo-plan",
+                "run-demo-1",
+                "s3",
+                "Plan with the changed columns (demo)",
+                PreviewKind.DRAWING,
+                "image/svg+xml",
+                "dxf-mcp",
+                "demo-plan.svg",
+                now - timedelta(minutes=8),
+            ),
+            demo_previews.plan_svg(),
+        )
+        self._add_preview(
+            PreviewSummary(
+                "pv-demo-schedule",
+                "run-demo-2",
+                "s5",
+                "Column schedule (demo)",
+                PreviewKind.DRAWING,
+                "application/pdf",
+                "etabs-mcp",
+                "demo-schedule.pdf",
+                now - timedelta(days=1),
+            ),
+            demo_previews.schedule_pdf(),
+        )
+        self._add_preview(
+            PreviewSummary(
+                "pv-demo-sheet",
+                "run-demo-4",
+                "s7",
+                "Sheet (demo)",
+                PreviewKind.DRAWING,
+                "image/png",
+                "revit-mcp",
+                "demo-sheet.png",
+                now - timedelta(days=3),
+            ),
+            demo_previews.sheet_png(),
+        )
+
     def _seed(self) -> None:
         self._seed_waiting()
         self._seed_sign_off()
@@ -147,7 +248,15 @@ class DemoGateway(DemoSystem):
             pending=2,
         )
         steps = (
-            StepView("s1", "Read model", StepState.DONE, DecisionTier.RULE, 4.0, result="demo: model read"),
+            StepView(
+                "s1",
+                "Read model",
+                StepState.DONE,
+                DecisionTier.RULE,
+                4.0,
+                result="demo: model read",
+                thoughts=_thoughts("Read model"),
+            ),
             StepView(
                 "s2",
                 "Plan changes",
@@ -156,6 +265,18 @@ class DemoGateway(DemoSystem):
                 1.0,
                 inputs=("res_demo_model",),
                 result="demo: 4 changes planned",
+                thoughts=(
+                    Thought(
+                        ThoughtKind.RULE, "demo: members over the demo ratio get the next section in the list", ms=0
+                    ),
+                    Thought(
+                        ThoughtKind.THOUGHT,
+                        "demo: two of the four members share a joint, so they change together to keep the joint "
+                        "consistent; the other two are independent",
+                        ms=120,
+                    ),
+                    Thought(ThoughtKind.DECISION, "demo: 4 changes planned, decided by rule", ms=300),
+                ),
             ),
             StepView(
                 "s3",
@@ -166,6 +287,11 @@ class DemoGateway(DemoSystem):
                 warnings=("demo: a warning from the dry run",),
                 inputs=("res_demo_plan",),
                 result="demo: 4 changes, none refused",
+                thoughts=(
+                    Thought(ThoughtKind.TOOL_CALL, "demo: dry run of the change set", "demo_apply_dry_run", 0),
+                    Thought(ThoughtKind.TOOL_RESULT, "demo: 4 accepted, 1 warning", "demo_apply_dry_run", 5800),
+                    Thought(ThoughtKind.DECISION, "demo: ask the engineer to approve before writing", ms=5900),
+                ),
             ),
             StepView("s4", "Approval", StepState.WAITING, DecisionTier.ENGINEER, inputs=("res_demo_dry_run",)),
             *(StepView(f"s{i}", t, StepState.PENDING) for i, t in enumerate(_STEP_TITLES[4:], 5)),
@@ -177,6 +303,16 @@ class DemoGateway(DemoSystem):
             approvals=("apr-demo-1",),
             inputs=("inp-demo-1",),
             template_id=_TEMPLATE,
+            goal="demo: bring the demo members under the demo ratio by changing their sections, with your approval",
+            tasks=(
+                RunTask("Read the model and its demo results", TaskState.DONE, "s1"),
+                RunTask("Find the members over the demo ratio", TaskState.DONE, "s2"),
+                RunTask("Plan the section changes", TaskState.DONE, "s2"),
+                RunTask("Dry run the changes", TaskState.DONE, "s3"),
+                RunTask("Get your answer and your approval", TaskState.RUNNING, "s4"),
+                RunTask("Apply the changes and read them back", TaskState.NEXT, "s5"),
+                RunTask("Write the report", TaskState.NEXT, "s7"),
+            ),
         )
         changes = tuple(
             ChangeRow(f"demo-element-{n}", "frame section", "section", f"demo-a{n}", f"demo-b{n}") for n in range(1, 5)
@@ -197,9 +333,26 @@ class DemoGateway(DemoSystem):
             "Engineer input (demo)",
             "The design basis does not name this value.",
             (
-                InputField("demo_value", "Demo value", unit="demo-unit", minimum=0.0),
-                InputField("demo_choice", "Demo choice", choices=("demo-option-a", "demo-option-b")),
+                InputField("demo_value", "Demo value", unit="demo-unit", minimum=0.0, help="demo: from your basis"),
+                InputField(
+                    "demo_choice",
+                    "Demo choice",
+                    choices=("demo-option-a", "demo-option-b"),
+                    choice_notes=("demo: change both members at the joint", "demo: change each member alone"),
+                    suggested="demo-option-a",
+                ),
+                InputField(
+                    "demo_drawing",
+                    "Reference drawing",
+                    required=False,
+                    kind=FieldKind.FILE,
+                    accept=(".dxf", ".pdf", ".png", ".jpg"),
+                    help="demo: a sheet that shows the joint, if you have one",
+                ),
+                InputField("demo_note", "Note to the agent", required=False, kind=FieldKind.TEXT),
             ),
+            step_id="s4",
+            asked_by="demo decision point: edit_cycle_engineer_turn",
         )
         for minutes, text in (
             (12, "run started"),
@@ -354,7 +507,17 @@ class DemoGateway(DemoSystem):
         return sorted((d.summary for d in self._details.values()), key=lambda s: s.started_at, reverse=True)
 
     def run(self, run_id: str) -> RunDetail | None:
+        moved = self._live.get(run_id)
+        if moved is not None and time.monotonic() - moved >= LIVE_SECONDS:
+            self.advance(run_id)
         return self._details.get(run_id)
+
+    def previews(self, run_id: str | None = None) -> Sequence[PreviewSummary]:
+        found = [p.summary for p in self._previews.values() if run_id is None or p.summary.run_id == run_id]
+        return sorted(found, key=lambda p: (p.at or self._now, p.preview_id), reverse=True)
+
+    def preview(self, preview_id: str) -> Preview | None:
+        return self._previews.get(preview_id)
 
     def approval(self, request_id: str) -> ApprovalView | None:
         return self._approvals.get(request_id)
@@ -365,6 +528,32 @@ class DemoGateway(DemoSystem):
     def audit(self, run_id: str | None = None) -> Sequence[AuditEntry]:
         rows = [e for e in self._audit if run_id is None or e.run_id == run_id]
         return sorted(rows, key=lambda e: e.at)
+
+    def notices(self) -> Sequence[Notice]:
+        """What waits on the engineer, runs that failed or finished, and servers whose last test failed."""
+        found = self._server_notices()
+        for d in self._details.values():
+            s = d.summary
+            link = f"/runs/{s.run_id}"
+            found += [
+                Notice(f"approval:{r}", NoticeKind.APPROVAL, s.started_at, s.title, f"/approvals/{r}")
+                for r in d.approvals
+            ]
+            found += [Notice(f"input:{r}", NoticeKind.INPUT, s.started_at, s.title, f"/inputs/{r}") for r in d.inputs]
+            found += [
+                Notice(f"reconcile:{s.run_id}:{q.step_id}", NoticeKind.RECONCILE, s.started_at, s.title, link)
+                for q in d.reconcile
+            ]
+            if d.awaiting_sign_off:
+                found.append(
+                    Notice(f"sign_off:{s.run_id}", NoticeKind.SIGN_OFF, s.started_at, s.title, f"{link}/sign-off")
+                )
+            if s.state is RunState.FAILED:
+                found.append(Notice(f"failed:{s.run_id}", NoticeKind.RUN_FAILED, s.started_at, s.title, link))
+            if s.state is RunState.DONE:
+                found.append(Notice(f"done:{s.run_id}", NoticeKind.RUN_DONE, s.started_at, s.title, link))
+        found.sort(key=lambda n: (n.at, n.notice_id), reverse=True)
+        return tuple(replace(n, read=n.notice_id in self._read) for n in found)
 
     def design_basis(self, workflow_id: str, template_id: str) -> Sequence[BasisSection]:
         workflow = next((w for w in _WORKFLOWS if w.workflow_id == workflow_id), None)
@@ -434,9 +623,74 @@ class DemoGateway(DemoSystem):
             StepView(f"s{i}", t, StepState.RUNNING if i == 1 else StepState.PENDING)
             for i, t in enumerate(_STEP_TITLES, 1)
         )
-        self._details[run_id] = RunDetail(summary, steps, mode, template_id=template_id)
+        goal = f"demo: {workflow.description[:1].lower()}{workflow.description[1:]} on {model_file.strip()}"
+        self._details[run_id] = RunDetail(summary, steps, mode, template_id=template_id, goal=goal, tasks=_tasks(steps))
+        self._live[run_id] = time.monotonic()
         self._log(run_id, "journal", "event", f"run started, basis frozen ({len(sections)} sections confirmed)")
         return run_id
+
+    def advance(self, run_id: str) -> None:
+        """Demo only: move a started run one step on. At the approval step it asks the engineer and waits."""
+        self._live[run_id] = time.monotonic()
+        d = self._detail(run_id)
+        if d.summary.state is not RunState.RUNNING or d.inputs:
+            return
+        steps = list(d.steps)
+        current = next((i for i, st in enumerate(steps) if st.state in (StepState.RUNNING, StepState.WAITING)), None)
+        if current is None:
+            return
+        title = steps[current].title
+        steps[current] = replace(
+            steps[current], state=StepState.DONE, tier=DecisionTier.RULE, seconds=1.0, thoughts=_thoughts(title)
+        )
+        self._log(run_id, "journal", "event", f"step done: {title}")
+        if title == "Dry run":
+            self._add_preview(
+                PreviewSummary(
+                    f"pv-{run_id}-model",
+                    run_id,
+                    steps[current].step_id,
+                    "Model after the dry run (demo)",
+                    PreviewKind.MODEL,
+                    "model/frames",
+                    "etabs-mcp",
+                    d.summary.model_file,
+                    self._now,
+                ),
+                model=True,
+            )
+        inputs = d.inputs
+        if current + 1 < len(steps):
+            nxt = steps[current + 1]
+            if nxt.title == "Approval":
+                request = f"inp-{run_id}"
+                self._inputs[request] = InputRequestView(
+                    request,
+                    run_id,
+                    "Which change set should the run apply? (demo)",
+                    "demo: the dry run found two ways to change the members at the shared joint.",
+                    (
+                        InputField(
+                            "demo_choice",
+                            "Change set",
+                            choices=("demo-option-a", "demo-option-b"),
+                            choice_notes=("demo: both members at the joint", "demo: each member alone"),
+                            suggested="demo-option-a",
+                        ),
+                    ),
+                    step_id=nxt.step_id,
+                    asked_by="demo decision point: edit_cycle_engineer_turn",
+                )
+                inputs = (*inputs, request)
+                steps[current + 1] = replace(nxt, state=StepState.WAITING, tier=DecisionTier.ENGINEER)
+                self._log(run_id, "journal", "event", f"input requested {request}")
+            else:
+                steps[current + 1] = replace(nxt, state=StepState.RUNNING)
+        self._details[run_id] = replace(d, steps=tuple(steps), tasks=_tasks(steps), inputs=inputs)
+        self._refresh_pending(run_id)
+        if self._details[run_id].summary.state is RunState.DONE:
+            self._live.pop(run_id, None)
+            self._log(run_id, "journal", "event", "run done")
 
     def request_stop(self, run_id: str, mode: StopMode) -> None:
         d = self._detail(run_id)
@@ -496,6 +750,12 @@ class DemoGateway(DemoSystem):
             raw = values.get(f.name, "").strip()
             if not f.required and not raw:
                 continue
+            if f.field_kind is FieldKind.FILE:
+                if not raw:
+                    raise GatewayError(f"{f.label}: required")
+                if f.accept and not raw.lower().endswith(f.accept):
+                    raise GatewayError(f"{f.label}: one of {', '.join(f.accept)}")
+                continue
             _check_value(f.label, raw, choices=f.choices, minimum=f.minimum, maximum=f.maximum)
         name = self._engineer(engineer)
         del self._inputs[request_id]
@@ -503,6 +763,20 @@ class DemoGateway(DemoSystem):
         self._details[view.run_id] = replace(d, inputs=tuple(i for i in d.inputs if i != request_id))
         self._refresh_pending(view.run_id)
         self._log(view.run_id, "journal", "answer", f"input {request_id} by {name}")
+
+    def attach_file(self, request_id: str, field: str, name: str, data: bytes) -> None:
+        view = self._inputs.get(request_id)
+        if view is None:
+            raise GatewayError(f"no input request {request_id}")
+        spec = next((f for f in view.fields if f.name == field and f.field_kind is FieldKind.FILE), None)
+        if spec is None:
+            raise GatewayError(f"{field}: not a file field")
+        if spec.accept and not name.lower().endswith(spec.accept):
+            raise GatewayError(f"{spec.label}: one of {', '.join(spec.accept)}")
+        if not data:
+            raise GatewayError(f"{spec.label}: the file is empty")
+        # the harness copies the file into the run folder; the demo keeps only its name and size
+        self._log(view.run_id, "journal", "event", f"file attached to {request_id}: {name} ({len(data)} bytes)")
 
     def answer_reconcile(self, run_id: str, step_id: str, *, applied: bool, engineer: str) -> None:
         d = self._detail(run_id)

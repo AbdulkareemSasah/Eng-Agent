@@ -50,6 +50,12 @@ def home(ctx: UiContext) -> None:
                         ui.label(r.model_file).classes("eng-mono eng-muted")
                     state_badge(ctx, r.state.value)
                 ui.label(ctx.tr("home.pending_count", n=r.pending)).classes("eng-small eng-muted")
+                for request_id in detail.inputs if detail else ():
+                    asked = gw.input_request(request_id)
+                    if asked is not None:
+                        with ui.row().classes("items-center gap-2 no-wrap").mark(f"home-ask-{request_id}"):
+                            ui.icon("help").classes("eng-accent")
+                            ui.label(asked.title).classes("eng-body ellipsis")
                 with ui.row().classes("gap-2"):
                     if detail:
                         for request_id in detail.approvals:

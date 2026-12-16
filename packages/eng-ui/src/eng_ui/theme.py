@@ -93,7 +93,22 @@ STATE_COLORS = {  # state -> accent role; the badge also carries a dot and the s
 }
 
 # Component rules. Every color is a token variable; sizes are the UI's own (radius 10px, 1px edges, 40px controls).
-_RULES = """
+_RULES = """.eng-viewer { position: relative; overflow: hidden; height: 62vh; border-radius: 12px; cursor: grab;
+  background: var(--eng-surface-2); border: 1px solid var(--eng-border); touch-action: none; }
+.eng-viewer.is-dragging { cursor: grabbing; }
+.eng-viewer-stage { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+  transform-origin: center center; }
+.eng-viewer-stage img { max-width: 100%; max-height: 100%; user-select: none; -webkit-user-drag: none; }
+.eng-pdf { width: 100%; height: 72vh; border: 1px solid var(--eng-border); border-radius: 12px;
+  background: var(--eng-surface); }
+.eng-option { border: 1px solid var(--eng-border); border-radius: 12px; padding: 10px 14px; }
+.eng-option.is-active { border-color: var(--eng-coral); background: var(--eng-surface-2); }
+.eng-option.is-active .eng-option-mark { color: var(--eng-coral); }
+.eng-legend { display: inline-block; width: 22px; height: 4px; border-radius: 2px; }
+.eng-preview-card:hover { border-color: var(--eng-coral); }
+.eng-thought { border-inline-start: 2px solid var(--eng-border); padding-inline-start: 10px; }
+.eng-accent { color: var(--eng-coral); }
+
 html, body, .q-layout, .q-page-container, .q-page { background: var(--eng-bg); color: var(--eng-text); }
 body { -webkit-font-smoothing: antialiased; }
 a { color: var(--eng-blue); text-decoration: none; }

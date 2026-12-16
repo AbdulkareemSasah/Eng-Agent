@@ -23,6 +23,7 @@ from eng_ui.screens._common import (
     conn_badge,
     empty,
     go,
+    header_pairs,
     lines,
     mono,
     note,
@@ -36,13 +37,13 @@ from eng_ui.screens._common import (
 
 
 def _where(entry: ServerEntry) -> str:
-    return entry.url if entry.transport is Transport.HTTP else entry.command
+    return entry.url if entry.transport.remote else entry.command
 
 
 def _server_row(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object]) -> None:
     gw = ctx.gateway
     with ui.row().classes("eng-row w-full items-center no-wrap gap-3").mark(f"server-{entry.name}"):
-        ui.icon("cloud" if entry.transport is Transport.HTTP else "terminal").classes("eng-muted text-xl")
+        ui.icon("cloud" if entry.transport.remote else "terminal").classes("eng-muted text-xl")
         with ui.column().classes("gap-1 col"):
             with ui.row().classes("items-center gap-2"):
                 ui.label(entry.name).classes("eng-mono text-weight-bold")
@@ -104,6 +105,10 @@ def connectors(ctx: UiContext) -> None:
     body()
 
 
+def _is_remote(value: object) -> bool:
+    return value in (Transport.HTTP.value, Transport.SSE.value)
+
+
 def _form(ctx: UiContext, entry: ServerEntry | None) -> None:
     """Add (``entry`` is None) or change a server's section."""
     gw = ctx.gateway
@@ -119,7 +124,11 @@ def _form(ctx: UiContext, entry: ServerEntry | None) -> None:
         )
         transport = (
             ui.toggle(
-                {Transport.STDIO.value: ctx.tr("server.stdio"), Transport.HTTP.value: ctx.tr("server.http")},
+                {
+                    Transport.STDIO.value: ctx.tr("server.stdio"),
+                    Transport.HTTP.value: ctx.tr("server.http"),
+                    Transport.SSE.value: ctx.tr("server.sse"),
+                },
                 value=(Transport.STDIO if entry is None else entry.transport).value,
             )
             .props("dense no-caps unelevated toggle-color=none")
@@ -153,11 +162,20 @@ def _form(ctx: UiContext, entry: ServerEntry | None) -> None:
             .classes("w-full eng-mono-input")
             .mark("server-url")
         )
+        headers = (
+            ui.textarea(
+                ctx.tr("server.headers"),
+                value="" if entry is None else "\n".join(f"{k}: {v}" for k, v in entry.headers.items()),
+            )
+            .props("outlined autogrow")
+            .classes("w-full eng-mono-input")
+            .mark("server-headers")
+        )
         for field in (command, args, env):
             field.bind_visibility_from(transport, "value", value=Transport.STDIO.value)
-        url.bind_visibility_from(transport, "value", value=Transport.HTTP.value)
         http_note = note(ctx.tr("server.http_note"), kind="warn")
-        http_note.bind_visibility_from(transport, "value", value=Transport.HTTP.value)
+        for shown in (url, headers, http_note):
+            shown.bind_visibility_from(transport, "value", backward=_is_remote)
         toolsets = (
             ui.input(ctx.tr("server.toolsets"), value="" if entry is None else ", ".join(entry.toolsets))
             .props("outlined")
@@ -184,6 +202,7 @@ def _form(ctx: UiContext, entry: ServerEntry | None) -> None:
                 args=lines(args.value),
                 env=pairs(env.value),
                 url=str(url.value or ""),
+                headers=header_pairs(headers.value),
                 toolsets=tuple(t.strip() for t in str(toolsets.value or "").split(",") if t.strip()),
                 program=str(program.value or ""),
             )
@@ -214,7 +233,8 @@ def _remover(ctx: UiContext, server: str, variable: str, refresh: Callable[[], o
 
 def _secrets(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object]) -> None:
     gw = ctx.gateway
-    section(ctx.tr("server.secrets"), ctx.tr("server.secrets_store"))
+    remote = entry.transport.remote
+    section(ctx.tr("server.secrets"), ctx.tr("server.secrets_remote" if remote else "server.secrets_store"))
     with card().classes("max-w-3xl"):
         if not entry.secret_env:
             ui.label(ctx.tr("server.no_secrets")).classes("eng-small eng-muted")
@@ -227,7 +247,7 @@ def _secrets(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object]) 
                 ).mark(f"secret-delete-{stored}")
         with ui.row().classes("w-full items-start gap-2 no-wrap"):
             variable = (
-                ui.input(ctx.tr("server.secret_name"))
+                ui.input(ctx.tr("server.secret_header" if remote else "server.secret_name"))
                 .props("outlined dense")
                 .classes("eng-mono-input")
                 .mark("secret-name")
