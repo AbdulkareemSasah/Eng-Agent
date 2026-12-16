@@ -1,0 +1,105 @@
+# HANDOFF: eng-ui (the desktop interface)
+
+Where to pick up the desktop interface work. Read this file, then `README.md`, `docs/linking.md` and
+`docs/adr/0001-nicegui-and-pywebview.md`, then the repository's `AGENTS.md`.
+
+- Repository: `AbdulkareemSasah/Eng-Agent`
+- Branch: `claude/project-thread-nrxa23` (17 commits on top of `build/v1`; `build/v1` has moved 2 harness commits
+  since, which touch no eng-ui file)
+- Last commit before this file: `94b633e7`
+- State: **demo data, not linked to the harness.** Every screen goes through `eng_ui.gateway.HarnessGateway`; the only
+  implementation is `eng_ui.demo.DemoGateway` (in memory, all values marked demo). One part is real: the read-only scan
+  of installed engineering programs (`eng_ui.hosts`).
+- No pull request is open. None may be opened or merged without the owner's yes.
+
+## Rules (the owner's, on top of AGENTS.md)
+
+1. Do not merge into `build/v1`, `develop` or `main`, and do not open a pull request, until the owner says so.
+2. Every change goes on a branch: keep working on `claude/project-thread-nrxa23`, or branch from it with a neutral,
+   technical name. Never force-push.
+3. No secrets, keys or client data in code, files, commits or notes.
+4. Tests first: a `test(eng-ui): ...` commit, then the `feat(eng-ui): ...` commit. Commit trailer:
+   `Work-Item: B-NNN (awaiting owner: desktop interface)`.
+5. No new dependency without an ADR (A10). No invented engineering values (A2): demo numbers stay marked demo.
+6. The gate's ratchet refuses `noqa`, `type: ignore`, `pragma` and pytest skips without an issue and expiry.
+7. Do not touch protected paths (`.gate/`, contracts, test oracles, engineering content) unless the owner asks.
+8. The model provider stays swappable: providers are any address in the OpenAI-compatible or Anthropic-compatible
+   API style, never one named vendor.
+
+## Commands (uv only)
+
+```bash
+uv sync
+uv run eng-ui --browser                     # the app on demo data, in the browser
+uv run eng-ui                               # native window (needs pywebview; Windows: WebView2)
+uv run --package eng-ui pytest packages/eng-ui/tests -q
+uv run ruff format packages/eng-ui && uv run ruff check packages/eng-ui
+uv run mypy packages/eng-ui/src packages/eng-ui/tests
+uv run --package eng-dev-gate eng-gate check --package eng-ui
+```
+
+Expected today: 289 tests pass (line and branch coverage 94%). The gate fails on two things that are not eng-ui's:
+`imports` (149 IM006 errors in other packages, none in eng-ui) and `secrets` (see open decision 1).
+
+## What is done (on demo data)
+
+- Shell: start-side bar with grouped navigation, a top bar with the open project, search, server states and model
+  roles; Arabic (right to left) and English; light and dark; the owner's Penpot colors and fonts (fonts bundled).
+- Work: home, workflows, run setup with the design basis, run view (goal, tasks, steps, the agent's thinking, the
+  ask card, approval, sign-off, recovery after an interrupted write), previews of drawings and models in 3D, results,
+  notifications, audit.
+- Engineering tabs of a run: changes, D/C per member, drifts and limits, checks with step-by-step calculations and the
+  calc note, the programs' sync and revisions, the agent's work (leader and executor), quantities and usage.
+- Usage and cost per period, provider, model, role and run, with a spend limit.
+- Setup: MCP servers (stdio, HTTP, SSE; secrets in the keyring; tool declarations; fingerprint pinning; the owner's
+  six servers with their real 891 tools by toolset), installed programs, providers by API style, decision models and
+  the agent team, skills (from eng-skills), profile, doctor, first-run guide, settings.
+- Projects: create, link files in place or drop them in, missing files, runs, outputs (with sasaah-calc-note's
+  `calcnote-out`), switcher in the top bar.
+- Platform page (`/ecosystem`): every repository of the platform and how far the interface reaches it.
+- Care: command palette (Ctrl+K), shortcuts (F1), the interface's log, a diagnostics file, about, settings file
+  without secrets, offline mode, lost-link banner with Reconnect, an error card around every screen.
+
+## What is left, in order
+
+1. **The owner's decisions** (below). Ask; do not decide them.
+2. **Process records** (`docs/linking.md` item 6): a `B-NNN` entry in `BUILD-STATUS.md` and the package's entry in
+   `.gate/agents.yml`. These are protected or shared files: only when the owner asks.
+3. **Linking to the harness**, once the parallel harness work is merged into `build/v1`: `docs/linking.md` items
+   1 to 24, each its own work item. Start with items 1 to 4 (run layer, a real `HarnessGateway`, workflows and
+   templates, settings writers). The screens should not change; only `main()` switches gateway.
+4. **Gaps that need a spec or ADR first** (do not build them before the owner decides): HTTP/SSE server transports
+   and the Anthropic-compatible provider style in the harness (item 5), token counts per call (spec 0009, item 15),
+   leader and executor models (item 16), skills loading (item 19), running `calcnote` from the interface and linking
+   `sasaah-design-core` (item 20).
+5. **Review left from the critic's pass**: a visual check with screenshots (a headless browser could not be installed
+   in the cloud session), an accessibility pass (focus order, labels for icon-only buttons), number and unit
+   formatting in right-to-left tables, run setup offering the open project's model files, and translating the
+   demo's refusal messages (today in English; harness text is not translated by design, so decide with the owner).
+6. **Windows check** (item 7): the owner runs the native window on Windows 11 with a real run on a copy of a model.
+   Host programs are driven only in the owner's session (A19).
+
+## Open decisions for the owner
+
+1. The gate's `secrets` step flags `demo_engineering.py` in old commit `5b373833` (a variable named like a token, no
+   real secret; already fixed in the tree). Choose: an allow entry in `.gate/gate.yml`, or a squash merge.
+2. ADR-0001 (NiceGUI and pywebview) is `Proposed`; the docutils license exception is already in `.gate/gate.yml` with
+   his consent.
+3. ADR-0027 keeps phase 1 read-only (approve, reject, sign) and ADR-0028 puts the interface in phase 2: the screens
+   that write settings and the model view go beyond that.
+4. Bundled font files under `static/fonts/` (OFL): whether they count as vendor files under A11.
+5. Whether the interface ships as `packages/eng-ui` (today) or an `eng-harness[ui]` extra.
+6. The items in "Gaps that need a spec or ADR first" above.
+
+## Where things are
+
+| Path | What |
+|---|---|
+| `src/eng_ui/gateway.py` | The port every screen uses; the contract a real harness gateway implements. |
+| `src/eng_ui/demo*.py` | The demo gateway and its seeded data. |
+| `src/eng_ui/app.py` | Shell, routes (`SCREENS`, each wrapped by `guarded`), `main()`. |
+| `src/eng_ui/screens/` | One module per screen. |
+| `src/eng_ui/i18n*.py` | Labels, Arabic and English; every key has both. |
+| `src/eng_ui/catalog.py`, `data/tool_catalog.json` | The six servers' real tools at the commits named in the file. |
+| `docs/linking.md` | Every step to link the interface to the harness. |
+| `tests/` | NiceGUI user-simulation tests; `test_workspace.py` crawls every route. |
