@@ -926,12 +926,19 @@ class ServersConfig(_Model):
     servers: Mapping[str, ServerConfig] = Field(default_factory=dict)
     cli_tools: Mapping[str, CliToolConfig] = Field(default_factory=dict)
     host_programs: Mapping[str, HostProgramConfig] = Field(default_factory=dict)
+    # `[model_servers]`: model key -> server section name (lane 18, docs/build/proposals/multi-server-runs.md);
+    # an override of the extension routing `build_ports` applies in a multi-section run.
+    model_servers: Mapping[str, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _servers_consistent(self) -> Self:
         """One host key per server, one build pin per executable (spec 0008 AC1); `ConfigError` names the later key."""
         host_keys: dict[str, str] = {}
         pins: dict[PureWindowsPath, tuple[str, BuildPin]] = {}  # Windows paths compare without case and separator
+        # One section per adapter (and product) in a run (lane 18): two sections of one adapter are not
+        # specified. The CSI adapter serves several products as distinct sections (spec 0008 AC1), so the
+        # product distinguishes them; every other adapter names one product, so its name alone decides.
+        adapters: dict[tuple[str, str], str] = {}
         for name, server in self.servers.items():
             other = host_keys.setdefault(server.host_key, name)
             if other != name:
@@ -942,6 +949,16 @@ class ServersConfig(_Model):
             if pin != server.build:
                 raise ConfigError(
                     f"servers.{name}.build", f"the build pin differs from servers.{first}, the same executable"
+                )
+            earlier = adapters.setdefault((server.adapter, server.product), name)
+            if earlier != name and len(self.servers) > 1:
+                raise ConfigError(f"servers.{name}.adapter", "two sections of one adapter in one run are not specified")
+        for model_key, section_name in self.model_servers.items():
+            if section_name not in self.servers:
+                names = ", ".join(self.servers) or "none"
+                raise ConfigError(
+                    f"model_servers.{model_key}",
+                    f"model server section {section_name!r} is not one of the server sections ({names})",
                 )
         return self
 

@@ -1857,3 +1857,31 @@ def test_revit_mcp_toolsets_and_instance(tmp_path: Path) -> None:
     with pytest.raises(ConfigError) as caught:
         load_servers_config(_write(tmp_path, _minimal(extra='workspace = "/opt/ws"')))
     assert caught.value.key == "servers.csi.workspace"
+
+
+def test_model_servers_table(tmp_path: Path) -> None:
+    """Lane 18: `[model_servers]` names model keys to server sections; an unknown section names the key."""
+    text = _minimal() + '\n[model_servers]\ntower = "csi"\n'
+    config = load_servers_config(_write(tmp_path, text))
+    assert dict(config.model_servers) == {"tower": "csi"}
+    assert load_servers_config(_write(tmp_path, _minimal())).model_servers == {}
+    with pytest.raises(ConfigError, match="nope") as caught:
+        load_servers_config(_write(tmp_path, _minimal() + '\n[model_servers]\ntower = "nope"\n'))
+    assert caught.value.key == "model_servers.tower"
+    assert "nope" in str(caught.value)
+
+
+def test_two_sections_of_one_adapter_refused(tmp_path: Path) -> None:
+    """Lane 18: with several sections, two of one adapter (and product) are refused naming the later section."""
+    text = _server("first", product="ETABS", host_key="first") + _server("second", product="ETABS", host_key="second")
+    with pytest.raises(ConfigError, match="two sections of one adapter in one run are not specified") as caught:
+        load_servers_config(_write(tmp_path, text))
+    assert caught.value.key == "servers.second.adapter"
+    assert "two sections of one adapter in one run are not specified" in str(caught.value)
+    # The CSI adapter's sections for different products stay distinct (spec 0008 AC1, as before).
+    mixed = (
+        _server("csi", product="ETABS", host_key="csi")
+        + _server("csi_safe", product="SAFE", host_key="csi_safe")
+        + SAFE_PROGRAM
+    )
+    assert set(load_servers_config(_write(tmp_path, mixed)).servers) == {"csi", "csi_safe"}

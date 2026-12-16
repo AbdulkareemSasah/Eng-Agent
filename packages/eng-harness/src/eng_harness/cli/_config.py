@@ -101,10 +101,12 @@ class HarnessConfig(_Model):
     tasklog: TasklogSection | None = None
     # Spec Q25: a run that builds the calc port needs `[calc] max_items`; the other commands do not read it.
     calc: CalcSection | None = None
-    # servers, cli_tools, host_programs and providers belong to specs 0002 and 0009, which validate them.
+    # servers, cli_tools, host_programs, model_servers and providers belong to specs 0002 and 0009, which
+    # validate them (model_servers is lane 18's `[model_servers]` override table).
     servers: Mapping[str, Any] = Field(default_factory=dict)
     cli_tools: Mapping[str, Any] = Field(default_factory=dict)
     host_programs: Mapping[str, Any] = Field(default_factory=dict)
+    model_servers: Mapping[str, str] = Field(default_factory=dict)
     providers: Mapping[str, Any] = Field(default_factory=dict)
 
 
