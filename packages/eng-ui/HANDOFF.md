@@ -124,6 +124,112 @@ app is proven to run without the harness. The gate fails on two things that are 
 - Server secrets, profile and tool-declaration edits, re-pinning, dry run, retry and take-over stay refused when
   linked, as lane 22's gap list records.
 
+## The linked gateway, method by method
+
+46 served, 7 refused in words, 45 not linked (of 98); the item is docs/linking.md's.
+
+| Method | Item | Linked | Note |
+|---|---|---|---|
+| `workspace` | 1 | served |  |
+| `workflows` | 3 | served |  |
+| `runs` | 2 | served |  |
+| `run` | 2 | served |  |
+| `approval` | 2 | served |  |
+| `input_request` | 2, 9 | served |  |
+| `audit` | 24 | not linked |  |
+| `settings` | 4 | served |  |
+| `design_basis` | 3 | served |  |
+| `report_html` | 12, 13 | not linked |  |
+| `previews` | 12 | not linked |  |
+| `preview` | 12 | not linked |  |
+| `start_run` | 1 | served |  |
+| `run_modes` | 1 | served | dry run hidden (ADR-0007) |
+| `stop_modes` | 1 | served |  |
+| `request_stop` | 1 | served | pause only; cancel refused in words |
+| `resume` | 1 | served |  |
+| `retry_step` | 14 | not linked |  |
+| `take_over` | 14 | not linked |  |
+| `answer_approval` | 2 | served | bound to the hash shown |
+| `answer_input` | 2, 9 | served | bound to the hash shown |
+| `attach_file` | 9 | not linked |  |
+| `answer_reconcile` | 9 | not linked |  |
+| `sign_off` | 2 | served | bound to the hash shown; exceptions refused in words |
+| `set_default_mode` | 4 | not linked |  |
+| `open_workspace` | 20 | not linked |  |
+| `profile` | 4 | served |  |
+| `save_profile` | 4 | not linked |  |
+| `setup_state` | 4 | served |  |
+| `finish_setup` | 4 | not linked |  |
+| `doctor` | 24 | served | eng_harness.doctor with no_servers |
+| `servers` | 21 | served | variable names only, no argument value |
+| `server` | 21 | served | variable names only, no argument value |
+| `save_server` | 4 | served | edits an existing stdio section; new, remote and headers refused in words |
+| `remove_server` | 4 | served |  |
+| `reveal_server_args` | 4 | served | on Show arguments only |
+| `set_server_enabled` | 4 | refused in words |  |
+| `set_server_secret` | 5 | refused in words |  |
+| `delete_server_secret` | 5 | not linked |  |
+| `test_server` | 4 | served | on the button only; attach-mode servers refused before any process |
+| `declare_tool` | 4, 21 | refused in words |  |
+| `set_server_toolsets` | 21 | refused in words |  |
+| `pin_fingerprint` | 4 | refused in words |  |
+| `check_servers` | 8, 21 | refused in words | each server is tested from its own page |
+| `programs` | 4 | served | eng_ui.hosts, this computer only |
+| `scan_programs` | 4 | served | eng_ui.hosts, this computer only |
+| `notices` | 8 | served | open requests of readable runs |
+| `mark_read` | 8 | served |  |
+| `notify_prefs` | 8 | served |  |
+| `set_notify_prefs` | 8 | served |  |
+| `providers` | 4 | served | whether a key is set (key_status), never the key |
+| `save_provider` | 4, 5 | served | edits an existing provider; new and Anthropic-style refused in words |
+| `remove_provider` | 4 | served |  |
+| `set_key` | 4 | served |  |
+| `delete_key` | 4 | served |  |
+| `test_provider` | 4 | served |  |
+| `decisions` | 4 | served |  |
+| `assign_role` | 4 | served | only the role that already holds it; moving refused in words |
+| `set_local_only` | 4 | served |  |
+| `set_point_policy` | 4 | not linked |  |
+| `release_point` | 4 | refused in words |  |
+| `return_to_shadow` | 4 | not linked |  |
+| `run_engineering` | 13 | not linked |  |
+| `restore_revision` | 14 | not linked |  |
+| `usage` | 15 | not linked |  |
+| `prices` | 15 | not linked |  |
+| `set_price` | 15 | not linked |  |
+| `clear_price` | 15 | not linked |  |
+| `budget` | 15 | not linked |  |
+| `set_budget` | 15 | not linked |  |
+| `period_start` | 15 | not linked |  |
+| `team` | 16 | not linked |  |
+| `set_team` | 16 | not linked |  |
+| `skills` |  | not linked |  |
+| `skill` |  | not linked |  |
+| `skill_file` |  | not linked |  |
+| `add_skill` |  | not linked |  |
+| `set_skill_enabled` |  | not linked |  |
+| `set_skill_links` |  | not linked |  |
+| `remove_skill` |  | not linked |  |
+| `validate_skill` |  | not linked |  |
+| `validate_skills` |  | not linked |  |
+| `skill_loads` |  | not linked |  |
+| `projects` | 20 | served | the workspace is the one project |
+| `project` | 20 | served |  |
+| `active_project` | 20 | served |  |
+| `create_project` | 20 | not linked |  |
+| `open_project` | 20 | not linked |  |
+| `link_project_file` | 20 | not linked |  |
+| `add_project_file` | 20 | not linked |  |
+| `unlink_project_file` | 20 | not linked |  |
+| `forget_project` | 20 | not linked |  |
+| `connection` | 22 | served |  |
+| `reconnect` | 22 | served |  |
+| `set_offline` | 22 | not linked |  |
+| `export_settings` | 23 | not linked |  |
+| `import_settings` | 23 | not linked |  |
+| `about` | 24 | served |  |
+
+
 ## Where things are
 
 | Path | What |
