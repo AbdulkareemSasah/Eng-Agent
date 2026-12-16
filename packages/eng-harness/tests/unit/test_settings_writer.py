@@ -202,3 +202,26 @@ def test_the_writer_round_trips_the_values_it_handles() -> None:
         "empty_table": {},
     }
     assert tomllib.loads(dumps(data)) == data
+
+
+def test_each_file_is_flushed_to_disk_before_it_replaces_the_old_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _file(tmp_path / "ws")
+    events: list[str] = []
+    real_fsync, real_replace = os.fsync, os.replace
+
+    def fsync(fd: int) -> None:
+        events.append("fsync")
+        real_fsync(fd)
+
+    def replace(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        events.append(f"replace {Path(dst).name}")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "replace", replace)
+    settings.save_local_only(settings.read_settings(path), True)
+    assert events == [
+        "fsync", "replace harness.toml.orig", "fsync", "replace harness.toml.bak", "fsync", "replace harness.toml",
+    ]  # fmt: skip
