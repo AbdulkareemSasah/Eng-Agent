@@ -38,8 +38,8 @@ uv run mypy packages/eng-ui/src packages/eng-ui/tests
 uv run --package eng-dev-gate eng-gate check --package eng-ui
 ```
 
-Expected today: 298 tests pass. (This file first said 289: a miscount. The tree at `25dfe25a` collects and passes
-279, and the owner took 279 as the baseline; item 5 below added 19.) The gate fails on two things that are not eng-ui's:
+Expected today: 301 tests pass. (This file first said 289: a miscount. The tree at `25dfe25a` collects and passes
+279, and the owner took 279 as the baseline; item 5 below added 22.) The gate fails on two things that are not eng-ui's:
 `imports` (149 IM006 errors in other packages, none in eng-ui) and `secrets` (see open decision 1).
 
 ## What is done (on demo data)
@@ -73,13 +73,13 @@ Expected today: 298 tests pass. (This file first said 289: a miscount. The tree 
    and the Anthropic-compatible provider style in the harness (item 5), token counts per call (spec 0009, item 15),
    leader and executor models (item 16), skills loading (item 19), running `calcnote` from the interface and linking
    `sasaah-design-core` (item 20).
-5. **Review left from the critic's pass**: done on 2026-12-16 except two parts. Screenshots of every screen in
+5. **Review left from the critic's pass**: done on 2026-12-16 except one part. Screenshots of every screen in
    Arabic dark and English light (installed Edge, headless, Playwright run outside the project) led to the fixes in
    `tests/test_accessibility.py`: keyboard reach and roles for every click-only element, names for icon-only
    buttons, number and unit order in right-to-left tables, plain numbers without exponents, run setup offering the
-   open project's model files, filter pills, the top bar and wrapping table columns. Left: table rows that open a
-   page on click (`rowClick`) are still mouse-only, and translating the demo's refusal messages is the owner's
-   decision (today in English; harness text is not translated by design).
+   open project's model files, filter pills, the top bar, wrapping table columns and a keyboard link in every table
+   row that opens something. Left: translating the demo's refusal messages is the owner's decision (today in
+   English; harness text is not translated by design).
 6. **Windows check** (item 7): the owner runs the native window on Windows 11 with a real run on a copy of a model.
    Host programs are driven only in the owner's session (A19).
 
