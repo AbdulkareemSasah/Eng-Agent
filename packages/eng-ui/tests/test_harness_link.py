@@ -5,6 +5,7 @@ from importlib import resources
 from pathlib import Path
 
 import pytest
+from eng_harness import runs
 from eng_harness.block import WorkflowDef, discover
 from eng_harness.templates import TemplateRepository
 
@@ -58,3 +59,19 @@ def test_the_harness_only_pauses() -> None:
     assert gw.stop_modes() == (StopMode.PAUSE,)
     with pytest.raises(GatewayError, match=r"the harness cannot cancel a run; pause it at a safe point instead"):
         gw.request_stop("run-1", StopMode.CANCEL)
+
+
+def test_the_workspace_is_the_harness_workspace(tmp_path: Path) -> None:
+    environ = {"ENG_WORKSPACE": str(tmp_path)}
+    assert LinkedGateway(environ).workspace() == str(runs.open_workspace(environ).root)
+
+
+def test_pausing_an_unknown_run_is_the_harness_refusal(tmp_path: Path) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(tmp_path)})
+    with pytest.raises(GatewayError, match=r"no run"):
+        gw.request_stop("run-does-not-exist", StopMode.PAUSE)
+
+
+def test_the_interface_records_itself_as_the_stop_origin() -> None:
+    assert runs.StopOrigin.INTERFACE.value == "interface"
+    assert LinkedGateway.STOP_ORIGIN is runs.StopOrigin.INTERFACE
