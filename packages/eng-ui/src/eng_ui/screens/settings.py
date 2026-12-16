@@ -63,10 +63,11 @@ def settings(ctx: UiContext) -> None:
 
         section(ctx.tr("settings.general"))
         with card().classes("max-w-3xl gap-4"):
+            supported = gw.run_modes()  # a saved default the gateway cannot run shows as none chosen
             ui.select(
-                {m.value: ctx.tr(f"mode.{m.value}") for m in PermissionMode},
+                {m.value: ctx.tr(f"mode.{m.value}") for m in supported},
                 label=ctx.tr("settings.mode"),
-                value=s.default_mode.value,
+                value=s.default_mode.value if s.default_mode in supported else None,
                 on_change=lambda e: act(ctx, lambda: gw.set_default_mode(PermissionMode(str(e.value))), body.refresh),
             ).props("outlined").classes("w-full").mark("default-mode")
             with ui.row().classes("items-center gap-4"):
