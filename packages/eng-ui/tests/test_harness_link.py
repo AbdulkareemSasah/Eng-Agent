@@ -44,8 +44,8 @@ def test_workflows_come_from_the_shipped_registry() -> None:
 
 def test_what_is_not_linked_yet_says_so() -> None:
     gw = LinkedGateway()
-    with pytest.raises(GatewayError, match=r"runs: not linked to the harness yet"):
-        gw.runs()
+    with pytest.raises(GatewayError, match=r"audit: not linked to the harness yet"):
+        gw.audit()
     with pytest.raises(GatewayError, match=r"start_run: not linked to the harness yet"):
         gw.start_run("model_edit_cycle", "blank@0.1.0", "model.EDB", PermissionMode.TRIAL, {}, ())
 
