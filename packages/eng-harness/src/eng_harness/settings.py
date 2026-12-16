@@ -13,7 +13,8 @@ Purpose: change one section of `harness.toml` at a time (a `[servers.<name>]` se
 4. The previous file is kept as `harness.toml.bak` (each write). Because the writer does not keep comments, the
    engineer's own file is also kept as `harness.toml.orig` the first time this writer replaces a file it did not write,
    and `.orig` is never overwritten afterwards.
-5. The file is replaced atomically (`os.replace` of a temporary file in the same folder, on Windows and POSIX).
+5. The file is flushed to disk and then replaced atomically (`os.replace` of a temporary file in the same folder, on
+   Windows and POSIX).
 
 Secrets never enter the file. Provider keys go to the system credential store through
 `eng_harness.providers.KeyringCredentialStore` (spec 0009 section 4.4), named by the provider's `key_ref`. Server
@@ -235,7 +236,10 @@ def _replace(current: SettingsFile, text: str) -> None:
 def _atomic(path: Path, data: bytes) -> None:
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
-        temporary.write_bytes(data)
+        with temporary.open("wb") as file:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())  # durable before the replace, not only atomic
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
