@@ -553,6 +553,77 @@ def test_safe_mcp_fingerprint() -> None:
     assert "commit" in wrong_commit.reason.lower()
 
 
+def test_safe_mcp_pins() -> None:
+    """Lane 12 (spec 0017 section 4.1, AC4): the safe-mcp build check names the first cause of a mismatch
+    (checkout HEAD, the uv.lock hash, the server version, the tool list, the fingerprint, then the
+    `safe_get_server_info` facts: connected, pinned server version, forbidden toolsets), labels the build
+    with the commit and lock hash, and with no checkout (the installed-package form) runs the shared checks."""
+    from eng_harness.servers._buildcheck import CheckoutObserved, check_safe_mcp_build, safe_checkout_path
+
+    tools: dict[str, Any] = {
+        "safe_get_server_info": {"type": "object"},
+        "safe_get_model_status": {"type": "object"},
+    }
+    pin = _safe_pin()
+    want = BuildExpectation(
+        sasaah_commit=_SAFE_COMMIT,
+        also_tested_commits=(),
+        tool_fingerprint=tool_list_fingerprint(tools),
+        tool_names=frozenset(tools),
+        product="SAFE",
+        status_tool="safe_get_server_info",
+    )
+    good_status = {
+        "ok": True,
+        "data": {
+            "server_name": "safe-mcp",
+            "server_version": _SAFE_VERSION,
+            "connected": True,
+            "enabled_toolsets": ["core", "read", "file"],
+        },
+    }
+    seen = Observed(
+        exe_sha256="",
+        server_info=types.Implementation(name="safe-mcp", version=_SAFE_VERSION),
+        tools=tools,
+        status=good_status,
+    )
+    checkout = CheckoutObserved(head=_SAFE_COMMIT, lock_sha256=_SAFE_LOCK, years=frozenset())
+    ok = check_safe_mcp_build("safe", pin, want, seen, checkout)
+    assert ok.ok is True
+    assert ok.reason is None
+    assert ok.build == f"{_SAFE_COMMIT[:12]}+{_SAFE_LOCK[:12]}"
+
+    def failed_status(**data: Any) -> Observed:
+        return replace(seen, status={"ok": True, "data": {**good_status["data"], **data}})
+
+    mismatches: list[tuple[str, CheckoutObserved, Observed, str]] = [
+        ("HEAD", replace(checkout, head=OTHER_COMMIT), seen, "head"),
+        ("no .git", replace(checkout, head=None), seen, ".git"),
+        ("uv.lock", replace(checkout, lock_sha256="0" * 64), seen, "uv.lock"),
+        ("disconnected", checkout, failed_status(connected=False), "connected"),
+        ("status version", checkout, failed_status(server_version="0.2.0"), "server_version"),
+        ("plans toolset", checkout, failed_status(enabled_toolsets=["core", "plans"]), "plans"),
+        ("view toolset", checkout, failed_status(enabled_toolsets=["core", "view"]), "view"),
+    ]
+    for label, observed_checkout, observed_server, keyword in mismatches:
+        failed = check_safe_mcp_build("safe", pin, want, observed_server, observed_checkout)
+        assert failed.ok is False, label
+        assert failed.reason is not None, label
+        assert keyword in failed.reason.lower(), label
+    stale = replace(want, tool_fingerprint="0" * 64)
+    failed = check_safe_mcp_build("safe", pin, stale, seen, checkout)
+    assert failed.ok is False
+    assert failed.reason is not None
+    assert "fingerprint" in failed.reason.lower()
+    # No checkout (installed-package form): the shared checks still run.
+    assert check_safe_mcp_build("safe", pin, want, seen, None).ok is True
+    # The checkout is the `--project` value of `uv run --project <checkout> safe-mcp`, either spelling.
+    assert safe_checkout_path(("run", "--project", "/srv/safe-mcp", "safe-mcp")) == Path("/srv/safe-mcp")
+    assert safe_checkout_path(("run", "--project=/srv/safe-mcp", "safe-mcp")) == Path("/srv/safe-mcp")
+    assert safe_checkout_path(("safe-mcp", "--host-mode", "launch")) is None
+
+
 def test_idea_status_flags() -> None:
     """AC3: IDEA build check requires idea_status.read_only and script_enabled false; idea_run_script listed fails."""
     from eng_harness.adapters.idea import idea_allowlist

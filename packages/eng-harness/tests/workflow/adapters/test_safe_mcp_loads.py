@@ -85,6 +85,26 @@ async def _assigned(call: HostCall) -> list[dict[str, Any]]:
     return list(success_body(raw, tool="safe_get_assigned_loads")["data"]["items"])
 
 
+async def _table_dims(call: HostCall) -> dict[tuple[str, str], tuple[float | None, float | None]]:
+    """The punch dimensions from the joint-loads table (lane 12: assigned rows carry none)."""
+    raw = await call(
+        "safe_read_table",
+        {
+            "table_key": "Joint Loads Assignments - Force",
+            "fields": ["UniqueName", "LoadPattern", "XDim", "YDim"],
+            "offset": 0,
+            "limit": 5000,
+        },
+        CallEffect.READ,
+    )
+    rows = success_body(raw, tool="safe_read_table")["data"]["rows"]
+
+    def dim(cell: str) -> float | None:
+        return None if cell == "" else float(cell) * 1000.0  # the table's XDim/YDim unit is metres
+
+    return {(row["UniqueName"], row["LoadPattern"]): (dim(row["XDim"]), dim(row["YDim"])) for row in rows}
+
+
 def _assign_calls(control: Path) -> list[dict[str, Any]]:
     """The `safe_assign_joint_loads` calls the fake has answered, in order."""
     return [entry for entry in case.safe_calls(control) if entry["tool"] == "safe_assign_joint_loads"]
@@ -130,9 +150,12 @@ def test_assign_joint_loads_mapping(tmp_path: Path, control: Path) -> None:
             first = by_key[("P1", "Dead")]
             assert (first["fx_kN"], first["fy_kN"], first["fz_kN"]) == (10.0, 20.0, -150.0)
             assert (first["mx_kNm"], first["my_kNm"], first["mz_kNm"]) == (1.0, 2.0, 3.0)
-            assert (first["x_dim_mm"], first["y_dim_mm"]) == (400.0, 600.0)
-            assert by_key[("P2", "Dead")]["x_dim_mm"] == 350.0
-            assert by_key[("P2", "Dead")].get("y_dim_mm") is None
+            # Lane 12: assigned rows carry no dimensions (as on the real server); the table does.
+            assert "x_dim_mm" not in first
+            assert "y_dim_mm" not in first
+            dims = await _table_dims(call)
+            assert dims[("P1", "Dead")] == (400.0, 600.0)
+            assert dims[("P2", "Dead")] == (350.0, None)
             assert by_key[("P1", "Live")]["fy_kN"] == 5.0
             assert by_key[("P3", "Live")]["fz_kN"] == -3.0
             calls = _assign_calls(control)

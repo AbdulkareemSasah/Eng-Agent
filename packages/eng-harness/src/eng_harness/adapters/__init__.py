@@ -58,6 +58,7 @@ from eng_harness.adapters.revit._toolport import _WRITE_RESULT, RevitToolPort
 from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
 from eng_harness.adapters.safe_mcp._checks import invoke_tool as _safe_invoke_tool
 from eng_harness.adapters.safe_mcp._checks import map_check_issues as _safe_map_check_issues
+from eng_harness.adapters.safe_mcp._checks import read_area_details as _safe_read_area_details
 from eng_harness.adapters.safe_mcp._checks import soil_issues as _safe_soil_issues
 from eng_harness.adapters.safe_mcp._errors import SafeErrorMapper
 from eng_harness.adapters.safe_mcp._session_ops import OpenedInstance as _SafeOpenedInstance
@@ -718,8 +719,7 @@ class SafeRunHostPort:
         started = self._clock.now()
         reply = await _safe_invoke_tool(self._call, self._ids, "safe_check_model", {})
         issues = _safe_map_check_issues(reply["data"].get("issues"))
-        details = await _safe_invoke_tool(self._call, self._ids, "safe_get_area_details", {})
-        issues.extend(_safe_soil_issues(details["data"].get("items")))
+        issues.extend(_safe_soil_issues(await _safe_read_area_details(self._call, self._ids)))
         status = await _safe_invoke_tool(self._call, self._ids, "safe_get_model_status", {})
         if status["data"].get("locked") is True:
             issues.append(
@@ -789,6 +789,10 @@ class SafeRunHostPort:
     def model_files(self, model_key: str) -> tuple[Path, ...]:
         return (self._files[model_key],)
 
+    def model_path(self, model_key: str) -> Path | None:
+        """The file behind `model_key` (a working copy included), or `None` when the run holds none."""
+        return self._files.get(model_key)
+
     async def started_instances(self, host_key: str) -> list[HostInstance]:
         if host_key != self._host_key:
             return []
@@ -817,6 +821,10 @@ class _SafeBinder:
 
     def __init__(self, host: SafeRunHostPort, states: ModelStateStore, host_key: str, product: str) -> None:
         self._host, self._states, self._host_key, self._product = host, states, host_key, product
+
+    def model_file(self, model_key: str) -> Path | None:
+        """The file behind `model_key`, for the tool port's save verification (lane 12, review 7.1)."""
+        return self._host.model_path(model_key)
 
     async def binding(self, host_key: str, model: str | None, descriptor: ToolDescriptor) -> Binding:
         del descriptor
@@ -1469,8 +1477,10 @@ def build_ports(
             check=check,
         )
         host_port = safe_host
+        safe_binder = _SafeBinder(safe_host, states, section.host_key, product)
         safe_tool = SafeToolPort(
-            binder=_SafeBinder(safe_host, states, section.host_key, product),
+            binder=safe_binder,
+            model_file=safe_binder.model_file,
             config=config,
             server=name,
             caller=servers,

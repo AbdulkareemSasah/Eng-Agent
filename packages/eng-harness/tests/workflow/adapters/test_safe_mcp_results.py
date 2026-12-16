@@ -178,6 +178,9 @@ def test_soil_pressure_step_type_and_unique_key(tmp_path: Path, control: Path) -
             call = await _open(tmp_path, "run", ids, manager)
             found = await read_soil_pressures(call, ids, cases=["CASE1"], combos=[])
             assert [row.step_type for row in found.rows] == ["", "Max", "Min"]
+            # Lane 12: step identity rides in the case ref; the unstepped row's step stays None
+            # whatever numeric filler it reports, and the seeded step_num is 0.0 throughout.
+            assert [row.case.step for row in found.rows] == [None, "Max/0", "Min/0"]
 
         # Two rows under one key: the server broke its uniqueness rule, never a joined row.
         duped = _seeded(
@@ -192,6 +195,41 @@ def test_soil_pressure_step_type_and_unique_key(tmp_path: Path, control: Path) -
                 await read_soil_pressures(duped_call, ids, cases=["CASE1"], combos=[])
             assert doubled.value.detail.code is ErrorCode.HOST_ERROR
             assert doubled.value.detail.host_code == "UNEXPECTED_REPLY"
+
+    anyio.run(body)
+
+
+def test_step_number_keeps_rows_distinct(tmp_path: Path, control: Path) -> None:
+    """Lane 12 (review 5.4): two soil rows under one step_type but different step_num stay distinct
+    (the old step_type-only key failed closed), and base/joint rows carry their step identity."""
+    clock = FixedClock(_START)
+    ids = SeededIdSource(b"soil-step-nums", clock)
+    soil = [
+        {**_soil_rows()[0], "step_type": "Max", "step_num": 1.0, "u3_mm": -1.0},
+        {**_soil_rows()[0], "step_type": "Max", "step_num": 2.0, "u3_mm": -2.0},
+    ]
+    reactions = _reaction_seed()
+    reactions["base_reactions"]["items"] = [
+        {**reactions["base_reactions"]["items"][0], "step_type": "Max", "step_num": 1.0},
+        {**reactions["base_reactions"]["items"][0], "step_type": "Max", "step_num": 2.0},
+    ]
+    reactions["joint_reactions"]["items"] = [
+        {**reactions["joint_reactions"]["items"][0], "step_type": "Max", "step_num": 1.0},
+        {**reactions["joint_reactions"]["items"][0], "step_type": "Max", "step_num": 2.0},
+    ]
+    seeded = _seeded(tmp_path, "step-nums-control.json", {"model": {**reactions, "soil_pressures": soil}})
+
+    async def body() -> None:
+        config = case.make_safe_config(tmp_path, seeded)
+        manager = ServerManager(config, tmp_path / "run-step-nums")
+        async with manager:
+            call = await _open(tmp_path, "run-step-nums", ids, manager)
+            found = await read_soil_pressures(call, ids, cases=["CASE1"], combos=[])
+            assert [row.case.step for row in found.rows] == ["Max/1", "Max/2"]
+            base = await read_base_reactions(call, ids, cases=["CASE1"], combos=[])
+            assert [row.case.step for row in base.rows] == ["Max/1", "Max/2"]
+            joint = await read_joint_reactions(call, ids, cases=["CASE1"], combos=[])
+            assert [row.case.step for row in joint.rows] == ["Max/1", "Max/2"]
 
     anyio.run(body)
 

@@ -573,3 +573,36 @@ L10. `uv run --package eng-harness eng-harness doctor` on your machine, with the
 look at the entry-point path and `--version` against the pin, the live tool-list fingerprint row, the converter
 probe row, the integrity level, the workspace class, and the single-topology warning for the one role. Record:
 the full doctor output, and any row that disagrees with L1.
+
+## Checks reported by the lanes of 2026-12-15/16 (not listed above)
+
+Nothing here runs in CI, and only the fakes have run these. Each item names the pull request that needs it; the
+resume file `docs/build/resume/PAUSE-2026-12-16.md` has the context.
+
+N1. Steel host verdicts, version 2 (#749; spec 0007 4.4.3). On a copy of an analysed ETABS model with steel members, run
+the steel design and read `etabs_get_design_results` through the edit cycle. Look at: every steel row carries
+`error_summary` and `warning_summary` strings; a member ETABS flags with an error or a warning but with a ratio within
+`limits.ratio_limit_ratio` is `NEEDS_ENGINEER` with the host's text, never `PASS`; a clean member within the limit is
+`PASS`; a member above the limit is `FAIL`. Record: the reply of one flagged member and its verdict.
+N2. SAP2000 launch binding (#736, #740; spec 0018 4.2). With one SAP2000 window of your own open on another model, start
+a run on a copy through sap2000-mcp. Look at: the server's lock record
+`<server workspace>\.eng\state\locks\instance-<pid>.lock.json` names the server process as `server_pid`; the session
+binds that pid; at run end only the launched instance closes and your own window stays open with its model unchanged.
+Record: both pids and the lock record.
+N3. First live checks of the real-server fixes (#736, #737). For etabs-mcp and sap2000-mcp: the server starts with the
+section's argv (no `--call-timeout-sec`), `tools/list` holds the full allowlisted set with `--include-unverified`, and
+the doctor fingerprint row matches. For etabs-mcp: `etabs_read_table` with the `load_case`, `load_combo`, `story` and
+`object_label` filters, and the retry after a launch failure. All tools are `unverified` on every server: the first
+live run is their first verification, so compare each read's reply fields with the fake.
+N4. safe-mcp after the lane 12 fixes (lane 9 `safe-review.md`): the section starts with `--include-unverified`; punch
+dimensions `x_dim_mm`/`y_dim_mm` written and read back (server defect D1); reconcile after a killed `safe_save_model`
+and `safe_save_model_as` (server defect D5). Record: each reply and the reconcile outcome.
+N5. Task-log hook interpreter (#723; spec 0015 4.7). After `install-hook`, the hook's first line is `#!/bin/sh` and the
+next lines name the absolute Python that ran `install-hook`; a `push` of a log-only commit succeeds with no `python3` on
+PATH; after that interpreter is removed or moved, a push is refused with "the pre-push hook's interpreter ... is gone;
+run install-hook again". Record: the hook's first five lines and both outcomes.
+N6. Runs over two server sections are not wired yet (draft #747). `column_revit_update` (plan 0013 items 5 to 7) and the
+footing SAFE stage (plan 0010 L4) cannot be assembled from one `harness.toml` until the owner's choice on #747 is
+built; run those items after that merge.
+N7. Workspace probe and doctor token read (#726). On your machine, `eng-harness doctor --no-servers` reports `workspace
+| local` for a folder on C: and a real integrity level (`medium` in a normal terminal). Record: the two rows.

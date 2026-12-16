@@ -20,6 +20,10 @@ The sap2000-mcp argv (spec 0018 section 4.1) is `command` plus `args` only: the 
 `--host-mode launch`, `--toolsets`, the three server timeouts and `--include-unverified` (validated at load;
 without the flag the server lists only verified tools, and none is verified at the pinned commit), and the real
 server has neither `--call-timeout-sec` nor `--audit-log` (argparse refuses both).
+The safe-mcp argv (spec 0017 section 4.1) is likewise `command` plus `args` only (lane 12, proved against the
+real server's argparse, which refuses both flags): the section's `args` carry `--host-mode launch`,
+`--toolsets`, the three server timeouts and `--include-unverified` (validated at load); the role's
+`call_timeout_s` still bounds the client's wait.
 Errors: none; a section that is not valid is refused when the configuration is loaded.
 """
 
@@ -30,6 +34,7 @@ from eng_harness.servers._config import (
     _ETABS_ADAPTER,
     _GENERIC_ADAPTER,
     _REVIT_MCP_ADAPTER,
+    _SAFE_ADAPTER,
     _SAP2000_ADAPTER,
     RoleConfig,
     ServerConfig,
@@ -76,6 +81,8 @@ def launch_argv(
             argv.append("--include-unverified")
         return argv
     if config.adapter == _SAP2000_ADAPTER:
+        return [config.command, *config.args]
+    if config.adapter == _SAFE_ADAPTER:
         return [config.command, *config.args]
     argv = [config.command, *config.args, "--call-timeout-sec", str(role.call_timeout_s)]
     if config.audit_log:
