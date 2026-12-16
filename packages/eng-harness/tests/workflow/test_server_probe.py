@@ -20,8 +20,8 @@ from eng_harness._kinds import HARNESS_KINDS
 from eng_harness._runlock import RunLock
 from eng_harness.adapters.generic_mcp import GenericProfile, load_profile
 from eng_harness.journal import EventType, JournalWriter
-from eng_harness.server_probe import ServerProbe, ServerProbeRefusedError, probe_server
-from eng_harness.servers import ServersConfig
+from eng_harness.server_probe import ServerProbe, ServerProbeRefusedError, attach_refusal, probe_server
+from eng_harness.servers import ServerConfig, ServersConfig
 from eng_harness.servers._platform import platform_inspector
 from eng_harness.servers._session import ServerManager
 
@@ -169,3 +169,58 @@ def test_a_probe_beside_a_live_generic_server_starts_its_own_process_and_both_wo
     probe = seen["probe"]
     assert isinstance(probe, ServerProbe)
     assert (seen["before"], probe.roles[0].drifted, seen["after"]) == (len(profile.tools), False, len(profile.tools))
+
+
+# The attach refusal (lane 22, coordinator's decision): a server that attaches to a running program is not probed.
+# Config objects only, built without validation: the decision reads the adapter and its args, nothing is launched.
+
+_ATTACH_TEXT = "a server that attaches to a running program cannot be tested from here"
+
+
+class _NoLaunch:
+    """A launcher that fails the test if a process is ever started."""
+
+    def start(self, spec: object) -> Any:
+        raise AssertionError("a refused probe started a process")
+
+
+def _section(adapter: str, args: list[str]) -> ServerConfig:
+    return ServerConfig.model_construct(adapter=adapter, args=tuple(args), roles={"main": None}, profile=None)
+
+
+def _servers(section: ServerConfig) -> ServersConfig:
+    return ServersConfig.model_construct(servers={"host": section}, cli_tools={}, host_programs={}, model_servers={})
+
+
+@pytest.mark.parametrize(
+    ("adapter", "args"),
+    [
+        ("etabs-mcp", ["--host-mode", "attach", "--host-instance", "4242"]),
+        ("etabs-mcp", ["--toolsets", "core"]),  # the server default attaches
+        ("sasaah-csi-mcp", []),
+        ("sasaah-revit-mcp", []),
+        ("revit-mcp", []),
+        ("sasaah-idea-mcp", []),
+        ("idea-statica-mcp", []),
+        ("some-future-adapter", ["--host-mode", "launch"]),  # the mode cannot be told: refused
+    ],
+)
+def test_a_server_that_attaches_or_cannot_be_told_is_refused_without_a_process(
+    tmp_path: Path, adapter: str, args: list[str]
+) -> None:
+    with pytest.raises(ServerProbeRefusedError, match=_ATTACH_TEXT) as refused:
+        probe_server(_workspace(tmp_path), _servers(_section(adapter, args)), "host", timeout_s=5, launcher=_NoLaunch())
+    assert "a run could bind the same instance" in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("adapter", "args"),
+    [
+        ("generic-mcp", []),
+        ("etabs-mcp", ["--host-mode", "launch", "--toolsets", "core"]),
+        ("safe-mcp", ["--host-mode", "launch"]),  # its config model refuses any section without launch
+        ("sap2000-mcp", ["--host-mode", "launch"]),  # likewise
+    ],
+)
+def test_generic_and_launch_mode_servers_stay_testable(adapter: str, args: list[str]) -> None:
+    assert attach_refusal(_section(adapter, args)) is None
