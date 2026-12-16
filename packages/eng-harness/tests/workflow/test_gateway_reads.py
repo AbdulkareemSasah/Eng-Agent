@@ -15,14 +15,14 @@ from workflow.test_run_layer import Approvals, NoInputs
 MISSING = "run_01ARZ3NDEKTSV4RRFFQ69G5FAV"
 
 
-def _start(rig: Rig) -> tuple[runs.HarnessConfig, Workspace, str]:
+def _start(rig: Rig, services: runs.RunServices | None = None) -> tuple[runs.HarnessConfig, Workspace, str]:
     rig.workspace.mkdir(parents=True, exist_ok=True)
     environ = {"ENG_WORKSPACE": str(rig.workspace)}
     workspace = runs.open_workspace(environ)
     config = runs.load_config(runs.resolve_config_path(None, environ, workspace.root))
     request = runs.StartRequest(WORKFLOW, runs.PermissionMode.WORK_ON_COPY, runs.RunClass.TRIAL)
     engineer = runs.EngineerPorts(approvals=Approvals(approve=False), inputs=NoInputs())
-    result = runs.start_run(rig.deps(), config, workspace, request, engineer, report=False)
+    result = runs.start_run(services or rig.deps(), config, workspace, request, engineer, report=False)
     return config, workspace, result.outcome.run_id
 
 
@@ -38,9 +38,10 @@ def test_run_folder_is_the_folder_of_a_run_with_a_journal(tmp_path: Path) -> Non
 
 def test_list_runs_newest_first_with_damaged_journals_named(tmp_path: Path) -> None:
     rig = Rig(tmp_path, script=completes)
-    _, workspace, first = _start(rig)
+    services = rig.deps()  # one id source for both runs
+    _, workspace, first = _start(rig, services)
     rig.script = approves(wait=False)
-    _, _, second = _start(rig)
+    _, _, second = _start(rig, services)
     damaged = rig.runs / "run_7ZZZZZZZZZZZZZZZZZZZZZZZZZ"
     damaged.mkdir()
     (damaged / "journal.sqlite").write_bytes(b"not a journal")

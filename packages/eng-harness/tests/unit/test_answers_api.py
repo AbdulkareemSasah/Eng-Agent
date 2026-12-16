@@ -124,13 +124,16 @@ def test_choice_answer_fits_the_engine_and_quotes_the_schema(kind: Kind) -> None
     )
 
 
+def _choice_refused(request: InputRequest, choices: dict[str, str]) -> answers.AnswerRefusedError:
+    sha = request.fields_schema_sha256
+    return _refused(lambda: answers.choice_answer(request, shown_sha256=sha, choices=choices, by="Ada"))
+
+
 def test_choice_answers_that_do_not_fit_are_refused() -> None:
     request = _choice()
-    sha = request.fields_schema_sha256
     assert _refused(lambda: answers.choice_answer(request, shown_sha256=SHA, choices={"applied": "no"}, by="A")).stale
     for choices in ({"applied": "maybe"}, {}, {"applied": "no", "other": "x"}):
-        refused = _refused(lambda c=choices: answers.choice_answer(request, shown_sha256=sha, choices=c, by="Ada"))
-        assert refused.stale is False
+        assert _choice_refused(request, choices).stale is False
     assert not _refused(lambda: answers.choice_answer(_data(), shown_sha256=_data().fields_schema_sha256,
                                                       choices={"label": "x"}, by="Ada")).stale  # fmt: skip
 
