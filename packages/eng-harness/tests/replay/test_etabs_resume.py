@@ -169,3 +169,15 @@ def test_resume_after_working_copy_before_copy_binding(tmp_path: Path) -> None:
     outcome, _store = worker.resume_design(root)
     assert outcome.status is RunStatus.COMPLETED, outcome
     assert outcome.output is not None, outcome
+    run_dir = next((root / "workspace" / "runs").glob("run_*"))
+    reader = JournalReader(run_dir)
+    try:
+        events = reader.events()
+    finally:
+        reader.close()
+    # The fake launched one instance before the crash and one for the resume, and the restore returned
+    # the instance the original was already reopened on: `host_started` holds exactly those two, once each.
+    started = [e.payload for e in events if isinstance(e.payload, ev.HostStarted)]
+    bound_instances = {e.payload.instance_id for e in events if isinstance(e.payload, ev.ModelBound)}
+    assert len(started) == len(bound_instances)
+    assert len({p.instance_id for p in started}) == len(started)

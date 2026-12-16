@@ -99,6 +99,26 @@ def _copied_keys(f: Fold) -> set[str]:
     return {saved.model_key for _seq, _path, saved in f.copies}
 
 
+def _origin_key(f: Fold, key: str) -> str | None:
+    """The original the working copy `key` was taken of, from the journal, or None when it does not say.
+
+    `Fold.copies` pairs each saved working copy with its step path; that step's completed result summary
+    records `model` (the original) and `copy` (`key`), the link `handed_off` reads. Its started step also
+    names the original as its `model_key`, for a copy step cut before its completion was journaled.
+    """
+    for _seq, path, saved in reversed(f.copies):
+        if saved.model_key != key or path is None or (step := f.steps.get(path)) is None:
+            continue
+        done = step.closing.result if isinstance(step.closing, ev.StepCompleted) else None
+        if done is not None and done.summary.get("copy") == key:
+            origin = done.summary.get("model")
+            if isinstance(origin, str) and origin != key:
+                return origin
+        if step.began.model_key not in (None, key):
+            return step.began.model_key
+    return None
+
+
 async def check(rt: Resume) -> None:
     """Step 8 of a resume (4.5.4): compare each model the run wrote with the journal; on a difference ask the engineer.
 
@@ -254,13 +274,25 @@ async def _restore(rt: Resume, f: Fold, key: str, seq: int) -> None:
     rt.writer.append(EventType.RUN_RESUMED, cut)
     if old is None:
         # A copy saved but never bound: its host is the bound original's (or its own steps'), from the journal.
-        base = key[: -len("@copy")] if key.endswith("@copy") else key
-        host_key = (
-            f.bound[base].host_key
-            if base in f.bound
-            else next((s.began.host_key for s in f.steps.values() if s.began.host_key), "")
-        )
-        rt.writer.append(EventType.HOST_STARTED, {"host_key": host_key, **instance.model_dump(mode="json")})
+        # `host_started` is journaled only for an instance the server started for the restore (4.5.4): when the
+        # restore returns the bound original's own instance, no host was started for it.
+        origin = _origin_key(f, key)
+        if origin is None:  # no recorded link: `working_copy` returns `<model_key>@copy` (spec 0002, 4.5.9)
+            origin = key[: -len("@copy")] if key.endswith("@copy") else key
+        if (base := f.bound.get(origin)) is not None:
+            host_key = base.host_key
+            if instance.instance_id != base.instance_id:
+                rt.writer.append(EventType.HOST_STARTED, {"host_key": host_key, **instance.model_dump(mode="json")})
+        else:
+            host_key = next((s.began.host_key for s in f.steps.values() if s.began.host_key), "")
+            # No bound original to compare with: journal only when the port reports this instance among the
+            # ones this run started. With no host key the port cannot be asked, so that sub-case keeps
+            # journaling it, as before.
+            started = host_key == "" or instance.instance_id in {
+                i.instance_id for i in await rt.host.started_instances(host_key)
+            }
+            if started:
+                rt.writer.append(EventType.HOST_STARTED, {"host_key": host_key, **instance.model_dump(mode="json")})
     else:
         if instance.instance_id != old.instance_id:  # an instance the server started for the restore
             rt.writer.append(EventType.HOST_STARTED, {"host_key": old.host_key, **instance.model_dump(mode="json")})
