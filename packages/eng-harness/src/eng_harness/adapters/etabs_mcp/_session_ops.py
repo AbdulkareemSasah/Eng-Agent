@@ -45,6 +45,7 @@ from eng_harness.ports import HostInstance, HostLease, HostModelState, SavedMode
 from eng_harness.servers import CallEffect, ConfigError, ServerConfig, ServerManager, ServersConfig
 from eng_harness.servers._buildcheck import BuildExpectation
 from eng_harness.servers._hostlock import HostLocks
+from eng_harness.servers._left_open import update_left_open
 from eng_harness.servers._procinfo import ProcessIdentity, ProcessInspector
 from eng_harness.servers._session import reply_body
 
@@ -249,43 +250,20 @@ def _required_str(data: Mapping[str, Any], tool: str, key: str) -> str:
     return value
 
 
-def _row_key(pid: Any, started_at: Any, program: Any) -> tuple[Any, Any, str]:
-    """The shared `hosts/left_open.json` identity of a row: pid, start time and program without case.
-
-    A missing or non-string `program` keys as the empty string, so such a row matches only a
-    likewise program-less row, never another program sharing pid and start time.
-    """
-    return (pid, started_at, program.casefold() if isinstance(program, str) else "")
-
-
 def _merge_left_open(
     path: Path, mine: list[dict[str, JsonValue]], *, drop: set[tuple[Any, Any, str]] | None = None
 ) -> list[dict[str, JsonValue]] | None:
-    """The left-open listing with `mine` replacing this run's entries, keeping other runs' rows.
+    """Update the shared left-open listing on disk with `mine` replacing this run's entries.
 
-    Rows match by the 3-tuple `(pid, started_at, program.casefold())`; rows whose key is in
-    `drop` (instances this call handled and closed) are removed too. A missing file reads as
-    empty. An unreadable or malformed listing logs a warning and returns `None`, so the caller
-    preserves the existing file instead of overwriting it.
+    Delegates to the common `servers._left_open.update_left_open` (the same logic
+    `ProcessGuard.close_started` uses): other programs' valid rows stay, rows whose key
+    is in `drop` are removed, a malformed/non-list/mixed listing is quarantined to a
+    unique sibling backup with its exact bytes before an atomic replacement, and
+    unreadable input or a failed backup never overwrites the listing (returns `None`,
+    records retained separately when possible). Returns the written rows.
     """
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        raw = []
-    except (OSError, ValueError) as error:
-        logger.warning("left_open listing %s could not be read (%s); existing file preserved", path, error)
-        return None
-    if not isinstance(raw, list):
-        logger.warning("left_open listing %s is not a list (%r); existing file preserved", path, raw)
-        return None
-    own = {_row_key(row.get("pid"), row.get("started_at"), row.get("program")) for row in mine}
-    own |= drop or set()
-    kept: list[dict[str, JsonValue]] = [
-        row
-        for row in raw
-        if isinstance(row, dict) and _row_key(row.get("pid"), row.get("started_at"), row.get("program")) not in own
-    ]
-    return [*kept, *mine]
+    merged = update_left_open(path, mine, drop=drop or (), log=logger)
+    return None if merged is None else [dict(row) for row in merged]
 
 
 def _contract_error(detail: ErrorDetail) -> ContractError:
@@ -571,11 +549,11 @@ class EtabsSession:
             if slot is None or not slot.launched or item.instance_id in self._stopped:
                 continue
             handled.add(slot.left_open_key)
-            if self._sessions.role_session(self._server, _ROLE) != slot.session:
-                self._fall_back(slot)  # a crash or reconnect ended the launch ownership
-                continue
             if not self.alive(slot):
                 self._left_open.pop(slot.left_open_key, None)  # gone: its stale row leaves the listing
+                continue
+            if self._sessions.role_session(self._server, _ROLE) != slot.session:
+                self._fall_back(slot)  # a crash or reconnect ended the launch ownership
                 continue
             if slot.visible:
                 logger.warning("visible etabs pid %d left open", slot.pid)
@@ -587,12 +565,7 @@ class EtabsSession:
                 self._fall_back(slot)  # the server is already down: end the hidden host itself
         listing = self._run_dir / "hosts" / "left_open.json"
         if self._left_open or (handled and listing.exists()):
-            merged = _merge_left_open(
-                listing, [self._left_entry(slot) for slot in self._left_open.values()], drop=handled
-            )
-            if merged is not None:  # `None`: unreadable/malformed listing, preserved as it stands
-                listing.parent.mkdir(parents=True, exist_ok=True)
-                listing.write_text(json.dumps(merged), encoding="utf-8")
+            _merge_left_open(listing, [self._left_entry(slot) for slot in self._left_open.values()], drop=handled)
 
     async def _stop_server(self) -> bool:
         """Stop this run's server process (whose close exits the host it launched); `False` when down."""
