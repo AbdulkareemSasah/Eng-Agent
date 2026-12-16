@@ -120,9 +120,23 @@ class ProcessGuard:
         if self._left_open or (handled and path.exists()):
             try:
                 raw = json.loads(path.read_text(encoding="utf-8"))
-            except OSError, ValueError:
+            except FileNotFoundError:
                 raw = []
-            existing: list[Any] = raw if isinstance(raw, list) else []
+            except (OSError, ValueError) as error:
+                logger.warning(
+                    "left_open listing %s could not be read (%s); existing file preserved",
+                    path,
+                    error,
+                )
+                return [i for i in instances if (i.pid, i.started_at) in self._left_open]
+            if not isinstance(raw, list):
+                logger.warning(
+                    "left_open listing %s is not a list (%r); existing file preserved",
+                    path,
+                    raw,
+                )
+                return [i for i in instances if (i.pid, i.started_at) in self._left_open]
+            existing: list[Any] = raw
             own_keys = handled | set(self._left_open)
             kept = [
                 row
