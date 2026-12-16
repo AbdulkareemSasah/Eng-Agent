@@ -398,7 +398,17 @@ def _etabs_port(
                 "etabs_mcp": {
                     "adapter": "etabs-mcp",
                     "command": os.path.abspath(os.sep + "opt"),
-                    "args": ["serve", "--toolsets", "core,read"],
+                    "args": [
+                        "serve",
+                        "--toolsets",
+                        "core,read",
+                        "--timeout-fast",
+                        "10",
+                        "--timeout-normal",
+                        "60",
+                        "--timeout-long",
+                        "7200",
+                    ],
                     "client_grace_s": 5,
                     "build": {
                         "server_commit": "e" * 40,
