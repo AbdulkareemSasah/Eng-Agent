@@ -1,6 +1,7 @@
 """The real gateway over eng-harness's public surface (ADR-0002). Only this file imports eng_harness; the oracle of each
 test is the harness itself, never a copied value."""
 
+import re
 from importlib import resources
 from pathlib import Path
 from typing import get_args
@@ -8,9 +9,10 @@ from typing import get_args
 import pytest
 from eng_harness import runs
 from eng_harness.block import WorkflowDef, discover
+from eng_harness.servers import load_servers_config
 from eng_harness.templates import TemplateRepository
 
-from eng_ui.gateway import GatewayError, HarnessGateway, PermissionMode, StopMode
+from eng_ui.gateway import ConnState, GatewayError, HarnessGateway, PermissionMode, RunState, StopMode, Transport
 from eng_ui.gateways import select_gateway
 from eng_ui.harness_link import LinkedGateway
 
@@ -93,3 +95,91 @@ def test_the_run_modes_are_those_the_harness_maps() -> None:
 
     assert LinkedGateway().run_modes() == tuple(m for m in PermissionMode if mapped(m))
     assert PermissionMode.DRY_RUN not in LinkedGateway().run_modes()
+
+
+# ---- read-only views of the workspace (linking items 2 and 21; writes wait for item 4) ------------------------------
+
+COMMIT = "0" * 40  # test data: a build pin the harness only checks for its shape here
+SHA = "1" * 64
+SERVERS_TOML = f"""
+[servers.csi]
+adapter = "sasaah-csi-mcp"
+command = "/opt/sasaah/sasaah-csi-mcp"
+args = ["--disable-script"]
+env = {{ EXTRA = "1" }}
+toolsets = []
+client_grace_s = 15
+build = {{ sasaah_commit = "{COMMIT}", exe_sha256 = "{SHA}", server_info_version = "1.2" }}
+host_key = "csi"
+product = "ETABS"
+
+[servers.csi.roles.main]
+classes = ["session", "call"]
+call_timeout_s = 30
+"""
+
+
+def _workspace(tmp_path: Path, toml: str | None = None) -> dict[str, str]:
+    root = tmp_path / "ws"
+    root.mkdir()
+    if toml is not None:
+        (root / "harness.toml").write_text(toml, encoding="utf-8")
+    return {"ENG_WORKSPACE": str(root)}
+
+
+def test_an_empty_workspace_has_no_runs(tmp_path: Path) -> None:
+    assert LinkedGateway(_workspace(tmp_path)).runs() == []
+
+
+def test_a_run_whose_journal_cannot_be_read_is_a_row_with_its_error(tmp_path: Path) -> None:
+    environ = _workspace(tmp_path)
+    run_id = "run_7ZZZZZZZZZZZZZZZZZZZZZZZZZ"
+    folder = Path(environ["ENG_WORKSPACE"]) / "runs" / run_id
+    folder.mkdir(parents=True)
+    (folder / "journal.sqlite").write_bytes(b"not a journal")
+    listed = runs.list_runs(runs.open_workspace(environ))
+    assert [r.run_id for r in listed] == [run_id]
+    assert listed[0].error
+    [row] = LinkedGateway(environ).runs()
+    assert row.run_id == run_id
+    assert row.state is RunState.FAILED
+    assert listed[0].error in row.title
+    with pytest.raises(GatewayError, match=re.escape(listed[0].error)):
+        LinkedGateway(environ).run(run_id)
+
+
+def test_servers_are_read_from_harness_toml(tmp_path: Path) -> None:
+    environ = _workspace(tmp_path, SERVERS_TOML)
+    config = load_servers_config(Path(environ["ENG_WORKSPACE"]) / "harness.toml")
+    gw = LinkedGateway(environ)
+    entries = {e.name: e for e in gw.servers()}
+    assert set(entries) == set(config.servers)
+    for name, section in config.servers.items():
+        entry = entries[name]
+        assert entry.transport is Transport.STDIO  # the harness runs stdio servers only (ADR-0038)
+        assert (entry.adapter, entry.command, entry.args) == (section.adapter, section.command, section.args)
+        assert entry.env == dict(section.env)
+        assert entry.toolsets == section.toolsets
+        assert entry.program == section.product
+        assert entry.state is ConnState.UNCHECKED  # nothing is tested by reading the file
+        assert entry.secret_env == ()
+        assert gw.server(name) == entry
+    assert gw.server("nope") is None
+
+
+def test_no_harness_toml_means_no_servers(tmp_path: Path) -> None:
+    assert LinkedGateway(_workspace(tmp_path)).servers() == []
+
+
+def test_a_harness_toml_the_harness_refuses_is_a_refusal(tmp_path: Path) -> None:
+    gw = LinkedGateway(_workspace(tmp_path, "[servers.csi]\nadapter = 1\n"))
+    with pytest.raises(GatewayError):
+        gw.servers()
+
+
+def test_writes_stay_refused_until_the_harness_has_writers(tmp_path: Path) -> None:
+    gw = LinkedGateway(_workspace(tmp_path, SERVERS_TOML))
+    with pytest.raises(GatewayError, match=r"remove_server: not linked to the harness yet"):
+        gw.remove_server("csi")
+    with pytest.raises(GatewayError, match=r"set_server_enabled: not linked to the harness yet"):
+        gw.set_server_enabled("csi", False)
