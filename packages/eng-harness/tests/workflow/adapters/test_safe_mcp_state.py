@@ -303,6 +303,33 @@ def test_kinds_and_fingerprint(tmp_path: Path, control: Path) -> None:
     anyio.run(body)
 
 
+def test_details_chunked_at_the_server_batch_cap(tmp_path: Path) -> None:
+    """Lane 12 (review 5.3): the real server caps one detail batch at 500 names, so a state read of
+    501 frames chunks the frame-details call 500 + 1 instead of failing live."""
+    clock = FixedClock(_START)
+    ids = SeededIdSource(b"state-chunk", clock)
+    point = {"point": "P1", "x_mm": 0.0, "y_mm": 0.0, "z_mm": 0.0}
+    point2 = {"point": "P2", "x_mm": 1000.0, "y_mm": 0.0, "z_mm": 0.0}
+    names = [f"F{index}" for index in range(501)]
+    seeded = _seeded_control(
+        tmp_path,
+        "chunk-control.json",
+        {
+            "frames": [{"name": name, "section": "S1", "story": "Base"} for name in names],
+            "frame_details": [
+                {"name": name, "point1": point, "point2": point2, "local_angle_deg": 0.0} for name in names
+            ],
+        },
+    )
+
+    async def body() -> None:
+        read = await _read_on(tmp_path, "run-chunk", seeded, clock, ids)
+        frames = read.payloads["model.frame_placements/1"]
+        assert len(frames.frames) == 501
+
+    anyio.run(body)
+
+
 def test_partial_raises(tmp_path: Path, control: Path) -> None:
     """AC10: a page with `complete: false` is `LIMIT_EXCEEDED` with the received count."""
     clock = FixedClock(_START)

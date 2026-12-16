@@ -79,7 +79,9 @@ def parse_safe_error_reply(result: Mapping[str, Any]) -> ErrorReply | None:
 
     The server serializes the failure envelope (`{"ok": false, "error": {...}}`) as the text block, so
     the shared parser (which reads the top level) cannot see it: the `error` object is unwrapped here
-    and its `precondition`, `hint`, `field`, `op_id`, `host_code` and `host_method` are kept in `data`.
+    and its `precondition`, `hint`, `field`, `op_id`, `host_code`, `host_method`, `retryable`,
+    `expected` and `received` are kept in `data` (lane 12; `expected` is wrapped as an object, the
+    shape the contract requires).
     """
     raw = extract_raw_reply(result)
     if not raw.is_error:
@@ -101,6 +103,17 @@ def parse_safe_error_reply(result: Mapping[str, Any]) -> ErrorReply | None:
     host_method = error.get("host_method")
     if isinstance(host_method, str) and host_method:
         data["host_method"] = host_method
+    retryable = error.get("retryable")
+    if isinstance(retryable, bool):
+        data["retryable"] = retryable
+    expected = error.get("expected")
+    if isinstance(expected, dict):
+        data["expected"] = expected  # a JSON object from the wire
+    elif expected is not None and isinstance(expected, str | int | float | bool | list):
+        data["expected"] = {"value": expected}
+    received = error.get("received")
+    if received is not None and isinstance(received, str | int | float | bool | list | dict):
+        data["received"] = received
     code = error.get("code")
     message = error.get("message")
     return ErrorReply(
@@ -134,8 +147,8 @@ class SafeErrorMapper:
             code = ErrorCode.INVALID_ARGUMENT  # interim; PRECONDITION_FAILED after the eng-contract minor
             extra["field"] = "model"
         elif reply.code == "PRECONDITION_FAILED" and precondition == "host_visible":
-            code = ErrorCode.HOST_ERROR  # interim; PRECONDITION_FAILED after the eng-contract minor
-            extra["host_code"] = precondition
+            # Spec 0017 section 4.7: unreachable with the v1 allowlist; an incident id follows.
+            code = ErrorCode.INTERNAL
         elif reply.code == "PRECONDITION_FAILED" and precondition in _CONTRACT_PRECONDITIONS:
             code = ErrorCode.PRECONDITION_FAILED
             if precondition is not None:
@@ -163,7 +176,20 @@ class SafeErrorMapper:
             host_method = data.get("host_method")
             if isinstance(host_method, str) and host_method:
                 extra["host_method"] = host_method[:_MAX]
-        retryable = False if code is ErrorCode.HOST_ERROR else None
+        expected = data.get("expected")
+        if isinstance(expected, dict):
+            extra["expected"] = expected
+        if "received" in data:
+            extra["received"] = data["received"]
+        # HOST_ERROR is the contract's `depends` code: the server decides (transient COM codes can be
+        # retryable), so its flag passes through when present; every other code takes the contract rule.
+        server_retryable = data.get("retryable")
+        if code is ErrorCode.HOST_ERROR and isinstance(server_retryable, bool):
+            retryable: bool | None = server_retryable
+        elif code is ErrorCode.HOST_ERROR:
+            retryable = False
+        else:
+            retryable = None
         return ContractError(code, shown, retryable=retryable, **extra).detail
 
 
@@ -244,6 +270,18 @@ class SafeMcpSession:
             raise ContractError(ErrorCode.CONFLICT, "the saved file's hash differs from the record")
         return await self.open_model(copy_path, instance, observed_at)
 
+    async def reopen(self, instance: OpenedInstance, copy_path: Path, saved_sha256: str) -> OpenedInstance:
+        """Reopen the working-copy path on an already-bound instance this session does not own (lane 17).
+
+        A fresh port on a resume reloads the instance record its predecessor persisted; when that
+        host still lives, the restore reopens the copy on it directly instead of launching anew
+        (the launch identification would refuse the not-new pid). A changed file is refused first.
+        """
+        if hashlib.sha256(copy_path.read_bytes()).hexdigest() != saved_sha256:
+            raise ContractError(ErrorCode.CONFLICT, "the saved file's hash differs from the record")
+        await self._call("safe_open_model", {"op_id": self._ids.new_ulid(), "path": str(copy_path)}, CallEffect.WRITE)
+        return instance
+
     async def save(self) -> dict[str, Any]:
         """Save the bound model with a fresh ledger `op_id` passed through (AC8)."""
         op_id = self._ids.new_ulid()
@@ -279,7 +317,17 @@ class SafeMcpSession:
 
     def _fail(self, tool: str, effect: CallEffect, reply: ErrorReply, op_id: str) -> NoReturn:
         detail = SafeErrorMapper(self._ids).map(reply, effect=effect, tool=tool, op_id=op_id)
-        names = ("incident_id", "host_code", "host_method", "precondition", "hint", "field", "op_id")
+        names = (
+            "incident_id",
+            "host_code",
+            "host_method",
+            "precondition",
+            "hint",
+            "field",
+            "op_id",
+            "expected",
+            "received",
+        )
         extra = {name: getattr(detail, name) for name in names if getattr(detail, name) is not None}
         raise ContractError(detail.code, detail.message, retryable=detail.retryable, **extra)
 
@@ -296,12 +344,16 @@ def _section(body: Mapping[str, Any], *, tool: str, name: str, ids: IdSource) ->
 
 
 def _bound_pid(info: Mapping[str, Any]) -> int:
-    """The one bound pid of `safe_get_server_info`; `CONFLICT` unless exactly one integer pid is bound."""
+    """The one bound pid of `safe_get_server_info`; `CONFLICT` unless exactly one positive pid is bound.
+
+    The real server reports `pid: 0` when no pid is known (lane 12, review section 8); 0 is not a
+    process id, so it is unusable like any other non-integer.
+    """
     running = info.get("running_instances")
     if not isinstance(running, list) or len(running) != 1:
         raise ContractError(ErrorCode.CONFLICT, "launched instance not identified: no single bound instance")
     pid = running[0].get("pid") if isinstance(running[0], dict) else None
-    if not isinstance(pid, int) or isinstance(pid, bool):
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         raise ContractError(ErrorCode.CONFLICT, "launched instance not identified: the bound pid is unusable")
     return pid
 

@@ -18,7 +18,9 @@ recorded pre-image, never a fresh post-write read. Host error replies map throug
 pass through the T6 `_item` conversion unchanged).
 """
 
+import hashlib
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any, Literal, cast
 
 from eng_contract.canonical import payload_sha256
@@ -59,9 +61,15 @@ from eng_harness.adapters._toolport import (
 from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
 from eng_harness.adapters.safe_mcp._analysis import _bad as _analysis_bad
 from eng_harness.adapters.safe_mcp._analysis import _flag, map_analysis_case
-from eng_harness.adapters.safe_mcp._checks import SafeLoadChecker, index_assigned
+from eng_harness.adapters.safe_mcp._checks import (
+    _JOINT_LOAD_FIELDS,
+    _JOINT_LOADS_TABLE,
+    _TABLE_TOOL,
+    SafeLoadChecker,
+    index_punch_dims,
+)
 from eng_harness.adapters.safe_mcp._edits import _item, _prepare_combinations, _prepare_joint_loads, combo_name
-from eng_harness.adapters.safe_mcp._errors import SafeErrorMapper, page_items, parse_safe_error_reply
+from eng_harness.adapters.safe_mcp._errors import SafeErrorMapper, page_items, parse_safe_error_reply, success_body
 from eng_harness.adapters.safe_mcp._read_state_tool import READ_TOOLS, ModelArgs
 from eng_harness.adapters.safe_mcp._reconcile import SafeReconciler, reconcile_answer
 from eng_harness.adapters.safe_mcp._results import (
@@ -195,14 +203,80 @@ def tool_allowlist() -> Allowlist:
 
 def _raised(detail: ErrorDetail) -> ContractError:
     """The `ContractError` of a mapped host failure (the generic port's read path)."""
-    names = ("incident_id", "host_code", "host_method", "precondition", "field")
+    names = ("incident_id", "host_code", "host_method", "precondition", "field", "expected", "received")
     extra = {name: value for name in names if (value := getattr(detail, name)) is not None}
     return ContractError(detail.code, detail.message, retryable=detail.retryable, **extra)
+
+
+def _file_facts(path: Path | None) -> dict[str, JsonValue] | None:
+    """The facts of one model file: existence, size, SHA-256 and mtime (ns); `None` when unprobeable."""
+    if path is None:
+        return None
+    try:
+        stats = path.stat()
+    except OSError:
+        return {"exists": False, "size": None, "sha256": None, "mtime_ns": None}
+    try:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+    # mtime as a string: nanosecond counts exceed the JSON safe-integer range the store enforces.
+    return {"exists": True, "size": stats.st_size, "sha256": digest, "mtime_ns": str(stats.st_mtime_ns)}
+
+
+def _file_outcome(before: Any, now: dict[str, JsonValue] | None) -> str | None:
+    """`applied`/`not_applied` from a save's file facts against its pre-image; `None` when unverifiable.
+
+    An unchanged file is a save that did not happen; a changed existing file (or a created one) is a
+    save that did; a vanished file proves neither.
+    """
+    if not isinstance(before, dict) or now is None:
+        return None
+    if before == now:
+        return "not_applied"
+    if now.get("exists") is True:
+        return "applied"
+    return None
 
 
 def _untracked(model_id: str) -> int | None:
     """The revision of no model: the references of a lost write are read for their values."""
     return None
+
+
+async def _paged_punch_dims(read: HostRead) -> dict[tuple[str, str], tuple[float | None, float | None]]:
+    """Every punch dimension through the port's parsed-body read, paged from the joint-loads table.
+
+    The assigned-loads reply carries no dimensions on the real server, so the pre-write snapshot
+    reads them from `safe_read_table` like the checker's read-back does.
+    """
+    found: dict[tuple[str, str], tuple[float | None, float | None]] = {}
+    offset = 0
+    while True:
+        body = await read(
+            _TABLE_TOOL,
+            {
+                "table_key": _JOINT_LOADS_TABLE,
+                "fields": list(_JOINT_LOAD_FIELDS),
+                "offset": offset,
+                "limit": _PAGE_LIMIT,
+            },
+            CallEffect.READ,
+        )
+        data = body["data"]
+        rows = data.get("rows")
+        if body.get("complete") is False:
+            received = len(rows) if isinstance(rows, list) else 0
+            raise ContractError(
+                ErrorCode.LIMIT_EXCEEDED, f"{_TABLE_TOOL}: the host page is incomplete", received=received
+            )
+        found.update(index_punch_dims(rows, data.get("column_units")))
+        summary = body.get("summary")
+        if not isinstance(summary, dict) or summary.get("truncated") is not True:
+            return found
+        if not rows:
+            _results_bad(_TABLE_TOOL, "rows", "the host truncated a page without rows")
+        offset += len(rows)
 
 
 async def _paged_items(read: HostRead, tool: str, arguments: dict[str, Any]) -> list[dict[str, Any]]:
@@ -278,23 +352,29 @@ class _SafeReconciler:
     Joint loads reuse `_checks.compare_row` with the durable ledger pre-image and the frozen basis
     tolerance; combinations read back from `safe_list_load_combinations`. `tolerance` resolves the
     basis field `checks.readback_relative_tolerance_ratio` (`None` keeps T7's missing-tolerance
-    behavior: the row is `unknown`, never repeated).
+    behavior: the row is `unknown`, never repeated). A save is verified by the file itself (lane 12,
+    review 7.1): the real server reconciles a completed `safe_save_model` as `undetermined`, so its
+    non-`applied` answers never decide a file write alone — the model file's facts against the
+    recorded pre-image do, and an unverifiable file is `unknown` for the engineer.
     """
 
-    def __init__(self, *, tolerance: Callable[[], float | None], ids: IdSource) -> None:
-        self._tolerance, self._ids = tolerance, ids
+    def __init__(
+        self,
+        *,
+        tolerance: Callable[[], float | None],
+        ids: IdSource,
+        model_file: Callable[[str], Path | None] | None = None,
+    ) -> None:
+        self._tolerance, self._ids, self._model_file = tolerance, ids, model_file
 
     async def observe(self, lost: LostWrite, read: HostRead) -> dict[str, JsonValue] | None:
         """The pre-write snapshot of the write's rows, or `None` when the tool has no read-back."""
         if isinstance(lost.model, AssignJointLoadsArgs):
-            by_key = index_assigned(await _paged_items(read, _ASSIGNED_TOOL, {"object_type": "point"}))
+            by_dims = await _paged_punch_dims(read)
             snapshot: dict[str, JsonValue] = {}
             for row in lost.model.loads:
-                got = by_key.get((row.joint, row.pattern))
-                dims: list[JsonValue] = [
-                    _dim(None if got is None else got.get("x_dim_mm")),
-                    _dim(None if got is None else got.get("y_dim_mm")),
-                ]
+                found_dims = by_dims.get((row.joint, row.pattern), (None, None))
+                dims: list[JsonValue] = [_dim(found_dims[0]), _dim(found_dims[1])]
                 if row.joint not in snapshot:
                     snapshot[row.joint] = {}
                 nested = snapshot[row.joint]
@@ -312,6 +392,9 @@ class _SafeReconciler:
                         "components": cast("list[JsonValue]", [list(part) for part in found[1][1]]),
                     }
             return combos
+        if isinstance(lost.model, SaveModelArgs) and self._model_file is not None:
+            facts = _file_facts(self._model_file(lost.model.model))
+            return facts
         return None
 
     async def decide(
@@ -335,32 +418,67 @@ class _SafeReconciler:
                     "evidence": list(result.evidence),
                 },
             )
-        try:
-            body = await read(_RECONCILE_TOOL, {"op_id": op_id}, CallEffect.READ)
-        except ContractError as error:
-            if error.detail.code is not ErrorCode.NOT_FOUND:
-                raise
-            missing = _missing_keys(lost)
-            return Decision(
-                outcome="not_applied",
-                evidence={
-                    "status": "NOT_FOUND",
-                    "op_id": op_id,
-                    "missing": list(missing),
-                    "server_evidence": [f"{_RECONCILE_TOOL} reports NOT_FOUND for op_id {op_id!r}"],
-                },
-                missing=missing,
-            )
+        body: dict[str, Any]
+        if host_call is not None:
+            # The raw path (as the T7 reconciler reads it): the parsed-body read cannot see the
+            # server's NOT_FOUND envelope, which `parse_reply` reports as UNEXPECTED_REPLY.
+            raw = dict(await host_call(_RECONCILE_TOOL, {"op_id": op_id}, CallEffect.READ))
+            if (reply := parse_safe_error_reply(raw)) is not None:
+                if reply.code == "NOT_FOUND":
+                    return self._not_found(lost, op_id)
+                detail = SafeErrorMapper(self._ids).map(
+                    reply, effect=CallEffect.READ, tool=_RECONCILE_TOOL, op_id=op_id
+                )
+                raise _raised(detail)
+            body = success_body(raw, tool=_RECONCILE_TOOL)
+        else:
+            try:
+                body = await read(_RECONCILE_TOOL, {"op_id": op_id}, CallEffect.READ)
+            except ContractError as error:
+                if error.detail.code is not ErrorCode.NOT_FOUND:
+                    raise
+                return self._not_found(lost, op_id)
         status, lines = reconcile_answer(body)
         evidence: dict[str, JsonValue] = {"status": status, "op_id": op_id, "server_evidence": list(lines)}
         if status == "applied":
             return Decision(outcome="applied", evidence=evidence)
+        if isinstance(lost.model, SaveModelArgs):
+            return self._decide_save(lost, evidence)
         if status == "not_applied":
             missing = _missing_keys(lost)
             return Decision(outcome="not_applied", evidence={**evidence, "missing": list(missing)}, missing=missing)
         if isinstance(lost.model, DefineLoadCombinationsArgs):
             return await self._decide_combos(lost.model, read, evidence)
         return Decision(outcome="unknown", evidence=evidence)
+
+    def _not_found(self, lost: LostWrite, op_id: str) -> Decision:
+        """The server never journaled `op_id`: a save still verifies by its file (review 7.1)."""
+        evidence: dict[str, JsonValue] = {
+            "status": "NOT_FOUND",
+            "op_id": op_id,
+            "server_evidence": [f"{_RECONCILE_TOOL} reports NOT_FOUND for op_id {op_id!r}"],
+        }
+        if isinstance(lost.model, SaveModelArgs):
+            return self._decide_save(lost, evidence)
+        missing = _missing_keys(lost)
+        return Decision(outcome="not_applied", evidence={**evidence, "missing": list(missing)}, missing=missing)
+
+    def _decide_save(self, lost: LostWrite, evidence: dict[str, JsonValue]) -> Decision:
+        """A save's outcome from the model file itself against its recorded pre-image (review 7.1).
+
+        The server's non-`applied` answers for file writes are wrong on the real server (a completed
+        save reconciles `undetermined`), so they never repeat a file write alone: an unchanged file
+        is `not_applied`, a changed one `applied`, and an unverifiable one `unknown`.
+        """
+        if not isinstance(lost.model, SaveModelArgs):  # narrowed by both callers
+            return Decision(outcome="unknown", evidence=evidence)
+        now = _file_facts(self._model_file(lost.model.model)) if self._model_file is not None else None
+        outcome = _file_outcome(lost.pre_image if lost.known else None, now)
+        probed: dict[str, JsonValue] = {"file_before": lost.pre_image if lost.known else None, "file_now": now}
+        if outcome is None:
+            return Decision(outcome="unknown", evidence={**evidence, **probed})
+        outcome_literal: Literal["applied", "not_applied"] = "applied" if outcome == "applied" else "not_applied"
+        return Decision(outcome=outcome_literal, evidence={**evidence, **probed})
 
     async def _decide_combos(
         self, args: DefineLoadCombinationsArgs, read: HostRead, evidence: dict[str, JsonValue]
@@ -519,9 +637,9 @@ def _soil_reader(args: GetSoilPressuresArgs, reply: dict[str, Any]) -> dict[str,
     rows = [map_soil_row(row, cases=cases, combos=combos) for row in items]
     seen: set[tuple[str | None, str | None, str, str | None]] = set()
     for row in rows:
-        key = (row.area, row.joint, row.case.case, row.step_type)
+        key = (row.area, row.joint, row.case.case, row.case.step)
         if key in seen:
-            _results_bad(_SOIL, "items", f"the (area, joint, case, step_type) key is not unique: {key!r}")
+            _results_bad(_SOIL, "items", f"the (area, joint, case, step) key is not unique: {key!r}")
         seen.add(key)
     pressures = [row.pressure_kpa for row in rows]
     payload = SafeSoilPressures(
@@ -585,13 +703,16 @@ class SafeToolPort(AdapterToolPort):
         tolerance: Callable[[], float | None] | None = None,
         errors: SafeErrorMapper | None = None,
         reconciler: _SafeReconciler | None = None,
+        model_file: Callable[[str], Path | None] | None = None,
         **wiring: Any,
     ) -> None:  # fmt: skip
         self._mapper = errors if errors is not None else SafeErrorMapper(ids)
         self._tolerance = tolerance
         readers = cast("dict[str, Reader]", RESULT_READERS)
         if reconciler is None:
-            reconciler = _SafeReconciler(tolerance=tolerance if tolerance is not None else (lambda: None), ids=ids)
+            reconciler = _SafeReconciler(
+                tolerance=tolerance if tolerance is not None else (lambda: None), ids=ids, model_file=model_file
+            )
         super().__init__(
             allowlist=tool_allowlist(), config=config, server=server, caller=caller, binder=binder,
             store=store, ledger=ledger, clock=clock, ids=ids, check=check, arg_models=_ARG_MODELS,

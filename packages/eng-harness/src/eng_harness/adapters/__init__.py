@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import importlib
 import importlib.resources
+import json
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -61,6 +62,7 @@ from eng_harness.adapters.revit._toolport import _WRITE_RESULT, RevitToolPort
 from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
 from eng_harness.adapters.safe_mcp._checks import invoke_tool as _safe_invoke_tool
 from eng_harness.adapters.safe_mcp._checks import map_check_issues as _safe_map_check_issues
+from eng_harness.adapters.safe_mcp._checks import read_area_details as _safe_read_area_details
 from eng_harness.adapters.safe_mcp._checks import soil_issues as _safe_soil_issues
 from eng_harness.adapters.safe_mcp._errors import SafeErrorMapper
 from eng_harness.adapters.safe_mcp._session_ops import OpenedInstance as _SafeOpenedInstance
@@ -101,7 +103,13 @@ from eng_harness.servers import (
     platform_inspector,
     platform_launcher,
 )
-from eng_harness.servers._buildcheck import Observed, check_generic_build
+from eng_harness.servers._buildcheck import (
+    Observed,
+    check_generic_build,
+    observe_checkout,
+    requires_standalone_checkout,
+    standalone_checkout,
+)
 from eng_harness.servers._guard import ProcessGuard, StartedInstance
 from eng_harness.servers._hostlock import HostLocks, default_lock_dir
 from eng_harness.servers._launcher import ProcessLauncher
@@ -392,6 +400,37 @@ class _EtabsBinder:
         return None if state is None else state.revision
 
 
+def _opened_row(instance: Any) -> dict[str, Any]:
+    """One opened-instance record of a run host port's persisted state (lane 17)."""
+    return {
+        "instance_id": instance.instance_id,
+        "pid": instance.pid,
+        "started_at": instance.started_at,
+        "observed_at": str(instance.observed_at),
+        "exe_name": instance.exe_name,
+        "session": instance.session,
+        "visible": instance.visible,
+    }
+
+
+def _opened_from_row(row: Any, factory: Any) -> Any | None:
+    """Rebuild an opened instance from its persisted row, unowned (session `-1`); `None` when unusable."""
+    if not isinstance(row, dict):
+        return None
+    try:
+        return factory(
+            instance_id=str(row["instance_id"]),
+            pid=int(row["pid"]),
+            started_at=str(row["started_at"]),
+            observed_at=Timestamp(str(row["observed_at"])),
+            exe_name=str(row["exe_name"]),
+            session=-1,
+            visible=bool(row.get("visible", False)),
+        )
+    except KeyError, TypeError, ValueError:
+        return None
+
+
 class SapRunHostPort:
     """Run HostPort glue over the SAP session and state reader (spec 0018 AC24)."""
 
@@ -415,7 +454,7 @@ class SapRunHostPort:
     ) -> None:
         self._identity, self._states, self._sessions, self._ids = identity, states, sessions, ids
         self._clock, self._server, self._host_key, self._locks = clock, server, config.host_key, locks
-        self._store, self._check = store, check
+        self._store, self._check, self._run_dir = store, check, run_dir
         self._files = {key: path.resolve() for key, path in files.items()}
         self._opened: dict[str, WorkingCopy] = {}
         self._bound: dict[str, OpenedInstance] = {}
@@ -435,6 +474,64 @@ class SapRunHostPort:
             return result.model_dump(by_alias=True, mode="json")
 
         self._reader = SapMcpStateReader(call=call, ids=ids)
+        self._load_run_state()
+
+    def _persist_state(self) -> None:
+        """Journal the copy bindings for a fresh port on a resume (cf. CSI `AdapterHostPort._persist`)."""
+        path = self._run_dir / "adapter" / "sap_state.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(
+                {
+                    "files": {key: str(item) for key, item in self._files.items()},
+                    "bound": {key: _opened_row(item) for key, item in self._bound.items()},
+                    "opened": {
+                        key: {
+                            "path": str(item.path),
+                            "units": item.units,
+                            "server_model_id": item.server_model_id,
+                            "instance": _opened_row(item.instance),
+                        }
+                        for key, item in self._opened.items()
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    def _load_run_state(self) -> None:
+        """Reload the bindings an earlier port persisted (constructor files win; instances rebuilt unowned)."""
+        path = self._run_dir / "adapter" / "sap_state.json"
+        if not path.is_file():
+            return
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        except OSError, ValueError:
+            return
+        if not isinstance(saved, dict):
+            return
+        files = saved.get("files")
+        if isinstance(files, dict):
+            for key, item in files.items():
+                if isinstance(item, str):
+                    self._files.setdefault(key, Path(item).resolve())
+        bound = saved.get("bound")
+        if isinstance(bound, dict):
+            for key, row in bound.items():
+                if (instance := _opened_from_row(row, OpenedInstance)) is not None:
+                    self._bound[key] = instance
+        opened = saved.get("opened")
+        if isinstance(opened, dict):
+            for key, row in opened.items():
+                if not isinstance(row, dict):
+                    continue
+                instance = _opened_from_row(row.get("instance"), OpenedInstance)
+                if instance is None:
+                    continue
+                self._opened[key] = WorkingCopy(
+                    path=Path(str(row["path"])), instance=instance,
+                    units=str(row["units"]), server_model_id=str(row["server_model_id"]),
+                )  # fmt: skip
 
     async def preflight(self, min_builds: Mapping[str, str]) -> list[ServerCheck]:
         return await self._sessions.preflight(min_builds)
@@ -464,6 +561,7 @@ class SapRunHostPort:
         self._bound["__host__"] = opened.instance
         self._opened[copy_key] = opened
         self._files[copy_key] = opened.path
+        self._persist_state()
         return f"{model_key}@copy"
 
     async def ensure_launched(self) -> OpenedInstance:
@@ -572,6 +670,7 @@ class SapRunHostPort:
         )
         self._bound[model_key] = instance
         self._bound["__host__"] = instance
+        self._persist_state()
         return HostInstance(
             instance_id=instance.instance_id,
             pid=instance.pid,
@@ -655,7 +754,7 @@ class SafeRunHostPort:
     ) -> None:
         self._identity, self._states, self._sessions, self._ids = identity, states, sessions, ids
         self._clock, self._server, self._host_key, self._locks = clock, server, config.host_key, locks
-        self._store, self._check = store, check
+        self._store, self._check, self._run_dir = store, check, run_dir
         self._files = {key: path.resolve() for key, path in files.items()}
         self._opened: dict[str, _SafeWorkingCopy] = {}
         self._bound: dict[str, _SafeOpenedInstance] = {}
@@ -675,6 +774,64 @@ class SafeRunHostPort:
 
         self._call = call
         self._reader = SafeStateReader(call=call, ids=ids)
+        self._load_run_state()
+
+    def _persist_state(self) -> None:
+        """Journal the copy bindings for a fresh port on a resume (cf. CSI `AdapterHostPort._persist`)."""
+        path = self._run_dir / "adapter" / "safe_state.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(
+                {
+                    "files": {key: str(item) for key, item in self._files.items()},
+                    "bound": {key: _opened_row(item) for key, item in self._bound.items()},
+                    "opened": {
+                        key: {
+                            "path": str(item.path),
+                            "units": item.units,
+                            "server_model_id": item.server_model_id,
+                            "instance": _opened_row(item.instance),
+                        }
+                        for key, item in self._opened.items()
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    def _load_run_state(self) -> None:
+        """Reload the bindings an earlier port persisted (constructor files win; instances rebuilt unowned)."""
+        path = self._run_dir / "adapter" / "safe_state.json"
+        if not path.is_file():
+            return
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        except OSError, ValueError:
+            return
+        if not isinstance(saved, dict):
+            return
+        files = saved.get("files")
+        if isinstance(files, dict):
+            for key, item in files.items():
+                if isinstance(item, str):
+                    self._files.setdefault(key, Path(item).resolve())
+        bound = saved.get("bound")
+        if isinstance(bound, dict):
+            for key, row in bound.items():
+                if (instance := _opened_from_row(row, _SafeOpenedInstance)) is not None:
+                    self._bound[key] = instance
+        opened = saved.get("opened")
+        if isinstance(opened, dict):
+            for key, row in opened.items():
+                if not isinstance(row, dict):
+                    continue
+                instance = _opened_from_row(row.get("instance"), _SafeOpenedInstance)
+                if instance is None:
+                    continue
+                self._opened[key] = _SafeWorkingCopy(
+                    path=Path(str(row["path"])), instance=instance,
+                    units=str(row["units"]), server_model_id=str(row["server_model_id"]),
+                )  # fmt: skip
 
     async def preflight(self, min_builds: Mapping[str, str]) -> list[ServerCheck]:
         return await self._sessions.preflight(min_builds)
@@ -702,6 +859,7 @@ class SafeRunHostPort:
         self._bound["__host__"] = opened.instance
         self._opened[copy_key] = opened
         self._files[copy_key] = opened.path
+        self._persist_state()
         return f"{model_key}@copy"
 
     async def ensure_launched(self) -> _SafeOpenedInstance:
@@ -751,8 +909,7 @@ class SafeRunHostPort:
         started = self._clock.now()
         reply = await _safe_invoke_tool(self._call, self._ids, "safe_check_model", {})
         issues = _safe_map_check_issues(reply["data"].get("issues"))
-        details = await _safe_invoke_tool(self._call, self._ids, "safe_get_area_details", {})
-        issues.extend(_safe_soil_issues(details["data"].get("items")))
+        issues.extend(_safe_soil_issues(await _safe_read_area_details(self._call, self._ids)))
         status = await _safe_invoke_tool(self._call, self._ids, "safe_get_model_status", {})
         if status["data"].get("locked") is True:
             issues.append(
@@ -807,11 +964,14 @@ class SafeRunHostPort:
         return UnitsState(loaded=True, ok=present == expected, present=present, expected=expected)
 
     async def restore(self, model_key: str, saved: SavedModel) -> HostInstance:
-        instance = await self._session.restore(
-            self._files[model_key], saved.file_sha256, self._bound.get(model_key), self._clock.now()
-        )
+        bound = self._bound.get(model_key)
+        if bound is not None and self._session.alive(bound) and not self._session.owns(bound):
+            instance = await self._session.reopen(bound, self._files[model_key], saved.file_sha256)
+        else:
+            instance = await self._session.restore(self._files[model_key], saved.file_sha256, bound, self._clock.now())
         self._bound[model_key] = instance
         self._bound["__host__"] = instance
+        self._persist_state()
         return HostInstance(
             instance_id=instance.instance_id,
             pid=instance.pid,
@@ -821,6 +981,10 @@ class SafeRunHostPort:
 
     def model_files(self, model_key: str) -> tuple[Path, ...]:
         return (self._files[model_key],)
+
+    def model_path(self, model_key: str) -> Path | None:
+        """The file behind `model_key` (a working copy included), or `None` when the run holds none."""
+        return self._files.get(model_key)
 
     async def started_instances(self, host_key: str) -> list[HostInstance]:
         if host_key != self._host_key:
@@ -850,6 +1014,10 @@ class _SafeBinder:
 
     def __init__(self, host: SafeRunHostPort, states: ModelStateStore, host_key: str, product: str) -> None:
         self._host, self._states, self._host_key, self._product = host, states, host_key, product
+
+    def model_file(self, model_key: str) -> Path | None:
+        """The file behind `model_key`, for the tool port's save verification (lane 12, review 7.1)."""
+        return self._host.model_path(model_key)
 
     async def binding(self, host_key: str, model: str | None, descriptor: ToolDescriptor) -> Binding:
         del descriptor
@@ -1046,10 +1214,11 @@ class _GenericRunHostPort:
         command: str,
         ids: IdSource,
         pin: BuildPin,
+        args: tuple[str, ...] = (),
     ) -> None:
         self._profile, self._server, self._role = profile, server, role
         self._servers, self._command, self._ids = servers, command, ids
-        self._pin = pin
+        self._pin, self._args = pin, args
 
     async def preflight(self, min_builds: Mapping[str, str]) -> list[ServerCheck]:
         """The generic build check against the profile pin, over the live tool list and server info."""
@@ -1080,7 +1249,17 @@ class _GenericRunHostPort:
             tools={tool.name: tool.input_schema for tool in listed},
             status={},
         )
-        return [check_generic_build(self._server, self._profile.build_expectation(), seen)]
+        # Lane 20: an owner-pinned profile also pins the `--project`/entry-point checkout,
+        # fail closed when the section must name one but named none; a third-party profile
+        # pins no commit and is unaffected, and an interpreter section keeps today's check.
+        expectation = self._profile.build_expectation()
+        checkout = None
+        fail_closed = False
+        if expectation.server_commit is not None and expectation.uv_lock_sha256 is not None:
+            path = standalone_checkout(self._command, self._args)
+            checkout = observe_checkout(path) if path is not None else None
+            fail_closed = requires_standalone_checkout(self._command, self._args)
+        return [check_generic_build(self._server, expectation, seen, checkout, fail_closed=fail_closed)]
 
     def session_epoch(self, host_key: str) -> int:
         return self._servers.session_epoch(host_key)
@@ -1641,8 +1820,10 @@ def build_ports(
             check=check,
         )
         host_port = safe_host
+        safe_binder = _SafeBinder(safe_host, states, section.host_key, product)
         safe_tool = SafeToolPort(
-            binder=_SafeBinder(safe_host, states, section.host_key, product),
+            binder=safe_binder,
+            model_file=safe_binder.model_file,
             config=config,
             server=name,
             caller=servers,
@@ -1722,6 +1903,7 @@ def build_ports(
             command=section.command,
             ids=ids,
             pin=section.build,
+            args=section.args,
         )
         if generic_profile.session is None:
             generic_host: HostPort = gap_host

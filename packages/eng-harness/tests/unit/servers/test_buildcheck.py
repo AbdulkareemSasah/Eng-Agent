@@ -553,6 +553,77 @@ def test_safe_mcp_fingerprint() -> None:
     assert "commit" in wrong_commit.reason.lower()
 
 
+def test_safe_mcp_pins() -> None:
+    """Lane 12 (spec 0017 section 4.1, AC4): the safe-mcp build check names the first cause of a mismatch
+    (checkout HEAD, the uv.lock hash, the server version, the tool list, the fingerprint, then the
+    `safe_get_server_info` facts: connected, pinned server version, forbidden toolsets), labels the build
+    with the commit and lock hash, and with no checkout (the installed-package form) runs the shared checks."""
+    from eng_harness.servers._buildcheck import CheckoutObserved, check_safe_mcp_build, safe_checkout_path
+
+    tools: dict[str, Any] = {
+        "safe_get_server_info": {"type": "object"},
+        "safe_get_model_status": {"type": "object"},
+    }
+    pin = _safe_pin()
+    want = BuildExpectation(
+        sasaah_commit=_SAFE_COMMIT,
+        also_tested_commits=(),
+        tool_fingerprint=tool_list_fingerprint(tools),
+        tool_names=frozenset(tools),
+        product="SAFE",
+        status_tool="safe_get_server_info",
+    )
+    good_status = {
+        "ok": True,
+        "data": {
+            "server_name": "safe-mcp",
+            "server_version": _SAFE_VERSION,
+            "connected": True,
+            "enabled_toolsets": ["core", "read", "file"],
+        },
+    }
+    seen = Observed(
+        exe_sha256="",
+        server_info=types.Implementation(name="safe-mcp", version=_SAFE_VERSION),
+        tools=tools,
+        status=good_status,
+    )
+    checkout = CheckoutObserved(head=_SAFE_COMMIT, lock_sha256=_SAFE_LOCK, years=frozenset())
+    ok = check_safe_mcp_build("safe", pin, want, seen, checkout)
+    assert ok.ok is True
+    assert ok.reason is None
+    assert ok.build == f"{_SAFE_COMMIT[:12]}+{_SAFE_LOCK[:12]}"
+
+    def failed_status(**data: Any) -> Observed:
+        return replace(seen, status={"ok": True, "data": {**good_status["data"], **data}})
+
+    mismatches: list[tuple[str, CheckoutObserved, Observed, str]] = [
+        ("HEAD", replace(checkout, head=OTHER_COMMIT), seen, "head"),
+        ("no .git", replace(checkout, head=None), seen, ".git"),
+        ("uv.lock", replace(checkout, lock_sha256="0" * 64), seen, "uv.lock"),
+        ("disconnected", checkout, failed_status(connected=False), "connected"),
+        ("status version", checkout, failed_status(server_version="0.2.0"), "server_version"),
+        ("plans toolset", checkout, failed_status(enabled_toolsets=["core", "plans"]), "plans"),
+        ("view toolset", checkout, failed_status(enabled_toolsets=["core", "view"]), "view"),
+    ]
+    for label, observed_checkout, observed_server, keyword in mismatches:
+        failed = check_safe_mcp_build("safe", pin, want, observed_server, observed_checkout)
+        assert failed.ok is False, label
+        assert failed.reason is not None, label
+        assert keyword in failed.reason.lower(), label
+    stale = replace(want, tool_fingerprint="0" * 64)
+    failed = check_safe_mcp_build("safe", pin, stale, seen, checkout)
+    assert failed.ok is False
+    assert failed.reason is not None
+    assert "fingerprint" in failed.reason.lower()
+    # No checkout (installed-package form): the shared checks still run.
+    assert check_safe_mcp_build("safe", pin, want, seen, None).ok is True
+    # The checkout is the `--project` value of `uv run --project <checkout> safe-mcp`, either spelling.
+    assert safe_checkout_path(("run", "--project", "/srv/safe-mcp", "safe-mcp")) == Path("/srv/safe-mcp")
+    assert safe_checkout_path(("run", "--project=/srv/safe-mcp", "safe-mcp")) == Path("/srv/safe-mcp")
+    assert safe_checkout_path(("safe-mcp", "--host-mode", "launch")) is None
+
+
 def test_idea_status_flags() -> None:
     """AC3: IDEA build check requires idea_status.read_only and script_enabled false; idea_run_script listed fails."""
     from eng_harness.adapters.idea import idea_allowlist
@@ -890,3 +961,346 @@ def test_sap2000_mcp_pins() -> None:
     assert sap2000_checkout_path(("run", "--project", "/srv/sap2000-mcp", "sap2000-mcp")) == Path("/srv/sap2000-mcp")
     assert sap2000_checkout_path(("run", "--project=/srv/sap2000-mcp", "sap2000-mcp")) == Path("/srv/sap2000-mcp")
     assert sap2000_checkout_path(("sap2000-mcp", "--host-mode", "launch")) is None
+
+
+def _entry_point_checkout(base: Path, entry_name: str = "safe-mcp.exe") -> tuple[Path, Path, str, str]:
+    """A throwaway git checkout holding `uv.lock` and an installed entry point in its `.venv`."""
+    from helpers.tasklog_git import git
+
+    base.mkdir(parents=True)
+    (base / "uv.lock").write_bytes(b"# standalone uv.lock fixture\n")
+    identity = ("-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
+    git(base, *identity, "init", "-q")
+    git(base, *identity, "add", "uv.lock")
+    git(base, *identity, "commit", "-q", "-m", "pin")
+    head = git(base, *identity, "rev-parse", "HEAD").strip()
+    lock = hashlib.sha256((base / "uv.lock").read_bytes()).hexdigest()
+    entry = base / ".venv" / "Scripts" / entry_name
+    entry.parent.mkdir(parents=True)
+    entry.write_bytes(b"")
+    return base, entry, head, lock
+
+
+def test_standalone_checkout_from_the_installed_entry_point(tmp_path: Path) -> None:
+    """Lane 20: naming `<checkout>/.venv/Scripts/safe-mcp.exe` must not skip the checkout pin check —
+    the helper finds the checkout, `--project` still wins, and a tool outside any checkout has none."""
+    from eng_harness.servers._buildcheck import (
+        check_safe_mcp_build,
+        check_sap2000_mcp_build,
+        observe_checkout,
+        safe_checkout_path,
+        sap2000_checkout_path,
+        standalone_checkout,
+    )
+
+    checkout, entry, head, lock = _entry_point_checkout(tmp_path / "checkout")
+    found = standalone_checkout(str(entry), ())
+    assert found == checkout.resolve()
+    assert safe_checkout_path((), str(entry)) == checkout.resolve()
+    assert sap2000_checkout_path((), str(entry)) == checkout.resolve()
+    # `--project` wins when both forms are present, in either spelling.
+    other = tmp_path / "other-checkout"
+    assert standalone_checkout(str(entry), ("run", "--project", str(other), "safe-mcp")) == other
+    assert standalone_checkout(str(entry), ("run", f"--project={other}", "safe-mcp")) == other
+    assert safe_checkout_path(("run", "--project", str(other), "safe-mcp"), str(entry)) == other
+    # An entry point outside any checkout (and a plain file) names no checkout.
+    outside = tmp_path / "elsewhere" / ".venv" / "Scripts" / "safe-mcp.exe"
+    outside.parent.mkdir(parents=True)
+    outside.write_bytes(b"")
+    assert standalone_checkout(str(outside), ()) is None
+    assert safe_checkout_path((), str(outside)) is None
+    plain = tmp_path / "tool.exe"
+    plain.write_bytes(b"")
+    assert standalone_checkout(str(plain), ()) is None
+    # The venv interpreter itself (`sys.executable`) is not an installed entry point.
+    interpreter = checkout / ".venv" / "Scripts" / "python.exe"
+    interpreter.write_bytes(b"")
+    assert standalone_checkout(str(interpreter), ()) is None
+    assert safe_checkout_path((), str(interpreter)) is None
+
+    observed = observe_checkout(checkout)
+    assert (observed.head, observed.lock_sha256) == (head, lock)
+
+    safe_pin = BuildPin(server_commit=head, uv_lock_sha256=lock, version=_SAFE_VERSION)
+    safe_pin = safe_pin.model_copy(
+        update={"sasaah_commit": safe_pin.server_commit, "server_info_version": safe_pin.version}
+    )
+    safe_tools: dict[str, Any] = {
+        "safe_get_server_info": {"type": "object"},
+        "safe_get_model_status": {"type": "object"},
+    }
+    safe_want = BuildExpectation(
+        sasaah_commit=head,
+        also_tested_commits=(),
+        tool_fingerprint=tool_list_fingerprint(safe_tools),
+        tool_names=frozenset(safe_tools),
+        product="SAFE",
+        status_tool="safe_get_server_info",
+    )
+    safe_seen = Observed(
+        exe_sha256="",
+        server_info=types.Implementation(name="safe-mcp", version=_SAFE_VERSION),
+        tools=safe_tools,
+        status={
+            "ok": True,
+            "data": {
+                "server_name": "safe-mcp",
+                "server_version": _SAFE_VERSION,
+                "connected": True,
+                "enabled_toolsets": ["core", "read", "file"],
+            },
+        },
+    )
+    assert check_safe_mcp_build("safe", safe_pin, safe_want, safe_seen, observed).ok is True
+    stale_safe_pin = safe_pin.model_copy(update={"server_commit": OTHER_COMMIT, "sasaah_commit": OTHER_COMMIT})
+    failed_safe = check_safe_mcp_build("safe", stale_safe_pin, safe_want, safe_seen, observed)
+    assert failed_safe.ok is False
+    assert failed_safe.reason == "checkout HEAD differs from the pinned commit"
+
+    sap_pin = BuildPin(server_commit=head, uv_lock_sha256=lock, version=_REVIT_MCP_VERSION)
+    sap_pin = sap_pin.model_copy(
+        update={"sasaah_commit": sap_pin.server_commit, "server_info_version": sap_pin.version}
+    )
+    sap_want = BuildExpectation(
+        sasaah_commit=head,
+        also_tested_commits=(),
+        tool_fingerprint=tool_list_fingerprint(_SAP2000_MCP_TOOLS),
+        tool_names=frozenset(_SAP2000_MCP_TOOLS),
+        product="SAP2000",
+        status_tool="sap_get_server_info",
+    )
+    sap_seen = Observed(
+        exe_sha256="",
+        server_info=types.Implementation(name="sap2000-mcp", version=_REVIT_MCP_VERSION),
+        tools=dict(_SAP2000_MCP_TOOLS),
+        status={},
+    )
+    assert check_sap2000_mcp_build("sap2000", sap_pin, sap_want, sap_seen, observed).ok is True
+    stale_sap_pin = sap_pin.model_copy(update={"server_commit": OTHER_COMMIT, "sasaah_commit": OTHER_COMMIT})
+    failed_sap = check_sap2000_mcp_build("sap2000", stale_sap_pin, sap_want, sap_seen, observed)
+    assert failed_sap.ok is False
+    assert failed_sap.reason == "checkout HEAD differs from the pinned commit"
+
+
+def test_etabs_mcp_checkout_pin(tmp_path: Path) -> None:
+    """Lane 20: the etabs-mcp pin is compared with the `--project`/entry-point checkout, fail closed
+    outside one; the interpreter form (`sys.executable <fake>`) keeps the shared checks."""
+    from eng_harness.servers._buildcheck import (
+        CHECKOUT_NOT_FOUND_REASON,
+        check_etabs_mcp_build,
+        is_interpreter_command,
+        observe_checkout,
+        requires_standalone_checkout,
+        standalone_checkout,
+    )
+
+    checkout, entry, head, lock = _entry_point_checkout(tmp_path / "checkout", "etabs-mcp.exe")
+    tools: dict[str, Any] = {"etabs_get_server_info": {"type": "object"}}
+    want = BuildExpectation(
+        sasaah_commit=head,
+        also_tested_commits=(),
+        tool_fingerprint=tool_list_fingerprint(tools),
+        tool_names=frozenset(tools),
+        product="ETABS",
+        status_tool="etabs_get_server_info",
+    )
+    seen = Observed(
+        exe_sha256="",
+        server_info=types.Implementation(name="etabs-mcp", version="0.1.0"),
+        tools=tools,
+        status={},
+    )
+    pin = BuildPin(server_commit=head, uv_lock_sha256=lock, version="0.1.0").model_copy(
+        update={"sasaah_commit": head, "server_info_version": "0.1.0"}
+    )
+    observed = observe_checkout(checkout)
+    assert standalone_checkout(str(entry), ()) == checkout.resolve()
+    assert requires_standalone_checkout(str(entry), ()) is True
+    ok = check_etabs_mcp_build("etabs_mcp", pin, want, seen, observed, fail_closed=True)
+    assert ok.ok is True, ok.reason
+    assert ok.build == f"{head[:12]}+{lock[:12]}"
+
+    stale_head = pin.model_copy(update={"server_commit": OTHER_COMMIT, "sasaah_commit": OTHER_COMMIT})
+    failed = check_etabs_mcp_build("etabs_mcp", stale_head, want, seen, observed, fail_closed=True)
+    assert failed.ok is False
+    assert failed.reason == "checkout HEAD differs from the pinned commit"
+
+    stale_lock = pin.model_copy(update={"uv_lock_sha256": "0" * 64})
+    failed = check_etabs_mcp_build("etabs_mcp", stale_lock, want, seen, observed, fail_closed=True)
+    assert failed.ok is False
+    assert failed.reason == "uv.lock SHA-256 differs from the pinned build or cannot be read"
+
+    outside = tmp_path / "elsewhere" / ".venv" / "Scripts" / "etabs-mcp.exe"
+    outside.parent.mkdir(parents=True)
+    outside.write_bytes(b"")
+    assert standalone_checkout(str(outside), ()) is None
+    assert requires_standalone_checkout(str(outside), ()) is True
+    failed = check_etabs_mcp_build("etabs_mcp", pin, want, seen, None, fail_closed=True)
+    assert failed.ok is False
+    assert failed.reason == CHECKOUT_NOT_FOUND_REASON
+
+    # The `--project` form (command `uv`) finds and compares the same checkout.
+    project_args = ("run", "--project", str(checkout), "etabs-mcp")
+    assert standalone_checkout("uv", project_args) == checkout
+    assert requires_standalone_checkout("uv", project_args) is True
+    assert check_etabs_mcp_build("etabs_mcp", pin, want, seen, observed, fail_closed=True).ok is True
+
+    # The interpreter form names no checkout: preflight keeps the shared checks unchanged.
+    interpreter = checkout / ".venv" / "Scripts" / "python.exe"
+    interpreter.write_bytes(b"")
+    assert is_interpreter_command(str(interpreter), ()) is True
+    assert is_interpreter_command("uv", ()) is True
+    assert requires_standalone_checkout(str(interpreter), ()) is False
+    assert standalone_checkout(str(interpreter), ()) is None
+    assert check_etabs_mcp_build("etabs_mcp", pin, want, seen, None).ok is True
+
+
+def test_idea_statica_mcp_checkout_pin(tmp_path: Path) -> None:
+    """Lane 20: the idea-statica-mcp pin is compared with the `--project`/entry-point checkout,
+    fail closed outside one; the interpreter form keeps the shared (route) checks unchanged."""
+    from eng_harness.servers._buildcheck import (
+        CHECKOUT_NOT_FOUND_REASON,
+        check_idea_statica_mcp_build,
+        is_interpreter_command,
+        observe_checkout,
+        requires_standalone_checkout,
+        standalone_checkout,
+    )
+
+    checkout, entry, head, lock = _entry_point_checkout(tmp_path / "checkout", "idea-statica-mcp.exe")
+    tools = _idea_statica_schemas("legacy21")
+    want = BuildExpectation(
+        sasaah_commit=head,
+        also_tested_commits=(),
+        tool_fingerprint=tool_list_fingerprint(tools),
+        tool_names=frozenset(tools),
+        product="IDEA",
+        status_tool="idea_get_server_info",
+        route="legacy21",
+        expected_backend="legacy21",
+    )
+    seen = _idea_statica_seen("legacy21", want)
+    pin = _idea_statica_pin().model_copy(update={"server_commit": head, "sasaah_commit": head, "uv_lock_sha256": lock})
+    observed = observe_checkout(checkout)
+    assert standalone_checkout(str(entry), ()) == checkout.resolve()
+    assert requires_standalone_checkout(str(entry), ()) is True
+    ok = check_idea_statica_mcp_build("idea", pin, want, seen, observed, fail_closed=True)
+    assert ok.ok is True, ok.reason
+    assert ok.build == f"{head[:12]}+{lock[:12]}"
+
+    stale_head = pin.model_copy(update={"server_commit": OTHER_COMMIT, "sasaah_commit": OTHER_COMMIT})
+    failed = check_idea_statica_mcp_build("idea", stale_head, want, seen, observed, fail_closed=True)
+    assert failed.ok is False
+    assert failed.reason == "checkout HEAD differs from the pinned commit"
+
+    stale_lock = pin.model_copy(update={"uv_lock_sha256": "0" * 64})
+    failed = check_idea_statica_mcp_build("idea", stale_lock, want, seen, observed, fail_closed=True)
+    assert failed.ok is False
+    assert failed.reason == "uv.lock SHA-256 differs from the pinned build or cannot be read"
+
+    outside = tmp_path / "elsewhere" / ".venv" / "Scripts" / "idea-statica-mcp.exe"
+    outside.parent.mkdir(parents=True)
+    outside.write_bytes(b"")
+    assert standalone_checkout(str(outside), ()) is None
+    assert requires_standalone_checkout(str(outside), ()) is True
+    failed = check_idea_statica_mcp_build("idea", pin, want, seen, None, fail_closed=True)
+    assert failed.ok is False
+    assert failed.reason == CHECKOUT_NOT_FOUND_REASON
+
+    project_args = ("run", "--project", str(checkout), "idea-statica-mcp")
+    assert standalone_checkout("uv", project_args) == checkout
+    assert requires_standalone_checkout("uv", project_args) is True
+    assert check_idea_statica_mcp_build("idea", pin, want, seen, observed, fail_closed=True).ok is True
+
+    interpreter = checkout / ".venv" / "Scripts" / "python.exe"
+    interpreter.write_bytes(b"")
+    assert is_interpreter_command(str(interpreter), ()) is True
+    assert requires_standalone_checkout(str(interpreter), ()) is False
+    assert check_idea_statica_mcp_build("idea", pin, want, seen, None).ok is True
+
+
+def test_generic_owner_checkout_pin(tmp_path: Path) -> None:
+    """Lane 20: an owner generic profile (commit and lock, as `dxf_mcp.toml`) pins the
+    `--project`/entry-point checkout, fail closed outside one; the interpreter form keeps
+    today's preflight result."""
+    from eng_harness.servers._buildcheck import (
+        CHECKOUT_NOT_FOUND_REASON,
+        check_generic_build,
+        is_interpreter_command,
+        observe_checkout,
+        requires_standalone_checkout,
+        standalone_checkout,
+    )
+
+    checkout, entry, head, lock = _entry_point_checkout(tmp_path / "checkout", "dxf-mcp.exe")
+    tools: dict[str, Any] = {"dxf_get_server_info": {"type": "object"}}
+    want = GenericExpectation(
+        server_commit=head,
+        version="0.1.0",
+        tool_fingerprint=tool_list_fingerprint(tools),
+        tool_names=frozenset(tools),
+        uv_lock_sha256=lock,
+    )
+    seen = Observed(
+        exe_sha256="",
+        server_info=types.Implementation(name="dxf-mcp", version="0.1.0"),
+        tools=tools,
+        status={},
+    )
+    observed = observe_checkout(checkout)
+    assert standalone_checkout(str(entry), ()) == checkout.resolve()
+    assert requires_standalone_checkout(str(entry), ()) is True
+    assert check_generic_build("dxf_mcp", want, seen, observed, fail_closed=True).ok is True
+
+    stale_head = replace(want, server_commit=OTHER_COMMIT)
+    failed = check_generic_build("dxf_mcp", stale_head, seen, observed, fail_closed=True)
+    assert failed.ok is False
+    assert failed.reason == "checkout HEAD differs from the pinned commit"
+
+    stale_lock = replace(want, uv_lock_sha256="0" * 64)
+    failed = check_generic_build("dxf_mcp", stale_lock, seen, observed, fail_closed=True)
+    assert failed.ok is False
+    assert failed.reason == "uv.lock SHA-256 differs from the pinned build or cannot be read"
+
+    outside = tmp_path / "elsewhere" / ".venv" / "Scripts" / "dxf-mcp.exe"
+    outside.parent.mkdir(parents=True)
+    outside.write_bytes(b"")
+    assert standalone_checkout(str(outside), ()) is None
+    assert requires_standalone_checkout(str(outside), ()) is True
+    failed = check_generic_build("dxf_mcp", want, seen, None, fail_closed=True)
+    assert failed.ok is False
+    assert failed.reason == CHECKOUT_NOT_FOUND_REASON
+
+    project_args = ("run", "--project", str(checkout), "dxf-mcp")
+    assert standalone_checkout("uv", project_args) == checkout
+    assert requires_standalone_checkout("uv", project_args) is True
+    assert check_generic_build("dxf_mcp", want, seen, observed, fail_closed=True).ok is True
+
+    interpreter = checkout / ".venv" / "Scripts" / "python.exe"
+    interpreter.write_bytes(b"")
+    assert is_interpreter_command(str(interpreter), ()) is True
+    assert requires_standalone_checkout(str(interpreter), ()) is False
+    assert check_generic_build("dxf_mcp", want, seen, None).ok is True
+
+
+def test_generic_third_party_profile_ignores_the_checkout() -> None:
+    """Lane 20: a third-party generic profile pins no commit (ADR-0038 item 4), so the checkout
+    comparison never applies to it, even fail-closed arguments aside."""
+    from eng_harness.servers._buildcheck import CheckoutObserved, check_generic_build
+
+    tools: dict[str, Any] = {"dxf_get_server_info": {"type": "object"}}
+    want = GenericExpectation(
+        server_commit=None,
+        version="0.1.0",
+        tool_fingerprint=tool_list_fingerprint(tools),
+        tool_names=frozenset(tools),
+    )
+    seen = Observed(
+        exe_sha256="",
+        server_info=types.Implementation(name="dxf-mcp", version="0.1.0"),
+        tools=tools,
+        status={},
+    )
+    stale = CheckoutObserved(head=OTHER_COMMIT, lock_sha256="0" * 64, years=frozenset())
+    assert check_generic_build("dxf_mcp", want, seen, stale, fail_closed=True).ok is True
+    assert check_generic_build("dxf_mcp", want, seen, None, fail_closed=True).ok is True

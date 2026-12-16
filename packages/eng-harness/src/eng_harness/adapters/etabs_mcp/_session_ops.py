@@ -680,6 +680,7 @@ class EtabsHostPort:
         self._units: dict[str, str] = {}
         self._results_survived: dict[str, bool] = {}
         self._reader = reader if reader is not None else _StatusModelReader(identity, ids)
+        self._load()
 
     async def preflight(self, min_builds: Mapping[str, str]) -> list[ServerCheck]:
         """Check the etabs-mcp server build (AC2); the engine stops the run when it fails."""
@@ -891,6 +892,40 @@ class EtabsHostPort:
     def _norm(path: str | Path) -> str:
         """The comparable form of a model path (separators and case do not distinguish files)."""
         return os.path.normcase(os.path.normpath(os.fspath(path)))
+
+    def _load(self) -> None:
+        """Take the file bindings of an earlier port as a cache (cf. CSI `AdapterHostPort._load`; the journal wins).
+
+        Restores the file bindings (the constructor's files win), model ids, expected units and
+        results-survival flags, so a fresh port on a resume knows the working copy its predecessor
+        saved: without its file the copy is unknown here although the journal holds its save, and
+        the engine's host-state screen could not restore it (lane 17). Instance bindings are not
+        restored: the journal owns them, and a fresh port rebinds through the resume's own
+        locate/restore, never by impersonating the crashed session's instance. A missing or
+        unreadable state file leaves the port as constructed.
+        """
+        path = self._run_dir / "adapter" / "etabs_state.json"
+        if not path.is_file():
+            return
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        except OSError, ValueError:
+            return
+        if not isinstance(saved, dict):
+            return
+        files = saved.get("files")
+        if isinstance(files, dict):
+            for key, item in files.items():
+                if isinstance(item, str):
+                    self._files.setdefault(key, Path(item).resolve())
+        for field, target in (
+            ("models", self._models),
+            ("expected_units", self._units),
+            ("results_survived", self._results_survived),
+        ):
+            rows = saved.get(field)
+            if isinstance(rows, dict):
+                target.update(rows)
 
     def _persist(self) -> None:
         """Journal the bindings, expected units and results-survival flags for this run."""

@@ -7,9 +7,12 @@
 # `recording` (spec 0017 section 4.8). No entry carries a `target` parameter (the server binds one instance at
 # startup, spec 0017 section 4.2); the `plans` toolset is never enabled (spec 0017 section 4.1 rule). Every
 # quantity is an explicit unit-suffixed field converted by the adapter's builders and readers (spec 0017 sections
-# 4.5 to 4.7); no tool takes a `units` token and none follows present units, so every entry is `units = "none"`.
-# `confirm` mirrors the server's `confirm` parameter (on create, save and save_as; later tasks add the other
-# writes); analysis and design runs carry no `confirm` parameter (T6 and T8). `safe_create_model` opens a blank
+# 4.5 to 4.7); `safe_create_model` and `safe_export_model` take a `units` token (the present-units selector
+# `kN_m_C`/`kN_mm_C` the server sets before creating or exporting), so those two entries are `units = "token"`
+# and every other entry is `units = "none"` (lane 12, against the schemas at the pinned commit). `confirm`
+# mirrors the server's `confirm` parameter where one exists (save, save_as and export; `safe_create_model` and
+# `safe_close_model` take none, so their approval stays harness-side only). Analysis and design runs carry no
+# `confirm` parameter (T6 and T8). `safe_create_model` opens a blank
 # model and `safe_close_model` replaces the model by blank untitled with no host exit (spec 0017 sections 4.3
 # and 4.4). T1 serves the core and file toolsets only; later tasks add their entries here.
 # Re-pinned 2026-12-15 to the installed build `4e07f758b4088f1cf325133f33654b290b1d5437`: the fingerprint is
@@ -30,12 +33,12 @@ tool = [
   { name = "safe_get_model_status", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetModelStatusArgs", units = "none", confirm = "never", products = ["SAFE"] },
   { name = "safe_check_model", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "CheckModelArgs", units = "none", confirm = "never", products = ["SAFE"] },
   { name = "safe_reconcile_operation", kind = "session", timeout_class = "call", effect = "read", action = "plain", args_model = "ReconcileOperationArgs", units = "none", confirm = "never", products = ["SAFE"] },
-  { name = "safe_create_model", kind = "session", timeout_class = "call", effect = "write", action = "open", args_model = "CreateModelArgs", units = "none", confirm = "approved", readback = "model_file", products = ["SAFE"] },
+  { name = "safe_create_model", kind = "session", timeout_class = "call", effect = "write", action = "open", args_model = "CreateModelArgs", units = "token", confirm = "never", readback = "model_file", products = ["SAFE"] },
   { name = "safe_open_model", kind = "session", timeout_class = "call", effect = "read", action = "open", args_model = "OpenModelArgs", units = "none", confirm = "never", products = ["SAFE"] },
   { name = "safe_save_model", kind = "session", timeout_class = "call", effect = "write", action = "save", args_model = "SaveModelArgs", units = "none", confirm = "approved", readback = "model_file", products = ["SAFE"] },
   { name = "safe_save_model_as", kind = "session", timeout_class = "call", effect = "write", action = "save", args_model = "SaveModelAsArgs", units = "none", confirm = "approved", readback = "model_file", products = ["SAFE"] },
-  { name = "safe_close_model", kind = "session", timeout_class = "call", effect = "read", action = "plain", args_model = "CloseModelArgs", units = "none", confirm = "never", products = ["SAFE"] },
-  { name = "safe_export_model", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ExportModelArgs", units = "none", confirm = "never", products = ["SAFE"] },
+  { name = "safe_close_model", kind = "session", timeout_class = "call", effect = "write", action = "plain", args_model = "CloseModelArgs", units = "none", confirm = "never", readback = "model_file", products = ["SAFE"] },
+  { name = "safe_export_model", kind = "session", timeout_class = "call", effect = "write", action = "plain", args_model = "ExportModelArgs", units = "token", confirm = "approved", readback = "model_file", products = ["SAFE"] },
   { name = "safe_assign_joint_loads", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "AssignJointLoadsArgs", units = "none", confirm = "never", readback = "assigned_loads", products = ["SAFE"] },
   { name = "safe_define_load_combinations", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "DefineLoadCombinationsArgs", units = "none", confirm = "never", readback = "load_combinations", products = ["SAFE"] },
   { name = "safe_run_analysis", kind = "analysis", timeout_class = "long", effect = "write", action = "analysis", args_model = "RunAnalysisArgs", units = "none", confirm = "never", readback = "analysis_status", products = ["SAFE"] },

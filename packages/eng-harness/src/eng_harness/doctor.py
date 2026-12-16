@@ -35,9 +35,16 @@ from eng_harness.adapters.sap2000_mcp import sap2000_mcp_allowlist
 from eng_harness.errors import ToolFailed
 from eng_harness.servers import CallEffect, ServerManager, ServersConfig, load_servers_config
 from eng_harness.servers._buildcheck import (
+    CHECKOUT_NOT_FOUND_REASON,
+    INTERPRETER_CHECKOUT_DETAIL,
     CheckoutObserved,
+    checkout_pin_reason,
+    is_interpreter_command,
     observe_checkout,
+    requires_standalone_checkout,
+    safe_checkout_path,
     sap2000_checkout_path,
+    standalone_checkout,
     tool_list_fingerprint,
 )
 from eng_harness.servers._config import ServerConfig, _flag_value
@@ -317,6 +324,29 @@ def _row(name: str, status: str, detail: str) -> Check:
     return Check(name=name, status=status, detail=detail)
 
 
+def _pinned_checkout(
+    owner_pinned: bool, commit: str | None, lock: str | None, server: ServerConfig
+) -> tuple[tuple[str, ...], bool]:
+    """The checkout-versus-pin problems of an owner-pinned section, and whether it runs an interpreter.
+
+    Lane 20: a section launching through `--project` or naming a server entry point in a `.venv`
+    folder must name a checkout whose HEAD and `uv.lock` match the pin (fail closed when none is
+    found); an interpreter section (`python*`/`uv` without `--project`) is only warned about, and
+    a plain installed-package command keeps today's row.
+    """
+    if not owner_pinned:
+        return (), False
+    if is_interpreter_command(server.command, server.args):
+        return (), True
+    if not requires_standalone_checkout(server.command, server.args):
+        return (), False
+    path = standalone_checkout(server.command, server.args)
+    if path is None:
+        return (CHECKOUT_NOT_FOUND_REASON,), False
+    reason = checkout_pin_reason(commit, lock, observe_checkout(path))
+    return ((reason,) if reason is not None else ()), False
+
+
 def _standalone_command(title: str, shown: str, path: Path, which: Callable[[str], str | None]) -> Check:
     """The command row of a standalone server: an existing file or a name on `PATH` is `ok`."""
     if path.is_file():
@@ -575,9 +605,23 @@ def _idea_statica_checks(
     lock = server.build.uv_lock_sha256
     version = server.build.version or server.build.server_info_version
     build = f"commit {commit}, version {version}, uv_lock_sha256 {lock}"
+    problems: list[str] = []
     if commit != expected:
-        build += f", expected {expected}" if expected else ", no allowlist is packaged for this adapter"
-    rows = [_row(f"idea-statica-mcp pinned build {name}", "ok" if commit == expected and lock else "fail", build)]
+        problems.append(f"expected {expected}" if expected else "no allowlist is packaged for this adapter")
+    if not lock:
+        problems.append("uv_lock_sha256 is not recorded in the pin")
+    # Lane 20: the pinned-build row also compares the `--project`/entry-point checkout with the pin.
+    checkout_problems, interpreter = _pinned_checkout(commit is not None and lock is not None, commit, lock, server)
+    problems.extend(checkout_problems)
+    if problems:
+        build = f"{build}; {'; '.join(problems)}"
+        pinned_status = "fail"
+    elif interpreter:
+        build = f"{build}; {INTERPRETER_CHECKOUT_DETAIL}"
+        pinned_status = "warn"
+    else:
+        pinned_status = "ok"
+    rows = [_row(f"idea-statica-mcp pinned build {name}", pinned_status, build)]
     status_row, info = _idea_statica_status(name, server, facts, no_servers)
     rows.append(status_row)
     rows.append(_standalone_fingerprint(name, role, facts, allowlist, no_servers))
@@ -677,10 +721,23 @@ def _etabs_checks(
     pin, and the live tool list against the allowlist instead.
     """
     commit, expected = server.build.sasaah_commit, allowlist.sasaah_commit if allowlist is not None else None
+    lock = server.build.uv_lock_sha256
     build = f"server commit {commit}"
+    problems: list[str] = []
     if commit != expected:
-        build += f", expected {expected}" if expected else ", no allowlist is packaged for this adapter"
-    rows = [_row(f"ETABS pinned build {name}", "ok" if commit == expected else "fail", build)]
+        problems.append(f"expected {expected}" if expected else "no allowlist is packaged for this adapter")
+    # Lane 20: the pinned-build row also compares the `--project`/entry-point checkout with the pin.
+    checkout_problems, interpreter = _pinned_checkout(commit is not None and lock is not None, commit, lock, server)
+    problems.extend(checkout_problems)
+    if problems:
+        build = f"{build}, {'; '.join(problems)}"
+        pinned_status = "fail"
+    elif interpreter:
+        build = f"{build}; {INTERPRETER_CHECKOUT_DETAIL}"
+        pinned_status = "warn"
+    else:
+        pinned_status = "ok"
+    rows = [_row(f"ETABS pinned build {name}", pinned_status, build)]
     status_name = f"{_ETABS_STATUS_TOOL} {name}"
     if no_servers:
         return [
@@ -725,9 +782,10 @@ def _sap2000_checks(
 ) -> list[Check]:
     """sap2000-mcp build, status and fingerprint diagnostics (spec 0018 section 4.10).
 
-    Lane 9b: when the section launches through `uv run --project <checkout>`, the pinned-build row also
-    compares that checkout's HEAD and `uv.lock` hash with the pin (spec 0018 section 4.1, Q8), as the
-    revit-mcp rows do; the installed-package form has no checkout to compare.
+    Lane 9b: when the section launches through `uv run --project <checkout>` or names the installed
+    entry point inside a checkout's `.venv`, the pinned-build row also compares that checkout's HEAD
+    and `uv.lock` hash with the pin (spec 0018 section 4.1, Q8), as the revit-mcp rows do; an
+    installed-package form outside a checkout has no checkout to compare.
     """
     commit = server.build.server_commit
     expected = allowlist.sasaah_commit if allowlist is not None else None
@@ -736,7 +794,7 @@ def _sap2000_checks(
     pinned_ok = commit == expected
     if commit != expected:
         build += f", expected {expected}" if expected else ", no allowlist is packaged for this adapter"
-    checkout_path = sap2000_checkout_path(server.args)
+    checkout_path = sap2000_checkout_path(server.args, server.command)
     if checkout_path is not None:
         observed = observe_checkout(checkout_path)
         if observed.head is None:
@@ -795,14 +853,37 @@ def _sap2000_status(name: str, server: ServerConfig, facts: RoleFacts, no_server
 def _safe_checks(
     name: str, role: str, server: ServerConfig, facts: RoleFacts, allowlist: Allowlist | None, no_servers: bool = False
 ) -> list[Check]:
-    """safe-mcp build, status and fingerprint diagnostics (spec 0017 section 4.9)."""
+    """safe-mcp build, status and fingerprint diagnostics (spec 0017 section 4.9).
+
+    Lane 12: when the section launches through `uv run --project <checkout>` or names the installed
+    entry point inside a checkout's `.venv`, the pinned-build row also compares that checkout's HEAD
+    and `uv.lock` hash with the pin (spec 0017 section 4.1, AC4), as the revit-mcp and sap2000-mcp
+    rows do; an installed-package form outside a checkout has no checkout to compare.
+    """
     commit = server.build.sasaah_commit
     expected = allowlist.sasaah_commit if allowlist is not None else None
     lock = server.build.uv_lock_sha256
     build = f"commit {commit}, version {server.build.version}, uv_lock {lock[:12] if lock else lock}"
+    pinned_ok = commit == expected
     if commit != expected:
         build += f", expected {expected}" if expected else ", no allowlist is packaged for this adapter"
-    rows = [_row(f"safe-mcp pinned build {name}", "ok" if commit == expected else "fail", build)]
+    checkout_path = safe_checkout_path(server.args, server.command)
+    if checkout_path is not None:
+        observed = observe_checkout(checkout_path)
+        if observed.head is None:
+            pinned_ok = False
+            build += ", checkout HEAD cannot be read (no .git)"
+        elif observed.head != commit:
+            pinned_ok = False
+            build += f", checkout HEAD {observed.head} is not the pinned {commit}"
+        if observed.lock_sha256 != lock:
+            pinned_ok = False
+            build += (
+                ", checkout uv.lock differs from the pinned hash"
+                if observed.lock_sha256
+                else (", checkout uv.lock cannot be read")
+            )
+    rows = [_row(f"safe-mcp pinned build {name}", "ok" if pinned_ok else "fail", build)]
     rows.append(_safe_status(name, server, facts, no_servers))
     rows.append(_standalone_fingerprint(name, role, facts, allowlist, no_servers))
     return rows
@@ -1129,8 +1210,22 @@ def _generic_checks(
     else:
         short = lock[:12] if isinstance(lock, str) else lock
         build = f"commit {commit}, version {version}, uv_lock {short}"
-    detail = build if not problems else f"{build}; {'; '.join(problems)}"
-    rows = [_row(f"generic-mcp pinned build {name}", "ok" if not problems else "fail", detail)]
+    # Lane 20: an owner profile also compares the `--project`/entry-point checkout with its pin;
+    # a third-party profile pins no commit and keeps today's row.
+    checkout_problems, interpreter = _pinned_checkout(
+        want_commit is not None and want_lock is not None, want_commit, want_lock, server
+    )
+    problems.extend(checkout_problems)
+    if problems:
+        detail = f"{build}; {'; '.join(problems)}"
+        pinned_status = "fail"
+    elif interpreter:
+        detail = f"{build}; {INTERPRETER_CHECKOUT_DETAIL}"
+        pinned_status = "warn"
+    else:
+        detail = build
+        pinned_status = "ok"
+    rows = [_row(f"generic-mcp pinned build {name}", pinned_status, detail)]
     rows.append(_generic_status_row(name, facts, profile, no_servers))
     rows.append(_generic_fingerprint_row(name, role, facts, profile, no_servers))
     rows.append(_generic_converters(name, facts.status, no_servers))

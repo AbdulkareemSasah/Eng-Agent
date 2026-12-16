@@ -1,0 +1,211 @@
+{
+  "source": "eng-harness spec 0007 section 4.4.3 (host design verdicts, steel v2), rows without a readable host status, synthetic fixture",
+  "method_ref": "§4.4.3 steel v2: within the limit, a missing or non-string error_summary or warning_summary is NEEDS_ENGINEER keeping the ratio, the assumption naming the unread columns",
+  "synthetic": true,
+  "derivation": "Synthetic fixture. Six steel rows within the basis limit 0.95, so every verdict has ratio_limit 0.95 and keeps the host ratio, copied. One verdict per row, in the row order, with check_id host.steel_design_ratio, code host_steel_design and subject {frame, row frame, case row combo}. M1 0.5 has warning_summary empty and no error_summary column, so NEEDS_ENGINEER with the assumption \"host design status not read: error_summary absent\". M2 0.6 has error_summary empty and no warning_summary column, so NEEDS_ENGINEER with the assumption \"host design status not read: warning_summary absent\". M3 0.7 has neither column, so NEEDS_ENGINEER with the assumption \"host design status not read: error_summary and warning_summary absent\". M4 0.8 has error_summary 7, not a string, and warning_summary empty, so NEEDS_ENGINEER with the assumption \"host design status not read: error_summary absent\". M5 0.85 has error_summary null and warning_summary null (the etabs-mcp shape after reporting a missing summary entry as JSON null), neither a string at the top level or in host_values, so NEEDS_ENGINEER with the assumption \"host design status not read: error_summary and warning_summary absent\". M6 0.9 has error_summary null, not a string, and warning_summary empty, so NEEDS_ENGINEER with the assumption \"host design status not read: error_summary absent\". What cannot be verified is never PASS (v1 read PASS on all six: the upgrade v2 removes). Counts: NEEDS_ENGINEER 6, the other statuses 0. No verdict cites a trace, so traces is empty.",
+  "input": {
+    "results": {
+      "rows": [
+        {
+          "frame": "M1",
+          "ratio": 0.5,
+          "combo": "COMB1",
+          "warning_summary": ""
+        },
+        {
+          "frame": "M2",
+          "ratio": 0.6,
+          "combo": "COMB1",
+          "error_summary": ""
+        },
+        {
+          "frame": "M3",
+          "ratio": 0.7,
+          "combo": "COMB2"
+        },
+        {
+          "frame": "M4",
+          "ratio": 0.8,
+          "combo": "COMB2",
+          "error_summary": 7,
+          "warning_summary": ""
+        },
+        {
+          "frame": "M5",
+          "ratio": 0.85,
+          "combo": "COMB3",
+          "error_summary": null,
+          "warning_summary": null
+        },
+        {
+          "frame": "M6",
+          "ratio": 0.9,
+          "combo": "COMB3",
+          "error_summary": null,
+          "warning_summary": ""
+        }
+      ]
+    },
+    "kind": "steel",
+    "basis": {
+      "template": null,
+      "fields": {
+        "limits.ratio_limit_ratio": {
+          "value": 0.95,
+          "unit": "1",
+          "source": "engineer:test@2026-01-01T00:00:00.000Z",
+          "confirmed": true,
+          "citation": null
+        }
+      }
+    }
+  },
+  "refs": {
+    "results": "res_00000000000000000000000001",
+    "basis": "res_00000000000000000000000002"
+  },
+  "expected": {
+    "verdicts": [
+      {
+        "source": "host",
+        "check_id": "host.steel_design_ratio",
+        "code": "host_steel_design",
+        "clause": null,
+        "subject": {
+          "kind": "frame",
+          "id": "M1",
+          "station_mm": null,
+          "case": "COMB1"
+        },
+        "demand": null,
+        "capacity": null,
+        "ratio": 0.5,
+        "ratio_limit": 0.95,
+        "status": "NEEDS_ENGINEER",
+        "governing": false,
+        "trace_ref": null,
+        "assumptions": [
+          "host design status not read: error_summary absent"
+        ]
+      },
+      {
+        "source": "host",
+        "check_id": "host.steel_design_ratio",
+        "code": "host_steel_design",
+        "clause": null,
+        "subject": {
+          "kind": "frame",
+          "id": "M2",
+          "station_mm": null,
+          "case": "COMB1"
+        },
+        "demand": null,
+        "capacity": null,
+        "ratio": 0.6,
+        "ratio_limit": 0.95,
+        "status": "NEEDS_ENGINEER",
+        "governing": false,
+        "trace_ref": null,
+        "assumptions": [
+          "host design status not read: warning_summary absent"
+        ]
+      },
+      {
+        "source": "host",
+        "check_id": "host.steel_design_ratio",
+        "code": "host_steel_design",
+        "clause": null,
+        "subject": {
+          "kind": "frame",
+          "id": "M3",
+          "station_mm": null,
+          "case": "COMB2"
+        },
+        "demand": null,
+        "capacity": null,
+        "ratio": 0.7,
+        "ratio_limit": 0.95,
+        "status": "NEEDS_ENGINEER",
+        "governing": false,
+        "trace_ref": null,
+        "assumptions": [
+          "host design status not read: error_summary and warning_summary absent"
+        ]
+      },
+      {
+        "source": "host",
+        "check_id": "host.steel_design_ratio",
+        "code": "host_steel_design",
+        "clause": null,
+        "subject": {
+          "kind": "frame",
+          "id": "M4",
+          "station_mm": null,
+          "case": "COMB2"
+        },
+        "demand": null,
+        "capacity": null,
+        "ratio": 0.8,
+        "ratio_limit": 0.95,
+        "status": "NEEDS_ENGINEER",
+        "governing": false,
+        "trace_ref": null,
+        "assumptions": [
+          "host design status not read: error_summary absent"
+        ]
+      },
+      {
+        "source": "host",
+        "check_id": "host.steel_design_ratio",
+        "code": "host_steel_design",
+        "clause": null,
+        "subject": {
+          "kind": "frame",
+          "id": "M5",
+          "station_mm": null,
+          "case": "COMB3"
+        },
+        "demand": null,
+        "capacity": null,
+        "ratio": 0.85,
+        "ratio_limit": 0.95,
+        "status": "NEEDS_ENGINEER",
+        "governing": false,
+        "trace_ref": null,
+        "assumptions": [
+          "host design status not read: error_summary and warning_summary absent"
+        ]
+      },
+      {
+        "source": "host",
+        "check_id": "host.steel_design_ratio",
+        "code": "host_steel_design",
+        "clause": null,
+        "subject": {
+          "kind": "frame",
+          "id": "M6",
+          "station_mm": null,
+          "case": "COMB3"
+        },
+        "demand": null,
+        "capacity": null,
+        "ratio": 0.9,
+        "ratio_limit": 0.95,
+        "status": "NEEDS_ENGINEER",
+        "governing": false,
+        "trace_ref": null,
+        "assumptions": [
+          "host design status not read: error_summary absent"
+        ]
+      }
+    ],
+    "traces": [],
+    "counts": {
+      "PASS": 0,
+      "FAIL": 0,
+      "NOT_APPLICABLE": 0,
+      "NEEDS_ENGINEER": 6,
+      "ERROR": 0
+    }
+  }
+}

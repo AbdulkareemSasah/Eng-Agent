@@ -1,5 +1,7 @@
 # ops: build operations for the v1 build
 
+`remaining-tasks.json` is historical since 2026-11-30 and is not regenerated; the current state is in [docs/build/resume/PAUSE-2026-12-16.md](../docs/build/resume/PAUSE-2026-12-16.md).
+
 Lead tooling kept in the repository so any agent can continue the build (see [HANDOFF.md](../HANDOFF.md)).
 It is not a workspace member and holds no importable code.
 

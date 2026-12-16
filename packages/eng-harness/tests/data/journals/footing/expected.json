@@ -2,7 +2,7 @@
   "accepted": true,
   "equilibrium": {
     "calc": {
-      "content_sha256": "ddf251ef0e46a93854a2d37ae1b757e21cf411f676ffb73228e873ba502e0854",
+      "content_sha256": "4eac54dd2bdb32ae6f07f4be8fe35652ef425729b86bd3488095b2dc4d330a3e",
       "id": "harness.safe_equilibrium",
       "status": "draft",
       "version": 1
@@ -39,11 +39,11 @@
           "name": "zero_tolerance"
         }
       ],
-      "content_sha256": "ddf251ef0e46a93854a2d37ae1b757e21cf411f676ffb73228e873ba502e0854",
+      "content_sha256": "4eac54dd2bdb32ae6f07f4be8fe35652ef425729b86bd3488095b2dc4d330a3e",
       "inputs": [
         {
           "name": "equilibrium_tolerance",
-          "ref": "res_01HF7YAT01M2JR38ECN9E1TW4H#/fields/checks.equilibrium_relative_tolerance_ratio",
+          "ref": "res_*#/fields/checks.equilibrium_relative_tolerance_ratio",
           "unit": "1",
           "value": 0.01
         },
@@ -230,7 +230,7 @@
         },
         {
           "name": "min_clear_distance",
-          "ref": "res_01HF7YAT01M2JR38ECN9E1TW4H#/fields/foundation.min_clear_distance_mm",
+          "ref": "res_*#/fields/foundation.min_clear_distance_mm",
           "unit": "mm",
           "value": 50
         }

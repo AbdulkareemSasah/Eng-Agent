@@ -21,7 +21,9 @@ from eng_harness.adapters.safe_mcp._checks import (
     READBACK_UNAVAILABLE,
     compare_row,
     index_assigned,
+    merge_punch_dims,
     read_assigned_loads,
+    read_punch_dims,
 )
 from eng_harness.adapters.safe_mcp._errors import SafeErrorMapper, parse_safe_error_reply, success_body
 from eng_harness.adapters.safe_mcp._state import HostCall
@@ -109,7 +111,17 @@ class SafeReconciler:
             detail = SafeErrorMapper(self._ids).map(reply, effect=CallEffect.READ, tool=_RECONCILE_TOOL, op_id=op_id)
             extra = {
                 name: getattr(detail, name)
-                for name in ("incident_id", "host_code", "host_method", "precondition", "hint", "field", "op_id")
+                for name in (
+                    "incident_id",
+                    "host_code",
+                    "host_method",
+                    "precondition",
+                    "hint",
+                    "field",
+                    "op_id",
+                    "expected",
+                    "received",
+                )
                 if getattr(detail, name) is not None
             }
             raise ContractError(detail.code, detail.message, retryable=detail.retryable, **extra)
@@ -125,10 +137,18 @@ class SafeReconciler:
                 "unknown", (), (*server_evidence, f"op_id {op_id!r} has no ledger rows to read back")
             )
         by_key = index_assigned(await read_assigned_loads(self._call, self._ids))
+        try:
+            dims = await read_punch_dims(self._call, self._ids)
+            dims_unavailable = False
+        except ContractError:
+            dims, dims_unavailable = {}, True
+        by_key = merge_punch_dims(by_key, dims)
         missing: list[tuple[str, str]] = []
         for want in expected.loads:
             key = (want.joint, want.pattern)
-            issue = compare_row(want, by_key.get(key), before.get(key, (None, None)), tolerance_ratio)
+            issue = compare_row(
+                want, by_key.get(key), before.get(key, (None, None)), tolerance_ratio, dims_unavailable=dims_unavailable
+            )
             if issue is None:
                 continue
             if issue.code == READBACK_UNAVAILABLE:
