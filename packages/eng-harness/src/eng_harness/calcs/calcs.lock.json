@@ -106,9 +106,9 @@
       "version": 1
     },
     {
-      "content_sha256": "acf3ac79c481be22245ccf12c3848382b2fbded8bc86950ee04c547bbbc41b9b",
+      "content_sha256": "0400f2fff0f4a8847d6f334c5f325478bc6a60901834594e525770d8e708006e",
       "id": "harness.host_design_verdicts",
-      "version": 1
+      "version": 2
     },
     {
       "content_sha256": "2a2929dd212b3a5bb1b265276e2682423c602cea15714ffef19f5daea0e2d7d3",

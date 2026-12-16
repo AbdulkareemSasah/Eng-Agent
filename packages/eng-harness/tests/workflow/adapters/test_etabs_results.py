@@ -100,6 +100,8 @@ DESIGN_STEEL_ROWS = [
         "station_mm": 0.0,
         "ratio": 0.82,
         "verdict": "Pass",
+        "error_summary": "",
+        "warning_summary": "",
     },
     {
         "frame": "F2",
@@ -108,8 +110,12 @@ DESIGN_STEEL_ROWS = [
         "station_mm": 0.0,
         "ratio": 1.25,
         "verdict": "Fail",
+        "error_summary": "",
+        "warning_summary": "",
     },
-]  # synthetic rows: one ratio under the test limit 1.0 and one over it, verdict keys stripped by the fake
+]  # synthetic rows: one ratio under the test limit 1.0 and one over it, verdict keys stripped by the fake;
+# the summaries are the real etabs-mcp server's columns, empty on a clean row (lane 16: otherwise the
+# within-limit row is NEEDS_ENGINEER, host status not read, never PASS)
 DESIGN_CONCRETE_ROWS = [
     {
         "frame": "F1",
@@ -128,6 +134,8 @@ DESIGN_STEEL_STORED = [
         "combo": "ULS",
         "station_mm": 0.0,
         "ratio": 0.82,
+        "error_summary": "",
+        "warning_summary": "",
         "source": "host",
     },
     {
@@ -136,6 +144,8 @@ DESIGN_STEEL_STORED = [
         "combo": "ULS",
         "station_mm": 0.0,
         "ratio": 1.25,
+        "error_summary": "",
+        "warning_summary": "",
         "source": "host",
     },
 ]  # the fake strips verdict keys and tags each row `source: host`; the reader stores the rows unchanged

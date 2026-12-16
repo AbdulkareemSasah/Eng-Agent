@@ -2532,7 +2532,8 @@ def _design_results_rows(design_kind: str) -> list[dict[str, Any]]:
                 "frame_name": frame["name"],
                 "combo_name": combo["name"],
                 "ratio": ratio,
-                "host_values": {"ratio": ratio},
+                # The real server returns both summaries in host_values on every row (lane 16).
+                "host_values": {"ratio": ratio, "error_summary": "", "warning_summary": ""},
                 "design_kind": design_kind,
             }
             assert not (_BANNED_VERDICT_KEYS & set(row))
