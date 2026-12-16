@@ -181,7 +181,8 @@ def test_the_replace_is_atomic_and_leaves_no_temporary_file(tmp_path: Path, monk
 
     monkeypatch.setattr(os, "replace", spy)
     settings.save_local_only(settings.read_settings(path), True)
-    assert [dst for _, dst in replaced] == ["harness.toml.orig", "harness.toml.bak", "harness.toml"]
+    # the kept copy arrives by an exclusive hard link (never over a file), the others by os.replace
+    assert [dst for _, dst in replaced] == ["harness.toml.bak", "harness.toml"]
     assert all(src.endswith(".tmp") and src.startswith(".") for src, _ in replaced)
     assert sorted(p.name for p in path.parent.iterdir()) == ["harness.toml", "harness.toml.bak", "harness.toml.orig"]
 
@@ -219,11 +220,18 @@ def test_each_file_is_flushed_to_disk_before_it_replaces_the_old_one(
         events.append(f"replace {Path(dst).name}")
         real_replace(src, dst)
 
+    real_link = os.link
+
+    def link(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        events.append(f"link {Path(dst).name}")
+        real_link(src, dst)
+
     monkeypatch.setattr(os, "fsync", fsync)
     monkeypatch.setattr(os, "replace", replace)
+    monkeypatch.setattr(os, "link", link)
     settings.save_local_only(settings.read_settings(path), True)
     assert events == [
-        "fsync", "replace harness.toml.orig", "fsync", "replace harness.toml.bak", "fsync", "replace harness.toml",
+        "fsync", "link harness.toml.orig", "fsync", "replace harness.toml.bak", "fsync", "replace harness.toml",
     ]  # fmt: skip
 
 
@@ -244,3 +252,20 @@ def test_every_hand_written_file_is_kept_whole_and_no_copy_is_overwritten(tmp_pa
     assert sorted(p.name for p in folder.iterdir()) == [
         "harness.toml", "harness.toml.bak", "harness.toml.orig", "harness.toml.orig.2", "harness.toml.orig.3",
     ]  # fmt: skip
+
+
+def test_a_kept_copy_created_meanwhile_is_never_overwritten(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A file that appears at the chosen copy name just before the copy is made moves the copy to the next name."""
+    path = _file(tmp_path / "ws")
+    intruder = path.with_name("harness.toml.orig")
+    real_link = os.link
+
+    def link(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        if Path(dst) == intruder and not intruder.exists():
+            intruder.write_text("created meanwhile", encoding="utf-8")  # appears a moment before the copy
+        real_link(src, dst)
+
+    monkeypatch.setattr(os, "link", link)
+    settings.save_local_only(settings.read_settings(path), True)
+    assert intruder.read_text(encoding="utf-8") == "created meanwhile"
+    assert path.with_name("harness.toml.orig.2").read_text(encoding="utf-8") == ORIGINAL
