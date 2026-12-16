@@ -116,7 +116,10 @@ def test_lengths_by_reference(tmp_path: Path) -> None:
         node: object = stand.store.payload(result_id)
         for token in pointer.split("/"):
             if token:
-                node = node[int(token)] if isinstance(node, list) else node[token]  # type: ignore[operator]
+                if isinstance(node, list):
+                    node = node[int(token)]
+                elif isinstance(node, dict):
+                    node = node[token]
         assert node in (500.0,)
 
 
