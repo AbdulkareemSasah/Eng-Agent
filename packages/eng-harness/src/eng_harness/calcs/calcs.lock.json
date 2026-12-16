@@ -1,14 +1,14 @@
 {
   "calcs": [
     {
-      "content_sha256": "c8b8d47042abc6406bfd57baa6eb1b099adca299ec3e72af958c44731d2611d9",
+      "content_sha256": "a38d317ab7f7ceb6182ae605dd8a84c28071060bce271ca3e06c47eb31295a62",
       "id": "harness.analysis_summary",
-      "version": 1
+      "version": 2
     },
     {
-      "content_sha256": "43a1202f935170f772c81f4091ab7fc6e8c62f384739ed1761635f2920fec7ad",
+      "content_sha256": "fdb1bade8bcae37cb440f114461eebd176edb3e92fd198465d4c21ea81c5dfa1",
       "id": "harness.change_set_check",
-      "version": 2
+      "version": 3
     },
     {
       "content_sha256": "fc122a51ea3962c1178ac292683db083bc14fbad13991956db294c55b75a1e82",
@@ -16,12 +16,17 @@
       "version": 1
     },
     {
-      "content_sha256": "ba02f0024d42c966e3b2bf3aab58ad9e631b97ba12627af38936484b23c3f028",
+      "content_sha256": "4320066799b53e11433bca89cc044144098baf423d04b239face251482aced4b",
       "id": "harness.column_demands",
-      "version": 2
+      "version": 3
     },
     {
-      "content_sha256": "4669156cff61a87c233aced11b699c709ec0b56da788ed23c6b4d8ccbbe753bf",
+      "content_sha256": "598443f1673d28c7ce43956fecd49c212da7e51fbc462fc449764cc62f07fdc0",
+      "id": "harness.column_design_record",
+      "version": 1
+    },
+    {
+      "content_sha256": "de899443ea9fdfbeeddb76396efd7a0111a092915bc33f9b3d0812ffe25823e8",
       "id": "harness.column_review",
       "version": 2
     },
@@ -41,9 +46,9 @@
       "version": 1
     },
     {
-      "content_sha256": "661fdb8286480e44984410aea15e95ce2354dd7a777f7c40784bd9e5e92a772c",
+      "content_sha256": "0f9d2d1c6cb9b601312263b9b513d5d07e6680f5c3e58756c5cea7c42344ba48",
       "id": "harness.expected_effects",
-      "version": 1
+      "version": 2
     },
     {
       "content_sha256": "a63b20cecacc85caf41b46060db7b0464e7e49b61946f697792b41d47553e3b4",
@@ -121,7 +126,7 @@
       "version": 1
     },
     {
-      "content_sha256": "5ffdc3b278a7c83c3c31aa3d36fb0cacabf0c003ac8d871144f81e6d53c90eaf",
+      "content_sha256": "c5d72f4752d4144231557db1d8982e4dbf3dcd22cedb26ef028924126e188ecf",
       "id": "harness.reactions_to_joint_loads",
       "version": 1
     },
@@ -131,7 +136,7 @@
       "version": 1
     },
     {
-      "content_sha256": "bb69487f80b71d44c6e16dafb963cbd2693a693e607ad4ef8035b8cc2d22c407",
+      "content_sha256": "eabdf3ed4cddc3dc54a469dc4a6d51ac754fc2ffcae3b7758a5f01f69bfa5478",
       "id": "harness.revit_column_readback",
       "version": 1
     },
@@ -141,14 +146,14 @@
       "version": 1
     },
     {
-      "content_sha256": "ddf251ef0e46a93854a2d37ae1b757e21cf411f676ffb73228e873ba502e0854",
+      "content_sha256": "4eac54dd2bdb32ae6f07f4be8fe35652ef425729b86bd3488095b2dc4d330a3e",
       "id": "harness.safe_equilibrium",
       "version": 1
     },
     {
-      "content_sha256": "b4dcd51a13e5741a8f0974ac88b0594aad757f25424f16bcb041c2bc54d3d2a7",
+      "content_sha256": "c03cdaf734ba5dd29dcf67b6be2d83c3ae1318925afa4d72460647d7f894eaf9",
       "id": "harness.section_round",
-      "version": 1
+      "version": 2
     }
   ],
   "schema": 1

@@ -100,10 +100,13 @@ def test_golden_bodies_are_valid_payloads() -> None:
 
 def test_registered_with_its_kind_and_inputs() -> None:
     definition = REGISTRY[CALC_ID]
-    assert (definition.version, definition.output_kind, definition.verification) == (1, f"{CALC_ID}/1", "draft")
+    assert (definition.version, definition.output_kind, definition.verification) == (2, f"{CALC_ID}/1", "draft")
     assert definition.input_type is SummaryInput
     properties = SummaryInput.model_json_schema()["properties"]
-    assert {name: properties[name]["x-eng"]["ref_kinds"] for name in KINDS} == {n: [k] for n, k in KINDS.items()}
+    expected_kinds = {n: [k] for n, k in KINDS.items()}
+    # Version 2 also takes the etabs-mcp analysis messages beside the CSI read (plan 0013 T11 on etabs-mcp).
+    expected_kinds["messages"] = [KINDS["messages"], "harness.etabs_analysis_messages/1"]
+    assert {name: properties[name]["x-eng"]["ref_kinds"] for name in KINDS} == expected_kinds
     assert not any(properties[name]["x-eng"]["stale_ok"] for name in KINDS)
     assert set(properties) == set(KINDS)
     assert BASIS_FIELDS == ("limits.drift_ratio",)

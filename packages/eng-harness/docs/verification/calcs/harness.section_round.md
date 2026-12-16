@@ -1,6 +1,6 @@
 # harness.section_round
 
-- Calc id, version and content hash: `harness.section_round` v1; the hash is the entry in `src/eng_harness/calcs/calcs.lock.json`
+- Calc id, version and content hash: `harness.section_round` v2; the hash is the entry in `src/eng_harness/calcs/calcs.lock.json`. Version 2 (plan 0013 T12) also accepts a bare number in mm for `required` (how a reference reaches an engineer input's canonical number or a basis field's value); the output for every input version 1 accepted is unchanged, so the golden cases below are unchanged (golden diff report: none)
 - Status: draft (bootstrap mode, ADR-0028 section 4; owner approval awaited, spec 0003 Q10)
 - Method source: spec 0003 section 4.10, rules N1 to N4 (13 §2 `modeling`, "rounding increment for new section sizes", and 11 §4); `modeling.section_increment_mm` (mm, > 0) and `modeling.section_rounding` (no unit, `up`) from the basis (section 4.4: confirmed, no default); `required` in mm and > 0 (section 5 bounds, applied by `validate_input`); no `compare.*` field is read; no field is `stale_ok` (section 4.13); the only numeric literal is the cited lower bound 0 of sections 4.4 and 5
 - Golden cases (`tests/data/golden/calcs/`; each derived by hand in its `derivation` field):
