@@ -2,6 +2,7 @@
 
 import contextlib
 import hashlib
+import importlib
 import importlib.resources
 import os
 from collections.abc import Callable, Mapping, Sequence
@@ -1147,6 +1148,30 @@ def _cli_port(
         raise ConfigError("cli_tools", str(error)) from error
 
 
+_LOCAL_TOOL_MODULES: Mapping[str, str] = {
+    "sasaah-csi-mcp": "eng_harness.adapters.csi._tools",
+    "etabs-mcp": "eng_harness.adapters.etabs_mcp._tools",
+    "safe-mcp": "eng_harness.adapters.safe_mcp._tools",
+    "sasaah-revit-mcp": "eng_harness.adapters.revit._tools",
+}
+"""The `_tools` module holding each adapter's own `LOCAL_TOOLS` table (the `_local` pattern); an adapter
+absent here serves no adapter-local tool. The tool names themselves are never listed here."""
+
+
+def _adapter_local_tool_names(adapter: str) -> frozenset[str]:
+    """The adapter-local tool names of `adapter`, read from its own `LOCAL_TOOLS` table.
+
+    The composed local reads (for example `etabs_read_model_state`) are in no packaged allowlist file and
+    may be absent from a section's loaded allowlist, so `_multi_ports` unions them into the served set
+    from the adapter's table itself.
+    """
+    module_name = _LOCAL_TOOL_MODULES.get(adapter)
+    if module_name is None:
+        return frozenset()
+    tools = getattr(importlib.import_module(module_name), "LOCAL_TOOLS", ())
+    return frozenset(tool.name for tool in tools)
+
+
 def _section_tool_names(port: ToolPort) -> frozenset[str]:
     """The tool names one section's port serves: its own served allowlist (which includes its composed local
     reads, not only the packaged allowlist file), its generic profile, or its CSI-plus-cli routing."""
@@ -1228,6 +1253,8 @@ def _multi_ports(
                 tools = frozenset(tool.name for tool in loaded[name].tools)
         if section.adapter == "sasaah-csi-mcp":
             tools = tools | frozenset(config.cli_tools)
+        # Adapter-local composed tools are in no allowlist file; each section serves its own (lane 18).
+        tools = tools | _adapter_local_tool_names(section.adapter)
         tool_sections[name] = (children[name].tool_port, tools)
         host_sections[name] = (children[name].host_port, section.host_key)
     model_sections = {**routed, **{f"{key}@copy": section for key, section in routed.items()}}

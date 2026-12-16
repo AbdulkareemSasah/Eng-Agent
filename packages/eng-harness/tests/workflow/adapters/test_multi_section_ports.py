@@ -656,3 +656,42 @@ def test_model_servers_override_wins_over_extension(
     override = _pair_config(tmp_path, etabs_control, safe_control, model_servers={"odd": "etabs_mcp"})
     ports = _build(tmp_path, store, run_dir, clock, ids, override, _inspector(safe_control), {"odd": odd})
     assert ports.host_port.model_files("odd")[0].name == "odd.BIN"
+
+
+def test_adapter_local_tools_of_each_section_are_served_by_that_section(
+    tmp_path: Path,
+    store: ResultStore,
+    run_dir: Path,
+    clock: FixedClock,
+    ids: SeededIdSource,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every name in each adapter's own `LOCAL_TOOLS` table is served by its section through the composite.
+
+    The names are read from the tables themselves (no hand-written list): the etabs-mcp and safe-mcp locals
+    route to their sections' host keys here; the CSI and sasaah-revit tables are checked against the same
+    table-reading helper `_multi_ports` unions into each served set.
+    """
+    from eng_harness.adapters.csi._tools import LOCAL_TOOLS as CSI_LOCAL
+    from eng_harness.adapters.etabs_mcp._tools import LOCAL_TOOLS as ETABS_LOCAL
+    from eng_harness.adapters.revit._tools import LOCAL_TOOLS as REVIT_LOCAL
+    from eng_harness.adapters.safe_mcp._tools import LOCAL_TOOLS as SAFE_LOCAL
+
+    assert adapters._adapter_local_tool_names("etabs-mcp") == frozenset(t.name for t in ETABS_LOCAL)
+    assert adapters._adapter_local_tool_names("safe-mcp") == frozenset(t.name for t in SAFE_LOCAL)
+    assert adapters._adapter_local_tool_names("sasaah-csi-mcp") == frozenset(t.name for t in CSI_LOCAL)
+    assert adapters._adapter_local_tool_names("sasaah-revit-mcp") == frozenset(t.name for t in REVIT_LOCAL)
+    assert adapters._adapter_local_tool_names("generic-mcp") == frozenset()
+
+    ports, _children_map, _etabs_control, _safe_control, _etabs_sent, _safe_sent = _pair_rig(
+        tmp_path, store, run_dir, clock, ids, monkeypatch
+    )
+
+    async def body() -> None:
+        async with ports:
+            for tool in ETABS_LOCAL:
+                assert (await ports.tool_port.describe(tool.name)).host_key == "etabs"
+            for tool in SAFE_LOCAL:
+                assert (await ports.tool_port.describe(tool.name)).host_key == "safe"
+
+    anyio.run(body)
