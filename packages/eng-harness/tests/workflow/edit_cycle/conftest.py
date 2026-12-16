@@ -263,6 +263,18 @@ class Stand:
             run_id=self.run_id,
         )
 
+    def install_host_state_accepter(self) -> None:
+        """Wrap `inputs.present` so a resume-time `engine.host_state` ask is accepted in the same call (no pause)."""
+        present = self.inputs.present
+
+        async def accept_host_state(request: InputRequest) -> None:
+            await present(request)
+            if request.kind == "engine.host_state":
+                self.inputs.script(request.request_id, self.choose(request, "accept"))
+
+        attr = "present"
+        setattr(self.inputs, attr, accept_host_state)
+
     def play(
         self,
         flow: Any,
@@ -276,16 +288,7 @@ class Stand:
 
         async def body() -> RunOutcome:
             async with self.ports() as ports:
-                # host_state during resume presents and answers in one call (no pause); accept as the play loop would
-                present = self.inputs.present
-
-                async def accept_host_state(request: InputRequest) -> None:
-                    await present(request)
-                    if request.kind == "engine.host_state":
-                        self.inputs.script(request.request_id, self.choose(request, "accept"))
-
-                attr = "present"
-                setattr(self.inputs, attr, accept_host_state)
+                self.install_host_state_accepter()
                 engine = self.engine(ports, flow)
                 if cycles_hook is not None:
                     cycles_hook(ports)
