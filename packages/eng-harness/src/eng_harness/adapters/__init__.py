@@ -1436,10 +1436,13 @@ def _multi_ports(
         tools = tools | _adapter_local_tool_names(section.adapter)
         tool_sections[name] = (children[name].tool_port, tools)
         host_sections[name] = (children[name].host_port, section.host_key)
-    model_sections = {**routed, **{f"{key}@copy": section for key, section in routed.items()}}
+    model_sections = {
+        **routed,
+        **{f"{key}@copy": section for key, section in routed.items() if not key.endswith("@copy")},
+    }
     try:
         tool_port: ToolPort = RoutedToolPort(tool_sections)
-        host_port: HostPort = RoutedHostPort(host_sections, model_sections)
+        host_port: HostPort = RoutedHostPort(host_sections, model_sections, servers=config.servers)
     except ValueError as error:
         raise ConfigError("servers", str(error)) from error
     # The composite's own manager is never entered (each child's is, through `_children`); it only satisfies
