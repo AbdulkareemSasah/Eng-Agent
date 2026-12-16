@@ -116,3 +116,60 @@ def test_crash_matrix(tmp_path: Path, cut: str) -> None:
             assert rig.original.read_bytes() == b"synthetic etabs model"
 
     anyio.run(body)
+
+
+def test_resume_after_working_copy_before_copy_binding(tmp_path: Path) -> None:
+    """Lane 17: killed after the working-copy save but before the copy's first `model_bound`, the
+    `column_design` run on etabs-mcp resumes and completes.
+
+    The crash point is derived from the uninterrupted journal: the event just before the first
+    `model_bound` of the `@copy` model (the working-copy step's completion). The journal then holds
+    the copy's save but no binding, so the resume's host-state check never screens the copy; the
+    rerun of `run_and_summarize` must still bind the copy (the host port re-registers the persisted
+    copy) instead of raising `PRECONDITION_FAILED` (`model_open`) from the engine's bind.
+    """
+    import importlib
+
+    from eng_harness.journal import JournalReader
+
+    worker = importlib.import_module("replay.column_design._worker")
+
+    def run_worker(root: Path, seq: int | None) -> int | None:
+        process = multiprocessing.get_context("spawn").Process(
+            target=worker.run_design_worker, args=(str(root), seq)
+        )
+        process.start()
+        process.join()
+        return process.exitcode
+
+    base = tmp_path / "uninterrupted"
+    assert run_worker(base, None) == 0
+    run_dir = next((base / "workspace" / "runs").glob("run_*"))
+    reader = JournalReader(run_dir)
+    try:
+        events = reader.events()
+    finally:
+        reader.close()
+    bound = next(
+        e.seq
+        for e in events
+        if isinstance(e.payload, ev.ModelBound) and e.payload.model_key.endswith("@copy")
+    )
+    crash_seq = bound - 1  # the working-copy completion: saved, not yet bound
+    assert any(
+        isinstance(e.payload, ev.ModelSaved)
+        and e.payload.model_key.endswith("@copy")
+        and e.payload.role == "working_copy"
+        and e.seq < bound
+        for e in events
+    )
+    assert any(
+        isinstance(e.payload, ev.StepStarted) and e.payload.name == "etabs_run_analysis" and e.seq > bound
+        for e in events
+    )
+
+    root = tmp_path / "crash-after-copy"
+    assert run_worker(root, crash_seq) == worker.CRASH_EXIT
+    outcome, _store = worker.resume_design(root)
+    assert outcome.status is RunStatus.COMPLETED, outcome
+    assert outcome.output is not None, outcome
