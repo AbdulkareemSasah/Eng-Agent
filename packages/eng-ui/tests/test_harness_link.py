@@ -8,7 +8,7 @@ import pytest
 from eng_harness.block import WorkflowDef, discover
 from eng_harness.templates import TemplateRepository
 
-from eng_ui.gateway import GatewayError, HarnessGateway, PermissionMode
+from eng_ui.gateway import GatewayError, HarnessGateway, PermissionMode, StopMode
 from eng_ui.gateways import select_gateway
 from eng_ui.harness_link import LinkedGateway
 
@@ -51,3 +51,10 @@ def test_the_linked_gateway_has_every_method_of_the_port() -> None:
     wanted = [n for n, v in vars(HarnessGateway).items() if callable(v) and not n.startswith("_")]
     assert len(wanted) > 90
     assert all(callable(getattr(gw, n, None)) for n in wanted)
+
+
+def test_the_harness_only_pauses() -> None:
+    gw = LinkedGateway()
+    assert gw.stop_modes() == (StopMode.PAUSE,)
+    with pytest.raises(GatewayError, match=r"the harness cannot cancel a run; pause it at a safe point instead"):
+        gw.request_stop("run-1", StopMode.CANCEL)
