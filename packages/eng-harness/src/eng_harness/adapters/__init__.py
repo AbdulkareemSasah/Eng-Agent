@@ -99,7 +99,13 @@ from eng_harness.servers import (
     platform_inspector,
     platform_launcher,
 )
-from eng_harness.servers._buildcheck import Observed, check_generic_build
+from eng_harness.servers._buildcheck import (
+    Observed,
+    check_generic_build,
+    observe_checkout,
+    requires_standalone_checkout,
+    standalone_checkout,
+)
 from eng_harness.servers._guard import ProcessGuard, StartedInstance
 from eng_harness.servers._hostlock import HostLocks, default_lock_dir
 from eng_harness.servers._launcher import ProcessLauncher
@@ -1021,10 +1027,11 @@ class _GenericRunHostPort:
         command: str,
         ids: IdSource,
         pin: BuildPin,
+        args: tuple[str, ...] = (),
     ) -> None:
         self._profile, self._server, self._role = profile, server, role
         self._servers, self._command, self._ids = servers, command, ids
-        self._pin = pin
+        self._pin, self._args = pin, args
 
     async def preflight(self, min_builds: Mapping[str, str]) -> list[ServerCheck]:
         """The generic build check against the profile pin, over the live tool list and server info."""
@@ -1055,7 +1062,17 @@ class _GenericRunHostPort:
             tools={tool.name: tool.input_schema for tool in listed},
             status={},
         )
-        return [check_generic_build(self._server, self._profile.build_expectation(), seen)]
+        # Lane 20: an owner-pinned profile also pins the `--project`/entry-point checkout,
+        # fail closed when the section must name one but named none; a third-party profile
+        # pins no commit and is unaffected, and an interpreter section keeps today's check.
+        expectation = self._profile.build_expectation()
+        checkout = None
+        fail_closed = False
+        if expectation.server_commit is not None and expectation.uv_lock_sha256 is not None:
+            path = standalone_checkout(self._command, self._args)
+            checkout = observe_checkout(path) if path is not None else None
+            fail_closed = requires_standalone_checkout(self._command, self._args)
+        return [check_generic_build(self._server, expectation, seen, checkout, fail_closed=fail_closed)]
 
     def session_epoch(self, host_key: str) -> int:
         return self._servers.session_epoch(host_key)
@@ -1560,6 +1577,7 @@ def build_ports(
             command=section.command,
             ids=ids,
             pin=section.build,
+            args=section.args,
         )
         if generic_profile.session is None:
             generic_host: HostPort = gap_host
