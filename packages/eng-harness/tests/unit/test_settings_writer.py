@@ -225,3 +225,22 @@ def test_each_file_is_flushed_to_disk_before_it_replaces_the_old_one(
     assert events == [
         "fsync", "replace harness.toml.orig", "fsync", "replace harness.toml.bak", "fsync", "replace harness.toml",
     ]  # fmt: skip
+
+
+def test_every_hand_written_file_is_kept_whole_and_no_copy_is_overwritten(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    settings.save_local_only(settings.read_settings(path), True)  # first hand-written file: .orig
+    second = ORIGINAL.replace("# who signs", "# the second hand edit")
+    path.write_text(second, encoding="utf-8")  # the engineer edits by hand again (no writer marker)
+    current = settings.save_local_only(settings.read_settings(path), False)
+    settings.save_local_only(current, True)  # a writer-written file: no new copy
+    third = ORIGINAL.replace("# who signs", "# the third hand edit")
+    path.write_text(third, encoding="utf-8")
+    settings.save_local_only(settings.read_settings(path), False)
+    folder = path.parent
+    assert folder.joinpath("harness.toml.orig").read_text(encoding="utf-8") == ORIGINAL
+    assert folder.joinpath("harness.toml.orig.2").read_text(encoding="utf-8") == second
+    assert folder.joinpath("harness.toml.orig.3").read_text(encoding="utf-8") == third
+    assert sorted(p.name for p in folder.iterdir()) == [
+        "harness.toml", "harness.toml.bak", "harness.toml.orig", "harness.toml.orig.2", "harness.toml.orig.3",
+    ]  # fmt: skip
