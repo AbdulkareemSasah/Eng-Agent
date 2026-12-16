@@ -1517,7 +1517,7 @@ def test_standalone_repeated_flags_refused(tmp_path: Path) -> None:
     assert load_servers_config(_write(tmp_path, _etabs(args=etabs_base))).servers["etabs_mcp"].args[-1] == "7200"
 
     safe_base = (
-        '"safe-mcp", "--host-mode", "launch", "--toolsets", "core,read,file", '
+        '"safe-mcp", "--host-mode", "launch", "--toolsets", "core,read,file", "--include-unverified", '
         '"--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"'
     )
     for repeated in (
