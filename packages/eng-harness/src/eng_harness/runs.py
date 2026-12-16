@@ -28,6 +28,10 @@ of the interface's own loop. The engineer's ports are awaited on that worker loo
 from another thread must hand them over thread-safely (for example `loop.call_soon_threadsafe`). A stop request is
 `request_stop`, from any thread or process.
 
+What a gateway reads: `list_runs` and `open_journal` (the journal's run, steps, requests and events), `run_folder`,
+`read_stop_request`, and the results through `open_store(...).payload(ref)`. Answers to the engineer's ports are
+built by `eng_harness.answers`, bound to the hash of what the engineer was shown.
+
 Units: timeouts in seconds. Errors: a request refused before the engine starts is `RunRefusedError`, whose `kind`
 says why; the engine's own refusals (`eng_harness.errors.RunRefused`, `RunLocked`, `JournalIntegrityError`), a
 `ConfigError` and a `ContractError` pass through unchanged.
@@ -37,12 +41,13 @@ from eng_contract.errors import ContractError
 
 from eng_harness.cli import CliDeps
 from eng_harness.cli._config import HarnessConfig, load_config, resolve_config_path
-from eng_harness.cli._control import StopOrigin
+from eng_harness.cli._control import StopOrigin, StopRequest
 from eng_harness.cli._runlayer import (
     EngineerPorts,
     PendingRequest,
     RefusalKind,
     RequestState,
+    RunListing,
     RunPlan,
     RunProgress,
     RunRefusedError,
@@ -57,14 +62,18 @@ from eng_harness.cli._runlayer import (
     interface_run_settings,
     is_running,
     is_valid_run_id,
+    list_runs,
     load_providers,
     model_file_fields,
     new_run_id,
+    open_journal,
     open_store,
     plan_resume,
     plan_start,
+    read_stop_request,
     request_stop,
     resume_run,
+    run_folder,
     start_run,
     wait_stopped,
     workflow_for_start,
@@ -85,6 +94,7 @@ __all__ = [
     "RequestState",
     "RunClass",
     "RunIdCell",
+    "RunListing",
     "RunOutcome",
     "RunPlan",
     "RunProgress",
@@ -95,6 +105,7 @@ __all__ = [
     "StartRequest",
     "StopOrigin",
     "StopOutcome",
+    "StopRequest",
     "check_start",
     "clear_stop",
     "execute",
@@ -102,18 +113,22 @@ __all__ = [
     "interface_run_settings",
     "is_running",
     "is_valid_run_id",
+    "list_runs",
     "load_config",
     "load_providers",
     "model_file_fields",
     "new_run_id",
+    "open_journal",
     "open_store",
     "open_workspace",
     "plan_resume",
     "plan_start",
     "production_services",
+    "read_stop_request",
     "request_stop",
     "resolve_config_path",
     "resume_run",
+    "run_folder",
     "start_run",
     "wait_stopped",
     "workflow_for_start",
