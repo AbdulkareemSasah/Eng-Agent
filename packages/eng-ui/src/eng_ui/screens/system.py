@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from nicegui import ui
 
@@ -24,6 +24,7 @@ from eng_ui.screens._common import (
     page_header,
     table,
 )
+from eng_ui.skills import SkillView
 
 
 def profile(ctx: UiContext) -> None:
@@ -97,6 +98,7 @@ def doctor(ctx: UiContext) -> None:
 def workflows(ctx: UiContext) -> None:
     gw = ctx.gateway
     page_header(ctx.tr("workflows.title"), ctx.tr("workflows.subtitle"))
+    installed = gw.skills()
     for w in gw.workflows():
         with card().classes("q-mb-md").mark(f"workflow-{w.workflow_id}"):
             with ui.row().classes("w-full items-start justify-between no-wrap"):
@@ -107,6 +109,7 @@ def workflows(ctx: UiContext) -> None:
                         badge(w.server, "info")
                     if w.description:
                         ui.label(w.description).classes("eng-body eng-muted")
+                    _workflow_skills(ctx, w.workflow_id, installed)
 
                 button(
                     ctx.tr("workflows.start"), kind="primary", icon="play_arrow", on_click=_starter(ctx, w.workflow_id)
@@ -124,6 +127,22 @@ def workflows(ctx: UiContext) -> None:
                                 if v.unit:
                                     mono(v.unit, muted=True)
                                 badge(ctx.tr(f"source.{v.source}"), "idle")
+
+
+def _workflow_skills(ctx: UiContext, workflow_id: str, installed: Sequence[SkillView]) -> None:
+    """The skills linked to this workflow, and how many more any workflow may load on a trigger."""
+    linked = [s for s in installed if workflow_id in s.workflows]
+    anywhere = sum(1 for s in installed if s.enabled and not s.workflows)
+    with ui.row().classes("items-center gap-1").mark(f"workflow-skills-{workflow_id}"):
+        ui.icon("school").classes("eng-muted")
+        ui.label(ctx.tr("skills.for_workflow")).classes("eng-small eng-muted")
+        for skill in linked:
+            button(skill.name, kind="ghost", small=True, on_click=go(f"/skills/{skill.name}")).classes(
+                "eng-mono" + ("" if skill.enabled else " eng-subtle")
+            )
+        if not linked:
+            ui.label(ctx.tr("skills.none_linked")).classes("eng-small eng-subtle")
+        ui.label(ctx.tr("skills.any_workflow", n=anywhere)).classes("eng-small eng-subtle")
 
 
 def _starter(ctx: UiContext, workflow_id: str) -> Callable[[], None]:

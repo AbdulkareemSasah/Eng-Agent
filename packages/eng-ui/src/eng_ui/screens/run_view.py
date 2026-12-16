@@ -56,6 +56,7 @@ from eng_ui.screens.run_engineering import (
     results_panel,
     usage_panel,
 )
+from eng_ui.screens.skills import run_skills_panel
 
 _LIVE = (RunState.RUNNING, RunState.WAITING)
 TASK_ICONS = {
@@ -360,6 +361,8 @@ def run_view(ctx: UiContext, run_id: str) -> None:
                 programs_panel(ctx, run_id, eng, body.refresh)
             with ui.tab_panel("agent").classes("q-px-none"):
                 agent_panel(ctx, eng)
+            with ui.tab_panel("skills").classes("q-px-none"):
+                run_skills_panel(ctx, run_id)
             with ui.tab_panel("quantities").classes("q-px-none"):
                 quantities_panel(ctx, eng)
             with ui.tab_panel("usage").classes("q-px-none"):

@@ -90,3 +90,24 @@ change. Each item below is its own work item.
 18. **The phase-1 guardrail.** ADR-0027 keeps phase 1 read-only except approve, reject and sign, with no model view.
     Restore, the team settings, prices and the 3D model view go beyond it: the owner decides whether they ship in
     phase 1 or wait for phase 2.
+19. **Skills.** The harness loads no skill today: its language-model prompt is fixed
+    (`eng_harness/providers/_prompts.py`), and nothing reads a `SKILL.md`. The screens need, in this order:
+    - *A design first (an ADR):* where skills live in a workspace (a `skills/` folder of the workspace or a profile
+      section that names folders and repositories at a pinned commit), how the language-model tier is told which
+      skills exist (each skill's name and description in the system prompt, the body loaded only when chosen), and how
+      a loaded skill's text is marked as instructions from the engineer's library, never as data from a model or a
+      host. A skill grants no permission: the tool declarations, write limits and approvals stay where they are.
+    - *Loading rules:* a skill linked to the run's workflow is loaded with it; an unlinked enabled skill is loaded when
+      the goal or the engineer's words match one of its triggers, or when a loaded skill points to it; the role filter
+      (leader, executor) applies after item 16 lands. Disabled skills and skills with errors are never loaded.
+    - *Journal:* one `skill_loaded` event per load or skip (run, step, role, skill, version, reason, the matched
+      trigger or the pointing skill, outcome). `skill_loads()` reads these events; the demo's are marked demo.
+    - *The gateway:* `skills()`, `add_skill()`, `validate_skill()` and the rest over the workspace's skill folders and
+      the profile's links. Checks are `eng_ui.skills.check` (front matter, name, description, references, the servers
+      and programs the text names). A repository is fetched by the harness at a commit and its commit is the version;
+      the demo only re-syncs eng-skills and refuses other repositories.
+    - *AGENTS.md A9 and A21:* the interface reads skill folders in place and never writes into `~/.claude/skills`
+      or any program's skills folder. eng-skills' `install.ps1` copies skills there for Claude Code; that stays the
+      owner's own step and is not part of this app.
+    - *The owner decides:* whether skills ship in phase 1 (ADR-0027 keeps phase 1 read-only) and whether a skill's
+      text counts as engineering content under the protected paths, so that changing a linked skill needs review.

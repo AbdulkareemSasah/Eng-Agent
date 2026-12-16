@@ -27,6 +27,7 @@ from eng_ui.screens._common import (
     page_header,
     section,
 )
+from eng_ui.skills import SkillRole
 
 
 def _role_picker(ctx: UiContext, role: ProviderRole, current: str, refresh: Callable[[], object]) -> None:
@@ -192,6 +193,17 @@ def _team_card(ctx: UiContext, llm_provider: str, refresh: Callable[[], object])
                 ui.label(ctx.tr("team.executors_hint")).classes("eng-small eng-subtle")
                 review = ui.switch(ctx.tr("team.review"), value=team.review).mark("team-review")
         executor_box.bind_visibility_from(preset, "value", value=TeamPreset.LEADER_EXECUTOR.value)
+        enabled = [s for s in gw.skills() if s.enabled]
+        with ui.row().classes("items-center gap-2").mark("team-skills"):
+            ui.icon("school").classes("eng-muted")
+            ui.label(
+                ctx.tr(
+                    "skills.team_line",
+                    leader=sum(1 for s in enabled if SkillRole.LEADER in s.roles),
+                    executor=sum(1 for s in enabled if SkillRole.EXECUTOR in s.roles),
+                )
+            ).classes("eng-small eng-muted")
+            button(ctx.tr("skills.open_library"), kind="ghost", small=True, on_click=go("/skills"))
         if not llm_provider:
             note(ctx.tr("team.needs_llm"), kind="warn")
 

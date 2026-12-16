@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 
 from eng_ui import demo_engineering as eng
 from eng_ui import demo_previews
+from eng_ui.demo_skills import SkillStore
 from eng_ui.demo_system import DemoSystem, Scanner
 from eng_ui.engineering import (
     Actor,
@@ -35,6 +36,7 @@ from eng_ui.gateway import (
     ChangeRow,
     Check,
     DecisionTier,
+    DoctorRow,
     FieldKind,
     GatewayError,
     InputField,
@@ -59,6 +61,7 @@ from eng_ui.gateway import (
     Verdict,
     WorkflowOption,
 )
+from eng_ui.skills import SkillLoad, SkillRole, SkillSourceKind, SkillView
 
 _TEMPLATE = "blank@0.1.0"
 _WORKFLOWS = (
@@ -177,6 +180,13 @@ class DemoGateway(DemoSystem):
         self._live: dict[str, float] = {}  # started runs that move on by themselves, with when they last moved
         self._seed()
         self._seed_previews()
+        self._skills = SkillStore(
+            self._now,
+            self.servers,
+            self.programs,
+            self.workflows,
+            lambda run_id, source, kind, text: self._log(run_id, source, kind, text),
+        )
 
     # ---- seed -------------------------------------------------------------------------------------------------------
     def _add_preview(self, summary: PreviewSummary, data: bytes = b"", *, model: bool = False) -> None:
@@ -937,3 +947,44 @@ class DemoGateway(DemoSystem):
         self._refresh_pending(run_id)
         accepted = sorted(k for k, v in exceptions.items() if v.strip())
         self._log(run_id, "journal", "answer", f"signed off by {name}; exceptions: {', '.join(accepted) or 'none'}")
+
+    # ---- skills -----------------------------------------------------------------------------------------------------
+    def skills(self) -> Sequence[SkillView]:
+        return self._skills.skills()
+
+    def skill(self, name: str) -> SkillView | None:
+        return self._skills.skill(name)
+
+    def skill_file(self, name: str, path: str) -> str:
+        return self._skills.skill_file(name, path)
+
+    def add_skill(self, kind: SkillSourceKind, location: str, data: bytes | None = None) -> Sequence[SkillView]:
+        return self._skills.add_skill(kind, location, data)
+
+    def set_skill_enabled(self, name: str, enabled: bool) -> None:
+        self._skills.set_skill_enabled(name, enabled)
+
+    def set_skill_links(self, name: str, workflows: Sequence[str], roles: Sequence[SkillRole]) -> None:
+        self._skills.set_skill_links(name, workflows, roles)
+
+    def remove_skill(self, name: str) -> None:
+        self._skills.remove_skill(name)
+
+    def validate_skill(self, name: str) -> SkillView:
+        return self._skills.validate_skill(name)
+
+    def validate_skills(self) -> Sequence[SkillView]:
+        return self._skills.validate_skills()
+
+    def skill_loads(self, run_id: str | None = None, skill: str | None = None) -> Sequence[SkillLoad]:
+        if run_id is not None:
+            self._detail(run_id)
+        return self._skills.skill_loads(run_id, skill)
+
+    def doctor(self) -> Sequence[DoctorRow]:
+        installed = self.skills()
+        enabled = [s for s in installed if s.enabled]
+        broken = [s for s in installed if s.errors]
+        state = "error" if broken else ("ok" if enabled else "idle")
+        detail = f"{len(enabled)} of {len(installed)} enabled, {len(broken)} with errors"
+        return (*super().doctor(), DoctorRow("skills", str(len(installed)), state, detail))

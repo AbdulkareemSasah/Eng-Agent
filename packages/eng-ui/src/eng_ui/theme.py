@@ -111,6 +111,8 @@ _ENGINEERING_RULES = """.eng-dc { display: flex; align-items: center; gap: 8px; 
 .eng-handoff.is-leader { border-inline-start-color: var(--eng-coral); }
 .eng-handoff.is-executor { border-inline-start-color: var(--eng-blue); }
 .eng-tabs { border-bottom: 1px solid var(--eng-border); }
+.eng-skill-text { max-height: 480px; overflow: auto; direction: ltr; unicode-bidi: plaintext; }
+.eng-skill-text pre { white-space: pre-wrap; }
 .eng-tabs .q-tab { color: var(--eng-text-muted); font-weight: 700; }
 .eng-tabs .q-tab--active { color: var(--eng-text); }
 .eng-tab-panels { background: transparent; }

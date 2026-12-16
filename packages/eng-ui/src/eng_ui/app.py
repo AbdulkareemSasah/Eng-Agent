@@ -34,6 +34,7 @@ from eng_ui.screens.run_engineering import calc_note_page
 from eng_ui.screens.run_setup import run_setup
 from eng_ui.screens.run_view import run_view
 from eng_ui.screens.settings import settings
+from eng_ui.screens.skills import skill_new, skill_page, skills_page
 from eng_ui.screens.system import doctor, profile, welcome, workflows
 from eng_ui.screens.usage import usage_page
 from eng_ui.security import LaunchTokenMiddleware, new_token
@@ -60,6 +61,9 @@ ROUTES: dict[str, Callable[..., None]] = {
     "/providers/new": provider_new,
     "/providers/{name}": provider,
     "/decisions": decisions,
+    "/skills": skills_page,
+    "/skills/new": skill_new,
+    "/skills/{name}": skill_page,
     "/usage": usage_page,
     "/profile": profile,
     "/doctor": doctor,
@@ -84,6 +88,7 @@ _NAV = (  # (group label, items)
             ("programs.title", "/programs", "apps"),
             ("providers.title", "/providers", "hub"),
             ("decisions.title", "/decisions", "alt_route"),
+            ("skills.title", "/skills", "school"),
             ("nav.settings", "/settings", "tune"),
         ),
     ),

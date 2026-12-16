@@ -26,6 +26,11 @@ Desktop interface of the Eng-Agent harness, over a gateway port:
 - **Usage and cost:** tokens and cost over a period by provider, model, role and run, a spend limit with an alert, the
   engineer's own price per provider on its page, and the agent team (one model, or a leader with executors) on the
   decision models page.
+- **Skills:** the library of skills (folders with a `SKILL.md`, shaped like the owner's eng-skills repository): where
+  each came from and its version, its triggers, the servers and programs it names and whether they are here, enabled or
+  not; adding skills from a folder (one skill or a whole set, read in place), a `SKILL.md` file or a repository; a
+  skill's page with its text and reference files, its checks, its links to workflows and to the leader and executor
+  roles, and the runs that loaded it; and, inside a run, which skill was loaded or skipped, when, by whom and why.
 - **Setup:** MCP servers (add any stdio, HTTP or SSE server, its variables or headers and secret values, test it, declare each tool's
   effect and approval, pin the tool-list fingerprint, see drift), installed engineering programs (a read-only scan of
   this computer), model providers (any provider at any address, in the OpenAI-compatible or the Anthropic-compatible API style, and
@@ -111,4 +116,5 @@ for every text style, as in the Penpot file; a body line height of 1.5 is an ope
 | `theme.py`, `tokens.json`, `static/fonts/`, `i18n.py`, `i18n_setup.py`, `i18n_engineering.py` | Colors, fonts and their usage rules; Arabic and English labels. |
 | `screens/ask.py`, `screens/previews.py`, `screens/notifications.py` | The ask card; the drawing and model viewer, the sandboxed byte route and the results browser; the bell, the notification page and desktop alerts. |
 | `demo_previews.py` | The demo's drawings (SVG, PNG, PDF) and model frames, all marked DEMO. |
+| `skills.py`, `demo_skills.py`, `screens/skills.py`, `i18n_skills.py` | Reading and checking a skill (read only, never installed); the demo library from eng-skills at `c8ce35d` and the runs' skill loads; the skills screens and the run's skills tab; their labels. |
 | `screens/_common.py` | Shared pieces: page header, card, note, state pill, the four button kinds, tables. |

@@ -68,8 +68,8 @@ def _f(value: float, digits: int = 1) -> str:
 
 def sbc_id(aci_clause: str, name: str) -> str:
     """The SBC overlay's check id for an unconfirmed row, as structural-codes builds it."""
-    token = "unconfirmed_aci_318_14_" + aci_clause.replace(".", "_")
-    return f"sbc304_2018.{token}.{name}"
+    clause = "unconfirmed_aci_318_14_" + aci_clause.replace(".", "_")
+    return f"sbc304_2018.{clause}.{name}"
 
 
 # ---- calculations ---------------------------------------------------------------------------------------------------

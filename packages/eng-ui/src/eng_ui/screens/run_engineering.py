@@ -78,7 +78,7 @@ HANDOFF_ICONS = {
     HandoffKind.RESULT: "task_alt",
     HandoffKind.REVIEW: "fact_check",
 }
-TABS = ("overview", "changes", "results", "checks", "programs", "agent", "quantities", "usage")
+TABS = ("overview", "changes", "results", "checks", "programs", "agent", "skills", "quantities", "usage")
 
 
 def ratio_state(ratio: float | None) -> str:
