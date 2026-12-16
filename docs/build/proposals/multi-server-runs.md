@@ -1,6 +1,16 @@
 # Proposal: runs that need two server sections (owner decision)
 
-Lane 18, 2026-12-16. Status: proposal, unmerged branch `lane/18-multi-server`.
+Lane 18, 2026-12-16. Status: **option A built**. This is the coordinator's decision of 2026-12-16, taken while the owner slept, under his instruction to decide what serves the project; it is not the owner's decision.
+
+## Decision taken, and how to undo it
+
+- **Built: option A.** Composite ports inside `build_ports` (`adapters/_routing.py`), used only when the configuration has more than one server section. A single-section run takes exactly today's code path.
+- **Model to server:** by the model file's extension, by default. An explicit `[model_servers]` table in the configuration overrides it. A model that maps to no configured section, or to more than one, is refused before anything is sent.
+- **`min_server_builds`:** keyed by adapter name. Preflight finds sections by adapter, and two sections of the same adapter are refused until that case is specified.
+- **Options B and C stay open to the owner.**
+  - To move to **B** (the engine passes the host key to model-keyed `HostPort` methods): replace the model map in `RoutedHostPort` with the engine's host key. The workflows do not change.
+  - To move to **C** (two runs per workflow): remove the multi-section branch of `build_ports` so it refuses again, and split the two workflows.
+  - Either way, the commits of `lane/18-multi-server` are the ones to revert. They touch `adapters/_routing.py`, the multi-section branch of `adapters/__init__.py`, the `[model_servers]` configuration key, the preflight lookup and the doctor rows.
 
 ## The gap
 
