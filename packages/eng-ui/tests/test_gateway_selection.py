@@ -1,0 +1,69 @@
+"""Choosing the gateway (ADR-0002): the demo by default, the real one only with the harness extra, and the demo app
+never needing the harness. These tests run with eng_harness unimportable (conftest)."""
+
+import ast
+from pathlib import Path
+
+import pytest
+from nicegui.testing.user import User
+
+import eng_ui
+from eng_ui import app
+from eng_ui.demo import DemoGateway
+from eng_ui.gateways import GatewayUnavailableError, select_gateway
+
+pytestmark = pytest.mark.anyio
+
+SRC = Path(eng_ui.__file__).parent
+
+
+def _imports_harness(path: Path) -> bool:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import) and any(a.name.split(".")[0] == "eng_harness" for a in node.names):
+            return True
+        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "eng_harness":
+            return True
+    return False
+
+
+def test_only_the_harness_link_imports_the_harness() -> None:
+    found = {p.relative_to(SRC).as_posix() for p in SRC.rglob("*.py") if _imports_harness(p)}
+    assert found == {"harness_link.py"}
+
+
+def test_the_harness_is_not_importable_in_these_tests() -> None:
+    with pytest.raises(ImportError):
+        __import__("eng_harness")
+
+
+async def test_the_demo_app_starts_without_the_harness(user: User) -> None:
+    await user.open("/")
+    await user.should_see(marker="top-bar")
+
+
+def test_the_demo_is_the_default_gateway() -> None:
+    assert app.parse_args([]).gateway == "demo"
+    assert isinstance(select_gateway("demo"), DemoGateway)
+
+
+def test_the_real_gateway_without_the_extra_is_a_clear_refusal() -> None:
+    with pytest.raises(GatewayUnavailableError) as caught:
+        select_gateway("harness")
+    text = str(caught.value)
+    assert "eng-ui[harness]" in text
+    assert "--extra harness" in text
+
+
+def test_an_unknown_gateway_is_refused() -> None:
+    with pytest.raises(GatewayUnavailableError, match="unknown gateway"):
+        select_gateway("nope")
+
+
+def test_main_says_so_without_a_traceback(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        app.main(["--gateway", "harness", "--browser"])
+    assert stopped.value.code == 2
+    err = capsys.readouterr().err
+    assert "eng-ui[harness]" in err
+    assert "Traceback" not in err

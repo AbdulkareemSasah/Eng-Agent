@@ -1,3 +1,4 @@
+import sys
 from collections.abc import AsyncIterator, Callable
 
 import pytest
@@ -10,7 +11,17 @@ from eng_ui.demo import DemoGateway
 from eng_ui.gateway import PermissionMode
 
 SECTIONS = ("code", "model", "run")
+HARNESS_TESTS = frozenset({"test_harness_link.py"})  # the only tests that may import eng_harness (ADR-0002)
 Starter = Callable[..., str]
+
+
+@pytest.fixture(autouse=True)
+def _no_harness(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test but the harness link's runs with eng_harness unimportable: the demo app must not need it."""
+    if request.node.path.name in HARNESS_TESTS:
+        return
+    monkeypatch.setitem(sys.modules, "eng_harness", None)
+    monkeypatch.setitem(sys.modules, "eng_ui.harness_link", None)
 
 
 @pytest.fixture
