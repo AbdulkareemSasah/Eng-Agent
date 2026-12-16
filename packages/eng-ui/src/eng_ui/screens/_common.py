@@ -11,10 +11,13 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Literal
 
-from nicegui import ui
+from nicegui import run, ui
 
+from eng_ui import applog
 from eng_ui.context import UiContext
 from eng_ui.gateway import GatewayError
+
+_log = applog.logger("screens")
 
 ButtonKind = Literal["primary", "secondary", "ghost", "danger"]
 
@@ -192,13 +195,67 @@ def act(
     try:
         action()
     except GatewayError as exc:
+        _log.warning("refused: %s", exc)
         notify_error(str(exc))
+        if revert and then is not None:
+            then()
+        return
+    except Exception:  # an interface or harness bug: say so, keep the screen, leave the details in the log
+        _log.exception("action failed")
+        notify_error(ctx.tr("error.action"))
         if revert and then is not None:
             then()
         return
     notify_ok(ctx)
     if then is not None:
         then()
+
+
+async def act_busy(
+    ctx: UiContext,
+    control: ui.button,
+    action: Callable[[], object],
+    then: Callable[[], object] | None = None,
+) -> None:
+    """``act`` for a slow action (a test, a scan, a check): it runs off the screen's thread while the button shows that
+    it is working, so the window stays usable."""
+    control.props("loading")
+    control.disable()
+    error: Exception | None = None
+    try:
+        await run.io_bound(action)
+    except Exception as exc:  # reported below, the same way act reports it
+        error = exc
+    finally:
+        control.props(remove="loading")
+        control.enable()
+    if isinstance(error, GatewayError):
+        _log.warning("refused: %s", error)
+        notify_error(str(error))
+        return
+    if error is not None:
+        _log.error("action failed: %s: %s", type(error).__name__, error)
+        notify_error(ctx.tr("error.action"))
+        return
+    notify_ok(ctx)
+    if then is not None:
+        then()
+
+
+def failure(ctx: UiContext, exc: BaseException, retry: Callable[[], object] | None = None) -> None:
+    """What a screen shows when it could not be built: what happened, a retry, and where the details are."""
+    refused = isinstance(exc, GatewayError)
+    with ui.column().classes("eng-card w-full items-start gap-3 q-pa-lg").mark("screen-error"):
+        with ui.row().classes("items-center gap-2 no-wrap"):
+            ui.icon("error").classes("is-error text-2xl")
+            ui.label(ctx.tr("error.screen")).classes("eng-h2")
+        ui.label(str(exc) if refused else ctx.tr("error.screen_body")).classes("eng-body eng-muted")
+        if not refused:
+            ui.label(f"{type(exc).__name__}: {exc}").classes("eng-mono eng-small eng-subtle")
+        with ui.row().classes("gap-2"):
+            if retry is not None:
+                button(ctx.tr("error.retry"), kind="primary", icon="refresh", on_click=retry).mark("screen-retry")
+            button(ctx.tr("error.logs"), kind="ghost", icon="receipt_long", on_click=go("/logs")).mark("screen-logs")
 
 
 def table(

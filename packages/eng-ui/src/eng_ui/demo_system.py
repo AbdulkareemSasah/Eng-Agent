@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath, PureWindowsPath
 from urllib.parse import urlsplit
 
+from eng_ui.catalog import catalog
 from eng_ui.engineering import (
     Budget,
     BudgetPeriod,
@@ -63,6 +64,7 @@ CSI_ADAPTERS = ("etabs-mcp", "safe-mcp", "sap2000-mcp")  # ADR-0038 item 1: the 
 PROGRAM_NAMES = ("ETABS", "SAFE", "SAP2000", "Revit", "AutoCAD", "IDEA StatiCa")
 ESCAPE_MARKERS = ("script", "invoke", "eval", "tables_apply")  # eng_harness servers/_config.py, adapters/_allowlist.py
 _SERVER_NAME = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
+_TOOLSET = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _PROVIDER_NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")  # spec 0009 section 4.2
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _TOOLSET = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
@@ -144,6 +146,26 @@ def _tool(name: str, effect: ToolEffect, confirm: Confirm, *, declared: bool = T
     return ServerTool(name, f"demo: {name}", effect, confirm, declared=declared, refused=is_escape(name))
 
 
+def catalog_tools(server: str, toolsets: Sequence[str]) -> tuple[ServerTool, ...]:
+    """The tools one of the platform's servers lists with these toolsets on, declared from its own annotations."""
+    found = catalog(server)
+    if found is None:
+        return ()
+    return tuple(
+        ServerTool(
+            t.name,
+            t.description,
+            ToolEffect.READ if t.read else ToolEffect.WRITE,
+            Confirm.NEVER if t.read else Confirm.APPROVED,
+            declared=True,
+            refused=is_escape(t.name),
+            toolset=t.toolset,
+            destructive=t.destructive,
+        )
+        for t in found.in_toolsets(tuple(toolsets))
+    )
+
+
 class DemoSystem:
     """Servers, programs, providers, decision models, profile and workspace, in memory."""
 
@@ -165,6 +187,7 @@ class DemoSystem:
         self._prefs = NotifyPrefs()
         self._read: set[str] = set()
         self._local_only = False
+        self._offline = False
         self._points: dict[str, PointPolicy] = {
             name: PointPolicy(
                 name,
@@ -185,46 +208,32 @@ class DemoSystem:
 
     # ---- seed -------------------------------------------------------------------------------------------------------
     def _seed_servers(self) -> None:
-        etabs_tools = (
-            _tool("demo_read_model", ToolEffect.READ, Confirm.NEVER),
-            _tool("demo_list_sections", ToolEffect.READ, Confirm.NEVER),
-            _tool("demo_set_section", ToolEffect.WRITE, Confirm.APPROVED),
-        )
-        dxf_tools = (_tool("demo_read_layers", ToolEffect.READ, Confirm.NEVER),)
         third = (
             _tool("demo_search", ToolEffect.WRITE, Confirm.APPROVED, declared=False),
             _tool("demo_update_record", ToolEffect.WRITE, Confirm.APPROVED, declared=False),
             _tool("demo_run_script", ToolEffect.WRITE, Confirm.APPROVED, declared=False),
         )
-        entries = (
-            ServerEntry(
-                "etabs-mcp",
-                Transport.STDIO,
-                "etabs-mcp",
-                command=r"C:\demo\servers\etabs-mcp\etabs-mcp.exe",
-                toolsets=("demo-read", "demo-edit"),
-                program="ETABS",
-                version="demo",
-                tools=etabs_tools,
-                pinned_fingerprint=fingerprint(etabs_tools),
-            ),
-            ServerEntry(
-                "safe-mcp",
-                Transport.STDIO,
-                "safe-mcp",
-                command=r"C:\demo\servers\safe-mcp\safe-mcp.exe",
-                program="SAFE",
-                version="demo",
-            ),
-            ServerEntry(
-                "dxf-mcp",
-                Transport.STDIO,
-                "generic-mcp",
-                command=r"C:\demo\servers\dxf-mcp\dxf-mcp.exe",
-                version="demo",
-                tools=dxf_tools,
-                pinned_fingerprint=fingerprint(dxf_tools),
-            ),
+        entries = []
+        for name, program in (("etabs-mcp", "ETABS"), ("safe-mcp", "SAFE"), ("dxf-mcp", ""), ("idea-statica-mcp", "")):
+            found = catalog(name)
+            toolsets = found.default_toolsets if found else ()
+            tools = catalog_tools(name, toolsets)
+            # demo: dxf-mcp was pinned before its latest tool was added, so testing it shows the drift state
+            pinned = tools[:-1] if name == "dxf-mcp" else tools
+            entries.append(
+                ServerEntry(
+                    name,
+                    Transport.STDIO,
+                    name if name in CSI_ADAPTERS else "generic-mcp",
+                    command=rf"C:\demo\servers\{name}\{name}.exe",
+                    toolsets=toolsets,
+                    program=program,
+                    version="demo",
+                    tools=tools,
+                    pinned_fingerprint=fingerprint(pinned),
+                )
+            )
+        entries.append(
             ServerEntry(
                 "demo-third-party",
                 Transport.HTTP,
@@ -235,10 +244,11 @@ class DemoSystem:
                 enabled=False,
                 state=ConnState.DISABLED,
                 tools=third,
-            ),
+            )
         )
         self._servers = {e.name: e for e in entries}
-        self._secrets = {"etabs-mcp": set(), "safe-mcp": set(), "dxf-mcp": set(), "demo-third-party": {"Authorization"}}
+        self._secrets = {e.name: set() for e in entries}
+        self._secrets["demo-third-party"] = {"Authorization"}
 
     def _seed_providers(self) -> None:
         self._providers = {
@@ -338,14 +348,50 @@ class DemoSystem:
             raise GatewayError(f"no server {name}")
         return entry
 
-    def servers(self) -> Sequence[ServerEntry]:
-        return tuple(
-            replace(e, secret_env=tuple(sorted(self._secrets.get(e.name, set())))) for e in self._servers.values()
+    def _view(self, entry: ServerEntry) -> ServerEntry:
+        found = catalog(entry.name) if entry.name in OWNER_SERVERS else None
+        return replace(
+            entry,
+            secret_env=tuple(sorted(self._secrets.get(entry.name, set()))),
+            toolset_counts=tuple((t, found.count(t)) for t in found.toolsets) if found else (),
+            catalog_commit=found.commit if found else "",
         )
+
+    def servers(self) -> Sequence[ServerEntry]:
+        return tuple(self._view(e) for e in self._servers.values())
 
     def server(self, name: str) -> ServerEntry | None:
         entry = self._servers.get(name)
-        return None if entry is None else replace(entry, secret_env=tuple(sorted(self._secrets.get(name, set()))))
+        return None if entry is None else self._view(entry)
+
+    def set_server_toolsets(self, name: str, toolsets: Sequence[str]) -> None:
+        entry = self._entry(name)
+        chosen = tuple(dict.fromkeys(t.strip() for t in toolsets if t.strip()))
+        found = catalog(name) if name in OWNER_SERVERS else None
+        if found is not None:
+            unknown = [t for t in chosen if t not in found.toolsets]
+            if unknown:
+                raise GatewayError(f"{name} has no toolset " + ", ".join(unknown))
+            chosen = tuple(t for t in found.toolsets if t in chosen and t != "core")
+        elif any(not _TOOLSET.match(t) for t in chosen):
+            raise GatewayError("a toolset name is lower-case letters, digits and _ only")
+        updated = replace(entry, toolsets=chosen)
+        if found is not None and entry.state is ConnState.CONNECTED:
+            # what the next test reads: the listed tools follow the toolsets, so the fingerprint moves off the pin
+            tools = self._keep_declarations(entry, catalog_tools(name, chosen))
+            updated = replace(updated, tools=tools, fingerprint=fingerprint(tools))
+        elif found is not None:
+            updated = replace(updated, tools=self._keep_declarations(entry, catalog_tools(name, chosen)))
+        self._servers[name] = updated
+        self._log("", "settings", "event", f"{name}: toolsets " + (", ".join(chosen) or "core only"))
+
+    @staticmethod
+    def _keep_declarations(entry: ServerEntry, tools: tuple[ServerTool, ...]) -> tuple[ServerTool, ...]:
+        """A declaration the engineer changed stays with its tool when the tool list is read again."""
+        old = {t.name: t for t in entry.tools}
+        return tuple(
+            replace(t, effect=old[t.name].effect, confirm=old[t.name].confirm) if t.name in old else t for t in tools
+        )
 
     def save_server(self, draft: ServerDraft, *, new: bool) -> None:
         name = draft.name.strip()
@@ -442,22 +488,29 @@ class DemoSystem:
         self._secrets.setdefault(name, set()).discard(variable)
         self._log("", "settings", "event", f"secret value deleted for {name}: {variable}")
 
+    def set_offline(self, offline: bool) -> None:
+        self._offline = offline
+        self._log("", "settings", "event", "working offline" if offline else "working online")
+
     def test_server(self, name: str) -> ServerEntry:
         entry = self._entry(name)
         if not entry.enabled:
             raise GatewayError("enable the server before testing it")
+        if self._offline and entry.transport.remote:
+            raise GatewayError("working offline: a remote server is not reached until you go back online")
         if name == "safe-mcp":  # demo: one server fails, so the error state shows
             updated = replace(
                 entry, state=ConnState.ERROR, checked_at=self._now, error="demo: the server did not answer in time"
             )
         else:
-            tools = entry.tools or (
-                _tool("demo_tool_read", ToolEffect.WRITE, Confirm.APPROVED, declared=False),
-                _tool("demo_tool_write", ToolEffect.WRITE, Confirm.APPROVED, declared=False),
-            )
-            if name == "dxf-mcp" and all(t.name != "demo_write_layer" for t in tools):
-                # demo: this server's tool list changed since it was pinned, so the drift state shows
-                tools = (*tools, _tool("demo_write_layer", ToolEffect.WRITE, Confirm.APPROVED, declared=False))
+            listed = catalog_tools(name, entry.toolsets) if name in OWNER_SERVERS else ()
+            if listed:
+                tools = self._keep_declarations(entry, listed)
+            else:
+                tools = entry.tools or (
+                    _tool("demo_tool_read", ToolEffect.WRITE, Confirm.APPROVED, declared=False),
+                    _tool("demo_tool_write", ToolEffect.WRITE, Confirm.APPROVED, declared=False),
+                )
             updated = replace(
                 entry,
                 state=ConnState.CONNECTED,
@@ -496,7 +549,7 @@ class DemoSystem:
 
     def check_servers(self) -> Sequence[ServerStatus]:
         for name, entry in list(self._servers.items()):
-            if entry.enabled:
+            if entry.enabled and not (self._offline and entry.transport.remote):
                 self.test_server(name)
         return tuple(self._status(e) for e in self._servers.values())
 
@@ -654,6 +707,8 @@ class DemoSystem:
 
     def test_provider(self, name: str) -> ProviderView:
         provider = self._provider(name)
+        if self._offline and not provider.local:
+            raise GatewayError("working offline: only a provider on this computer is reached")
         if not provider.local and not provider.key_stored:
             updated = replace(provider, state=ConnState.ERROR, error="no_key", latency_ms=None, checked_at=self._now)
         else:  # demo: the synthetic request of spec 0009 AC47 is not sent

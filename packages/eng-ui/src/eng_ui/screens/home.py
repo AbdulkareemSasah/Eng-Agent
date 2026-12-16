@@ -36,6 +36,36 @@ def home(ctx: UiContext) -> None:
                 ui.label(ctx.tr("home.guide")).classes("eng-small eng-muted")
             button(ctx.tr("home.open_guide"), kind="primary", on_click=go("/welcome")).mark("open-guide")
 
+    active = gw.active_project()
+    if active is None:
+        with (
+            card(raised=True).classes("q-mb-md").mark("home-no-project"),
+            ui.row().classes("w-full items-center no-wrap gap-3"),
+        ):
+            ui.icon("folder_off").classes("is-waiting text-2xl")
+            ui.label(ctx.tr("home.no_project")).classes("eng-body col")
+            button(ctx.tr("projects.new"), kind="primary", on_click=go("/projects/new")).mark("home-new-project")
+    else:
+        with ui.row().classes("w-full items-center no-wrap gap-2 q-mb-md").mark("home-project"):
+            ui.icon("folder_special").classes("eng-muted")
+            ui.label(ctx.tr("home.in_project", name=active.name)).classes("eng-body")
+            button(ctx.tr("projects.files"), kind="ghost", small=True, on_click=go(f"/projects/{active.project_id}"))
+
+    stopped = [r for r in runs if (d := gw.run(r.run_id)) is not None and d.reconcile]
+    if stopped:
+        with card(raised=True).classes("q-mb-md").mark("home-interrupted"):
+            with ui.row().classes("w-full items-center no-wrap gap-3"):
+                ui.icon("restart_alt").classes("is-waiting text-2xl")
+                with ui.column().classes("gap-1 col"):
+                    ui.label(ctx.tr("home.interrupted", n=len(stopped))).classes("eng-h2")
+                    ui.label(ctx.tr("home.interrupted_hint")).classes("eng-small eng-muted")
+            for r in stopped:
+                with ui.row().classes("w-full items-center no-wrap gap-2"):
+                    ui.label(r.title).classes("eng-body col ellipsis")
+                    button(ctx.tr("home.recover"), kind="primary", small=True, on_click=go(f"/runs/{r.run_id}")).mark(
+                        f"recover-{r.run_id}"
+                    )
+
     section(ctx.tr("home.pending"))
     waiting = [r for r in runs if r.pending]
     if not waiting:

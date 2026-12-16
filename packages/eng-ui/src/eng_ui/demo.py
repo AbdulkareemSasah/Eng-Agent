@@ -16,9 +16,12 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 
 from eng_ui import demo_engineering as eng
-from eng_ui import demo_previews
+from eng_ui import demo_previews, settings_file
+from eng_ui.catalog import catalogs
+from eng_ui.demo_projects import ProjectStore
 from eng_ui.demo_skills import SkillStore
 from eng_ui.demo_system import DemoSystem, Scanner
+from eng_ui.ecosystem import PARTS
 from eng_ui.engineering import (
     Actor,
     Handoff,
@@ -29,18 +32,22 @@ from eng_ui.engineering import (
     TimelineEntry,
 )
 from eng_ui.gateway import (
+    AboutView,
     ApprovalView,
     AuditEntry,
     BasisSection,
     BasisValue,
     ChangeRow,
     Check,
+    Component,
+    ConnectionView,
     DecisionTier,
     DoctorRow,
     FieldKind,
     GatewayError,
     InputField,
     InputRequestView,
+    LinkState,
     Notice,
     NoticeKind,
     PermissionMode,
@@ -52,6 +59,7 @@ from eng_ui.gateway import (
     RunState,
     RunSummary,
     RunTask,
+    SettingsView,
     StepState,
     StepView,
     StopMode,
@@ -61,7 +69,9 @@ from eng_ui.gateway import (
     Verdict,
     WorkflowOption,
 )
+from eng_ui.projects import ProjectFile, ProjectView
 from eng_ui.skills import SkillLoad, SkillRole, SkillSourceKind, SkillView
+from eng_ui.version import app_version
 
 _TEMPLATE = "blank@0.1.0"
 _WORKFLOWS = (
@@ -187,6 +197,15 @@ class DemoGateway(DemoSystem):
             self.workflows,
             lambda run_id, source, kind, text: self._log(run_id, source, kind, text),
         )
+        self._projects = ProjectStore(
+            self._now,
+            lambda: tuple(d.summary for d in self._details.values()),
+            lambda: tuple(p.summary for p in self._previews.values()),
+            lambda run_id: run_id in self._eng and bool(self._eng[run_id].traces),
+            lambda run_id: self._details[run_id].draft,
+            lambda run_id, source, kind, text: self._log(run_id, source, kind, text),
+        )
+        self._link = ConnectionView(LinkState.CONNECTED, self._now)
 
     # ---- seed -------------------------------------------------------------------------------------------------------
     def _add_preview(self, summary: PreviewSummary, data: bytes = b"", *, model: bool = False) -> None:
@@ -571,7 +590,10 @@ class DemoGateway(DemoSystem):
         return _WORKFLOWS
 
     def runs(self) -> Sequence[RunSummary]:
-        return sorted((d.summary for d in self._details.values()), key=lambda s: s.started_at, reverse=True)
+        found = (
+            replace(d.summary, project_id=self._projects.project_of(d.summary.run_id)) for d in self._details.values()
+        )
+        return sorted(found, key=lambda s: s.started_at, reverse=True)
 
     def run(self, run_id: str) -> RunDetail | None:
         moved = self._live.get(run_id)
@@ -694,6 +716,7 @@ class DemoGateway(DemoSystem):
         self._details[run_id] = RunDetail(summary, steps, mode, template_id=template_id, goal=goal, tasks=_tasks(steps))
         self._live[run_id] = time.monotonic()
         self._eng[run_id] = eng.started(run_id, self._now)
+        self._projects.assign(run_id)
         self._log(run_id, "journal", "event", f"run started, basis frozen ({len(sections)} sections confirmed)")
         return run_id
 
@@ -988,3 +1011,82 @@ class DemoGateway(DemoSystem):
         state = "error" if broken else ("ok" if enabled else "idle")
         detail = f"{len(enabled)} of {len(installed)} enabled, {len(broken)} with errors"
         return (*super().doctor(), DoctorRow("skills", str(len(installed)), state, detail))
+
+    # ---- projects ---------------------------------------------------------------------------------------------------
+    def projects(self) -> Sequence[ProjectView]:
+        return self._projects.projects()
+
+    def project(self, project_id: str) -> ProjectView | None:
+        return self._projects.project(project_id)
+
+    def active_project(self) -> ProjectView | None:
+        return self._projects.active()
+
+    def create_project(self, name: str, folder: str) -> str:
+        return self._projects.create(name, folder)
+
+    def open_project(self, project_id: str) -> None:
+        self._projects.open(project_id)
+
+    def link_project_file(self, project_id: str, path: str) -> None:
+        self._projects.link(project_id, path)
+
+    def add_project_file(self, project_id: str, name: str, data: bytes) -> ProjectFile:
+        return self._projects.add(project_id, name, data)
+
+    def unlink_project_file(self, project_id: str, path: str) -> None:
+        self._projects.unlink(project_id, path)
+
+    def forget_project(self, project_id: str) -> None:
+        self._projects.forget(project_id)
+
+    def workspace(self) -> str:
+        active = self._projects.active()
+        return active.folder if active else ""
+
+    def open_workspace(self, path: str) -> None:
+        super().open_workspace(path)  # the same path rules
+        self._projects.open_folder(path)
+
+    def settings(self) -> SettingsView:
+        view = super().settings()
+        folders = tuple(p.folder for p in self._projects.projects())[:5]  # the five most recently opened
+        return replace(
+            view, workspace=self.workspace(), config_path=self.workspace() + r"\harness.toml", recent_workspaces=folders
+        )
+
+    # ---- the link, the settings file and this copy -------------------------------------------------------------------
+    def connection(self) -> ConnectionView:
+        return replace(self._link, offline=self._offline)
+
+    def reconnect(self) -> ConnectionView:
+        if self._link.state is LinkState.DISCONNECTED:
+            self._link = ConnectionView(LinkState.CONNECTED, self._now)
+            self._log("", "doctor", "event", "harness reached again")
+        return self.connection()
+
+    def drop_connection(self, detail: str = "demo: the harness process stopped answering") -> None:
+        """Demo only: show the interface as it looks when the harness cannot be reached."""
+        self._link = ConnectionView(LinkState.DISCONNECTED, self._now, detail)
+        self._log("", "doctor", "event", "harness not reachable: " + detail)
+
+    def export_settings(self) -> dict[str, object]:
+        return settings_file.export(self)
+
+    def import_settings(self, data: dict[str, object]) -> Sequence[str]:
+        changes = settings_file.apply(self, data)
+        self._log("", "settings", "event", f"settings imported: {len(changes)} changes")
+        return changes
+
+    def about(self) -> AboutView:
+        commits = {c.server: c.commit for c in catalogs().values()}
+        components = tuple(Component(p.name, "demo", commits.get(p.part_id, p.commit)) for p in PARTS)
+        return AboutView(
+            app_version=app_version(),
+            engine_version="demo",
+            config_path=self.workspace() + r"\harness.toml",
+            data_folder=self.workspace() + r"\.eng",
+            log_folder=self.workspace() + r"\.eng\logs",
+            components=components,
+            update_note="demo",
+        )

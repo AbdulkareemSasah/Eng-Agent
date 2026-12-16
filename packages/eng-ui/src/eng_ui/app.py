@@ -4,6 +4,7 @@ browser on 127.0.0.1. Until linking it runs on ``DemoGateway``."""
 from __future__ import annotations
 
 import argparse
+import functools
 import importlib.util
 import socket
 import sys
@@ -13,22 +14,27 @@ from pathlib import Path
 from nicegui import app as nicegui_app
 from nicegui import ui
 
-from eng_ui import hosts, theme
+from eng_ui import applog, hosts, theme
 from eng_ui.context import UiContext
 from eng_ui.demo import DemoGateway
+from eng_ui.gateway import LinkState
 from eng_ui.i18n import LANGS, Lang, direction
-from eng_ui.screens._common import act, badge, button, go
+from eng_ui.screens._common import act, act_busy, badge, button, failure, go, note
 from eng_ui.screens.approval import approval, sign_off
 from eng_ui.screens.audit import audit
 from eng_ui.screens.connectors import connector, connector_new, connectors
 from eng_ui.screens.decisions import decisions
+from eng_ui.screens.ecosystem import ecosystem
 from eng_ui.screens.home import home
 from eng_ui.screens.input_request import input_request
+from eng_ui.screens.maintenance import about_page, logs_page
 from eng_ui.screens.notifications import SCRIPT as NOTIFY_SCRIPT
 from eng_ui.screens.notifications import Notifier, notifications
+from eng_ui.screens.palette import Palette
 from eng_ui.screens.previews import SCRIPT as VIEWER_SCRIPT
 from eng_ui.screens.previews import preview_page, results, serve_previews
 from eng_ui.screens.programs import programs
+from eng_ui.screens.projects import project_new, project_page, projects_page
 from eng_ui.screens.providers import provider, provider_new, providers
 from eng_ui.screens.run_engineering import calc_note_page
 from eng_ui.screens.run_setup import run_setup
@@ -39,8 +45,40 @@ from eng_ui.screens.system import doctor, profile, welcome, workflows
 from eng_ui.screens.usage import usage_page
 from eng_ui.security import LaunchTokenMiddleware, new_token
 
-ROUTES: dict[str, Callable[..., None]] = {
+_log = applog.logger("app")
+
+
+def guarded(builder: Callable[..., None]) -> Callable[..., None]:
+    """Build a screen so that a failure shows on that screen, with a retry and the way to the log, instead of
+    leaving the window blank; the rest of the window keeps working."""
+
+    @functools.wraps(builder)
+    def screen(**kwargs: object) -> None:
+        ctx = kwargs.get("ctx")
+        holder = ui.column().classes("w-full gap-0")
+
+        def build() -> None:
+            holder.clear()
+            with holder:
+                try:
+                    builder(**kwargs)
+                except Exception as exc:  # any failure: shown on the screen, the details in the log
+                    _log.exception("screen %s failed", builder.__name__)
+                    holder.clear()
+                    if isinstance(ctx, UiContext):
+                        with holder:
+                            failure(ctx, exc, build)
+
+        build()
+
+    return screen
+
+
+SCREENS: dict[str, Callable[..., None]] = {
     "/": home,
+    "/projects": projects_page,
+    "/projects/new": project_new,
+    "/projects/{project_id}": project_page,
     "/runs/new": run_setup,
     "/runs/{run_id}": run_view,
     "/runs/{run_id}/sign-off": sign_off,
@@ -68,13 +106,18 @@ ROUTES: dict[str, Callable[..., None]] = {
     "/profile": profile,
     "/doctor": doctor,
     "/welcome": welcome,
+    "/ecosystem": ecosystem,
+    "/logs": logs_page,
+    "/about": about_page,
 }
+ROUTES: dict[str, Callable[..., None]] = {path: guarded(builder) for path, builder in SCREENS.items()}
 
 _NAV = (  # (group label, items)
     (
         "nav.work",
         (
             ("nav.home", "/", "home"),
+            ("projects.title", "/projects", "folder_special"),
             ("results.title", "/results", "photo_library"),
             ("workflows.title", "/workflows", "account_tree"),
             ("nav.audit", "/audit", "history"),
@@ -90,6 +133,14 @@ _NAV = (  # (group label, items)
             ("decisions.title", "/decisions", "alt_route"),
             ("skills.title", "/skills", "school"),
             ("nav.settings", "/settings", "tune"),
+        ),
+    ),
+    (
+        "nav.system",
+        (
+            ("eco.title", "/ecosystem", "lan"),
+            ("logs.title", "/logs", "receipt_long"),
+            ("about.title", "/about", "info"),
         ),
     ),
 )
@@ -165,12 +216,42 @@ def _sidebar(ctx: UiContext, current: str, dark: ui.dark_mode) -> None:
             badge(ctx.tr("demo.pill"), "waiting").tooltip(ctx.tr("demo.banner"))
 
 
-def _top_bar(ctx: UiContext, refresh: Callable[[], object], unread: int) -> None:
-    """The active workspace and the state of every program's server and of the model roles (doc 14 section 2)."""
+def _project_switch(ctx: UiContext) -> None:
+    """The open project, and a menu to open another one or manage them."""
+    gw = ctx.gateway
+    active = gw.active_project()
+    with (
+        ui.button(icon="folder").props("flat no-caps dense").classes("eng-project-switch eng-muted").mark("top-project")
+    ):
+        ui.label(active.name if active else ctx.tr("projects.none_open")).classes("eng-body ellipsis q-mx-xs")
+        if active is not None:
+            ui.label(active.folder).classes("eng-mono eng-small eng-subtle ellipsis gt-sm").mark("top-workspace")
+        with ui.menu().classes("eng-menu"):
+            for p in gw.projects()[:8]:
+
+                def pick(project_id: str = p.project_id) -> None:
+                    act(ctx, lambda: gw.open_project(project_id), go(f"/projects/{project_id}"))
+
+                ui.menu_item(p.name + ("  ✓" if p.active else ""), on_click=pick).mark(f"top-project-{p.project_id}")
+            ui.separator()
+            ui.menu_item(ctx.tr("projects.new"), on_click=go("/projects/new")).mark("top-project-new")
+            ui.menu_item(ctx.tr("projects.all"), on_click=go("/projects")).mark("top-projects")
+
+
+def _top_bar(ctx: UiContext, refresh: Callable[[], object], unread: int, palette: Palette | None) -> None:
+    """The open project, search, and the state of every program's server and of the model roles (doc 14 section 2)."""
     gw = ctx.gateway
     with ui.row().classes("eng-topbar w-full items-center no-wrap gap-3 q-mb-lg").mark("top-bar"):
-        ui.icon("folder").classes("eng-muted")
-        ui.label(gw.workspace()).classes("eng-mono eng-muted ellipsis").mark("top-workspace")
+        _project_switch(ctx)
+        if palette is not None:
+            with (
+                ui.button(icon="search", on_click=palette.open)
+                .props("flat no-caps dense")
+                .classes("eng-search-btn eng-muted")
+                .mark("top-search")
+            ):
+                ui.label(ctx.tr("palette.open")).classes("eng-small q-mx-xs gt-sm")
+                ui.label("Ctrl+K").classes("eng-mono eng-kbd gt-sm")
         ui.space()
         for entry in gw.servers():
             if not entry.enabled:
@@ -197,14 +278,45 @@ def _top_bar(ctx: UiContext, refresh: Callable[[], object], unread: int) -> None
             if unread:
                 ui.badge(str(unread), color="negative").props("floating").mark("top-unread")
 
-        def check() -> None:
-            act(ctx, gw.check_servers, refresh)
+        check = button(ctx.tr("top.check"), kind="ghost", icon="network_check", small=True).mark("top-check")
 
-        button(ctx.tr("top.check"), kind="ghost", icon="network_check", small=True, on_click=check).mark("top-check")
+        async def run_check() -> None:
+            await act_busy(ctx, check, gw.check_servers, refresh)
+
+        check.on_click(run_check)
+    _link_banner(ctx, refresh)
+
+
+def _link_banner(ctx: UiContext, refresh: Callable[[], object]) -> None:
+    """When the harness cannot be reached, or the engineer works offline, say so above every screen."""
+    gw = ctx.gateway
+    link = gw.connection()
+    if link.state is LinkState.DISCONNECTED:
+        with note(ctx.tr("link.lost", detail=link.detail), kind="error").classes("q-mb-md").mark("link-lost"):
+            ui.space()
+
+            def again() -> None:
+                if gw.reconnect().state is LinkState.CONNECTED:
+                    ui.notify(ctx.tr("link.back"), type="positive")
+                else:
+                    ui.notify(ctx.tr("link.still_lost"), type="warning")
+                refresh()
+
+            button(ctx.tr("link.retry"), kind="primary", small=True, icon="refresh", on_click=again).mark("link-retry")
+    if link.offline:
+        with note(ctx.tr("link.offline"), kind="warn").classes("q-mb-md").mark("link-offline"):
+            ui.space()
+            button(
+                ctx.tr("link.go_online"),
+                kind="secondary",
+                small=True,
+                on_click=lambda: act(ctx, lambda: gw.set_offline(False), refresh),
+            ).mark("link-online")
 
 
 def build_root(ctx: UiContext) -> Callable[[], None]:
     """The single page: start-side bar around client-side routed screens."""
+    applog.install()
     nicegui_app.add_static_files(STATIC_URL, STATIC_DIR)  # the bundled fonts
     serve_previews(ctx.gateway)  # drawing bytes for the viewer, sandboxed
 
@@ -236,10 +348,11 @@ def build_root(ctx: UiContext) -> Callable[[], None]:
         router.on_path_changed(follow)
 
         notifier = Notifier(ctx, lambda: top.refresh())
+        palette = Palette(ctx, lambda: top.refresh())
 
         @ui.refreshable
         def top() -> None:
-            _top_bar(ctx, top.refresh, notifier.unread)
+            _top_bar(ctx, top.refresh, notifier.unread, palette)
 
         def follow_top(_path: str) -> None:
             notifier.poll()  # a new notification shows on the next page, not only on the next timer tick

@@ -6,6 +6,7 @@ from eng_ui.i18n_engineering import ENGINEERING_LABELS
 from eng_ui.i18n_setup import SETUP_LABELS
 from eng_ui.i18n_setup import Lang as Lang
 from eng_ui.i18n_skills import SKILL_LABELS
+from eng_ui.i18n_workspace import WORKSPACE_LABELS
 
 LANGS: tuple[Lang, ...] = ("ar", "en")
 
@@ -159,6 +160,7 @@ LABELS: dict[str, dict[Lang, str]] = {
 LABELS.update(SETUP_LABELS)
 LABELS.update(ENGINEERING_LABELS)
 LABELS.update(SKILL_LABELS)
+LABELS.update(WORKSPACE_LABELS)
 
 
 def t(key: str, lang: Lang, **values: object) -> str:

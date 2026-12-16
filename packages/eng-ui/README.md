@@ -31,8 +31,23 @@ Desktop interface of the Eng-Agent harness, over a gateway port:
   not; adding skills from a folder (one skill or a whole set, read in place), a `SKILL.md` file or a repository; a
   skill's page with its text and reference files, its checks, its links to workflows and to the leader and executor
   roles, and the runs that loaded it; and, inside a run, which skill was loaded or skipped, when, by whom and why.
+- **Projects and the platform:** projects (a folder each, opened from the top bar's switcher): create one, link model,
+  drawing and connection files in place or drop them in to copy, see a linked file that went missing, the project's runs
+  and its outputs (calc notes, reports, previews, and the files sasaah-calc-note writes to `calcnote-out`); a run starts
+  in the open project. The platform page lists every part (the harness, the six program servers with their real tool
+  counts, eng-skills, calc-note, design-core, the Sasaah add-ins and Synapse), how far this interface reaches each, and
+  the commit it was read at.
+- **Getting around and looking after the copy:** a command palette (Ctrl+K, or the search in the top bar) over screens,
+  commands, projects, runs, servers and their 891 catalog tools, skills, workflows and providers; keyboard shortcuts
+  (F1 lists them); the interface's log with level and search, a diagnostics file (versions, the system check, the
+  settings without secrets, the log) saved on this computer; the about page; the settings saved to and loaded from a
+  JSON file with no key or secret; working offline (local providers and servers only); a banner with Reconnect when
+  the harness cannot be reached; a screen that fails shows an error card with Try again instead of a blank window; the
+  home page offers the runs that stopped during a write.
 - **Setup:** MCP servers (add any stdio, HTTP or SSE server, its variables or headers and secret values, test it, declare each tool's
-  effect and approval, pin the tool-list fingerprint, see drift), installed engineering programs (a read-only scan of
+  effect and approval, pin the tool-list fingerprint, see drift; the owner's six servers show their real tools by
+toolset from each repository's `docs/tools.md`, with a toolset switch per group, a searchable and filtered tool table,
+and the declaration of any tool in a dialog), installed engineering programs (a read-only scan of
   this computer), model providers (any provider at any address, in the OpenAI-compatible or the Anthropic-compatible API style, and
   Jev for decisions; keys go to the keyring), decision models (which
   provider serves each role, local only, the policy of every decision point, release from shadow with a record),
@@ -109,7 +124,7 @@ for every text style, as in the Penpot file; a body line height of 1.5 is an ope
 | `demo_system.py` | In-memory demo of servers (ADR-0037, ADR-0038), providers (spec 0009, ADR-0012), decision policy (spec 0005), profile, workspace and the system check. |
 | `hosts.py` | Read-only scan of the installed engineering programs and the server that drives each. |
 | `screens/` | One module per screen; each takes the context and the route parameters. |
-| `app.py` | Shell (start-side bar: brand, new run, grouped navigation, what waits on you, profile; top bar: workspace, server states, model roles, check), routes, `main()`. |
+| `app.py` | Shell (start-side bar: brand, new run, grouped navigation, what waits on you, profile; top bar: the open project, search, server states, model roles, check; the link and offline banners), routes with the error card around every screen, `main()`. |
 | `security.py` | Loopback and launch-token middleware. |
 | `engineering.py`, `demo_engineering.py` | Read models of a run's engineering, usage and team; the demo's computed engineering data (SI units, all marked demo). |
 | `screens/run_engineering.py`, `screens/usage.py` | The engineering tabs of a run and the calculation note; the usage page. |
@@ -117,4 +132,9 @@ for every text style, as in the Penpot file; a body line height of 1.5 is an ope
 | `screens/ask.py`, `screens/previews.py`, `screens/notifications.py` | The ask card; the drawing and model viewer, the sandboxed byte route and the results browser; the bell, the notification page and desktop alerts. |
 | `demo_previews.py` | The demo's drawings (SVG, PNG, PDF) and model frames, all marked DEMO. |
 | `skills.py`, `demo_skills.py`, `screens/skills.py`, `i18n_skills.py` | Reading and checking a skill (read only, never installed); the demo library from eng-skills at `c8ce35d` and the runs' skill loads; the skills screens and the run's skills tab; their labels. |
+| `catalog.py`, `data/tool_catalog.json` | The six servers' real tools (891) by toolset, read or write, destructive or not, at the commit each was read from. |
+| `projects.py`, `demo_projects.py`, `screens/projects.py` | Projects, their files and outputs; the demo projects; the projects screens. |
+| `ecosystem.py`, `screens/ecosystem.py` | The platform's parts and how far the interface reaches each; the platform page. |
+| `palette.py`, `screens/palette.py` | What the command palette finds (pure); the palette dialog and the keyboard shortcuts. |
+| `applog.py`, `settings_file.py`, `version.py`, `screens/maintenance.py`, `i18n_workspace.py` | The interface's in-memory log, the settings file (no secrets), this copy's version; the logs, about and diagnostics; their labels. |
 | `screens/_common.py` | Shared pieces: page header, card, note, state pill, the four button kinds, tables. |

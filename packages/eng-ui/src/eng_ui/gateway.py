@@ -19,6 +19,7 @@ from enum import StrEnum
 from typing import Protocol
 
 from eng_ui.engineering import Budget, BudgetPeriod, Price, RunEngineering, TeamPreset, TeamView, UsageRecord
+from eng_ui.projects import ProjectFile, ProjectView
 from eng_ui.skills import SkillLoad, SkillRole, SkillSourceKind, SkillView
 
 
@@ -103,6 +104,7 @@ class RunSummary:
     started_at: datetime
     model_file: str
     pending: int = 0  # approvals, inputs and sign-offs waiting on the engineer
+    project_id: str = ""  # the project (workspace) the run belongs to
 
 
 class Verdict(StrEnum):
@@ -362,6 +364,8 @@ class ServerTool:
     confirm: Confirm = Confirm.APPROVED
     declared: bool = False
     refused: bool = False  # an escape hatch: never allowlisted, whatever the declaration says
+    toolset: str = ""  # the group the server lists it under; empty when the server does not group its tools
+    destructive: bool = False  # deletes or overwrites what cannot be read back (the server's own annotation)
 
 
 @dataclass(frozen=True)
@@ -405,6 +409,9 @@ class ServerEntry:
     tools: tuple[ServerTool, ...] = ()
     fingerprint: str = ""  # of the tool list the last test read
     pinned_fingerprint: str = ""  # what the profile pins; a run refuses a server whose fingerprint differs
+    # every toolset the server offers with its tool count, enabled or not (empty when the server does not group tools)
+    toolset_counts: tuple[tuple[str, int], ...] = ()
+    catalog_commit: str = ""  # the server repository commit the toolset catalog comes from (demo data)
 
     @property
     def drifted(self) -> bool:
@@ -602,6 +609,41 @@ class SettingsView:
     recent_workspaces: tuple[str, ...] = ()
 
 
+class LinkState(StrEnum):
+    """Whether the interface can reach the harness process."""
+
+    CONNECTED = "connected"
+    DISCONNECTED = "disconnected"
+
+
+@dataclass(frozen=True)
+class ConnectionView:
+    state: LinkState
+    since: datetime | None = None  # when the state last changed
+    detail: str = ""  # why it is disconnected, in the harness's words
+    offline: bool = False  # the engineer chose to work without the internet: only local providers and servers
+
+
+@dataclass(frozen=True)
+class Component:
+    """One part of the platform with the version this interface knows of."""
+
+    name: str
+    version: str
+    commit: str = ""
+
+
+@dataclass(frozen=True)
+class AboutView:
+    app_version: str
+    engine_version: str
+    config_path: str
+    data_folder: str  # where runs, logs and the journal live
+    log_folder: str
+    components: tuple[Component, ...] = ()
+    update_note: str = ""  # how this copy gets updates; no automatic check (doc 14: no network unless asked)
+
+
 class GatewayError(Exception):
     """A refused action, with a message the screen can show as is."""
 
@@ -666,6 +708,7 @@ class HarnessGateway(Protocol):
     def delete_server_secret(self, name: str, variable: str) -> None: ...
     def test_server(self, name: str) -> ServerEntry: ...
     def declare_tool(self, name: str, tool: str, effect: ToolEffect, confirm: Confirm) -> None: ...
+    def set_server_toolsets(self, name: str, toolsets: Sequence[str]) -> None: ...  # core stays on
     def pin_fingerprint(self, name: str) -> None: ...
     def check_servers(self) -> Sequence[ServerStatus]: ...
 
@@ -723,3 +766,22 @@ class HarnessGateway(Protocol):
     def validate_skill(self, name: str) -> SkillView: ...
     def validate_skills(self) -> Sequence[SkillView]: ...
     def skill_loads(self, run_id: str | None = None, skill: str | None = None) -> Sequence[SkillLoad]: ...
+
+    # ---- projects (doc 14 section 2: the active workspace) -----------------------------------------------------------
+    def projects(self) -> Sequence[ProjectView]: ...  # recently opened first
+    def project(self, project_id: str) -> ProjectView | None: ...
+    def active_project(self) -> ProjectView | None: ...
+    def create_project(self, name: str, folder: str) -> str: ...  # opens it
+    def open_project(self, project_id: str) -> None: ...
+    def link_project_file(self, project_id: str, path: str) -> None: ...  # the file stays where it is
+    def add_project_file(self, project_id: str, name: str, data: bytes) -> ProjectFile: ...  # copied into the folder
+    def unlink_project_file(self, project_id: str, path: str) -> None: ...  # the file stays on disk
+    def forget_project(self, project_id: str) -> None: ...  # off the list; the folder stays
+
+    # ---- the link to the harness, settings files and this copy -------------------------------------------------------
+    def connection(self) -> ConnectionView: ...
+    def reconnect(self) -> ConnectionView: ...
+    def set_offline(self, offline: bool) -> None: ...
+    def export_settings(self) -> dict[str, object]: ...  # never a secret value or a key
+    def import_settings(self, data: dict[str, object]) -> Sequence[str]: ...  # what it changed, one line each
+    def about(self) -> AboutView: ...

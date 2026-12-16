@@ -7,9 +7,10 @@ from collections.abc import Callable, Sequence
 from nicegui import ui
 
 from eng_ui.context import UiContext
-from eng_ui.gateway import ConnState, GatewayError
+from eng_ui.gateway import ConnState, DoctorRow, GatewayError
 from eng_ui.screens._common import (
     act,
+    act_busy,
     badge,
     badge_column,
     button,
@@ -75,8 +76,12 @@ def doctor(ctx: UiContext) -> None:
         )
         badge_column(grid, "state")
 
+    found: list[DoctorRow] = []
+
+    def check() -> None:
+        found[:] = gw.doctor()
+
     def run() -> None:
-        found = gw.doctor()
         rows["rows"] = [
             {
                 "i": i,
@@ -91,7 +96,20 @@ def doctor(ctx: UiContext) -> None:
         results.refresh()
 
     with page_header(ctx.tr("doctor.title"), ctx.tr("doctor.subtitle")):
-        button(ctx.tr("doctor.run"), kind="primary", icon="health_and_safety", on_click=run).mark("doctor-run")
+        drop = getattr(gw, "drop_connection", None)
+        if ctx.demo and callable(drop):
+
+            def lose() -> None:
+                drop()
+                ui.navigate.reload()
+
+            button(ctx.tr("link.simulate"), kind="ghost", icon="link_off", on_click=lose).mark("doctor-drop")
+        doctor_button = button(ctx.tr("doctor.run"), kind="primary", icon="health_and_safety").mark("doctor-run")
+
+        async def run_busy() -> None:
+            await act_busy(ctx, doctor_button, check, run)
+
+        doctor_button.on_click(run_busy)
     results()
 
 

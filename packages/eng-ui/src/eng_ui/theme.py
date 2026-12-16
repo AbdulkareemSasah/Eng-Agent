@@ -158,6 +158,16 @@ a { color: var(--eng-blue); text-decoration: none; }
 .eng-session:hover, .eng-session.is-active { background: var(--eng-surface-2); }
 .eng-session.is-active { border-inline-end-color: var(--eng-coral); }
 .eng-rule { border-top: 1px solid var(--eng-border); margin: 14px 0; }
+.eng-kbd { padding: 1px 6px; border: 1px solid var(--eng-border); border-radius: 6px;
+  background: var(--eng-surface-2); font-size: 12px; white-space: nowrap; }
+.eng-palette { max-width: 720px; margin-top: 8vh; }
+.eng-palette-results { max-height: 60vh; overflow-y: auto; }
+.eng-palette-hit { padding: 8px 10px; border-radius: 10px; }
+.eng-palette-hit:hover { background: var(--eng-surface-2); }
+.eng-drop { border: 1px dashed var(--eng-border); border-radius: 10px; }
+.eng-project-switch, .eng-search-btn { max-width: 460px; border: 1px solid var(--eng-border); border-radius: 10px; }
+.eng-project-card.eng-raised { border-inline-start: 3px solid var(--eng-coral); }
+[dir=rtl] .eng-mono-input input { direction: ltr; text-align: right; }
 [dir=rtl] .eng-back .q-icon, [dir=rtl] .eng-flip .q-icon { transform: scaleX(-1); }
 .eng-main { max-width: 1180px; margin-inline: auto; padding: 32px 40px 48px; }
 

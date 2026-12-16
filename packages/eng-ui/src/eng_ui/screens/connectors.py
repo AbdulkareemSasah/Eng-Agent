@@ -17,6 +17,7 @@ from eng_ui.gateway import Confirm, ConnState, GatewayError, ServerDraft, Server
 from eng_ui.screens._common import (
     act,
     badge,
+    badge_column,
     button,
     card,
     confirm,
@@ -33,6 +34,7 @@ from eng_ui.screens._common import (
     pairs,
     section,
     stamp,
+    table,
 )
 
 
@@ -309,6 +311,192 @@ def _tool_row(ctx: UiContext, entry: ServerEntry, tool: ServerTool, refresh: Cal
         button(ctx.tr("tool.declare"), kind="ghost", small=True, on_click=declare).mark(f"declare-{tool.name}")
 
 
+def _toolsets(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object]) -> None:
+    """Which of the server's toolsets are on; ``core`` always is. The tool list, and so the fingerprint, follows."""
+    total = sum(n for _, n in entry.toolset_counts)
+    listed = sum(n for t, n in entry.toolset_counts if t == "core" or t in entry.toolsets)
+    section(ctx.tr("server.toolsets_title"), ctx.tr("server.toolsets_count", n=listed, total=total))
+    switches: dict[str, ui.switch] = {}
+    with card().classes("gap-2"):
+        with ui.row().classes("w-full gap-x-6 gap-y-1").mark("server-toolset-switches"):
+            for name, count in entry.toolset_counts:
+                switch = ui.switch(f"{name} ({count})", value=name == "core" or name in entry.toolsets)
+                switch.props("dense").classes("eng-mono").mark(f"toolset-{name}")
+                if name == "core":
+                    switch.disable()
+                switches[name] = switch
+        ui.label(ctx.tr("server.toolsets_note")).classes("eng-small eng-muted")
+        if entry.catalog_commit:
+            ui.label(ctx.tr("server.catalog_source", commit=entry.catalog_commit)).classes("eng-small eng-subtle")
+
+        def save() -> None:
+            chosen = [n for n, sw in switches.items() if sw.value and n != "core"]
+            act(ctx, lambda: ctx.gateway.set_server_toolsets(entry.name, chosen), refresh)
+
+        button(ctx.tr("save"), kind="secondary", icon="save", small=True, on_click=save).mark("toolsets-save")
+
+
+_EFFECT_FILTERS = ("all", "read", "write", "destructive", "attention")
+
+
+def _tool_state(ctx: UiContext, tool: ServerTool) -> tuple[str, str]:
+    if tool.refused:
+        return ctx.tr("tool.refused"), "error"
+    if not tool.declared:
+        return ctx.tr("tool.undeclared"), "warn"
+    if tool.destructive:
+        return ctx.tr("tool.destructive"), "warn"
+    return ctx.tr("tool.declared"), "ok"
+
+
+def _tools(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object]) -> None:
+    """Tools that need a declaration come first, each with its own controls; then every tool in one searchable
+    table, where a click opens the declaration of that tool."""
+    attention = [t for t in entry.tools if t.refused or not t.declared]
+    if attention:
+        with card().classes("gap-0 q-py-sm").mark("tools-attention"):
+            for tool in attention:
+                _tool_row(ctx, entry, tool, refresh)
+    if not entry.tools:
+        with card():
+            ui.label(ctx.tr("server.no_tools")).classes("eng-small eng-muted")
+        return
+    toolsets = sorted({t.toolset for t in entry.tools if t.toolset})
+    with card().classes("gap-2"):
+        with ui.row().classes("w-full items-center gap-2 no-wrap"):
+            search = (
+                ui.input(placeholder=ctx.tr("tools.search")).props("outlined dense clearable").classes("col")
+            ).mark("tools-search")
+            kind = (
+                ui.select({f: ctx.tr(f"tools.filter.{f}") for f in _EFFECT_FILTERS}, value="all")
+                .props("outlined dense")
+                .classes("w-40")
+                .mark("tools-kind")
+            )
+            group = (
+                ui.select({"": ctx.tr("tools.all_toolsets"), **{t: t for t in toolsets}}, value="")
+                .props("outlined dense")
+                .classes("w-44")
+                .mark("tools-toolset")
+            )
+            if not toolsets:
+                group.set_visibility(False)
+        count = ui.label().classes("eng-small eng-muted").mark("tools-count")
+
+        def rows() -> list[dict[str, object]]:
+            needle = str(search.value or "").strip().lower()
+            out: list[dict[str, object]] = []
+            for tool in entry.tools:
+                if needle and needle not in tool.name.lower() and needle not in tool.description.lower():
+                    continue
+                if group.value and tool.toolset != group.value:
+                    continue
+                wanted = kind.value
+                if wanted == "read" and tool.effect is not ToolEffect.READ:
+                    continue
+                if wanted == "write" and tool.effect is not ToolEffect.WRITE:
+                    continue
+                if wanted == "destructive" and not tool.destructive:
+                    continue
+                if wanted == "attention" and tool.declared and not tool.refused:
+                    continue
+                state, key = _tool_state(ctx, tool)
+                out.append(
+                    {
+                        "name": tool.name,
+                        "toolset": tool.toolset or "-",
+                        "effect": ctx.tr(f"effect.{tool.effect.value}"),
+                        "confirm": ctx.tr(f"confirm.{tool.confirm.value}"),
+                        "state": state,
+                        "state_key": key,
+                        "description": tool.description,
+                    }
+                )
+            return out
+
+        grid = table(
+            [
+                ("name", ctx.tr("tools.col.name")),
+                ("toolset", ctx.tr("tools.col.toolset")),
+                ("effect", ctx.tr("tools.col.effect")),
+                ("confirm", ctx.tr("tools.col.confirm")),
+                ("state", ctx.tr("col.state")),
+            ],
+            [],
+            row_key="name",
+            mono_columns=("name", "toolset"),
+            clickable=True,
+        ).mark("server-tools")
+        grid.props(remove="hide-bottom")
+        grid.pagination = {"rowsPerPage": 25}
+        badge_column(grid, "state")
+
+        def apply() -> None:
+            found = rows()
+            grid.rows = found
+            grid.update()
+            count.text = ctx.tr("tools.shown", n=len(found), total=len(entry.tools))
+
+        for control in (search, kind, group):
+            control.on_value_change(lambda _e: apply())
+        apply()
+
+        def open_tool(event: object) -> None:
+            args = getattr(event, "args", None)
+            row = args[1] if isinstance(args, list) and len(args) > 1 else {}
+            name = row.get("name") if isinstance(row, dict) else None
+            tool = next((t for t in entry.tools if t.name == name), None)
+            if tool is not None:
+                _declare_dialog(ctx, entry, tool, refresh)
+
+        grid.on("rowClick", open_tool)
+
+
+def _declare_dialog(ctx: UiContext, entry: ServerEntry, tool: ServerTool, refresh: Callable[[], object]) -> None:
+    with ui.dialog() as dialog, ui.card().classes("eng-raised gap-3 min-w-[28rem]").mark("tool-dialog"):
+        ui.label(tool.name).classes("eng-mono text-weight-bold")
+        if tool.toolset:
+            badge(tool.toolset, "idle")
+        if tool.description:
+            ui.label(tool.description).classes("eng-body eng-muted")
+        state, key = _tool_state(ctx, tool)
+        badge(state, key)
+        if tool.refused:
+            note(ctx.tr("tool.refused_note"), kind="error")
+            button(ctx.tr("close"), kind="ghost", on_click=dialog.close)
+            dialog.open()
+            return
+        effect = (
+            ui.select({e.value: ctx.tr(f"effect.{e.value}") for e in ToolEffect}, value=tool.effect.value)
+            .props("outlined dense")
+            .classes("w-full")
+            .mark("dialog-effect")
+        )
+        approval = (
+            ui.select({c.value: ctx.tr(f"confirm.{c.value}") for c in Confirm}, value=tool.confirm.value)
+            .props("outlined dense")
+            .classes("w-full")
+            .mark("dialog-confirm")
+        )
+        if tool.destructive:
+            note(ctx.tr("tool.destructive_note"), kind="warn")
+
+        def declare() -> None:
+            dialog.close()
+            act(
+                ctx,
+                lambda: ctx.gateway.declare_tool(
+                    entry.name, tool.name, ToolEffect(str(effect.value)), Confirm(str(approval.value))
+                ),
+                refresh,
+            )
+
+        with ui.row().classes("gap-2 justify-end w-full"):
+            button(ctx.tr("cancel"), kind="ghost", on_click=dialog.close)
+            button(ctx.tr("tool.declare"), kind="primary", on_click=declare).mark("dialog-declare")
+    dialog.open()
+
+
 def connector(ctx: UiContext, name: str) -> None:
     gw = ctx.gateway
 
@@ -343,12 +531,10 @@ def connector(ctx: UiContext, name: str) -> None:
         if entry.third_party:
             note(ctx.tr("server.third_party_note"), kind="warn")
 
+        if entry.toolset_counts:
+            _toolsets(ctx, entry, body.refresh)
         section(ctx.tr("server.tools"), ctx.tr("server.tools_hint"))
-        with card().classes("gap-0 q-py-sm"):
-            if not entry.tools:
-                ui.label(ctx.tr("server.no_tools")).classes("eng-small eng-muted q-pa-sm")
-            for tool in entry.tools:
-                _tool_row(ctx, entry, tool, body.refresh)
+        _tools(ctx, entry, body.refresh)
         with card().classes("q-mt-md"):
             with ui.row().classes("w-full items-center gap-6"):
                 with ui.column().classes("gap-1 col"):

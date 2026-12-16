@@ -111,3 +111,23 @@ change. Each item below is its own work item.
       owner's own step and is not part of this app.
     - *The owner decides:* whether skills ship in phase 1 (ADR-0027 keeps phase 1 read-only) and whether a skill's
       text counts as engineering content under the protected paths, so that changing a linked skill needs review.
+20. **Projects.** `projects()` and the rest read and write the harness's list of workspaces (today one `harness.toml`
+    per folder and `open_workspace`). Linking a file records its path in the workspace; a dropped file is copied into
+    the folder by the harness (the demo keeps the bytes' size only). Outputs are the run's report, its calc note and
+    previews, and the files found in `calcnote-out` (plan.json, figures, tables, values.json, the .docx and .pdf, the
+    Arabic run report). Running `calcnote` from the interface is not in this change: it needs the owner's decision on
+    how the harness calls it (a workflow step or a command), and an ADR if it is a new dependency.
+21. **Tool catalogs.** `data/tool_catalog.json` is built from each server repository's `docs/tools.md` (revit-mcp from
+    its tool definitions) at the commits it names. Linked, the tool list comes from the server's own `tools/list` when
+    it is tested, and the catalog only names a tool's toolset when the server does not; `set_server_toolsets` writes
+    the server's `toolsets` in `harness.toml`, and the fingerprint follows the listed tools as today.
+22. **The link to the harness.** `connection()` and `reconnect()` report whether the interface reaches the harness
+    process; linked in-process this is always connected, and the banner matters once the harness runs as its own
+    process. `set_offline` maps to the harness refusing non-local providers and remote servers for new runs.
+23. **The settings file.** `export_settings` and `import_settings` use `eng_ui.settings_file` (schema
+    `eng-ui/settings`, version 1): mode, profile, notifications, servers with secret names only, providers without
+    keys, roles, prices, budget and skill links. Linked, the import goes through the harness's own validation of
+    `harness.toml`; a key or secret value never travels in the file.
+24. **About and logs.** `about()` returns the harness version and the parts it runs with. The interface's own log is
+    in memory (`eng_ui.applog`); the harness's journal and logs stay in the workspace. The diagnostics file is saved on
+    the engineer's computer and is never sent anywhere.

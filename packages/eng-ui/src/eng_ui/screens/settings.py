@@ -14,6 +14,7 @@ from eng_ui.context import UiContext
 from eng_ui.gateway import ConnState, PermissionMode
 from eng_ui.i18n import LANGS
 from eng_ui.screens._common import act, button, card, field_pair, go, mono, page_header, section
+from eng_ui.screens.maintenance import settings_files
 
 
 def _opener(ctx: UiContext, path: str, refresh: Callable[[], object]) -> Callable[[], None]:
@@ -117,5 +118,7 @@ def settings(ctx: UiContext) -> None:
                     ui.icon(icon).classes("eng-muted text-2xl")
                     ui.label(ctx.tr(key)).classes("eng-body text-weight-bold")
                     ui.label(line).classes("eng-small eng-muted")
+
+        settings_files(ctx, body.refresh)
 
     body()
