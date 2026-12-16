@@ -192,3 +192,4 @@ REVIT_KINDS: dict[str, type[BaseModel]] = {
     "harness.revit_structure/1": RevitStructure,
     "harness.revit_write_result/1": RevitWriteResult,
 }
+# lane 15 mutation probe (do not merge): this comment only makes the gate mutate this module
