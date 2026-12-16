@@ -853,7 +853,9 @@ class SafeRunHostPort:
     async def working_copy(self, model_key: str, folder: Path) -> str:
         source = self._files[model_key]
         self._identity.resolve(source)
-        opened = await self._session.working_copy(source, folder, self._clock.now())
+        opened = await self._session.working_copy(
+            source, folder, self._clock.now(), instance=self._bound.get("__host__")
+        )
         copy_key = f"{model_key}@copy"
         self._bound[copy_key] = opened.instance
         self._bound["__host__"] = opened.instance
