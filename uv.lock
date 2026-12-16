@@ -626,6 +626,7 @@ dependencies = [
 [package.optional-dependencies]
 harness = [
     { name = "eng-harness" },
+    { name = "pydantic" },
 ]
 native = [
     { name = "pywebview" },
@@ -640,6 +641,7 @@ dev = [
 requires-dist = [
     { name = "eng-harness", marker = "extra == 'harness'", editable = "packages/eng-harness" },
     { name = "nicegui", specifier = ">=3,<4" },
+    { name = "pydantic", marker = "extra == 'harness'", specifier = ">=2.14,<3" },
     { name = "pywebview", marker = "extra == 'native'", specifier = ">=5,<7" },
 ]
 provides-extras = ["native", "harness"]
