@@ -525,7 +525,37 @@ def _two_section_config() -> ServersConfig:
     return ServersConfig.model_validate({"servers": {"etabs": section("etabs"), "revit": section("revit")}})
 
 
-def test_build_ports_two_sections_refuses_with_the_gap_message(
+def test_two_generic_sections_refused_at_config() -> None:
+    """Lane 18 run 2: two sections of one adapter are a `ConfigError` on the later section's `adapter`."""
+    with pytest.raises(ConfigError) as raised:
+        _two_section_config()
+    assert raised.value.key == "servers.revit.adapter"
+    assert "two sections of one adapter in one run are not specified" in str(raised.value)
+
+
+def _one_section_config() -> ServersConfig:
+    """One minimal generic-mcp section over the generic fake (the single-section path of `build_ports`)."""
+    return ServersConfig.model_validate(
+        {
+            "servers": {
+                "test": {
+                    "adapter": "generic-mcp",
+                    "command": sys.executable,
+                    "args": [str(FAKE / "server.py")],
+                    "client_grace_s": 5,
+                    "max_restarts_per_run": 1,
+                    "shutdown_grace_s": 5,
+                    "build": {"version": "0.1.0"},
+                    "host_key": "test",
+                    "profile": "test_fake",
+                    "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 30}},
+                }
+            }
+        }
+    )
+
+
+def test_build_ports_single_section_keeps_single_path_types(
     tmp_path: Path,
     store: ResultStore,
     run_dir: Path,
@@ -533,26 +563,41 @@ def test_build_ports_two_sections_refuses_with_the_gap_message(
     ids: IdSource,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Several sections are refused on `servers`, naming them and the proposal, before any process starts."""
+    """Lane 18 option A pin: one section returns exactly today's single-path objects, never the routed ports.
+
+    The recorded `ServerManager.call` sequence of a describe and a refused unprofiled call is unchanged
+    (nothing sent), and the manager holds only the one section.
+    """
+    from eng_harness.adapters.generic_mcp._hostport import GenericSessionHostPort
+
     text = (FAKE / "profile.toml").read_text(encoding="utf-8")
     monkeypatch.setattr(adapters, "_generic_profile_text", lambda _name: text, raising=False)
     workspace = Workspace(root=tmp_path / "ws-build", classification=LocationClass.LOCAL)
-    with pytest.raises(ConfigError) as raised:
-        build_ports(
-            _two_section_config(),
-            workspace,
-            store,
-            run_dir,
-            clock,
-            ids,
-            lock_dir=tmp_path / "locks",
-        )
-    assert raised.value.key == "servers"
-    message = str(raised.value)
-    assert "etabs" in message
-    assert "revit" in message
-    assert "assembling one run over several sections is not yet specified" in message
-    assert "docs/build/proposals/multi-server-runs.md" in message
+    ports = build_ports(_one_section_config(), workspace, store, run_dir, clock, ids, lock_dir=tmp_path / "locks")
+    assert type(ports.tool_port) is adapters._LazyGenericToolPort
+    assert isinstance(ports.host_port, GenericSessionHostPort)
+    assert not isinstance(ports.tool_port, RoutedToolPort)
+    assert not isinstance(ports.host_port, RoutedHostPort)
+    assert ports._children == ()
+    assert list(ports.servers._config.servers) == ["test"]
+
+    async def body() -> None:
+        sent: list[str] = []
+        send = ports.servers.call
+
+        async def record(server: str, role: str, name: str, arguments: Any, effect: Any) -> Any:
+            sent.append(name)
+            return await send(server, role, name, arguments, effect)
+
+        monkeypatch.setattr(ports.servers, "call", record)
+        async with ports:
+            info = await ports.tool_port.describe("test_list_entities")
+            assert (info.name, info.host_key) == ("test_list_entities", "test")
+            with pytest.raises(ContractError):
+                await ports.tool_port.call("test_delete_everything", {}, op_id="op-x", model=None)
+        assert sent == []
+
+    anyio.run(body)
 
 
 def _section(adapter: str, product: str = "") -> ServerConfig:
