@@ -209,3 +209,49 @@ async def test_top_bar_wraps_rather_than_running_off_the_window(user: User) -> N
     bar = _one(user, "top-bar")
     assert "no-wrap" not in bar.classes
     assert "wrap" in bar.classes
+
+
+# ---- table rows that open something --------------------------------------------------------------------------------
+
+
+def _row_link(user: User, marker: str, column: str) -> ui.table:
+    grid = _one(user, marker)
+    assert isinstance(grid, ui.table)
+    slot = grid.slots.get(f"body-cell-{column}")
+    assert slot is not None, f"{marker}: no link cell in {column}"
+    template = str(slot.template)
+    assert 'tabindex="0"' in template
+    assert 'role="link"' in template
+    assert "keydown.enter" in template
+    assert "open_row" in template
+    return grid
+
+
+async def test_every_table_that_opens_a_row_has_a_keyboard_link(user: User, gateway: DemoGateway) -> None:
+    loads = gateway.skill_loads()
+    assert loads
+    await user.open("/")
+    _row_link(user, "home-runs", "title")
+    await user.open("/projects/prj-demo-tower")
+    _row_link(user, "project-runs", "title")
+    _row_link(user, "project-outputs", "name")
+    await user.open(f"/skills/{loads[0].skill}")
+    _row_link(user, "skill-loads", "run")
+    await user.open(f"/runs/{loads[0].run_id}")
+    _row_link(user, "run-skills", "skill")
+    await user.open("/connectors/etabs-mcp")
+    _row_link(user, "server-tools", "name")
+
+
+async def test_the_keyboard_link_opens_the_row(user: User, gateway: DemoGateway) -> None:
+    await user.open("/")
+    run = gateway.runs()[0]
+    user.find(marker="home-runs").trigger("open_row", {"run_id": run.run_id, "title": run.title})
+    await user.should_see(marker="run-tabs")
+
+
+async def test_the_mouse_still_opens_the_row(user: User, gateway: DemoGateway) -> None:
+    await user.open("/")
+    run = gateway.runs()[0]
+    user.find(marker="home-runs").trigger("rowClick", [{}, {"run_id": run.run_id}, 0])
+    await user.should_see(marker="run-tabs")
