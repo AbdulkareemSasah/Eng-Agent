@@ -321,10 +321,10 @@ async def test_the_server_editor_shows_names_only_and_its_save_keeps_the_values(
     before = (hidden_root / "harness.toml").read_text(encoding="utf-8")
     async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
         await user.open("/connectors/csi")
-        for marker in ("server-env", "server-args"):
-            field = user.find(marker=marker).elements.pop()
-            assert isinstance(field, ValueElement)
-            assert HIDDEN_VALUE not in str(field.value)
+        field = user.find(marker="server-env").elements.pop()
+        assert isinstance(field, ValueElement)
+        assert HIDDEN_VALUE not in str(field.value)
+        await user.should_not_see(marker="server-args")  # arguments are shown only on request
         user.find(marker="server-save").click()
         await user.should_not_see("refused")
     after = load_servers_config(hidden_root / "harness.toml").servers["csi"]
