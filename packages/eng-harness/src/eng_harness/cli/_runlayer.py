@@ -32,6 +32,7 @@ from eng_harness.basis import (
     BasisIncomplete,
     BasisNotConfirmed,
     BasisSetupPort,
+    BasisSetupView,
     EngineerValues,
     StoreBasisPort,
     build_draft,
@@ -712,6 +713,112 @@ def read_stop_request(workspace: Workspace, run_id: str) -> StopRequest | None:
     return read_stop(run_folder(workspace, run_id))
 
 
+@dataclass(frozen=True)
+class WorkflowListing:
+    """A registered workflow as the run setup lists it.
+
+    Attributes:
+        name: The workflow name `StartRequest.workflow` takes.
+        version: The registered version.
+        description: The registry's description.
+        required_basis: The basis paths the run asks to be confirmed (empty: no basis step).
+        model_file_fields: The input fields that take a model file (`model_file_fields`).
+        allowed_modes: The permission modes the workflow allows; empty allows every mode (spec 0013 AC31).
+        options: The JSON schema of the workflow's options model, `{}` when it has none.
+    """
+
+    name: str
+    version: int
+    description: str
+    required_basis: tuple[str, ...]
+    model_file_fields: tuple[str, ...]
+    allowed_modes: tuple[str, ...]
+    options: Mapping[str, JsonValue]
+
+
+@dataclass(frozen=True)
+class TemplateListing:
+    """A shipped basis template (spec 0004) as the run setup lists it; `ref` is what `StartRequest.template` takes."""
+
+    name: str
+    version: str
+    ref: str
+    description: str
+    status: str  # draft or approved
+    synthetic: bool
+    extends: str | None
+    code_pack: str | None  # "<name> <edition>", recorded and not checked until phase 2
+
+
+def list_workflows(services: RunServices) -> list[WorkflowListing]:
+    """The registered workflows by name, for the run setup (eng-ui linking item 3).
+
+    Raises:
+        RunRefusedError: USAGE when this build has no workflow registry.
+    """
+    registry = services.workflow_registry
+    if registry is None:
+        raise RunRefusedError(RefusalKind.USAGE, "running workflows is not available in this build")
+    flows = sorted((b for b in registry.blocks if isinstance(b, WorkflowDef)), key=lambda flow: flow.name)
+    return [
+        WorkflowListing(
+            name=flow.name,
+            version=flow.version,
+            description=flow.description,
+            required_basis=flow.required_basis,
+            model_file_fields=model_file_fields(flow),
+            allowed_modes=flow.allowed_modes,
+            options=flow.options_model.model_json_schema() if flow.options_model is not None else {},
+        )
+        for flow in flows
+    ]
+
+
+def list_templates() -> list[TemplateListing]:
+    """The shipped basis templates by name and version (spec Q22 interim: shipped templates only).
+
+    Raises:
+        TemplateInvalid: a shipped template file does not validate (a defect of the build).
+    """
+    listed: list[TemplateListing] = []
+    for template in _template_repository().list():
+        meta = template.meta
+        pack = None if meta.code_pack is None else f"{meta.code_pack.name} {meta.code_pack.edition}"
+        listed.append(
+            TemplateListing(
+                name=meta.name,
+                version=meta.version,
+                ref=f"{meta.name}@{meta.version}",
+                description=meta.description,
+                status=meta.status,
+                synthetic=meta.synthetic,
+                extends=meta.extends,
+                code_pack=pack,
+            )
+        )
+    return sorted(listed, key=lambda item: item.ref)
+
+
+def draft_basis(
+    services: RunServices, workflow: str, *, template: str | None = None, values: EngineerValues | None = None
+) -> BasisSetupView | None:
+    """The basis draft a start of `workflow` would show, missing rows included; `None` for a workflow without basis.
+
+    The design-basis screen shows it before the run. The run builds the same draft from the same template and
+    values, so its `draft_sha256` is the same; the engineer's `BasisSetupAnswer` names the run's own `setup_id` and
+    that `draft_sha256`, with the confirmed section names. Nothing is stored.
+
+    Raises:
+        RunRefusedError: as `workflow_for_start`; USAGE for a template that is not `NAME@VERSION`.
+        TemplateInvalid: the template does not exist.
+    """
+    flow = workflow_for_start(services, workflow)
+    if not flow.required_basis or services.basis_fields_of is None:
+        return None
+    draft = _build_draft(services.basis_fields_of, flow, template, values)
+    return build_setup_view(draft, workflow=flow.name, setup_id=services.ids.new_ulid())
+
+
 def _model_files(model: BaseModel, *, check: bool) -> tuple[dict[str, Path], bool]:
     """The model files of the input (base name to path) and its `visible_host` (spec 4.2.2 step 2).
 
@@ -745,9 +852,13 @@ def _template(spec: str | None) -> tuple[ResolvedTemplate | None, TemplateSource
     name, sep, version = spec.partition("@")
     if not (name and sep and version):
         raise RunRefusedError(RefusalKind.USAGE, f"template {spec!r} must have the form NAME@VERSION")
-    base = Path(templates_pkg.__file__).resolve()
-    repo = TemplateRepository(base.parent / "shipped", base / "user")  # spec Q22 interim: shipped templates only
+    repo = _template_repository()
     return resolve(repo.get(name, version), repo), repo
+
+
+def _template_repository() -> TemplateRepository:
+    base = Path(templates_pkg.__file__).resolve()
+    return TemplateRepository(base.parent / "shipped", base / "user")  # spec Q22 interim: shipped templates only
 
 
 def _engineer_values(path: Path | None) -> EngineerValues | None:
@@ -788,14 +899,22 @@ def _basis_step(
 
 def _draft(basis_fields_of: BasisFieldsOf, workflow: WorkflowDef[Any, Any], request: StartRequest) -> BasisDraft:
     """The basis draft of a start from its template and values. Raises: `RunRefusedError` for missing fields."""
-    fields = basis_fields_of(workflow)
-    check_declaration(fields, workflow.required_basis)
-    resolved, source = _template(request.template)
     values = request.basis_values if request.basis_values is not None else _engineer_values(request.basis_file)
-    draft = build_draft(fields, resolved, values, (), source=source)
+    draft = _build_draft(basis_fields_of, workflow, request.template, values)
     if draft.pending:
         raise RunRefusedError(RefusalKind.REFUSED, f"missing required basis fields: {', '.join(draft.pending)}")
     return draft
+
+
+def _build_draft(
+    basis_fields_of: BasisFieldsOf, workflow: WorkflowDef[Any, Any], template: str | None,
+    values: EngineerValues | None,
+) -> BasisDraft:  # fmt: skip
+    """The basis draft of `workflow` from `template` and `values`, missing fields included."""
+    fields = basis_fields_of(workflow)
+    check_declaration(fields, workflow.required_basis)
+    resolved, source = _template(template)
+    return build_draft(fields, resolved, values, (), source=source)
 
 
 async def _drive(
@@ -877,14 +996,19 @@ __all__ = [
     "RunServices",
     "StartRequest",
     "StopOutcome",
+    "TemplateListing",
+    "WorkflowListing",
     "check_start",
     "clear_stop",
+    "draft_basis",
     "execute",
     "finish",
     "interface_run_settings",
     "is_running",
     "is_valid_run_id",
     "list_runs",
+    "list_templates",
+    "list_workflows",
     "load_providers",
     "model_file_fields",
     "new_run_id",
