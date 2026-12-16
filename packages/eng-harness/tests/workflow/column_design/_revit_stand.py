@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
-from eng_contract.envelope import Envelope, HostInfo, Provenance, make_failure
+from eng_contract.envelope import Envelope, HostInfo, Provenance, SuccessEnvelope, make_failure
 from eng_contract.errors import ContractError, ErrorCode
 from eng_contract.ids import FixedClock, SeededIdSource, new_model_id
 from eng_contract.refs import Ref
@@ -150,7 +150,7 @@ def _fixture(kind_dir: str) -> dict[str, Any]:
     return cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
 
 
-def _frame(frame_id: str, section: str, x_mm: float, y_mm: float) -> dict[str, Any]:
+def _frame(frame_id: str, section: str, x_mm: float, y_mm: float) -> dict[str, JsonValue]:
     """One synthetic vertical ETABS column frame (test geometry)."""
     return {
         "id": frame_id,
@@ -165,7 +165,7 @@ def _frame(frame_id: str, section: str, x_mm: float, y_mm: float) -> dict[str, A
 
 def etabs_parts(*, unmatched: bool = False) -> dict[str, JsonValue]:
     """The synthetic ETABS read set of the scenario: three mapped columns, optionally one frame with no element."""
-    frames = [
+    frames: list[JsonValue] = [
         _frame("F1", "C500x500", 0.0, 0.0),
         _frame("F2", "C450x450", 6000.0, 0.0),
         _frame("F3", "C305x305", 0.0, 5000.0),
@@ -399,6 +399,7 @@ class RevitStandHost:
             part = self._save_result(
                 "etabs-mcp/etabs_read_model_state", kind, cast(Mapping[str, JsonValue], self._etabs[name]), key, {}
             )
+            assert isinstance(part, SuccessEnvelope), part
             summary[name] = part.result_id
         return self._save_result(
             "etabs-mcp/etabs_read_model_state", "harness.run_output/1", {"value": {}}, key, summary
@@ -530,18 +531,19 @@ class RevitStandHost:
         summary: dict[str, JsonValue] = {}
         for part_key, kind, payload in parts:
             stored = self._save_result("sasaah-revit-mcp/revit_read_model_state", kind, payload, key, {})
+            assert isinstance(stored, SuccessEnvelope), stored
             summary[part_key] = stored.result_id
         return self._save_result(
             "sasaah-revit-mcp/revit_read_model_state", "harness.run_output/1", {"value": {}}, key, summary
         )
 
     def _write_result(
-        self, tool: str, op_id: str, args: Mapping[str, JsonValue], targets: list[dict[str, Any]]
+        self, tool: str, op_id: str, args: Mapping[str, JsonValue], targets: Sequence[Mapping[str, JsonValue]]
     ) -> Envelope:
         payload: dict[str, JsonValue] = {
             "tool": tool,
             "op_id": op_id,
-            "targets": targets,
+            "targets": [dict(target) for target in targets],
             "reply_summary": f"{tool} ok",
         }
         return self._save_result(
@@ -575,7 +577,10 @@ class RevitStandHost:
         return self._write_result("revit_change_element_type", op_id, args, targets)
 
     def _set_type(self, args: Mapping[str, JsonValue], op_id: str) -> Envelope:
-        type_id = int(self._value((args.get("type_ids") or [None])[0]))
+        raw_type_ids = args.get("type_ids")
+        assert isinstance(raw_type_ids, list)
+        assert raw_type_ids
+        type_id = int(self._value(raw_type_ids[0]))
         row = next(item for item in self._types if item["type_id"] == type_id)
         expected = sorted(int(item) for item in cast(Sequence[Any], args.get("expected_instances") or []))
         actual = sorted(el["element_id"] for el in self._elements if el["type_id"] == type_id)
@@ -638,7 +643,7 @@ class RevitStandHost:
         return self._states.get(self._base(model_key), HostModelState(loaded=False))
 
     async def check_model(self, model_key: str) -> Envelope:
-        clean = {"errors": 0, "warnings": 0, "infos": 0, "clean": True}
+        clean: dict[str, JsonValue] = {"errors": 0, "warnings": 0, "infos": 0, "clean": True}
         payload: dict[str, JsonValue] = {"summary": clean, "issues": []}
         return self._save_result("stand/check_model", "issues.model_check/1", payload, model_key, clean)
 
@@ -777,7 +782,9 @@ class Stand:
         )
 
     def shown(self, request_id: str) -> InputRequest | ApprovalRequest:
-        found = [r for r in self.approvals.presented if r.request_id == request_id]
+        found: list[InputRequest | ApprovalRequest] = [
+            r for r in self.approvals.presented if r.request_id == request_id
+        ]
         found += [r for r in self.inputs.presented if r.request_id == request_id]
         assert found, request_id
         return found[-1]
@@ -893,7 +900,7 @@ def build_stand(
     fingerprint = str(store.payload(sealed.result_id)["fingerprint"])
     if altered_fingerprint:
         fingerprint = "fp1:" + "0" * 64
-    fields = {path: _field(value, unit) for path, (value, unit) in BASIS_VALUES.items()}
+    fields: dict[str, JsonValue] = {path: _field(value, unit) for path, (value, unit) in BASIS_VALUES.items()}
     basis_id = store.put("basis.design_basis/1", {"template": None, "fields": fields}, producer).result_id
     etabs_file = store.put(
         "harness.file_input/1", {"name": ETABS_NAME, "sha256": "a" * 64, "size_bytes": 1}, producer
@@ -913,7 +920,7 @@ def build_stand(
         },
     )
     assert sealed_record.ok
-    record = sealed_record.result_id
+    design_record_id = sealed_record.result_id
     return Stand(
         workspace=workspace,
         store=store,
@@ -924,5 +931,5 @@ def build_stand(
         run_id=f"run_{ids.new_ulid()}",
         etabs_file_ref=etabs_file,
         revit_file_ref=revit_file,
-        design_record_ref=record,
+        design_record_ref=design_record_id,
     )
