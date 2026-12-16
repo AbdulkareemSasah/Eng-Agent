@@ -191,7 +191,7 @@ def test_refusals_before_the_engine_create_nothing(
     rig = Rig(tmp_path)
     services, config, workspace = _setup(rig)
     engineer, _ = _ports(approve=False)
-    with pytest.raises(runs.RunRefused) as refused:
+    with pytest.raises(runs.RunRefusedError) as refused:
         runs.start_run(services, config, workspace, request_, engineer)
     assert refused.value.kind is kind
     assert str(refused.value).startswith(message)
@@ -202,13 +202,15 @@ def test_workflow_for_start_and_both_basis_sources(tmp_path: Path) -> None:
     rig = Rig(tmp_path)
     services, config, _ = _setup(rig)
     assert runs.workflow_for_start(services, WORKFLOW).name == WORKFLOW
-    with pytest.raises(runs.RunRefused) as refused:
+    with pytest.raises(runs.RunRefusedError) as refused:
         runs.workflow_for_start(services, "nope")
     assert refused.value.kind is runs.RefusalKind.REFUSED
     both = runs.StartRequest(
-        WORKFLOW, basis_values=EngineerValues.model_validate({}), basis_file=tmp_path / "basis.yaml"
+        WORKFLOW,
+        basis_values=EngineerValues.model_validate({"name": "Ada", "values": {}}),
+        basis_file=tmp_path / "basis.yaml",
     )
-    with pytest.raises(runs.RunRefused) as refused:
+    with pytest.raises(runs.RunRefusedError) as refused:
         runs.plan_start(services, config, both, runs.new_run_id(services))
     assert refused.value.kind is runs.RefusalKind.USAGE
 
@@ -227,7 +229,7 @@ def test_plan_start_reads_the_model_files(tmp_path: Path) -> None:
     assert plan.visible is True
     assert plan.workflow_def is not None
     assert plan.request is not None
-    with pytest.raises(runs.RunRefused) as refused:
+    with pytest.raises(runs.RunRefusedError) as refused:
         runs.plan_start(services, config, runs.StartRequest(FILE_FLOW, {"model_file": "frame.EDB"}), run_id)
     assert refused.value.kind is runs.RefusalKind.USAGE
     assert "is not an absolute path" in str(refused.value)
@@ -249,7 +251,7 @@ def test_plan_resume_reads_the_header_and_the_requests(tmp_path: Path) -> None:
     assert (plan.request, plan.workflow_def) == (None, None)
     assert dict(plan.requests) == {}  # an approval is not an input request
     for missing in ("run_01ARZ3NDEKTSV4RRFFQ69G5FAV", "not-a-run"):
-        with pytest.raises(runs.RunRefused) as refused:
+        with pytest.raises(runs.RunRefusedError) as refused:
             runs.plan_resume(services, workspace, store, missing)
         assert refused.value.kind is runs.RefusalKind.NOT_FOUND
         assert str(refused.value) == f"no run {missing}"
@@ -288,7 +290,7 @@ def test_execute_refuses_a_basis_confirmation_without_waiting(tmp_path: Path) ->
     services, config, workspace = _setup(rig)
     engineer, _ = _ports(approve=False)
     plan = runs.plan_start(services, config, runs.StartRequest("needs_basis"), runs.new_run_id(services))
-    with pytest.raises(runs.RunRefused) as refused:
+    with pytest.raises(runs.RunRefusedError) as refused:
         runs.execute(
             services, config, workspace, runs.open_store(services, workspace), runs.load_providers(services, config),
             plan, engineer, runs.RunIdCell(workspace.root / "runs"), wait=False,
@@ -321,10 +323,10 @@ def test_request_stop_writes_the_origin_only_while_the_run_is_live(tmp_path: Pat
     runs.clear_stop(workspace, run_id)
     assert not (run_dir / STOP_FILE).exists()
     for missing in ("run_01ARZ3NDEKTSV4RRFFQ69G5FAV", "not-a-run"):
-        with pytest.raises(runs.RunRefused) as refused:
+        with pytest.raises(runs.RunRefusedError) as refused:
             runs.request_stop(workspace, missing, services.clock, by="cli")
         assert refused.value.kind is runs.RefusalKind.NOT_FOUND
-        with pytest.raises(runs.RunRefused):
+        with pytest.raises(runs.RunRefusedError):
             runs.is_running(workspace, missing)
     runs.clear_stop(workspace, "not-a-run")  # nothing to do, no error
 
