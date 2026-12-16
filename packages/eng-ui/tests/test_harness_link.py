@@ -183,3 +183,31 @@ def test_writes_stay_refused_until_the_harness_has_writers(tmp_path: Path) -> No
         gw.remove_server("csi")
     with pytest.raises(GatewayError, match=r"set_server_enabled: not linked to the harness yet"):
         gw.set_server_enabled("csi", False)
+
+
+# ---- the design basis before a run (linking item 3) ---------------------------------------------------------------
+
+
+def test_the_design_basis_is_the_harness_draft() -> None:
+    services = runs.production_services()
+    for flow in runs.list_workflows(services):
+        draft = runs.draft_basis(services, flow.name, template="blank@0.1.0")
+        shown = LinkedGateway().design_basis(flow.name, "blank@0.1.0")
+        if draft is None:
+            assert shown == []
+            continue
+        assert [s.section_id for s in shown] == [s.name for s in draft.sections]
+        for section, drafted in zip(shown, draft.sections, strict=True):
+            assert [v.name for v in section.values] == [r.path for r in drafted.rows]
+            for value, row in zip(section.values, drafted.rows, strict=True):
+                assert value.label == row.label
+                assert value.unit == (row.unit or "")
+                if row.state == "missing":
+                    assert (value.value, value.source) == ("", "asked each run")  # nothing is filled in
+                assert value.minimum == (float(row.min.value) if row.min is not None else None)
+                assert value.maximum == (float(row.max.value) if row.max is not None else None)
+
+
+def test_a_template_the_harness_does_not_have_is_a_refusal() -> None:
+    with pytest.raises(GatewayError):
+        LinkedGateway().design_basis("model_edit_cycle", "nope@9.9.9")
