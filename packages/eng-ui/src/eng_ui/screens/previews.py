@@ -84,12 +84,32 @@ def preview_response(gateway: HarnessGateway, preview_id: str) -> Served:
     return Served(200, found.summary.media, found.data)
 
 
+# Where the byte route gets its gateway at request time: a fixed gateway, the context itself (whose gateway the
+# /start screen can switch from demo to harness mid-session), or a callable returning the current one.
+GatewaySource = HarnessGateway | UiContext | Callable[[], HarnessGateway]
+
+
+def _resolve_gateway(source: GatewaySource) -> HarnessGateway:
+    """The gateway `source` names right now (a context's gateway can change while the app runs)."""
+    if isinstance(source, UiContext):
+        return source.gateway
+    if callable(source):
+        return source()
+    return source
+
+
 class PreviewFiles:
     """A plain ASGI app under ``/eng-preview``: GET or HEAD ``/<preview id>``. The launch-token middleware in front of
-    it still applies, so only this window's session reads a drawing."""
+    it still applies, so only this window's session reads a drawing. The gateway is resolved on every request, so
+    a context switched on the first screen (demo to harness) serves its previews from the new gateway."""
 
-    def __init__(self, gateway: HarnessGateway) -> None:
-        self.gateway = gateway
+    def __init__(self, gateway: GatewaySource) -> None:
+        self._source = gateway
+
+    @property
+    def gateway(self) -> HarnessGateway:
+        """The gateway serving now (resolved per request, never the one captured when this was mounted)."""
+        return _resolve_gateway(self._source)
 
     async def __call__(
         self, scope: Message, receive: Callable[[], Awaitable[Message]], send: Callable[[Message], Awaitable[None]]
@@ -107,10 +127,15 @@ class PreviewFiles:
         await send({"type": "http.response.body", "body": b"" if method == "HEAD" else served.body})
 
 
-def serve_previews(gateway: HarnessGateway) -> None:
-    """Mount the drawing route once per process."""
-    if any(getattr(r, "path", "") == PREVIEW_URL for r in nicegui_app.routes):
-        return
+def serve_previews(gateway: GatewaySource) -> None:
+    """Mount the drawing route once per process, resolving its gateway per request (see `PreviewFiles`); a later
+    call with a newer source (a fresh page root) repoints the mounted route at it."""
+    for route in nicegui_app.routes:
+        if getattr(route, "path", "") == PREVIEW_URL:
+            mounted = getattr(route, "app", None)
+            if isinstance(mounted, PreviewFiles):
+                mounted._source = gateway
+            return
     nicegui_app.mount(PREVIEW_URL, PreviewFiles(gateway))
 
 

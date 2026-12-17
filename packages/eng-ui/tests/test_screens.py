@@ -76,6 +76,7 @@ def test_routes() -> None:
         "/profile",
         "/doctor",
         "/welcome",
+        "/start",
         "/",
         "/runs/new",
         "/runs/{run_id}",

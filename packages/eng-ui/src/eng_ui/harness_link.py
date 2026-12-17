@@ -1945,6 +1945,9 @@ class LinkedGateway(NotLinkedGateway):
         inputs = tuple(r.request_id for r in open_requests if r.kind.startswith(_INPUT_KINDS))
         approvals = tuple(r.request_id for r in open_requests if not r.kind.startswith(_INPUT_KINDS))
         summary = _summary(view)
+        if open_requests and summary.state is RunState.RUNNING:  # the journal view above can predate the request
+            # events read here: a running run with an open request waits on the engineer; paused or ended stay as read
+            summary = replace(summary, state=RunState.WAITING)
         if (error := self._exchange.error_for(run_id)) is not None:
             summary = replace(summary, title=f"{summary.title}: {error}")
         # The run's [servers.<name>] sections, read from the workspace's harness.toml as servers() reads them;
