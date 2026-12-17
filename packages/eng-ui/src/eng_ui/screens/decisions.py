@@ -64,7 +64,7 @@ def _point_card(ctx: UiContext, point: PointPolicy, refresh: Callable[[], object
     with card().mark(f"point-{point.point}"):
         with ui.row().classes("w-full items-start justify-between no-wrap"):
             with ui.column().classes("gap-1"):
-                ui.label(point.title).classes("eng-body text-weight-bold")
+                ui.label(point.shown_title(ctx.lang)).classes("eng-body text-weight-bold")
             if point.shadow:
                 badge(ctx.tr("decisions.shadow"), "waiting")
             else:

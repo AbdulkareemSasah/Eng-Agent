@@ -168,7 +168,7 @@ ENGINEERING_LABELS: dict[str, dict[Lang, str]] = {
         "الاسترجاع يعيد ملف النموذج إلى نسخة محفوظة، بقرار المهندس",
         "Restoring puts a saved revision back as the model file, by the engineer's decision",
     ),
-    "eng.revisions.changes": _l("{n} تغيير", "{n} changes"),
+    "eng.revisions.changes": _l("{counted}", "{counted}"),
     "eng.revisions.restore": _l("استرجاع", "Restore"),
     "eng.revisions.confirm": _l(
         "استرجاع النسخة {n}؟ يصبح ملف النموذج تلك النسخة، وتُحفظ الحالية كنسخة جديدة.",
@@ -293,6 +293,9 @@ ENGINEERING_LABELS: dict[str, dict[Lang, str]] = {
     "usage.demo_note": _l(
         "بيانات تجريبية: التكلفة هي الرموز مضروبة في أسعارك أنت لكل مزوّد.",
         "Demo data: cost is tokens times your own price for each provider.",
+    ),
+    "usage.cost_note": _l(
+        "التكلفة هي الرموز مضروبة في أسعارك أنت لكل مزوّد.", "Cost is tokens times your own price for each provider."
     ),
     "usage.period": _l("الفترة", "Period"),
     "usage.period.day": _l("آخر يوم", "Last day"),

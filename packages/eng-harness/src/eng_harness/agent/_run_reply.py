@@ -148,7 +148,10 @@ def _facts(
     latest = {step.path: step for step in steps if not step.path.startswith("@")}  # the last attempt of each step
     done = [s for s in latest.values() if s.status in ("completed", "reconciled")]
     failed = [s for s in latest.values() if s.status == "failed"]
-    waiting = [r for r in requests if r.request_id in view.pending]
+    # open now: listed open by the journal and not answered in it (an answered card is never asked for again)
+    waiting = [r for r in requests if r.request_id in view.pending and r.resolution is None]
+    running = next((s for s in reversed(list(latest.values())) if s.status == "running"), None)
+    doing = _step(view.workflow, running.kind, running.name, arabic=arabic) if running is not None else ""
     journal_key = f"run {run_id} journal"
     lines = [
         f"workflow: {view.workflow} ({titles.title_en or view.workflow})",
@@ -198,7 +201,7 @@ def _facts(
         sources=tuple(_source_said(k, arabic=arabic) for k in facts),
         needs=needs,
         wrote=(),
-        next_step=_next(view.status, waiting, view.escalation, arabic=arabic),
+        next_step=_next(view.status, waiting, view.escalation, doing, arabic=arabic),
         read=tuple(_read_said(line, arabic=arabic) for line in _read_lines(run_id, facts)),
         unread=(),
         proposal=None,
@@ -227,7 +230,8 @@ def _read_lines(run_id: str, facts: Mapping[str, str]) -> list[str]:
     )
 
 
-def _next(status: str, waiting: list[Any], escalation: Any, *, arabic: bool) -> str:
+def _next(status: str, waiting: list[Any], escalation: Any, doing: str = "", *, arabic: bool) -> str:
+    """The next thing from the journal as it stands now: an open request, else what the run is doing or its end."""
     if waiting:
         return f"أجب عن «{waiting[0].title}» أدناه." if arabic else f"Answer “{waiting[0].title}” below."
     if escalation is not None:
@@ -236,6 +240,10 @@ def _next(status: str, waiting: list[Any], escalation: Any, *, arabic: bool) -> 
         return "راجع الخطوة التي فشلت أدناه." if arabic else "Look at the step that failed, below."
     if status == "COMPLETED":
         return "راجع النتائج أدناه." if arabic else "Review the results below."
+    if status == "RUNNING":
+        if doing:
+            return f"التشغيل يعمل الآن على: {doing}." if arabic else f"The run is now on: {doing}."
+        return "التشغيل جارٍ؛ لا شيء ينتظرك الآن." if arabic else "The run goes on; nothing waits for you now."
     return ""
 
 
