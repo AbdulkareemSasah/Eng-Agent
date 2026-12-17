@@ -269,10 +269,10 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
         "evaluated, and their answers are not used until you release the point with a record",
     ),
     "decisions.wire_not_built": _l(
-        "لم تُبنَ بعد صيغة إرسال نموذج القرار (الثغرة J-G1، التجربة S-07)، أيًّا كان نمط المزوّد. "
-        "وحتى تُبنى، يجيب المهندس عن كل نقطة قرار في التشغيل.",
-        "The decision model's wire format is not built yet (gap J-G1, spike S-07), whatever the provider style. "
-        "Until it is, the engineer answers each decision point in the run.",
+        "صيغة إرسال نموذج القرار مبنية لنمط OpenAI المتوافق وحده، والمزوّد المختار لدور القرار ليس منه. "
+        "لذلك يجيب المهندس عن كل نقطة قرار في التشغيل.",
+        "The decision model's wire format is built for the OpenAI-compatible style only, and the chosen decision "
+        "provider does not speak it. The engineer answers each decision point in the run.",
     ),
     "decisions.shadow": _l("في الظل", "In shadow"),
     "decisions.released": _l("مُطلقة", "Released"),
