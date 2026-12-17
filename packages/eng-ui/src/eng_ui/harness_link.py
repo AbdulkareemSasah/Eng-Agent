@@ -1201,6 +1201,23 @@ class LinkedGateway(NotLinkedGateway):
             )
         return entries
 
+    def report_html(self, run_id: str) -> str:
+        """The run's report as the harness wrote it (`<run>/report/report.html`, written when the run finishes)."""
+        try:
+            folder = runs.run_folder(runs.open_workspace(self._environ), run_id)
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        path = folder / "report" / "report.html"
+        if not path.is_file():
+            raise GatewayError(
+                "the harness wrote no report for this run: a report is written when a run finishes and asks for one, "
+                "and a workflow without a design basis has none yet (spec 0006 Q23)"
+            )
+        try:
+            return path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise GatewayError(f"the report cannot be read: {exc}") from exc
+
     def run_engineering(self, run_id: str) -> RunEngineering:
         """The engineering of a run, translated from its journal and its stored results; nothing is designed here.
 
