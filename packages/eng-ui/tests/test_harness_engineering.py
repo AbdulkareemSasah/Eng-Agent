@@ -245,7 +245,8 @@ def _analysis_summary() -> AnalysisSummary:
 
 
 def _verdict_set() -> VerdictSet:
-    """A code-pack pass, an ETABS host failure, an SBC 304 pass-shaped check and a not-applicable check."""
+    """A code-pack pass, an ETABS host failure, an unconfirmed SBC 304 row (the pack's NEEDS_ENGINEER), a confirmed SBC
+    304 failure and pass, and a not-applicable check: the screen shows each status exactly as the payload says."""
     return VerdictSet.model_validate(
         {
             "verdicts": [
@@ -288,8 +289,36 @@ def _verdict_set() -> VerdictSet:
                     "capacity": {"value": 200.0, "unit": "kPa"},
                     "ratio": 0.5,
                     "ratio_limit": 1.0,
-                    "status": "PASS",
+                    "status": "NEEDS_ENGINEER",
                     "trace_ref": "#/traces/1",
+                    "assumptions": [],
+                },
+                {
+                    "source": "code_pack",
+                    "check_id": "sbc304_2018.13_3_1_1.bearing_pressure_ultimate",
+                    "code": "SBC 304-2018",
+                    "clause": "13.3.1.1",
+                    "subject": {"kind": "footing", "id": "F2"},
+                    "demand": {"value": 260.0, "unit": "kPa"},
+                    "capacity": {"value": 200.0, "unit": "kPa"},
+                    "ratio": 1.3,
+                    "ratio_limit": 1.0,
+                    "status": "FAIL",
+                    "trace_ref": "#/traces/2",
+                    "assumptions": ["clause confirmed by the owner (test data)"],
+                },
+                {
+                    "source": "code_pack",
+                    "check_id": "sbc304_2018.13_3_1_1.bearing_pressure_service_confirmed",
+                    "code": "SBC 304-2018",
+                    "clause": "13.3.1.1",
+                    "subject": {"kind": "footing", "id": "F3"},
+                    "demand": {"value": 120.0, "unit": "kPa"},
+                    "capacity": {"value": 200.0, "unit": "kPa"},
+                    "ratio": 0.6,
+                    "ratio_limit": 1.0,
+                    "status": "PASS",
+                    "trace_ref": "#/traces/3",
                     "assumptions": [],
                 },
                 {
@@ -346,8 +375,32 @@ def _verdict_set() -> VerdictSet:
                     "status": "NEEDS_ENGINEER",
                     "messages": ["SBC_CLAUSE_UNCONFIRMED: SBC 304-2018 clause not confirmed"],
                 },
+                {
+                    "calc_id": "sbc304_2018.13_3_1_1.bearing_pressure_ultimate",
+                    "calc_version": "1",
+                    "content_sha256": _SHA,
+                    "subject": {"kind": "footing", "id": "F2"},
+                    "inputs": [],
+                    "constants": [],
+                    "steps": [],
+                    "outputs": [],
+                    "status": "FAIL",
+                    "messages": [],
+                },
+                {
+                    "calc_id": "sbc304_2018.13_3_1_1.bearing_pressure_service_confirmed",
+                    "calc_version": "1",
+                    "content_sha256": _SHA,
+                    "subject": {"kind": "footing", "id": "F3"},
+                    "inputs": [],
+                    "constants": [],
+                    "steps": [],
+                    "outputs": [],
+                    "status": "PASS",
+                    "messages": [],
+                },
             ],
-            "counts": {"PASS": 2, "FAIL": 1, "NOT_APPLICABLE": 1, "NEEDS_ENGINEER": 0, "ERROR": 0},
+            "counts": {"PASS": 2, "FAIL": 2, "NOT_APPLICABLE": 1, "NEEDS_ENGINEER": 1, "ERROR": 0},
             "draft": True,
         }
     )
@@ -654,7 +707,7 @@ def test_analysis_summary_governing_drifts_use_its_own_limit() -> None:
         assert row.ratio_before is None
 
 
-def test_verdicts_are_copied_and_host_and_sbc_rules_are_kept() -> None:
+def test_verdicts_are_copied_and_every_status_is_the_payloads_own() -> None:
     payload = _verdict_set()
     by_id = {verdict.check_id: verdict for verdict in payload.verdicts}
     shown = _translation("_verdicts", "run_engineering")(payload)
@@ -674,15 +727,19 @@ def test_verdicts_are_copied_and_host_and_sbc_rules_are_kept() -> None:
         assert row.capacity == (capacity.value if capacity is not None else None)
         shown_unit = demand.unit if demand is not None else (capacity.unit if capacity is not None else "")
         assert row.unit == shown_unit
-        if source_row.code == "SBC 304-2018":
-            assert row.status is CheckStatus.NEEDS_ENGINEER
-            assert "SBC_CLAUSE_UNCONFIRMED" in row.note
-        else:
-            assert row.note == "; ".join(source_row.assumptions)
+        assert row.note == "; ".join(source_row.assumptions)  # nothing added: the interface never decides a status
     status_by_id = {row.check_id: row.status for row in shown}
     assert status_by_id["aci318_14.flexure.beam_moment"] is CheckStatus.PASSED
     assert status_by_id["etabs.pmm"] is CheckStatus.FAILED
     assert status_by_id["aci318_14.10_6_1_1.longitudinal_reinforcement_limits"] is CheckStatus.NOT_APPLICABLE
+    # SBC 304: the pack decides. Unconfirmed, it says NEEDS_ENGINEER; confirmed, its own FAIL or PASS is shown as is.
+    unconfirmed = "sbc304_2018.unconfirmed_aci_318_14_13_3_1_1.bearing_pressure_service"
+    assert status_by_id[unconfirmed] is CheckStatus.NEEDS_ENGINEER
+    assert status_by_id["sbc304_2018.13_3_1_1.bearing_pressure_ultimate"] is CheckStatus.FAILED
+    assert status_by_id["sbc304_2018.13_3_1_1.bearing_pressure_service_confirmed"] is CheckStatus.PASSED
+    assert all("SBC_CLAUSE_UNCONFIRMED" not in row.note for row in shown)  # never added by the interface
+    trace = next(t for t in _translation("_traces", "run_engineering")(payload) if t.check_id == unconfirmed)
+    assert trace.messages == ("SBC_CLAUSE_UNCONFIRMED: SBC 304-2018 clause not confirmed",)  # the pack's own words
     host_row = next(row for row in shown if row.check_id == "etabs.pmm")
     assert host_row.source == "host"
 
