@@ -42,6 +42,7 @@ says why; the engine's own refusals (`eng_harness.errors.RunRefused`, `RunLocked
 
 from eng_contract.errors import ContractError
 
+from eng_harness._point_titles import point_title
 from eng_harness._step_titles import StepTitle, step_title
 from eng_harness.cli import CliDeps
 from eng_harness.cli._config import HarnessConfig, load_config, resolve_config_path
@@ -155,6 +156,7 @@ __all__ = [
     "open_workspace",
     "plan_resume",
     "plan_start",
+    "point_title",
     "production_services",
     "project_model_files",
     "propose_run_setup",

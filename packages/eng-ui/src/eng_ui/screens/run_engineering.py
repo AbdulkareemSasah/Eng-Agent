@@ -32,6 +32,7 @@ from eng_ui.engineering import (
     totals,
 )
 from eng_ui.gateway import AuditEntry, GatewayError, RunDetail
+from eng_ui.i18n import event_word, source_word
 from eng_ui.screens._common import (
     badge,
     badge_column,
@@ -1345,9 +1346,9 @@ def audit_panel(ctx: UiContext, entries: Sequence[AuditEntry]) -> None:
         {
             "id": i,
             "at": stamp(e.at),
-            "source": e.source,
+            "source": source_word(e.source, ctx.lang),
             "source_key": "idle" if e.source == "journal" else "info",
-            "kind": e.kind,
+            "kind": event_word(e.kind, ctx.lang),
             "text": e.text,
         }
         for i, e in enumerate(entries)

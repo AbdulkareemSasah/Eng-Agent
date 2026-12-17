@@ -235,6 +235,7 @@ def _point_view(
         timeout_ms_llm=effective.timeout_ms_llm,
         require_engineer=effective.require_engineer,
         released=released,
+        title_ar=titles.ar if (titles := runs.point_title(point.name)) is not None else "",
     )
 
 
@@ -1428,7 +1429,7 @@ def _audit_text(event: Event) -> str:
         value = getattr(event.payload, field, None)
         if isinstance(value, str) and value:
             parts.append(value)
-    return " ".join(parts) if parts else event.type.value
+    return " ".join(parts)  # empty when the payload has none: the kind column already says what happened
 
 
 SKILLS_FOLDER = "skills"  # under the workspace: uploaded skills, and the list of skills with their settings
