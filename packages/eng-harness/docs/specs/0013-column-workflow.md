@@ -574,7 +574,7 @@ engine checks.
 | R6 | `ctx.approve(..., Preview(items=<map summary, one item per new type, role set and assignment, each with its origin and issues>, models=[etabs, revit]), kind=CHANGE_SET)`. Show each `orientation` row with code `ORIENTATION_UNVERIFIED` and severity `info` (amendment B-614, owner answers of 2026-11-26). |
 | R7 | For accepted items, duplicate new types, change element types, then set the new types' parameter values (amendment B-614, owner answers of 2026-11-26). Use `ctx.tool` with `revit_duplicate_family_type`, `revit_change_element_type` and `revit_set_type_parameter_values` in that order, each with `args`, `under=approval` and `item=<id>`. For each new type, set parameters only when elements have been assigned, with `expected_instances` equal to the elements actually assigned to it (RV AC15). Lengths are references (engine invariant 2). `approve_each_write` previews and the Revit dialog follow. |
 | R8 | Revit state read; `ctx.calc("harness.revit_column_readback", ...)`; `ctx.decide("column_revit.readback_result", ...)` |
-| R9 | `ctx.approve(..., kind=SIGN_OFF)`; no promotion (RV R-G1, R-G2) |
+| R9 | `ctx.approve(..., kind=SIGN_OFF)`; no promotion (RV R-G1, R-G2); the preview is built by `workflows._sign_off`: the plan and the read-back as outputs, the outcome (read-back status, elements written, Revit model not saved) and the verdict counts, zero because this stage stores no verdict result (spec 0006 §4.4.6, amendment lane 22) |
 
 The selected columns of R4 are the frames of the design record's selection, read again in R2 (same fingerprint, so the
 same frames).
