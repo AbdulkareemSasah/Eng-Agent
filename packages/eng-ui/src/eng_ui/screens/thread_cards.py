@@ -13,6 +13,7 @@ section names appear only in a step's expanded details. The run page stays reach
 
 from __future__ import annotations
 
+import asyncio
 import weakref
 from collections.abc import Callable, Sequence
 
@@ -301,15 +302,18 @@ def pending_cards(
         if waiting and not answering_name(ctx).strip():
             engineer_name_card(ctx, answered)
             return
+        unshown = 0  # open requests the gateway lists but cannot present: no worker holds the run (the app closed)
         for request_id in detail.approvals:
-            _approval_card(ctx, request_id, answered, lead_in=lead_in)
+            unshown += not _approval_card(ctx, request_id, answered, lead_in=lead_in)
         for request_id in detail.inputs:
             try:
                 view = ctx.gateway.input_request(request_id)
             except GatewayError as exc:
                 note(str(exc), kind="error")
                 continue
-            if view is not None:
+            if view is None:
+                unshown += 1
+            else:
                 if lead_in:
                     _say(ctx.tr("reply.needs_input"))
                 with _once(ui.column().classes("w-full gap-1").mark(f"thread-input-{request_id}"), request_id):
@@ -323,7 +327,7 @@ def pending_cards(
         if detail.awaiting_sign_off:
             _sign_off_card(ctx, detail, answered, lead_in=lead_in)
         open_requests = detail.approvals or detail.inputs or detail.reconcile or detail.awaiting_sign_off
-        if detail.summary.state is RunState.PAUSED and not open_requests:
+        if unshown or (detail.summary.state is RunState.PAUSED and not open_requests):
             _resume_card(ctx, run_id, answered)
 
     def answered() -> None:
@@ -335,16 +339,32 @@ def pending_cards(
         cards()
 
 
+def _presented(ctx: UiContext, detail: RunDetail) -> bool:
+    """True when every open approval and data request of the run can be shown (a worker holds the run)."""
+    try:
+        return all(ctx.gateway.approval(a) is not None for a in detail.approvals) and all(
+            ctx.gateway.input_request(i) is not None for i in detail.inputs
+        )
+    except GatewayError:
+        return True  # refused in words when drawn
+
+
 def _resume_card(ctx: UiContext, run_id: str, on_done: Callable[[], object]) -> None:
     """A paused or interrupted run (the app closed while it ran): one quiet prompt to continue it where it stopped;
     what it asked for shows again once it runs."""
 
-    def go_on() -> None:
+    async def go_on() -> None:
+        gw = ctx.gateway
         try:
-            ctx.gateway.resume(run_id)
+            gw.resume(run_id)
         except GatewayError as exc:
             notify_error(str(exc))
             return
+        for _ in range(50):  # the resumed run presents its requests a moment after it runs: draw them then
+            detail = _detail(ctx, run_id)
+            if detail is not None and _presented(ctx, detail):
+                break
+            await asyncio.sleep(0.2)
         on_done()
 
     with _once(
@@ -357,21 +377,22 @@ def _resume_card(ctx: UiContext, run_id: str, on_done: Callable[[], object]) -> 
         ).mark(f"thread-resume-go-{run_id}")
 
 
-def _approval_card(ctx: UiContext, request_id: str, on_done: Callable[[], object], *, lead_in: bool = True) -> None:
+def _approval_card(ctx: UiContext, request_id: str, on_done: Callable[[], object], *, lead_in: bool = True) -> bool:
+    """The approval as a quiet prompt; False when the gateway lists it but cannot present it (the run must resume)."""
     try:
         view = ctx.gateway.approval(request_id)
     except GatewayError as exc:
         note(str(exc), kind="error")
-        return
+        return True  # refused in words, shown above
     if view is None:
-        return
+        return False
     if lead_in:
         _say(ctx.tr("reply.needs_approval"))
     with _once(ui.column().classes("w-full gap-2 eng-reply-prompt").mark(f"thread-approval-{request_id}"), request_id):
         ui.label(view.title).classes("eng-reply-title")
         if view.preview_error:  # what the hash binds could not be shown as checked: no answer is offered here
             note(view.preview_error, kind="error")
-            return
+            return True
         changes = _sep(ctx).join(_iso(item.label) for item in view.shown_items)  # what it changes, in one line
         if view.changes_given:
             count = ctx.tr("approval.total", n=len(view.changes))
@@ -380,6 +401,7 @@ def _approval_card(ctx: UiContext, request_id: str, on_done: Callable[[], object
             ui.label(changes).classes("eng-muted").mark(f"thread-approval-changes-{request_id}")
         approval_answer(ctx, view, on_done, compact=True)
     ui.link(ctx.tr("reply.full_details"), f"/approvals/{request_id}").classes("eng-reply-link")
+    return True
 
 
 def _sign_off_card(ctx: UiContext, detail: RunDetail, on_done: Callable[[], object], *, lead_in: bool = True) -> None:
