@@ -211,6 +211,7 @@ a { color: var(--eng-blue); text-decoration: none; }
 .eng-side-runs { min-height: 0; overflow-y: auto; flex: 1 1 auto; }
 /* the conversation: one reading column of normal width, as the desktop agent apps */
 .eng-thread { max-width: 760px; margin-inline: auto; padding-bottom: 96px; }
+.eng-thread .eng-reply { white-space: pre-line; }  /* the reply's parts, one per paragraph */
 .eng-bubble { background: var(--eng-surface-2); border-radius: 14px; padding: 8px 14px; max-width: 85%;
   white-space: pre-wrap; }
 .eng-question { border: 1px solid var(--eng-border); border-radius: 12px; padding: 12px 14px; }

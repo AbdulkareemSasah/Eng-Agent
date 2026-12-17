@@ -38,6 +38,7 @@ class UiContext:
     # linking does not change while the app runs.
     served: dict[str, bool] = field(default_factory=dict)
     open_on_work: bool = False  # the app's first window opens on the waiting or latest run instead of Home
+    side_refresh: Callable[[], object] | None = None  # the side bar redraws when a thread changes what it lists
     conversations: ConversationStore = field(default_factory=ConversationStore)  # in memory unless main() sets a file
 
     @property
