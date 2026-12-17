@@ -124,7 +124,7 @@ def _run_summary(ctx: UiContext, run_id: str) -> tuple[AgentReply | None, str]:
     """The gateway's reply for the run (the model's words when linked), or None with the refusal in words; a part
     not linked yet is no refusal: the fixed sentences stand in, so the layout is the same either way."""
     try:
-        return ctx.gateway.run_summary(run_id), ""
+        return ctx.gateway.run_summary(run_id, ctx.lang), ""
     except GatewayError as exc:
         return None, "" if is_not_linked(exc) else str(exc)
 
@@ -220,7 +220,7 @@ def _step_line(ctx: UiContext, run_id: str, st: StepView, programs: dict[str, st
             if program:
                 ui.label(program).classes("eng-muted")
             if st.seconds:  # only a duration the harness gave
-                ui.label(f"{st.seconds:g} s").classes("eng-muted eng-ltr")
+                ui.label(ctx.tr("reply.seconds", n=f"{st.seconds:g}")).classes("eng-muted")
             if st.state in (StepState.FAILED, StepState.WAITING):
                 ui.label(ctx.tr(f"state.{st.state.value}")).classes(state_class)
         if not has_more:
@@ -427,7 +427,14 @@ def _file_chips(ctx: UiContext, detail: RunDetail, e: RunEngineering | None) -> 
             def report_file(content: str = outputs.report) -> None:
                 ui.download.content(content, f"{run_id}-report.html", media_type="text/html")
 
-            _chip(ctx, "description", ctx.tr("run.report"), "HTML", report_file, f"thread-file-report-{run_id}")
+            _chip(
+                ctx,
+                "description",
+                ctx.tr("run.report"),
+                ctx.tr("reply.kind.page"),
+                report_file,
+                f"thread-file-report-{run_id}",
+            )
         if outputs.calc_note and e is not None:
             engineering = e
 
@@ -436,7 +443,7 @@ def _file_chips(ctx: UiContext, detail: RunDetail, e: RunEngineering | None) -> 
                     calc_note_html(ctx, detail, engineering), f"{run_id}-calc-note.html", media_type="text/html"
                 )
 
-            _chip(ctx, "calculate", ctx.tr("eng.calc.note"), "HTML", go(f"/runs/{run_id}/calc-note"),
+            _chip(ctx, "calculate", ctx.tr("eng.calc.note"), ctx.tr("reply.kind.page"), go(f"/runs/{run_id}/calc-note"),
                   f"thread-file-calc-note-{run_id}", download=note_file)  # fmt: skip
         if outputs.schedule:
             _chip(ctx, "table_chart", ctx.tr("eng.schedule.title"), ctx.tr("reply.rows", n=outputs.schedule),
@@ -445,7 +452,7 @@ def _file_chips(ctx: UiContext, detail: RunDetail, e: RunEngineering | None) -> 
             _chip(ctx, "straighten", ctx.tr("eng.qty.title"), ctx.tr("reply.rows", n=outputs.quantities),
                   go(f"/runs/{run_id}"), f"thread-file-quantities-{run_id}")  # fmt: skip
         for p in outputs.previews:
-            _chip(ctx, "draft", p.title, p.kind.value.upper(), go(f"/previews/{p.preview_id}"),
+            _chip(ctx, "draft", p.title, ctx.tr(f"preview.kind.{p.kind.value}"), go(f"/previews/{p.preview_id}"),
                   f"thread-file-preview-{p.preview_id}")  # fmt: skip
 
 
@@ -526,16 +533,13 @@ def agent_prose(ctx: UiContext, reply: AgentReply) -> None:
 
 def agent_rest(ctx: UiContext, reply: AgentReply, project: str = "") -> None:
     """The parts after the prose: sources and what was read, what needs the engineer, what it wrote, the next step."""
-    quiet = [("conv.r.sources", reply.sources, ""), ("conv.r.read", reply.read, ""),
-             ("conv.r.unread", reply.unread, " is-warn")]  # fmt: skip
-    if any(lines for _, lines, _ in quiet):
-        with ui.column().classes("w-full gap-0 eng-quiet-list").mark("agent-sources"):
-            for key, lines, tone in quiet:
-                if not lines:
-                    continue
-                ui.label(ctx.tr(key)).classes("eng-label eng-muted q-mt-xs")
-                for line in lines:
-                    ui.label(f"• {line}").classes("eng-small eng-muted" + tone)
+    if reply.unread:  # what was not read in full stays in view: it limits the answer
+        with ui.column().classes("w-full gap-0 eng-quiet-list").mark("agent-unread"):
+            ui.label(ctx.tr("conv.r.unread")).classes("eng-label is-warn")
+            for line in reply.unread:
+                ui.label(f"• {line}").classes("eng-small is-warn")
+    if reply.sources or reply.read:  # sources and reads name files and runs by id: one quiet line, opened on a click
+        _sources(ctx, reply)
     if reply.needs:
         _say(ctx.tr("conv.r.needs"))
         with ui.column().classes("w-full gap-0 eng-reply-list").mark("agent-needs"):
@@ -601,3 +605,27 @@ def _deliver_action(ctx: UiContext, draft: str, name: str, project: str, n: int)
                 f"agent-deliver-confirm-{n}"
             )
             button(ctx.tr("cancel"), kind="ghost", small=True, on_click=menu.close)
+
+
+def _sources(ctx: UiContext, reply: AgentReply) -> None:
+    with ui.column().classes("w-full gap-0").mark("agent-sources"):
+        toggle = ui.row().classes("eng-activity items-center no-wrap gap-2 cursor-pointer")
+        with toggle:
+            ui.icon("menu_book").classes("eng-reply-icon")
+            ui.label(ctx.tr("agent.sources_line", sources=len(reply.sources), read=len(reply.read)))
+            chevron = ui.icon("expand_more").classes("eng-reply-icon")
+        box = ui.column().classes("gap-0 eng-quiet-list eng-step-lines").mark("agent-sources-list")
+        with box:
+            for key, lines in (("conv.r.sources", reply.sources), ("conv.r.read", reply.read)):
+                if not lines:
+                    continue
+                ui.label(ctx.tr(key)).classes("eng-label eng-muted q-mt-xs")
+                for line in lines:
+                    ui.label(f"• {line}").classes("eng-small eng-muted")
+        box.set_visibility(False)
+
+    def flip() -> None:
+        box.set_visibility(not box.visible)
+        chevron.name = "expand_less" if box.visible else "expand_more"
+
+    clickable(toggle, flip, role="button").mark("agent-sources-toggle")

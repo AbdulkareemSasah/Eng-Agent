@@ -482,6 +482,7 @@ async def test_a_finished_kit_run_reads_as_the_harnesss_checked_reply(environ: d
     run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
     await _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
     summary = gw.run_summary(run_id)
+    assert "0 of 0" not in summary.result  # a run with no steps says nothing of steps
     ctx = UiContext(gateway=gw, lang="en")
     async with user_simulation(root=lambda: run_reply(ctx, run_id)) as user:
         await user.open("/")
