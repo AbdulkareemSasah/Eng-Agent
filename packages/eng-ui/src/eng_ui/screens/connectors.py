@@ -26,6 +26,7 @@ from eng_ui.screens._common import (
     go,
     header_pairs,
     lines,
+    ltr,
     mono,
     note,
     notify_error,
@@ -55,7 +56,7 @@ def _server_row(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object
                     badge(ctx.tr("server.third_party"), "warn")
                 if entry.program:
                     badge(entry.program, "info")
-            mono(_where(entry), muted=True).classes("ellipsis")
+            mono(ltr(_where(entry)), muted=True).classes("ellipsis")
             if entry.error:
                 ui.label(entry.error).classes("eng-small is-error")
             if entry.drifted:
@@ -557,7 +558,7 @@ def connector(ctx: UiContext, name: str) -> None:
             empty(ctx.tr("connectors.not_found"), "search_off")
             return
         with (
-            page_header(entry.name, _where(entry), back=(ctx.tr("back"), "/connectors")),
+            page_header(entry.name, ltr(_where(entry)), back=(ctx.tr("back"), "/connectors")),
             ui.row().classes("items-center gap-2"),
         ):
             conn_badge(ctx, entry.state.value)
