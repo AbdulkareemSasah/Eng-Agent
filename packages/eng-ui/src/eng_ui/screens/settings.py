@@ -78,6 +78,13 @@ def settings(ctx: UiContext) -> None:
 
                 def switch_lang(value: object) -> None:
                     ctx.lang = value if value in LANGS else ctx.lang
+                    # Mirror Quasar's direction with the words at once; the reload below re-renders every
+                    # screen in the new language and its root sets Quasar's lang the same way.
+                    ui.run_javascript(
+                        "if (window.Quasar) { Quasar.lang.set({"
+                        f"rtl: {str(ctx.lang == 'ar').lower()}, isoName: '{'ar' if ctx.lang == 'ar' else 'en-US'}'"
+                        "}); }"
+                    )
                     ui.navigate.reload()
 
                 ui.toggle(
