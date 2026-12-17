@@ -279,6 +279,8 @@ class ApprovalView:
     shown_items: tuple[ShownItem, ...] = ()
     shown_models: tuple[str, ...] = ()
     shown_diff: str = ""
+    changes_given: bool = True  # False when the change list is not given (linked: item 13); then no count is shown
+    preview_error: str = ""  # why the bound preview is not shown; the page then draws no answer button
 
 
 class FieldKind(StrEnum):

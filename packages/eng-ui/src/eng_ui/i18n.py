@@ -74,6 +74,11 @@ LABELS: dict[str, dict[Lang, str]] = {
     "settings.config": {"ar": "ملف الإعدادات", "en": "Config file"},
     "settings.engine": {"ar": "إصدار المحرك", "en": "Engine version"},
     "settings.mode": {"ar": "وضع الإذن الافتراضي", "en": "Default permission mode"},
+    "approval.count.items": {"ar": "العناصر في الطلب: {n}", "en": "Items in the request: {n}"},
+    "approval.changes_not_linked": {
+        "ar": "قائمة التغييرات غير مربوطة بالمحرك بعد؛ ما يغطيه هذا الطلب هو العناصر المعروضة أعلاه.",
+        "en": "The list of changes is not linked to the harness yet; the items above are what this request covers.",
+    },
     "not_linked.part": {
         "ar": "هذا الجزء غير مربوط بالمحرك بعد.",
         "en": "This part is not linked to the harness yet.",

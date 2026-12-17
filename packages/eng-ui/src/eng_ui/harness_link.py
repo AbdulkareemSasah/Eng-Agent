@@ -24,6 +24,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, ClassVar, Literal, cast
 
+from eng_contract.canonical import payload_sha256
 from eng_contract.kinds.basis import DesignBasis
 from eng_contract.kinds.issues import ModelCheck
 from eng_contract.kinds.verdicts import VerdictSet
@@ -1957,30 +1958,41 @@ class LinkedGateway(NotLinkedGateway):
     def approval(self, request_id: str) -> ApprovalView | None:
         """The presented approval `request_id` as the screen shows it; None when this process has not presented it.
 
-        The shown items, models and diff are the stored preview the hash covers, read back from the result
-        store; a preview that cannot be read is refused in the store's words.
+        The shown items, models and diff are the stored preview the hash covers, read back from the result store and
+        checked against the request's `shown_sha256` (the hash an answer quotes). A preview that cannot be read, or
+        whose hash is not the request's, is not shown: `preview_error` says why and the page draws no answer button.
         """
         presented = self._exchange.presented_approval(request_id)
         if presented is None:
             return None
         run_id, request = presented
+        error = ""
+        shown_items: tuple[ShownItem, ...] = ()
+        shown_models: tuple[str, ...] = ()
+        shown_diff = ""
         try:
             workspace = runs.open_workspace(self._environ)
             payload = runs.open_store(self._services, workspace).payload(request.preview_ref)
-        except Exception as exc:
-            raise GatewayError(str(exc)) from exc
-        shown_items, shown_models, shown_diff = _shown_preview(payload)
+        except Exception as exc:  # the store's own refusal (a damaged or missing record), shown in its words
+            error = f"the stored preview of this request cannot be read: {exc}"
+        else:
+            if payload_sha256(payload) != request.shown_sha256:
+                error = "the stored preview does not match this request: it was changed after it was shown"
+            else:
+                shown_items, shown_models, shown_diff = _shown_preview(payload)
         return ApprovalView(
             request_id=request.request_id,
             run_id=run_id,
             title=request.title,
             shown_sha256=request.shown_sha256,
             host_model=", ".join(binding.model_key for binding in request.binding),
-            changes=(),  # the preview's changes are linking item 13
+            changes=(),
             counts={"items": len(request.items)},
             shown_items=shown_items,
             shown_models=shown_models,
             shown_diff=shown_diff,
+            changes_given=False,  # the change list is linking item 13: not given, so no count is shown
+            preview_error=error,
         )
 
     def input_request(self, request_id: str) -> InputRequestView | None:

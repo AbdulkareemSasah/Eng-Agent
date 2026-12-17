@@ -6,6 +6,7 @@ from nicegui import ui
 
 from eng_ui.context import UiContext
 from eng_ui.gateway import ApprovalView, GatewayError, Verdict
+from eng_ui.i18n import LABELS
 from eng_ui.screens._common import (
     badge,
     button,
@@ -65,7 +66,8 @@ def approval(ctx: UiContext, request_id: str) -> None:
         empty(ctx.tr("approval.not_found"), "search_off")
         return
     with page_header(view.title, ctx.tr("approval.subtitle"), back=(ctx.tr("back"), f"/runs/{view.run_id}")):
-        badge(ctx.tr("approval.total", n=len(view.changes)), "waiting")
+        if view.changes_given:  # never a count the harness did not give
+            badge(ctx.tr("approval.total", n=len(view.changes)), "waiting")
 
     with card():
         with ui.row().classes("w-full gap-10"):
@@ -79,7 +81,9 @@ def approval(ctx: UiContext, request_id: str) -> None:
                 with ui.column().classes("gap-1"):
                     ui.label(ctx.tr("approval.counts")).classes("eng-label eng-muted")
                     for kind, count in view.counts.items():
-                        ui.label(f"{kind}: {count}").classes("eng-mono")
+                        key = f"approval.count.{kind}"  # a count the interface names has its label; else as given
+                        shown = ctx.tr(key, n=count) if key in LABELS else f"{kind}: {count}"
+                        ui.label(shown).classes("eng-mono")
             if view.sheets:
                 with ui.column().classes("gap-1"):
                     ui.label(ctx.tr("approval.sheets")).classes("eng-label eng-muted")
@@ -87,25 +91,31 @@ def approval(ctx: UiContext, request_id: str) -> None:
                         for sheet in view.sheets:
                             badge(sheet, "idle").classes("eng-sheet")
 
+    if view.preview_error:  # what the hash binds could not be shown as checked: no answer is offered
+        note(view.preview_error, kind="error").mark("preview-mismatch")
+        return
     _shown_preview(ctx, view)
 
     section(ctx.tr("approval.changes"))
-    rows: list[dict[str, object]] = [
-        {"i": i, "element": c.element, "kind": c.kind, "field": c.field, "before": c.before, "after": c.after}
-        for i, c in enumerate(view.changes)
-    ]
-    table(
-        [
-            ("element", ctx.tr("col.element")),
-            ("kind", ctx.tr("col.kind")),
-            ("field", ctx.tr("col.field")),
-            ("before", ctx.tr("col.before")),
-            ("after", ctx.tr("col.after")),
-        ],
-        rows,
-        row_key="i",
-        mono_columns=("element", "field", "before", "after"),
-    )
+    if view.changes_given:
+        rows: list[dict[str, object]] = [
+            {"i": i, "element": c.element, "kind": c.kind, "field": c.field, "before": c.before, "after": c.after}
+            for i, c in enumerate(view.changes)
+        ]
+        table(
+            [
+                ("element", ctx.tr("col.element")),
+                ("kind", ctx.tr("col.kind")),
+                ("field", ctx.tr("col.field")),
+                ("before", ctx.tr("col.before")),
+                ("after", ctx.tr("col.after")),
+            ],
+            rows,
+            row_key="i",
+            mono_columns=("element", "field", "before", "after"),
+        )
+    else:
+        note(ctx.tr("approval.changes_not_linked"), kind="info").mark("changes-not-linked")
 
     section(ctx.tr("approval.answer"))
     with card(raised=True).classes("max-w-2xl"):
@@ -160,6 +170,9 @@ def sign_off(ctx: UiContext, run_id: str) -> None:
     if detail.sign_off_request:
         sign_off_view = gw.approval(detail.sign_off_request)
         if sign_off_view is not None:
+            if sign_off_view.preview_error:  # what the hash binds could not be shown as checked: no sign-off
+                note(sign_off_view.preview_error, kind="error").mark("preview-mismatch")
+                return
             _shown_preview(ctx, sign_off_view, show_title=True)
             _results_link(ctx, run_id)
     shown = detail.sign_off_sha256
