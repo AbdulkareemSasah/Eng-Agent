@@ -16,8 +16,8 @@ Where to pick up the desktop interface work. Read this file, then `README.md`, `
   `packages/eng-ui`, plus the packaging change of ADR-0002). It starts from `lane/22-engine-settings` with
   `lane/22-testing-kit` and `build/v1` merged in. The old branches `claude/project-thread-nrxa23` and
   `feat/eng-ui-harness-gateway` stay, unchanged.
-- **The one thing the owner must do for the interface to merge** (the gate is protected; a checker change is not
-  taken under the delegation): merge the gate change, drafted by lane 15 as #792 (`gate/product-profile`). It adds a
+- **The gate's product profile** (the owner's step; the gate is protected and a checker change is not taken under
+  the delegation): done, #792 (`gate/product-profile`) was merged into `build/v1` on 2026-12-17. It adds a
   `product` profile outside the numbered layers. In `tools/eng-dev-gate/src/eng_dev_gate/config/floors.py`, one more
   `FLOORS` entry:
   `"product": Floor("product", 85, 75, False),`
@@ -26,11 +26,10 @@ Where to pick up the desktop interface work. Read this file, then `README.md`, `
   #792 also makes `checks/imports.py` refuse any import of a product package, and adds tests; its
   `test_existing_profiles_unchanged` accepts eng-ui as absent, `("harness", 4)` or `("product", "product")` (head
   `8a1e1379`), so #792 and this branch merge in either order. eng-ui then sets, in its own `[tool.eng-gate]`,
-  `profile = "product"` and `layer = "product"`. That change is ready on `lane/23-desktop-interface-product`, one
-  commit stacked on this branch that touches only `packages/eng-ui/pyproject.toml`, to merge after #792. Checked on
-  2026-12-17 with #792 at `8a1e1379` merged in: the `imports` step passes with no findings, and the gate's
-  `test_config.py` and `test_imports.py` pass (84). Until then the `imports` step reports 38 IM001 findings, all in
-  eng-ui, and nothing else.
+  `profile = "product"` and `layer = "product"`: done on this branch, in one commit that touches only
+  `packages/eng-ui/pyproject.toml`. Checked on 2026-12-17 with #792 at `8a1e1379`: the `imports` step passes with no
+  findings, and the gate's `test_config.py` and `test_imports.py` pass (84). Before it, as a harness package at
+  layer 4, eng-ui had 38 IM001 findings and nothing else.
 - Linking: `eng-ui --gateway harness` selects the real gateway (`eng_ui.harness_link.LinkedGateway`, ADR-0002
   Accepted: eng-harness and eng-contract are runtime dependencies) over lane 22's public harness surface. It serves
   runs (start, resume, pause, readers, approvals, inputs, sign-off, all bound to the hash
@@ -71,8 +70,8 @@ Expected today: 444 tests pass on `lane/23-desktop-interface` (443 on `feat/eng-
 plus the test that eng-harness and eng-contract are declared dependencies). (This file first said 289: a miscount. The
 tree at `25dfe25a` collects and passes 279, and the owner took 279 as the baseline.) Every test but the
 `tests/test_harness_*.py` files runs with `eng_harness` unimportable, so the demo app is proven to run without the
-harness. The gate's `imports` step fails with 38 IM001 findings, all in eng-ui, until the gate has a product profile
-(the owner's step above); no IM002 or IM003 is left. The `secrets` step has nothing to flag on this branch's own
+harness. With the product profile the gate's `imports` step has no eng-ui finding (before it, 38 IM001); no IM002 or
+IM003 is left. The `secrets` step has nothing to flag on this branch's own
 commits (decision 1).
 An earlier version of this file said the linking branch had no eng-ui import findings; that was read from output
 filtered for IM006 only, and was wrong. Gate steps are reported from their full output.
@@ -153,8 +152,8 @@ the owner may reverse it.
    test files), no IM002 (lane 22 listed the modules in `public_modules`), no IM003 (the dependencies are declared),
    none in any other package. No change inside eng-ui can clear IM001: the gate's profiles are contract, server,
    codes, harness and tool, with layers 1 to 4 and `tool`; `_layer_ok` refuses a layer-4 package importing layer 4,
-   and refuses any import from a `tool` package. The gate needs a `product` profile, the one step the owner must take
-   (see the top of this file and #792).
+   and refuses any import from a `tool` package. The gate needed a `product` profile: #792, merged on 2026-12-17; eng-ui
+   now declares `profile = "product"` and `layer = "product"`, and the step has no eng-ui finding.
 6. The items in "Gaps that need a spec or ADR first" above. **Decided** (by the coordinator under the owner's
    delegation of 2026-12-17, the owner may reverse it): they stay unbuilt.
 7. ADR-0002. **Decided** (by the coordinator under the owner's delegation of 2026-12-17, the owner may reverse it):

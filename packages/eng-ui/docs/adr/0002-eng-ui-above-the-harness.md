@@ -36,9 +36,8 @@ ADR for a dependency; this is it.
 5. eng-ui is phase 2 per ADR-0028 §3 and may live in `build/v1`; the linked gateway stays opt-in behind
    `--gateway harness` (decision 3 of `HANDOFF.md`, decided the same way).
 6. eng-ui's place in the gate's layer order is a product package, outside the numbered layers (spec 4.10, Q9). The gate
-   has no product profile yet, so eng-ui keeps `profile = "harness"` and `layer = 4` until it does. The gate change is
-   draft #792 (`gate/product-profile`, lane 15), which only the owner merges. Once it is merged, eng-ui sets
-   `profile = "product"` and `layer = "product"`; that change waits on a one-commit branch stacked on this one.
+   change that adds the product profile is #792 (`gate/product-profile`, lane 15), merged on 2026-12-17; eng-ui sets
+   `profile = "product"` and `layer = "product"` with the same floors (line 85, branch 75).
 
 ## Alternatives
 - (b) The interface inside eng-harness as an `eng-harness[ui]` extra: puts NiceGUI, pywebview and the screens' tests
@@ -51,7 +50,7 @@ ADR for a dependency; this is it.
 - Installing eng-ui installs eng-harness and eng-contract. The demo app still never imports them.
 - The tests and type-check commands need no extra: `uv run --package eng-ui pytest packages/eng-ui/tests -q`.
 - `uv.lock` records the two dependencies in eng-ui's own entry; no package is added or changes version.
-- Until the gate has a product profile, the `imports` step reports the IM001 findings of a layer-4 package importing
-  layer 4; IM003 is gone.
+- With the product profile the `imports` step has no eng-ui finding; as a harness package at layer 4 it had 38
+  IM001 findings, and IM003 is gone with the declared dependencies.
 - Until the real gateway serves a method, it raises `GatewayError` naming the method and saying it is not linked yet;
   nothing is invented to fill a screen.
