@@ -107,6 +107,8 @@ class RunSummary:
     model_file: str
     pending: int = 0  # approvals, inputs and sign-offs waiting on the engineer
     project_id: str = ""  # the project (workspace) the run belongs to
+    title_en: str = ""  # the run's workflow title in English as the harness gives it; "" when none was given
+    title_ar: str = ""  # the same in Arabic; "" when none was given (the English title is shown instead)
 
 
 class Verdict(StrEnum):
@@ -134,6 +136,8 @@ class ReconcileQuestion:
     title: str
     status: str  # "partial" or "unknown", as the harness's reconciliation reports it
     detail: str = ""
+    title_en: str = ""  # the step's readable title in English when one is declared; "" falls back to ``title``
+    title_ar: str = ""
 
 
 class ThoughtKind(StrEnum):
@@ -168,6 +172,8 @@ class RunTask:
     title: str
     state: TaskState
     step_id: str = ""  # the step that does it, when one does
+    title_en: str = ""  # the step's readable title in English when this task is that step; "" falls back to ``title``
+    title_ar: str = ""
 
 
 class PreviewKind(StrEnum):
@@ -659,6 +665,8 @@ class Notice:
     read: bool = False
     run_id: str = ""  # the run the notice belongs to, "" for a server or the spending
     run_title: str = ""  # that run's title as the gateway gives it
+    run_title_en: str = ""  # that run's workflow title in English; "" pulls nothing but the Arabic from ``run_title``
+    run_title_ar: str = ""  # that run's workflow title in Arabic; "" when none was given
 
 
 @dataclass(frozen=True)

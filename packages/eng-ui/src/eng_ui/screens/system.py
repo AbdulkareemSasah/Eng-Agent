@@ -25,6 +25,8 @@ from eng_ui.screens._common import (
     notify_ok,
     page_header,
     table,
+    workflow_purpose,
+    workflow_title,
 )
 from eng_ui.skills import SkillView
 
@@ -122,11 +124,12 @@ def workflows(ctx: UiContext) -> None:
         with card().classes("q-mb-md").mark(f"workflow-{w.workflow_id}"):
             with ui.row().classes("w-full items-start justify-between no-wrap"):
                 with ui.column().classes("gap-1"):
-                    ui.label(w.title).classes("eng-h2")
+                    ui.label(workflow_title(ctx, w)).classes("eng-h2")
                     with ui.row().classes("items-center gap-2"):
                         badge(w.server, "info")
-                    if w.description:
-                        ui.label(w.description).classes("eng-body eng-muted")
+                    purpose = workflow_purpose(ctx, w)
+                    if purpose:
+                        ui.label(purpose).classes("eng-body eng-muted")
                     _workflow_skills(ctx, w.workflow_id, installed)
 
                 button(

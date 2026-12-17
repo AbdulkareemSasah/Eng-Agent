@@ -41,11 +41,15 @@ from eng_ui.screens._common import (
     notify_error,
     notify_ok,
     page_header,
+    reconcile_title,
+    run_title,
     section,
     serves,
     stamp,
     state_badge,
+    step_title,
     table,
+    task_title,
 )
 from eng_ui.screens.ask import ask_card
 from eng_ui.screens.previews import preview_cards
@@ -110,7 +114,7 @@ def _goal(ctx: UiContext, detail: RunDetail) -> None:
                     icon, state_class = TASK_ICONS[task.state]
                     with ui.row().classes("items-center no-wrap gap-2").mark(f"task-{i}-{task.state.value}"):
                         ui.icon(icon).classes(f"{state_class} text-lg")
-                        ui.label(task.title).classes(
+                        ui.label(task_title(ctx, task)).classes(
                             "eng-body" + (" text-weight-bold" if task.state is TaskState.RUNNING else "")
                         )
                         ui.label(ctx.tr(f"task.{task.state.value}")).classes(f"eng-small {state_class}")
@@ -243,8 +247,7 @@ VERDICT_STATE = {Verdict.PASSED: "ok", Verdict.FAILED: "error", Verdict.NEEDS_EN
 
 def step_name(ctx: UiContext, step: StepView) -> str:
     """The workflow's title of the step in the interface's language, else in the other one, else its identifier."""
-    first, second = (step.title_ar, step.title_en) if ctx.lang == "ar" else (step.title_en, step.title_ar)
-    return first or second or step.title
+    return step_title(ctx, step)
 
 
 def _step_detail(ctx: UiContext, step: StepView) -> None:
@@ -296,7 +299,7 @@ def _reconcile(ctx: UiContext, run_id: str, q: ReconcileQuestion, refresh: Calla
     """After a stop, a write whose outcome is partial or unknown is asked of the engineer before the run resumes."""
     gw = ctx.gateway
     with card(raised=True).classes("q-mt-md").mark(f"reconcile-{q.step_id}"):
-        note(ctx.tr("run.reconcile_q", step=q.title, status=ctx.tr(f"write.{q.status}")), kind="warn")
+        note(ctx.tr("run.reconcile_q", step=reconcile_title(ctx, q), status=ctx.tr(f"write.{q.status}")), kind="warn")
         if q.detail:
             ui.label(q.detail).classes("eng-small eng-muted")
         engineer = (
@@ -361,7 +364,10 @@ def run_view(ctx: UiContext, run_id: str) -> None:
         s = detail.summary
         live = s.state in _LIVE
         subtitle = f"{ctx.tr(mode_label_key(detail))} · {ctx.tr('run.started')} {ltr(stamp(s.started_at))}"
-        with page_header(s.title, subtitle, back=(ctx.tr("back"), "/")), ui.row().classes("items-center gap-2"):
+        with (
+            page_header(run_title(ctx, s), subtitle, back=(ctx.tr("back"), "/")),
+            ui.row().classes("items-center gap-2"),
+        ):
             badge(
                 ctx.tr(mode_label_key(detail)),
                 "warn" if detail.harness_mode == "autonomous_logged" or detail.mode.value == "production" else "info",

@@ -11,9 +11,10 @@ import pytest
 from nicegui import ui
 from nicegui.elements.mixins.value_element import ValueElement
 from nicegui.testing.user import User
+from nicegui.testing.user_simulation import user_simulation
 
 from eng_ui import applog, settings_file
-from eng_ui.app import ROUTES
+from eng_ui.app import ROUTES, build_root
 from eng_ui.catalog import catalog, catalogs, tool_count
 from eng_ui.context import UiContext
 from eng_ui.demo import DemoGateway
@@ -173,6 +174,23 @@ def test_palette_finds_screens_projects_runs_servers_and_tools(gateway: DemoGate
     assert search(gateway, _tr, "zzzz nothing") == []
 
 
+def test_palette_names_runs_and_workflows_in_the_interface_language(gateway: DemoGateway) -> None:
+    arabic = search(gateway, _tr, "", limit=500, lang="ar")
+    runs = [h for h in arabic if h.kind == "run"]
+    assert runs
+    assert all(h.title.startswith("تعديل النموذج") or "تصميم" in h.title for h in runs)
+    assert not any("model_edit_cycle" in h.title or h.title.startswith("run-") for h in runs)
+    flows = [h for h in arabic if h.kind == "workflow"]
+    assert {h.title for h in flows} == {"تعديل النموذج", "تصميم القواعد المنفصلة", "تصميم الأعمدة"}
+    english = search(gateway, _tr, "", limit=500, lang="en")
+    assert {h.title for h in english if h.kind == "workflow"} == {
+        "Model edit cycle",
+        "Isolated footing design",
+        "Column design",
+    }
+    assert search(gateway, _tr, "تعديل النموذج", lang="ar")[0].kind in ("run", "workflow")
+
+
 # ---- the settings file, the link, about, the log -------------------------------------------------------------------
 def test_settings_roundtrip_changes_nothing_and_holds_no_secret(gateway: DemoGateway) -> None:
     data = gateway.export_settings()
@@ -233,7 +251,8 @@ def test_every_label_has_both_languages() -> None:
 # ---- screens --------------------------------------------------------------------------------------------------------
 async def test_projects_list_open_and_new(user: User, gateway: DemoGateway) -> None:
     await user.open("/projects")
-    await user.should_see("Demo tower (demo)")
+    await user.should_see("workspace")  # a project is listed by its folder name, never by an internal name
+    await user.should_not_see("Demo tower (demo)")
     user.find(marker="project-open-prj-demo-villa").click()
     await _settle()
     active = gateway.active_project()
@@ -245,6 +264,26 @@ async def test_projects_list_open_and_new(user: User, gateway: DemoGateway) -> N
     user.find(marker="project-create").click()
     await _settle()
     assert any(p.name == "Clinic" for p in gateway.projects())
+
+
+async def test_runs_are_listed_by_their_arabic_title_never_by_an_id(gateway: DemoGateway) -> None:
+    """In an Arabic interface the side list, Home and Results name a run by its Arabic workflow title; the
+    internal workflow name and the run id never appear as its name. In English they name it in English."""
+    async with user_simulation(root=build_root(UiContext(gateway=gateway, lang="ar"))) as arabic:
+        await arabic.open("/")
+        await arabic.should_see("تعديل النموذج (تجريبي)")  # Home's waiting card and the runs strip
+        await arabic.should_not_see("model_edit_cycle")
+        await arabic.should_not_see("run-demo-1")
+        await arabic.open("/results")
+        await arabic.should_see("تعديل النموذج، سابق (تجريبي)")
+        await arabic.should_not_see("model_edit_cycle")
+        await arabic.should_not_see("run-demo-4")
+        await arabic.open("/runs/run-demo-1")
+        await arabic.should_see("تعديل النموذج (تجريبي)")  # the run page header
+    async with user_simulation(root=build_root(UiContext(gateway=gateway, lang="en"))) as english:
+        await english.open("/")
+        await english.should_see("Model edit cycle (demo)")
+        await english.should_not_see("model_edit_cycle")
 
 
 async def test_project_page_files_link_and_outputs(user: User, gateway: DemoGateway) -> None:

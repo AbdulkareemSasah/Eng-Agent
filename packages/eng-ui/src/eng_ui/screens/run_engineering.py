@@ -46,8 +46,10 @@ from eng_ui.screens._common import (
     notify_error,
     notify_ok,
     number,
+    run_title,
     section,
     stamp,
+    step_title,
     table,
 )
 
@@ -660,7 +662,7 @@ def calc_note_html(ctx: UiContext, detail: RunDetail, e: RunEngineering) -> str:
     codes = {v.trace_id: v.code for v in e.verdicts if v.trace_id}
     parts = [
         f"<!DOCTYPE html><html lang='{ctx.lang}' dir='{'rtl' if rtl else 'ltr'}'><head><meta charset='utf-8'>",
-        f"<title>{esc(t['eng.calc.note'])}: {esc(s.title)}</title>",
+        f"<title>{esc(t['eng.calc.note'])}: {esc(run_title(ctx, s))}</title>",
         "<style>body{font-family:sans-serif;max-width:900px;margin:auto;line-height:1.5}"
         "td,th{border:1px solid #ccc;padding:4px 8px;text-align:start}table{border-collapse:collapse;margin:6px 0}"
         ".m{font-family:monospace;direction:ltr;unicode-bidi:isolate}.ok{color:#15803d}.bad{color:#b91c1c}"
@@ -670,7 +672,7 @@ def calc_note_html(ctx: UiContext, detail: RunDetail, e: RunEngineering) -> str:
     if ctx.demo:
         parts.append(f"<p><strong>{esc(t['eng.calc.demo'])}</strong></p>")
     parts += [
-        f"<h1>{esc(t['eng.calc.note'])}: {esc(s.title)}</h1>",
+        f"<h1>{esc(t['eng.calc.note'])}: {esc(run_title(ctx, s))}</h1>",
         f"<p class='m'>{esc(s.run_id)} · {esc(s.model_file)} · {esc(detail.template_id)}</p><p>{signed}</p>",
     ]
     if e.assumptions:
@@ -752,7 +754,7 @@ def calc_note_page(ctx: UiContext, run_id: str) -> None:
         ui.download.content(calc_note_html(ctx, detail, e), f"{run_id}-calc-note.html", media_type="text/html")
 
     with (
-        page_header(ctx.tr("eng.calc.note"), crumb=(detail.summary.title, f"/runs/{run_id}")),
+        page_header(ctx.tr("eng.calc.note"), crumb=(run_title(ctx, detail.summary), f"/runs/{run_id}")),
         ui.row().classes("items-center gap-2 eng-no-print"),
     ):
         badge(ctx.tr("run.draft") if detail.draft else ctx.tr("run.signed"), "waiting" if detail.draft else "ok")
@@ -769,7 +771,7 @@ def calc_note_page(ctx: UiContext, run_id: str) -> None:
     codes = {v.trace_id: v.code for v in e.verdicts if v.trace_id}
     with card().classes("gap-4 eng-print-page").mark("calc-note"):
         with ui.column().classes("w-full gap-0"):
-            ui.label(f"{ctx.tr('eng.calc.note')}: {detail.summary.title}").classes("eng-h1")
+            ui.label(f"{ctx.tr('eng.calc.note')}: {run_title(ctx, detail.summary)}").classes("eng-h1")
             ui.label(
                 ctx.tr("eng.calc.signed_by", name=detail.signed_by) if detail.signed_by else ctx.tr("run.draft")
             ).classes("eng-small eng-muted")
@@ -1241,13 +1243,27 @@ def money(value: float, currency: str) -> str:
 
 
 def usage_table(
-    ctx: UiContext, records: Sequence[UsageRecord], prices: dict[str, Price], key: str, label: str, mark: str
+    ctx: UiContext,
+    records: Sequence[UsageRecord],
+    prices: dict[str, Price],
+    key: str,
+    label: str,
+    mark: str,
+    labels: dict[str, str] | None = None,
 ) -> None:
     currency = next(iter(prices.values())).currency if prices else ""
+
+    def shown_key(value: str) -> str:
+        if labels and value in labels:
+            return labels[value]
+        if key == "role":
+            return ctx.tr(f"role.{value}")
+        return ctx.tr("notices.run") if key == "run_id" else value
+
     rows: list[dict[str, object]] = [
         {
             "id": t.key,
-            "key": ctx.tr(f"role.{t.key}") if key == "role" else t.key,
+            "key": shown_key(t.key),
             "input": f"{t.input_tokens:,}",
             "output": f"{t.output_tokens:,}",
             "calls": t.calls,
@@ -1299,7 +1315,9 @@ def usage_panel(ctx: UiContext, run_id: str) -> None:
     prices = {p.provider: p for p in gw.prices()}
     usage_figures(ctx, records, prices, "run-usage")
     section(ctx.tr("eng.usage.by_step"))
-    usage_table(ctx, records, prices, "step_id", ctx.tr("col.step"), "usage-by-step")
+    detail = linked_or_note(ctx, lambda: gw.run(run_id))
+    step_labels = {s.step_id: step_title(ctx, s) for s in detail.steps} if detail is not None else {}
+    usage_table(ctx, records, prices, "step_id", ctx.tr("col.step"), "usage-by-step", step_labels)
     section(ctx.tr("eng.usage.by_role"))
     usage_table(ctx, records, prices, "role", ctx.tr("eng.col.role"), "usage-by-role")
     section(ctx.tr("eng.usage.by_model"))

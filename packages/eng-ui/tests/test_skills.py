@@ -594,7 +594,7 @@ async def test_the_run_tab_shows_which_skill_loaded_when_and_why(user: User) -> 
     ]
     assert grid.rows[2]["reason"] == "Another skill points to it"
     assert grid.rows[3]["outcome"] == "Skipped"
-    assert grid.rows[1]["step"] == "s3 · Size and check"
+    assert grid.rows[1]["step"] == "Size and check"
     await user.open("/runs/run-demo-5")
     user.find(marker="tab-activity").click()
     await _settle()

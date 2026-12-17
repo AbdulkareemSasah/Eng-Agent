@@ -20,6 +20,7 @@ from eng_ui.screens._common import (
     notify_ok,
     page_header,
     run_crumb,
+    run_title,
     section,
     table,
 )
@@ -194,13 +195,15 @@ def sign_off(ctx: UiContext, run_id: str) -> None:
         page_header(ctx.tr("run.sign_off"), back=(ctx.tr("back"), "/"))
         empty(ctx.tr("run.not_found") if detail is None else ctx.tr("home.nothing_pending"), "search_off")
         return
-    page_header(ctx.tr("run.sign_off"), ctx.tr("signoff.subtitle"), crumb=(detail.summary.title, f"/runs/{run_id}"))
+    page_header(
+        ctx.tr("run.sign_off"), ctx.tr("signoff.subtitle"), crumb=(run_title(ctx, detail.summary), f"/runs/{run_id}")
+    )
     checks = detail.checks
     # the harness lists the sign-off's own exceptions (its exc_<n> items); a gateway without them uses its checks
     exceptions = list(detail.sign_off_exceptions) or [c for c in checks if c.verdict is not Verdict.PASSED]
     with card():
         with ui.row().classes("w-full gap-10"):
-            field_pair(ctx.tr("col.run"), detail.summary.title)
+            field_pair(ctx.tr("col.run"), run_title(ctx, detail.summary))
             field_pair(ctx.tr("col.model"), detail.summary.model_file, mono_value=True)
             field_pair(ctx.tr("setup.mode"), ctx.tr(mode_label_key(detail)))
         if checks:

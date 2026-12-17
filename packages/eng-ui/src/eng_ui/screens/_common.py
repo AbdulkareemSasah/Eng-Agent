@@ -17,8 +17,29 @@ from nicegui import events, run, ui
 
 from eng_ui import applog
 from eng_ui.context import UiContext
+from eng_ui.display import (
+    notice_run_title,
+    project_title,
+    reconcile_title,
+    run_title,
+    step_title,
+    task_title,
+    workflow_purpose,
+    workflow_title,
+)
 from eng_ui.gateway import GatewayError
 from eng_ui.not_linked import NOT_LINKED
+
+__all__ = [
+    "notice_run_title",
+    "project_title",
+    "reconcile_title",
+    "run_title",
+    "step_title",
+    "task_title",
+    "workflow_purpose",
+    "workflow_title",
+]
 
 _log = applog.logger("screens")
 
@@ -75,7 +96,7 @@ def run_crumb(ctx: UiContext, run_id: str) -> tuple[str, str]:
         detail = ctx.gateway.run(run_id)
     except GatewayError:
         detail = None
-    title = detail.summary.title if detail is not None and detail.summary.title else ctx.tr("run.title")
+    title = run_title(ctx, detail.summary) if detail is not None else ctx.tr("run.title")
     return title, f"/runs/{run_id}"
 
 

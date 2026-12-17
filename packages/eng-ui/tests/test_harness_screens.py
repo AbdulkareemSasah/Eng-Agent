@@ -400,6 +400,28 @@ async def test_new_run_shows_the_workflow_in_arabic_as_the_harness_gives_it(link
         await arabic.should_see(marker="setup-dry-run-unavailable")  # the harness has no dry run
 
 
+async def test_a_linked_run_is_listed_by_its_title_in_the_interface_language(user: User, linked: LinkedGateway) -> None:
+    """A linked run's summary carries the workflow's English and Arabic titles as the harness declares them, and
+    the side list, Home and the run header show the one for the interface's language -- never the workflow's
+    internal name or the run id."""
+    [kit] = [flow for flow in runs.list_workflows(kit_services()) if flow.name == KIT_WORKFLOW]
+    assert kit.title_ar
+    assert kit.title_en
+    run_id = await _start_kit_run(user, linked)
+    [summary] = linked.runs()
+    assert (summary.title_en, summary.title_ar) == (kit.title_en, kit.title_ar)
+    assert summary.title == kit.title_en
+    for lang, title in (("ar", kit.title_ar), ("en", kit.title_en)):
+        async with user_simulation(root=build_root(UiContext(gateway=linked, lang=lang))) as shown:  # type: ignore[arg-type]
+            await shown.open("/")
+            await shown.should_see(title)  # the side list and Home name the run by it
+            await shown.should_not_see(KIT_WORKFLOW)
+            await shown.should_not_see(run_id)
+            await shown.open(f"/runs/{run_id}")
+            await shown.should_see(title)  # the run page header
+            await shown.should_not_see(KIT_WORKFLOW)
+
+
 async def test_the_start_screen_opens_a_workspace_folder_on_the_harness(
     tmp_path: Path, environ: dict[str, str]
 ) -> None:

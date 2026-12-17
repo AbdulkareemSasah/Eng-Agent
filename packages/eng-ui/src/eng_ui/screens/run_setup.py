@@ -26,19 +26,20 @@ from eng_ui.gateway import (
     WorkflowOption,
 )
 from eng_ui.projects import FileKind
-from eng_ui.screens._common import badge, button, card, clickable, note, notify_error, page_header, section
+from eng_ui.screens._common import (
+    badge,
+    button,
+    card,
+    clickable,
+    note,
+    notify_error,
+    page_header,
+    section,
+    workflow_purpose,
+    workflow_title,
+)
 
 _SOURCE_STATE = {"template": "idle", "project": "idle", "detected": "info", "asked each run": "waiting"}
-
-
-def workflow_title(ctx: UiContext, w: WorkflowOption) -> str:
-    """The workflow's title in the interface's language when the harness gives one, else the title as given."""
-    return w.title_ar if ctx.lang == "ar" and w.title_ar else w.title
-
-
-def workflow_purpose(ctx: UiContext, w: WorkflowOption) -> str:
-    """The workflow's one-line purpose in the interface's language when the harness gives one, else as given."""
-    return w.description_ar if ctx.lang == "ar" and w.description_ar else w.description
 
 
 class _Choice:

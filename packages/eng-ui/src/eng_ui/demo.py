@@ -85,6 +85,7 @@ _WORKFLOWS = (
         "etabs-mcp",
         templates=(_TEMPLATE,),
         description="Read the model, plan the changes, dry run, approval, apply, read back, report.",
+        title_ar="تعديل النموذج",
     ),
     WorkflowOption(
         "isolated_footing_design",
@@ -94,6 +95,7 @@ _WORKFLOWS = (
         note="The SAFE stage needs two servers in one run, not wired yet.",
         templates=(_TEMPLATE,),
         description="Read the reactions, size the footings, check them, report.",
+        title_ar="تصميم القواعد المنفصلة",
     ),
     WorkflowOption(
         "column_design",
@@ -102,6 +104,7 @@ _WORKFLOWS = (
         "etabs-mcp",
         templates=(_TEMPLATE,),
         description="Read the forces, design the columns, check them, report.",
+        title_ar="تصميم الأعمدة",
     ),
 )
 
@@ -147,7 +150,20 @@ def _titled(detail: RunDetail) -> RunDetail:
         else step
         for step in detail.steps
     )
-    return replace(detail, steps=steps)
+    by_id = {step.step_id: step for step in steps}
+
+    def titled_task(task: RunTask) -> RunTask:
+        step = by_id.get(task.step_id)
+        if step is None or not step.title_en or task.title != step.title_en:
+            return task  # the task's own words, not the step's title copied
+        return replace(task, title_en=step.title_en, title_ar=step.title_ar)
+
+    tasks = tuple(titled_task(task) for task in detail.tasks)
+    reconcile = tuple(
+        replace(q, title_en=q.title, title_ar=_STEP_TITLES_AR[q.title]) if q.title in _STEP_TITLES_AR else q
+        for q in detail.reconcile
+    )
+    return replace(detail, steps=steps, tasks=tasks, reconcile=reconcile)
 
 
 def _sha(text: str) -> str:
@@ -338,6 +354,8 @@ class DemoGateway(DemoSystem):
             self._now - timedelta(minutes=12),
             "demo-model.EDB",
             pending=2,
+            title_en="Model edit cycle (demo)",
+            title_ar="تعديل النموذج (تجريبي)",
         )
         steps = (
             StepView(
@@ -468,6 +486,8 @@ class DemoGateway(DemoSystem):
             self._now - timedelta(days=1),
             "demo-model.EDB",
             pending=1,
+            title_en="Column design (demo)",
+            title_ar="تصميم الأعمدة (تجريبي)",
         )
         checks = (  # the governing check of each kind from the run's verdicts (eng_ui.demo_engineering.column_design)
             Check("c1", "Maximum axial strength, demo-CB2", Verdict.PASSED, "0.324", "ACI 318-14 22.4.2.1"),
@@ -508,6 +528,8 @@ class DemoGateway(DemoSystem):
             RunState.FAILED,
             self._now - timedelta(hours=2),
             "demo-model.FDB",
+            title_en="Isolated footing design (demo)",
+            title_ar="تصميم القواعد المنفصلة (تجريبي)",
         )
         steps = (
             StepView("s1", "Read model", StepState.DONE, DecisionTier.RULE, 3.0, result="demo: model read"),
@@ -533,6 +555,8 @@ class DemoGateway(DemoSystem):
             RunState.DONE,
             self._now - timedelta(days=3),
             "demo-model.EDB",
+            title_en="Model edit cycle, earlier (demo)",
+            title_ar="تعديل النموذج، سابق (تجريبي)",
         )
         steps = tuple(
             StepView(f"s{i}", t, StepState.DONE, DecisionTier.RULE, 2.0, result="demo: done")
@@ -557,6 +581,8 @@ class DemoGateway(DemoSystem):
             self._now - timedelta(hours=5),
             "demo-model-2.EDB",
             pending=1,
+            title_en="Model edit cycle, stopped while writing (demo)",
+            title_ar="تعديل النموذج، توقف أثناء الكتابة (تجريبي)",
         )
         steps = (
             *(StepView(f"s{i}", t, StepState.DONE, DecisionTier.RULE, 2.0) for i, t in enumerate(_STEP_TITLES[:3], 1)),
@@ -581,6 +607,8 @@ class DemoGateway(DemoSystem):
             RunState.DONE,
             start,
             "demo-foundation.FDB",
+            title_en="Isolated footing design (demo)",
+            title_ar="تصميم القواعد المنفصلة (تجريبي)",
         )
         steps = tuple(
             StepView(
@@ -698,7 +726,10 @@ class DemoGateway(DemoSystem):
                 of_run.append(Notice(f"failed:{s.run_id}", NoticeKind.RUN_FAILED, s.started_at, s.title, link))
             if s.state is RunState.DONE:
                 of_run.append(Notice(f"done:{s.run_id}", NoticeKind.RUN_DONE, s.started_at, s.title, link))
-            found += [replace(n, run_id=s.run_id, run_title=s.title) for n in of_run]
+            found += [
+                replace(n, run_id=s.run_id, run_title=s.title, run_title_en=s.title_en, run_title_ar=s.title_ar)
+                for n in of_run
+            ]
         found.sort(key=lambda n: (n.at, n.notice_id), reverse=True)
         return tuple(replace(n, read=n.notice_id in self._read) for n in found)
 
@@ -756,7 +787,14 @@ class DemoGateway(DemoSystem):
         workflow = next(w for w in _WORKFLOWS if w.workflow_id == workflow_id)
         run_id = f"run-demo-{next(self._ids)}"
         summary = RunSummary(
-            run_id, workflow.workflow_id, f"{workflow.title} (demo)", RunState.RUNNING, self._now, model_file.strip()
+            run_id,
+            workflow.workflow_id,
+            f"{workflow.title} (demo)",
+            RunState.RUNNING,
+            self._now,
+            model_file.strip(),
+            title_en=f"{workflow.title} (demo)",
+            title_ar=f"{workflow.title_ar} (تجريبي)" if workflow.title_ar else "",
         )
         steps = tuple(
             StepView(f"s{i}", t, StepState.RUNNING if i == 1 else StepState.PENDING)
