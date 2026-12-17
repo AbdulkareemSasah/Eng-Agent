@@ -146,6 +146,34 @@ _RULES = """.eng-viewer { position: relative; overflow: hidden; height: 62vh; bo
   z-index: 1; }
 .eng-pin-first tbody td:first-child { background: var(--eng-surface); }
 .eng-pin-first thead th:first-child { background: var(--eng-surface-2); }
+.eng-reply { max-width: 760px; font-size: 15px; line-height: 1.65; }
+.eng-reply .eng-reply-text, .eng-reply .eng-body, .eng-reply .q-field__native { font-size: 15px; line-height: 1.65; }
+.eng-reply .eng-h2, .eng-reply .eng-reply-title { font-size: 15px; line-height: 1.5; font-weight: 600; }
+.eng-reply .eng-small, .eng-reply .eng-label { font-size: 13px; line-height: 1.5; }
+.eng-reply .eng-card, .eng-reply .eng-raised { padding: 12px 14px; border-radius: 12px; box-shadow: none; gap: 8px; }
+.eng-reply .q-btn { min-height: 30px; font-size: 13px; }
+.eng-reply-card { border: 1px solid var(--eng-border); border-radius: 12px; padding: 12px 14px;
+  background: var(--eng-surface); }
+.eng-reply-prompt { background: var(--eng-surface-2); border-radius: 12px; padding: 12px 14px; }
+.eng-reply .eng-option { padding: 6px 10px; border-radius: 10px; }
+.eng-reply-icon { font-size: 16px; color: var(--eng-text-muted); }
+.eng-reply-link { font-size: 13px; }
+.eng-reply-indent { padding-inline-start: 14px; }
+.eng-activity { font-size: 14px; line-height: 1.5; color: var(--eng-text-muted); border-radius: 8px; padding: 2px 4px;
+  max-width: 100%; }
+.eng-activity.cursor-pointer:hover { color: var(--eng-text); }
+.eng-nowrap { white-space: nowrap; }
+.eng-step-lines { align-self: stretch; max-width: 560px; border-inline-start: 1px solid var(--eng-border);
+  margin-inline-start: 11px;
+  padding-inline-start: 10px; }
+.eng-step-line { font-size: 13.5px; line-height: 1.5; padding: 3px 0; }
+.eng-step-more { font-size: 13px; line-height: 1.5; padding: 0 0 6px 24px; }
+[dir=rtl] .eng-step-more { padding: 0 24px 6px 0; }
+.eng-file-chip { border: 1px solid var(--eng-border); border-radius: 10px; padding: 6px 10px;
+  background: var(--eng-surface); max-width: 280px; }
+.eng-file-chip:hover { background: var(--eng-surface-2); }
+.eng-file-name { font-size: 13px; line-height: 1.3; }
+.eng-file-kind { font-size: 11px; line-height: 1.3; color: var(--eng-text-muted); }
 .eng-option { border: 1px solid var(--eng-border); border-radius: 12px; padding: 10px 14px; }
 .eng-choice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
 .eng-option.is-active { border-color: var(--eng-coral); background: var(--eng-surface-2); }
@@ -179,6 +207,16 @@ a { color: var(--eng-blue); text-decoration: none; }
 .eng-session:hover, .eng-session.is-active { background: var(--eng-surface-2); }
 .eng-session.is-active { border-inline-end-color: var(--eng-coral); }
 .eng-side-runs { min-height: 0; overflow-y: auto; flex: 1 1 auto; }
+/* the conversation: one reading column of normal width, as the desktop agent apps */
+.eng-thread { max-width: 760px; margin-inline: auto; padding-bottom: 96px; }
+.eng-bubble { background: var(--eng-surface-2); border-radius: 14px; padding: 8px 14px; max-width: 85%;
+  white-space: pre-wrap; }
+.eng-question { border: 1px solid var(--eng-border); border-radius: 12px; padding: 12px 14px; }
+.q-btn.eng-suggestion { background: var(--eng-surface-2); border: 1px solid var(--eng-border); border-radius: 10px;
+  padding: 6px 12px; text-align: start; color: var(--eng-text); }
+.q-btn.eng-suggestion:hover { border-color: var(--eng-coral); }
+.eng-composer { position: sticky; bottom: 0; padding: 12px 0; background: var(--eng-bg); }
+.q-btn.eng-send { color: var(--eng-coral); }
 .eng-session > .q-label, .eng-session .ellipsis { max-width: 100%; }
 .eng-side-runs { overflow-x: hidden; }
 .eng-settings-nav { width: 232px; flex: none; position: sticky; top: 0; padding-inline-end: 12px;
@@ -208,6 +246,7 @@ a { color: var(--eng-blue); text-decoration: none; }
   padding: 12px 14px; }
 .eng-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--eng-border); }
 .eng-row:last-child { border-bottom: 0; }
+.eng-step-current { background: var(--eng-surface-2); border-inline-start: 3px solid var(--eng-coral); }
 .eng-progress { height: 3px; background: var(--eng-surface-2); border-radius: 2px; overflow: hidden; }
 .eng-progress > div { height: 100%; background: var(--eng-coral); }
 

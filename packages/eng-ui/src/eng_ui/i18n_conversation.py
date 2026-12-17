@@ -1,0 +1,66 @@
+"""Labels of the conversation (the app's main surface), Arabic first."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+Lang = Literal["ar", "en"]
+
+
+def _l(ar: str, en: str) -> dict[Lang, str]:
+    return {"ar": ar, "en": en}
+
+
+CONVERSATION_LABELS: dict[str, dict[Lang, str]] = {
+    "conv.new": _l("محادثة جديدة", "New conversation"),
+    "conv.title": _l("المحادثة", "Conversation"),
+    "conv.hello": _l("ماذا تريد أن نعمل عليه؟", "What would you like to work on?"),
+    "conv.placeholder": _l(
+        "اكتب ما تريد بكلماتك، مثلًا: صمّم أعمدة نموذج فيلا الغامدي",
+        "Write what you want in your own words, for example: design the columns of the villa model",
+    ),
+    "conv.send": _l("إرسال", "Send"),
+    "conv.no_model": _l(
+        "لم يُضبط مزوّد نموذج لغوي بعد، فسأسألك أسئلة ثابتة حتى تضيف المفتاح.",
+        "No language-model provider is set yet, so I will ask fixed questions until you add a key.",
+    ),
+    "conv.add_key": _l("أضف المفتاح", "Add the key"),
+    "conv.fixed_intro": _l("قبل أن أبدأ أحتاج إلى ما يلي:", "Before I start I need the following:"),
+    "conv.q.workflow": _l("ما العمل المطلوب؟", "Which work should I do?"),
+    "conv.q.model_file": _l("على أي ملف نموذج؟", "On which model file?"),
+    "conv.q.basis": _l("ما أساس التصميم؟", "Which design basis?"),
+    "conv.q.mode": _l("كيف أكتب على النموذج؟", "How may I write to the model?"),
+    "conv.basis.last": _l("نفس آخر مرة", "Same as last time"),
+    "conv.basis.template": _l("القيم الافتراضية للقالب", "The template's defaults"),
+    "conv.mode.trial": _l("على نسخة من النموذج، والأصل لا يُمس", "On a copy of the model; the original is untouched"),
+    "conv.mode.production": _l(
+        "على النموذج نفسه بعد موافقتك على كل كتابة", "On the model itself, after your approval of each write"
+    ),
+    "conv.src.last run": _l("آخر تشغيل", "last run"),
+    "conv.src.template": _l("القالب", "template"),
+    "conv.src.project folder": _l("مجلد المشروع", "project folder"),
+    "conv.src.model": _l("اقتراح النموذج", "the model's suggestion"),
+    "conv.src.default": _l("افتراضي", "default"),
+    "conv.file_path": _l("أو اكتب مسار ملف النموذج", "Or type the model file's path"),
+    "conv.use": _l("استخدم", "Use"),
+    "conv.no_files": _l(
+        "لم أجد ملف نموذج في مجلد المشروع؛ اكتب مساره.", "I found no model file in the project folder; type its path."
+    ),
+    "conv.summary": _l("جاهز للبدء:", "Ready to start:"),
+    "conv.sum.workflow": _l("العمل: {v}", "Work: {v}"),
+    "conv.sum.model_file": _l("النموذج: {v}", "Model: {v}"),
+    "conv.sum.basis": _l("أساس التصميم: {v}", "Design basis: {v}"),
+    "conv.sum.mode": _l("الكتابة: {v}", "Writing: {v}"),
+    "conv.start": _l("ابدأ", "Start"),
+    "conv.change": _l("تغيير", "Change"),
+    "conv.started": _l("بدأت العمل.", "I started the work."),
+    "conv.advanced": _l("إعداد متقدم", "Advanced setup"),
+    "conv.not_found": _l("لم أجد هذه المحادثة.", "This conversation was not found."),
+    "conv.none": _l("لا محادثات بعد", "No conversations yet"),
+    "conv.r.sources": _l("المصادر:", "Sources:"),
+    "conv.r.read": _l("ما قرأته:", "What I read:"),
+    "conv.r.unread": _l("لم أقرأ كاملًا:", "Not read in full:"),
+    "conv.r.needs": _l("يحتاج منك:", "Needs you:"),
+    "conv.r.wrote": _l("كتبتُ:", "I wrote:"),
+    "conv.r.next": _l("الخطوة التالية:", "Next step:"),
+}

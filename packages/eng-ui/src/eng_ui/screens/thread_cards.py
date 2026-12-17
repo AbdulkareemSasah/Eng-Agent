@@ -1,0 +1,397 @@
+"""A run read as the assistant's reply in the conversation, at the density of a chat reply.
+
+``run_reply`` draws the whole reply: one sentence saying what the run does, the steps as one collapsed activity line
+(a live line naming the current step while it runs), the small cards the run stopped for, answered in place, the
+result in a few lines of prose with the harness's own counts, and the files as attachment chips. Its parts are also
+usable alone: ``run_progress`` (the activity), ``pending_cards`` (what waits) and ``result_messages`` (the result
+and the files).
+
+The sentences are fixed (Arabic or English, the interface's language) and filled only with what the gateway gives:
+step titles, statuses, counts, names and notes are copied, never worked out or changed. Ids, hashes and server
+section names appear only in a step's expanded details. The run page stays reachable from "Open full details".
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+
+from nicegui import ui
+
+from eng_ui.context import UiContext
+from eng_ui.engineering import CheckStatus, RunEngineering, Verdict
+from eng_ui.gateway import GatewayError, RunDetail, RunState, ServerEntry, StepState, StepView
+from eng_ui.screens._common import STEP_ICONS, clickable, go, mono, note
+from eng_ui.screens.approval import approval_answer, sign_off_exceptions, sign_off_form
+from eng_ui.screens.ask import ask_inline
+from eng_ui.screens.previews import run_outputs
+from eng_ui.screens.run_engineering import calc_note_html
+from eng_ui.screens.run_view import reconcile_card, step_name
+
+_CURRENT = (StepState.RUNNING, StepState.WAITING, StepState.FAILED)
+_FINISHED = (StepState.DONE, StepState.SKIPPED)
+_LIVE = (RunState.RUNNING, RunState.WAITING)
+# The order the engineer reads the checks in: what failed or errored, then what needs the engineer.
+_ATTENTION = (CheckStatus.FAILED, CheckStatus.ERROR, CheckStatus.NEEDS_ENGINEER)
+
+
+def _detail(ctx: UiContext, run_id: str) -> RunDetail | None:
+    try:
+        return ctx.gateway.run(run_id)
+    except GatewayError:
+        return None
+
+
+def _sep(ctx: UiContext) -> str:
+    return "، " if ctx.lang == "ar" else ", "
+
+
+def _iso(value: str) -> str:
+    """A copied value inside a sentence, isolated so a Latin name keeps its order in an Arabic sentence."""
+    return f"⁨{value}⁩"
+
+
+def _say(text: str, *, muted: bool = False) -> ui.label:
+    """One sentence of the reply, at body size."""
+    return ui.label(text).classes("eng-reply-text" + (" eng-muted" if muted else ""))
+
+
+# ---- the whole reply -----------------------------------------------------------------------------------------------
+def run_reply(ctx: UiContext, run_id: str, on_done: Callable[[], object] | None = None) -> None:
+    """The run as one reply: what it does, the activity, what it stopped for, the result and the files. While the
+    run is live the reply draws again when its steps or open requests change."""
+    seen: dict[str, object] = {"key": None}
+
+    def key() -> object:
+        d = _detail(ctx, run_id)
+        if d is None:
+            return None
+        return (d.summary.state, tuple(st.state for st in d.steps), d.approvals, d.inputs, d.awaiting_sign_off,
+                tuple(q.step_id for q in d.reconcile), d.signed_by)  # fmt: skip
+
+    @ui.refreshable
+    def reply() -> None:
+        detail = _detail(ctx, run_id)
+        seen["key"] = key()
+        if detail is None:
+            return
+        with ui.column().classes("w-full gap-3 eng-reply").mark(f"reply-{run_id}"):
+            _say(_intro(ctx, detail)).mark(f"reply-intro-{run_id}")
+            run_progress(ctx, run_id)
+            pending_cards(ctx, run_id, on_done=answered)
+            result_messages(ctx, run_id)
+
+    def answered() -> None:
+        reply.refresh()
+        if on_done is not None:
+            on_done()
+
+    def poll() -> None:
+        if key() != seen["key"]:
+            reply.refresh()
+
+    reply()
+    detail = _detail(ctx, run_id)
+    if detail is not None and detail.summary.state in _LIVE:
+        ui.timer(2.0, poll)
+
+
+def _intro(ctx: UiContext, detail: RunDetail) -> str:
+    s = detail.summary
+    model = s.model_file.replace("\\", "/").rsplit("/", 1)[-1]
+    title = _iso(s.title)
+    return (
+        ctx.tr("reply.intro", title=title, model=_iso(model)) if model else ctx.tr("reply.intro_no_model", title=title)
+    )
+
+
+# ---- activity ------------------------------------------------------------------------------------------------------
+def _programs(ctx: UiContext) -> dict[str, str]:
+    """Each server section's program, as the server list gives it."""
+    try:
+        servers: Sequence[ServerEntry] = ctx.gateway.servers()
+    except GatewayError:
+        return {}
+    return {e.name: e.program for e in servers if e.program}
+
+
+def run_progress(ctx: UiContext, run_id: str) -> None:
+    """The steps as one quiet line ("Read model, Plan changes, … · 7 steps", with a chevron) and, while the run is on
+    a step, one live line naming it. Opening the line shows one thin line per step: a small status mark, the step's
+    title, its program and its duration when given; opening a step shows its details in place."""
+    detail = _detail(ctx, run_id)
+    if detail is None:
+        return
+    steps = detail.steps
+    if not steps:
+        _say(ctx.tr(f"run.doing.{detail.summary.state.value}"), muted=True).classes("eng-reply").mark(
+            f"thread-progress-{run_id}"
+        )
+        return
+    current = next((st for st in steps if st.state in _CURRENT), None)
+    programs = _programs(ctx)
+    done = sum(1 for st in steps if st.state in _FINISHED)
+    titles = _sep(ctx).join(_iso(step_name(ctx, st)) for st in steps)
+    count = (
+        ctx.tr("reply.steps", n=len(steps)) if done == len(steps) else ctx.tr("reply.steps_of", done=done, n=len(steps))
+    )
+    opened = {"value": False}
+    with ui.column().classes("w-full gap-0 eng-reply").mark(f"thread-progress-{run_id}"):
+        line = ui.row().classes("eng-activity items-center no-wrap gap-2 cursor-pointer")
+        with line:
+            ui.icon("checklist").classes("eng-reply-icon")
+            ui.label(titles).classes("ellipsis col").mark(f"thread-progress-titles-{run_id}")
+            ui.label(count).classes("eng-nowrap").mark(f"thread-progress-count-{run_id}")
+            chevron = ui.icon("expand_more").classes("eng-reply-icon")
+        if current is not None and detail.summary.state in _LIVE and current.state is not StepState.FAILED:
+            with ui.row().classes("eng-activity items-center no-wrap gap-2").mark(f"thread-live-{run_id}"):
+                if current.state is StepState.RUNNING:
+                    ui.spinner(size="14px").classes("eng-muted")
+                else:
+                    ui.icon("pause_circle").classes("eng-reply-icon is-waiting")
+                ui.label(ctx.tr(f"reply.now.{current.state.value}", step=_iso(step_name(ctx, current))))
+        steps_box = ui.column().classes("gap-0 eng-step-lines").mark(f"thread-steps-{run_id}")
+        with steps_box:
+            for st in steps:
+                _step_line(ctx, run_id, st, programs)
+        steps_box.set_visibility(False)
+
+    def toggle() -> None:
+        opened["value"] = not opened["value"]
+        steps_box.set_visibility(opened["value"])
+        chevron.name = "expand_less" if opened["value"] else "expand_more"
+        line.props["aria-expanded"] = "true" if opened["value"] else "false"
+        line.update()
+
+    clickable(line, toggle, role="button").mark(f"thread-progress-toggle-{run_id}")
+    line.props["aria-expanded"] = "false"
+
+
+def _step_line(ctx: UiContext, run_id: str, st: StepView, programs: dict[str, str]) -> None:
+    icon, state_class = STEP_ICONS[st.state.value]
+    has_more = bool(st.detail or st.warnings or st.result or st.checks or st.server or st.inputs)
+    with ui.column().classes("w-full gap-0").mark(f"thread-step-{run_id}-{st.step_id}"):
+        row = ui.row().classes("eng-step-line w-full items-center no-wrap gap-2")
+        with row:
+            ui.icon(icon).classes(f"eng-reply-icon {state_class}")
+            ui.label(step_name(ctx, st)).classes("col")
+            program = programs.get(st.server, "")
+            if program:
+                ui.label(program).classes("eng-muted")
+            if st.seconds:  # only a duration the harness gave
+                ui.label(f"{st.seconds:g} s").classes("eng-muted eng-ltr")
+            if st.state in (StepState.FAILED, StepState.WAITING):
+                ui.label(ctx.tr(f"state.{st.state.value}")).classes(state_class)
+        if not has_more:
+            return
+        more = ui.column().classes("w-full gap-0 eng-step-more").mark(f"thread-step-more-{run_id}-{st.step_id}")
+        with more:
+            if st.detail:
+                ui.label(st.detail).classes("eng-muted")
+            for warning in st.warnings:
+                ui.label(f"⚠ {warning}").classes("is-warn")
+            if st.result:
+                ui.label(st.result)
+            for check in st.checks:
+                ui.label(f"{check.title}: {ctx.tr(f'verdict.{check.verdict.value}')}").classes("eng-muted")
+            ids = [x for x in (st.server, st.step_id, *st.inputs) if x]
+            if ids:
+                mono(" · ".join(ids), muted=True).classes("eng-ltr")
+        more.set_visibility(False)
+
+        def toggle() -> None:
+            more.set_visibility(not more.visible)
+
+        clickable(row.classes("cursor-pointer"), toggle, role="button")
+
+
+# ---- what waits on the engineer --------------------------------------------------------------------------------------
+def pending_cards(ctx: UiContext, run_id: str, on_done: Callable[[], object] | None = None) -> None:
+    """What the run stopped for, each as a small card answered in place, after one sentence saying what is needed.
+    After an answer the cards draw again (the answered one is gone) and ``on_done`` runs."""
+
+    @ui.refreshable
+    def cards() -> None:
+        detail = _detail(ctx, run_id)
+        if detail is None:
+            return
+        for request_id in detail.approvals:
+            _approval_card(ctx, request_id, answered)
+        for request_id in detail.inputs:
+            try:
+                view = ctx.gateway.input_request(request_id)
+            except GatewayError as exc:
+                note(str(exc), kind="error")
+                continue
+            if view is not None:
+                _say(ctx.tr("reply.needs_input"))
+                with ui.column().classes("w-full gap-1").mark(f"thread-input-{request_id}"):
+                    ask_inline(ctx, view, answered)
+                    ui.link(ctx.tr("reply.full_details"), f"/inputs/{request_id}").classes("eng-reply-link")
+        for question in detail.reconcile:
+            _say(ctx.tr("reply.needs_reconcile"))
+            reconcile_card(ctx, run_id, question, answered)
+        if detail.awaiting_sign_off:
+            _sign_off_card(ctx, detail, answered)
+
+    def answered() -> None:
+        cards.refresh()
+        if on_done is not None:
+            on_done()
+
+    with ui.column().classes("w-full gap-2 eng-reply").mark(f"thread-pending-{run_id}"):
+        cards()
+
+
+def _approval_card(ctx: UiContext, request_id: str, on_done: Callable[[], object]) -> None:
+    try:
+        view = ctx.gateway.approval(request_id)
+    except GatewayError as exc:
+        note(str(exc), kind="error")
+        return
+    if view is None:
+        return
+    _say(ctx.tr("reply.needs_approval"))
+    with ui.column().classes("w-full gap-2 eng-reply-prompt").mark(f"thread-approval-{request_id}"):
+        ui.label(view.title).classes("eng-reply-title")
+        if view.preview_error:  # what the hash binds could not be shown as checked: no answer is offered here
+            note(view.preview_error, kind="error")
+            return
+        changes = _sep(ctx).join(_iso(item.label) for item in view.shown_items)  # what it changes, in one line
+        if view.changes_given:
+            count = ctx.tr("approval.total", n=len(view.changes))
+            changes = f"{changes} · {count}" if changes else count
+        if changes:
+            ui.label(changes).classes("eng-muted").mark(f"thread-approval-changes-{request_id}")
+        approval_answer(ctx, view, on_done, compact=True)
+    ui.link(ctx.tr("reply.full_details"), f"/approvals/{request_id}").classes("eng-reply-link")
+
+
+def _sign_off_card(ctx: UiContext, detail: RunDetail, on_done: Callable[[], object]) -> None:
+    run_id = detail.summary.run_id
+    exceptions = sign_off_exceptions(detail)
+    _say(ctx.tr("reply.needs_sign_off"))
+    with ui.column().classes("w-full gap-2").mark(f"thread-sign-off-{run_id}"):
+        if detail.sign_off_request:
+            try:
+                view = ctx.gateway.approval(detail.sign_off_request)
+            except GatewayError:
+                view = None
+            if view is not None and view.preview_error:  # what the hash binds could not be shown: no sign-off here
+                note(view.preview_error, kind="error")
+                return
+        sign_off_form(ctx, detail, exceptions, on_done)
+        ui.link(ctx.tr("reply.full_details"), f"/runs/{run_id}/sign-off").classes("eng-reply-link")
+
+
+# ---- the result ----------------------------------------------------------------------------------------------------
+def result_messages(ctx: UiContext, run_id: str) -> None:
+    """The result in a few lines: how many checks and how they ended, as the harness counted them; the items that need
+    the engineer first, by name, with the note the harness gave; how the run ended when it did not finish; then the
+    files as attachment chips and a small link to the full details."""
+    detail = _detail(ctx, run_id)
+    if detail is None:
+        return
+    try:
+        e: RunEngineering | None = ctx.gateway.run_engineering(run_id)
+    except GatewayError:
+        e = None
+    s = detail.summary
+    with ui.column().classes("w-full gap-2 eng-reply").mark(f"thread-results-{run_id}"):
+        if s.state is RunState.FAILED:
+            failed = next((st for st in detail.steps if st.state is StepState.FAILED), None)
+            if failed is not None:
+                _say(ctx.tr("reply.failed_at", step=_iso(step_name(ctx, failed)))).mark(f"reply-failed-{run_id}")
+                if failed.detail:
+                    _say(failed.detail, muted=True)
+            else:
+                _say(ctx.tr("reply.failed")).mark(f"reply-failed-{run_id}")
+        if e is not None and e.verdicts:
+            _checks_prose(ctx, run_id, e)
+        if s.state is RunState.DONE:
+            if detail.signed_by:
+                _say(ctx.tr("reply.signed", name=_iso(detail.signed_by)), muted=True)
+            elif not detail.awaiting_sign_off:
+                _say(ctx.tr("reply.draft"), muted=True)
+        _file_chips(ctx, detail, e)
+        ui.link(ctx.tr("reply.full_details"), f"/runs/{run_id}").classes("eng-reply-link").mark(
+            f"thread-open-run-{run_id}"
+        )
+
+
+def _checks_prose(ctx: UiContext, run_id: str, e: RunEngineering) -> None:
+    sep = _sep(ctx)
+    for i, c in enumerate(e.check_counts):
+        parts = [
+            f"{n} {ctx.tr(f'cstatus.{status.value}')}"
+            for status in (*_ATTENTION, CheckStatus.PASSED, CheckStatus.NOT_APPLICABLE)
+            if (n := c.of(status))
+        ]
+        _say(ctx.tr("reply.checks", n=c.total, parts=sep.join(parts))).mark(f"thread-checks-{run_id}-{i}")
+    if not e.check_counts:
+        _say(ctx.tr("eng.checks.no_counts"), muted=True).mark(f"thread-checks-{run_id}-none")
+    first: list[Verdict] = [v for status in _ATTENTION for v in e.verdicts if v.status is status]
+    if first:
+        _say(ctx.tr("reply.attention"))
+        with ui.column().classes("w-full gap-0 eng-reply-list").mark(f"thread-attention-{run_id}"):
+            for v in first:
+                ratio = f"{v.ratio:.2f}" if v.ratio is not None else ""  # as given, two places
+                status = ctx.tr(f"cstatus.{v.status.value}")
+                tail = f" · {_iso(ratio)}" if ratio else ""
+                ui.label(f"• {status}: {_iso(v.subject)} · {_iso(v.title or v.check_id)}{tail}")
+                if v.note:
+                    ui.label(v.note).classes("eng-muted eng-reply-indent")
+
+
+def _file_chips(ctx: UiContext, detail: RunDetail, e: RunEngineering | None) -> None:
+    """The run's files as attachment chips: the report, the calculation note, the schedules and each drawing."""
+    run_id = detail.summary.run_id
+    outputs = run_outputs(ctx, run_id)
+    if outputs is None:
+        return
+    with ui.row().classes("gap-2 q-mt-xs").mark(f"thread-files-{run_id}"):
+        if outputs.report:
+
+            def report_file(content: str = outputs.report) -> None:
+                ui.download.content(content, f"{run_id}-report.html", media_type="text/html")
+
+            _chip(ctx, "description", ctx.tr("run.report"), "HTML", report_file, f"thread-file-report-{run_id}")
+        if outputs.calc_note and e is not None:
+            engineering = e
+
+            def note_file() -> None:
+                ui.download.content(
+                    calc_note_html(ctx, detail, engineering), f"{run_id}-calc-note.html", media_type="text/html"
+                )
+
+            _chip(ctx, "calculate", ctx.tr("eng.calc.note"), "HTML", go(f"/runs/{run_id}/calc-note"),
+                  f"thread-file-calc-note-{run_id}", download=note_file)  # fmt: skip
+        if outputs.schedule:
+            _chip(ctx, "table_chart", ctx.tr("eng.schedule.title"), ctx.tr("reply.rows", n=outputs.schedule),
+                  go(f"/runs/{run_id}"), f"thread-file-schedule-{run_id}")  # fmt: skip
+        if outputs.quantities:
+            _chip(ctx, "straighten", ctx.tr("eng.qty.title"), ctx.tr("reply.rows", n=outputs.quantities),
+                  go(f"/runs/{run_id}"), f"thread-file-quantities-{run_id}")  # fmt: skip
+        for p in outputs.previews:
+            _chip(ctx, "draft", p.title, p.kind.value.upper(), go(f"/previews/{p.preview_id}"),
+                  f"thread-file-preview-{p.preview_id}")  # fmt: skip
+
+
+def _chip(
+    ctx: UiContext,
+    icon: str,
+    name: str,
+    kind: str,
+    on_open: Callable[[], object],
+    marker: str,
+    *,
+    download: Callable[[], None] | None = None,
+) -> None:
+    with clickable(ui.row().classes("eng-file-chip items-center no-wrap gap-2 cursor-pointer"), on_open).mark(marker):
+        ui.icon(icon).classes("eng-reply-icon")
+        with ui.column().classes("gap-0"):
+            ui.label(name).classes("eng-file-name")
+            ui.label(kind).classes("eng-file-kind")
+        if download is not None:
+            save = ui.button(icon="download").props("flat round dense size=sm").classes("eng-muted")
+            save.on("click.stop", lambda _e: download())  # the chip itself opens the file; this one saves it
+            save.mark(f"{marker}-download").tooltip(ctx.tr("thread.download"))

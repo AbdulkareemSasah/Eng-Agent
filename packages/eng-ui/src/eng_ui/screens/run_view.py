@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from datetime import UTC, datetime
 
 from nicegui import ui
 
@@ -53,11 +54,11 @@ from eng_ui.screens._common import (
 )
 from eng_ui.screens.ask import ask_card
 from eng_ui.screens.previews import preview_cards
+from eng_ui.screens.run_activity import run_activity_panel
 from eng_ui.screens.run_engineering import (
     ACTOR_ICONS,
     TABS,
     agent_panel,
-    audit_panel,
     changes_panel,
     checks_panel,
     programs_panel,
@@ -196,10 +197,21 @@ def _marked_section(ctx: UiContext, name: str, label_key: str = "") -> Iterator[
         yield
 
 
-def _step_row(ctx: UiContext, run_id: str, live: bool, step: StepView, refresh: Callable[[], object]) -> None:
+def _elapsed_text(ctx: UiContext, started_at: datetime) -> str:
+    """Seconds since the journaled start, by this clock; never negative, and nothing is worked out beyond that."""
+    now = datetime.now(UTC) if started_at.tzinfo else datetime.now()
+    seconds = max(0, int((now - started_at).total_seconds()))
+    return ltr(ctx.tr("run.step_elapsed", seconds=seconds))
+
+
+def _step_row(
+    ctx: UiContext, run_id: str, live: bool, step: StepView, refresh: Callable[[], object], current: bool = False
+) -> None:
     gw = ctx.gateway
     icon, state_class = STEP_ICONS[step.state.value]
-    with ui.row().classes("eng-row w-full items-start no-wrap").mark(f"step-{step.step_id}"):
+    row = ui.row().classes("eng-row w-full items-start no-wrap" + (" eng-step-current" if current else ""))
+    row.mark(f"step-{step.step_id}", "step-current") if current else row.mark(f"step-{step.step_id}")
+    with row:
         ui.icon(icon).classes(f"{state_class} text-xl q-mt-xs")
         with ui.column().classes("gap-1 col"):
             with ui.row().classes("items-center gap-2"):
@@ -223,6 +235,19 @@ def _step_row(ctx: UiContext, run_id: str, live: bool, step: StepView, refresh: 
         with ui.row().classes("items-center gap-3 no-wrap"):
             if step.tier is not None:
                 badge(ctx.tr(f"tier.{step.tier.value}"), "idle")
+            if current and live and step.started_at is not None:
+                started_at = step.started_at
+                elapsed = ui.label(_elapsed_text(ctx, started_at)).classes("eng-mono eng-muted").mark("step-elapsed")
+                timers: list[ui.timer] = []
+
+                def tick_elapsed() -> None:
+                    if elapsed.is_deleted:
+                        if timers:
+                            timers[0].deactivate()
+                        return
+                    elapsed.text = _elapsed_text(ctx, started_at)
+
+                timers.append(ui.timer(1.0, tick_elapsed))
             if step.seconds:  # only a duration the harness gave; an instant step shows none
                 ui.label(ltr(f"{step.seconds:g} s")).classes("eng-mono eng-muted").mark("step-seconds")
             if step.state is StepState.FAILED:
@@ -295,7 +320,7 @@ def checks_table(ctx: UiContext, checks: Sequence[Check]) -> None:
     badge_column(grid, "verdict")
 
 
-def _reconcile(ctx: UiContext, run_id: str, q: ReconcileQuestion, refresh: Callable[[], object]) -> None:
+def reconcile_card(ctx: UiContext, run_id: str, q: ReconcileQuestion, refresh: Callable[[], object]) -> None:
     """After a stop, a write whose outcome is partial or unknown is asked of the engineer before the run resumes."""
     gw = ctx.gateway
     with card(raised=True).classes("q-mt-md").mark(f"reconcile-{q.step_id}"):
@@ -476,21 +501,18 @@ def run_view(ctx: UiContext, run_id: str) -> None:
                                 preview_cards(ctx, previews)
             if "activity" not in hidden:
                 with ui.tab_panel("activity").classes("q-px-none"):
-                    if is_served["engineering"]:
-                        panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
-                        if panel_eng is not None:
-                            with _marked_section(ctx, "programs"):
-                                programs_panel(ctx, run_id, panel_eng, body.refresh)
-                            with _marked_section(ctx, "agent"):
-                                agent_panel(ctx, panel_eng)
+                    panel_eng = (
+                        linked_or_note(ctx, lambda: gw.run_engineering(run_id)) if is_served["engineering"] else None
+                    )
+                    entries = linked_or_note(ctx, lambda: gw.audit(run_id)) if is_served["audit"] else None
+                    run_activity_panel(ctx, run_id, panel_eng, entries, detail.steps)
+                    if panel_eng is not None:  # sync state, revisions and restore; the agent's team, handoffs,
+                        # gates and assumptions: what the timeline does not list
+                        programs_panel(ctx, run_id, panel_eng, body.refresh, messages=False)
+                        agent_panel(ctx, panel_eng, calls=False)
                     if is_served["skills"]:
                         with _marked_section(ctx, "skills"):
                             run_skills_panel(ctx, run_id)
-                    if is_served["audit"]:
-                        entries = linked_or_note(ctx, lambda: gw.audit(run_id))
-                        if entries is not None:
-                            with _marked_section(ctx, "audit", "audit.title"):
-                                audit_panel(ctx, entries)
             if "usage" not in hidden:
                 with ui.tab_panel("usage").classes("q-px-none"):
                     usage_panel(ctx, run_id)
@@ -500,7 +522,7 @@ def run_view(ctx: UiContext, run_id: str) -> None:
         _waiting_cards(ctx, detail, refresh)
         _goal(ctx, detail)
         for question in detail.reconcile:
-            _reconcile(ctx, run_id, question, refresh)
+            reconcile_card(ctx, run_id, question, refresh)
 
         if detail.servers:
             with ui.row().classes("w-full items-center gap-2").mark("run-servers"):
@@ -510,9 +532,13 @@ def run_view(ctx: UiContext, run_id: str) -> None:
 
         if detail.steps:
             section(ctx.tr("col.step"))
+            current_step = next(
+                (st for st in detail.steps if st.state is StepState.RUNNING),
+                next((st for st in detail.steps if st.state is StepState.WAITING), None),
+            )
             with card().classes("gap-0 q-py-sm"):
                 for step in detail.steps:
-                    _step_row(ctx, run_id, live, step, refresh)
+                    _step_row(ctx, run_id, live, step, refresh, current=step is current_step)
         else:  # no empty Step box: one line says what the run is doing
             ui.label(ctx.tr(f"run.doing.{s.state.value}")).classes("eng-body eng-muted q-mt-md").mark("run-no-steps")
 
@@ -528,6 +554,7 @@ def run_view(ctx: UiContext, run_id: str) -> None:
                             icon="pause",
                             on_click=lambda: act(ctx, lambda: gw.request_stop(run_id, StopMode.PAUSE), refresh),
                         )
+                        ui.label(ctx.tr("run.pause_hint")).classes("eng-small eng-muted").mark("run-pause-hint")
                     if StopMode.CANCEL in supported:
                         button(
                             ctx.tr("run.cancel"),
@@ -536,16 +563,33 @@ def run_view(ctx: UiContext, run_id: str) -> None:
                             on_click=lambda: act(ctx, lambda: gw.request_stop(run_id, StopMode.CANCEL), refresh),
                         )
                 else:
+
+                    def resume() -> None:
+                        act(ctx, lambda: gw.resume(run_id), refresh)
+                        resumed = gw.run(run_id)
+                        if resumed is not None and resumed.summary.state in _LIVE:
+                            timer.activate()
+
                     button(
                         ctx.tr("run.resume"),
                         kind="secondary" if detail.reconcile else "primary",
                         icon="play_arrow",
-                        on_click=lambda: act(ctx, lambda: gw.resume(run_id), refresh),
+                        on_click=resume,
                     )
+
+    def shown_state() -> RunState | None:
+        state = shown["state"]
+        if isinstance(state, tuple) and state and isinstance(state[0], RunDetail):
+            return state[0].summary.state
+        return None
 
     def follow() -> None:
         if current() != shown["state"]:
             body.refresh()
+        if shown_state() not in _LIVE:
+            timer.deactivate()
 
     body()
-    ui.timer(2.0, follow)  # live view; the linked gateway reads the journal on each tick
+    timer = ui.timer(2.0, follow)  # live view; the linked gateway reads the journal on each tick
+    if shown_state() not in _LIVE:
+        timer.deactivate()

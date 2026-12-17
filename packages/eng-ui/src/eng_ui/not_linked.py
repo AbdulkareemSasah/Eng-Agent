@@ -6,12 +6,13 @@ here invents a value: a method that is not linked raises `GatewayError`, which t
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 
 from eng_ui.engineering import Budget, BudgetPeriod, Price, RunEngineering, TeamPreset, TeamView, UsageRecord
 from eng_ui.gateway import (
     AboutView,
+    AgentReply,
     ApprovalView,
     AuditEntry,
     BasisSection,
@@ -23,6 +24,7 @@ from eng_ui.gateway import (
     GatewayError,
     InputRequestView,
     InstalledProgram,
+    LastRun,
     Notice,
     NotifyPrefs,
     PermissionMode,
@@ -34,6 +36,7 @@ from eng_ui.gateway import (
     ProviderRole,
     ProviderView,
     RunDetail,
+    RunProposal,
     RunSummary,
     ServerDraft,
     ServerEntry,
@@ -104,6 +107,18 @@ class NotLinkedGateway:
         confirmed: Sequence[str],
     ) -> str:
         raise not_linked("start_run")
+
+    def propose_run(self, text: str, answers: Mapping[str, str]) -> RunProposal:
+        raise not_linked("propose_run")
+
+    def last_run(self, workflow_id: str = "") -> LastRun | None:
+        raise not_linked("last_run")
+
+    def converse(self, conversation_id: str, text: str) -> AgentReply:
+        raise not_linked("converse")
+
+    def deliver(self, draft_name: str, target: str) -> str:
+        raise not_linked("deliver")
 
     def start_refusal(
         self,

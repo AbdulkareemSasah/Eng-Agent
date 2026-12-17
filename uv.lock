@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 2
 requires-python = "==3.14.*"
 
 [manifest]
@@ -588,9 +588,17 @@ dependencies = [
     { name = "structural-codes-sbc304-2018" },
 ]
 
+[package.optional-dependencies]
+files = [
+    { name = "openpyxl" },
+    { name = "pypdf" },
+]
+
 [package.dev-dependencies]
 dev = [
     { name = "hypothesis" },
+    { name = "openpyxl" },
+    { name = "pypdf" },
     { name = "pytest" },
     { name = "types-jsonschema" },
 ]
@@ -603,17 +611,22 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.26,<5" },
     { name = "keyring", specifier = ">=25.7,<26" },
     { name = "mcp", specifier = ">=2.3,<3" },
+    { name = "openpyxl", marker = "extra == 'files'", specifier = ">=3.1,<4" },
     { name = "pydantic", specifier = ">=2.14,<3" },
     { name = "pydantic-ai-slim", extras = ["anthropic", "openai"], specifier = "==2.65.0" },
+    { name = "pypdf", marker = "extra == 'files'", specifier = ">=6,<7" },
     { name = "ruamel-yaml", specifier = ">=0.19,<0.20" },
     { name = "structural-codes-aci318-14", editable = "packages/structural-codes/aci318-14" },
     { name = "structural-codes-core", editable = "packages/structural-codes/core" },
     { name = "structural-codes-sbc304-2018", editable = "packages/structural-codes/sbc304-2018" },
 ]
+provides-extras = ["files"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "hypothesis", specifier = ">=6.170.14" },
+    { name = "openpyxl", specifier = ">=3.1,<4" },
+    { name = "pypdf", specifier = ">=6,<7" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "types-jsonschema", specifier = ">=4.26.0.20261006" },
 ]
@@ -676,6 +689,15 @@ provides-extras = ["native"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=9.2.0" }]
+
+[[package]]
+name = "et-xmlfile"
+version = "2.0.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/d3/38/af70d7ab1ae9d4da450eeec1fa3918940a5fafb9055e934af8d6eb0c2313/et_xmlfile-2.0.0.tar.gz", hash = "sha256:dab3f4764309081ce75662649be815c4c9081e88f0837825f90fd28317d4da54", size = 17234, upload-time = "2024-10-25T17:25:40.039Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c1/8b/5fe2cc11fee489817272089c4203e679c63b570a5aaeb18d852ae3cbba6a/et_xmlfile-2.0.0-py3-none-any.whl", hash = "sha256:7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa", size = 18059, upload-time = "2024-10-25T17:25:39.051Z" },
+]
 
 [[package]]
 name = "fastapi"
@@ -1478,6 +1500,18 @@ wheels = [
 ]
 
 [[package]]
+name = "openpyxl"
+version = "3.1.5"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "et-xmlfile" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/3d/f9/88d94a75de065ea32619465d2f77b29a0469500e99012523b91cc4141cd1/openpyxl-3.1.5.tar.gz", hash = "sha256:cf0e3cf56142039133628b5acffe8ef0c12bc902d2aadd3e0fe5878dc08d1050", size = 186464, upload-time = "2024-06-28T14:03:44.161Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c0/da/977ded879c29cbd04de313843e76868e6e13408a94ed6b987245dc7c8506/openpyxl-3.1.5-py2.py3-none-any.whl", hash = "sha256:5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2", size = 250910, upload-time = "2024-06-28T14:03:41.161Z" },
+]
+
+[[package]]
 name = "opentelemetry-api"
 version = "1.45.2"
 source = { registry = "https://pypi.org/simple" }
@@ -1800,6 +1834,15 @@ sdist = { url = "https://files.pythonhosted.org/packages/53/31/d14f9ce1d18168914
 wheels = [
     { url = "https://files.pythonhosted.org/packages/56/d7/9225a63d3d99287f963ffde99cecdeb3562002c6e0b2d53e0c598683cdd7/pyobjc_framework_webkit-13.1-cp314-cp314-macosx_10_15_universal2.whl", hash = "sha256:379585d2174a7a5d31eb573be895f5b8e92339844785603bec9c8fab9fccf4b7", size = 51275, upload-time = "2026-11-24T20:24:36.525Z" },
     { url = "https://files.pythonhosted.org/packages/b7/e5/bb4c10214da3cff2140a32a3cd06a5ff32af487308a1d8a72c9d3387c614/pyobjc_framework_webkit-13.1-cp314-cp314t-macosx_10_15_universal2.whl", hash = "sha256:000cac3b8dab85d7b134b3934713b8ad9e0e2a34ba935449fd88d5de31e55574", size = 51757, upload-time = "2026-11-24T20:24:37.346Z" },
+]
+
+[[package]]
+name = "pypdf"
+version = "6.21.4"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/1e/e1/ec8f4d155c997c45917153a5521e60d6ee6389d68abdcbc8e44e564caffc/pypdf-6.21.4.tar.gz", hash = "sha256:c8817e3f888d47a087872ded69812c1ef30cacb871d6e053e0c00bbaf0bc2163", size = 7109255, upload-time = "2026-10-28T17:00:54.81Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/3f/4b/77e8ad4ac42c9d93600f40541a50e9feb3a61d2bbee2d76f659346072051/pypdf-6.21.4-py3-none-any.whl", hash = "sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c", size = 410430, upload-time = "2026-10-28T17:00:53.146Z" },
 ]
 
 [[package]]

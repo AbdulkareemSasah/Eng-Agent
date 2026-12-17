@@ -291,6 +291,13 @@ the owner may reverse it.
   set (the build check, doctor and the probe filter the live list by the merged profile), so a section
   that declares a new tool matches only its `tool_fingerprint_pin` until one is pinned from the live
   list; on `/connectors` only a generic server's card shows the declared tools and the declaration form.
+- Lane 15 (the live run page): polling stops when the run ends or is paused, and Resume pressed on the run page
+  starts it again; a run that is running or waiting on the engineer keeps polling, so a new request appears
+  without a reload.
+- Lane 15 (the current step): the elapsed time counts up from the step's journaled start only (its
+  `step_started` time, copied from the journal); when that time is not known, no elapsed time is shown.
+- Lane 15 (the Activity tab): one timeline merges the run's tool calls, program messages and audit entries,
+  newest first, each in words; the raw arguments, result JSON and ids stay behind a Details expander per entry.
 
 ## Trying the linked app
 
@@ -451,6 +458,27 @@ Quantities, alternatives, Revit warnings, SAFE settlement and the tool-call oplo
 
 ## decided for v1, owner may change
 
+Lane 22, the conversation's context layer (`eng_harness.agent`):
+
+- Project folders: an empty folder is a normal start. Everything the system writes goes under `<project>/.eng`:
+  memory, conversations, summaries, drafts, and the harness workspace (run folders, journals, results and working
+  copies, with `ENG_WORKSPACE` pointing to `<project>/.eng/workspace`). The engineer's folder is read, never written,
+  except by `agent.deliver`, which copies a draft there when the engineer presses "put in the project folder". It
+  refuses to replace a file unless that is confirmed, and refuses any target outside the folder or inside `.eng`.
+- The model makes files only with `write_draft` (into `.eng/drafts`, never over an earlier draft). When a request
+  needs a capability that does not exist, it says so in one sentence and offers the nearest thing that does.
+
+- Context: each model call holds fixed instructions (`INSTRUCTIONS_VERSION`), the project memory, the file index
+  (nothing opened), the last 12 turns whole and older turns compacted to one line each, and the message. File content
+  comes only through the read tools, under a per-turn budget of 60,000 characters that the model is told about.
+- Reading in levels: index, then summary (made by code, cached in `.eng/summaries` by file hash), then a part, then
+  the whole file. There are readers for text, Markdown, CSV, JSON and DXF, and PDF gives a page count only. Model
+  files, images, spreadsheets (no safe XML parser in this build: save as CSV) and unknown types are listed, not read.
+- Replies: the harness refuses a number with a unit whose value is not found in the source the model names, and a
+  run id the journal does not hold. The engineer's facts and decisions are kept only as exact quotes.
+- Memory lives in `<project>/.eng/memory.json`, and every turn goes to `.eng/conversations/<id>.jsonl` with its
+  context, tool calls and the model's raw reply.
+
 Lane 22 choices: the decision model's wire format and readable step titles.
 
 - Decision model wire format (harness, gap J-G1): the `openrouter` backend speaks OpenAI-compatible chat completions,
@@ -532,6 +560,11 @@ Lane 15 choices (projects and setup):
   etabs-mcp, safe-mcp and sap2000-mcp; the `toolsets` key for revit-mcp and idea-statica-mcp); `core` always
   stays on, the configuration's own refusals still refuse (for example no `plans` on etabs-mcp), and a server
   with no toolsets setting keeps its refusal in words.
+- Lane 22, conversation model read: the agent's `read_model` tool reads a model (.edb, .fdb) only through the
+  `read_model_state` workflow, a trial run in "work on a copy" mode through the engine (host lock, working copy,
+  journal), with the first configured server among etabs-mcp/sasaah-csi-mcp (.edb) or safe-mcp (.fdb). It opens a
+  model only when it is in `converse(..., open_models=...)`; otherwise the reply lists it in `to_open` and says it is
+  listed but not opened. The thread shows one "Open" click per `to_open` entry and resends the turn with it confirmed.
 
 Lane 15, Arabic terms (one Arabic term per concept across every screen; the owner may change any of them):
 

@@ -65,6 +65,11 @@
     "code_sha256": "e996ce53ad207879da56f70c663f6522b1b06766be301a948cef9d0a1c916177"
   },
   {
+    "name": "read_model_state",
+    "version": 1,
+    "code_sha256": "f653a88188fc619f707f71e4563bcd8ef3c277bc3095e82e802198228ec8880e"
+  },
+  {
     "name": "read_state",
     "version": 8,
     "code_sha256": "3c62ebf427df6fff7261a94d6273ae1afd13ff1a39f34805fdb31790a7ede461"

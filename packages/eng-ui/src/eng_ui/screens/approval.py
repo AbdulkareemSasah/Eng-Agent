@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
+
 from nicegui import ui
 
 from eng_ui.context import UiContext
-from eng_ui.gateway import ApprovalView, GatewayError, Verdict
+from eng_ui.gateway import ApprovalView, Check, GatewayError, RunDetail, Verdict
 from eng_ui.i18n import LABELS
 from eng_ui.screens._common import (
     badge,
@@ -13,6 +15,7 @@ from eng_ui.screens._common import (
     card,
     details,
     empty,
+    engineer_field,
     field_pair,
     mono,
     note,
@@ -55,30 +58,7 @@ def _results_link(ctx: UiContext, run_id: str) -> None:
     ui.link(ctx.tr("results.title"), f"/runs/{run_id}").classes("eng-body")
 
 
-def _engineer_input(ctx: UiContext) -> ui.input:
-    """Who answers: shown as read-only attribution with a small 'change' link that opens the field; with no name
-    known yet, the field itself."""
-    name = ctx.engineer_name
-    attribution = ui.row().classes("items-center gap-2").mark("engineer-attribution")
-    field = ui.input(ctx.tr("engineer"), value=name).props("outlined").classes("w-full max-w-sm").mark("engineer")
-    if not name:
-        attribution.set_visibility(False)
-        return field
-    field.set_visibility(False)
-
-    def open_field() -> None:
-        attribution.set_visibility(False)
-        field.set_visibility(True)
-
-    with attribution:
-        ui.label(ctx.tr("answer.as", name=name)).classes("eng-body")
-        ui.button(ctx.tr("answer.change"), on_click=open_field).props("flat dense no-caps size=sm").classes(
-            "eng-small"
-        ).mark("engineer-change")
-    return field
-
-
-def _summary(ctx: UiContext, view: ApprovalView) -> None:
+def approval_summary(ctx: UiContext, view: ApprovalView) -> None:
     """What the approval changes, in the harness's own words first: each item's label, the models it is on, and
     how many changes the harness gave. Ids and refs sit behind Details."""
     with card().mark("approval-summary"):
@@ -110,7 +90,7 @@ def approval(ctx: UiContext, request_id: str) -> None:
     if view.preview_error:  # what the hash binds could not be shown as checked: no answer is offered
         note(view.preview_error, kind="error").mark("preview-mismatch")
         return
-    _summary(ctx, view)  # what changes comes first, in the harness's words; a count only when it gave one
+    approval_summary(ctx, view)  # what changes comes first, in the harness's words; a count only when it gave one
 
     with card():
         if view.host_model:  # only the model the request binds, when it names one
@@ -161,14 +141,33 @@ def approval(ctx: UiContext, request_id: str) -> None:
         note(ctx.tr("approval.changes_not_linked"), kind="info").mark("changes-not-linked")
 
     section(ctx.tr("approval.answer"))
-    with card(raised=True).classes("max-w-2xl"):
-        engineer = _engineer_input(ctx)
-        reason = ui.textarea(ctx.tr("approval.reason")).props("outlined autogrow").classes("w-full")
+    approval_answer(ctx, view, lambda: ui.navigate.to(f"/runs/{view.run_id}"))
+
+
+def approval_answer(
+    ctx: UiContext, view: ApprovalView, on_done: Callable[[], object], *, compact: bool = False
+) -> None:
+    """Approve or Reject, bound to the hash of what was shown (``view.shown_sha256``), with the engineer's name and
+    an optional reason. ``on_done`` runs once the gateway accepted the answer. Used by the approval page and by the
+    approval card in the conversation."""
+    gw = ctx.gateway
+    box = ui.column().classes("w-full gap-2") if compact else card(raised=True).classes("max-w-2xl")
+    with box.mark(f"approval-answer-{view.request_id}"):  # compact: inside the reply's own card, no second box
+        engineer = engineer_field(ctx)
+        reason = ui.textarea(ctx.tr("approval.reason")).props("outlined autogrow" + (" dense" if compact else ""))
+        reason.classes("w-full").mark(f"approval-reason-{view.request_id}")
+        if compact:  # a prompt: the reason opens only when the engineer rejects
+            reason.set_visibility(False)
 
         def answer(approve: bool) -> None:
+            if not approve and compact and not reason.visible:
+                reason.set_visibility(True)
+                reason.run_method("focus")
+                ui.notify(ctx.tr("approval.reason_first"))
+                return
             try:
                 gw.answer_approval(
-                    request_id,
+                    view.request_id,
                     shown_sha256=view.shown_sha256,
                     approve=approve,
                     reason=str(reason.value or ""),
@@ -179,11 +178,16 @@ def approval(ctx: UiContext, request_id: str) -> None:
                 return
             ctx.engineer = str(engineer.value or "")
             notify_ok(ctx)
-            ui.navigate.to(f"/runs/{view.run_id}")
+            on_done()
 
         with ui.row().classes("gap-2"):
-            button(ctx.tr("approval.approve"), kind="primary", icon="check", on_click=lambda: answer(True))
-            button(ctx.tr("approval.reject"), kind="danger-outline", icon="close", on_click=lambda: answer(False))
+            button(
+                ctx.tr("approval.approve"), kind="primary", icon="check", small=compact, on_click=lambda: answer(True)
+            ).mark(f"approve-{view.request_id}")
+            button(
+                ctx.tr("approval.reject"), kind="danger-outline", icon="close", small=compact,
+                on_click=lambda: answer(False),
+            ).mark(f"reject-{view.request_id}")  # fmt: skip
 
 
 def sign_off(ctx: UiContext, run_id: str) -> None:
@@ -200,7 +204,7 @@ def sign_off(ctx: UiContext, run_id: str) -> None:
     )
     checks = detail.checks
     # the harness lists the sign-off's own exceptions (its exc_<n> items); a gateway without them uses its checks
-    exceptions = list(detail.sign_off_exceptions) or [c for c in checks if c.verdict is not Verdict.PASSED]
+    exceptions = sign_off_exceptions(detail)
     with card():
         with ui.row().classes("w-full gap-10"):
             field_pair(ctx.tr("col.run"), run_title(ctx, detail.summary))
@@ -221,9 +225,24 @@ def sign_off(ctx: UiContext, run_id: str) -> None:
                 return
             _shown_preview(ctx, sign_off_view, show_title=True)
             _results_link(ctx, run_id)
+    sign_off_form(ctx, detail, exceptions, lambda: ui.navigate.to(f"/runs/{run_id}"))
+
+
+def sign_off_exceptions(detail: RunDetail) -> list[Check]:
+    """The checks the sign-off asks a reason for: the harness's own exceptions, else every check that did not pass."""
+    return list(detail.sign_off_exceptions) or [c for c in detail.checks if c.verdict is not Verdict.PASSED]
+
+
+def sign_off_form(
+    ctx: UiContext, detail: RunDetail, exceptions: Sequence[Check], on_done: Callable[[], object]
+) -> None:
+    """The reasons for each exception, the engineer's name and Sign, bound to the hash of what was shown
+    (``detail.sign_off_sha256``, never looked up at the click). Used by the sign-off page and the conversation."""
+    gw = ctx.gateway
+    run_id = detail.summary.run_id
     shown = detail.sign_off_sha256
     reasons: dict[str, ui.textarea] = {}
-    with card(raised=True).classes("max-w-2xl q-mt-md"):
+    with card(raised=True).classes("max-w-2xl q-mt-md").mark(f"sign-off-form-{run_id}"):
         if exceptions:
             note(ctx.tr("signoff.exceptions_note"), kind="warn")
         for c in exceptions:
@@ -233,7 +252,7 @@ def sign_off(ctx: UiContext, run_id: str) -> None:
                 .classes("w-full")
                 .mark(f"reason-{c.check_id}")
             )
-        engineer = _engineer_input(ctx)
+        engineer = engineer_field(ctx)
         ui.label(ctx.tr("signoff.draft_note")).classes("eng-small eng-subtle")
 
         def sign() -> None:
@@ -242,13 +261,13 @@ def sign_off(ctx: UiContext, run_id: str) -> None:
                     run_id,
                     str(engineer.value or ""),
                     {check_id: str(box.value or "") for check_id, box in reasons.items()},
-                    shown_sha256=shown,  # the hash of what this page drew, never looked up at the click
+                    shown_sha256=shown,
                 )
             except GatewayError as exc:
                 notify_error(str(exc))
                 return
             ctx.engineer = str(engineer.value or "").strip()
             notify_ok(ctx)
-            ui.navigate.to(f"/runs/{run_id}")
+            on_done()
 
         button(ctx.tr("run.sign_off"), kind="primary", icon="draw", on_click=sign).mark("sign")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from eng_ui.i18n_conversation import CONVERSATION_LABELS
 from eng_ui.i18n_engineering import ENGINEERING_LABELS
 from eng_ui.i18n_setup import SETUP_LABELS
 from eng_ui.i18n_setup import Lang as Lang
@@ -46,6 +47,17 @@ LABELS: dict[str, dict[Lang, str]] = {
     "setup.start": {"ar": "ابدأ", "en": "Start"},
     "run.title": {"ar": "عرض التشغيل", "en": "Run"},
     "run.pause": {"ar": "إيقاف عند نقطة آمنة", "en": "Pause at a safe point"},
+    "run.pause_hint": {
+        "ar": (
+            "إيقاف التشغيل يوقف التشغيل عند أقرب نقطة آمنة: الخطوة التي تعمل تنتهي، "
+            "ولا يُلغى شيء، ويكمل الاستئناف من هناك."
+        ),
+        "en": (
+            "Pause stops the run at its next safe point: the step that is running finishes, "
+            "nothing is undone, and Resume continues from there."
+        ),
+    },
+    "run.step_elapsed": {"ar": "{seconds} ث", "en": "{seconds} s"},
     "run.resume": {"ar": "استئناف", "en": "Resume"},
     "run.cancel": {"ar": "إلغاء", "en": "Cancel"},
     "run.retry": {"ar": "إعادة الخطوة", "en": "Retry step"},
@@ -240,6 +252,7 @@ LABELS.update(SETUP_LABELS)
 LABELS.update(ENGINEERING_LABELS)
 LABELS.update(SKILL_LABELS)
 LABELS.update(WORKSPACE_LABELS)
+LABELS.update(CONVERSATION_LABELS)
 
 
 def t(key: str, lang: Lang, **values: object) -> str:

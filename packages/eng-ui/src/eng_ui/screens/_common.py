@@ -458,3 +458,26 @@ def badge_column(grid: ui.table, column: str) -> None:
         </q-td>
         """,
     )
+
+
+def engineer_field(ctx: UiContext) -> ui.input:
+    """Who answers: shown as read-only attribution with a small 'change' link that opens the field; with no name
+    known yet, the field itself."""
+    name = ctx.engineer_name
+    attribution = ui.row().classes("items-center gap-2").mark("engineer-attribution")
+    field = ui.input(ctx.tr("engineer"), value=name).props("outlined").classes("w-full max-w-sm").mark("engineer")
+    if not name:
+        attribution.set_visibility(False)
+        return field
+    field.set_visibility(False)
+
+    def open_field() -> None:
+        attribution.set_visibility(False)
+        field.set_visibility(True)
+
+    with attribution:
+        ui.label(ctx.tr("answer.as", name=name)).classes("eng-body")
+        ui.button(ctx.tr("answer.change"), on_click=open_field).props("flat dense no-caps size=sm").classes(
+            "eng-small"
+        ).mark("engineer-change")
+    return field
