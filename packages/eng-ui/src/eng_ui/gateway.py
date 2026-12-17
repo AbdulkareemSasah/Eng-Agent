@@ -550,6 +550,7 @@ class ProviderDraft:
     request_timeout_ms: int | None = None  # spec 0009 section 4.2: required, no default
     max_output_tokens: int | None = None  # required for a language model, no default
     local: bool = False
+    reasoning_effort: str | None = None  # the language model's thinking/reasoning level; None sends nothing new
 
 
 @dataclass(frozen=True)
@@ -567,6 +568,33 @@ class ProviderView:
     error: str = ""  # a ProviderErrorCode value (spec 0009 section 4.3), never a remote text
     latency_ms: int | None = None
     checked_at: datetime | None = None
+    reasoning_effort: str | None = None  # the language model's level, when the saved section names one
+
+
+@dataclass(frozen=True)
+class ProviderPreset:
+    """A ready-made provider (lane 18 P1): base URL, API style, timeout and level reporting are prefilled;
+    only the key and the model choice are the engineer's. `style` is "anthropic" or "openai"."""
+
+    name: str
+    display_name: str
+    style: str
+    base_url: str
+    request_timeout_ms: int  # unit: ms
+    levels_reported: bool  # whether the provider's listing reports reasoning levels per model
+
+
+@dataclass(frozen=True)
+class ModelOption:
+    """One model a provider's listing endpoint reported for the stored key."""
+
+    id: str
+    display_name: str
+    created: str = ""
+    levels: tuple[str, ...] = ()
+    levels_reported: bool = False  # False: `levels` are the provider's documented levels, which it may refuse
+    max_output_tokens: int | None = None
+    recommended: bool = False  # only when the endpoint itself marks the model; nothing is preselected otherwise
 
 
 @dataclass(frozen=True)
@@ -904,6 +932,8 @@ class HarnessGateway(Protocol):
     def set_key(self, provider: str, key: str) -> None: ...
     def delete_key(self, provider: str) -> None: ...
     def test_provider(self, name: str) -> ProviderView: ...
+    def provider_presets(self) -> Sequence[ProviderPreset]: ...
+    def list_provider_models(self, name: str, refresh: bool = False) -> Sequence[ModelOption]: ...
 
     # decision models (ADR-0012, spec 0005, spec 0009)
     def decisions(self) -> DecisionsView: ...

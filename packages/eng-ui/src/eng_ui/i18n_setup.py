@@ -241,6 +241,28 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     ),
     "provider.new_key": _l("مفتاح جديد", "New key"),
     "provider.ok": _l("متصل", "Connected"),
+    "providers.preset": _l("مزود جاهز", "Ready-made provider"),
+    "providers.custom": _l("مخصص", "Custom"),
+    "provider.preset_hint": _l(
+        "اختر مزودًا جاهزًا: الصق المفتاح فقط، ثم اختر النموذج والمستوى",
+        "Pick a ready-made provider: paste only the key, then choose the model and level",
+    ),
+    "provider.effort": _l("مستوى التفكير (اختياري)", "Reasoning effort (optional)"),
+    "preset.key": _l("مفتاح المزوّد", "Provider key"),
+    "preset.tested": _l("المفتاح يعمل", "The key works"),
+    "preset.refresh": _l("تحديث القائمة", "Refresh"),
+    "preset.models": _l("نماذج يمكنك استخدامها", "Models you can use"),
+    "preset.level": _l("مستوى التفكير", "Reasoning level"),
+    "preset.no_level": _l("دون مستوى", "No level"),
+    "preset.levels_reported": _l("مُبلَّغ من المزود", "reported by the provider"),
+    "preset.levels_documented": _l(
+        "مستويات موثقة؛ وقد يرفض المزود بعضها", "documented levels; the provider may refuse some"
+    ),
+    "preset.pick_model": _l("اختر نموذجًا أولًا", "Choose a model first"),
+    "preset.auth_bearer": _l(
+        "المصادقة: مفتاح في ترويسة التفويض", "Authenticates with a key in the Authorization header"
+    ),
+    "preset.auth_x_api_key": _l("المصادقة: مفتاح في x-api-key", "Authenticates with a key in the x-api-key header"),
     "kind.openai-compatible": _l("متوافق مع OpenAI", "OpenAI-compatible"),
     "kind.anthropic-compatible": _l("متوافق مع Anthropic", "Anthropic-compatible"),
     "kind.typesafe": _l("Jev (typesafe)", "Jev (typesafe)"),
