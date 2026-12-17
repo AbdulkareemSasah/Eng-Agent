@@ -1,0 +1,200 @@
+"""A whole run through the real gateway, against the harness's test kit (eng_harness.testing, ADR-0008 Proposed): no
+host program, no network. Start, the approval, the data request and the sign-off are answered through the gateway as
+the screens answer them; every state the test checks is read back from the harness's journal."""
+
+import time
+from collections.abc import Callable
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+import pytest
+from eng_harness import runs
+from eng_harness.testing import KIT_WORKFLOW, kit_services, write_kit_config
+
+from eng_ui.gateway import FieldKind, GatewayError, PermissionMode, RunDetail, RunState
+from eng_ui.harness_link import LinkedGateway
+
+ENGINEER = "Test Engineer"
+TIMEOUT_S = 30.0
+
+
+def _input_hash(gw: Any, request_id: str) -> str:
+    """The hash of the input request as the ask card showed it (what an answer must quote)."""
+    view = gw.input_request(request_id)
+    assert view is not None
+    return str(view.shown_sha256)
+
+
+def _sign_off_hash(gw: Any, run_id: str) -> str:
+    """The hash of the sign-off as the sign-off page showed it (what a sign-off must quote)."""
+    detail = gw.run(run_id)
+    assert detail is not None
+    return str(detail.sign_off_sha256)
+
+
+def _gateway(tmp_path: Path, steps: list[str]) -> tuple[LinkedGateway, dict[str, str]]:
+    root = tmp_path / "ws"
+    root.mkdir()
+    write_kit_config(root)
+    environ = {"ENG_WORKSPACE": str(root)}
+    gw = LinkedGateway(environ, services=kit_services(), run_input=lambda _flow, _model: {"steps": steps}, report=False)
+    return gw, environ
+
+
+def _until(gw: LinkedGateway, run_id: str, ready: Callable[[RunDetail], bool]) -> RunDetail:
+    deadline = time.monotonic() + TIMEOUT_S
+    while time.monotonic() < deadline:
+        detail = gw.run(run_id)
+        if detail is not None and ready(detail):
+            return detail
+        time.sleep(0.05)
+    raise AssertionError(f"run {run_id} did not reach the state in {TIMEOUT_S} s: {gw.run(run_id)}")
+
+
+def _journal_status(environ: dict[str, str], run_id: str) -> str:
+    with closing(runs.open_journal(runs.open_workspace(environ), run_id)) as journal:
+        return journal.run().status
+
+
+def test_a_whole_run_from_start_to_sign_off(tmp_path: Path) -> None:
+    gw, environ = _gateway(tmp_path, ["approval", "data", "sign_off"])
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    assert run_id in {r.run_id for r in gw.runs()}
+
+    detail = _until(gw, run_id, lambda d: bool(d.approvals))
+    assert detail.summary.state is RunState.WAITING
+    approval = gw.approval(detail.approvals[0])
+    assert approval is not None
+    assert approval.run_id == run_id
+    assert approval.title == "Test kit: approve the change"
+    gw.answer_approval(
+        approval.request_id, shown_sha256=approval.shown_sha256, approve=True, reason="", engineer=ENGINEER
+    )
+
+    detail = _until(gw, run_id, lambda d: bool(d.inputs))
+    asked = gw.input_request(detail.inputs[0])
+    assert asked is not None
+    assert [f.name for f in asked.fields] == ["label"]
+    assert asked.fields[0].field_kind is FieldKind.TEXT
+    gw.answer_input(asked.request_id, {"label": "kit label"}, ENGINEER, shown_sha256=_input_hash(gw, asked.request_id))
+
+    detail = _until(gw, run_id, lambda d: d.awaiting_sign_off)
+    gw.sign_off(run_id, ENGINEER, {}, shown_sha256=_sign_off_hash(gw, run_id))
+
+    detail = _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
+    assert _journal_status(environ, run_id) == "COMPLETED"
+    assert detail.approvals == detail.inputs == ()
+    # The sign-off is the journal's: who signed and when, so the run is no longer shown as a draft.
+    assert detail.signed_by == ENGINEER
+    assert detail.signed_at is not None
+    assert detail.draft is False
+
+
+def test_a_stale_approval_answer_is_refused(tmp_path: Path) -> None:
+    gw, _ = _gateway(tmp_path, ["approval"])
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    detail = _until(gw, run_id, lambda d: bool(d.approvals))
+    with pytest.raises(GatewayError, match=r"another version"):
+        gw.answer_approval(detail.approvals[0], shown_sha256="0" * 64, approve=True, reason="", engineer=ENGINEER)
+    approval = gw.approval(detail.approvals[0])
+    assert approval is not None
+    gw.answer_approval(
+        approval.request_id, shown_sha256=approval.shown_sha256, approve=True, reason="", engineer=ENGINEER
+    )
+    _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
+
+
+def test_a_rejection_without_a_reason_is_refused(tmp_path: Path) -> None:
+    gw, _ = _gateway(tmp_path, ["approval"])
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    detail = _until(gw, run_id, lambda d: bool(d.approvals))
+    approval = gw.approval(detail.approvals[0])
+    assert approval is not None
+    with pytest.raises(GatewayError):
+        gw.answer_approval(
+            approval.request_id, shown_sha256=approval.shown_sha256, approve=False, reason="", engineer=ENGINEER
+        )
+    gw.answer_approval(
+        approval.request_id, shown_sha256=approval.shown_sha256, approve=False, reason="not this one", engineer=ENGINEER
+    )
+    _until(gw, run_id, lambda d: d.summary.state is not RunState.WAITING and not d.approvals)
+
+
+def test_pause_then_resume(tmp_path: Path) -> None:
+    gw, environ = _gateway(tmp_path, ["approval"])
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    _until(gw, run_id, lambda d: bool(d.approvals))
+    gw.request_stop(run_id, gw.stop_modes()[0])
+    _until(
+        gw,
+        run_id,
+        lambda d: (
+            d.summary.state in (RunState.PAUSED, RunState.WAITING)
+            and not runs.is_running(runs.open_workspace(environ), run_id)
+        ),
+    )
+    gw.resume(run_id)
+    detail = _until(gw, run_id, lambda d: bool(d.approvals) and runs.is_running(runs.open_workspace(environ), run_id))
+    approval = gw.approval(detail.approvals[0])
+    assert approval is not None
+    gw.answer_approval(
+        approval.request_id, shown_sha256=approval.shown_sha256, approve=True, reason="", engineer=ENGINEER
+    )
+    _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
+
+
+def test_a_refused_start_is_raised_before_any_run_exists(tmp_path: Path) -> None:
+    gw, _ = _gateway(tmp_path, [])
+    with pytest.raises(GatewayError):
+        gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.PRODUCTION, {}, ())  # the kit makes trial runs only
+    with pytest.raises(GatewayError):
+        gw.start_run("no_such_workflow", "", "", PermissionMode.TRIAL, {}, ())
+    with pytest.raises(GatewayError, match=r"dry_run"):
+        gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.DRY_RUN, {}, ())
+    assert gw.runs() == []
+
+
+def test_a_run_with_no_requests_completes(tmp_path: Path) -> None:
+    gw, environ = _gateway(tmp_path, [])
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
+    assert _journal_status(environ, run_id) == "COMPLETED"
+
+
+def test_a_sign_off_quoting_what_another_version_showed_is_refused(tmp_path: Path) -> None:
+    gw, _ = _gateway(tmp_path, ["sign_off"])
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    detail = _until(gw, run_id, lambda d: d.awaiting_sign_off and bool(d.sign_off_sha256))
+    with pytest.raises(GatewayError, match=r"another version"):
+        gw.sign_off(run_id, ENGINEER, {}, shown_sha256="0" * 64)
+    gw.sign_off(run_id, ENGINEER, {}, shown_sha256=detail.sign_off_sha256)  # the hash the page drew is bound
+    _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
+
+
+def test_an_input_answer_quoting_what_another_version_showed_is_refused(tmp_path: Path) -> None:
+    gw, _ = _gateway(tmp_path, ["data"])
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    detail = _until(gw, run_id, lambda d: bool(d.inputs))
+    asked = gw.input_request(detail.inputs[0])
+    assert asked is not None
+    assert asked.shown_sha256
+    with pytest.raises(GatewayError, match=r"another version"):
+        gw.answer_input(asked.request_id, {"label": "x"}, ENGINEER, shown_sha256="0" * 64)
+    gw.answer_input(asked.request_id, {"label": "x"}, ENGINEER, shown_sha256=asked.shown_sha256)
+    _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
+
+
+def test_the_report_is_the_file_the_harness_wrote_and_its_absence_is_said(tmp_path: Path) -> None:
+    gw, environ = _gateway(tmp_path, [])
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
+    with pytest.raises(GatewayError, match=r"wrote no report"):
+        gw.report_html(run_id)  # the kit's runs ask for no report (report=False)
+    path = runs.report_path(runs.open_workspace(environ), run_id)  # where finish() writes it
+    path.parent.mkdir(parents=True, exist_ok=True)
+    written = "<html><body>report as the harness wrote it (test data)</body></html>"
+    path.write_text(written, encoding="utf-8")
+    assert gw.report_html(run_id) == written
+    with pytest.raises(GatewayError):
+        gw.report_html("run_01ARZ3NDEKTSV4RRFFQ69G5FAV")

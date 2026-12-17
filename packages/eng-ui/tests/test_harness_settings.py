@@ -1,0 +1,623 @@
+"""The setup pages' writes through the harness's own writers (eng_harness.settings, ADR-0009 Proposed), and the
+changes the harness does not support, refused with clear words. harness.toml read back by the harness is the oracle;
+no key ever reaches the file or the interface."""
+
+import tomllib
+from collections.abc import Callable
+from contextlib import suppress
+from pathlib import Path
+from typing import Any
+
+import pytest
+from eng_harness import runs, server_probe, settings
+from eng_harness.providers import key_status
+from eng_harness.servers import ServersConfig, load_servers_config, servers_config
+from nicegui.elements.mixins.value_element import ValueElement
+from nicegui.testing.user_simulation import user_simulation
+from pydantic import SecretStr
+
+from eng_ui import applog
+from eng_ui.app import build_root
+from eng_ui.context import UiContext
+from eng_ui.demo import DemoGateway
+from eng_ui.gateway import (
+    Confirm,
+    GatewayError,
+    PermissionMode,
+    ProviderDraft,
+    ProviderKind,
+    ProviderRole,
+    ServerDraft,
+    StopMode,
+    ToolEffect,
+    Transport,
+)
+from eng_ui.harness_link import LinkedGateway
+from eng_ui.i18n import LABELS
+from eng_ui.screens._common import ltr
+from eng_ui.screens.maintenance import diagnostics
+
+pytestmark = pytest.mark.anyio
+
+COMMIT = "0" * 40  # test data: a build pin the harness checks for its shape only
+SHA = "1" * 64
+TOML = f"""
+[servers.csi]
+adapter = "sasaah-csi-mcp"
+command = "/opt/sasaah/sasaah-csi-mcp"
+args = ["--disable-script"]
+toolsets = []
+client_grace_s = 15
+build = {{ sasaah_commit = "{COMMIT}", exe_sha256 = "{SHA}", server_info_version = "1.2" }}
+host_key = "csi"
+product = "ETABS"
+
+[servers.csi.roles.main]
+classes = ["session", "call"]
+call_timeout_s = 30
+
+[providers.llm]
+name = "model_a"
+base_url = "https://llm.example.invalid/v1"
+model = "model-a"
+model_version = "1"
+key_ref = "model_a_key"
+request_timeout_ms = 30000
+max_output_tokens = 2000
+"""
+
+
+class MemoryStore:
+    """A credential store in memory (the real one is the system keyring)."""
+
+    def __init__(self) -> None:
+        self.keys: dict[str, str] = {}
+
+    def get(self, key_ref: str) -> SecretStr | None:
+        return SecretStr(self.keys[key_ref]) if key_ref in self.keys else None
+
+    def set(self, key_ref: str, secret: SecretStr) -> None:
+        self.keys[key_ref] = secret.get_secret_value()
+
+    def delete(self, key_ref: str) -> bool:
+        return self.keys.pop(key_ref, None) is not None
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    (folder / "harness.toml").write_text(TOML, encoding="utf-8")
+    return folder
+
+
+@pytest.fixture
+def store() -> MemoryStore:
+    return MemoryStore()
+
+
+@pytest.fixture
+def gw(root: Path, store: MemoryStore) -> LinkedGateway:
+    return LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+
+
+def _servers(root: Path) -> dict[str, object]:
+    return dict(load_servers_config(root / "harness.toml").servers)
+
+
+def _engine_table(root: Path) -> dict[str, Any]:
+    """The raw `[engine]` table as written in the file (no harness default filled in)."""
+    engine = tomllib.loads((root / "harness.toml").read_text(encoding="utf-8")).get("engine")
+    return dict(engine) if isinstance(engine, dict) else {}
+
+
+def _raw_default_mode(root: Path) -> str:
+    """`[engine] default_mode` exactly as written in the file, "" when the key is absent."""
+    value = _engine_table(root).get("default_mode")
+    return value if isinstance(value, str) else ""
+
+
+_MISSING_FIELD: object = object()
+
+
+def _field(row: object, name: str) -> Any:
+    """A record field the implementer creates, reached by name so this file type-checks before it exists."""
+    value = getattr(row, name, _MISSING_FIELD)
+    assert value is not _MISSING_FIELD, f"{type(row).__name__}.{name} is missing"
+    return value
+
+
+def _capabilities(gateway: object) -> Any:
+    """The gateway's capability record, reached by name so this file type-checks before the method exists."""
+    method = getattr(gateway, "capabilities", None)
+    assert callable(method), "capabilities() is missing from the gateway"
+    return method()
+
+
+def _view_default_mode_raw(view: object) -> str:
+    """`SettingsView.default_mode_raw`, reached by name so this file type-checks before the field exists."""
+    value = getattr(view, "default_mode_raw", None)
+    assert isinstance(value, str), "SettingsView.default_mode_raw is missing"
+    return value
+
+
+def _autonomous_gateway(tmp_path: Path, store: MemoryStore) -> tuple[LinkedGateway, Path]:
+    """A workspace whose file already names `autonomous_logged` as its default mode, as a hand-written file may."""
+    folder = tmp_path / "aws"
+    folder.mkdir()
+    (folder / "harness.toml").write_text(TOML + '\n[engine]\ndefault_mode = "autonomous_logged"\n', encoding="utf-8")
+    return LinkedGateway({"ENG_WORKSPACE": str(folder)}, credentials=store), folder
+
+
+# ---- servers -------------------------------------------------------------------------------------------------------
+
+
+def test_editing_a_server_writes_its_command_args_and_env(gw: LinkedGateway, root: Path) -> None:
+    draft = ServerDraft(
+        name="csi",
+        transport=Transport.STDIO,
+        command="/opt/other/csi",
+        args=("--disable-script", "--a"),
+        env={"X": "1"},
+    )
+    gw.save_server(draft, new=False)
+    section = load_servers_config(root / "harness.toml").servers["csi"]
+    assert (section.command, section.args, dict(section.env)) == (
+        "/opt/other/csi",
+        ("--disable-script", "--a"),
+        {"X": "1"},
+    )
+    assert section.build.sasaah_commit == COMMIT  # what the screen does not show is kept as it was
+    assert (root / "harness.toml.orig").is_file()  # the engineer's own file is kept whole
+
+
+def test_a_new_server_section_is_refused_with_what_it_needs(gw: LinkedGateway, root: Path) -> None:
+    draft = ServerDraft(name="other", transport=Transport.STDIO, command="/opt/x")
+    with pytest.raises(GatewayError, match=r"adapter, build pin, host key and roles"):
+        gw.save_server(draft, new=True)
+    assert set(_servers(root)) == {"csi"}
+
+
+def test_remote_servers_are_refused(gw: LinkedGateway) -> None:
+    draft = ServerDraft(name="csi", transport=Transport.HTTP, url="https://mcp.example.invalid")
+    with pytest.raises(GatewayError, match=r"stdio servers only"):
+        gw.save_server(draft, new=False)
+
+
+def test_removing_a_server(gw: LinkedGateway, root: Path) -> None:
+    gw.remove_server("csi")
+    assert _servers(root) == {}
+    with pytest.raises(GatewayError, match=r"no server section"):
+        gw.remove_server("csi")
+
+
+def test_a_change_to_the_file_since_it_was_read_is_refused(gw: LinkedGateway, root: Path) -> None:
+    current = settings.read_settings(root / "harness.toml")
+    (root / "harness.toml").write_text(TOML + "\n# changed by hand\n", encoding="utf-8")
+    with pytest.raises(settings.SettingsConflictError):
+        settings.remove_server(current, "csi")  # the harness's rule, which the gateway relies on (it reads first)
+    gw.remove_server("csi")  # the gateway reads the file again for each change
+    assert _servers(root) == {}
+
+
+@pytest.mark.parametrize(
+    ("call", "words"),
+    [
+        (lambda gw: gw.set_server_secret("csi", "ALPHA", "value"), "server secrets are not supported yet"),
+        (lambda gw: gw.declare_tool("csi", "tool", ToolEffect.READ, Confirm.NEVER), "reviewed edit to the profile"),
+        (lambda gw: gw.pin_fingerprint("csi"), "reviewed edit to the profile"),
+        (lambda gw: gw.set_server_toolsets("csi", ("x",)), "reviewed edit to the profile"),
+        (lambda gw: gw.set_server_enabled("csi", False), "no switch"),
+        (lambda gw: gw.request_stop("run_x", StopMode.CANCEL), "cannot cancel"),
+        (lambda gw: gw.retry_step("run_x", "s1"), "not linked"),
+        (lambda gw: gw.take_over("run_x", "s1"), "not linked"),
+        (lambda gw: gw.release_point("point", "record"), "no release exists in phase 1"),
+    ],
+)
+def test_what_the_harness_does_not_support_is_refused_in_words(
+    gw: LinkedGateway, call: Callable[[LinkedGateway], object], words: str
+) -> None:
+    with pytest.raises(GatewayError, match=words):
+        call(gw)
+
+
+def test_testing_an_unknown_server_is_refused(gw: LinkedGateway) -> None:
+    with pytest.raises(GatewayError, match=r"no server section"):
+        gw.test_server("nope")
+
+
+# ---- providers and keys ----------------------------------------------------------------------------------------------
+
+
+def test_a_key_goes_to_the_credential_store_and_never_to_the_file(
+    gw: LinkedGateway, root: Path, store: MemoryStore
+) -> None:
+    gw.set_key("model_a", "test-only-key")
+    assert key_status(store, "model_a_key") == "key present"
+    assert "test-only-key" not in (root / "harness.toml").read_text(encoding="utf-8")
+    assert [p.key_stored for p in gw.providers() if p.name == "model_a"] == [True]
+    gw.delete_key("model_a")
+    assert key_status(store, "model_a_key") == "key absent"
+
+
+def test_editing_a_provider(gw: LinkedGateway, root: Path) -> None:
+    draft = ProviderDraft(
+        name="model_a",
+        kind=ProviderKind.OPENAI_COMPATIBLE,
+        base_url="https://llm2.example.invalid/v1",
+        model="model-b",
+        model_version="2",
+        request_timeout_ms=20000,
+        max_output_tokens=1000,
+    )
+    gw.save_provider(draft, new=False)
+    config = runs.load_providers(runs.production_services(), runs.load_config(root / "harness.toml"))
+    assert config.llm is not None
+    assert (config.llm.base_url, config.llm.model, config.llm.key_ref) == (
+        "https://llm2.example.invalid/v1",
+        "model-b",
+        "model_a_key",  # the key's name is kept; the key itself is never in the file
+    )
+
+
+def test_an_anthropic_style_provider_is_refused_until_the_spec_names_it(gw: LinkedGateway) -> None:
+    draft = ProviderDraft(
+        name="model_a",
+        kind=ProviderKind.ANTHROPIC_COMPATIBLE,
+        base_url="https://llm.example.invalid/v1",
+        model="m",
+        model_version="1",
+        request_timeout_ms=1000,
+        max_output_tokens=10,
+    )
+    with pytest.raises(GatewayError, match=r"OpenAI-compatible"):
+        gw.save_provider(draft, new=False)
+
+
+def test_assigning_a_provider_to_the_language_model_role(gw: LinkedGateway, root: Path) -> None:
+    gw.assign_role(ProviderRole.LLM, "model_a")  # already there: nothing changes and nothing fails
+    assert gw.decisions().llm_provider == "model_a"
+
+
+def test_local_only_is_written(gw: LinkedGateway, root: Path) -> None:
+    gw.set_local_only(True)
+    assert gw.decisions().local_only is True
+
+
+def test_a_server_that_attaches_to_a_running_program_says_so_before_the_test(gw: LinkedGateway, root: Path) -> None:
+    section = load_servers_config(root / "harness.toml").servers["csi"]
+    refusal = server_probe.attach_refusal(section)
+    assert refusal == server_probe.ATTACH_REFUSAL  # a CSI section attaches (the harness's rule is the oracle)
+    [entry] = [s for s in gw.servers() if s.name == "csi"]
+    assert entry.test_note == refusal
+    with pytest.raises(GatewayError, match=r"cannot be tested from here"):
+        gw.test_server("csi")
+
+
+# ---- no credential from harness.toml reaches the interface (reviewer's finding 1) -----------------------------------
+
+HIDDEN_VALUE = "hidden-value-shown-nowhere"
+HIDDEN_TOML = TOML.replace(
+    'args = ["--disable-script"]',
+    f'args = ["--disable-script", "--api-key={HIDDEN_VALUE}", "--token", "{HIDDEN_VALUE}", "https://u:{HIDDEN_VALUE}@host.invalid/x"]\n'
+    f'env = {{ ALPHA = "{HIDDEN_VALUE}", PLAIN = "{HIDDEN_VALUE}" }}',
+)
+
+
+@pytest.fixture
+def hidden_root(tmp_path: Path) -> Path:
+    folder = tmp_path / "sws"
+    folder.mkdir()
+    (folder / "harness.toml").write_text(HIDDEN_TOML, encoding="utf-8")
+    return folder
+
+
+def test_env_values_and_credential_args_never_reach_a_server_entry(hidden_root: Path, store: MemoryStore) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(hidden_root)}, credentials=store)
+    [entry] = gw.servers()
+    assert entry.env == {}  # names only: every value of harness.toml may be a credential
+    assert set(entry.env_set) == {"ALPHA", "PLAIN"}
+    assert (entry.args, entry.arg_count) == ((), 5)  # no argument value in a listed entry, only how many
+    assert HIDDEN_VALUE not in repr(entry)
+    assert HIDDEN_VALUE not in repr(gw.server("csi"))
+    assert HIDDEN_VALUE not in repr(gw.settings())
+
+
+def test_saving_the_editor_unchanged_keeps_every_stored_value_byte_identical(
+    hidden_root: Path, store: MemoryStore
+) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(hidden_root)}, credentials=store)
+    before = load_servers_config(hidden_root / "harness.toml").servers["csi"]
+    [entry] = gw.servers()
+    draft = ServerDraft(
+        name=entry.name,
+        transport=entry.transport,
+        command=entry.command,
+        args=(),  # never revealed in this editor
+        env=dict.fromkeys(entry.env_set, ""),  # as shown: names only
+        keep_env=entry.env_set,
+        keep_args=True,
+        toolsets=entry.toolsets,
+        program=entry.program,
+    )
+    gw.save_server(draft, new=False)
+    after = load_servers_config(hidden_root / "harness.toml").servers["csi"]
+    assert dict(after.env) == dict(before.env)
+    assert after.args == before.args
+
+
+def test_a_retyped_value_replaces_only_that_variable(hidden_root: Path, store: MemoryStore) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(hidden_root)}, credentials=store)
+    [entry] = gw.servers()
+    draft = ServerDraft(
+        name=entry.name,
+        transport=entry.transport,
+        command=entry.command,
+        args=(),
+        env={"ALPHA": "", "PLAIN": "new"},
+        keep_env=("ALPHA",),
+        keep_args=True,
+        toolsets=entry.toolsets,
+    )
+    gw.save_server(draft, new=False)
+    after = load_servers_config(hidden_root / "harness.toml").servers["csi"]
+    assert dict(after.env) == {"ALPHA": HIDDEN_VALUE, "PLAIN": "new"}
+
+
+async def test_the_server_editor_shows_names_only_and_its_save_keeps_the_values(
+    hidden_root: Path, store: MemoryStore
+) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(hidden_root)}, credentials=store)
+    before = (hidden_root / "harness.toml").read_text(encoding="utf-8")
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/connectors/csi")
+        field = user.find(marker="server-env").elements.pop()
+        assert isinstance(field, ValueElement)
+        assert HIDDEN_VALUE not in str(field.value)
+        await user.should_not_see(marker="server-args")  # arguments are shown only on request
+        user.find(marker="server-save").click()
+        await user.should_not_see("refused")
+    after = load_servers_config(hidden_root / "harness.toml").servers["csi"]
+    assert dict(after.env) == {"ALPHA": HIDDEN_VALUE, "PLAIN": HIDDEN_VALUE}
+    assert after.args == load_servers_config_text(before).servers["csi"].args
+    assert HIDDEN_VALUE in before
+
+
+def load_servers_config_text(text: str) -> ServersConfig:
+    return servers_config(tomllib.loads(text))
+
+
+async def test_the_editor_shows_arguments_only_on_request_and_keeps_them(hidden_root: Path, store: MemoryStore) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(hidden_root)}, credentials=store)
+    before = load_servers_config(hidden_root / "harness.toml").servers["csi"].args
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/connectors/csi")
+        await user.should_not_see(marker="server-args")  # nothing of the arguments until the engineer asks
+        user.find(marker="server-args-show").click()
+        await user.should_see(marker="server-args")
+        field = user.find(marker="server-args").elements.pop()
+        assert isinstance(field, ValueElement)
+        assert HIDDEN_VALUE not in str(field.value)  # this file's arguments all name a credential: still masked
+        user.find(marker="server-save").click()
+        await user.should_not_see("refused")
+    assert load_servers_config(hidden_root / "harness.toml").servers["csi"].args == before
+    assert HIDDEN_VALUE not in applog.as_text(applog.memory().entries())
+
+
+def test_argument_values_stay_out_of_every_view_and_log_before_and_after_a_reveal(
+    tmp_path: Path, store: MemoryStore
+) -> None:
+    folder = tmp_path / "pws"
+    folder.mkdir()
+    toml = TOML.replace(
+        'args = ["--disable-script"]',
+        f'args = ["--disable-script", "{HIDDEN_VALUE}", "--header", "Authorization: Bearer {HIDDEN_VALUE}x"]',
+    )
+    (folder / "harness.toml").write_text(toml, encoding="utf-8")
+    gw = LinkedGateway({"ENG_WORKSPACE": str(folder)}, credentials=store)
+
+    def nowhere() -> None:
+        for shown in (gw.servers(), gw.server("csi"), gw.settings()):
+            assert HIDDEN_VALUE not in repr(shown)
+        assert HIDDEN_VALUE not in applog.as_text(applog.memory().entries())
+        with pytest.raises(GatewayError):
+            diagnostics(gw)  # the linked gateway does not build the diagnostics file yet, so nothing can leak there
+
+    nowhere()
+    [entry] = gw.servers()
+    assert (entry.args, entry.arg_count) == ((), 4)
+    revealed = gw.reveal_server_args("csi")  # the engineer pressed show for this one server
+    assert revealed[:3] == ("--disable-script", HIDDEN_VALUE, "--header")  # a positional value is shown on request
+    assert HIDDEN_VALUE not in revealed[3]  # an argument naming a credential stays masked even then
+    nowhere()  # the reveal is held by the editor only: never cached, logged or written
+
+
+def test_a_save_after_a_reveal_keeps_every_unchanged_argument_byte_identical(
+    tmp_path: Path, store: MemoryStore
+) -> None:
+    folder = tmp_path / "rws"
+    folder.mkdir()
+    toml = TOML.replace(
+        'args = ["--disable-script"]',
+        f'args = ["--disable-script", "{HIDDEN_VALUE}", "--header", "Authorization: Bearer {HIDDEN_VALUE}x"]',
+    )
+    (folder / "harness.toml").write_text(toml, encoding="utf-8")
+    gw = LinkedGateway({"ENG_WORKSPACE": str(folder)}, credentials=store)
+    before = load_servers_config(folder / "harness.toml").servers["csi"]
+    revealed = gw.reveal_server_args("csi")
+    [entry] = gw.servers()
+    draft = ServerDraft(
+        name="csi",
+        transport=entry.transport,
+        command=entry.command,
+        args=revealed,  # as revealed, the masked one included
+        args_shown=revealed,
+        toolsets=entry.toolsets,
+    )
+    gw.save_server(draft, new=False)
+    assert load_servers_config(folder / "harness.toml").servers["csi"].args == before.args
+
+
+# ---- the engineer's profile and the default mode (#787) -----------------------------------------------------------
+
+
+def test_save_profile_writes_the_engineers_name_into_the_engine_section(gw: LinkedGateway, root: Path) -> None:
+    gw.save_profile("A Engineer", "")
+    assert runs.load_config(root / "harness.toml").engine.engineer == "A Engineer"  # read back by the harness
+    assert _engine_table(root).get("engineer") == "A Engineer"
+    assert gw.profile().name == "A Engineer"
+    assert gw.profile().role == ""
+
+
+def test_save_profile_refuses_a_role_because_the_harness_keeps_the_name_only(gw: LinkedGateway, root: Path) -> None:
+    gw.save_profile("A Engineer", "")
+    with pytest.raises(GatewayError, match=r"harness keeps the engineer'?s name only"):
+        gw.save_profile("B Engineer", "checker")
+    assert gw.profile().name == "A Engineer"  # nothing of the refused save reached the file
+    assert runs.load_config(root / "harness.toml").engine.engineer == "A Engineer"
+
+
+def test_save_profile_with_an_empty_name_removes_the_engineer_key(gw: LinkedGateway, root: Path) -> None:
+    gw.save_profile("A Engineer", "")
+    gw.save_profile("", "")
+    assert runs.load_config(root / "harness.toml").engine.engineer is None
+    assert "engineer" not in _engine_table(root)
+    assert gw.profile().name == ""
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [(PermissionMode.TRIAL, "work_on_copy"), (PermissionMode.PRODUCTION, "approve_each_write")],
+)
+def test_set_default_mode_writes_the_harness_mode_behind_the_interface_mode(
+    gw: LinkedGateway, root: Path, mode: PermissionMode, expected: str
+) -> None:
+    assert runs.interface_run_settings(mode.value)[0].value == expected  # the harness's own mapping (the oracle)
+    gw.set_default_mode(mode)
+    assert _raw_default_mode(root) == expected
+    assert runs.load_config(root / "harness.toml").engine.default_mode == expected
+    assert _view_default_mode_raw(gw.settings()) == ""  # a mode the interface can show needs no raw name
+
+
+def test_set_default_mode_refuses_the_dry_run(gw: LinkedGateway, root: Path) -> None:
+    with pytest.raises(GatewayError, match=r"dry_run"):
+        gw.set_default_mode(PermissionMode.DRY_RUN)
+    assert _raw_default_mode(root) == ""  # nothing was written
+
+
+def test_no_interface_mode_ever_writes_autonomous_logged_as_the_default(gw: LinkedGateway, root: Path) -> None:
+    for mode in PermissionMode:
+        with suppress(GatewayError):  # a refused mode writes nothing; the assertion below is the point either way
+            gw.set_default_mode(mode)
+        assert _raw_default_mode(root) != "autonomous_logged"
+    assert runs.load_config(root / "harness.toml").engine.default_mode != "autonomous_logged"
+    before = _raw_default_mode(root)
+    gw.save_profile("A Engineer", "")  # saving the profile never changes the default mode either
+    assert _raw_default_mode(root) == before
+    assert _raw_default_mode(root) != "autonomous_logged"
+
+
+def test_settings_exposes_an_autonomous_logged_default_by_name_and_reading_changes_nothing(
+    tmp_path: Path, store: MemoryStore
+) -> None:
+    gw, folder = _autonomous_gateway(tmp_path, store)
+    before = (folder / "harness.toml").read_bytes()
+    assert _view_default_mode_raw(gw.settings()) == "autonomous_logged"
+    assert (folder / "harness.toml").read_bytes() == before
+
+
+async def test_opening_settings_with_an_autonomous_logged_default_leaves_the_file_unchanged(
+    tmp_path: Path, store: MemoryStore
+) -> None:
+    gw, folder = _autonomous_gateway(tmp_path, store)
+    before = (folder / "harness.toml").read_bytes()
+    assert _view_default_mode_raw(gw.settings()) == "autonomous_logged"
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/settings")
+        await user.should_see(marker="default-mode")
+    assert (folder / "harness.toml").read_bytes() == before
+
+
+def test_save_profile_keeps_an_existing_autonomous_logged_default_mode(tmp_path: Path, store: MemoryStore) -> None:
+    gw, folder = _autonomous_gateway(tmp_path, store)
+    gw.save_profile("A Engineer", "")
+    assert _raw_default_mode(folder) == "autonomous_logged"
+    assert runs.load_config(folder / "harness.toml").engine.default_mode == "autonomous_logged"
+    assert gw.profile().name == "A Engineer"
+
+
+async def test_the_settings_page_says_the_default_mode_sets_the_permission_mode_only(
+    root: Path, store: MemoryStore
+) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/settings")
+        await user.should_see(marker="default-mode-note")
+
+
+async def test_a_linked_server_page_offers_no_control_the_harness_always_refuses(
+    root: Path, store: MemoryStore
+) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+    [entry] = gw.servers()
+    assert entry.reviewed_edits_only is True  # secrets, declarations and pins are reviewed edits, not settings
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/connectors/csi")
+        await user.should_see(marker="server-reviewed-note")
+        for marker in ("server-pin", "secret-name", "secret-value"):
+            await user.should_not_see(marker=marker)
+
+
+async def test_a_server_path_keeps_its_order_in_a_right_to_left_page(root: Path, store: MemoryStore) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+    [entry] = gw.servers()
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="ar"))) as user:
+        await user.open("/connectors/csi")
+        await user.should_see(ltr(entry.command))  # isolated left to right: the leading slash stays first
+
+
+# ---- gateway capabilities: what the screens may offer ----------------------------------------------------------------
+
+
+def test_the_demo_gateways_capabilities_offer_every_server_control() -> None:
+    capabilities = _capabilities(DemoGateway())
+    assert _field(capabilities, "check_all_servers") is True
+    assert _field(capabilities, "enable_servers") is True
+    assert _field(capabilities, "remote_servers") is True
+
+
+def test_the_linked_gateways_capabilities_offer_no_server_control(gw: LinkedGateway) -> None:
+    capabilities = _capabilities(gw)
+    assert _field(capabilities, "check_all_servers") is False
+    assert _field(capabilities, "enable_servers") is False
+    assert _field(capabilities, "remote_servers") is False
+
+
+async def test_a_linked_app_hides_the_server_controls_the_harness_does_not_offer(
+    root: Path, store: MemoryStore
+) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+    [entry] = gw.servers()
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/connectors")
+        await user.should_not_see(marker="top-check")
+        await user.should_not_see(LABELS["test_all"]["en"])
+        await user.should_not_see(marker=f"enable-{entry.name}")
+
+
+async def test_a_linked_server_editor_offers_only_the_stdio_transport(root: Path, store: MemoryStore) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/connectors/csi")
+        await user.should_see(LABELS["server.stdio"]["en"])
+        await user.should_not_see(LABELS["server.http"]["en"])
+        await user.should_not_see(LABELS["server.sse"]["en"])
+
+
+async def test_a_demo_server_editor_still_offers_the_remote_transports() -> None:
+    demo = DemoGateway()
+    entry = demo.servers()[0]
+    async with user_simulation(root=build_root(UiContext(gateway=demo, lang="en"))) as user:
+        await user.open(f"/connectors/{entry.name}")
+        await user.should_see(LABELS["server.http"]["en"])
+        await user.should_see(LABELS["server.sse"]["en"])
