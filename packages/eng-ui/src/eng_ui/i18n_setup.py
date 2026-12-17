@@ -440,8 +440,10 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     ),
     "setup.not_available": _l("غير متاح", "Not available"),
     "setup.dry_run_why": _l(
-        "التشغيل دون كتابة غير متاح: كل أوضاع المحرك تكتب، على نسخة أو في الملف بعد موافقتك",
-        "Dry run is not available: every mode of the harness writes, to a copy or to the file after your approval",
+        "التشغيل دون كتابة غير متاح: كل أوضاع المحرك تكتب، على نسخة أو في الملف بعد موافقتك؛ "
+        "استعمل التشغيل التجريبي على نسخة، فلا يُمسّ ملفك",
+        "Dry run is not available: every mode of the harness writes, to a copy or to the file after your approval; "
+        "use Trial on a copy, which leaves your file untouched",
     ),
     "setup.template": _l("القالب", "Template"),
     "setup.template_hint": _l("آخر قالب استعملته يأتي أولًا", "The template you used last comes first"),

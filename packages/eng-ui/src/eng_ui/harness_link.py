@@ -3376,13 +3376,14 @@ class LinkedGateway(NotLinkedGateway):
         return tuple(m for m in PermissionMode if _harness_maps(m))
 
     def stop_modes(self) -> tuple[StopMode, ...]:
-        """The harness pauses a run at its next safe point (spec 0006 4.4.8); it has no cancel."""
+        """The one stop the screen offers: at the run's next safe point (spec 0006 4.4.8). A cancel is that same stop
+        (`request_stop`), so the screen shows one button worded as a stop at a safe point, not two that do the same."""
         return (StopMode.PAUSE,)
 
     def request_stop(self, run_id: str, mode: StopMode) -> None:
-        """Ask the run to pause at its next safe point; the harness writes ``stop.json`` only while the run is live."""
-        if mode is not StopMode.PAUSE:
-            raise GatewayError("the harness cannot cancel a run; pause it at a safe point instead")
+        """Stop the run at its next safe point, for a pause and for a cancel alike (lane 22, decided for v1): the step
+        that is running finishes, nothing is undone, and the run can be resumed or left as it is. The harness writes
+        ``stop.json`` only while the run is live."""
         try:
             workspace = runs.open_workspace(self._environ)
             outcome = runs.request_stop(workspace, run_id, self._services.clock, by=self.STOP_ORIGIN)
