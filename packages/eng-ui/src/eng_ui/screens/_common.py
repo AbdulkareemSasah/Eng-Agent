@@ -147,7 +147,8 @@ def button(
     icon: str | None = None,
     small: bool = False,
 ) -> ui.button:
-    b = ui.button(text, on_click=on_click, icon=icon).props("unelevated no-caps")
+    # color=None: no Quasar colour class, whose `bg-primary` would paint every kind as the primary button
+    b = ui.button(text, on_click=on_click, icon=icon, color=None).props("unelevated no-caps")
     b.classes(f"eng-btn-{kind}" + (" eng-btn-small" if small else ""))
     return b
 

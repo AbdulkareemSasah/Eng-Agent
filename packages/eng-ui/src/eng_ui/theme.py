@@ -179,6 +179,8 @@ a { color: var(--eng-blue); text-decoration: none; }
 .eng-session:hover, .eng-session.is-active { background: var(--eng-surface-2); }
 .eng-session.is-active { border-inline-end-color: var(--eng-coral); }
 .eng-side-runs { min-height: 0; overflow-y: auto; flex: 1 1 auto; }
+.eng-session > .q-label, .eng-session .ellipsis { max-width: 100%; }
+.eng-side-runs { overflow-x: hidden; }
 .eng-settings-nav { width: 232px; flex: none; position: sticky; top: 0; padding-inline-end: 12px;
   border-inline-end: 1px solid var(--eng-border); }
 .eng-settings-body { min-width: 0; }
