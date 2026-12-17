@@ -481,6 +481,7 @@ def reply_parts(reply: AgentReply) -> dict[str, object]:
         "result": reply.result,
         "next_step": reply.next_step,
         **{name: list(getattr(reply, name)) for name in _REPLY_LISTS},
+        "compacted": reply.compacted,
     }
 
 
@@ -502,6 +503,7 @@ def reply_from_parts(parts: dict[str, object] | None) -> AgentReply | None:
         wrote=items("wrote"),
         unread=items("unread"),
         read=items("read"),
+        compacted=folded if isinstance(folded := parts.get("compacted"), int) else 0,
     )
 
 
@@ -546,6 +548,8 @@ def agent_rest(ctx: UiContext, reply: AgentReply, project: str = "") -> None:
                 _draft_chip(ctx, draft, project, n)
     if reply.next_step:
         _say(f"{ctx.tr('conv.r.next')} {reply.next_step}").mark("agent-next")
+    if reply.compacted:  # a long conversation: the older turns are kept as one line each, the stated facts exactly
+        _say(ctx.tr("agent.compacted", n=reply.compacted), muted=True).classes("eng-small").mark("agent-compacted")
 
 
 def _draft_chip(ctx: UiContext, draft: str, project: str, n: int) -> None:

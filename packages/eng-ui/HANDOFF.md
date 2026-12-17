@@ -518,6 +518,15 @@ Quantities, alternatives, Revit warnings, SAFE settlement and the tool-call oplo
 
 ## decided for v1, owner may change
 
+Lane 24, the reply in the thread (`screens/thread_cards.py`):
+
+- A long conversation says so: each turn carries `compacted`, the number of earlier turns the project memory holds as
+  one line each (the harness's own count, `AgentTurn.compacted`), and the reply shows one quiet line saying the
+  stated facts and decisions are kept exactly. No line while nothing is shortened.
+- A run's reply redraws only when the run's state, steps or open requests change (a two-second check of `run()`);
+  `run_summary` is asked only on a redraw. A refusal of `run_summary` other than "not linked" shows as one muted line
+  beside the fixed sentences; "not linked" shows nothing extra.
+
 Lane 22, the conversation's context layer (`eng_harness.agent`):
 
 - Project folders: an empty folder is a normal start. Everything the system writes goes under `<project>/.eng`:

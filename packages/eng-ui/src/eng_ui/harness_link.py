@@ -1591,6 +1591,7 @@ def _reply_view(turn: agent.AgentTurn) -> AgentReply:
         proposal=_proposal_view(turn.proposal) if turn.proposal is not None else None,
         unread=tuple(turn.unread),
         read=tuple(turn.read),
+        compacted=turn.compacted,
     )
 
 
