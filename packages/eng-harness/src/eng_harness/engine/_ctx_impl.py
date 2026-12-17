@@ -44,7 +44,7 @@ from eng_harness.ctx import (
 from eng_harness.engine import _approvals, _decide, _modes, _promote, _resources, _steps
 from eng_harness.engine._codec import decode, decode_summary
 from eng_harness.engine._guard import block_code, engine_work, enter_block_code
-from eng_harness.engine._invariants import _ANALYSE, SiblingBoard
+from eng_harness.engine._invariants import _ANALYSE, SiblingBoard, in_parallel_child
 from eng_harness.engine._replay import Recorded, ReplayIndex
 from eng_harness.journal import Event, EventType, JournalWriter
 from eng_harness.journal import _events as ev
@@ -513,12 +513,21 @@ class Ctx:
         re-checked against that binding just before it is made (AC55) and obeys its items and expiry (AC56). A
         rejected approval is returned, not raised.
 
+        A `SIGN_OFF` is asked only when no other request of the run is open: outside `ctx.parallel` a run asks one
+        thing at a time, so one asked inside a parallel child is refused before any step is recorded (amendment lane
+        22, decision 9).
+
         Raises:
-            BlockRuleViolation: `preview` is no `Preview`. AwaitingApproval: no valid answer yet.
+            BlockRuleViolation: `preview` is no `Preview`, or a `SIGN_OFF` is asked inside `ctx.parallel`.
+            AwaitingApproval: no valid answer yet.
             ContractError: a stale reference in the preview, or a bound model that is not open.
         """
         if not isinstance(preview, Preview):
             raise errors.BlockRuleViolation("the preview of ctx.approve must be a Preview")
+        if kind == ApprovalKind.SIGN_OFF and in_parallel_child():
+            raise errors.BlockRuleViolation(
+                "a sign-off is asked only outside ctx.parallel, when no other request of the run is open"
+            )
         return await _steps.step(lambda path: self._approved(path, title, preview, kind))
 
     async def _approved(

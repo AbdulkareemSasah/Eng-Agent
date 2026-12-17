@@ -1363,6 +1363,11 @@ explicitly (contract `ResultStore`, `Clock`, `IdSource`).
 - **Pause.** `answer(wait=...)` returning `None` raises `Pause` (`run_paused`, reason `awaiting_approval`); the process
   returns `RunOutcome(status=PAUSED)` and a later `resume` replays to the request and asks the port again.
 - `kind` = `CHANGE_SET`, `PROMOTION`, `SIGN_OFF` (P11; an approved sign-off also appends `signed_off`), `INFO`.
+  A `SIGN_OFF` is asked only when no other request of the run is open: outside `ctx.parallel` a run asks one thing at
+  a time, so `ctx.approve(..., kind=SIGN_OFF)` inside a `ctx.parallel` child (or a block such a child runs) raises
+  `BlockRuleViolation` before any step is recorded (amendment lane 22, decision 9; decided by the coordinator under the
+  owner's delegation of 2026-12-17, the owner may reverse it). A recorded journal replays unchanged: no shipped
+  workflow asks a sign-off inside `ctx.parallel`.
 
 #### 4.9.1 Input requests, choices and engineer-tier decisions
 
