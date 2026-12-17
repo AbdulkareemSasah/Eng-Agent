@@ -152,7 +152,7 @@ filtered for IM006 only, and was wrong. Gate steps are reported from their full 
 
 ## The linked gateway, method by method
 
-51 served, 7 refused in words, 40 not linked (of 98); the item is docs/linking.md's.
+52 served, 7 refused in words, 39 not linked (of 98); the item is docs/linking.md's.
 
 | Method | Item | Linked | Note |
 |---|---|---|---|
@@ -165,9 +165,9 @@ filtered for IM006 only, and was wrong. Gate steps are reported from their full 
 | `audit` | 24 | served | journal events, safe fields only |
 | `settings` | 4 | served |  |
 | `design_basis` | 3 | served |  |
-| `report_html` | 12, 13 | not linked |  |
-| `previews` | 12 | not linked |  |
-| `preview` | 12 | not linked |  |
+| `report_html` | 12, 13 | served | the report the harness wrote, or why there is none |
+| `previews` | 12 | not linked | the harness has no export result kind yet (item 12) |
+| `preview` | 12 | not linked | the harness has no export result kind yet (item 12) |
 | `start_run` | 1 | served |  |
 | `run_modes` | 1 | served | dry run hidden (ADR-0007) |
 | `stop_modes` | 1 | served |  |
@@ -254,6 +254,8 @@ filtered for IM006 only, and was wrong. Gate steps are reported from their full 
 | `export_settings` | 23 | not linked |  |
 | `import_settings` | 23 | not linked |  |
 | `about` | 24 | served |  |
+
+Quantities, alternatives, Revit warnings, SAFE settlement and the tool-call oplog have no public payload model in the harness yet, so `run_engineering` shows them as absent.
 
 ## Where things are
 
