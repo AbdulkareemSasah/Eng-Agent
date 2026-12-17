@@ -314,9 +314,7 @@ def test_a_change_to_the_file_since_it_was_read_is_refused(gw: LinkedGateway, ro
 @pytest.mark.parametrize(
     ("call", "words"),
     [
-        (lambda gw: gw.set_server_secret("csi", "ALPHA", "value"), "server secrets are not supported yet"),
         (lambda gw: gw.declare_tool("csi", "tool", ToolEffect.READ, Confirm.NEVER), "reviewed edit to the profile"),
-        (lambda gw: gw.pin_fingerprint("csi"), "reviewed edit to the profile"),
         (lambda gw: gw.set_server_toolsets("csi", ("x",)), "has no toolsets setting"),
         (lambda gw: gw.request_stop("run_x", StopMode.CANCEL), "cannot cancel"),
         (lambda gw: gw.release_point("point", "record"), "no decision point"),  # v1: a real point releases
@@ -345,6 +343,168 @@ def test_switching_a_server_off_writes_enabled_false_and_on_removes_the_key(gw: 
     gw.set_server_enabled("csi", False)
     with pytest.raises(GatewayError, match="switched off"):
         gw.test_server("csi")
+
+
+_SECRET_VALUE = "-".join(("screen", "secret", "value"))  # built from parts, as the file's other test values are
+
+
+def test_a_server_secret_goes_to_the_store_and_only_its_name_to_the_file(
+    gw: LinkedGateway, root: Path, store: MemoryStore
+) -> None:
+    gw.set_server_secret("csi", "LICENSE_TOKEN", _SECRET_VALUE)
+    assert store.keys == {"server/csi/LICENSE_TOKEN": _SECRET_VALUE}  # the value, in the credential store only
+    text = (root / "harness.toml").read_text(encoding="utf-8")
+    assert "LICENSE_TOKEN" in text  # the name, in the file
+    assert _SECRET_VALUE not in text
+    entry = gw.server("csi")
+    assert entry is not None
+    assert (entry.secret_env, entry.secrets_stored) == (("LICENSE_TOKEN",), ("LICENSE_TOKEN",))
+    gw.delete_server_secret("csi", "LICENSE_TOKEN")
+    assert store.keys == {}
+    entry = gw.server("csi")
+    assert entry is not None
+    assert entry.secret_env == ()
+    assert "secret_env" not in (root / "harness.toml").read_text(encoding="utf-8")
+
+
+def test_a_secret_name_already_in_env_is_refused_and_nothing_is_stored(
+    gw: LinkedGateway, root: Path, store: MemoryStore
+) -> None:
+    draft = ServerDraft(
+        name="csi",
+        transport=Transport.STDIO,
+        command="/opt/other/csi",
+        args=("--disable-script",),
+        env={"MODE": "1"},
+    )
+    gw.save_server(draft, new=False)
+    with pytest.raises(GatewayError, match="either plain or secret"):
+        gw.set_server_secret("csi", "MODE", _SECRET_VALUE)
+    with pytest.raises(GatewayError, match="not a valid variable name"):
+        gw.set_server_secret("csi", "bad name", _SECRET_VALUE)
+    with pytest.raises(GatewayError, match="enter the value"):
+        gw.set_server_secret("csi", "OTHER_TOKEN", "  ")
+    with pytest.raises(GatewayError, match="no server section"):
+        gw.set_server_secret("nope", "OTHER_TOKEN", _SECRET_VALUE)
+    assert store.keys == {}  # every refusal stored nothing
+    assert _SECRET_VALUE not in (root / "harness.toml").read_text(encoding="utf-8")
+
+
+_GENERIC_TOML = """
+[servers.gen]
+adapter = "generic-mcp"
+command = "/opt/gen"
+client_grace_s = 5
+build = { version = "0.1.0" }
+host_key = "gen"
+profile = "test_fake"
+
+[servers.gen.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 30
+"""
+
+
+def _generic_root(tmp_path: Path) -> Path:
+    folder = tmp_path / "gen-ws"
+    folder.mkdir()
+    (folder / "harness.toml").write_text(_GENERIC_TOML, encoding="utf-8")
+    return folder
+
+
+def _stub_probe(monkeypatch: pytest.MonkeyPatch, fingerprint: str = "f" * 64) -> list[str]:
+    """The server probe stubbed at the gateway's boundary: it lists one tool and starts nothing."""
+    from eng_harness.server_probe import RoleProbe, ServerProbe
+
+    started: list[str] = []
+
+    def probe(
+        workspace: object, config: object, name: str, *, timeout_s: float, credentials: object = None
+    ) -> ServerProbe:
+        started.append(name)
+        return ServerProbe(name, "generic-mcp", (RoleProbe("main", ("tool_a",), fingerprint, None, "matches"),))
+
+    monkeypatch.setattr("eng_ui.harness_link.server_probe.probe_server", probe)
+    return started
+
+
+def test_pinning_writes_the_live_fingerprint_and_a_switched_off_server_is_refused(
+    tmp_path: Path, store: MemoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _generic_root(tmp_path)
+    started = _stub_probe(monkeypatch)
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+    gw.pin_fingerprint("gen")
+    assert started == ["gen"]  # the server was started once, as test_server starts it
+    text = (root / "harness.toml").read_text(encoding="utf-8")
+    assert f'tool_fingerprint_pin = "{"f" * 64}"' in text
+    entry = gw.server("gen")
+    assert entry is not None
+    assert entry.pinned_fingerprint == "f" * 64
+    gw.set_server_enabled("gen", False)
+    with pytest.raises(GatewayError, match="switched off"):
+        gw.pin_fingerprint("gen")
+    assert started == ["gen"]  # the refusal started nothing
+
+
+def _set_field(user: Any, marker: str, value: str) -> None:
+    element = user.find(marker=marker).elements.pop()
+    assert isinstance(element, ValueElement)
+    element.value = value
+
+
+async def _settle() -> None:
+    for _ in range(5):
+        await asyncio.sleep(0.01)
+
+
+async def test_the_connectors_card_stores_and_deletes_a_secret_without_showing_it(
+    root: Path, store: MemoryStore
+) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/connectors")
+        await user.should_see(marker="secrets-csi")
+        _set_field(user, "secret-name-csi", "LICENSE_TOKEN")
+        _set_field(user, "secret-value-csi", _SECRET_VALUE)
+        user.find(marker="secret-store-csi").click()
+        await _settle()
+        assert store.keys == {"server/csi/LICENSE_TOKEN": _SECRET_VALUE}
+        assert _SECRET_VALUE not in (root / "harness.toml").read_text(encoding="utf-8")
+        await user.should_not_see(_SECRET_VALUE)  # the value is never rendered
+        cleared = user.find(marker="secret-value-csi").elements.pop()
+        assert isinstance(cleared, ValueElement)
+        assert cleared.value == ""  # the field cleared as soon as the value was stored
+        entry = gw.server("csi")
+        assert entry is not None
+        assert (entry.secret_env, entry.secrets_stored) == (("LICENSE_TOKEN",), ("LICENSE_TOKEN",))
+        await user.should_see(marker="secret-csi-LICENSE_TOKEN")
+        user.find(marker="secret-delete-csi-LICENSE_TOKEN").click()
+        await _settle()
+        assert store.keys == {}
+        entry = gw.server("csi")
+        assert entry is not None
+        assert entry.secret_env == ()
+
+
+async def test_the_connectors_card_pins_the_current_tools_behind_a_confirm(
+    tmp_path: Path, store: MemoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _generic_root(tmp_path)
+    _stub_probe(monkeypatch)
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/connectors")
+        assert len(user.find(LABELS["server.pin_none"]["en"]).elements) >= 1  # behind Details, before any pin
+        user.find(marker="pin-gen").click()
+        await user.should_see("Pin the fingerprint of the tools gen serves now")
+        user.find(marker="confirm-yes").click()
+        await _settle()
+        assert f'tool_fingerprint_pin = "{"f" * 64}"' in (root / "harness.toml").read_text(encoding="utf-8")
+        entry = gw.server("gen")
+        assert entry is not None
+        assert entry.pinned_fingerprint == "f" * 64
+        assert len(user.find("f" * 64).elements) >= 1  # the pin, behind Details, never in a headline
 
 
 _ETABS_TOML = f"""
@@ -857,7 +1017,7 @@ async def test_a_linked_server_page_offers_no_control_the_harness_always_refuses
 ) -> None:
     gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
     [entry] = gw.servers()
-    assert entry.reviewed_edits_only is True  # secrets, declarations and pins are reviewed edits, not settings
+    assert entry.reviewed_edits_only is True  # tool declarations are reviewed edits, not settings
     async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
         await user.open("/connectors/csi")
         await user.should_see(marker="server-reviewed-note")

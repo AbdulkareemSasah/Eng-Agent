@@ -18,7 +18,7 @@ import threading
 import time
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import closing
+from contextlib import closing, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import PackageNotFoundError, version
@@ -55,6 +55,7 @@ from eng_harness.providers import (
     LLMProviderConfig,
     ProvidersConfig,
     key_status,
+    server_secret_key_ref,
 )
 from eng_harness.runs import EngineerPorts, StartRequest
 from eng_harness.servers import ConfigError, ServerConfig, load_servers_config
@@ -678,10 +679,38 @@ def _apply_toolsets(table: dict[str, Any], adapter: str, chosen: Sequence[str], 
     )
 
 
-def _server(name: str, section: ServerConfig) -> ServerEntry:
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _packaged_fingerprint(section: ServerConfig) -> str:
+    """The fingerprint the packaged allowlist or profile pins for this adapter; "" when none can be read."""
+    try:
+        if section.adapter == "generic-mcp":
+            profile = doctor._doctor_profile(section.profile)
+            return profile.fingerprint if profile is not None else ""
+        allowlist = doctor._doctor_allowlist(section.adapter)
+        return allowlist.tool_fingerprint if allowlist is not None else ""
+    except Exception:  # a load with several products or routes pins none the card can name
+        return ""
+
+
+def _secret_stored(store: CredentialStore | None, name: str, variable: str) -> bool:
+    """Whether `variable`'s value is in the credential store (the value itself is never returned here)."""
+    if store is None:
+        return False
+    try:
+        secret = store.get(server_secret_key_ref(name, variable))
+    except ProviderError, ValueError:
+        return False
+    return secret is not None and bool(secret.get_secret_value())
+
+
+def _server(name: str, section: ServerConfig, credentials: CredentialStore | None = None) -> ServerEntry:
     """A `[servers.<name>]` section for the screens: no value of `env` and no argument is ever copied here (any of
     them may be a credential kept in harness.toml); the names of the set variables and the number of arguments are.
-    The arguments are shown only by `reveal_server_args`, on the engineer's request."""
+    The arguments are shown only by `reveal_server_args`, on the engineer's request. Secret values likewise never
+    reach here: only their names (`secret_env`), which of them are stored, the section's fingerprint pin and the
+    packaged fingerprint (for the Details expander) are carried."""
     return ServerEntry(
         name=name,
         transport=Transport.STDIO,  # the harness runs stdio servers only (ADR-0038)
@@ -690,6 +719,10 @@ def _server(name: str, section: ServerConfig) -> ServerEntry:
         args=(),
         env={},
         env_set=tuple(section.env),
+        secret_env=tuple(section.secret_env),
+        secrets_stored=tuple(v for v in section.secret_env if _secret_stored(credentials, name, v)),
+        pinned_fingerprint=section.tool_fingerprint_pin or "",
+        packaged_fingerprint=_packaged_fingerprint(section),
         args_hidden=bool(section.args),
         arg_count=len(section.args),
         testable=section.enabled and server_probe.attach_refusal(section) is None,
@@ -1419,7 +1452,9 @@ class LinkedGateway(NotLinkedGateway):
     role, and `set_local_only`, plus the decision points' writes (lane 18 D3): `release_point` and
     `return_to_shadow` (the owner's release in `[decisions.shadow_released]`, verified again at each run) and
     `set_point_policy` (a stricter-only override in `[decisions.point_policies]`); `set_server_secret`,
-    `declare_tool` and `pin_fingerprint` refuse in words what the harness does not support, and the shell
+    `delete_server_secret` (the value in the credential store, its name in the section's `secret_env`) and
+    `pin_fingerprint` (the live tool list's fingerprint written as the section's pin), while `declare_tool`
+    still refuses in words what the harness does not support, and the shell
     reads: `profile`, `connection` and `reconnect`,
     `decisions` and `settings` from `harness.toml`, `notices` from the open
     requests of readable runs with its read marks and prefs kept in memory here, and `setup_state`; the projects
@@ -2121,7 +2156,7 @@ class LinkedGateway(NotLinkedGateway):
             raise GatewayError(str(exc)) from exc
         shown = []
         for name, section in config.servers.items():
-            entry = _server(name, section)
+            entry = _server(name, section, self._credentials)
             last = self._tested.get(name)
             if last is not None and replace(last, state=entry.state, checked_at=None, error="") == entry:
                 entry = last  # the last test this session, while the section is unchanged
@@ -2374,11 +2409,77 @@ class LinkedGateway(NotLinkedGateway):
         except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
 
+    def _section_named(self, name: str) -> tuple[Any, ServerConfig]:
+        """The loaded config and one section; a refusal in words when there is no such section."""
+        path = self._config_path()
+        if path is None:
+            raise GatewayError(f"there is no server section {name!r}")
+        try:
+            config = load_servers_config(path)
+        except ConfigError as exc:
+            raise GatewayError(str(exc)) from exc
+        section = config.servers.get(name)
+        if section is None:
+            raise GatewayError(f"there is no server section {name!r}")
+        return config, section
+
     def set_server_secret(self, name: str, variable: str, value: str) -> None:
-        """Refused: server secrets are not supported yet; the harness reads server variables from the file only."""
-        raise GatewayError(
-            "server secrets are not supported yet: the harness reads server variables from harness.toml only"
-        )
+        """Store a server secret's value in the credential store and its name in `[servers.<name>] secret_env`.
+
+        The value goes only to the store, under `server/<name>/<variable>`; the file records the name alone, and
+        the value never reaches a screen, log or message again. A variable already in the section's plain `env`
+        is refused: a variable is either plain or secret, never both.
+        """
+        _, section = self._section_named(name)
+        variable = variable.strip()
+        if not _ENV_NAME.fullmatch(variable):
+            raise GatewayError(f"{variable}: not a valid variable name")
+        if not value.strip():
+            raise GatewayError("enter the value")
+        if "\r" in value or "\n" in value:
+            raise GatewayError("the value must be on one line")
+        if variable.upper() in {key.upper() for key in section.env}:
+            raise GatewayError(
+                f"{variable} is already a plain variable of {name!r} (in env): "
+                "a variable is either plain or secret, never both"
+            )
+        key_ref = server_secret_key_ref(name, variable)
+        try:
+            self._credentials.set(key_ref, SecretStr(value))
+        except (ProviderError, ValueError) as exc:
+            raise GatewayError(str(exc)) from exc
+        try:
+            settings.save_server_secret_name(self._read_settings(), name, variable)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            with suppress(ProviderError, ValueError):  # best effort: never leave the stored value nameless on purpose
+                self._credentials.delete(key_ref)
+            raise GatewayError(str(exc)) from exc
+        self._tested.pop(name, None)
+
+    def delete_server_secret(self, name: str, variable: str) -> None:
+        """Delete a server secret from the credential store and its name from `[servers.<name>] secret_env`."""
+        key_ref = server_secret_key_ref(name, variable)
+        try:
+            self._credentials.delete(key_ref)
+        except (ProviderError, ValueError) as exc:
+            raise GatewayError(str(exc)) from exc
+        path = self._config_path()
+        if path is not None:
+            try:
+                section = load_servers_config(path).servers.get(name)
+            except ConfigError as exc:
+                raise GatewayError(str(exc)) from exc
+            if section is not None and variable in section.secret_env:
+                try:
+                    settings.remove_server_secret_name(self._read_settings(), name, variable)
+                except (
+                    settings.SettingsRefusedError,
+                    settings.SettingsConflictError,
+                    ConfigError,
+                    runs.ContractError,
+                ) as exc:
+                    raise GatewayError(str(exc)) from exc
+        self._tested.pop(name, None)
 
     def declare_tool(self, name: str, tool: str, effect: ToolEffect, confirm: Confirm) -> None:
         """Refused: a tool declaration is a reviewed edit to the server's profile file, not a setting."""
@@ -2393,22 +2494,12 @@ class LinkedGateway(NotLinkedGateway):
         except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
 
-    def pin_fingerprint(self, name: str) -> None:
-        """Refused: a new fingerprint pin is a reviewed edit to the profile file, never written from here."""
-        raise GatewayError(_PROFILE_REFUSAL)
+    def _probe_once(self, name: str) -> tuple[Any, ServerConfig, server_probe.ServerProbe]:
+        """Start server `name` once and list its tools, as `test_server` does; refused in words when it may not run.
 
-    def test_server(self, name: str) -> ServerEntry:
-        """Start the server once, list its tools and compare their pin; only ever run when this is called."""
-        path = self._config_path()
-        if path is None:
-            raise GatewayError(f"there is no server section {name!r}")
-        try:
-            config = load_servers_config(path)
-        except ConfigError as exc:
-            raise GatewayError(str(exc)) from exc
-        section = config.servers.get(name)
-        if section is None:
-            raise GatewayError(f"there is no server section {name!r}")
+        A switched-off server is refused here exactly as `test_server` refused it, before any process starts.
+        """
+        config, section = self._section_named(name)
         if not section.enabled:
             raise GatewayError(f"server {name!r} is switched off (enabled = false); switch it on to test it")
         if (refusal := server_probe.attach_refusal(section)) is not None:
@@ -2418,15 +2509,41 @@ class LinkedGateway(NotLinkedGateway):
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
         try:
-            probe = _without_running_loop(lambda: server_probe.probe_server(workspace, config, name, timeout_s=60))
+            probe = _without_running_loop(
+                lambda: server_probe.probe_server(workspace, config, name, timeout_s=60, credentials=self._credentials)
+            )
         except server_probe.ServerProbeRefusedError as exc:
             raise GatewayError(str(exc)) from exc
         except (ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
+        return config, section, probe
+
+    def pin_fingerprint(self, name: str) -> None:
+        """Pin the fingerprint of the tools the server serves now: start it once, then write that fingerprint.
+
+        The start is `test_server`'s own (a switched-off server is refused in the same words, before anything
+        starts); the fingerprint written is the probe's over the listed tools, recorded by the harness's writer
+        as the section's `tool_fingerprint_pin`, which then replaces the packaged fingerprint in the build
+        check and in doctor.
+        """
+        _, _, probe = self._probe_once(name)
+        fingerprint = next((role.fingerprint for role in probe.roles if role.fingerprint), "")
+        if not fingerprint:
+            detail = next((role.detail for role in probe.roles if role.detail), "")
+            raise GatewayError(detail or f"{name!r} gave no tool list to pin: test the server first")
+        try:
+            settings.save_server_fingerprint_pin(self._read_settings(), name, fingerprint)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        self._tested.pop(name, None)
+
+    def test_server(self, name: str) -> ServerEntry:
+        """Start the server once, list its tools and compare their pin; only ever run when this is called."""
+        _, section, probe = self._probe_once(name)
         connected = bool(probe.roles) and all(role.tools and not role.drifted for role in probe.roles)
         error = "" if connected else next((role.detail for role in probe.roles if role.detail), "")
         tested = replace(
-            _server(name, section),
+            _server(name, section, self._credentials),
             state=ConnState.CONNECTED if connected else ConnState.ERROR,
             checked_at=datetime.now(UTC),
             error=error,

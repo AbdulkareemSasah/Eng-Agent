@@ -87,14 +87,16 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "server.command": _l("الأمر (مسار مطلق)", "Command (absolute path)"),
     "server.args": _l("الوسائط، واحدة في كل سطر", "Arguments, one per line"),
     "server.reviewed_edits": _l(
-        "القيم السرية للخادم وتصريحات أدواته وبصمته المثبّتة تعديلات مراجَعة على ملف تعريف الخادم، لا إعدادات؛ "
-        "لا تغيّرها هذه الصفحة. القيم السرية للخوادم غير مدعومة بعد في المحرك.",
-        "A server's secret values, tool declarations and pinned fingerprint are reviewed edits to its profile file, "
-        "not settings; this page does not change them. Server secrets are not supported by the harness yet.",
+        "إعلانات أدوات الخادم تعديلات مراجَعة على ملف تعريف الخادم، لا إعدادات؛ لا تغيّرها هذه الصفحة. "
+        "القيم السرية وتثبيت البصمة يُغيَّران من بطاقة الخادم في صفحة الخوادم.",
+        "A server's tool declarations are reviewed edits to its profile file, not settings; this page does not "
+        "change them. Secret values and the fingerprint pin are changed from the server's card on the servers page.",
     ),
     "server.reviewed_hint": _l(
-        "لا تكتب مفتاحًا أو كلمة مرور هنا: القيم السرية للخوادم غير مدعومة بعد.",
-        "Do not write a key or password here: server secrets are not supported yet.",
+        "لا تكتب مفتاحًا أو كلمة سر هنا: أضف القيمة السرية تحت «القيم السرية» "
+        "في بطاقة هذا الخادم، حيث تذهب إلى مخزن المفاتيح.",
+        "Do not write a key or password here: add a secret value under Secret values on this server's card, "
+        "where it goes to the credential store.",
     ),
     "server.env_hidden": _l(
         "قيم المتغيرات لا تُعرض: المتغير المذكور باسمه فقط يحتفظ بقيمته المحفوظة، واكتب NAME=value لتغييرها",
@@ -148,6 +150,21 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "server.fingerprint": _l("بصمة الأدوات", "Tool fingerprint"),
     "server.pinned": _l("المثبّتة", "Pinned"),
     "server.pin": _l("تثبيت البصمة الحالية", "Pin the current fingerprint"),
+    "server.pin_current": _l("تثبيت الأدوات الحالية", "Pin current tools"),
+    "server.pin_q": _l(
+        "تثبيت بصمة الأدوات التي يقدّمها {name} الآن في harness.toml؟ سيستعملها فحص البناء وفحص النظام "
+        "بدل البصمة المعبّأة.",
+        "Pin the fingerprint of the tools {name} serves now in harness.toml? The build check and doctor "
+        "will use it instead of the packaged fingerprint.",
+    ),
+    "server.packaged": _l("المعبّأة", "Packaged"),
+    "server.pin_none": _l("لا تثبيت مضبوط؛ تُستعمل البصمة المعبّأة", "No pin is set; the packaged fingerprint is used"),
+    "server.pin_matches": _l("التثبيت يطابق البصمة المعبّأة", "The pin matches the packaged fingerprint"),
+    "server.pin_differs": _l("التثبيت يختلف عن البصمة المعبّأة", "The pin differs from the packaged fingerprint"),
+    "server.pin_no_packaged": _l(
+        "تعذّرت قراءة البصمة المعبّأة لهذا المحوّل", "No packaged fingerprint could be read for this adapter"
+    ),
+    "server.secret_missing": _l("غير محفوظة", "Not stored"),
     "server.drifted": _l("تغيّرت الأدوات منذ التثبيت", "Tools changed since pinning"),
     "tool.declare": _l("إعلان", "Declare"),
     "tool.refused": _l("مرفوضة: تنفيذ حر", "Refused: free execution"),

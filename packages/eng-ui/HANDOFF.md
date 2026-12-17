@@ -246,6 +246,16 @@ the owner may reverse it.
   missing item linking to its Settings page. Start is enabled only when `start_refusal` (the harness's own
   `check_start` and the checks before it) returns nothing; its refusal is shown in words. A server test result is
   kept for the session only.
+- Server secrets (lane 18 D4): a secret value lives only in the system credential store, under
+  `server/<section>/<variable>`; `harness.toml` records the variable's name alone in the section's `secret_env`.
+  At launch the harness reads each stored value into the server's environment, and a missing one refuses the
+  launch naming the variable, never a value. On the `/connectors` card the names show as stored or missing, the
+  value is typed into a password field that clears on store, and is never shown again.
+- The fingerprint pin (lane 18 D4): "Pin current tools" on the `/connectors` card starts the server once as a
+  test does and writes the fingerprint of the tools it serves as the section's `tool_fingerprint_pin`.
+  That pin replaces the packaged allowlist fingerprint in the build check and in doctor's tool-list rows, and
+  doctor says the pin is in use. The card's Details expander shows the pin beside the packaged fingerprint and
+  whether the two match; a switched-off server is refused in the same words as for testing.
 
 ## Trying the linked app
 
@@ -278,7 +288,7 @@ answer (saved in the run folder), and previews (none yet, since the harness expo
 
 What says "not linked" (or is refused in words): team presets beyond single, quantities,
 restoring a revision, cancel (the harness only pauses), dry run (every
-permission mode of the harness writes), server secrets, tool declarations and fingerprint pinning (reviewed edits),
+permission mode of the harness writes), tool declarations (reviewed edits),
 and testing all servers at once. The table below lists every method.
 
 Before your first run, mind this:
@@ -292,7 +302,7 @@ Before your first run, mind this:
 
 ## The linked gateway, method by method
 
-90 served, 7 refused in words, 1 not linked (of 98); the item is docs/linking.md's.
+93 served, 5 refused in words, 0 not linked (of 98); the item is docs/linking.md's.
 
 | Method | Item | Linked | Note |
 |---|---|---|---|
@@ -333,12 +343,12 @@ Before your first run, mind this:
 | `remove_server` | 4 | served |  |
 | `reveal_server_args` | 4 | served | on Show arguments only |
 | `set_server_enabled` | 4 | served | the `enabled` switch; off writes `enabled = false`, on removes the key |
-| `set_server_secret` | 5 | refused in words |  |
-| `delete_server_secret` | 5 | not linked |  |
+| `set_server_secret` | 5 | served | value in the credential store (`server/<section>/<variable>`), name only in `secret_env`; a name already in `env` is refused |
+| `delete_server_secret` | 5 | served | deletes the stored value and removes the name from `secret_env` |
 | `test_server` | 4 | served | on the button only; attach-mode servers refused before any process |
 | `declare_tool` | 4, 21 | refused in words |  |
 | `set_server_toolsets` | 21 | served | written the way the adapter keeps them; `core` stays on; a server with no toolsets setting is refused in words |
-| `pin_fingerprint` | 4 | refused in words |  |
+| `pin_fingerprint` | 4 | served | starts the server once as `test_server` does, writes its live tool-list fingerprint as `tool_fingerprint_pin`; a switched-off server is refused as for testing |
 | `check_servers` | 8, 21 | refused in words | each server is tested from its own page |
 | `programs` | 4 | served | eng_ui.hosts, this computer only |
 | `scan_programs` | 4 | served | eng_ui.hosts, this computer only |
