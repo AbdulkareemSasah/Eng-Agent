@@ -152,7 +152,7 @@ filtered for IM006 only, and was wrong. Gate steps are reported from their full 
 
 ## The linked gateway, method by method
 
-49 served, 7 refused in words, 42 not linked (of 98); the item is docs/linking.md's.
+51 served, 7 refused in words, 40 not linked (of 98); the item is docs/linking.md's.
 
 | Method | Item | Linked | Note |
 |---|---|---|---|
@@ -180,12 +180,12 @@ filtered for IM006 only, and was wrong. Gate steps are reported from their full 
 | `attach_file` | 9 | not linked |  |
 | `answer_reconcile` | 9 | not linked |  |
 | `sign_off` | 2 | served | bound to the hash shown; exceptions refused in words |
-| `set_default_mode` | 4 | not linked |  |
+| `set_default_mode` | 4 | served | work_on_copy or approve_each_write only (ADR-0007) |
 | `open_workspace` | 20 | not linked |  |
 | `profile` | 4 | served |  |
-| `save_profile` | 4 | not linked |  |
+| `save_profile` | 4 | served | the name only; a role is refused in words |
 | `setup_state` | 4 | served |  |
-| `finish_setup` | 4 | not linked |  |
+| `finish_setup` | 4 | not linked | no field in harness.toml |
 | `doctor` | 24 | served | eng_harness.doctor with no_servers |
 | `servers` | 21 | served | variable names only, no argument value |
 | `server` | 21 | served | variable names only, no argument value |
@@ -215,10 +215,10 @@ filtered for IM006 only, and was wrong. Gate steps are reported from their full 
 | `decisions` | 4 | served |  |
 | `assign_role` | 4 | served | only the role that already holds it; moving refused in words |
 | `set_local_only` | 4 | served |  |
-| `set_point_policy` | 4 | not linked |  |
+| `set_point_policy` | 4 | not linked | no field in harness.toml: policies live in the workflows |
 | `release_point` | 4 | refused in words |  |
 | `return_to_shadow` | 4 | not linked |  |
-| `run_engineering` | 13 | served | kinds with a payload model; absent kinds absent |
+| `run_engineering` | 13 | served | kinds with a payload model, copied; absent kinds absent; statuses as given |
 | `restore_revision` | 14 | not linked |  |
 | `usage` | 15 | not linked |  |
 | `prices` | 15 | not linked |  |
