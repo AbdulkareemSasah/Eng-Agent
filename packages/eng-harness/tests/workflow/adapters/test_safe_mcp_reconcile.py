@@ -82,7 +82,9 @@ async def _open(tmp_path: Path, run: str, ids: SeededIdSource, manager: ServerMa
 
 def _last_op_id(control: Path, tool: str) -> str:
     """The `op_id` of the last call of `tool` the fake answered."""
-    return next(entry for entry in reversed(case.safe_calls(control)) if entry["tool"] == tool)["op_id"]
+    op_id = next(entry for entry in reversed(case.safe_calls(control)) if entry["tool"] == tool)["op_id"]
+    assert isinstance(op_id, str)
+    return op_id
 
 
 def _error_result(code: str, **fields: Any) -> dict[str, Any]:

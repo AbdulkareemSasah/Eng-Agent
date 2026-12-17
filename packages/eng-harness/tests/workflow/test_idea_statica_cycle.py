@@ -290,7 +290,7 @@ def test_packaged_map_stops_at_ig2_gap_before_write(tmp_path: Path) -> None:
             with pytest.raises(NotImplementedGap) as caught:
                 await port.call(
                     "idea_set_load_effects",
-                    {**cast(dict[str, JsonValue], rig.plan), "model": copy_key},
+                    {**rig.plan, "model": copy_key},
                     op_id="op-packaged",
                     model=copy_key,
                 )

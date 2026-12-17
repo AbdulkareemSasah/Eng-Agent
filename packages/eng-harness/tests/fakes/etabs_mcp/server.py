@@ -2580,20 +2580,22 @@ def _read_table(args: dict[str, Any]) -> dict[str, Any]:
     # Lane 9 server-side filters (real `_ROW_FILTER_COLUMNS`): a named filter whose column the table lacks
     # is INVALID_ARGUMENT; matching is stripped and case-insensitive.
     for name, label, candidates in _READ_TABLE_FILTERS:
-        wanted = args.get(name)
-        if wanted is None:
+        filter_value = args.get(name)
+        if filter_value is None:
             continue
         lowered = [c.strip().lower() for c in columns]
-        index = next((lowered.index(c) for c in candidates if c in lowered), None)
-        if index is None:
+        filter_index = next((lowered.index(c) for c in candidates if c in lowered), None)
+        if filter_index is None:
             raise FakeError(
                 "INVALID_ARGUMENT",
-                f"Table {table_name!r} has no {label} column to filter {name}={wanted!r}; "
+                f"Table {table_name!r} has no {label} column to filter {name}={filter_value!r}; "
                 f"available columns: {columns}.",
                 hint="Omit the filter or request the full table without field projection.",
             )
-        target = str(wanted).strip().lower()
-        rows = [row for row in rows if str(row[index] if index < len(row) else "").strip().lower() == target]
+        target = str(filter_value).strip().lower()
+        rows = [
+            row for row in rows if str(row[filter_index] if filter_index < len(row) else "").strip().lower() == target
+        ]
     fields = table.get("fields")
     if fields is None:
         column_units: dict[str, str] | None = dict.fromkeys(columns, "")
