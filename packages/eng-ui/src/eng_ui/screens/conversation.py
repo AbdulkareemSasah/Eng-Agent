@@ -32,7 +32,7 @@ from eng_ui.gateway import (
     SetupQuestion,
     WorkflowOption,
 )
-from eng_ui.screens._common import button, go, is_not_linked, note, notify_error
+from eng_ui.screens._common import basis_label, button, go, is_not_linked, note, notify_error
 from eng_ui.screens.home import project_notes
 from eng_ui.screens.thread_cards import agent_reply, reply_from_parts, reply_parts, run_key, run_reply
 
@@ -182,6 +182,7 @@ def _setup(ctx: UiContext, conv: Conversation, refresh: Callable[[], object]) ->
     proposal = _proposal(ctx, conv)
     if proposal is None:
         return
+    conv = ctx.conversations.get(conv.conversation_id) or conv  # settled answers were just recorded on it
     agent_spoke = any(m.role == "app" for m in conv.messages)  # its reply already says why no model read it
     if proposal.understood:
         ui.label(proposal.understood).classes("eng-body").props('dir="auto"').mark("conv-understood")
@@ -275,7 +276,9 @@ def _summary(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh:
         for missing in _missing_values(ctx, conv, proposal):  # asked each run: typed by the engineer, never filled in
             with ui.row().classes("w-full items-center no-wrap gap-2"):
                 box = (
-                    ui.input(missing.label + (f" ({missing.unit})" if missing.unit else ""))
+                    ui.input(
+                        basis_label(ctx, missing.name, missing.label) + (f" ({missing.unit})" if missing.unit else "")
+                    )
                     .props("outlined dense")
                     .classes("col")
                     .mark(f"conv-value-{missing.name}")
@@ -438,14 +441,20 @@ def _proposal_key(conv: Conversation) -> ProposalKey:
 
 def _proposal(ctx: UiContext, conv: Conversation) -> RunProposal | None:
     """The run setup proposal for this message and these answers: read once (it may call the language model), then
-    kept, so a redraw never asks the model again."""
+    kept, so a redraw never asks the model again. Answers the proposal itself settled (the model read the
+    message, or a default) are recorded on the conversation, so the summary and Start read the same answers
+    the questions were settled from; an answer the engineer already gave (or cleared) is kept as it is."""
     key = _proposal_key(conv)
     if key not in _PROPOSALS:
         found = _safe(lambda: ctx.gateway.propose_run(conv.request, _setup_answers(conv)))
         if found is None:
             return None
         _PROPOSALS[key] = found
-    return _PROPOSALS[key]
+    proposal = _PROPOSALS[key]
+    for setup_key, value in proposal.settled.items():
+        if setup_key not in conv.answers and value:
+            ctx.conversations.answer(conv.conversation_id, setup_key, value)
+    return proposal
 
 
 def _prefetch(ctx: UiContext, conversation_id: str) -> None:

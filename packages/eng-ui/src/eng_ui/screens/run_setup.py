@@ -28,6 +28,7 @@ from eng_ui.gateway import (
 from eng_ui.projects import FileKind
 from eng_ui.screens._common import (
     badge,
+    basis_label,
     button,
     card,
     clickable,
@@ -87,7 +88,7 @@ def _basis(
             for v in sec.values:
                 with ui.row().classes("w-full items-center no-wrap gap-3").mark(f"value-{v.name}"):
                     with ui.column().classes("gap-0 col"):
-                        ui.label(v.label).classes("eng-body")
+                        ui.label(basis_label(ctx, v.name, v.label)).classes("eng-body")
                         if v.minimum is not None:
                             ui.label(ctx.tr("input.min", v=f"{v.minimum:g}")).classes("eng-small eng-subtle")
                     badge(ctx.tr(f"source.{v.source}"), _SOURCE_STATE.get(v.source, "idle"))

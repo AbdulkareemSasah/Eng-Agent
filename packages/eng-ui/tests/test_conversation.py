@@ -10,7 +10,7 @@ from nicegui.testing.user import User
 
 from eng_ui.context import UiContext
 from eng_ui.conversations import ConversationStore
-from eng_ui.gateway import SETUP_KEYS, AgentReply, GatewayError
+from eng_ui.gateway import SETUP_KEYS, AgentReply, GatewayError, RunProposal
 
 pytestmark = pytest.mark.anyio
 
@@ -76,6 +76,45 @@ async def test_clicking_the_suggestions_then_start_starts_a_run_in_the_thread(us
     run_id = conv.run_id
     assert run_id
     assert ctx.gateway.run(run_id) is not None
+
+
+async def test_answers_settled_by_the_proposal_are_recorded_and_start_uses_them(
+    user: User, ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The model read the sentence and settled workflow, model file and mode itself (basis still asked):
+    # those answers must be recorded on the conversation, or the summary shows blanks and Start does nothing.
+    settled = {"workflow": "model_edit_cycle", "model_file": "C:/p/tower.EDB", "basis": "template", "mode": "trial"}
+    monkeypatch.setattr(
+        ctx.gateway,
+        "propose_run",
+        lambda text, answers: RunProposal(
+            understood="",
+            workflow_id="model_edit_cycle",
+            template_id="blank@0.1.0",
+            questions=(),
+            by_model=True,
+            settled=settled,
+        ),
+    )
+    await user.open("/")
+    await _say(user, "صمم القواعد")
+    conv_id = ctx.conversations.all()[0].conversation_id
+    await user.open(f"/c/{conv_id}")
+    await _settle()
+    conv = ctx.conversations.get(conv_id)
+    assert conv is not None
+    assert conv.answers["model_file"] == "C:/p/tower.EDB"
+    assert conv.answers["mode"] == "trial"
+    await user.should_see(marker="conv-summary")
+    for name in [n.removeprefix("conv-value-") for n in _value_markers(user)]:
+        user.find(marker=f"conv-value-{name}").type("1")
+        user.find(marker=f"conv-value-use-{name}").click()
+        await _settle()
+    user.find(marker="conv-start").click()
+    await _settle()
+    conv = ctx.conversations.get(conv_id)
+    assert conv is not None
+    assert conv.run_id  # Start started a run with the settled answers
 
 
 async def test_change_reopens_one_question(user: User, ctx: UiContext) -> None:

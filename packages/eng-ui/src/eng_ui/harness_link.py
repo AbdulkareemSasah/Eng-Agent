@@ -200,6 +200,7 @@ _POINT_MODULES: tuple[tuple[object, str], ...] = (
     (_edit_points, "model_edit_cycle"),
     (_column_points, "column_design"),
 )
+_MODEL_SUFFIXES = frozenset({".edb", ".fdb", ".sdb", ".rvt", ".ideacon"})  # the model files a folder may hold
 
 
 def _point_catalog() -> tuple[tuple[DecisionPoint, DecisionPolicy, str], ...]:
@@ -1042,13 +1043,37 @@ class _BasisSetupPort:
 
 
 def _default_run_input(services: runs.RunServices) -> Callable[[str, str], Mapping[str, JsonValue]]:
-    """The default run input: the first model-file field of the workflow named with the model file, else nothing."""
+    """The default run input: the first model-file field of the workflow named with the model file, else nothing.
+
+    A workflow with a second model-file field (the footing design's SAFE model) names it when the model file's
+    folder holds exactly one other model file of a different kind: the folder's own contents, never a guess
+    between several. With none or several, the field stays unset and the workflow simply does not cross-check.
+    """
 
     def build(workflow_id: str, model_file: str) -> Mapping[str, JsonValue]:
         if not model_file:
             return {}
         fields = runs.model_file_fields(runs.workflow_for_start(services, workflow_id))
-        return {fields[0]: model_file} if fields else {}
+        if not fields:
+            return {}
+        given: dict[str, JsonValue] = {fields[0]: model_file}
+        if len(fields) == 2:
+            folder = Path(model_file).parent
+            siblings = (
+                [
+                    str(path)
+                    for path in folder.iterdir()
+                    if path.is_file()
+                    and path.suffix.lower() in _MODEL_SUFFIXES
+                    and path.suffix.lower() != Path(model_file).suffix.lower()
+                    and path != Path(model_file)
+                ]
+                if folder.is_dir()
+                else []
+            )
+            if len(siblings) == 1:
+                given[fields[1]] = siblings[0]
+        return given
 
     return build
 
@@ -1584,6 +1609,7 @@ def _proposal_view(proposal: runs.RunSetupProposal) -> RunProposal:
         ),
         by_model=proposal.by_model,
         model_note=proposal.note,
+        settled={q.key: q.answer for q in proposal.questions if q.answer},
     )
 
 

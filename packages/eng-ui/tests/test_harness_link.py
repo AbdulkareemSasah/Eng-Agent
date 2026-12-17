@@ -33,7 +33,14 @@ from eng_ui.gateway import (
     Transport,
 )
 from eng_ui.gateways import select_gateway
-from eng_ui.harness_link import LinkedGateway, _input_fields, _shadow_suggestions, _when
+from eng_ui.harness_link import (
+    LinkedGateway,
+    _default_run_input,
+    _input_fields,
+    _proposal_view,
+    _shadow_suggestions,
+    _when,
+)
 from eng_ui.hosts import Found
 
 
@@ -607,6 +614,40 @@ def test_a_completed_draft_run_is_done_not_waiting() -> None:
     assert _state(view("COMPLETED", True, ())) is RunState.DONE
     assert _state(view("COMPLETED", True, ("apr_1",))) is RunState.WAITING
     assert _state(view("PAUSED", None, ("ask_1",))) is RunState.WAITING
+
+
+def test_the_proposal_view_keeps_the_answers_it_settled() -> None:
+    # Answers settled without a click (the model read the message; the trial default) must reach the screen:
+    # the conversation records them and Start reads them, or Start can never start such a run.
+    from eng_harness.cli._proposal import ProposedQuestion, RunSetupProposal
+
+    proposal = RunSetupProposal(
+        understood="",
+        workflow="isolated_footing_design",
+        template="",
+        questions=(
+            ProposedQuestion("workflow", "", (), "isolated_footing_design"),
+            ProposedQuestion("model_file", "", (), "C:/p/tower.EDB"),
+            ProposedQuestion("basis", "", ()),
+            ProposedQuestion("mode", "", (), "trial"),
+        ),
+        by_model=True,
+    )
+    view = _proposal_view(proposal)
+    assert view.settled == {"workflow": "isolated_footing_design", "model_file": "C:/p/tower.EDB", "mode": "trial"}
+    assert [q.key for q in view.questions] == ["basis"]  # only what is still unknown is asked
+
+
+def test_the_default_run_input_names_the_one_sibling_cross_check_model(tmp_path: Path) -> None:
+    tower = tmp_path / "tower.EDB"
+    tower.write_bytes(b"synthetic test input")
+    build = _default_run_input(runs.production_services())
+    assert build("isolated_footing_design", str(tower)) == {"model": str(tower)}  # no sibling: no cross-check
+    safe = tmp_path / "footing.FDB"
+    safe.write_bytes(b"synthetic test input")
+    assert build("isolated_footing_design", str(tower)) == {"model": str(tower), "safe_model": str(safe)}
+    (tmp_path / "other.FDB").write_bytes(b"synthetic test input")
+    assert build("isolated_footing_design", str(tower)) == {"model": str(tower)}  # several: never a guess
 
 
 def test_shipped_workflows_carry_their_titles_in_both_languages() -> None:
