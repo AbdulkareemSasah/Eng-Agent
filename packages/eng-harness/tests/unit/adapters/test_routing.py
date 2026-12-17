@@ -535,6 +535,31 @@ def test_two_generic_sections_refused_at_config() -> None:
     assert "two sections of one adapter in one run are not specified" in str(raised.value)
 
 
+def test_two_generic_sections_one_disabled_are_accepted_at_config() -> None:
+    """D2: a switched-off section is left out as if absent, so it cannot make the enabled one a duplicate."""
+
+    def section(host_key: str, **extra: Any) -> dict[str, Any]:
+        return {
+            "adapter": "generic-mcp",
+            "command": sys.executable,
+            "args": [str(FAKE / "server.py")],
+            "client_grace_s": 5,
+            "max_restarts_per_run": 1,
+            "shutdown_grace_s": 5,
+            "build": {"version": "0.1.0"},
+            "host_key": host_key,
+            "profile": "test_fake",
+            "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 30}},
+            **extra,
+        }
+
+    validated = ServersConfig.model_validate(
+        {"servers": {"test": section("test"), "other": section("other", enabled=False)}}
+    )
+    assert validated.servers["other"].enabled is False
+    assert validated.servers["test"].enabled is True
+
+
 def _one_section_config() -> ServersConfig:
     """One minimal generic-mcp section over the generic fake (the single-section path of `build_ports`)."""
     return ServersConfig.model_validate(
@@ -600,6 +625,66 @@ def test_build_ports_single_section_keeps_single_path_types(
         assert sent == []
 
     anyio.run(body)
+
+
+def _one_disabled_section_config() -> ServersConfig:
+    """`_one_section_config` with its only section switched off."""
+    config = _one_section_config()
+    section = config.servers["test"].model_copy(update={"enabled": False})
+    return config.model_copy(update={"servers": {"test": section}})
+
+
+def test_build_ports_leaves_a_disabled_section_out_of_the_run(
+    tmp_path: Path,
+    store: ResultStore,
+    run_dir: Path,
+    clock: Clock,
+    ids: IdSource,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D2: `enabled = false` is left out as if absent: the enabled section alone wires the run (single path,
+    no routed ports), and the manager holds only it."""
+    from eng_harness.adapters.generic_mcp._hostport import GenericSessionHostPort
+
+    text = (FAKE / "profile.toml").read_text(encoding="utf-8")
+    monkeypatch.setattr(adapters, "_generic_profile_text", lambda _name: text, raising=False)
+    config = _one_section_config()
+    other = config.servers["test"].model_copy(update={"enabled": False, "host_key": "other"})
+    config = config.model_copy(update={"servers": {"test": config.servers["test"], "other": other}})
+    workspace = Workspace(root=tmp_path / "ws-build", classification=LocationClass.LOCAL)
+    ports = build_ports(
+        config, workspace, store, run_dir, clock, ids, lock_dir=tmp_path / "locks", files={"plan": Path("plan.dxf")}
+    )
+    assert isinstance(ports.host_port, GenericSessionHostPort)
+    assert not isinstance(cast(object, ports.tool_port), RoutedToolPort)
+    assert list(ports.servers._config.servers) == ["test"]
+
+
+def test_build_ports_refuses_a_run_whose_models_route_only_to_a_disabled_section(
+    tmp_path: Path,
+    store: ResultStore,
+    run_dir: Path,
+    clock: Clock,
+    ids: IdSource,
+) -> None:
+    """D2: models routed only to a switched-off section get today's claimed-by-none refusal; with no files
+    the refusal names the switch."""
+    workspace = Workspace(root=tmp_path / "ws-build", classification=LocationClass.LOCAL)
+    with pytest.raises(ConfigError) as unclaimed:
+        build_ports(
+            _one_disabled_section_config(),
+            workspace,
+            store,
+            run_dir,
+            clock,
+            ids,
+            lock_dir=tmp_path / "locks",
+            files={"plan": Path("plan.dxf")},
+        )
+    assert unclaimed.value.key == "files.plan"
+    assert "claimed by 0 server sections (none)" in str(unclaimed.value)
+    with pytest.raises(ConfigError, match="no server section is enabled"):
+        build_ports(_one_disabled_section_config(), workspace, store, run_dir, clock, ids, lock_dir=tmp_path / "locks")
 
 
 def _section(adapter: str, product: str = "") -> ServerConfig:

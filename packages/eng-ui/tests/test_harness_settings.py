@@ -2,6 +2,7 @@
 changes the harness does not support, refused with clear words. harness.toml read back by the harness is the oracle;
 no key ever reaches the file or the interface."""
 
+import asyncio
 import io
 import json
 import tomllib
@@ -213,8 +214,7 @@ def test_a_change_to_the_file_since_it_was_read_is_refused(gw: LinkedGateway, ro
         (lambda gw: gw.set_server_secret("csi", "ALPHA", "value"), "server secrets are not supported yet"),
         (lambda gw: gw.declare_tool("csi", "tool", ToolEffect.READ, Confirm.NEVER), "reviewed edit to the profile"),
         (lambda gw: gw.pin_fingerprint("csi"), "reviewed edit to the profile"),
-        (lambda gw: gw.set_server_toolsets("csi", ("x",)), "reviewed edit to the profile"),
-        (lambda gw: gw.set_server_enabled("csi", False), "no switch"),
+        (lambda gw: gw.set_server_toolsets("csi", ("x",)), "has no toolsets setting"),
         (lambda gw: gw.request_stop("run_x", StopMode.CANCEL), "cannot cancel"),
         (lambda gw: gw.release_point("point", "record"), "no release exists in phase 1"),
     ],
@@ -224,6 +224,94 @@ def test_what_the_harness_does_not_support_is_refused_in_words(
 ) -> None:
     with pytest.raises(GatewayError, match=words):
         call(gw)
+
+
+def test_switching_a_server_off_writes_enabled_false_and_on_removes_the_key(gw: LinkedGateway, root: Path) -> None:
+    gw.set_server_enabled("csi", False)
+    assert tomllib.loads((root / "harness.toml").read_text(encoding="utf-8"))["servers"]["csi"]["enabled"] is False
+    [entry] = gw.servers()
+    assert entry.enabled is False
+    assert not entry.testable
+    assert (root / "harness.toml.bak").is_file()
+    gw.set_server_enabled("csi", True)
+    assert "enabled" not in tomllib.loads((root / "harness.toml").read_text(encoding="utf-8"))["servers"]["csi"]
+    [entry] = gw.servers()
+    assert entry.enabled is True
+    with pytest.raises(GatewayError, match="no server section"):
+        gw.set_server_enabled("nope", False)
+    gw.set_server_enabled("csi", False)
+    with pytest.raises(GatewayError, match="switched off"):
+        gw.test_server("csi")
+
+
+_ETABS_TOML = f"""
+[servers.etabs_mcp]
+adapter = "etabs-mcp"
+command = "/opt/etabs-mcp"
+args = ["serve", "--toolsets", "core,read", "--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"]
+audit_log = false
+client_grace_s = 15
+build = {{ server_commit = "{"0" * 40}", uv_lock_sha256 = "{"1" * 64}", version = "1.2" }}
+host_key = "etabs_mcp"
+
+[servers.etabs_mcp.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 30
+"""
+
+
+@pytest.fixture
+def etabs_root(tmp_path: Path) -> Path:
+    folder = tmp_path / "etabs-ws"
+    folder.mkdir()
+    (folder / "harness.toml").write_text(_ETABS_TOML, encoding="utf-8")
+    return folder
+
+
+def test_toolsets_are_written_into_the_etabs_args_and_plans_is_refused(etabs_root: Path, store: MemoryStore) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(etabs_root)}, credentials=store)
+    [entry] = gw.servers()
+    assert entry.toolsets == ("core", "read")  # read from `--toolsets`, not the (absent) field
+    assert {name for name, _ in entry.toolset_counts} >= {"core", "loads"}  # the catalog lists them
+    gw.set_server_toolsets("etabs_mcp", ("loads",))
+    section = load_servers_config(etabs_root / "harness.toml").servers["etabs_mcp"]
+    assert "core,loads" in section.args  # core stays on although the choice did not name it
+    [entry] = gw.servers()
+    assert entry.toolsets == ("core", "loads")
+    with pytest.raises(GatewayError, match="plans"):
+        gw.set_server_toolsets("etabs_mcp", ("core", "plans"))
+    section = load_servers_config(etabs_root / "harness.toml").servers["etabs_mcp"]
+    assert "core,loads" in section.args  # the refusal wrote nothing
+
+
+async def test_the_connectors_card_switches_a_server_off_and_picks_its_toolsets(
+    etabs_root: Path, store: MemoryStore
+) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(etabs_root)}, credentials=store)
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/connectors")
+        await user.should_see(marker="enable-etabs_mcp")
+        await user.should_see(marker="toolset-loads-etabs_mcp")
+        # core is shown checked and locked on the card's picker
+        core = user.find(marker="toolset-core-etabs_mcp").elements.pop()
+        assert isinstance(core, ValueElement)
+        assert core.value is True
+        switch = user.find(marker="toolset-loads-etabs_mcp").elements.pop()
+        assert isinstance(switch, ValueElement)
+        switch.value = True
+        user.find(marker="toolsets-save-etabs_mcp").click()
+        for _ in range(5):
+            await asyncio.sleep(0.01)
+        section = load_servers_config(etabs_root / "harness.toml").servers["etabs_mcp"]
+        assert "core,loads,read" in section.args  # read was already on; loads joined it, core first
+        enable = user.find(marker="enable-etabs_mcp").elements.pop()
+        assert isinstance(enable, ValueElement)
+        enable.value = False
+        for _ in range(5):
+            await asyncio.sleep(0.01)
+        [entry] = gw.servers()
+        assert entry.enabled is False
+        await user.should_see(LABELS["conn.disabled"]["en"])
 
 
 def test_testing_an_unknown_server_is_refused(gw: LinkedGateway) -> None:
@@ -594,23 +682,21 @@ def test_the_demo_gateways_capabilities_offer_every_server_control() -> None:
     assert _field(capabilities, "remote_servers") is True
 
 
-def test_the_linked_gateways_capabilities_offer_no_server_control(gw: LinkedGateway) -> None:
+def test_the_linked_gateways_capabilities_offer_the_enable_switch_only(gw: LinkedGateway) -> None:
     capabilities = _capabilities(gw)
     assert _field(capabilities, "check_all_servers") is False
-    assert _field(capabilities, "enable_servers") is False
+    assert _field(capabilities, "enable_servers") is True
     assert _field(capabilities, "remote_servers") is False
 
 
-async def test_a_linked_app_hides_the_server_controls_the_harness_does_not_offer(
-    root: Path, store: MemoryStore
-) -> None:
+async def test_a_linked_app_hides_check_all_but_shows_the_enable_switch(root: Path, store: MemoryStore) -> None:
     gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
     [entry] = gw.servers()
     async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
         await user.open("/connectors")
         await user.should_not_see(marker="top-check")
         await user.should_not_see(LABELS["test_all"]["en"])
-        await user.should_not_see(marker=f"enable-{entry.name}")
+        await user.should_see(marker=f"enable-{entry.name}")
 
 
 async def test_a_linked_server_editor_offers_only_the_stdio_transport(root: Path, store: MemoryStore) -> None:

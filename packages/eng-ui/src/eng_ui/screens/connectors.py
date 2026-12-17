@@ -45,14 +45,29 @@ def _where(entry: ServerEntry) -> str:
     return entry.url if entry.transport.remote else entry.command
 
 
+def _toolset_switches(entry: ServerEntry, mark_suffix: str) -> dict[str, ui.switch]:
+    """One switch per toolset the server offers (from `entry.toolset_counts`); `core` is checked and locked."""
+    switches: dict[str, ui.switch] = {}
+    for name, count in entry.toolset_counts:
+        switch = ui.switch(f"{name} ({count})", value=name == "core" or name in entry.toolsets)
+        switch.props("dense").classes("eng-mono").mark(f"toolset-{name}{mark_suffix}")
+        if name == "core":
+            switch.disable()
+        switches[name] = switch
+    return switches
+
+
 def _server_row(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object]) -> None:
     gw = ctx.gateway
-    with ui.row().classes("eng-row w-full items-center no-wrap gap-3").mark(f"server-{entry.name}"):
+    muted = "" if entry.enabled else " opacity-60"
+    with ui.row().classes(f"eng-row w-full items-center no-wrap gap-3{muted}").mark(f"server-{entry.name}"):
         ui.icon("cloud" if entry.transport.remote else "terminal").classes("eng-muted text-xl")
         with ui.column().classes("gap-1 col"):
             with ui.row().classes("items-center gap-2"):
                 ui.label(entry.name).classes("eng-mono text-weight-bold")
                 badge(ctx.tr("server.dedicated" if entry.adapter != "generic-mcp" else "server.generic"), "idle")
+                if not entry.enabled:
+                    badge(ctx.tr("conn.disabled"), "idle")
                 if entry.third_party:
                     badge(ctx.tr("server.third_party"), "warn")
                 if entry.program:
@@ -68,6 +83,17 @@ def _server_row(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object
                 ui.label(ctx.tr("server.drifted")).classes("eng-small is-error")
             if entry.test_note:
                 note(entry.test_note, kind="error" if not entry.testable else "warn")
+            if entry.toolset_counts:
+                with ui.row().classes("w-full items-center gap-x-4 gap-y-1").mark(f"toolset-switches-{entry.name}"):
+                    row_switches = _toolset_switches(entry, f"-{entry.name}")
+
+                    def save_row_toolsets() -> None:
+                        chosen = [n for n, sw in row_switches.items() if sw.value and n != "core"]
+                        act(ctx, lambda: gw.set_server_toolsets(entry.name, chosen), refresh)
+
+                    button(ctx.tr("save"), kind="ghost", small=True, icon="save", on_click=save_row_toolsets).mark(
+                        f"toolsets-save-{entry.name}"
+                    )
         with ui.column().classes("items-end gap-1"):
             conn_badge(ctx, entry.state.value)
             if entry.checked_at is not None:
@@ -377,15 +403,9 @@ def _toolsets(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object])
     total = sum(n for _, n in entry.toolset_counts)
     listed = sum(n for t, n in entry.toolset_counts if t == "core" or t in entry.toolsets)
     section(ctx.tr("server.toolsets_title"), ctx.tr("server.toolsets_count", n=listed, total=total))
-    switches: dict[str, ui.switch] = {}
     with card().classes("gap-2"):
         with ui.row().classes("w-full gap-x-6 gap-y-1").mark("server-toolset-switches"):
-            for name, count in entry.toolset_counts:
-                switch = ui.switch(f"{name} ({count})", value=name == "core" or name in entry.toolsets)
-                switch.props("dense").classes("eng-mono").mark(f"toolset-{name}")
-                if name == "core":
-                    switch.disable()
-                switches[name] = switch
+            switches = _toolset_switches(entry, "")
         ui.label(ctx.tr("server.toolsets_note")).classes("eng-small eng-muted")
 
         def save() -> None:

@@ -269,7 +269,7 @@ Before your first run, mind this:
 
 ## The linked gateway, method by method
 
-85 served, 10 refused in words, 3 not linked (of 98); the item is docs/linking.md's.
+87 served, 8 refused in words, 3 not linked (of 98); the item is docs/linking.md's.
 
 | Method | Item | Linked | Note |
 |---|---|---|---|
@@ -309,12 +309,12 @@ Before your first run, mind this:
 | `save_server` | 4 | served | edits an existing stdio section; new, remote and headers refused in words |
 | `remove_server` | 4 | served |  |
 | `reveal_server_args` | 4 | served | on Show arguments only |
-| `set_server_enabled` | 4 | refused in words |  |
+| `set_server_enabled` | 4 | served | the `enabled` switch; off writes `enabled = false`, on removes the key |
 | `set_server_secret` | 5 | refused in words |  |
 | `delete_server_secret` | 5 | not linked |  |
 | `test_server` | 4 | served | on the button only; attach-mode servers refused before any process |
 | `declare_tool` | 4, 21 | refused in words |  |
-| `set_server_toolsets` | 21 | refused in words |  |
+| `set_server_toolsets` | 21 | served | written the way the adapter keeps them; `core` stays on; a server with no toolsets setting is refused in words |
 | `pin_fingerprint` | 4 | refused in words |  |
 | `check_servers` | 8, 21 | refused in words | each server is tested from its own page |
 | `programs` | 4 | served | eng_ui.hosts, this computer only |
@@ -401,6 +401,13 @@ Lane 15 choices (projects and setup):
 - Projects are folders opened as `ENG_WORKSPACE`, with their name and file list in `eng-project.json` in the folder.
 - The list of known projects is `projects.json` in the app's own data folder (`ENG_UI_HOME`, else `LOCALAPPDATA\eng-ui` or the XDG state folder), never `harness.toml`.
 - `finish_setup` stores nothing in the linked app.
+- Server on/off switch: `enabled = false` in a `[servers.*]` section leaves that server out of runs, the doctor
+  and server tests as if absent (the doctor shows one skip row saying it is switched off); switching it on
+  removes the key, because on is the default, so no `enabled = true` is ever written.
+- Server toolsets are a harness setting, written the way the adapter keeps them (`--toolsets` in `args` for
+  etabs-mcp, safe-mcp and sap2000-mcp; the `toolsets` key for revit-mcp and idea-statica-mcp); `core` always
+  stays on, the configuration's own refusals still refuse (for example no `plans` on etabs-mcp), and a server
+  with no toolsets setting keeps its refusal in words.
 
 ## Where things are
 
@@ -731,12 +738,12 @@ Before your first run, mind this:
 | `save_server` | 4 | served | edits an existing stdio section; new, remote and headers refused in words |
 | `remove_server` | 4 | served |  |
 | `reveal_server_args` | 4 | served | on Show arguments only |
-| `set_server_enabled` | 4 | refused in words |  |
+| `set_server_enabled` | 4 | served | the `enabled` switch; off writes `enabled = false`, on removes the key |
 | `set_server_secret` | 5 | refused in words |  |
 | `delete_server_secret` | 5 | not linked |  |
 | `test_server` | 4 | served | on the button only; attach-mode servers refused before any process |
 | `declare_tool` | 4, 21 | refused in words |  |
-| `set_server_toolsets` | 21 | refused in words |  |
+| `set_server_toolsets` | 21 | served | written the way the adapter keeps them; `core` stays on; a server with no toolsets setting is refused in words |
 | `pin_fingerprint` | 4 | refused in words |  |
 | `check_servers` | 8, 21 | refused in words | each server is tested from its own page |
 | `programs` | 4 | served | eng_ui.hosts, this computer only |
