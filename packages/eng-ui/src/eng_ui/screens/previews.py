@@ -265,7 +265,7 @@ def results(ctx: UiContext) -> None:
         .mark("results-search")
     )
     summaries = sorted(gw.runs(), key=lambda r: r.started_at, reverse=True)
-    groups = [g for g in (_run_outputs(ctx, s.run_id) for s in summaries) if g is not None]
+    groups = [g for g in (run_outputs(ctx, s.run_id) for s in summaries) if g is not None]
 
     @ui.refreshable
     def body() -> None:
@@ -278,14 +278,14 @@ def results(ctx: UiContext) -> None:
             empty(ctx.tr("results.none_match"), "search_off")
             return
         for group in shown:
-            _result_group(ctx, group)
+            result_group(ctx, group)
 
     search.on_value_change(lambda _e: body.refresh())
     body()
 
 
 @dataclass(frozen=True)
-class _Outputs:
+class RunOutputs:
     detail: RunDetail
     report: str  # the report as the harness wrote it, "" when it wrote none
     calc_note: bool
@@ -295,7 +295,7 @@ class _Outputs:
     words: str  # what the search looks in: the run's title and its outputs' titles
 
 
-def _run_outputs(ctx: UiContext, run_id: str) -> _Outputs | None:
+def run_outputs(ctx: UiContext, run_id: str) -> RunOutputs | None:
     """What the harness gave one run, each read on its own (a part it does not serve counts as nothing)."""
     gw = ctx.gateway
     detail = gw.run(run_id)
@@ -317,10 +317,10 @@ def _run_outputs(ctx: UiContext, run_id: str) -> _Outputs | None:
     if not (report or calc_note or schedule or quantities or previews):
         return None
     words = " ".join((detail.summary.title, *(p.title for p in previews))).lower()
-    return _Outputs(detail, report, calc_note, schedule, quantities, previews, words)
+    return RunOutputs(detail, report, calc_note, schedule, quantities, previews, words)
 
 
-def _result_group(ctx: UiContext, group: _Outputs) -> None:
+def result_group(ctx: UiContext, group: RunOutputs) -> None:
     s = group.detail.summary
     with card().classes("w-full gap-3 q-mb-md").mark(f"results-run-{s.run_id}"):
         with ui.row().classes("w-full items-center no-wrap gap-2"):
