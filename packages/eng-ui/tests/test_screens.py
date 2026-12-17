@@ -176,6 +176,7 @@ async def test_run_setup_starts_a_run(user: User, gateway: DemoGateway) -> None:
     set_value(user, "basis-value-demo_cover", 40)
     for section in ("code", "model", "run"):
         set_value(user, f"confirm-{section}", True)
+    await user.should_see(marker="ready-accepts")  # the readiness card enables Start once the harness accepts
     user.find(marker="setup-start").click()
     await user.should_see("Pause at a safe point")
     assert len(gateway.runs()) == 7

@@ -105,6 +105,17 @@ class NotLinkedGateway:
     ) -> str:
         raise not_linked("start_run")
 
+    def start_refusal(
+        self,
+        workflow_id: str,
+        template_id: str,
+        model_file: str,
+        mode: PermissionMode,
+        basis: dict[str, str],
+        confirmed: Sequence[str],
+    ) -> str:
+        raise not_linked("start_refusal")
+
     def run_modes(self) -> tuple[PermissionMode, ...]:
         raise not_linked("run_modes")
 

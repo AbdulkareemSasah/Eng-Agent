@@ -728,6 +728,15 @@ class HarnessGateway(Protocol):
         basis: dict[str, str],
         confirmed: Sequence[str],
     ) -> str: ...
+    def start_refusal(
+        self,
+        workflow_id: str,
+        template_id: str,
+        model_file: str,
+        mode: PermissionMode,
+        basis: dict[str, str],
+        confirmed: Sequence[str],
+    ) -> str: ...  # "" when start_run would accept these, else its refusal in words; starts nothing
     def run_modes(self) -> tuple[PermissionMode, ...]: ...  # the run modes start_run accepts; setup offers only these
     def stop_modes(self) -> tuple[StopMode, ...]: ...  # what request_stop supports; the screen offers only these
     def request_stop(self, run_id: str, mode: StopMode) -> None: ...

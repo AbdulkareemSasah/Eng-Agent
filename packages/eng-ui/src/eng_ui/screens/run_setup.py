@@ -12,7 +12,7 @@ from nicegui import ui
 from nicegui.elements.mixins.value_element import ValueElement
 
 from eng_ui.context import UiContext
-from eng_ui.gateway import BasisSection, BasisValue, GatewayError, PermissionMode
+from eng_ui.gateway import BasisSection, BasisValue, ConnState, GatewayError, PermissionMode, WorkflowOption
 from eng_ui.projects import FileKind
 from eng_ui.screens._common import badge, button, card, go, note, notify_error, page_header, section
 
@@ -64,6 +64,7 @@ def run_setup(ctx: UiContext) -> None:
     ctx.next_workflow = ""
     values: dict[str, ValueElement[Any]] = {}
     confirmed: dict[str, ui.checkbox] = {}
+    basis_hooks: list[Callable[[], object]] = []
 
     section(ctx.tr("setup.step_workflow"))
     with card().classes("max-w-3xl gap-4"):
@@ -107,6 +108,8 @@ def run_setup(ctx: UiContext) -> None:
             note(str(exc), kind="error")
             return
         _basis(ctx, sections, values, confirmed)
+        for hook in basis_hooks:
+            hook()  # a basis value or confirmation changes whether the harness would accept the start
 
     with ui.column().classes("w-full max-w-3xl gap-0"):
         basis()
@@ -181,10 +184,112 @@ def run_setup(ctx: UiContext) -> None:
                 return
             ui.navigate.to(f"/runs/{run_id}")
 
+        def refusal() -> str:
+            basis_values = {name: "" if f.value is None else _text(f.value) for name, f in values.items()}
+            try:
+                return gw.start_refusal(
+                    str(workflow.value or ""),
+                    str(template.value or ""),
+                    str(model.value or ""),
+                    PermissionMode(str(mode.value)),
+                    basis_values,
+                    [sid for sid, box in confirmed.items() if box.value],
+                )
+            except GatewayError as exc:
+                return str(exc)
+
+        holder: dict[str, ui.button] = {}
+
+        @ui.refreshable
+        def readiness() -> None:
+            _readiness(ctx, flows.get(str(workflow.value)))
+            reason = refusal()  # the harness's own word on this start is the final one
+            if reason:
+                note(ctx.tr("ready.refused", reason=reason), kind="warn").mark("ready-refused")
+            else:
+                note(ctx.tr("ready.accepts")).mark("ready-accepts")
+            if "start" in holder:
+                holder["start"].set_enabled(not reason)
+
+        with ui.column().classes("w-full max-w-3xl gap-2").mark("ready"):
+            readiness()
         ui.label(ctx.tr("setup.freeze_note")).classes("eng-small eng-subtle")
         with ui.row().classes("gap-2"):
-            button(ctx.tr("setup.start"), kind="primary", icon="play_arrow", on_click=start).mark("setup-start")
+            holder["start"] = button(ctx.tr("setup.start"), kind="primary", icon="play_arrow", on_click=start).mark(
+                "setup-start"
+            )
             button(ctx.tr("back"), kind="ghost", on_click=go("/"))
+        readiness.refresh()
+
+        def recheck(_e: object = None) -> None:
+            readiness.refresh()
+
+        for element in (workflow, template, model, mode):
+            element.on_value_change(recheck)
+        basis_hooks.append(lambda: [f.on_value_change(recheck) for f in (*values.values(), *confirmed.values())])
+        for hook in basis_hooks:
+            hook()
+
+
+def _readiness(ctx: UiContext, chosen: WorkflowOption | None) -> None:
+    """What the run needs, each item as the gateway reports it (never guessed), with a link to where it is set."""
+    gw = ctx.gateway
+    rows: list[tuple[str, str, str, str]] = []  # (label, state text, badge state, settings path)
+
+    def read[T](call: Callable[[], T]) -> T | GatewayError:
+        try:
+            return call()
+        except GatewayError as exc:
+            return exc
+
+    decisions = read(gw.decisions)
+    for key, attr in (("ready.decision", "decision_provider"), ("ready.llm", "llm_provider")):
+        if isinstance(decisions, GatewayError):
+            rows.append((ctx.tr(key), str(decisions), "idle", "/providers"))
+        else:
+            given = str(getattr(decisions, attr))
+            rows.append((ctx.tr(key), given or ctx.tr("ready.missing"), "ok" if given else "waiting", "/providers"))
+    names = [n.strip() for n in (chosen.server if chosen else "").split(",") if n.strip()]
+    servers = read(gw.servers)
+    for name in names:
+        label = ctx.tr("ready.server", name=name)
+        if isinstance(servers, GatewayError):
+            rows.append((label, str(servers), "idle", "/connectors"))
+            continue
+        entry = next((s for s in servers if s.name == name), None)
+        if entry is None:
+            rows.append((label, ctx.tr("ready.missing"), "waiting", "/connectors"))
+        elif entry.state is ConnState.CONNECTED:
+            rows.append((label, ctx.tr("ready.connected"), "ok", f"/connectors/{name}"))
+        elif entry.state is ConnState.ERROR:
+            rows.append((label, ctx.tr("ready.failed"), "error", f"/connectors/{name}"))
+        else:
+            rows.append((label, ctx.tr("ready.untested"), "waiting", f"/connectors/{name}"))
+    profile = read(gw.profile)
+    if isinstance(profile, GatewayError):
+        rows.append((ctx.tr("ready.engineer"), str(profile), "idle", "/profile"))
+    else:
+        rows.append(
+            (ctx.tr("ready.engineer"), profile.name or ctx.tr("ready.missing"), "ok" if profile.name else "waiting",
+             "/profile")
+        )  # fmt: skip
+    settings = read(gw.settings)
+    if isinstance(settings, GatewayError):
+        rows.append((ctx.tr("ready.workspace"), str(settings), "idle", "/settings"))
+    else:
+        given = settings.workspace
+        rows.append(
+            (ctx.tr("ready.workspace"), ctx.tr("ready.set") if given else ctx.tr("ready.missing"),
+             "ok" if given else "waiting", "/settings")
+        )  # fmt: skip
+    with card().classes("w-full gap-1").mark("ready-card"):
+        ui.label(ctx.tr("ready.title")).classes("eng-h2")
+        for label, text, state, path in rows:
+            with ui.row().classes("w-full items-center no-wrap gap-3"):
+                badge(text, state).classes("eng-ready-state")
+                ui.label(label).classes("eng-body col")
+                if state != "ok":
+                    ui.link(ctx.tr("ready.open"), path).classes("eng-small")
 
 
 def _text(value: object) -> str:

@@ -717,16 +717,8 @@ class DemoGateway(DemoSystem):
         basis: dict[str, str],
         confirmed: Sequence[str],
     ) -> str:
-        sections = self.design_basis(workflow_id, template_id)
+        sections = self._checked_start(workflow_id, template_id, model_file, basis, confirmed)
         workflow = next(w for w in _WORKFLOWS if w.workflow_id == workflow_id)
-        if not model_file.strip():
-            raise GatewayError("choose a model file")
-        for section in sections:
-            if section.section_id not in confirmed:
-                raise GatewayError(f"confirm the section: {section.title}")
-            for v in section.values:
-                raw = basis.get(v.name, v.value).strip()
-                _check_value(v.label, raw, choices=v.choices, minimum=v.minimum, maximum=v.maximum)
         run_id = f"run-demo-{next(self._ids)}"
         summary = RunSummary(
             run_id, workflow.workflow_id, f"{workflow.title} (demo)", RunState.RUNNING, self._now, model_file.strip()
@@ -742,6 +734,36 @@ class DemoGateway(DemoSystem):
         self._projects.assign(run_id)
         self._log(run_id, "journal", "event", f"run started, basis frozen ({len(sections)} sections confirmed)")
         return run_id
+
+    def _checked_start(
+        self, workflow_id: str, template_id: str, model_file: str, basis: dict[str, str], confirmed: Sequence[str]
+    ) -> Sequence[BasisSection]:
+        """The demo's refusals of a start, raised in words; the confirmed basis sections when it would start."""
+        sections = self.design_basis(workflow_id, template_id)
+        if not model_file.strip():
+            raise GatewayError("choose a model file")
+        for section in sections:
+            if section.section_id not in confirmed:
+                raise GatewayError(f"confirm the section: {section.title}")
+            for v in section.values:
+                raw = basis.get(v.name, v.value).strip()
+                _check_value(v.label, raw, choices=v.choices, minimum=v.minimum, maximum=v.maximum)
+        return sections
+
+    def start_refusal(
+        self,
+        workflow_id: str,
+        template_id: str,
+        model_file: str,
+        mode: PermissionMode,
+        basis: dict[str, str],
+        confirmed: Sequence[str],
+    ) -> str:
+        try:
+            self._checked_start(workflow_id, template_id, model_file, basis, confirmed)
+        except GatewayError as exc:
+            return str(exc)
+        return ""
 
     def advance(self, run_id: str) -> None:
         """Demo only: move a started run one step on. At the approval step it asks the engineer and waits."""

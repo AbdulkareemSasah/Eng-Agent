@@ -146,6 +146,7 @@ async def _start_kit_run(user: User, linked: LinkedGateway) -> str:
     await user.open("/runs/new")
     _set(user, "setup-workflow", KIT_WORKFLOW)
     _set(user, "setup-mode", "trial")
+    await user.should_see(marker="ready-accepts")  # the readiness card enables Start once the harness accepts
     user.find(marker="setup-start").click()
     await user.should_see(marker="run-tabs")
     [run_id] = [r.run_id for r in linked.runs()]
@@ -165,6 +166,7 @@ async def test_a_whole_run_through_the_screens(user: User, linked: LinkedGateway
     await user.open("/runs/new")
     _set(user, "setup-workflow", KIT_WORKFLOW)
     _set(user, "setup-mode", "trial")
+    await user.should_see(marker="ready-accepts")  # the readiness card enables Start once the harness accepts
     user.find(marker="setup-start").click()
     await user.should_see(marker="run-tabs")
     [run_id] = [r.run_id for r in linked.runs()]

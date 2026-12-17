@@ -229,6 +229,11 @@ the owner may reverse it.
 - A step's server label is found by the step's journal `host_key`: the section with that `host_key` names it, and
   only tool steps carry one.
 - When no section, or several sections, claim a step's `host_key`, the label is the `host_key` itself.
+- Readiness before a run: the New run screen lists what the run needs as the gateway reports it (a provider in each
+  role, each server of the workflow and its last test in this session, the engineer's name, the workspace), each
+  missing item linking to its Settings page. Start is enabled only when `start_refusal` (the harness's own
+  `check_start` and the checks before it) returns nothing; its refusal is shown in words. A server test result is
+  kept for the session only.
 
 ## Trying the linked app
 
