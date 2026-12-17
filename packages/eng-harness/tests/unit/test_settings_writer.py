@@ -18,6 +18,7 @@ import pytest
 from eng_harness import settings
 from eng_harness._toml import TomlValueError, dumps
 from eng_harness.cli._config import load_config
+from eng_harness.decisions._policy import DecisionPolicy, ShadowRelease
 
 ORIGINAL = """# The engineer's own file, with comments.
 [engine]
@@ -240,6 +241,55 @@ def test_model_servers_round_trip_and_name_a_real_section(tmp_path: Path) -> Non
     settings.remove_server(current, "test")
     assert "servers" not in _sections(path)
     assert "model_servers" not in _sections(path)
+
+
+def test_a_shadow_release_is_written_read_back_and_removed(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    written = settings.save_shadow_release(settings.read_settings(path), "pick_action", 2, " owner review ")
+    release = load_config(path).decisions.shadow_released["pick_action"]  # the harness reads its own result
+    assert release == ShadowRelease(point_version=2, basis="owner", record="owner review")
+    assert written.data["decisions"]["shadow_released"] == {
+        "pick_action": {"point_version": 2, "basis": "owner", "record": "owner review"}
+    }
+    settings.remove_shadow_release(settings.read_settings(path), "pick_action")
+    assert _sections(path)["decisions"] == {"max_options": 16}  # return to shadow removes only the release
+    with pytest.raises(settings.SettingsRefusedError, match="already in shadow"):
+        settings.remove_shadow_release(settings.read_settings(path), "pick_action")
+
+
+def test_a_blank_release_record_is_refused_in_words_and_nothing_is_written(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    with pytest.raises(settings.SettingsRefusedError, match="write why this point may leave shadow mode"):
+        settings.save_shadow_release(settings.read_settings(path), "pick_action", 1, "  ")
+    assert path.read_text(encoding="utf-8") == ORIGINAL
+
+
+def test_a_stricter_point_policy_is_written_and_a_looser_one_refused(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    base = DecisionPolicy(model=True, llm=False, min_confidence=0.9, require_engineer=False)
+    current = settings.save_point_policy(
+        settings.read_settings(path),
+        "pick_action",
+        {"model": False, "min_confidence": 0.95, "require_engineer": True, "timeout_ms_llm": 5000},
+        base,
+    )
+    override = load_config(path).decisions.point_policies["pick_action"]  # read back by the harness
+    assert (override.model, override.llm, override.min_confidence, override.require_engineer) == (
+        False,
+        None,
+        0.95,
+        True,
+    )
+    assert (override.timeout_ms_model, override.timeout_ms_llm) == (None, 5000)
+    with pytest.raises(settings.SettingsRefusedError, match="loosens llm"):
+        settings.save_point_policy(current, "pick_action", {"llm": True}, base)
+    with pytest.raises(settings.SettingsRefusedError, match="loosens min_confidence"):
+        settings.save_point_policy(current, "pick_action", {"min_confidence": 0.85}, base)
+    with pytest.raises(settings.SettingsRefusedError, match="invalid point policy override"):
+        settings.save_point_policy(current, "pick_action", {"min_confidence": 0.5}, base)
+    assert load_config(path).decisions.point_policies["pick_action"].min_confidence == 0.95  # refusals wrote nothing
+    settings.save_point_policy(settings.read_settings(path), "pick_action", {}, base)
+    assert "point_policies" not in _sections(path)["decisions"]  # an empty override removes the entry
 
 
 def test_a_non_ascii_path_and_a_missing_file(tmp_path: Path) -> None:
