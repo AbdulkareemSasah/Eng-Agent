@@ -637,6 +637,41 @@ def _save_chain(rig: Rig, voided: list[str]) -> Callable[[Any], Any]:
     return body
 
 
+def test_tool_save_live_fingerprint_no_edit_keeps_chain(tmp_path: Path) -> None:
+    """EC5 (lane 18 F1): with a live fingerprint and no outside edit, a tool save under an approval is adopted
+    and the next write under it runs."""
+    rig = make_rig(tmp_path)
+    rig.host.script("save_n", saved(rig, "m1", 1))
+    voided: list[str] = []
+    outcome = drive(rig, wf(_save_chain(rig, voided)), AUTO)
+    assert (outcome.status, voided, [e.tool for e in rig.host.ledger]) == (
+        RunStatus.COMPLETED,
+        [],
+        ["save_n", "write_b"],
+    )
+
+
+def test_tool_save_live_fingerprint_outside_edit_voids(tmp_path: Path) -> None:
+    """EC5 (lane 18 F1): with a live fingerprint, an unsaved outside edit (only the fingerprint changes; the
+    revision and file hash do not) before a tool save under an approval voids it before the save."""
+    rig = make_rig(tmp_path)
+    rig.host.script("save_n", saved(rig, "m1", 1))
+    voided: list[str] = []
+
+    async def body(ctx: Any) -> list[str]:
+        approval = await ctx.approve("Plan", change_set(rig, "i1"))
+        rig.host.models["m1"] = rig.host.models["m1"].model_copy(update={"fingerprint": "fpX"})  # the unsaved edit
+        for tool, args in (("save_n", {"model": "m1"}), ("write_b", {"n": 1, "model": "m1"})):
+            try:
+                await ctx.tool(tool, args, under=approval, item="i1")
+            except errors.ApprovalVoid as void:
+                voided.append(void.message)
+        return []
+
+    outcome = drive(rig, wf(body), AUTO)
+    assert (outcome.status, len(voided), [e.tool for e in rig.host.ledger]) == (RunStatus.COMPLETED, 2, [])
+
+
 @pytest.mark.parametrize("variant", ["empty_before", "empty_saved"])
 def test_tool_save_without_live_fingerprint_voids_next_step(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: str
@@ -655,6 +690,22 @@ def test_tool_save_without_live_fingerprint_voids_next_step(
     assert outcome.status is RunStatus.COMPLETED
     assert len(voided) == 1
     assert [e.tool for e in rig.host.ledger] == ["save_n"]
+
+
+def test_tool_save_empty_fingerprint_keeps_chain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """EC5 (lane 18 F1): with an empty fingerprint before and after the save (a port without one), B-415 behaves
+    exactly as before: the save is adopted and the chain continues."""
+    rig = make_rig(tmp_path)
+    rig.host.script("save_n", saved(rig, "m1", 1))
+    rig.host.models["m1"] = rig.host.models["m1"].model_copy(update={"fingerprint": ""})
+    _empty_after_save(rig, monkeypatch)
+    voided: list[str] = []
+    outcome = drive(rig, wf(_save_chain(rig, voided)), AUTO)
+    assert (outcome.status, voided, [e.tool for e in rig.host.ledger]) == (
+        RunStatus.COMPLETED,
+        [],
+        ["save_n", "write_b"],
+    )
 
 
 def test_revision_save_no_write_preview(tmp_path: Path) -> None:

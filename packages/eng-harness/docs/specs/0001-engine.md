@@ -545,12 +545,21 @@ them; each states the cases its test checks.
   coordinator decision 2026-12-17 on review finding); with an empty or absent fingerprint the chain is not
   continued and the approval voids at that step's re-check, as before that adoption; given a change to the model
   between two steps under the approval, before that `p~pre.save` or after it, then `ApprovalVoid` before the next
-  one. Tests:
+  one; and a tool save passed `under=` the approval likewise becomes the expected state of the next step only
+  when the port reports a non-empty content fingerprint in the state before the save, that fingerprint matched
+  the expected state, and a non-empty fingerprint in its `model_saved`; with an empty fingerprint on both sides
+  (the setting off, or any port without one) the save is adopted as before this clause, and otherwise the
+  expected state is not updated and the approval voids before the next step under it (decided by the coordinator
+  under the owner's delegation of 2026-12-17, the owner may reverse it). Tests:
   `tests/unit/test_engine_edit_cycle_amendments.py::test_save_under_approval_keeps_chain`,
   `tests/unit/test_engine_edit_cycle_amendments.py::test_pre_analysis_save_under_approval_keeps_chain`,
   `tests/unit/test_engine_edit_cycle_amendments.py::test_pre_analysis_save_empty_fingerprint_voids`,
   `tests/unit/test_engine_edit_cycle_amendments.py::test_pre_analysis_save_outside_fingerprint_edit_voids`,
-  `tests/unit/test_engine_edit_cycle_amendments.py::test_pre_analysis_save_live_fingerprint_keeps_chain`.
+  `tests/unit/test_engine_edit_cycle_amendments.py::test_pre_analysis_save_live_fingerprint_keeps_chain`,
+  `tests/unit/test_engine_edit_cycle_amendments.py::test_tool_save_live_fingerprint_no_edit_keeps_chain`,
+  `tests/unit/test_engine_edit_cycle_amendments.py::test_tool_save_live_fingerprint_outside_edit_voids`,
+  `tests/unit/test_engine_edit_cycle_amendments.py::test_tool_save_without_live_fingerprint_voids_next_step`,
+  `tests/unit/test_engine_edit_cycle_amendments.py::test_tool_save_empty_fingerprint_keeps_chain`.
 - EC6 (no preview for a revision save, §4.7). Given `approve_each_write`, then a tool step with action `save` whose
   `ToolInfo.saves_new_file(args)` is true and `ToolInfo.overwrites_original(args)` false gets no `p~pre.approve`
   preview, while an in-place tool save and every other write still get one, and a save over an original is still
@@ -1363,7 +1372,13 @@ explicitly (contract `ResultStore`, `Clock`, `IdSource`).
   and the state before the save was as expected (the binding before the first step, the predecessor's expected
   state after); with an empty or absent fingerprint the chain is not continued and the approval voids at that
   step's re-check, as before that adoption (owner decision 2026-12-16, lane 18; fingerprint condition: coordinator
-  decision 2026-12-17 on review finding). A save so adopted therefore never voids
+  decision 2026-12-17 on review finding). A tool save passed `under=` an approval likewise becomes the expected
+  state of the next step only when the port reports a non-empty content fingerprint in the state before the save,
+  that fingerprint matched the expected state (the binding before the first step, the predecessor's expected
+  state after), and a non-empty fingerprint in its `model_saved`; with an empty fingerprint on both sides (the
+  setting off, or any port without one) the save is adopted as before this clause, and otherwise the expected
+  state is not updated and the approval voids before the next step under it (decided by the coordinator under the
+  owner's delegation of 2026-12-17, the owner may reverse it). A save so adopted therefore never voids
   the approval it runs under, while any other change between two steps under it still does (EC5). A save passed
   `under=` an approval also obeys its items (`item=`) and expiry, as a write does.
 - **Expiry and items.** An approval authorizes writes until the first `check_model` on a bound model or the return of

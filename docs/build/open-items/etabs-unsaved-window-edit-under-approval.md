@@ -52,6 +52,42 @@ SAFE and SAP2000 are not affected: their ports read a content fingerprint, so an
 - **Left open:** the tool save under an approval (B-415). Closing it the same way would void every etabs-mcp edit
   cycle that saves through a tool until a fingerprint exists, so it was not changed without the owner.
 
+## Built behind a setting in the stacked draft (lane 18 F1, not merged)
+
+The full-state-read fingerprint (fix 1 above) is built in the stacked draft on `lane/18-etabs-fingerprint`, behind
+a new optional `content_fingerprint` key on the etabs-mcp server section, refused on every other adapter. The
+effective value is the explicit setting when set; unset, it is **on by default for a visible or attached instance**
+and **off by default for a hidden launch**. Why: a hidden instance is the server's own and nobody sees it, so an
+edit there is unlikely, while the full read costs about nineteen server calls per model state (below); a visible
+or attached window is exactly where a hand edit can happen, so there the check is worth its cost.
+
+With the setting on, `model_state` returns the T4 fingerprint (identity, revision and file hash exactly as the
+status reader gives them), `save` reads the fingerprint once after saving and records it, and a tool save under
+an approval continues the chain only when the state before the save had a non-empty fingerprint matching the
+expected state and the save's `model_saved` has a non-empty fingerprint; with an empty fingerprint on both sides
+the B-415 behaviour is unchanged. With the setting off, the status reader and today's empty fingerprint stand
+exactly as before. Spec 0001 §4.9 and EC5 carry one clause each for the tool-save condition (decided by the
+coordinator under the owner's delegation of 2026-12-17, the owner may reverse it).
+
+Measured against the etabs-mcp fake's seeded default model (a probe counting at the server-call boundary;
+wall time is the fake's local process time, not a real ETABS timing):
+
+- One `model_state` with the setting on: **19 server calls** — the model status 3 times (the port's locate, the
+  status passed to the reader, and the T4 read's own), each of the 11 paged lists once (stories, grids, joints,
+  frames, areas, frame sections, area sections, materials, load patterns, load cases, load combinations),
+  frame details once, area details once, and assigned loads 3 times (point, frame, area). About 0.18–0.21 s
+  against the fake.
+- One `save` with the setting on: **18 server calls** — the save itself plus one full read (status once, the
+  same 11 lists, 2 detail batches, 3 assigned-load reads). About 0.20–0.23 s against the fake.
+
+How the count grows: the details are one batched call each for all frames and all areas (their cost is payload,
+not calls), and each paged list costs one call per 5000 rows, so the call count stays at 19 until a list passes
+5000 rows. Against a real model the same reads go to ETABS itself and will be slower; nobody has timed that yet.
+
+**This draft is not merged until the owner has timed it on a real model.** If the timing is unacceptable, the
+setting can be turned off per section (`content_fingerprint = false`), which restores today's behaviour, and the
+cheaper fingerprint of fix 2 remains the fallback.
+
 ## The two fixes
 
 1. **Use the full ETABS state read as the fingerprint.** The read already exists and already computes a fingerprint

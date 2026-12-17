@@ -111,13 +111,21 @@ class ModeApprovals(_approvals.Approvals):
         named = key if under is None or key is None else self._named(under.request_id, key)
         await super().authorize(under, item, named, write=write)
 
-    def stepped(self, under: str | None, key: str | None, ref: str, saved: ev.ModelSaved | None = None) -> None:
+    def stepped(
+        self, under: str | None, key: str | None, ref: str, saved: ev.ModelSaved | None = None,
+        before: tuple[bool, str] | None = None,
+    ) -> None:  # fmt: skip
         """As `Approvals.stepped`, for the model name the approval binds."""
-        super().stepped(under, key if under is None or key is None else self._named(under, key), ref, saved)
+        named = key if under is None or key is None else self._named(under, key)
+        super().stepped(under, named, ref, saved, before)
 
     async def pre_save_matches(self, rid: str, key: str) -> bool:
         """As `Approvals.pre_save_matches`, for the model name the approval binds."""
         return await super().pre_save_matches(rid, self._named(rid, key))
+
+    async def tool_save_before(self, rid: str, key: str) -> tuple[bool, str]:
+        """As `Approvals.tool_save_before`, for the model name the approval binds."""
+        return await super().tool_save_before(rid, self._named(rid, key))
 
     def pre_saved(self, rid: str | None, key: str | None, saved: ev.ModelSaved) -> None:
         """As `Approvals.pre_saved`, for the model name the approval binds."""

@@ -41,6 +41,8 @@ from eng_harness.adapters._identity import IdentityStore
 from eng_harness.adapters.csi import products
 from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
 from eng_harness.adapters.etabs_mcp._errors import EtabsErrorMapper, parse_etabs_error_reply
+from eng_harness.adapters.etabs_mcp._state import EtabsStateReader, HostCall
+from eng_harness.errors import ToolFailed
 from eng_harness.ports import HostInstance, HostLease, HostModelState, SavedModel, ServerCheck, UnitsState
 from eng_harness.servers import CallEffect, ConfigError, ServerConfig, ServerManager, ServersConfig
 from eng_harness.servers._buildcheck import BuildExpectation
@@ -55,8 +57,10 @@ __all__ = [
     "EtabsModelReader",
     "EtabsSession",
     "attach_pid",
+    "content_fingerprint_enabled",
     "envelope_data",
     "etabs_build_expectation",
+    "etabs_read_call",
     "host_mode",
     "instance_records_path",
     "keep_host_on_exit",
@@ -110,6 +114,20 @@ def attach_pid(args: Sequence[str]) -> int | None:
 def keep_host_on_exit(args: Sequence[str]) -> bool:
     """Whether `--keep-host-on-exit` is set (a visible launch is reported left running, never closed)."""
     return _flag_present(args, "--keep-host-on-exit")
+
+
+def content_fingerprint_enabled(section: ServerConfig, *, visible: bool = False) -> bool:
+    """Whether model states carry the T4 content fingerprint for this etabs-mcp section (lane 18 F1).
+
+    The explicit `content_fingerprint` setting wins. Unset, it is on when the instance is visible or
+    attached — attach mode (the server default), a visible launch (`--keep-host-on-exit`, the flag the
+    launched slot's `visible` uses) or the run's visible option — and off for a hidden launch, whose
+    instance nobody sees and whose model therefore cannot be edited by hand between steps.
+    """
+    if section.content_fingerprint is not None:
+        return section.content_fingerprint
+    args = section.args
+    return host_mode(args) == "attach" or keep_host_on_exit(args) or visible
 
 
 def server_workspace(args: Sequence[str]) -> Path | None:
@@ -274,6 +292,29 @@ def _contract_error(detail: ErrorDetail) -> ContractError:
         if value is not None:
             extra[name] = value
     return ContractError(detail.code, detail.message, retryable=detail.retryable, **extra)
+
+
+def etabs_read_call(sessions: ServerManager, server: str, ids: IdSource) -> HostCall:
+    """The dumped-result call `EtabsStateReader` reads through on the single role.
+
+    Errors map as `EtabsSession.call_tool` maps them (spec 0016 section 4.8), so a fingerprint read
+    fails the way the session's own reads fail.
+    """
+
+    async def call(tool: str, arguments: dict[str, Any], effect: CallEffect) -> Mapping[str, Any]:
+        try:
+            result = await sessions.call(server, _ROLE, tool, arguments, effect)
+        except ToolFailed as error:
+            raise _contract_error(error.detail) from error
+        if result.is_error:
+            dumped = result.model_dump(by_alias=True, mode="json")
+            failure = parse_etabs_error_reply(dumped) or ErrorReply(
+                code=None, message=f"{tool} failed", data={"host_method": tool}
+            )
+            raise _contract_error(EtabsErrorMapper(ids).map(failure, effect=effect, tool=tool, op_id=""))
+        return result.model_dump(by_alias=True, mode="json")
+
+    return call
 
 
 def _sha_file(path: Path) -> str:
@@ -656,6 +697,36 @@ class _StatusModelReader:
         )
 
 
+class _FingerprintModelReader:
+    """The lane 18 F1 reader: the status reader's identity, revision and file hash, plus the T4 fingerprint.
+
+    The passed `status` is unused: the T4 read fetches the status itself among its paged lists, so an
+    unsaved edit in the open ETABS window — which changes no file and no harness revision — changes
+    this fingerprint. `check_model` stays the status reader's refusal.
+    """
+
+    def __init__(self, identity: IdentityStore, ids: IdSource, call: HostCall) -> None:
+        self._identity, self._ids, self._call = identity, ids, call
+
+    async def model_state(self, model_key: str, path: Path, status: Mapping[str, Any]) -> HostModelState:
+        """Identity from the harness store, file hash from disk, fingerprint from the full T4 state read."""
+        resolved = self._identity.resolve(path)
+        read = await EtabsStateReader(call=self._call).read()
+        return HostModelState(
+            loaded=True,
+            model_id=resolved.model_id,
+            revision=resolved.revision,
+            fingerprint=read.fingerprint,
+            file_sha256=_sha_file(path),
+        )
+
+    async def check_model(self, model_key: str, path: Path, status: Mapping[str, Any]) -> Envelope:
+        """Refused, as the status reader's: the check mapping is owned by plan 0016 T4."""
+        raise ContractError(
+            ErrorCode.INTERNAL, "check_model is wired by plan 0016 T4", incident_id=self._ids.new_ulid()
+        )
+
+
 class EtabsHostPort:
     """HostPort file operations for ETABS on etabs-mcp (spec 0016 section 4.4, AC8).
 
@@ -843,7 +914,12 @@ class EtabsHostPort:
             "etabs_save_model", {"op_id": self._ids.new_ulid(), "confirm": True}, CallEffect.WRITE
         )
         survived = bool(body.get("results_survived", False))
-        state = self._identity.record_save(self._models[model_key], path, None)
+        fingerprint = ""
+        if isinstance(self._reader, _FingerprintModelReader):
+            # One live read after the save: the fingerprint of what was just written (lane 18 F1). The
+            # reader fetches its own status in that read, so no status is passed here.
+            fingerprint = (await self._reader.model_state(model_key, path, {})).fingerprint or ""
+        state = self._identity.record_save(self._models[model_key], path, fingerprint or None)
         digest = _sha_file(path)
         self._results_survived[model_key] = survived
         self._persist()

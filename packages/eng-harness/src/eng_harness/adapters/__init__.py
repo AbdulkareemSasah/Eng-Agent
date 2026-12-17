@@ -42,7 +42,13 @@ from eng_harness.adapters.csi._tools import CsiToolPort
 from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
 from eng_harness.adapters.etabs_mcp._errors import EtabsErrorMapper
 from eng_harness.adapters.etabs_mcp._reconcile import EtabsReconciler
-from eng_harness.adapters.etabs_mcp._session_ops import EtabsHostPort, etabs_build_expectation
+from eng_harness.adapters.etabs_mcp._session_ops import (
+    EtabsHostPort,
+    _FingerprintModelReader,
+    content_fingerprint_enabled,
+    etabs_build_expectation,
+    etabs_read_call,
+)
 from eng_harness.adapters.etabs_mcp._tools import EtabsToolPort
 from eng_harness.adapters.generic_mcp._hostport import GenericSessionHostPort
 from eng_harness.adapters.generic_mcp._profile import (
@@ -1783,8 +1789,17 @@ def build_ports(
         # The etabs-mcp dispatch (spec 0016 AC27, section 3.12): the T3 host port and the T5, T6 and T10 tool port.
         if cli is not None:
             raise ConfigError("cli_tools", "etabs-mcp port wiring does not serve command-line tools")
+        etabs_identity = IdentityStore(workspace=workspace, states=states, ids=ids)
+        # Lane 18 F1: behind `content_fingerprint` (on by default for a visible or attached instance),
+        # model states carry the T4 content fingerprint, so an unsaved window edit is visible to the
+        # approval checks. Off keeps the status reader and today's empty fingerprint exactly.
+        etabs_reader = (
+            _FingerprintModelReader(etabs_identity, ids, etabs_read_call(servers, name, ids))
+            if content_fingerprint_enabled(section, visible=visible)
+            else None
+        )
         etabs_host = EtabsHostPort(
-            identity=IdentityStore(workspace=workspace, states=states, ids=ids),
+            identity=etabs_identity,
             sessions=servers,
             inspector=inspector,
             locks=locks,
@@ -1794,6 +1809,7 @@ def build_ports(
             files=files or {},
             server=name,
             config=section,
+            reader=etabs_reader,
         )
         etabs_binder = _EtabsBinder(host=etabs_host, states=states, host_key=section.host_key, product=product)
         etabs_tool = EtabsToolPort(
