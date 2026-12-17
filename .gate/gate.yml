@@ -24,6 +24,8 @@ limits:  # Gate settings proposed here (owner queue).
 license_exceptions:  # B-440: cffi (ADR-0001 (mcp-python-sdk), ADR-0002) and regex (ADR-0001 (pydantic-ai-slim)), recorded in ADR-0005
   - {distribution: cffi, license: MIT-0, adr: packages/eng-harness/docs/adr/0005-transitive-licenses.md}
   - {distribution: regex, license: Apache-2.0 AND CNRI-Python, adr: packages/eng-harness/docs/adr/0005-transitive-licenses.md}
+  # Owner's decision 2026-12-16: docutils (pulled in by nicegui for eng-ui), recorded in eng-ui ADR-0001
+  - {distribution: docutils, license: "Public Domain; BSD License; GNU General Public License (GPL)", adr: packages/eng-ui/docs/adr/0001-nicegui-and-pywebview.md}
 secrets:
   allow:
     # Reviewed false positive: the JOBS table maps the command name "secrets" to the job name "security".

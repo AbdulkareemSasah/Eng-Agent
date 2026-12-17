@@ -1,0 +1,208 @@
+"""Approval screen, with the run sign-off. Values are shown, never edited here (ADR-0027)."""
+
+from __future__ import annotations
+
+from nicegui import ui
+
+from eng_ui.context import UiContext
+from eng_ui.gateway import ApprovalView, GatewayError, Verdict
+from eng_ui.i18n import LABELS
+from eng_ui.screens._common import (
+    badge,
+    button,
+    card,
+    empty,
+    field_pair,
+    mono,
+    note,
+    notify_error,
+    notify_ok,
+    page_header,
+    section,
+    table,
+)
+from eng_ui.screens.run_view import checks_table, mode_label_key
+
+
+def _shown_preview(ctx: UiContext, view: ApprovalView, *, show_title: bool = False) -> None:
+    """What the approval's hash covers, shown before the answer buttons: the title (the sign-off page repeats
+    it, its own header being the run's), then each item's label with its id and refs in small mono text, the
+    models and the diff ref when present. A sign-off request that holds nothing says so in a plain line."""
+    empty_preview = not view.shown_items and not view.shown_models and not view.shown_diff
+    if empty_preview and not show_title:
+        return
+    with card():
+        if show_title:
+            ui.label(view.title).classes("eng-h2")
+        for item in view.shown_items:
+            ui.label(item.label).classes("eng-body")
+            mono(" ".join((item.id, *item.refs)), muted=True).classes("eng-small")
+        for model in view.shown_models:
+            mono(model, muted=True).classes("eng-small")
+        if view.shown_diff:
+            mono(view.shown_diff, muted=True).classes("eng-small")
+        if show_title and empty_preview:
+            ui.label(ctx.tr("signoff.empty_preview")).classes("eng-body")
+
+
+def _results_link(ctx: UiContext, run_id: str) -> None:
+    ui.link(ctx.tr("results.title"), f"/runs/{run_id}").classes("eng-body")
+
+
+def _engineer_input(ctx: UiContext) -> ui.input:
+    return (
+        ui.input(ctx.tr("engineer"), value=ctx.engineer_name)
+        .props("outlined")
+        .classes("w-full max-w-sm")
+        .mark("engineer")
+    )
+
+
+def approval(ctx: UiContext, request_id: str) -> None:
+    gw = ctx.gateway
+    view = gw.approval(request_id)
+    if view is None:
+        page_header(ctx.tr("approval.title"), back=(ctx.tr("back"), "/"))
+        empty(ctx.tr("approval.not_found"), "search_off")
+        return
+    with page_header(view.title, ctx.tr("approval.subtitle"), back=(ctx.tr("back"), f"/runs/{view.run_id}")):
+        if view.changes_given:  # never a count the harness did not give
+            badge(ctx.tr("approval.total", n=len(view.changes)), "waiting")
+
+    with card():
+        with ui.row().classes("w-full gap-10"):
+            field_pair(ctx.tr("approval.host"), view.host_model, mono_value=True)
+            field_pair(ctx.tr("col.run"), view.run_id, mono_value=True)
+            field_pair(ctx.tr("approval.shown"), view.shown_sha256[:12], mono_value=True)
+        if view.counts or view.sheets:
+            ui.element("div").classes("eng-rule w-full")
+        with ui.row().classes("w-full gap-10"):
+            if view.counts:
+                with ui.column().classes("gap-1"):
+                    ui.label(ctx.tr("approval.counts")).classes("eng-label eng-muted")
+                    for kind, count in view.counts.items():
+                        key = f"approval.count.{kind}"  # a count the interface names has its label; else as given
+                        shown = ctx.tr(key, n=count) if key in LABELS else f"{kind}: {count}"
+                        ui.label(shown).classes("eng-mono")
+            if view.sheets:
+                with ui.column().classes("gap-1"):
+                    ui.label(ctx.tr("approval.sheets")).classes("eng-label eng-muted")
+                    with ui.row().classes("gap-2"):
+                        for sheet in view.sheets:
+                            badge(sheet, "idle").classes("eng-sheet")
+
+    if view.preview_error:  # what the hash binds could not be shown as checked: no answer is offered
+        note(view.preview_error, kind="error").mark("preview-mismatch")
+        return
+    _shown_preview(ctx, view)
+
+    section(ctx.tr("approval.changes"))
+    if view.changes_given:
+        rows: list[dict[str, object]] = [
+            {"i": i, "element": c.element, "kind": c.kind, "field": c.field, "before": c.before, "after": c.after}
+            for i, c in enumerate(view.changes)
+        ]
+        table(
+            [
+                ("element", ctx.tr("col.element")),
+                ("kind", ctx.tr("col.kind")),
+                ("field", ctx.tr("col.field")),
+                ("before", ctx.tr("col.before")),
+                ("after", ctx.tr("col.after")),
+            ],
+            rows,
+            row_key="i",
+            mono_columns=("element", "field", "before", "after"),
+        )
+    else:
+        note(ctx.tr("approval.changes_not_linked"), kind="info").mark("changes-not-linked")
+
+    section(ctx.tr("approval.answer"))
+    with card(raised=True).classes("max-w-2xl"):
+        engineer = _engineer_input(ctx)
+        reason = ui.textarea(ctx.tr("approval.reason")).props("outlined autogrow").classes("w-full")
+
+        def answer(approve: bool) -> None:
+            try:
+                gw.answer_approval(
+                    request_id,
+                    shown_sha256=view.shown_sha256,
+                    approve=approve,
+                    reason=str(reason.value or ""),
+                    engineer=str(engineer.value or ""),
+                )
+            except GatewayError as exc:
+                notify_error(str(exc))
+                return
+            ctx.engineer = str(engineer.value or "")
+            notify_ok(ctx)
+            ui.navigate.to(f"/runs/{view.run_id}")
+
+        with ui.row().classes("gap-2"):
+            button(ctx.tr("approval.approve"), kind="primary", icon="check", on_click=lambda: answer(True))
+            button(ctx.tr("approval.reject"), kind="danger", icon="close", on_click=lambda: answer(False))
+
+
+def sign_off(ctx: UiContext, run_id: str) -> None:
+    """Sign-off (doc 14 section 6): allowed when every check passes, or each exception is accepted with a written
+    reason. The outputs stay DRAFT until then."""
+    gw = ctx.gateway
+    detail = gw.run(run_id)
+    if detail is None or not detail.awaiting_sign_off:
+        page_header(ctx.tr("run.sign_off"), back=(ctx.tr("back"), "/"))
+        empty(ctx.tr("run.not_found") if detail is None else ctx.tr("home.nothing_pending"), "search_off")
+        return
+    page_header(ctx.tr("run.sign_off"), ctx.tr("signoff.subtitle"), back=(ctx.tr("back"), f"/runs/{run_id}"))
+    checks = detail.checks
+    exceptions = [c for c in checks if c.verdict is not Verdict.PASSED]
+    with card():
+        with ui.row().classes("w-full gap-10"):
+            field_pair(ctx.tr("col.run"), detail.summary.title)
+            field_pair(ctx.tr("col.model"), detail.summary.model_file, mono_value=True)
+            field_pair(ctx.tr("setup.mode"), ctx.tr(mode_label_key(detail)))
+        if checks:
+            ui.label(ctx.tr("signoff.summary", passed=len(checks) - len(exceptions), total=len(checks))).classes(
+                "eng-body"
+            )
+    if checks:
+        section(ctx.tr("signoff.checks"))
+        checks_table(ctx, checks)
+    if detail.sign_off_request:
+        sign_off_view = gw.approval(detail.sign_off_request)
+        if sign_off_view is not None:
+            if sign_off_view.preview_error:  # what the hash binds could not be shown as checked: no sign-off
+                note(sign_off_view.preview_error, kind="error").mark("preview-mismatch")
+                return
+            _shown_preview(ctx, sign_off_view, show_title=True)
+            _results_link(ctx, run_id)
+    shown = detail.sign_off_sha256
+    reasons: dict[str, ui.textarea] = {}
+    with card(raised=True).classes("max-w-2xl q-mt-md"):
+        if exceptions:
+            note(ctx.tr("signoff.exceptions_note"), kind="warn")
+        for c in exceptions:
+            reasons[c.check_id] = (
+                ui.textarea(ctx.tr("signoff.reason", title=c.title))
+                .props("outlined autogrow")
+                .classes("w-full")
+                .mark(f"reason-{c.check_id}")
+            )
+        engineer = _engineer_input(ctx)
+        ui.label(ctx.tr("signoff.draft_note")).classes("eng-small eng-subtle")
+
+        def sign() -> None:
+            try:
+                gw.sign_off(
+                    run_id,
+                    str(engineer.value or ""),
+                    {check_id: str(box.value or "") for check_id, box in reasons.items()},
+                    shown_sha256=shown,  # the hash of what this page drew, never looked up at the click
+                )
+            except GatewayError as exc:
+                notify_error(str(exc))
+                return
+            ctx.engineer = str(engineer.value or "").strip()
+            notify_ok(ctx)
+            ui.navigate.to(f"/runs/{run_id}")
+
+        button(ctx.tr("run.sign_off"), kind="primary", icon="draw", on_click=sign).mark("sign")

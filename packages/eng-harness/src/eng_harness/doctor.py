@@ -1450,6 +1450,7 @@ async def _gather(config: ServersConfig, run_dir: Path, launcher: ProcessLaunche
 
 
 def _windows_rid(pid: int | None) -> int | None:
+    rid: int | None = None
     if sys.platform == "win32":
         import ctypes
         from ctypes import POINTER, byref, c_ubyte, c_uint32, c_void_p, create_string_buffer
@@ -1485,7 +1486,8 @@ def _windows_rid(pid: int | None) -> int | None:
         if not sid:
             return None
         count = advapi.GetSidSubAuthorityCount(sid).contents.value
-        return int(advapi.GetSidSubAuthority(sid, count - 1).contents.value) if count else None
+        rid = int(advapi.GetSidSubAuthority(sid, count - 1).contents.value) if count else None
+    return rid
 
 
 # fmt: off

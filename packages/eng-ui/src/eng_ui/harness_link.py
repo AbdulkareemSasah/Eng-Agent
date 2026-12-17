@@ -1,0 +1,2059 @@
+"""The real gateway: the screens over eng-harness's public surface (ADR-0002; docs/linking.md).
+
+This is the only module of eng-ui that imports eng_harness, and it is imported only when the real gateway is chosen
+(`eng_ui.gateways.select_gateway("harness")`). Each method it serves translates harness records into the screens'
+types and designs nothing; every other method still refuses through `NotLinkedGateway`, naming itself.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import itertools
+import json
+import os
+import re
+import sqlite3
+import threading
+import time
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import closing
+from dataclasses import replace
+from datetime import UTC, datetime
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+from typing import Any, ClassVar, Literal, cast
+
+from eng_contract.canonical import payload_sha256
+from eng_contract.kinds.basis import DesignBasis
+from eng_contract.kinds.issues import ModelCheck
+from eng_contract.kinds.verdicts import VerdictSet
+from eng_harness import answers, doctor, providers, runs, server_probe, settings
+from eng_harness.basis import (
+    BasisInvalid,
+    BasisSetupAnswer,
+    BasisSetupView,
+    EngineerEntry,
+    EngineerValues,
+    SetupSection,
+)
+from eng_harness.block import WorkflowDef, discover
+from eng_harness.decisions.interfaces import ProviderError
+from eng_harness.errors import JournalIntegrityError
+from eng_harness.journal import Event, EventType, RunView, StepView
+from eng_harness.kinds.calcs import DesignSummary, ModelDiff
+from eng_harness.kinds.edit_cycle import AnalysisSummary, HostDesignVerdicts
+from eng_harness.kinds.footing import FootingSchedule
+from eng_harness.ports import ApprovalAnswer, ApprovalRequest, InputAnswer, InputRequest
+from eng_harness.providers import (
+    CredentialStore,
+    DecisionProviderConfig,
+    KeyringCredentialStore,
+    LLMProviderConfig,
+    ProvidersConfig,
+    key_status,
+)
+from eng_harness.runs import EngineerPorts
+from eng_harness.servers import ConfigError, ServerConfig, load_servers_config
+from eng_harness.settings import SettingsFile
+from eng_harness.templates import TemplateInvalid
+from pydantic import BaseModel, JsonValue, SecretStr, ValidationError
+
+from eng_ui.demo_system import Scanner
+from eng_ui.engineering import (
+    Actor,
+    Assumption,
+    CalcStep,
+    CalcTrace,
+    CalcValue,
+    ChangeKind,
+    CheckStatus,
+    DriftRow,
+    GateEvent,
+    GateKind,
+    HostMessage,
+    MemberChange,
+    MemberResult,
+    ModelRevision,
+    RevisionRole,
+    RunEngineering,
+    ScheduleRow,
+    Severity,
+    SourceKind,
+    TeamPreset,
+    TeamView,
+    TimelineEntry,
+    Verdict,
+)
+from eng_ui.gateway import (
+    AboutView,
+    ApprovalView,
+    AuditEntry,
+    BasisSection,
+    BasisValue,
+    Capabilities,
+    Component,
+    Confirm,
+    ConnectionView,
+    ConnState,
+    DecisionsView,
+    DoctorRow,
+    FieldKind,
+    GatewayError,
+    InputField,
+    InputRequestView,
+    InstalledProgram,
+    LinkState,
+    Notice,
+    NoticeKind,
+    NotifyPrefs,
+    PermissionMode,
+    Profile,
+    ProviderDraft,
+    ProviderKind,
+    ProviderRole,
+    ProviderView,
+    RunDetail,
+    RunState,
+    RunSummary,
+    ServerDraft,
+    ServerEntry,
+    ServerStatus,
+    SettingsView,
+    SetupState,
+    ShownItem,
+    StepState,
+    StopMode,
+    ToolEffect,
+    Transport,
+    WorkflowOption,
+)
+from eng_ui.gateway import StepView as ScreenStep
+from eng_ui.not_linked import NotLinkedGateway
+from eng_ui.projects import ProjectView
+from eng_ui.version import app_version
+
+
+def _version_of(distribution: str) -> str:
+    """An installed distribution's version, or "" when this copy has no metadata for it."""
+    try:
+        return version(distribution)
+    except PackageNotFoundError:
+        return ""
+
+
+def _harness_version() -> str:
+    """The installed eng-harness version, or "" when this copy has no distribution metadata."""
+    try:
+        return version("eng-harness")
+    except PackageNotFoundError:
+        return ""
+
+
+def _shipped_templates() -> tuple[str, ...]:
+    """Every shipped template as ``NAME@VERSION``; the harness reads shipped templates only (spec 0004 Q22 interim)."""
+    return tuple(t.ref for t in runs.list_templates())
+
+
+def _text(value: object) -> str:
+    """A basis value as the setup screen shows it: a number or text as written, a list or table as its JSON."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _section(section: SetupSection) -> BasisSection:
+    return BasisSection(
+        section_id=section.name,
+        title=section.name,  # the harness names a section by its top-level key
+        values=tuple(
+            BasisValue(
+                name=row.path,
+                label=row.label,
+                value="" if row.state == "missing" else _text(row.value),
+                source="asked each run" if row.state == "missing" else (row.source or row.state),
+                unit=row.unit or "",
+                minimum=float(row.min.value) if row.min is not None else None,
+                maximum=float(row.max.value) if row.max is not None else None,
+            )
+            for row in section.rows
+        ),
+    )
+
+
+def _harness_maps(mode: PermissionMode) -> bool:
+    """True when the harness runs this interface mode; it refuses dry run, since each of its permission modes writes."""
+    try:
+        runs.interface_run_settings(mode.value)
+    except runs.RunRefusedError:
+        return False
+    return True
+
+
+def _as_text(value: object) -> str:
+    return "" if value is None else str(value)
+
+
+def _preview_ref_text(value: object) -> str:
+    """One stored preview ref as its text: the string itself, or the ``$ref`` of its mapping."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, Mapping):
+        return _as_text(value.get("$ref"))
+    ref = getattr(value, "ref", None)
+    return _as_text(ref) if ref is not None else str(value)
+
+
+def _preview_model_text(value: object) -> str:
+    """One stored preview model as its text: the key string itself, or its ``model_key``."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, Mapping):
+        return _as_text(value.get("model_key"))
+    key = getattr(value, "model_key", None)
+    return _as_text(key) if key is not None else str(value)
+
+
+def _shown_preview(payload: Mapping[str, object]) -> tuple[tuple[ShownItem, ...], tuple[str, ...], str]:
+    """The preview the hash covers, as shown items, model keys and the diff ref, each copied as text."""
+    items: list[ShownItem] = []
+    raw_items = payload.get("items")
+    if isinstance(raw_items, list):
+        for entry in raw_items:
+            if isinstance(entry, Mapping):
+                raw_refs = entry.get("refs")
+                refs = tuple(_preview_ref_text(ref) for ref in raw_refs) if isinstance(raw_refs, list) else ()
+                items.append(ShownItem(id=_as_text(entry.get("id")), label=_as_text(entry.get("label")), refs=refs))
+    raw_models = payload.get("models")
+    models = tuple(_preview_model_text(model) for model in raw_models) if isinstance(raw_models, list) else ()
+    return tuple(items), models, _preview_ref_text(payload.get("diff_ref"))
+
+
+# The journal's run status (`RunView.status`) as the screens' state. A run that waits on the engineer (open requests,
+# or a completed draft that waits for sign-off) is WAITING; an interrupted run resumes like a paused one.
+_RUN_STATES = {
+    "RUNNING": RunState.RUNNING,
+    "INTERRUPTED": RunState.PAUSED,
+    "PAUSED": RunState.PAUSED,
+    "NEEDS_ENGINEER": RunState.WAITING,
+    "COMPLETED": RunState.DONE,
+    "FAILED": RunState.FAILED,
+}
+_STEP_STATES = {
+    "running": StepState.RUNNING,
+    "completed": StepState.DONE,
+    "failed": StepState.FAILED,
+    "reconciled": StepState.DONE,
+    "rerun": StepState.SKIPPED,  # an attempt a later attempt replaced
+}
+# The harness's permission mode as the screens' run mode. The interface starts runs through ADR-0007 (Proposed), whose
+# pairs are work_on_copy + trial and approve_each_write + production. A run started elsewhere (the command line) may
+# hold another pair: it is shown by its permission mode, and a mode that writes without a working copy is shown as
+# production, the label that warns (a conservative reading taken while the owner is away; recorded in HANDOFF.md).
+_MODES = {
+    "work_on_copy": PermissionMode.TRIAL,
+    "approve_each_write": PermissionMode.PRODUCTION,
+    "autonomous_logged": PermissionMode.PRODUCTION,
+}
+_INPUT_KINDS = ("block", "engine.")  # input request kinds; every other kind is an approval (eng_harness.answers)
+
+
+def _when(text: str) -> datetime:
+    at = datetime.fromisoformat(text)
+    return at if at.tzinfo else at.replace(tzinfo=UTC)
+
+
+def _state(view: RunView) -> RunState:
+    if view.pending or (view.status == "COMPLETED" and view.draft):
+        return RunState.WAITING
+    return _RUN_STATES.get(view.status, RunState.FAILED)
+
+
+def _summary(view: RunView) -> RunSummary:
+    return RunSummary(
+        run_id=view.run_id,
+        workflow_id=view.workflow,
+        title=view.workflow,  # the journal names the workflow; it holds no separate title
+        state=_state(view),
+        started_at=_when(view.started_at),
+        model_file="",  # linking item 11 reads the run's input; nothing is shown until then
+        pending=len(view.pending),
+    )
+
+
+def _unreadable(folder: Path, run_id: str, error: str) -> RunSummary:
+    """A run whose journal cannot be read: listed with its error, dated by its folder (the journal holds the date)."""
+    return RunSummary(
+        run_id=run_id,
+        workflow_id="",
+        title=f"{run_id}: {error}",
+        state=RunState.FAILED,
+        started_at=datetime.fromtimestamp(folder.stat().st_mtime, UTC),
+        model_file="",
+    )
+
+
+def _step(step: StepView) -> ScreenStep:
+    return ScreenStep(
+        step_id=f"{step.path}#{step.attempt}" if step.attempt > 1 else step.path,
+        title=step.name,
+        state=_STEP_STATES.get(step.status, StepState.PENDING),
+        seconds=step.duration_ms / 1000 if step.duration_ms is not None else None,
+        detail=step.error.message if step.error is not None else "",
+        result=step.result_ref or "",
+    )
+
+
+_PROFILE_REFUSAL = (
+    "this is a reviewed edit to the profile file of the server, not a setting: propose it as a change for review"
+)
+_HOST_TEST_NOTE = "testing starts this server, which starts its host program (a hidden program per test)"
+_LAUNCH_ADAPTERS = ("safe-mcp", "sap2000-mcp", "etabs-mcp")
+
+
+def _without_running_loop[Result](work: Callable[[], Result]) -> Result:
+    """Run `work` in a thread with no running event loop when this thread has one (the harness's checks run their
+    own loop); on a thread without a loop, `work` runs here as it is."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return work()
+    outcome: list[tuple[bool, object]] = []
+
+    def target() -> None:
+        try:
+            outcome.append((True, work()))
+        except BaseException as exc:  # handed back to the calling thread below, never swallowed
+            outcome.append((False, exc))
+
+    thread = threading.Thread(target=target, daemon=True)
+    thread.start()
+    thread.join()
+    succeeded, value = outcome[0] if outcome else (False, RuntimeError("the check did not run"))
+    if not succeeded:
+        raise value if isinstance(value, BaseException) else RuntimeError("the check did not run")
+    return cast(Result, value)
+
+
+def _test_note(section: ServerConfig) -> str:
+    """Why testing `section` needs care: the harness's attach refusal, else that a test launches its host program."""
+    refusal = server_probe.attach_refusal(section)
+    if refusal is not None:
+        return refusal
+    args = tuple(section.args)
+    launches = any(arg == "--host-mode" and following == "launch" for arg, following in itertools.pairwise(args))
+    if launches or section.adapter in _LAUNCH_ADAPTERS:
+        return _HOST_TEST_NOTE
+    return ""
+
+
+HIDDEN = "•••"  # what the screens show in place of a value that may be a credential
+# An argument whose flag names one of these words carries a value that may be a credential.
+_CREDENTIAL_FLAG = re.compile(r"key|token|secret|passw|auth|credential|bearer|cookie", re.IGNORECASE)
+_URL_CREDENTIALS = re.compile(r"(?P<scheme>[a-z][a-z0-9+.-]*://)[^/@\s]+@", re.IGNORECASE)
+
+
+def _hidden_args(args: Sequence[str]) -> tuple[tuple[str, ...], bool]:
+    """The arguments as a reveal shows them, and whether any was masked: the second layer behind the reveal.
+
+    Masked: the value of a flag that names a credential (`--api-key=v`, or `--token v`), any argument whose own text
+    names one (`Authorization: Bearer v`), and the user and password of a URL (`https://user:pass@host`). A value that
+    names nothing (a positional secret) cannot be told apart, which is why no argument value is in a server entry and
+    the reveal is an explicit request.
+    """
+    shown: list[str] = []
+    hidden = False
+    value_next = False
+    for arg in args:
+        if value_next:
+            shown.append(HIDDEN)
+            hidden, value_next = True, False
+            continue
+        masked = _URL_CREDENTIALS.sub(lambda m: f"{m.group('scheme')}{HIDDEN}@", arg)
+        flag, equals, _value = masked.partition("=")
+        if flag.startswith("-") and _CREDENTIAL_FLAG.search(flag):
+            if equals:
+                masked = f"{flag}={HIDDEN}"
+            else:
+                value_next = True
+        elif _CREDENTIAL_FLAG.search(masked):
+            masked = HIDDEN  # an argument that names a credential in its own text, such as an Authorization header
+        hidden = hidden or masked != arg
+        shown.append(masked)
+    return tuple(shown), hidden
+
+
+def _server(name: str, section: ServerConfig) -> ServerEntry:
+    """A `[servers.<name>]` section for the screens: no value of `env` and no argument is ever copied here (any of
+    them may be a credential kept in harness.toml); the names of the set variables and the number of arguments are.
+    The arguments are shown only by `reveal_server_args`, on the engineer's request."""
+    return ServerEntry(
+        name=name,
+        transport=Transport.STDIO,  # the harness runs stdio servers only (ADR-0038)
+        adapter=section.adapter,
+        command=_URL_CREDENTIALS.sub(lambda m: f"{m.group('scheme')}{HIDDEN}@", section.command),
+        args=(),
+        env={},
+        env_set=tuple(section.env),
+        args_hidden=bool(section.args),
+        arg_count=len(section.args),
+        testable=server_probe.attach_refusal(section) is None,
+        reviewed_edits_only=True,
+        toolsets=tuple(section.toolsets),
+        program=section.product,
+        third_party=section.adapter == "generic-mcp",
+        state=ConnState.UNCHECKED,  # reading the file tests nothing
+        test_note=_test_note(section),
+    )
+
+
+_STORE_DOWN = "credential_store"  # spec 0009 ProviderErrorCode.CREDENTIAL_STORE
+
+
+def _provider(section: DecisionProviderConfig | LLMProviderConfig, store: CredentialStore) -> ProviderView:
+    """One `[providers.*]` table; whether its key is set comes from `key_status`, which never returns the key."""
+    status = key_status(store, section.key_ref) if section.key_ref is not None else "key absent"
+    if isinstance(section, DecisionProviderConfig):
+        kind = ProviderKind.TYPESAFE if section.backend == "typesafe" else ProviderKind.OPENAI_COMPATIBLE
+        max_output = None
+    else:
+        kind = ProviderKind.OPENAI_COMPATIBLE  # spec 0009 names the OpenAI-compatible style only
+        max_output = section.max_output_tokens
+    return ProviderView(
+        name=section.name,
+        base_url=section.base_url,
+        model=section.model,
+        key_stored=status == "key present",
+        kind=kind,
+        model_version=section.model_version,
+        request_timeout_ms=section.request_timeout_ms,
+        max_output_tokens=max_output,
+        local=section.local,
+        error=_STORE_DOWN if status == "credential store unavailable" else "",
+    )
+
+
+class _Exchange:
+    """The requests presented to the engineer in this process and the answers waiting for them, thread-safe.
+
+    The engine's worker thread presents and waits here; the screens' thread answers here, and the ports hand the
+    answer over. Errors a worker thread records for its run are kept here too, for `run` to show.
+    """
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.approvals: dict[str, tuple[str, ApprovalRequest]] = {}  # request id -> (run id, request)
+        self.inputs: dict[str, tuple[str, InputRequest]] = {}  # request id -> (run id, request)
+        self.setups: dict[str, BasisSetupView] = {}  # setup id -> view
+        self.answers: dict[str, ApprovalAnswer | InputAnswer] = {}  # request id -> the answer waiting to be taken
+        self.confirmed: dict[str, tuple[str, ...]] = {}  # run id -> the basis sections confirmed at its start
+        self.errors: dict[str, str] = {}  # run id -> the worker thread's error message
+
+    def present_approval(self, run_id: str, request: ApprovalRequest) -> None:
+        with self.lock:
+            self.approvals[request.request_id] = (run_id, request)
+
+    def present_input(self, run_id: str, request: InputRequest) -> None:
+        with self.lock:
+            self.inputs[request.request_id] = (run_id, request)
+
+    def present_setup(self, view: BasisSetupView) -> None:
+        with self.lock:
+            self.setups[view.setup_id] = view
+
+    def presented_approval(self, request_id: str) -> tuple[str, ApprovalRequest] | None:
+        with self.lock:
+            return self.approvals.get(request_id)
+
+    def presented_input(self, request_id: str) -> tuple[str, InputRequest] | None:
+        with self.lock:
+            return self.inputs.get(request_id)
+
+    def sign_off_request(self, run_id: str) -> tuple[str, ApprovalRequest] | None:
+        """The presented sign-off approval of `run_id`, when one is open in this process."""
+        with self.lock:
+            for request_id, (owner, request) in self.approvals.items():
+                if owner == run_id and request.kind == "sign_off":
+                    return request_id, request
+        return None
+
+    def store_answer(self, request_id: str, answer: ApprovalAnswer | InputAnswer) -> None:
+        with self.lock:
+            self.answers[request_id] = answer
+
+    def take_answer(self, request_id: str) -> ApprovalAnswer | InputAnswer | None:
+        with self.lock:
+            return self.answers.pop(request_id, None)
+
+    def drop(self, request_id: str) -> None:
+        """Forget a presented request, as its answer has been taken by the port."""
+        with self.lock:
+            self.approvals.pop(request_id, None)
+            self.inputs.pop(request_id, None)
+            self.setups.pop(request_id, None)
+
+    def setup_view(self, setup_id: str) -> BasisSetupView | None:
+        with self.lock:
+            return self.setups.get(setup_id)
+
+    def set_confirmed(self, run_id: str, sections: tuple[str, ...]) -> None:
+        with self.lock:
+            self.confirmed[run_id] = sections
+
+    def confirmed_sections(self, run_id: str) -> tuple[str, ...]:
+        with self.lock:
+            return self.confirmed.get(run_id, ())
+
+    def record_error(self, run_id: str, message: str) -> None:
+        with self.lock:
+            self.errors[run_id] = message
+
+    def error_for(self, run_id: str) -> str | None:
+        with self.lock:
+            return self.errors.get(run_id)
+
+
+async def _wait_for_answer(
+    exchange: _Exchange, environ: Mapping[str, str], run_id: str, request_id: str
+) -> ApprovalAnswer | InputAnswer | None:
+    """Wait until the engineer answers `request_id` in the exchange, or asks to stop; a stop waits no longer (None).
+
+    Returning None on a stop is what pauses the engine (the run then waits for a `resume`), so a stop asked while the
+    engineer is deciding ends the wait at once instead of leaving the engine running.
+    """
+    workspace = runs.open_workspace(environ)
+    while True:
+        given = exchange.take_answer(request_id)
+        if given is not None:
+            exchange.drop(request_id)
+            return given
+        try:
+            stopped = runs.read_stop_request(workspace, run_id) is not None
+        except runs.RunRefusedError, ValueError:
+            stopped = False  # no journal to read yet, or a stop file being written: ask again on the next pass
+        if stopped:
+            return None
+        await asyncio.sleep(0.05)
+
+
+class _ApprovalPort:
+    """The approvals port of one run: it presents requests into the exchange and waits there for the answer.
+
+    The `wait` argument is part of the protocol; the wait here ends only on the engineer's answer or on a stop
+    request, which is what holds a run that waits on the engineer (and what `request_stop` ends).
+    """
+
+    def __init__(self, exchange: _Exchange, environ: Mapping[str, str], run_id: str) -> None:
+        self._exchange, self._environ, self._run_id = exchange, dict(environ), run_id
+
+    async def present(self, request: ApprovalRequest) -> None:
+        """Record the request under this port's run id, so the screens can show and answer it."""
+        self._exchange.present_approval(self._run_id, request)
+
+    async def answer(self, request_id: str, *, wait: bool) -> ApprovalAnswer | None:
+        """The engineer's answer from the exchange; None when a stop ends the wait (the engine then pauses)."""
+        given = await _wait_for_answer(self._exchange, self._environ, self._run_id, request_id)
+        return given if isinstance(given, ApprovalAnswer) else None
+
+
+class _InputPort:
+    """The inputs port of one run: it presents data and choice requests into the exchange and waits there."""
+
+    def __init__(self, exchange: _Exchange, environ: Mapping[str, str], run_id: str) -> None:
+        self._exchange, self._environ, self._run_id = exchange, dict(environ), run_id
+
+    async def present(self, request: InputRequest) -> None:
+        """Record the request under this port's run id (an `InputRequest` carries no run id of its own)."""
+        self._exchange.present_input(self._run_id, request)
+
+    async def answer(self, request_id: str, *, wait: bool) -> InputAnswer | None:
+        """The engineer's answer from the exchange; None when a stop ends the wait (the engine then pauses)."""
+        given = await _wait_for_answer(self._exchange, self._environ, self._run_id, request_id)
+        return given if isinstance(given, InputAnswer) else None
+
+
+class _BasisSetupPort:
+    """The basis setup port of one run: it confirms the draft at once, in the configured engineer's name.
+
+    The setup screen's confirmed sections are the ones `start_run` was given; the answer names those of them that
+    the draft holds, stamped by the services' clock as the harness writes its timestamps.
+    """
+
+    def __init__(self, exchange: _Exchange, run_id: str, engineer: str | None, services: runs.RunServices) -> None:
+        self._exchange, self._run_id = exchange, run_id
+        self._engineer, self._services = engineer, services
+
+    def present(self, view: BasisSetupView) -> None:
+        """Record the setup view, so the exchange holds what was shown."""
+        self._exchange.present_setup(view)
+
+    def answer(self, setup_id: str, *, wait: bool) -> BasisSetupAnswer | None:
+        """The confirmation, at once: the confirmed sections the draft holds, by the configured engineer, now."""
+        view = self._exchange.setup_view(setup_id)
+        if view is None:
+            return None
+        held = {section.name for section in view.sections}
+        confirmed = tuple(name for name in self._exchange.confirmed_sections(self._run_id) if name in held)
+        answer = BasisSetupAnswer(
+            setup_id=view.setup_id,
+            draft_sha256=view.draft_sha256,
+            confirmed_sections=confirmed,
+            by=self._engineer,
+            at=self._services.clock.now(),
+        )
+        self._exchange.drop(setup_id)
+        return answer
+
+
+def _default_run_input(services: runs.RunServices) -> Callable[[str, str], Mapping[str, JsonValue]]:
+    """The default run input: the first model-file field of the workflow named with the model file, else nothing."""
+
+    def build(workflow_id: str, model_file: str) -> Mapping[str, JsonValue]:
+        if not model_file:
+            return {}
+        fields = runs.model_file_fields(runs.workflow_for_start(services, workflow_id))
+        return {fields[0]: model_file} if fields else {}
+
+    return build
+
+
+def _basis_values(
+    services: runs.RunServices, workflow_id: str, template_id: str, basis: Mapping[str, str]
+) -> EngineerValues | None:
+    """The engineer's basis values: each non-empty screen text parsed as JSON when it is a number, a bool, a list or
+    an object (else kept as text), with the unit of its row in the basis draft (`None` when it has no row)."""
+    entries = {path: text for path, text in basis.items() if text != ""}
+    if not entries:
+        return None
+    draft = runs.draft_basis(services, workflow_id, template=template_id or None)
+    units = {row.path: row.unit for section in (draft.sections if draft else ()) for row in section.rows}
+    values: dict[str, EngineerEntry] = {}
+    for path, text in entries.items():
+        value: JsonValue = text
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, bool | int | float | list | dict):
+            value = parsed
+        values[path] = EngineerEntry(value=value, unit=units.get(path))
+    return EngineerValues(name="interface", values=values)
+
+
+def _bound(value: JsonValue | None) -> float | None:
+    """A schema minimum or maximum as a float, when the schema carries a number there."""
+    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
+
+
+def _input_fields(request: InputRequest) -> tuple[InputField, ...]:
+    """The fields of an input request from its JSON schema: the model's properties for data, the questions (each
+    with its options) for a choice; read-only evidence properties and the schema's marker keys are not fields."""
+    schema = request.fields_schema
+    properties = schema.get("properties")
+    if not isinstance(properties, dict):
+        return ()
+    required_raw = schema.get("required")
+    required = {name for name in required_raw if isinstance(name, str)} if isinstance(required_raw, list) else set()
+    fields: list[InputField] = []
+    for name, raw in properties.items():
+        if not isinstance(raw, dict) or raw.get("readOnly") is True or "x-eng-evidence" in raw:
+            continue
+        options = raw.get("enum")
+        if schema.get("x-eng-input") == "choice" and not isinstance(options, list):
+            continue  # a choice request's fields are its questions; the rest is shown evidence
+        choices = tuple(str(option) for option in options) if isinstance(options, list) else ()
+        title = raw.get("title")
+        fields.append(
+            InputField(
+                name=name,
+                label=title if isinstance(title, str) and title else name,
+                choices=choices,
+                minimum=_bound(raw.get("minimum")),
+                maximum=_bound(raw.get("maximum")),
+                required=name in required,
+                kind=FieldKind.TEXT if raw.get("type") == "string" and not choices else None,
+            )
+        )
+    return tuple(fields)
+
+
+def _converted_values(request: InputRequest, values: Mapping[str, str]) -> dict[str, JsonValue]:
+    """A data answer's texts converted by each property's JSON type: a number, an integer, a boolean, else text."""
+    properties = request.fields_schema.get("properties")
+    converted: dict[str, JsonValue] = {}
+    for name, text in values.items():
+        raw = properties.get(name) if isinstance(properties, dict) else None
+        kind = raw.get("type") if isinstance(raw, dict) else None
+        try:
+            if kind == "number":
+                converted[name] = float(text)
+            elif kind == "integer":
+                converted[name] = int(text)
+            elif kind == "boolean":
+                converted[name] = text.strip().lower() == "true"
+            else:
+                converted[name] = text
+        except ValueError as exc:
+            raise GatewayError(f"the answer to {name} is refused: {text!r} is not a {kind}") from exc
+    return converted
+
+
+def _changes_from_model_diff(payload: ModelDiff) -> tuple[MemberChange, ...]:
+    """One row per property of each changed change of a model diff; a property the payload lacks stays empty."""
+    rows: list[MemberChange] = []
+    for change in payload.changes:
+        if change.change != "changed":
+            continue
+        for prop in change.properties:
+            rows.append(
+                MemberChange(
+                    member="/".join(change.key),
+                    member_kind=change.section,
+                    prop=prop.pointer,
+                    before="" if prop.before is None else str(prop.before),
+                    after="" if prop.after is None else str(prop.after),
+                    unit=prop.unit or "",
+                    kind=ChangeKind(change.change),
+                    by="agent",
+                    step_id="",
+                )
+            )
+    return tuple(rows)
+
+
+def _drifts_from_analysis_summary(payload: AnalysisSummary) -> tuple[DriftRow, ...]:
+    """One row per governing-drift entry of an analysis summary, by direction, against the summary's own limit.
+
+    A row's status is the harness's, never ratio against limit worked out here: it fails when the harness lists it as
+    exceeding, passes when the harness's summary says PASS, and has no status otherwise.
+    """
+    exceeding = {(e.direction, e.story, e.case) for e in payload.exceeding}
+    rows: list[DriftRow] = []
+    for direction in sorted(payload.governing_drift):
+        governing = payload.governing_drift[direction]
+        status: CheckStatus | None = None
+        if (direction, governing.story, governing.case) in exceeding:
+            status = CheckStatus.FAILED
+        elif payload.status == "PASS":
+            status = CheckStatus.PASSED
+        rows.append(
+            DriftRow(
+                story=governing.story,
+                direction=direction,
+                ratio=governing.ratio,
+                limit=payload.limit_ratio,
+                limit_ref=payload.limit_ref,
+                ratio_before=None,
+                status=status,
+            )
+        )
+    return tuple(rows)
+
+
+def _verdicts(payload: VerdictSet | HostDesignVerdicts) -> tuple[Verdict, ...]:
+    """The verdicts as the screens show them: every value and status copied from the payload, host verdicts kept as
+    the program's own. The interface never decides a status: an unconfirmed SBC 304 clause arrives as the code pack's
+    own NEEDS_ENGINEER, and a confirmed one as its own PASS or FAIL."""
+    rows: list[Verdict] = []
+    for verdict in payload.verdicts:
+        unit = ""
+        if verdict.demand is not None:
+            unit = verdict.demand.unit
+        elif verdict.capacity is not None:
+            unit = verdict.capacity.unit
+        rows.append(
+            Verdict(
+                check_id=verdict.check_id,
+                code=verdict.code,
+                clause=verdict.clause or "",
+                title=verdict.check_id,
+                subject=verdict.subject.id,
+                demand=verdict.demand.value if verdict.demand is not None else None,
+                capacity=verdict.capacity.value if verdict.capacity is not None else None,
+                unit=unit,
+                ratio=verdict.ratio,
+                status=CheckStatus(verdict.status.value.lower()),
+                combo=verdict.subject.case or "",
+                trace_id=verdict.trace_ref or "",
+                note="; ".join(verdict.assumptions),
+                source=verdict.source.value,
+                ratio_limit=verdict.ratio_limit,
+            )
+        )
+    return tuple(rows)
+
+
+def _traces(payload: VerdictSet | HostDesignVerdicts) -> tuple[CalcTrace, ...]:
+    """The traces as the screens show them: the payload's inputs, cited constants and steps copied, the fields it does
+    not carry (clause, title, demand, capacity, a substituted text) empty, and a trace with no status listed with
+    no status, never dropped and never given one here."""
+    rows: list[CalcTrace] = []
+    for index, trace in enumerate(payload.traces):
+        rows.append(
+            CalcTrace(
+                trace_id=f"#/traces/{index}",
+                check_id=trace.calc_id,
+                clause="",
+                title="",
+                subject=trace.subject.id if trace.subject is not None else "",
+                inputs=tuple(
+                    CalcValue(
+                        symbol=item.name,
+                        value=str(item.value),
+                        unit=item.unit or "",
+                        source=item.ref or "",
+                    )
+                    for item in trace.inputs
+                ),
+                constants=tuple(
+                    CalcValue(
+                        symbol=constant.name,
+                        value=str(constant.cited.value),
+                        unit=constant.cited.unit,
+                        source=constant.cited.source,
+                    )
+                    for constant in trace.constants
+                ),
+                steps=tuple(
+                    CalcStep(
+                        symbol=step.name,
+                        formula=step.formula,
+                        substituted="",
+                        value=str(step.value),
+                        unit=step.unit or "",
+                        source=step.source,
+                    )
+                    for step in trace.steps
+                ),
+                demand="",
+                capacity="",
+                ratio=None,
+                status=CheckStatus(trace.status.value.lower()) if trace.status is not None else None,
+                assumptions=(),
+                gaps=(),
+                messages=tuple(trace.messages),  # the calculation's own messages, as written
+            )
+        )
+    return tuple(rows)
+
+
+def _assumptions_from_design_basis(payload: DesignBasis) -> tuple[Assumption, ...]:
+    """One assumption per design-basis field, in payload order: its value, unit, source scheme, source and citation."""
+    rows: list[Assumption] = []
+    for path, field in payload.fields.items():
+        detail = field.source if field.citation is None else f"{field.source}; {field.citation}"
+        rows.append(
+            Assumption(
+                name=path,
+                value=field.value if isinstance(field.value, str) else str(field.value),
+                unit=field.unit or "",
+                source=SourceKind(field.source.split(":", 1)[0]),
+                detail=detail,
+                confirmed=field.confirmed,
+                confidence=None,
+                used_by=(),
+            )
+        )
+    return tuple(rows)
+
+
+def _members_from_design_summary(payload: DesignSummary) -> tuple[MemberResult, ...]:
+    """One member result per member of a design summary: its ratio and status copied, an absent ratio staying absent."""
+    return tuple(
+        MemberResult(
+            member=member.subject_id,
+            member_kind=member.subject_kind.value,
+            story="",
+            section="",
+            ratio=member.ratio,
+            status=CheckStatus(member.status.value.lower()),
+            check_id=member.check_id,
+            combo="",
+            ratio_before=None,
+        )
+        for member in payload.members
+    )
+
+
+def _messages_from_model_check(payload: ModelCheck) -> tuple[HostMessage, ...]:
+    """One host message per issue of a model check."""
+    return tuple(
+        HostMessage(
+            program="",
+            severity=Severity(issue.severity.value),
+            text=issue.message,
+            subject=issue.subject.id,
+            code=issue.code,
+            step_id="",
+        )
+        for issue in payload.issues
+    )
+
+
+def _schedule_from_footing_schedule(payload: FootingSchedule) -> tuple[ScheduleRow, ...]:
+    """One schedule row per footing: its mark, the plan size and depth the design row names, and its source; the payload
+    carries no concrete class, so that stays empty."""
+    rows: list[ScheduleRow] = []
+    for footing in payload.footings:
+        design = footing.design
+        rows.append(
+            ScheduleRow(
+                mark=design.id,
+                member_kind="footing",
+                size=f"{design.Lx_mm:g}x{design.Ly_mm:g}x{design.h_mm:g}",
+                longitudinal="",
+                transverse="",
+                count=0,
+                concrete="",
+                source=design.source,
+                at_bound=design.plan_at_max or design.depth_at_max,
+            )
+        )
+    return tuple(rows)
+
+
+# The result kinds this gateway translates, by name, each with the public model that validates its payload. A kind
+# with no translation here is ignored: absent in the run shows as absent on the screens.
+_KIND_MODELS: dict[str, type[BaseModel]] = {
+    "basis.design_basis/1": DesignBasis,
+    "harness.analysis_summary/1": AnalysisSummary,
+    "harness.design_summary/1": DesignSummary,
+    "harness.footing_schedule/1": FootingSchedule,
+    "harness.host_design_verdicts/1": HostDesignVerdicts,
+    "harness.model_diff/1": ModelDiff,
+    "issues.model_check/1": ModelCheck,
+    "verdicts.set/1": VerdictSet,
+}
+
+
+def _audit_text(event: Event) -> str:
+    """An audit entry's text from the event payload's safe fields only: the step path and, where the payload carries
+    them, its title, request id, author, reason and decision; step arguments never reach the audit log."""
+    parts: list[str] = []
+    if event.path:
+        parts.append(event.path)
+    for field in ("title", "request_id", "by", "reason", "decision"):
+        value = getattr(event.payload, field, None)
+        if isinstance(value, str) and value:
+            parts.append(value)
+    return " ".join(parts) if parts else event.type.value
+
+
+class LinkedGateway(NotLinkedGateway):
+    """`HarnessGateway` over eng-harness. Served so far: `workspace`, `workflows` and `design_basis` (docs/linking.md
+    item 3), `run_modes`, `stop_modes` and `request_stop` (item 1), `runs` and `run` (item 2, journal reads),
+    `start_run`, `resume`, `approval`, `input_request`, `answer_approval`, `answer_input` and `sign_off` (items 1 to
+    2, the run layer over the exchange), `servers`, `server` and `providers` from `harness.toml` (items 21 and 4)
+    with their writes through the harness's own writers: `save_server` (an existing stdio section's command, args
+    and env), `remove_server`, `test_server`, `save_provider` (an existing provider's table), `remove_provider`,
+    `set_key`, `delete_key`, `test_provider`, `assign_role` when the provider already holds the role, and
+    `set_local_only`; `set_server_enabled`, `set_server_secret`, `declare_tool`, `pin_fingerprint`,
+    `set_server_toolsets` and `release_point` refuse in words what the harness does not support, and
+    `set_point_policy` stays not linked, and the shell reads: `profile`, `connection` and `reconnect`,
+    `decisions` and `settings` from `harness.toml`, the open workspace as the one project, `notices` from the open
+    requests of readable runs with its read marks and prefs kept in memory here, and `setup_state`; and the
+    engineering reads `audit` (item 24, from the journal) and `run_engineering` (item 13, from the journal and the
+    result store, translating its records and designing nothing)."""
+
+    STOP_ORIGIN: ClassVar[runs.StopOrigin] = "interface"  # who asks, in stop.json (spec 0006 4.4.8)
+
+    def __init__(
+        self,
+        environ: Mapping[str, str] | None = None,
+        *,
+        credentials: CredentialStore | None = None,
+        scanner: Scanner | None = None,
+        services: runs.RunServices | None = None,
+        run_input: Callable[[str, str], Mapping[str, Any]] | None = None,
+        report: bool = True,
+    ) -> None:
+        """``environ`` names the workspace (``ENG_WORKSPACE``) as for the command line; the process's by default.
+
+        ``services`` are the run's collaborators (the command line's by default); ``run_input`` builds a workflow's
+        input object from its name and model file — the workflow options the setup screen does not ask yet — and
+        defaults to naming the model file in the workflow's first model-file field; ``report`` asks each run for
+        its report page.
+        """
+        self._environ = dict(os.environ if environ is None else environ)
+        self._credentials: CredentialStore = credentials or KeyringCredentialStore()
+        self._scanner = scanner  # eng_ui.hosts' read-only scan of this computer (main passes it)
+        self._programs: tuple[InstalledProgram, ...] | None = None
+        self._services: runs.RunServices = services or runs.production_services()
+        self._run_input = run_input or _default_run_input(self._services)
+        self._report = report
+        self._exchange = _Exchange()
+        self._read_notices: set[str] = set()  # notice ids the engineer marked read in this session
+        self._notify_prefs = NotifyPrefs()  # the interface's own prefs, kept in memory until they are stored
+
+    def _config_path(self) -> Path | None:
+        try:
+            root = runs.open_workspace(self._environ).root
+            return runs.resolve_config_path(None, self._environ, root)
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def _harness_config(self) -> runs.HarnessConfig:
+        """`harness.toml` as the harness reads it (the defaults when there is no file)."""
+        try:
+            return runs.load_config(self._config_path())
+        except (runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def profile(self) -> Profile:
+        """The engineer named in `[engine]`; the harness holds no role for them."""
+        return Profile(name=self._harness_config().engine.engineer or "", role="")
+
+    def capabilities(self) -> Capabilities:
+        """The harness offers no check-all, no enable switch and no remote servers yet."""
+        return Capabilities(check_all_servers=False, enable_servers=False, remote_servers=False)
+
+    def connection(self) -> ConnectionView:
+        """The gateway runs in this process, so the link is the connection: always connected, never offline."""
+        return ConnectionView(state=LinkState.CONNECTED)
+
+    def reconnect(self) -> ConnectionView:
+        """Nothing to reconnect: the in-process gateway is connected, as `connection` says."""
+        return self.connection()
+
+    def decisions(self) -> DecisionsView:
+        """The provider roles and `local_only` from `harness.toml`; phase 1 runs no model tier (ADR-0025)."""
+        config = self._harness_config()
+        try:
+            providers = runs.load_providers(self._services, config)
+        except (runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        # The decision points' policies are not listed yet.
+        return DecisionsView(
+            decision_provider=providers.decision.name if providers.decision else "",
+            llm_provider=providers.llm.name if providers.llm else "",
+            local_only=config.decisions.local_only,
+            phase=1,
+            points=(),
+        )
+
+    def team(self) -> TeamView:
+        """The team of phase 1: a single model, the provider holding the language-model role, and no executors.
+
+        The harness holds no team setting of its own yet: its decisions name that one provider (see `decisions`),
+        so the leader is its name, or empty when no provider holds the role."""
+        return TeamView(
+            preset=TeamPreset.SINGLE,
+            leader=self.decisions().llm_provider,
+            executors=(),
+            review=True,
+        )
+
+    def settings(self) -> SettingsView:
+        """The workspace, its config file and version, and the default mode as `harness.toml` names it.
+
+        A harness default the interface cannot offer (`autonomous_logged`) is exposed by its raw name in
+        `default_mode_raw` and maps to no interface default the screen can select; reading changes nothing."""
+        config = self._harness_config()
+        path = self._config_path()
+        return SettingsView(
+            workspace=self.workspace(),
+            config_path=str(path.resolve()) if path is not None else "",
+            engine_version=_harness_version(),
+            default_mode=_MODES.get(config.engine.default_mode, PermissionMode.TRIAL),
+            language="",
+            servers=(),
+            providers=tuple(self.providers()),
+            recent_workspaces=(),
+            default_mode_raw=config.engine.default_mode if config.engine.default_mode == "autonomous_logged" else "",
+        )
+
+    def _workspace_project(self) -> ProjectView:
+        """The open workspace as the one project: the harness has one workspace per folder."""
+        folder = Path(self.workspace())
+        try:
+            created_at = datetime.fromtimestamp(folder.stat().st_ctime, UTC)
+        except OSError as exc:
+            raise GatewayError(str(exc)) from exc
+        return ProjectView(
+            project_id="workspace",
+            name=folder.name or str(folder),
+            folder=str(folder),
+            created_at=created_at,
+            opened_at=datetime.now(UTC),
+            run_ids=tuple(r.run_id for r in self.runs()),
+            active=True,
+        )
+
+    def projects(self) -> Sequence[ProjectView]:
+        """The one project: the open workspace."""
+        return (self._workspace_project(),)
+
+    def project(self, project_id: str) -> ProjectView | None:
+        """The open workspace when `project_id` names it ("workspace"), else None."""
+        return self._workspace_project() if project_id == "workspace" else None
+
+    def active_project(self) -> ProjectView | None:
+        """The open workspace, which is always the active project."""
+        return self._workspace_project()
+
+    def notices(self) -> Sequence[Notice]:
+        """One notice per open request of every readable run; a run that cannot be read is skipped."""
+        found: list[Notice] = []
+
+        def add(kind: NoticeKind, notice_id: str, title: str, at: datetime, link: str) -> None:
+            found.append(
+                Notice(
+                    notice_id=notice_id,
+                    kind=kind,
+                    at=at,
+                    subject=f"{title}: {notice_id.split(':', 1)[-1]}",
+                    link=link,
+                    read=notice_id in self._read_notices,
+                )
+            )
+
+        for summary in self.runs():
+            try:
+                detail = self.run(summary.run_id)
+            except GatewayError:
+                continue  # not readable: it has no open request to show here
+            if detail is None:
+                continue
+            title, at = detail.summary.title, detail.summary.started_at
+            for request_id in detail.approvals:
+                add(NoticeKind.APPROVAL, f"approval:{request_id}", title, at, f"/approvals/{request_id}")
+            for request_id in detail.inputs:
+                add(NoticeKind.INPUT, f"input:{request_id}", title, at, f"/inputs/{request_id}")
+            if detail.awaiting_sign_off:
+                add(
+                    NoticeKind.SIGN_OFF,
+                    f"sign_off:{detail.summary.run_id}",
+                    title,
+                    at,
+                    f"/runs/{detail.summary.run_id}/sign-off",
+                )
+        return tuple(found)
+
+    def mark_read(self, notice_id: str | None = None) -> None:
+        """Keep the read marks in memory on this gateway; None marks every current notice read."""
+        if notice_id is None:
+            self._read_notices.update(n.notice_id for n in self.notices())
+        else:
+            self._read_notices.add(notice_id)
+
+    def notify_prefs(self) -> NotifyPrefs:
+        """The notification prefs kept in memory, `NotifyPrefs()` until the engineer changes them."""
+        return self._notify_prefs
+
+    def set_notify_prefs(self, prefs: NotifyPrefs) -> None:
+        """Store the notification prefs in memory; they are the interface's own, not harness data."""
+        self._notify_prefs = prefs
+
+    def setup_state(self) -> SetupState:
+        """Done, so the first-run guide does not take over the linked app; a stored or local key counts as set up."""
+        return SetupState(
+            provider_ok=any(p.key_stored or p.local for p in self.providers()),
+            programs_found=False,
+            server_ok=bool(self.servers()),
+            done=True,
+        )
+
+    def runs(self) -> Sequence[RunSummary]:
+        """Every run of the workspace, newest first; a run whose journal cannot be read is a row with its error."""
+        try:
+            workspace = runs.open_workspace(self._environ)
+            listed = runs.list_runs(workspace)
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        rows = []
+        for item in listed:
+            if item.view is not None:
+                rows.append(_summary(item.view))
+            else:
+                folder = workspace.root / "runs" / item.run_id
+                rows.append(_unreadable(folder, item.run_id, item.error or "the journal cannot be read"))
+        return rows
+
+    def run(self, run_id: str) -> RunDetail | None:
+        """The run's state and steps from its journal; None for no such run, a refusal for a journal it cannot read.
+
+        An error the run's worker thread recorded is shown in the summary's title; the summary's state stays the
+        journal's, as does everything else here.
+        """
+        try:
+            workspace = runs.open_workspace(self._environ)
+            with closing(runs.open_journal(workspace, run_id)) as journal:
+                view = journal.run()
+                steps = journal.steps()
+                requests = journal.requests()
+                resolved_at = {
+                    getattr(e.payload, "request_id", ""): e.at
+                    for e in journal.events()
+                    if e.type is EventType.APPROVAL_RESOLVED
+                }
+        except runs.RunRefusedError as exc:
+            if exc.kind is runs.RefusalKind.NOT_FOUND:
+                return None
+            raise GatewayError(str(exc)) from exc
+        except (JournalIntegrityError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        except (sqlite3.Error, OSError) as exc:  # a journal being written: as list_runs reports it
+            raise GatewayError(f"journal cannot be read: {exc}") from exc
+        open_requests = [r for r in requests if r.resolution is None]
+        presented = self._exchange.sign_off_request(run_id)  # the sign-off as this session shows it
+        # Who signed off and when, from the journal: the sign-off request approved, by its engineer.
+        signed_by, signed_id = "", ""
+        for r in requests:
+            resolution = r.resolution
+            if r.kind == "sign_off" and getattr(resolution, "decision", None) == "approve":
+                by = str(getattr(resolution, "by", ""))
+                signed_by, signed_id = (by.split(":", 1)[1] if by.startswith("engineer:") else by), r.request_id
+        inputs = tuple(r.request_id for r in open_requests if r.kind.startswith(_INPUT_KINDS))
+        approvals = tuple(r.request_id for r in open_requests if not r.kind.startswith(_INPUT_KINDS))
+        summary = _summary(view)
+        if (error := self._exchange.error_for(run_id)) is not None:
+            summary = replace(summary, title=f"{summary.title}: {error}")
+        return RunDetail(
+            summary=summary,
+            steps=tuple(_step(s) for s in steps if not s.inserted),
+            mode=_MODES.get(view.mode, PermissionMode.PRODUCTION),
+            harness_mode=view.mode,
+            approvals=approvals,
+            inputs=inputs,
+            awaiting_sign_off=any(r.kind == "sign_off" for r in open_requests),
+            sign_off_request=presented[0] if presented is not None else "",
+            sign_off_sha256=presented[1].shown_sha256 if presented is not None else "",
+            signed_by=signed_by,
+            signed_at=_when(resolved_at[signed_id]) if signed_id in resolved_at else None,
+        )
+
+    def audit(self, run_id: str | None = None) -> Sequence[AuditEntry]:
+        """One entry per journal event, in journal order: the event's time, type and safe payload fields as its text.
+
+        With no run id, every readable run of the workspace contributes its events (a run whose journal cannot be
+        read is skipped); a named run that cannot be read is a refusal, in the harness's own words.
+        """
+        try:
+            workspace = runs.open_workspace(self._environ)
+            run_ids = [run_id] if run_id is not None else [item.run_id for item in runs.list_runs(workspace)]
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        entries: list[AuditEntry] = []
+        for one_id in run_ids:
+            try:
+                with closing(runs.open_journal(workspace, one_id)) as journal:
+                    events = journal.events()
+            except (
+                runs.RunRefusedError,
+                JournalIntegrityError,
+                runs.ConfigError,
+                runs.ContractError,
+                sqlite3.Error,
+                OSError,
+            ) as exc:
+                if run_id is None:  # not readable: it has no events to show here
+                    continue
+                raise GatewayError(str(exc)) from exc
+            entries.extend(
+                AuditEntry(
+                    at=_when(event.at),
+                    run_id=one_id,
+                    source="journal",
+                    kind=event.type.value,
+                    text=_audit_text(event),
+                )
+                for event in events
+            )
+        return entries
+
+    def report_html(self, run_id: str) -> str:
+        """The run's report as the harness wrote it (`runs.report_path`, written when the run finishes)."""
+        try:
+            path = runs.report_path(runs.open_workspace(self._environ), run_id)
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        if not path.is_file():
+            raise GatewayError(
+                "the harness wrote no report for this run: a report is written when a run finishes and asks for one, "
+                "and a workflow without a design basis has none yet (spec 0006 Q23)"
+            )
+        try:
+            return path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise GatewayError(f"the report cannot be read: {exc}") from exc
+
+    def run_engineering(self, run_id: str) -> RunEngineering:
+        """The engineering of a run, translated from its journal and its stored results; nothing is designed here.
+
+        Gates come from the journal's approval requests and the timeline from its steps; revisions from its
+        `model_saved` events. Each step result the journal names, and that record's parents, are read from the result
+        store, validated with the public model of their kind and translated; a kind with no translation is absent.
+        """
+        try:
+            workspace = runs.open_workspace(self._environ)
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        try:
+            with closing(runs.open_journal(workspace, run_id)) as journal:
+                events = journal.events()
+                steps = journal.steps()
+                saved_models = journal.models()
+        except (
+            runs.RunRefusedError,
+            JournalIntegrityError,
+            runs.ConfigError,
+            runs.ContractError,
+            sqlite3.Error,
+            OSError,
+        ) as exc:
+            raise GatewayError(str(exc)) from exc
+        gates: list[GateEvent] = []
+        for event in events:
+            if event.type is not EventType.APPROVAL_REQUESTED:
+                continue
+            title = getattr(event.payload, "title", None)
+            request_id = getattr(event.payload, "request_id", None)
+            gates.append(
+                GateEvent(
+                    at=_when(event.at),
+                    kind=GateKind.APPROVAL,
+                    title=title if isinstance(title, str) else "",
+                    reason=(
+                        f"approval requested ({request_id})" if isinstance(request_id, str) else "approval requested"
+                    ),
+                    outcome="awaiting approval",
+                    step_id=event.path or "",
+                    stopped=True,
+                )
+            )
+        at_by_seq = {event.seq: event.at for event in events}
+        revisions = tuple(
+            ModelRevision(
+                revision=view.saved.revision,
+                role=RevisionRole(view.saved.role),
+                at=_when(at_by_seq[view.seq]),
+                program="",
+                fingerprint=view.saved.fingerprint,
+                file_sha256=view.saved.file_sha256,
+            )
+            for view in saved_models
+            if view.seq in at_by_seq
+        )
+        timeline = tuple(
+            TimelineEntry(
+                at=_when(step.started_at),
+                actor=Actor.ENGINE,
+                title=step.name,
+                ms=step.duration_ms or 0,
+                step_id=f"{step.path}#{step.attempt}" if step.attempt > 1 else step.path,
+                waiting=False,
+            )
+            for step in steps
+            if not step.inserted
+        )
+        store = runs.open_store(self._services, workspace)
+        changes: list[MemberChange] = []
+        members: list[MemberResult] = []
+        drifts: list[DriftRow] = []
+        verdicts: list[Verdict] = []
+        traces: list[CalcTrace] = []
+        messages: list[HostMessage] = []
+        assumptions: list[Assumption] = []
+        schedule: list[ScheduleRow] = []
+        seen: set[str] = set()
+
+        def visit(root_id: str) -> None:
+            """Translate the record `root_id` and, depth-first, each of its parents the store still holds."""
+            stack = [root_id]
+            while stack:
+                result_id = stack.pop()
+                if not result_id or result_id in seen:
+                    continue
+                seen.add(result_id)
+                try:
+                    record = store.get(result_id)
+                except runs.ContractError:  # a record the store no longer holds shows as absent, not as an error
+                    continue
+                stack.extend(reversed(record.parents))
+                model = _KIND_MODELS.get(record.kind)
+                if model is None:
+                    continue
+                try:
+                    payload = model.model_validate(store.payload(result_id))
+                except ValidationError, runs.ContractError:  # likewise: an unreadable payload shows as absent
+                    continue
+                if isinstance(payload, ModelDiff):
+                    changes.extend(_changes_from_model_diff(payload))
+                elif isinstance(payload, AnalysisSummary):
+                    drifts.extend(_drifts_from_analysis_summary(payload))
+                elif isinstance(payload, (VerdictSet, HostDesignVerdicts)):
+                    verdicts.extend(_verdicts(payload))
+                    traces.extend(_traces(payload))
+                elif isinstance(payload, DesignBasis):
+                    assumptions.extend(_assumptions_from_design_basis(payload))
+                elif isinstance(payload, DesignSummary):
+                    members.extend(_members_from_design_summary(payload))
+                elif isinstance(payload, ModelCheck):
+                    messages.extend(_messages_from_model_check(payload))
+                elif isinstance(payload, FootingSchedule):
+                    schedule.extend(_schedule_from_footing_schedule(payload))
+
+        for step in steps:
+            if step.result_ref:
+                visit(step.result_ref.split("#", 1)[0])
+        return RunEngineering(
+            run_id=run_id,
+            changes=tuple(changes),
+            members=tuple(members),
+            drifts=tuple(drifts),
+            verdicts=tuple(verdicts),
+            traces=tuple(traces),
+            messages=tuple(messages),
+            revisions=revisions,
+            assumptions=tuple(assumptions),
+            gates=tuple(gates),
+            timeline=timeline,
+            schedule=tuple(schedule),
+            model_id=saved_models[-1].saved.model_id if saved_models else "",
+        )
+
+    def servers(self) -> Sequence[ServerEntry]:
+        """The `[servers.*]` sections of `harness.toml`, read only; no file means no server is configured."""
+        path = self._config_path()
+        if path is None:
+            return []
+        try:
+            config = load_servers_config(path)
+        except ConfigError as exc:
+            raise GatewayError(str(exc)) from exc
+        return [_server(name, section) for name, section in config.servers.items()]
+
+    def providers(self) -> Sequence[ProviderView]:
+        """The `[providers.decision]` and `[providers.llm]` tables, read only; a key's value never reaches here."""
+        path = self._config_path()
+        if path is None:
+            return []
+        try:
+            config = runs.load_providers(self._services, runs.load_config(path))
+        except (runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        return [_provider(section, self._credentials) for section in (config.decision, config.llm) if section]
+
+    def server(self, name: str) -> ServerEntry | None:
+        return next((s for s in self.servers() if s.name == name), None)
+
+    def _writable_config_path(self) -> Path:
+        """The config file a write goes to: the resolved `harness.toml`, or the workspace's when there is none yet."""
+        path = self._config_path()
+        return path if path is not None else Path(self.workspace()) / "harness.toml"
+
+    def _read_settings(self) -> SettingsFile:
+        """`harness.toml` read again just before a write, so a change made since any earlier read is a conflict."""
+        try:
+            return settings.read_settings(self._writable_config_path())
+        except settings.SettingsRefusedError as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def _providers_config(self) -> ProvidersConfig:
+        """The `[providers.*]` tables as the harness validates them."""
+        try:
+            return runs.load_providers(self._services, self._harness_config())
+        except (runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def _provider_section(
+        self, name: str
+    ) -> tuple[Literal["decision", "llm"], DecisionProviderConfig | LLMProviderConfig]:
+        """The role holding the provider called `name`, and its section; a refusal when no section has that name."""
+        config = self._providers_config()
+        options: tuple[tuple[Literal["decision", "llm"], DecisionProviderConfig | LLMProviderConfig | None], ...] = (
+            ("decision", config.decision),
+            ("llm", config.llm),
+        )
+        for role, section in options:
+            if section is not None and section.name == name:
+                return role, section
+        raise GatewayError(f"no provider {name}")
+
+    def save_server(self, draft: ServerDraft, *, new: bool) -> None:
+        """Change an existing stdio server section's command, args and env; a new or remote server is refused."""
+        if new:
+            raise GatewayError(
+                "a new server section needs its adapter, build pin, host key and roles,"
+                " which this page does not ask: add it to harness.toml"
+            )
+        if draft.transport.remote or draft.headers:
+            raise GatewayError("the harness runs stdio servers only (ADR-0038)")
+        current = self._read_settings()
+        servers = current.data.get("servers")
+        section = servers.get(draft.name) if isinstance(servers, Mapping) else None
+        if not isinstance(section, Mapping):
+            raise GatewayError(f"there is no server section {draft.name!r}")
+        listed = section.get("toolsets", [])
+        existing = tuple(listed) if isinstance(listed, list | tuple) else (listed,)
+        if tuple(draft.toolsets) != existing:
+            raise GatewayError(_PROFILE_REFUSAL)
+        table = dict(section)
+        stored_env = section.get("env", {})
+        stored_env = stored_env if isinstance(stored_env, Mapping) else {}
+        # A variable the engineer did not retype keeps its stored value byte for byte; it was never shown.
+        env = {name: stored_env[name] for name in draft.keep_env if name in stored_env}
+        env |= {name: value for name, value in draft.env.items() if name not in draft.keep_env}
+        stored_args = section.get("args", [])
+        stored_args = list(stored_args) if isinstance(stored_args, list | tuple) else []
+        if draft.keep_args:
+            args = stored_args  # never revealed: kept as stored
+        else:
+            # An argument left exactly as revealed, at its place, keeps its stored value byte for byte; a masked one
+            # that moved or was changed cannot be told back and is refused.
+            args = [
+                stored_args[i]
+                if i < len(draft.args_shown) and i < len(stored_args) and arg == draft.args_shown[i]
+                else arg
+                for i, arg in enumerate(draft.args)
+            ]
+            if any(HIDDEN in arg for arg in args):
+                raise GatewayError("retype the masked arguments, or leave them where they were shown")
+        if HIDDEN in draft.command:
+            table["command"] = section.get("command", draft.command)
+        else:
+            table["command"] = draft.command
+        table["args"] = args
+        table["env"] = env
+        try:
+            settings.save_server(current, draft.name, table)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def programs(self) -> Sequence[InstalledProgram]:
+        """The programs found on this computer by the last scan (a scan when there was none); never demo programs."""
+        if self._programs is None:
+            return self.scan_programs()
+        states = {s.name: s.state for s in self.servers()} if self._config_path() is not None else {}
+        return tuple(replace(p, server_state=states.get(p.server, ConnState.UNCHECKED)) for p in self._programs)
+
+    def scan_programs(self) -> Sequence[InstalledProgram]:
+        """Read this computer's installed programs again (eng_ui.hosts reads the registry only, it starts nothing)."""
+        found = tuple(self._scanner()) if self._scanner is not None else ()
+        self._programs = tuple(InstalledProgram(f.program, f.version, f.path, "this computer", f.server) for f in found)
+        return self.programs()
+
+    def check_servers(self) -> Sequence[ServerStatus]:
+        """Refused: testing a server may start its host program, so each is tested on request from its own page."""
+        raise GatewayError(
+            "servers are tested one at a time from their own page, as testing one may start its host program"
+        )
+
+    def doctor(self) -> Sequence[DoctorRow]:
+        """The harness's doctor over harness.toml, without starting any server (`no_servers`); read only."""
+        path = self._config_path()
+        out = io.StringIO()
+        try:
+            doctor.run(path, json_output=True, show_paths=False, out=out, env=self._environ, no_servers=True)
+            checks = json.loads(out.getvalue())["checks"]
+        except (ConfigError, runs.ContractError, ValueError, KeyError) as exc:
+            raise GatewayError(str(exc)) from exc
+        states = {"ok": "ok", "warn": "warn", "fail": "error"}
+        return [
+            DoctorRow(
+                area="harness", name=str(c["name"]), state=states.get(str(c["status"]), "idle"), detail=str(c["detail"])
+            )
+            for c in checks
+        ]
+
+    def about(self) -> AboutView:
+        """This copy and the harness it runs with: versions, the configuration, and where runs and their logs live."""
+        root = Path(self.workspace()).resolve()
+        path = self._config_path()
+        parts = ("eng-harness", "eng-contract", "eng-ui")
+        return AboutView(
+            app_version=app_version(),
+            engine_version=_harness_version(),
+            config_path=str(path.resolve()) if path is not None else "",
+            data_folder=str(root),
+            log_folder=str(root / "runs"),  # each run's journal and logs are in its folder under runs/
+            components=tuple(Component(name, _version_of(name)) for name in parts),
+        )
+
+    def reveal_server_args(self, name: str) -> tuple[str, ...]:
+        """The section's arguments for the open editor, on the engineer's request; credentials named are still masked.
+
+        Nothing of the result is kept, cached or logged here: the editor holds it while it is open.
+        """
+        path = self._config_path()
+        if path is None:
+            raise GatewayError(f"there is no server section {name!r}")
+        try:
+            section = load_servers_config(path).servers.get(name)
+        except ConfigError as exc:
+            raise GatewayError(str(exc)) from exc
+        if section is None:
+            raise GatewayError(f"there is no server section {name!r}")
+        return _hidden_args(section.args)[0]
+
+    def remove_server(self, name: str) -> None:
+        """Remove the `[servers.<name>]` section through the harness's own writer."""
+        current = self._read_settings()
+        try:
+            settings.remove_server(current, name)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def set_server_enabled(self, name: str, enabled: bool) -> None:
+        """Refused: the harness has no switch to disable a server section; removing the section is the switch."""
+        raise GatewayError("the harness has no switch to disable a server section: remove it instead")
+
+    def set_server_secret(self, name: str, variable: str, value: str) -> None:
+        """Refused: server secrets are not supported yet; the harness reads server variables from the file only."""
+        raise GatewayError(
+            "server secrets are not supported yet: the harness reads server variables from harness.toml only"
+        )
+
+    def declare_tool(self, name: str, tool: str, effect: ToolEffect, confirm: Confirm) -> None:
+        """Refused: a tool declaration is a reviewed edit to the server's profile file, not a setting."""
+        raise GatewayError(_PROFILE_REFUSAL)
+
+    def set_server_toolsets(self, name: str, toolsets: Sequence[str]) -> None:
+        """Refused: a server's toolsets live in its profile file, so changing them is a reviewed edit there."""
+        raise GatewayError(_PROFILE_REFUSAL)
+
+    def pin_fingerprint(self, name: str) -> None:
+        """Refused: a new fingerprint pin is a reviewed edit to the profile file, never written from here."""
+        raise GatewayError(_PROFILE_REFUSAL)
+
+    def test_server(self, name: str) -> ServerEntry:
+        """Start the server once, list its tools and compare their pin; only ever run when this is called."""
+        path = self._config_path()
+        if path is None:
+            raise GatewayError(f"there is no server section {name!r}")
+        try:
+            config = load_servers_config(path)
+        except ConfigError as exc:
+            raise GatewayError(str(exc)) from exc
+        section = config.servers.get(name)
+        if section is None:
+            raise GatewayError(f"there is no server section {name!r}")
+        if (refusal := server_probe.attach_refusal(section)) is not None:
+            raise GatewayError(refusal)
+        try:
+            workspace = runs.open_workspace(self._environ)
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        try:
+            probe = _without_running_loop(lambda: server_probe.probe_server(workspace, config, name, timeout_s=60))
+        except server_probe.ServerProbeRefusedError as exc:
+            raise GatewayError(str(exc)) from exc
+        except (ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        connected = bool(probe.roles) and all(role.tools and not role.drifted for role in probe.roles)
+        error = "" if connected else next((role.detail for role in probe.roles if role.detail), "")
+        return replace(
+            _server(name, section),
+            state=ConnState.CONNECTED if connected else ConnState.ERROR,
+            checked_at=datetime.now(UTC),
+            error=error,
+        )
+
+    def set_key(self, provider: str, key: str) -> None:
+        """Store a provider's key in the credential store under its `key_ref`; the key itself never reaches a screen."""
+        _, section = self._provider_section(provider)
+        if section.key_ref is None:
+            raise GatewayError("this provider takes no key")
+        try:
+            self._credentials.set(section.key_ref, SecretStr(key))
+        except (ProviderError, ValueError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def delete_key(self, provider: str) -> None:
+        """Delete a provider's key from the credential store, by the `key_ref` its section names."""
+        _, section = self._provider_section(provider)
+        if section.key_ref is None:
+            raise GatewayError("this provider takes no key")
+        try:
+            self._credentials.delete(section.key_ref)
+        except (ProviderError, ValueError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def save_provider(self, draft: ProviderDraft, *, new: bool) -> None:
+        """Change an existing provider section's software settings; its `key_ref` and the rest of the table stay."""
+        if draft.kind is ProviderKind.ANTHROPIC_COMPATIBLE:
+            raise GatewayError(
+                "spec 0009 names the OpenAI-compatible style only; the Anthropic-compatible style needs a spec change"
+            )
+        if new:
+            raise GatewayError(
+                "the harness holds one provider per role:"
+                " edit the provider of that role, or assign this one in harness.toml"
+            )
+        role, _section = self._provider_section(draft.name)
+        current = self._read_settings()
+        tables = current.data.get("providers")
+        existing = tables.get(role) if isinstance(tables, Mapping) else None
+        if not isinstance(existing, Mapping):
+            raise GatewayError(f"no provider {draft.name}")
+        table = dict(existing)
+        table["base_url"] = draft.base_url
+        table["model"] = draft.model
+        table["model_version"] = draft.model_version
+        if draft.request_timeout_ms is not None:
+            table["request_timeout_ms"] = draft.request_timeout_ms
+        if role == "llm" and draft.max_output_tokens is not None:
+            table["max_output_tokens"] = draft.max_output_tokens
+        table["local"] = draft.local
+        if role == "decision" and draft.kind is ProviderKind.TYPESAFE:
+            table["backend"] = "typesafe"
+        try:
+            settings.save_provider(current, role, table)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def remove_provider(self, name: str) -> None:
+        """Remove the provider section of the role that holds it; its stored key stays in the credential store."""
+        role, _section = self._provider_section(name)
+        current = self._read_settings()
+        try:
+            settings.remove_provider(current, role)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def test_provider(self, name: str) -> ProviderView:
+        """Make spec 0009's one synthetic request for this provider and report its status code, only when called."""
+        role, section = self._provider_section(name)
+        harness_config = self._harness_config()
+        try:
+            config = runs.load_providers(self._services, harness_config)
+        except (runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        build = providers.build_providers(config, harness_config.decisions, self._credentials)
+        checks = _without_running_loop(lambda: providers.check_providers(build))
+        view = _provider(section, self._credentials)
+        check = next((item for item in checks if item.tier == role), None)
+        if check is not None and check.passed:
+            return replace(view, state=ConnState.CONNECTED, error="", checked_at=datetime.now(UTC))
+        if check is not None:
+            error_text = check.status
+        else:  # the provider was not built (local-only, or its build failed): the build summary holds its status
+            summary = build.summary.get(role)
+            status = summary.get("status") if isinstance(summary, dict) else None
+            error_text = status if isinstance(status, str) and status else "failed"
+        return replace(view, state=ConnState.ERROR, error=error_text, checked_at=datetime.now(UTC))
+
+    def assign_role(self, role: ProviderRole, provider: str) -> None:
+        """Nothing when `provider` already holds `role`; moving a provider between roles is not linked yet."""
+        config = self._providers_config()
+        section = config.decision if role is ProviderRole.DECISION else config.llm
+        if section is not None and section.name == provider:
+            return
+        raise GatewayError("moving a provider between roles is not linked yet: edit harness.toml")
+
+    def set_local_only(self, local_only: bool) -> None:
+        """Set `[decisions] local_only` through the harness's own writer."""
+        current = self._read_settings()
+        try:
+            settings.save_local_only(current, local_only)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def save_profile(self, name: str, role: str) -> None:
+        """Write the engineer's name into `[engine]` through the harness's own writer; a role is refused, since the
+        harness keeps the engineer's name only and holds no role for them."""
+        if role.strip():
+            raise GatewayError("the harness keeps the engineer's name only: it holds no role for the engineer")
+        path = self._writable_config_path()
+        try:
+            settings.save_engineer(settings.read_settings(path), name.strip() or None)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def set_default_mode(self, mode: PermissionMode) -> None:
+        """Write the harness mode behind the interface mode as `[engine] default_mode`, through the harness's writer.
+
+        The interface mode is translated by the harness's own mapping, which refuses the modes it cannot run; a
+        harness mode the interface cannot offer is never written from here."""
+        try:
+            permission, _run_class = runs.interface_run_settings(mode.value)
+        except runs.RunRefusedError as exc:
+            raise GatewayError(str(exc)) from exc
+        path = self._writable_config_path()
+        try:
+            settings.save_default_mode(settings.read_settings(path), permission.value)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def release_point(self, point: str, record: str) -> None:
+        """Refused: no release exists in phase 1 (spec 0005), so there is no release record to write."""
+        raise GatewayError("no release exists in phase 1 (spec 0005)")
+
+    def workspace(self) -> str:
+        try:
+            return str(runs.open_workspace(self._environ).root)
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def run_modes(self) -> tuple[PermissionMode, ...]:
+        """The interface's run modes the harness maps to a permission mode and run class (ADR-0007, Proposed)."""
+        return tuple(m for m in PermissionMode if _harness_maps(m))
+
+    def stop_modes(self) -> tuple[StopMode, ...]:
+        """The harness pauses a run at its next safe point (spec 0006 4.4.8); it has no cancel."""
+        return (StopMode.PAUSE,)
+
+    def request_stop(self, run_id: str, mode: StopMode) -> None:
+        """Ask the run to pause at its next safe point; the harness writes ``stop.json`` only while the run is live."""
+        if mode is not StopMode.PAUSE:
+            raise GatewayError("the harness cannot cancel a run; pause it at a safe point instead")
+        try:
+            workspace = runs.open_workspace(self._environ)
+            outcome = runs.request_stop(workspace, run_id, self._services.clock, by=self.STOP_ORIGIN)
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        if outcome is runs.StopOutcome.NOT_RUNNING:
+            raise GatewayError("the run is not running, so there is nothing to pause")
+
+    def workflows(self) -> Sequence[WorkflowOption]:
+        """The shipped workflows of the harness registry, each offered with every shipped template.
+
+        The harness names a workflow and describes it; it holds no separate title, so the name is the title. Which
+        template fits which workflow is not recorded in the harness, so every shipped template is offered, the first
+        one first; the harness checks the template against the workflow when the run starts.
+        """
+        templates = _shipped_templates()
+        try:
+            servers = {b.name: b.min_server_builds for b in discover().blocks if isinstance(b, WorkflowDef)}
+        except ModuleNotFoundError:
+            servers = {}  # the shipped registry cannot be imported here: no server is named, none is invented
+        try:
+            flows = runs.list_workflows(self._services)
+        except runs.RunRefusedError as exc:
+            raise GatewayError(str(exc)) from exc
+        return [
+            WorkflowOption(
+                workflow_id=flow.name,
+                template_id=templates[0] if templates else "",
+                title=flow.name,
+                server=", ".join(sorted(servers.get(flow.name, {}))),
+                templates=templates,
+                description=flow.description,
+            )
+            for flow in flows
+        ]
+
+    def design_basis(self, workflow_id: str, template_id: str) -> Sequence[BasisSection]:
+        """The basis draft a start would show (`draft_basis`), missing rows empty; none for a workflow without basis."""
+        try:
+            draft = runs.draft_basis(self._services, workflow_id, template=template_id or None)
+        except (runs.RunRefusedError, TemplateInvalid) as exc:
+            raise GatewayError(str(exc)) from exc
+        return [] if draft is None else [_section(section) for section in draft.sections]
+
+    def _engineer_ports(self, run_id: str, engineer: str | None) -> EngineerPorts:
+        """One port pair for `run_id`, created by that run's worker thread (the input port's run id is its own)."""
+        return EngineerPorts(
+            approvals=_ApprovalPort(self._exchange, self._environ, run_id),
+            inputs=_InputPort(self._exchange, self._environ, run_id),
+            setup=_BasisSetupPort(self._exchange, run_id, engineer, self._services),
+        )
+
+    def _launch(self, run_id: str, engineer: str | None, work: Callable[[EngineerPorts], object]) -> threading.Thread:
+        """Run `work` with `run_id`'s ports on a daemon worker thread, recording any error for the run; never raises."""
+
+        def target() -> None:
+            try:
+                work(self._engineer_ports(run_id, engineer))
+            except Exception as exc:  # the thread must never raise out: the error is the run's, shown by `run`
+                self._exchange.record_error(run_id, str(exc) or type(exc).__name__)
+
+        thread = threading.Thread(target=target, name=f"eng-ui-run-{run_id}", daemon=True)
+        thread.start()
+        return thread
+
+    def start_run(
+        self,
+        workflow_id: str,
+        template_id: str,
+        model_file: str,
+        mode: PermissionMode,
+        basis: dict[str, str],
+        confirmed: Sequence[str],
+    ) -> str:
+        """Start a run on a worker thread and return its id once its journal exists; every refusal is raised first.
+
+        The checks a start can meet are made here, synchronously, before any thread or journal exists; the run
+        itself then runs in the worker (an approval or a data request without an answer holds it there, a stop
+        pauses it), and the screens answer it through the exchange.
+        """
+        try:
+            workspace = runs.open_workspace(self._environ)
+            config = runs.load_config(runs.resolve_config_path(None, self._environ, workspace.root))
+            permission, run_class = runs.interface_run_settings(mode.value)
+            workflow = runs.workflow_for_start(self._services, workflow_id)
+            if workflow.required_basis and not config.engine.engineer:
+                # Without a configured engineer there is no name to confirm the basis in; say where the name is set.
+                raise GatewayError(
+                    f"workflow {workflow_id} needs the engineer's confirmation of the design basis:"
+                    " set [engine] engineer in harness.toml first"
+                )
+            request = runs.StartRequest(
+                workflow=workflow_id,
+                mode=permission,
+                run_class=run_class,
+                input=self._run_input(workflow_id, model_file),
+                template=template_id or None,
+                basis_values=_basis_values(self._services, workflow_id, template_id, basis),
+            )
+            runs.check_start(self._services, config, workspace, request)
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError, TemplateInvalid, BasisInvalid) as exc:
+            raise GatewayError(str(exc)) from exc
+        run_id = runs.new_run_id(self._services)
+        self._exchange.set_confirmed(run_id, tuple(confirmed))
+
+        def work(ports: EngineerPorts) -> None:
+            runs.start_run(
+                self._services, config, workspace, request, ports, run_id=run_id, wait=True, report=self._report
+            )
+
+        thread = self._launch(run_id, config.engine.engineer, work)
+
+        def journal_exists() -> bool:
+            """True once the run's journal can be read: its file appears before its schema is written."""
+            try:
+                with closing(runs.open_journal(workspace, run_id)) as journal:
+                    journal.run()
+            except runs.RunRefusedError, JournalIntegrityError, sqlite3.Error, OSError:
+                return False
+            return True
+
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and thread.is_alive() and not journal_exists():
+            time.sleep(0.05)
+        if not thread.is_alive() and not journal_exists() and (error := self._exchange.error_for(run_id)) is not None:
+            raise GatewayError(error)
+        return run_id
+
+    def resume(self, run_id: str) -> None:
+        """Resume a paused run on a worker thread; refuse a run that is already running, then wait until it runs."""
+        try:
+            workspace = runs.open_workspace(self._environ)
+            config = runs.load_config(runs.resolve_config_path(None, self._environ, workspace.root))
+            running = runs.is_running(workspace, run_id)
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        if running:
+            raise GatewayError(f"run {run_id} is already running")
+
+        def work(ports: EngineerPorts) -> None:
+            runs.resume_run(self._services, config, workspace, run_id, ports, report=self._report)
+
+        thread = self._launch(run_id, config.engine.engineer, work)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and thread.is_alive():
+            try:
+                if runs.is_running(workspace, run_id):
+                    return
+            except runs.RunRefusedError:
+                pass  # the journal is not there yet; the worker may still be starting it
+            time.sleep(0.05)
+
+    def approval(self, request_id: str) -> ApprovalView | None:
+        """The presented approval `request_id` as the screen shows it; None when this process has not presented it.
+
+        The shown items, models and diff are the stored preview the hash covers, read back from the result store and
+        checked against the request's `shown_sha256` (the hash an answer quotes). A preview that cannot be read, or
+        whose hash is not the request's, is not shown: `preview_error` says why and the page draws no answer button.
+        """
+        presented = self._exchange.presented_approval(request_id)
+        if presented is None:
+            return None
+        run_id, request = presented
+        error = ""
+        shown_items: tuple[ShownItem, ...] = ()
+        shown_models: tuple[str, ...] = ()
+        shown_diff = ""
+        try:
+            workspace = runs.open_workspace(self._environ)
+            payload = runs.open_store(self._services, workspace).payload(request.preview_ref)
+        except Exception as exc:  # the store's own refusal (a damaged or missing record), shown in its words
+            error = f"the stored preview of this request cannot be read: {exc}"
+        else:
+            if payload_sha256(payload) != request.shown_sha256:
+                error = "the stored preview does not match this request: it was changed after it was shown"
+            else:
+                shown_items, shown_models, shown_diff = _shown_preview(payload)
+        return ApprovalView(
+            request_id=request.request_id,
+            run_id=run_id,
+            title=request.title,
+            shown_sha256=request.shown_sha256,
+            host_model=", ".join(binding.model_key for binding in request.binding),
+            changes=(),
+            counts={"items": len(request.items)},
+            shown_items=shown_items,
+            shown_models=shown_models,
+            shown_diff=shown_diff,
+            changes_given=False,  # the change list is linking item 13: not given, so no count is shown
+            preview_error=error,
+        )
+
+    def input_request(self, request_id: str) -> InputRequestView | None:
+        """The presented input request `request_id` as the ask card shows it; None when not presented here."""
+        presented = self._exchange.presented_input(request_id)
+        if presented is None:
+            return None
+        run_id, request = presented
+        return InputRequestView(
+            request_id=request.request_id,
+            run_id=run_id,
+            title=request.title,
+            reason=request.title,
+            fields=_input_fields(request),
+            step_id="",
+            asked_by=request.kind,
+            shown_sha256=answers.answer_sha256(request),  # what the ask card shows; an answer quotes it
+        )
+
+    def answer_approval(self, request_id: str, *, shown_sha256: str, approve: bool, reason: str, engineer: str) -> None:
+        """Answer a presented approval as the screens answer it; the port of its run takes the answer there."""
+        presented = self._exchange.presented_approval(request_id)
+        if presented is None:
+            raise GatewayError(f"no open approval {request_id} in this session: resume the run to show it again")
+        request = presented[1]
+        try:
+            answer = answers.approval_answer(
+                request, shown_sha256=shown_sha256, approve=approve, by=engineer, reason=reason or None
+            )
+        except answers.AnswerRefusedError as exc:
+            raise GatewayError(str(exc)) from exc
+        self._exchange.store_answer(request_id, answer)
+
+    def answer_input(self, request_id: str, values: dict[str, str], engineer: str, *, shown_sha256: str) -> None:
+        """Answer a presented input request: a data request takes the engineer's values, a choice their picks."""
+        presented = self._exchange.presented_input(request_id)
+        if presented is None:
+            raise GatewayError(f"no open input {request_id} in this session: resume the run to show it again")
+        request = presented[1]
+        shown = shown_sha256  # the hash the ask card drew; a stale one is refused
+        try:
+            if request.kind == "block":
+                answer = answers.data_answer(
+                    request, shown_sha256=shown, values=_converted_values(request, values), by=engineer
+                )
+            else:
+                answer = answers.choice_answer(request, shown_sha256=shown, choices=values, by=engineer)
+        except answers.AnswerRefusedError as exc:
+            raise GatewayError(str(exc)) from exc
+        self._exchange.store_answer(request_id, answer)
+
+    def sign_off(self, run_id: str, engineer: str, exceptions: dict[str, str], *, shown_sha256: str) -> None:
+        """Sign off a run awaiting it: approve its presented sign-off request with the hash that was shown."""
+        presented = self._exchange.sign_off_request(run_id)
+        if presented is None:
+            raise GatewayError("the run is not waiting for a sign-off")
+        if exceptions:
+            raise GatewayError("sign-off exceptions are not linked to the harness yet")
+        request_id, request = presented
+        try:
+            answer = answers.approval_answer(request, shown_sha256=shown_sha256, approve=True, by=engineer)
+        except answers.AnswerRefusedError as exc:
+            raise GatewayError(str(exc)) from exc
+        self._exchange.store_answer(request_id, answer)

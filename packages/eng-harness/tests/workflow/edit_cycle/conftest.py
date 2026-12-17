@@ -136,9 +136,12 @@ class Stand:
 
     def ports(self) -> Any:
         """The production CSI ports of the run over the fake server process (enter with `async with`)."""
+        # each stand has a host-lock folder of its own under its workspace: parallel crash cases (4 lanes) share the
+        # fake host pid, and one session-wide folder would make them refuse each other (HOST_LOCKED)
         return build_ports(
             config(self.control), self.workspace, self.store, self.run_dir, self.clock, self.ids,
             inspector=Inspector(self.control), launcher=platform_launcher(platform_inspector()),
+            lock_dir=self.workspace.root / "host-locks",
             files={MODEL_KEY: self.original, self.original.name: self.original},
         )  # fmt: skip
 

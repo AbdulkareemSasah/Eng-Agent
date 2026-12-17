@@ -1,0 +1,394 @@
+"""Building blocks shared by the screens, each one styled by the identity rules in ``eng_ui.theme``.
+
+Buttons come in four kinds: ``primary`` (coral, the one action that moves the work on), ``secondary`` (neutral),
+``ghost`` (blue text, a link-like action) and ``danger`` (outlined, the action that rejects or stops). A state is
+always a dot or an icon plus its word, never color alone.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime
+from decimal import Decimal
+from typing import Literal
+
+from nicegui import events, run, ui
+
+from eng_ui import applog
+from eng_ui.context import UiContext
+from eng_ui.gateway import GatewayError
+from eng_ui.not_linked import NOT_LINKED
+
+_log = applog.logger("screens")
+
+ButtonKind = Literal["primary", "secondary", "ghost", "danger"]
+
+STEP_ICONS = {  # step state -> (icon, state class); the step's word stays beside the icon
+    "done": ("check_circle", "is-done"),
+    "running": ("play_circle", "is-running"),
+    "waiting": ("pause_circle", "is-waiting"),
+    "pending": ("schedule", "is-pending"),
+    "failed": ("cancel", "is-failed"),
+    "skipped": ("remove_circle_outline", "is-skipped"),
+}
+
+
+def go(path: str) -> Callable[[], None]:
+    """A click handler that opens ``path``."""
+
+    def open_path() -> None:
+        ui.navigate.to(path)
+
+    return open_path
+
+
+def page_header(title: str, subtitle: str = "", *, back: tuple[str, str] | None = None) -> ui.row:
+    """Title row of a screen; the returned row's end holds the screen's actions."""
+    if back is not None:
+        label, path = back
+        button(label, kind="ghost", icon="arrow_back", small=True, on_click=go(path)).classes("eng-back q-mb-sm")
+    row = ui.row().classes("w-full items-start justify-between no-wrap gap-4 q-mb-lg")
+    with row, ui.column().classes("gap-1"):
+        ui.label(title).classes("eng-h1")
+        if subtitle:
+            ui.label(subtitle).classes("eng-body eng-muted")
+    return row
+
+
+def section(title: str, hint: str = "") -> None:
+    with ui.row().classes("w-full items-baseline justify-between q-mt-lg q-mb-sm"):
+        ui.label(title).classes("eng-h2")
+        if hint:
+            ui.label(hint).classes("eng-small eng-muted")
+
+
+def heading(text: str) -> None:
+    ui.label(text).classes("eng-h1")
+
+
+def subheading(text: str) -> None:
+    section(text)
+
+
+def card(*, raised: bool = False) -> ui.column:
+    return ui.column().classes(("eng-raised" if raised else "eng-card") + " w-full gap-3")
+
+
+def inset() -> ui.column:
+    return ui.column().classes("eng-inset w-full gap-1")
+
+
+def note(text: str, *, kind: Literal["info", "warn", "error"] = "info") -> ui.row:
+    """A message that informs (blue), warns (amber) or reports a failure (red), with its icon."""
+    icon = {"info": "info", "warn": "warning", "error": "error"}[kind]
+    with ui.row().classes(f"eng-inset w-full items-start no-wrap gap-2 eng-note-{kind}") as row:
+        ui.icon(icon).classes(f"is-{kind} text-lg")
+        ui.label(text).classes("eng-body")
+    return row
+
+
+def empty(text: str, icon: str = "inbox") -> None:
+    with ui.column().classes("eng-card w-full items-center gap-2 q-py-xl eng-empty"):
+        ui.icon(icon).classes("eng-subtle text-4xl")
+        ui.label(text).classes("eng-body eng-muted")
+
+
+def linked_or_note[Result](ctx: UiContext, call: Callable[[], Result]) -> Result | None:
+    """Run a gateway read the harness may not serve yet; show its refusal in place and return None.
+
+    The linked gateway refuses what the harness does not hold yet (`GatewayError`); the rest of the page still
+    works. The demo gateway never refuses, so a demo page is unchanged.
+    """
+    try:
+        return call()
+    except GatewayError as exc:
+        _log.warning("not linked: %s", exc)
+        if str(exc).endswith(NOT_LINKED):  # a part the harness does not serve yet: a note, not an error
+            note(ctx.tr("not_linked.part"), kind="info")
+        else:
+            note(str(exc), kind="error")
+        return None
+
+
+def button(
+    text: str,
+    *,
+    kind: ButtonKind = "secondary",
+    on_click: Callable[[], object] | None = None,
+    icon: str | None = None,
+    small: bool = False,
+) -> ui.button:
+    b = ui.button(text, on_click=on_click, icon=icon).props("unelevated no-caps")
+    b.classes(f"eng-btn-{kind}" + (" eng-btn-small" if small else ""))
+    return b
+
+
+def badge(text: str, state: str) -> ui.element:
+    """A state pill: colored dot plus the state's word."""
+    with ui.element("span").classes(f"eng-badge is-{state}") as pill:
+        ui.element("span").classes("eng-dot")
+        ui.label(text).classes("eng-label")
+    return pill
+
+
+def state_badge(ctx: UiContext, state: str) -> ui.element:
+    return badge(ctx.tr(f"state.{state}"), state)
+
+
+CONN_STATES = {"unchecked": "idle", "connected": "ok", "error": "error", "disabled": "idle"}
+
+
+def conn_badge(ctx: UiContext, state: str) -> ui.element:
+    """Health of a server or a provider: connected, error, not checked or disabled."""
+    return badge(ctx.tr(f"conn.{state}"), CONN_STATES[state])
+
+
+def lines(text: object) -> tuple[str, ...]:
+    """The non-empty lines of a text field."""
+    return tuple(line.strip() for line in str(text or "").splitlines() if line.strip())
+
+
+def pairs(text: object) -> dict[str, str]:
+    """``NAME=value`` lines of a text field; a line without ``=`` is refused by the caller's gateway as a bad name."""
+    out: dict[str, str] = {}
+    for line in lines(text):
+        name, _sep, value = line.partition("=")
+        out[name.strip()] = value.strip()
+    return out
+
+
+def header_pairs(text: object) -> dict[str, str]:
+    """``Name: value`` lines of a text field; a line without ``:`` keeps an empty value, which the gateway refuses."""
+    out: dict[str, str] = {}
+    for line in lines(text):
+        name, _sep, value = line.partition(":")
+        out[name.strip()] = value.strip()
+    return out
+
+
+def confirm(ctx: UiContext, text: str, action: Callable[[], object], then: Callable[[], object] | None = None) -> None:
+    """Ask before an action that cannot be undone (remove a server, a provider); the gateway still decides."""
+    with ui.dialog() as dialog, ui.card().classes("eng-raised gap-4").mark("confirm-dialog"):
+        ui.label(text).classes("eng-body")
+        with ui.row().classes("gap-2 justify-end w-full"):
+            button(ctx.tr("cancel"), kind="ghost", on_click=dialog.close)
+
+            def yes() -> None:
+                dialog.close()
+                act(ctx, action, then)
+
+            button(ctx.tr("confirm"), kind="danger", on_click=yes).mark("confirm-yes")
+    dialog.open()
+
+
+def mono(text: str, *, muted: bool = False) -> ui.label:
+    return ui.label(text).classes("eng-mono" + (" eng-muted" if muted else ""))
+
+
+def field_pair(label: str, value: str, *, mono_value: bool = False) -> None:
+    with ui.column().classes("gap-1"):
+        ui.label(label).classes("eng-label eng-muted")
+        ui.label(value).classes("eng-mono" if mono_value else "eng-body")
+
+
+def stamp(at: datetime) -> str:
+    return at.strftime("%Y-%m-%d %H:%M")
+
+
+def number(value: float) -> str:
+    """A plain number: at most six significant digits, never an exponent, no trailing zeros or dot."""
+    if value == 0:
+        return "0"
+    if value.is_integer():
+        return f"{value:.0f}"
+    text = format(Decimal(f"{value:.6g}"), "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text
+
+
+def ltr(text: str) -> str:
+    """Wrap text in left-to-right isolates, so numbers and times keep their order in a right-to-left page."""
+    if not text:
+        return text
+    return "\u2066" + text + "\u2069"
+
+
+def clickable(element: ui.element, on_activate: Callable[..., object], *, role: str = "link") -> ui.element:
+    """Make a click-only element reachable and usable by keyboard: focusable, with a role, activated by Enter or
+    space as well as by click."""
+    element.props(f"tabindex=0 role={role}")
+    element.on("click", on_activate)
+    element.on("keydown.enter", on_activate)
+    element.on("keydown.space", on_activate)
+    return element
+
+
+def notify_ok(ctx: UiContext) -> None:
+    ui.notify(ctx.tr("done"), type="positive", classes="eng-ok", icon="check_circle")
+
+
+def notify_error(text: str) -> None:
+    ui.notify(text, type="negative", classes="eng-err", icon="error")
+
+
+def act(
+    ctx: UiContext, action: Callable[[], object], then: Callable[[], object] | None = None, *, revert: bool = False
+) -> None:
+    """Run a gateway action; show a refusal as a message instead of an error page.
+
+    ``revert`` is for a switch or a picker: on a refusal ``then`` still runs, so the control shows the real state
+    again instead of the value the gateway refused.
+    """
+    try:
+        action()
+    except GatewayError as exc:
+        _log.warning("refused: %s", exc)
+        notify_error(str(exc))
+        if revert and then is not None:
+            then()
+        return
+    except Exception:  # an interface or harness bug: say so, keep the screen, leave the details in the log
+        _log.exception("action failed")
+        notify_error(ctx.tr("error.action"))
+        if revert and then is not None:
+            then()
+        return
+    notify_ok(ctx)
+    if then is not None:
+        then()
+
+
+async def act_busy(
+    ctx: UiContext,
+    control: ui.button,
+    action: Callable[[], object],
+    then: Callable[[], object] | None = None,
+) -> None:
+    """``act`` for a slow action (a test, a scan, a check): it runs off the screen's thread while the button shows that
+    it is working, so the window stays usable."""
+    control.props("loading")
+    control.disable()
+    error: Exception | None = None
+    try:
+        await run.io_bound(action)
+    except Exception as exc:  # reported below, the same way act reports it
+        error = exc
+    finally:
+        control.props(remove="loading")
+        control.enable()
+    if isinstance(error, GatewayError):
+        _log.warning("refused: %s", error)
+        notify_error(str(error))
+        return
+    if error is not None:
+        _log.error("action failed: %s: %s", type(error).__name__, error)
+        notify_error(ctx.tr("error.action"))
+        return
+    notify_ok(ctx)
+    if then is not None:
+        then()
+
+
+def is_not_linked(exc: BaseException) -> bool:
+    """True when a whole-screen failure is only a part the harness does not serve yet."""
+    return isinstance(exc, GatewayError) and str(exc).endswith(NOT_LINKED)
+
+
+def failure(ctx: UiContext, exc: BaseException, retry: Callable[[], object] | None = None, *, what: str = "") -> None:
+    """What a screen shows when it could not be built: what happened, a retry, and where the details are.
+
+    A part the harness does not serve yet (`... eng_ui.not_linked.NOT_LINKED`) is not a failure of the screen:
+    it shows one neutral line naming the part, with no error card and no raw method name.
+    """
+    if is_not_linked(exc):
+        text = ctx.tr("not_linked.screen", what=what) if what else ctx.tr("not_linked.part")
+        with (
+            ui.column().classes("eng-card w-full items-start gap-3 q-pa-lg"),
+            ui.row().classes("items-center gap-2 no-wrap"),
+        ):
+            ui.icon("info").classes("is-info text-2xl")
+            ui.label(text).classes("eng-body")
+        return
+    refused = isinstance(exc, GatewayError)
+    with ui.column().classes("eng-card w-full items-start gap-3 q-pa-lg").mark("screen-error"):
+        with ui.row().classes("items-center gap-2 no-wrap"):
+            ui.icon("error").classes("is-error text-2xl")
+            ui.label(ctx.tr("error.screen")).classes("eng-h2")
+        ui.label(str(exc) if refused else ctx.tr("error.screen_body")).classes("eng-body eng-muted")
+        if not refused:
+            ui.label(f"{type(exc).__name__}: {exc}").classes("eng-mono eng-small eng-subtle")
+        with ui.row().classes("gap-2"):
+            if retry is not None:
+                button(ctx.tr("error.retry"), kind="primary", icon="refresh", on_click=retry).mark("screen-retry")
+            button(ctx.tr("error.logs"), kind="ghost", icon="receipt_long", on_click=go("/logs")).mark("screen-logs")
+
+
+def table(
+    columns: list[tuple[str, str]],
+    rows: list[dict[str, object]],
+    *,
+    row_key: str,
+    mono_columns: tuple[str, ...] = (),
+    wrap_columns: tuple[str, ...] = (),
+    clickable: bool = False,
+) -> ui.table:
+    cols = []
+    for key, label in columns:
+        classes = " ".join(
+            part for part, wanted in (("eng-mono", key in mono_columns), ("eng-wrap", key in wrap_columns)) if wanted
+        )
+        cols.append(
+            {
+                "name": key,
+                "label": label,
+                "field": key,
+                "align": "left",
+                "classes": classes,
+            }
+        )
+    grid = ui.table(columns=cols, rows=rows, row_key=row_key, pagination=0)
+    grid.classes("w-full" + (" eng-clickable" if clickable else "")).props("flat dense hide-bottom")
+    return grid
+
+
+def open_rows(grid: ui.table, column: str, on_open: Callable[[dict[str, object]], object]) -> None:
+    """Let the engineer open a row by mouse (anywhere on the row) or by keyboard: the ``column`` cell holds a focusable
+    link that Enter or Space opens, so a row that opens something is never mouse-only."""
+    emit = "$parent.$emit('open_row', props.row)"
+    grid.add_slot(
+        f"body-cell-{column}",
+        f"""
+        <q-td :props="props">
+          <span class="eng-row-link" tabindex="0" role="link" @click.stop="{emit}"
+            @keydown.enter.prevent="{emit}" @keydown.space.prevent="{emit}">{{{{ props.value }}}}</span>
+        </q-td>
+        """,
+    )
+
+    def by_mouse(event: events.GenericEventArguments) -> None:
+        args = event.args
+        row = args[1] if isinstance(args, list) and len(args) > 1 else None
+        if isinstance(row, dict):
+            on_open(row)
+
+    def by_keyboard(event: events.GenericEventArguments) -> None:
+        if isinstance(event.args, dict):
+            on_open(event.args)
+
+    grid.on("rowClick", by_mouse)
+    grid.on("open_row", by_keyboard)
+
+
+def badge_column(grid: ui.table, column: str) -> None:
+    """Draw the column's cells as state pills; each row carries ``<column>`` (the word) and ``<column>_key``."""
+    grid.add_slot(
+        f"body-cell-{column}",
+        f"""
+        <q-td :props="props">
+          <span :class="'eng-badge is-' + props.row.{column}_key">
+            <span class="eng-dot"></span><span class="eng-label">{{{{ props.value }}}}</span>
+          </span>
+        </q-td>
+        """,
+    )

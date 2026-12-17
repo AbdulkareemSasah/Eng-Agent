@@ -502,6 +502,113 @@ def test_pre_analysis_save_under_approval_keeps_chain(tmp_path: Path, monkeypatc
     )
 
 
+def _fp_save(rig: Rig, fingerprint: Callable[[int], str]) -> Callable[..., Any]:
+    """A host save that bumps revision, fingerprint and file hash; the fingerprint is `fingerprint(revision)`."""
+
+    async def save(model_key: str, role: str) -> SavedModel:
+        state = rig.host.models[model_key]
+        assert state.model_id is not None
+        assert state.revision is not None
+        n = state.revision + 1
+        made = SavedModel(
+            model_id=state.model_id,
+            revision=n,
+            fingerprint=fingerprint(n),
+            file_sha256=f"{n:064x}",
+            file_name=f"{role}-{n}.edb",
+        )
+        rig.host.models[model_key] = state.model_copy(
+            update={"revision": n, "fingerprint": fingerprint(n), "file_sha256": f"{n:064x}"}
+        )
+        return made
+
+    return save
+
+
+def _analysis_rig(tmp_path: Path, name: str, monkeypatch: pytest.MonkeyPatch, fp: Callable[[int], str]) -> Rig:
+    """The rig of `test_pre_analysis_save_under_approval_keeps_chain` with its `run_a` analysis tool."""
+    rig = make_rig(tmp_path / name)
+    rig.host._tools["run_a"] = ToolInfo(
+        name="run_a", effect="write", action="analysis", host_key="csi", model_param="model"
+    )
+    monkeypatch.setattr(rig.host, "save", _fp_save(rig, fp))
+    rig.host.script("write_b", saved(rig, "m1", 1))
+    rig.host.script("run_a", saved(rig, "m1", 2))
+    return rig
+
+
+@pytest.mark.parametrize("variant", ["empty", "none", "empty_save"])
+def test_pre_analysis_save_empty_fingerprint_voids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: str
+) -> None:
+    """EC5 (fingerprint condition: coordinator decision 2026-12-17 on review finding): the pre-analysis save is
+    adopted only when the state before it and the save itself carry a non-empty fingerprint; with `""` or `None`
+    the chain is not continued and the analysis step meets `ApprovalVoid`."""
+    fp = (lambda n: "") if variant in ("empty", "empty_save") else (lambda n: f"fp{n}")
+    rig = _analysis_rig(tmp_path, variant, monkeypatch, fp)
+    if variant == "empty":  # as etabs-mcp reports: fingerprint "" at binding, revision and file hash alike
+        rig.host.models["m1"] = rig.host.models["m1"].model_copy(update={"fingerprint": ""})
+    voided: list[str] = []
+
+    async def body(ctx: Any) -> list[str]:
+        approval = await ctx.approve("Plan", change_set(rig, "i1"))
+        if variant == "none":  # after a plain write the expected fingerprint is not compared (`None`)
+            await ctx.tool("write_b", {"n": 1, "model": "m1"}, under=approval, item="i1")
+            rig.host.models["m1"] = rig.host.models["m1"].model_copy(update={"fingerprint": None})
+        try:
+            await ctx.tool("run_a", {"model": "m1"}, under=approval, item="i1")
+        except errors.ApprovalVoid as void:
+            voided.append(void.message)
+        return []
+
+    outcome = drive(rig, wf(body), AUTO)
+    assert outcome.status is RunStatus.COMPLETED
+    assert len(voided) == 1
+    assert [e.tool for e in rig.host.ledger] == (["write_b"] if variant == "none" else [])
+
+
+def test_pre_analysis_save_outside_fingerprint_edit_voids(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """EC5: with a live fingerprint, an unsaved outside edit before the pre-save (only the fingerprint changes; the
+    revision and file hash do not) still voids the approval at the analysis step."""
+    rig = _analysis_rig(tmp_path, "fp_edit", monkeypatch, lambda n: f"fp{n}")
+    voided: list[str] = []
+
+    async def body(ctx: Any) -> list[str]:
+        approval = await ctx.approve("Plan", change_set(rig, "i1"))
+        rig.host.models["m1"] = rig.host.models["m1"].model_copy(update={"fingerprint": "fpX"})
+        try:
+            await ctx.tool("run_a", {"model": "m1"}, under=approval, item="i1")
+        except errors.ApprovalVoid as void:
+            voided.append(void.message)
+        return []
+
+    outcome = drive(rig, wf(body), AUTO)
+    assert (outcome.status, len(voided), [e.tool for e in rig.host.ledger]) == (RunStatus.COMPLETED, 1, [])
+
+
+def test_pre_analysis_save_live_fingerprint_keeps_chain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """EC5: with a live fingerprint before the pre-save and in its `model_saved`, and no outside edit, the chain
+    continues and the analysis runs."""
+    rig = _analysis_rig(tmp_path, "fp_live", monkeypatch, lambda n: f"fp{n}")
+    voided: list[str] = []
+
+    async def body(ctx: Any) -> list[str]:
+        approval = await ctx.approve("Plan", change_set(rig, "i1"))
+        try:
+            await ctx.tool("run_a", {"model": "m1"}, under=approval, item="i1")
+        except errors.ApprovalVoid as void:
+            voided.append(void.message)
+        return []
+
+    outcome = drive(rig, wf(body), AUTO)
+    assert (outcome.status, voided, [e.tool for e in rig.host.ledger]) == (
+        RunStatus.COMPLETED,
+        [],
+        ["run_a"],
+    )
+    assert [s.role for _, s in revisions(rig, outcome.run_id)] == ["pre_analysis"]
+
+
 def test_revision_save_no_write_preview(tmp_path: Path) -> None:
     """EC6: in `approve_each_write` a save to a new file that overwrites no original gets no preview; others do."""
     rig = make_rig(tmp_path)

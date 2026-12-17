@@ -7,11 +7,13 @@ items), decisions take the queued options.
 
 import asyncio
 from pathlib import Path
+from typing import cast
 
 import pytest
 
 from eng_harness.engine import PermissionMode, RunStatus
 from eng_harness.errors import RunRefused
+from eng_harness.journal._events import StepCompleted, StepStarted
 
 from ._revit_stand import ETABS_NAME, build_stand
 
@@ -117,16 +119,20 @@ def test_readback_before_is_initial_pre_write_snapshot(tmp_path: Path) -> None:
     def _structure_refs() -> list[str]:
         refs: list[str] = []
         for started in stand.events():
-            if type(started.payload).__name__ != "StepStarted" or started.payload.name != "revit_read_model_state":
+            if type(started.payload).__name__ != "StepStarted":
+                continue
+            started_payload = cast(StepStarted, started.payload)
+            if started_payload.name != "revit_read_model_state":
                 continue
             completed = [
-                e.payload
+                cast(StepCompleted, e.payload)
                 for e in stand.events()
                 if type(e.payload).__name__ == "StepCompleted" and e.path == started.path
             ]
             assert completed
-            assert completed[0].result is not None
-            refs.append(str(completed[0].result.summary["structure"]))
+            result = completed[0].result
+            assert result is not None
+            refs.append(str(result.summary["structure"]))
         return refs
 
     structure_refs = _structure_refs()
