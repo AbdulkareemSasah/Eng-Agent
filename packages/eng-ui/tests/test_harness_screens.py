@@ -90,6 +90,9 @@ async def test_a_whole_run_through_the_screens(user: User, linked: LinkedGateway
     user.find(marker="sign").click()
 
     await _until(linked, run_id, lambda d: d.summary.state is RunState.DONE)
+    await user.open(f"/runs/{run_id}")
+    await user.should_see("This part is not linked to the harness yet")  # a neutral note, not a broken page
+    await user.should_not_see("previews: not linked")  # never the raw method name
     with closing(runs.open_journal(runs.open_workspace(environ), run_id)) as journal:
         assert journal.run().status == "COMPLETED"
         assert all(r.resolution is not None for r in journal.requests())

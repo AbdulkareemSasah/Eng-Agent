@@ -85,6 +85,10 @@ def test_a_whole_run_from_start_to_sign_off(tmp_path: Path) -> None:
     detail = _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
     assert _journal_status(environ, run_id) == "COMPLETED"
     assert detail.approvals == detail.inputs == ()
+    # The sign-off is the journal's: who signed and when, so the run is no longer shown as a draft.
+    assert detail.signed_by == ENGINEER
+    assert detail.signed_at is not None
+    assert detail.draft is False
 
 
 def test_a_stale_approval_answer_is_refused(tmp_path: Path) -> None:
@@ -187,10 +191,10 @@ def test_the_report_is_the_file_the_harness_wrote_and_its_absence_is_said(tmp_pa
     _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
     with pytest.raises(GatewayError, match=r"wrote no report"):
         gw.report_html(run_id)  # the kit's runs ask for no report (report=False)
-    folder = runs.run_folder(runs.open_workspace(environ), run_id) / "report"
-    folder.mkdir(parents=True, exist_ok=True)
+    path = runs.report_path(runs.open_workspace(environ), run_id)  # where finish() writes it
+    path.parent.mkdir(parents=True, exist_ok=True)
     written = "<html><body>report as the harness wrote it (test data)</body></html>"
-    (folder / "report.html").write_text(written, encoding="utf-8")  # where finish() writes it (runs docstring)
+    path.write_text(written, encoding="utf-8")
     assert gw.report_html(run_id) == written
     with pytest.raises(GatewayError):
         gw.report_html("run_01ARZ3NDEKTSV4RRFFQ69G5FAV")
