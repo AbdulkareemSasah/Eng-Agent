@@ -261,6 +261,7 @@ class Ctx:
         await self._leases.acquire(info.host_key)  # one driver per host: leased before the first step on it (4.6 #10)
         model = args.get(info.model_param) if info.model_param else None
         key = model if isinstance(model, str) else None
+        before: tuple[bool, str] | None = None  # the state before a tool save under an approval (lane 18 F1)
         if prior is None:  # the first live attempt; a retry already prepared above
             self._guard.literals(raw, info.engineering_params)
             await self._guard.touch(key, info.effect == "write")
@@ -270,6 +271,8 @@ class Ctx:
             matches = False
             if save_first and under is not None and key is not None:
                 matches = await self._approvals.pre_save_matches(under.request_id, key)
+            if under is not None and key is not None and (info.action == "save" or info.saves_new_file(args)):
+                before = await self._approvals.tool_save_before(under.request_id, key)
             saved_pre = await self._guard.prepare(self, path, key, info.effect, info.action)
             if save_first:
                 under = await self._modes.preview(self, path, name, args, info, prior, under, item, original_key)
@@ -315,7 +318,7 @@ class Ctx:
                     if not free:
                         self._guard.mark(key)
                     saved = await self._guard.revised(path, key, info, args, envelope)  # a tool save (4.6)
-                    self._approvals.stepped(approval, key, envelope.result_id, saved)
+                    self._approvals.stepped(approval, key, envelope.result_id, saved, before)
                 return await self._opened(path, name, key, info, done)
             if envelope is None or envelope.error.code in _TIMEOUTS:
                 self._pending.timed_out(info.host_key)  # read or write: the units are read before the next step

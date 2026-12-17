@@ -325,6 +325,9 @@ class ServerConfig(_Model):
     workspace: str | None = None
     # spec 0011 §4.8: `[servers.revit.parameters.<family>]` role map; other adapters must omit it
     parameters: Mapping[str, Mapping[str, Mapping[str, Any]]] = Field(default_factory=dict)
+    # Lane 18 F1: etabs-mcp only; unset defaults on for a visible or attached instance, off for a hidden launch
+    # (`content_fingerprint_enabled` in the etabs-mcp session ops owns the rule).
+    content_fingerprint: bool | None = Field(default=None, strict=True, validate_default=True)
 
     @model_validator(mode="before")
     @classmethod
@@ -740,6 +743,13 @@ class ServerConfig(_Model):
             raise ValueError("host_instance must be an install directory or a version")
         if "/" in value or "\\" in value:  # a directory is absolute; a version is a bare number
             return _absolute(value)
+        return value
+
+    @field_validator("content_fingerprint")
+    @classmethod
+    def _content_fingerprint_etabs_only(cls, value: bool | None, info: ValidationInfo) -> bool | None:
+        if value is not None and info.data.get("adapter") != _ETABS_ADAPTER:
+            raise ValueError(f"content_fingerprint is only for {_ETABS_ADAPTER}")
         return value
 
     @field_validator("workspace")

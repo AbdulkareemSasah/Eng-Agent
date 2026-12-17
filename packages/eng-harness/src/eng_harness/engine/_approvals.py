@@ -232,14 +232,26 @@ class Approvals:
         if not self._matches(grant, key, await self._state(key)):
             raise errors.ApprovalVoid(f"model {key} changed since approval {rid} was shown", evidence=[rid])
 
+    async def _live_before(self, rid: str, key: str) -> tuple[bool, str]:
+        """(Whether model `key` is now as approval `rid` expects it with a non-empty fingerprint, that fingerprint)."""
+        grant = self._grants.get(rid)
+        if grant is None or key not in grant.binding:
+            return False, ""
+        state = await self._state(key)
+        if state is None:
+            return False, ""
+        fingerprint = state.fingerprint or ""
+        return bool(fingerprint) and self._matches(grant, key, state), fingerprint
+
     async def pre_save_matches(self, rid: str, key: str) -> bool:
         """Whether model `key` is now as approval `rid` expects it, with a non-empty fingerprint: only then may the
         engine's own invariant-7 pre-analysis save become the expected state of the step it precedes (spec 4.9)."""
-        grant = self._grants.get(rid)
-        if grant is None or key not in grant.binding:
-            return False
-        state = await self._state(key)
-        return state is not None and bool(state.fingerprint) and self._matches(grant, key, state)
+        return (await self._live_before(rid, key))[0]
+
+    async def tool_save_before(self, rid: str, key: str) -> tuple[bool, str]:
+        """The state before a tool save of `key` under approval `rid` (lane 18 F1, spec 4.9): whether it had a
+        non-empty fingerprint matching the expected state, and that fingerprint (`""` when the port reports none)."""
+        return await self._live_before(rid, key)
 
     def pre_saved(self, rid: str | None, key: str | None, saved: ev.ModelSaved) -> None:
         """The engine's pre-analysis save of `key` under approval `rid` produced `saved`: the next step under it
@@ -251,11 +263,23 @@ class Approvals:
             return
         grant.next[key] = (saved.revision, saved.fingerprint, saved.file_sha256)
 
-    def stepped(self, under: str | None, key: str | None, ref: str, saved: ev.ModelSaved | None = None) -> None:
+    def stepped(
+        self, under: str | None, key: str | None, ref: str, saved: ev.ModelSaved | None = None,
+        before: tuple[bool, str] | None = None,
+    ) -> None:  # fmt: skip
         """A write under `under` produced the stored result `ref`: the next step must find its revision or, after a tool
-        save, the revision, fingerprint and file hash of its `model_saved` (spec 4.9, EC5)."""
+        save, the revision, fingerprint and file hash of its `model_saved` (spec 4.9, EC5).
+
+        A tool save (`saved` given) with `before` from `tool_save_before` is adopted only when the fingerprint is
+        empty on both sides (a port without one: B-415 as before), or the state before it had a non-empty
+        fingerprint matching the expected state and `saved`'s fingerprint is non-empty (lane 18 F1); otherwise the
+        expected state is left as it was, so the approval voids at the next step under it."""
         if under is None or key is None or (grant := self._grants.get(under)) is None:
             return
+        if saved is not None and before is not None:
+            matches, before_fp = before
+            if (before_fp or saved.fingerprint) and not (matches and saved.fingerprint):
+                return
         try:
             host = self._store.get(ref).producer.host
         except ContractError as exc:
