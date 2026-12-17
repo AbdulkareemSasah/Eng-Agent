@@ -560,6 +560,11 @@ Lane 15 choices (projects and setup):
   etabs-mcp, safe-mcp and sap2000-mcp; the `toolsets` key for revit-mcp and idea-statica-mcp); `core` always
   stays on, the configuration's own refusals still refuse (for example no `plans` on etabs-mcp), and a server
   with no toolsets setting keeps its refusal in words.
+- Lane 22, conversation model read: the agent's `read_model` tool reads a model (.edb, .fdb) only through the
+  `read_model_state` workflow, a trial run in "work on a copy" mode through the engine (host lock, working copy,
+  journal), with the first configured server among etabs-mcp/sasaah-csi-mcp (.edb) or safe-mcp (.fdb). It opens a
+  model only when it is in `converse(..., open_models=...)`; otherwise the reply lists it in `to_open` and says it is
+  listed but not opened. The thread shows one "Open" click per `to_open` entry and resends the turn with it confirmed.
 
 Lane 15, Arabic terms (one Arabic term per concept across every screen; the owner may change any of them):
 

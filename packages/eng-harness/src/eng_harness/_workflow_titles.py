@@ -48,6 +48,12 @@ _TITLES: Mapping[str, WorkflowTitle] = {
         "schedule.",
         "تحديد أبعاد القواعد المنفصلة تحت أعمدة نموذج ETABS محلَّل والتحقق منها، وإعداد جدول القواعد.",
     ),
+    "read_model_state": WorkflowTitle(
+        "Read a model",
+        "قراءة النموذج",
+        "Read a model's state through its program on a working copy; nothing is written.",
+        "قراءة حالة النموذج عبر برنامجه على نسخة عمل؛ دون أي كتابة.",
+    ),
     "testing_kit": WorkflowTitle(
         "Test kit",
         "عدة الاختبار",
