@@ -74,7 +74,7 @@ def test_a_choice_is_one_chat_request_and_one_json_answer() -> None:
     answer = _exchange(
         "choose", _completion(json.dumps({"choice": "accept", "confidence": 0.8, "reason": "All pass."})), seen
     )
-    assert answer == ChoiceAnswer(choice="accept", confidence=0.8)
+    assert answer == ChoiceAnswer(choice="accept", confidence=0.8, reason="All pass.")
     (request,) = seen
     assert (request.method, request.url.path) == ("POST", "/v1/chat/completions")
     body = json.loads(request.content)
@@ -88,7 +88,7 @@ def test_a_choice_is_one_chat_request_and_one_json_answer() -> None:
 
 def test_a_yes_or_no_answer() -> None:
     answer = _exchange("yes_no", _completion(json.dumps({"answer": False, "confidence": 0.6, "reason": "Unclear."})))
-    assert answer == YesNoAnswer(answer=False, confidence=0.6)
+    assert answer == YesNoAnswer(answer=False, confidence=0.6, reason="Unclear.")
 
 
 @pytest.mark.parametrize(
@@ -144,3 +144,11 @@ def test_the_typesafe_backend_still_awaits_s07() -> None:
     with pytest.raises(ProviderError) as refused:
         select_format("typesafe", model="m")
     assert (refused.value.code, refused.value.gap) == (ProviderErrorCode.NOT_IMPLEMENTED, "J-G1")
+
+
+def test_a_long_reason_is_cut_to_the_bound_not_refused() -> None:
+    from eng_harness.decisions.interfaces import REASON_MAX
+
+    long = "x" * (REASON_MAX + 50)
+    answer = _exchange("choose", _completion(json.dumps({"choice": "accept", "confidence": 0.5, "reason": long})))
+    assert answer.reason == "x" * REASON_MAX

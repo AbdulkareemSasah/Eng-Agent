@@ -70,7 +70,7 @@ _Outcome = Literal[
     "skipped_local_only",
     "skipped_redaction",
 ]
-_Ask = Callable[[ProviderRequest], Awaitable[tuple[str, float | str]]]
+_Ask = Callable[[ProviderRequest], Awaitable[tuple[str, object]]]
 
 
 class _Tier(NamedTuple):
@@ -91,16 +91,17 @@ class _Outgoing(NamedTuple):
 
 async def _choose(
     model: DecisionProvider, yes_no: tuple[str, str] | None, request: ProviderRequest
-) -> tuple[str, float | str]:
-    """Ask tier 2: the choice and its confidence; a yes/no point is asked with ``yes_no`` and answers its yes or no."""
+) -> tuple[str, object]:
+    """Ask tier 2: the choice and the answer (its confidence and reason); a yes/no point is asked with ``yes_no`` and
+    answers its yes or no."""
     if yes_no is None:
         picked = await model.choose(request)
-        return picked.choice, picked.confidence
+        return picked.choice, picked
     said = await model.yes_no(request)
-    return (yes_no[0] if said.answer else yes_no[1]), said.confidence
+    return (yes_no[0] if said.answer else yes_no[1]), said
 
 
-async def _reason(llm: LLMProvider, request: ProviderRequest) -> tuple[str, float | str]:
+async def _reason(llm: LLMProvider, request: ProviderRequest) -> tuple[str, object]:
     """Ask tier 3: the choice and its rationale."""
     said = await llm.decide(request)
     return said.choice, said.rationale
@@ -147,19 +148,23 @@ def _reasoning(raw: object) -> str | None:
 def _model_entry(
     info: ProviderInfo,
     choice: str,
-    confidence: object,
+    answer: object,
     values: tuple[str, ...],
     shadow: bool,
     minimum: float,
     latency: int,
 ) -> Suggestion:
-    """Judge a tier 2 answer: an option and a finite confidence in [0, 1] (AC22); then the threshold decides (AC21)."""
+    """Judge a tier 2 answer: an option and a finite confidence in [0, 1] (AC22); then the threshold decides (AC21).
+    The model's reason, when it gave one, is kept on the entry as evidence (lane 22)."""
+    confidence = getattr(answer, "confidence", answer)
+    reason = getattr(answer, "reason", None)
+    said = {"reason": reason} if isinstance(reason, str) and reason else {}
     if choice not in values or not (
         isinstance(confidence, float) and math.isfinite(confidence) and 0.0 <= confidence <= 1.0
     ):
         return _suggestion(2, info, "invalid", shadow, latency_ms=latency)
     outcome: _Outcome = "shadow" if shadow else ("accepted" if confidence >= minimum else "below_threshold")
-    return _suggestion(2, info, outcome, shadow, choice=choice, confidence=confidence, latency_ms=latency)
+    return _suggestion(2, info, outcome, shadow, choice=choice, confidence=confidence, latency_ms=latency, **said)
 
 
 def _llm_entry(
@@ -638,6 +643,6 @@ class Cascade:
             else:
                 minimum, values = call.policy.min_confidence, _values(call)
                 entries[call.request_id] = _model_entry(
-                    model.info, answer.choice, answer.confidence, values, shadow, minimum, latency
+                    model.info, answer.choice, answer, values, shadow, minimum, latency
                 )
         return entries

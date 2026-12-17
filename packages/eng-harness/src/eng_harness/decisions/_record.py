@@ -53,6 +53,10 @@ class DecisionCall(BaseModel):
     sensitive_values: tuple[str, ...] = ()
 
 
+REASON_MAX = 500
+"""The longest reason a decision model's answer may carry (characters); a longer one is cut by the format."""
+
+
 class SuggestionCode(Frozen):
     """The identity of the rule code that answered (spec 4.9)."""
 
@@ -81,6 +85,9 @@ class Suggestion(Frozen):
     confidence: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
     # Serialized as "rationale" (spec 4.9); gate rule FB006 accepts only a bare Rationale type on that name.
     reasoning: Rationale | None = Field(default=None, alias="rationale")
+    # The decision model's own reason (tier 2), kept as shadow evidence and never acted on; absent from older records
+    # and left out of the record when there is none (lane 22, decided for v1).
+    reason: str | None = Field(default=None, max_length=REASON_MAX, exclude_if=lambda value: value is None)
     latency_ms: int = Field(ge=0)
     shadow: bool
     code: SuggestionCode | None = None
