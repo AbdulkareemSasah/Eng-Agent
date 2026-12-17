@@ -876,12 +876,19 @@ class _Exchange:
     def present_approval(self, run_id: str, request: ApprovalRequest) -> None:
         with self.lock:
             self.approvals[request.request_id] = (run_id, request)
-            self.answers.pop(request.request_id, None)  # a fresh showing takes no stale answer
+            self._keep_if_same(request.request_id, request.shown_sha256)
 
     def present_input(self, run_id: str, request: InputRequest) -> None:
         with self.lock:
             self.inputs[request.request_id] = (run_id, request)
-            self.answers.pop(request.request_id, None)  # a fresh showing takes no stale answer
+            self._keep_if_same(request.request_id, request.fields_schema_sha256)
+
+    def _keep_if_same(self, request_id: str, shown_sha256: str) -> None:
+        """A fresh showing takes no stale answer; an answer given to this same request as shown (the same hash), for
+        example in the moment between a resume and the engine showing it again, is kept, and the engine checks it."""
+        given = self.answers.get(request_id)
+        if given is not None and given.shown_sha256 != shown_sha256:
+            self.answers.pop(request_id, None)
 
     def present_setup(self, view: BasisSetupView) -> None:
         with self.lock:

@@ -776,7 +776,7 @@ class TemplateListing:
 
 
 def list_workflows(services: RunServices) -> list[WorkflowListing]:
-    """The registered workflows by name, for the run setup (eng-ui linking item 3).
+    """The registered workflows by name, for the run setup (eng-ui linking item 3); internal ones are left out.
 
     Raises:
         RunRefusedError: USAGE when this build has no workflow registry.
@@ -784,7 +784,9 @@ def list_workflows(services: RunServices) -> list[WorkflowListing]:
     registry = services.workflow_registry
     if registry is None:
         raise RunRefusedError(RefusalKind.USAGE, "running workflows is not available in this build")
-    flows = sorted((b for b in registry.blocks if isinstance(b, WorkflowDef)), key=lambda flow: flow.name)
+    flows = sorted(
+        (b for b in registry.blocks if isinstance(b, WorkflowDef) and not b.internal), key=lambda flow: flow.name
+    )
     return [
         WorkflowListing(
             name=flow.name,

@@ -75,7 +75,8 @@ class WorkflowDef[I: BaseModel, O: BaseModel](BlockDef[I, O]):
 
     `basis_fields` are the basis fields it uses (`required_basis` derives from them); `copy_on_open` takes the working
     copy at the first open of a model, in every mode (engine spec 4.2, 4.7).
-    An empty `allowed_modes` leaves all permission modes available (spec 0013 AC31).
+    An empty `allowed_modes` leaves all permission modes available (spec 0013 AC31). An `internal` workflow is run by
+    the harness itself (lane 22: the conversation's model read) and is left out of what the engineer is offered.
     """
 
     description: str = ""
@@ -86,6 +87,7 @@ class WorkflowDef[I: BaseModel, O: BaseModel](BlockDef[I, O]):
     basis_fields: tuple[FieldSpec, ...] = ()
     copy_on_open: bool = False
     allowed_modes: tuple[str, ...] = ()
+    internal: bool = False  # run by the harness itself (the conversation's tools), never offered to the engineer
 
 
 @dataclass(frozen=True)
@@ -168,6 +170,7 @@ def workflow[I: BaseModel, O: BaseModel](
     basis_fields: tuple[FieldSpec, ...] = (),
     copy_on_open: bool = False,
     allowed_modes: tuple[str, ...] = (),
+    internal: bool = False,
 ) -> Callable[[_Fn[I, O]], WorkflowDef[I, O]]:
     """Build a `WorkflowDef` (a block with a 1 to 500 character description). Errors: `RegistryError`.
 
@@ -204,6 +207,7 @@ def workflow[I: BaseModel, O: BaseModel](
             basis_fields,
             copy_on_open,
             allowed_modes,
+            internal,
         )
 
     return decorate
