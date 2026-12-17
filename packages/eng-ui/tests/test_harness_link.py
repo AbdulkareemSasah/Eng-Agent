@@ -493,6 +493,93 @@ def test_only_the_shadow_suggestions_are_copied_and_they_are_never_a_field() -> 
     assert fields[0].suggested == ""  # nothing is chosen for the engineer
 
 
+def _data_request() -> InputRequest:
+    """A block data request whose one field is an object (the change-set ask of model_edit_cycle)."""
+    schema = {
+        "type": "object",
+        "x-eng-input": "data",
+        "properties": {
+            "change_set": {"type": "object", "title": "Change set"},
+            "tags": {"type": "array", "title": "Tags"},
+            "nested": {"$ref": "#/$defs/ChangeSetDraft"},
+        },
+        "required": ["change_set"],
+    }
+    return InputRequest.model_validate(
+        {"request_id": "ask_1", "kind": "block", "title": "Change set", "fields_schema": schema}
+    )
+
+
+def test_an_object_answer_is_parsed_from_the_json_text_the_engineer_typed(tmp_path: Path) -> None:
+    # Lane 7 walk2: the change-set ask took a raw string, the engine refused it, and the card vanished.
+    from eng_harness.ports import InputAnswer
+
+    from eng_ui.harness_link import _converted_values
+
+    request = _data_request()
+    converted = _converted_values(
+        request, {"change_set": '{"items": [{"id": "a1"}]}', "tags": '["x"]', "nested": '{"items": []}'}
+    )
+    assert converted == {"change_set": {"items": [{"id": "a1"}]}, "tags": ["x"], "nested": {"items": []}}
+    with pytest.raises(GatewayError, match="is refused"):
+        _converted_values(request, {"change_set": "not json"})
+    with pytest.raises(GatewayError, match="expected a JSON object"):
+        _converted_values(request, {"change_set": '["a1"]'})
+
+    environ = _workspace(tmp_path, "")
+    gw = LinkedGateway(environ)
+    gw._exchange.present_input("run-1", request)
+    gw.answer_input(
+        request.request_id,
+        {"change_set": '{"items": []}'},
+        "engineer:test",
+        shown_sha256=gw.input_request(request.request_id).shown_sha256,  # type: ignore[union-attr]
+    )
+    stored = gw._exchange.take_answer(request.request_id)
+    assert isinstance(stored, InputAnswer)
+    assert stored.values == {"change_set": {"items": []}}
+
+
+def test_a_taken_answer_keeps_the_request_presented_until_it_is_presented_again(tmp_path: Path) -> None:
+    # The engine may refuse a taken answer; the request then stays open and its card must be drawable again.
+    import asyncio
+
+    from eng_harness.ports import InputAnswer
+
+    from eng_ui.harness_link import _wait_for_answer
+
+    environ = _workspace(tmp_path, "")
+    gw = LinkedGateway(environ)
+    request = _data_request()
+    gw._exchange.present_input("run-1", request)
+    answer = InputAnswer(request_id=request.request_id, shown_sha256="0" * 64, values={}, by="engineer:test")
+    gw._exchange.store_answer(request.request_id, answer)
+    taken = asyncio.run(_wait_for_answer(gw._exchange, environ, "run-1", request.request_id))
+    assert taken is answer
+    assert gw._exchange.presented_input(request.request_id) is not None  # still openable if refused
+    gw._exchange.store_answer(request.request_id, answer)
+    gw._exchange.present_input("run-1", request)  # a fresh showing takes no stale answer
+    assert gw._exchange.take_answer(request.request_id) is None
+
+
+def test_a_completed_draft_run_is_done_not_waiting() -> None:
+    # Lane 7 walk2: a signed run with draft calcs showed "Waiting" and "waits on your sign-off" forever.
+    from eng_harness.journal._reader import RunView
+
+    from eng_ui.harness_link import _state
+
+    def view(status: str, draft: bool | None, pending: tuple[str, ...]) -> RunView:
+        return RunView(
+            run_id="run-1", workflow="model_edit_cycle", mode="work_on_copy", status=status,
+            started_at="2026-01-01T00:00:00Z", ended_at=None, draft=draft, pending=pending,
+            escalation=None, run_class="trial", unreleased_tools={}, decision_runtime={},
+        )  # fmt: skip
+
+    assert _state(view("COMPLETED", True, ())) is RunState.DONE
+    assert _state(view("COMPLETED", True, ("apr_1",))) is RunState.WAITING
+    assert _state(view("PAUSED", None, ("ask_1",))) is RunState.WAITING
+
+
 def test_shipped_workflows_carry_their_titles_in_both_languages() -> None:
     options = {o.workflow_id: o for o in LinkedGateway().workflows()}
     edit = options["model_edit_cycle"]
