@@ -123,6 +123,7 @@ class AgentTurn:
     by_model: bool
     note: str = ""
     to_open: tuple[str, ...] = ()  # model files the model asked to read: the thread offers to open each (one click)
+    compacted: int = 0  # earlier turns the project memory holds as one line each; facts and decisions stay exact
 
 
 @dataclass(frozen=True)
@@ -241,12 +242,14 @@ def converse(
                 draft, reads, memory, number, text, workspace, services, config, project_folder, turn_id, arabic=arabic
             )
     wrote = _remember(project_folder, conversation_id, memory, number, text, reply, reads, raw, context)
+    folded = len(load_memory(project_folder).earlier)
     return AgentTurn(
         turn_id=reply.turn_id, understood=reply.understood, result=reply.result,
         sources=tuple(_source_said(s, arabic=arabic) for s in reply.sources),
         needs=reply.needs, wrote=wrote, next_step=reply.next_step,
         read=tuple(_read_said(r, arabic=arabic) for r in reply.read), unread=reply.unread,
         proposal=reply.proposal, by_model=reply.by_model, note=reply.note, to_open=tuple(dict.fromkeys(reads.to_open)),
+        compacted=folded,
     )  # fmt: skip
 
 

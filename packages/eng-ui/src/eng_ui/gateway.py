@@ -800,6 +800,7 @@ class AgentReply:
     proposal: RunProposal | None = None
     unread: tuple[str, ...] = ()
     read: tuple[str, ...] = ()  # each file it read and at which level (index, summary, part, full), one line each
+    compacted: int = 0  # earlier turns the project memory now holds as one line each (facts and decisions exact)
 
 
 @dataclass(frozen=True)
