@@ -24,7 +24,7 @@ from eng_contract.store import Workspace
 
 from eng_harness import doctor as _doctor
 from eng_harness.adapters.etabs_mcp import _session_ops
-from eng_harness.adapters.generic_mcp import GenericProfile
+from eng_harness.adapters.generic_mcp import GenericProfile, merge_declared_tools
 from eng_harness.errors import ToolFailed
 from eng_harness.providers._credentials import CredentialStore
 from eng_harness.runs import list_runs, open_journal
@@ -117,6 +117,9 @@ def probe_server(
     with tempfile.TemporaryDirectory(prefix="eng-server-test-") as folder:
         facts = anyio.run(_list, alone, name, Path(folder), workspace.root, launcher, timeout_s, credentials)
     profile = profile_for(server.profile) if server.adapter == _GENERIC else None
+    if profile is not None:
+        # Lane 18 D5: declared tools join the fingerprint check's tool set, as in doctor and the build check.
+        profile = merge_declared_tools(profile, server.declared_tools)
     allowlist = None if server.adapter == _GENERIC else _doctor._doctor_allowlist(server.adapter)
     return ServerProbe(
         name,

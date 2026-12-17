@@ -6,7 +6,9 @@ from eng_harness.adapters.generic_mcp._profile import (
     ProfileBuild,
     ProfileTool,
     check_profile_schemas,
+    declared_stricter,
     load_profile,
+    merge_declared_tools,
 )
 
 __all__ = [
@@ -15,5 +17,7 @@ __all__ = [
     "ProfileBuild",
     "ProfileTool",
     "check_profile_schemas",
+    "declared_stricter",
     "load_profile",
+    "merge_declared_tools",
 ]

@@ -450,9 +450,12 @@ def test_doctor_is_the_harness_doctor_without_starting_servers(tmp_path: Path) -
     assert [r.state for r in rows] == [states.get(c["status"], "idle") for c in checks]
 
 
-def test_checking_every_server_at_once_is_refused_in_words(tmp_path: Path) -> None:
-    with pytest.raises(GatewayError, match=r"one at a time"):
-        LinkedGateway(_workspace(tmp_path, SERVERS_TOML)).check_servers()
+def test_checking_every_server_at_once_never_starts_an_attaching_server(tmp_path: Path) -> None:
+    # The csi section attaches to a running program: the safe check-all leaves it untested, with the reason.
+    [status] = LinkedGateway(_workspace(tmp_path, SERVERS_TOML)).check_servers()
+    assert status.name == "csi"
+    assert status.reachable is None
+    assert "attaches to a running program" in status.detail
 
 
 # ---- lane 22 ----

@@ -256,6 +256,28 @@ the owner may reverse it.
   That pin replaces the packaged allowlist fingerprint in the build check and in doctor's tool-list rows, and
   doctor says the pin is in use. The card's Details expander shows the pin beside the packaged fingerprint and
   whether the two match; a switched-off server is refused in the same words as for testing.
+- Decided for v1, owner may change — Test all (lane 18 D5): "Test all" on `/connectors` tests one after
+  another only the enabled servers whose test starts no host program (the same decision the card's test
+  note reads); a launch-mode or attaching server and a switched-off server are never started.
+- Decided for v1, owner may change — Test all: each server that is tested goes through `test_server`
+  itself, so its result is kept for the session as a single test's is; a refusal while testing one server
+  becomes that server's error status instead of stopping the others.
+- Decided for v1, owner may change — Test all: every server gets one status on its card; the untested
+  ones show their one plain reason (which program their test would start, the attach refusal, or that
+  they are switched off) with a pointer to that card's own Test button, whose test may still start the
+  host program on the engineer's own request.
+- Decided for v1, owner may change — Declare a tool (lane 18 D5): only a generic-mcp section takes a
+  declaration, written in `harness.toml` as `[servers.<name>.declared_tools.<tool>]` through the
+  harness's settings writer; the packaged profile file is never edited, and every other adapter keeps
+  the refusal in words (its allowlist is packaged and reviewed).
+- Decided for v1, owner may change — Declare a tool: a declared tool merges onto the profile only in the
+  safer direction: `read` may become `write`, never the reverse, and `confirm` may only rise
+  (`never` < `owned` < `approved` < `host_dialog`); a looser declaration is refused when written and
+  ignored with a warning when found in a file, and a tool the profile does not know is served as declared.
+- Decided for v1, owner may change — Declare a tool: declared tools join the fingerprint check's tool
+  set (the build check, doctor and the probe filter the live list by the merged profile), so a section
+  that declares a new tool matches only its `tool_fingerprint_pin` until one is pinned from the live
+  list; on `/connectors` only a generic server's card shows the declared tools and the declaration form.
 
 ## Trying the linked app
 
@@ -288,8 +310,7 @@ answer (saved in the run folder), and previews (none yet, since the harness expo
 
 What says "not linked" (or is refused in words): team presets beyond single, quantities,
 restoring a revision, cancel (the harness only pauses), dry run (every
-permission mode of the harness writes), tool declarations (reviewed edits),
-and testing all servers at once. The table below lists every method.
+permission mode of the harness writes). The table below lists every method.
 
 Before your first run, mind this:
 - A run started here is a real harness run in your own session: it drives your real servers and, through them, your
@@ -302,7 +323,7 @@ Before your first run, mind this:
 
 ## The linked gateway, method by method
 
-93 served, 5 refused in words, 0 not linked (of 98); the item is docs/linking.md's.
+95 served, 3 refused in words, 0 not linked (of 98); the item is docs/linking.md's.
 
 | Method | Item | Linked | Note |
 |---|---|---|---|
@@ -346,10 +367,10 @@ Before your first run, mind this:
 | `set_server_secret` | 5 | served | value in the credential store (`server/<section>/<variable>`), name only in `secret_env`; a name already in `env` is refused |
 | `delete_server_secret` | 5 | served | deletes the stored value and removes the name from `secret_env` |
 | `test_server` | 4 | served | on the button only; attach-mode servers refused before any process |
-| `declare_tool` | 4, 21 | refused in words |  |
+| `declare_tool` | 4, 21 | served | generic-mcp sections only, written in `harness.toml` (`declared_tools`); other adapters refused in words |
 | `set_server_toolsets` | 21 | served | written the way the adapter keeps them; `core` stays on; a server with no toolsets setting is refused in words |
 | `pin_fingerprint` | 4 | served | starts the server once as `test_server` does, writes its live tool-list fingerprint as `tool_fingerprint_pin`; a switched-off server is refused as for testing |
-| `check_servers` | 8, 21 | refused in words | each server is tested from its own page |
+| `check_servers` | 8, 21 | served | tests only servers whose test starts no host program; the others carry their reason |
 | `programs` | 4 | served | eng_ui.hosts, this computer only |
 | `scan_programs` | 4 | served | eng_ui.hosts, this computer only |
 | `notices` | 8 | served | open requests of readable runs |

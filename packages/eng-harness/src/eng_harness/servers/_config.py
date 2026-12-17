@@ -288,6 +288,17 @@ class RoleConfig(_Model):
     call_timeout_s: Seconds
 
 
+class DeclaredToolConfig(_Model):
+    """One `[servers.<name>.declared_tools.<tool>]` declaration (lane 18 D5, v1).
+
+    The engineer's own declaration of one tool of a generic-mcp server, merged onto the packaged
+    profile only in the safer direction (see `adapters.generic_mcp._profile.merge_declared_tools`).
+    """
+
+    effect: Literal["read", "write"]
+    confirm: Literal["never", "owned", "approved", "host_dialog"] | None = None
+
+
 class ServerConfig(_Model):
     """One `[servers.<name>]` section."""
 
@@ -305,6 +316,12 @@ class ServerConfig(_Model):
     # The engineer's pin of this server's tool-list fingerprint; when set it replaces the packaged
     # allowlist/profile fingerprint in the build check and in doctor's tool-list rows (lane 18 D4).
     tool_fingerprint_pin: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    # The engineer's tool declarations for a generic-mcp section (lane 18 D5, v1): merged onto the
+    # packaged profile only in the safer direction; every other adapter's allowlist is packaged and
+    # reviewed, so the key is refused there.
+    declared_tools: Mapping[Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*$")], DeclaredToolConfig] = Field(
+        default_factory=dict, validate_default=True
+    )
     toolsets: tuple[str, ...] = Field(default=(), validate_default=True)
     client_grace_s: Seconds
     max_restarts_per_run: int = Field(default=1, ge=0)  # software setting
@@ -367,6 +384,17 @@ class ServerConfig(_Model):
             return value
         if value is not None:
             raise ValueError("profile is only for generic-mcp")
+        return value
+
+    @field_validator("declared_tools")
+    @classmethod
+    def _declared_tools_generic(
+        cls, value: Mapping[str, DeclaredToolConfig], info: ValidationInfo
+    ) -> Mapping[str, DeclaredToolConfig]:
+        if value and info.data.get("adapter") != _GENERIC_ADAPTER:
+            raise ValueError(
+                "declared_tools is only for generic-mcp (other adapters' allowlists are packaged and reviewed)"
+            )
         return value
 
     @field_validator("checkout")

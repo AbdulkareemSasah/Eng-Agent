@@ -344,7 +344,12 @@ class DemoSystem:
         reachable = (
             None if entry.state in (ConnState.UNCHECKED, ConnState.DISABLED) else entry.state is ConnState.CONNECTED
         )
-        return ServerStatus(entry.name, entry.version, bool(entry.pinned_fingerprint), reachable)
+        detail = ""
+        if entry.state is ConnState.DISABLED or not entry.enabled:
+            detail = "not tested: this server is switched off"
+        elif entry.state is ConnState.ERROR:
+            detail = entry.error
+        return ServerStatus(entry.name, entry.version, bool(entry.pinned_fingerprint), reachable, detail)
 
     def _entry(self, name: str) -> ServerEntry:
         entry = self._servers.get(name)
@@ -541,14 +546,19 @@ class DemoSystem:
     def declare_tool(self, name: str, tool: str, effect: ToolEffect, confirm: Confirm) -> None:
         entry = self._entry(name)
         found = next((t for t in entry.tools if t.name == tool), None)
-        if found is None:
-            raise GatewayError(f"{name} lists no tool {tool}")
-        if found.refused:
+        if found is not None and found.refused:
             raise GatewayError(f"{tool} is an escape hatch and is never allowed (ADR-0038)")
-        tools = tuple(
-            replace(t, effect=effect, confirm=confirm, declared=True) if t.name == tool else t for t in entry.tools
-        )
-        self._servers[name] = replace(entry, tools=tools)
+        if found is None and entry.adapter != "generic-mcp":
+            raise GatewayError(f"{name} lists no tool {tool}")
+        if found is None:
+            # A generic-mcp server declares a tool the profile does not know, as the linked gateway does (lane 18 D5).
+            tools = (*entry.tools, ServerTool(name=tool.strip(), effect=effect, confirm=confirm, declared=True))
+        else:
+            tools = tuple(
+                replace(t, effect=effect, confirm=confirm, declared=True) if t.name == tool else t for t in entry.tools
+            )
+        declared = tuple(t for t in tools if t.declared)
+        self._servers[name] = replace(entry, tools=tools, declared_tools=declared)
         self._log("", "settings", "event", f"{name}: {tool} declared {effect.value}, approval {confirm.value}")
 
     def pin_fingerprint(self, name: str) -> None:

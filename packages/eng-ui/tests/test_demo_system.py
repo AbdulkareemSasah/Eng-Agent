@@ -214,8 +214,13 @@ def test_escape_hatch_cannot_be_declared(gateway: DemoGateway) -> None:
     assert refused == {"demo_search": False, "demo_update_record": False, "demo_run_script": True}
     with pytest.raises(GatewayError, match="escape hatch"):
         gateway.declare_tool("demo-third-party", "demo_run_script", ToolEffect.READ, Confirm.NEVER)
+    # A generic-mcp server declares a tool its profile does not know (lane 18 D5); a dedicated one refuses.
+    gateway.declare_tool("demo-third-party", "demo_own_read", ToolEffect.READ, Confirm.NEVER)
+    declared = gateway.server("demo-third-party")
+    assert declared is not None
+    assert any(t.name == "demo_own_read" and t.declared for t in declared.tools)
     with pytest.raises(GatewayError, match="lists no tool"):
-        gateway.declare_tool("demo-third-party", "ghost", ToolEffect.READ, Confirm.NEVER)
+        gateway.declare_tool("etabs-mcp", "ghost", ToolEffect.READ, Confirm.NEVER)
 
 
 def test_check_servers_shows_error_and_drift(gateway: DemoGateway) -> None:
@@ -225,6 +230,8 @@ def test_check_servers_shows_error_and_drift(gateway: DemoGateway) -> None:
     assert states["safe-mcp"] is ConnState.ERROR
     assert states["etabs-mcp"] is ConnState.CONNECTED
     assert states["demo-third-party"] is ConnState.DISABLED
+    assert statuses["demo-third-party"].reachable is None
+    assert "switched off" in statuses["demo-third-party"].detail
     dxf = gateway.server("dxf-mcp")
     assert dxf is not None
     assert dxf.drifted

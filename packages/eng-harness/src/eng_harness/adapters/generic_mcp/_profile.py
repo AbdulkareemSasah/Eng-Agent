@@ -7,6 +7,7 @@ harness may call with its effect, timeout class, approval need and idempotency k
 kinds stay CSI-only in v1. Errors: `GenericProfileError`; nothing is repaired or skipped.
 """
 
+import logging
 import tomllib
 from collections.abc import Mapping
 from typing import Annotated, Any, Literal, Self
@@ -15,17 +16,28 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from eng_harness.adapters._allowlist import _DENY, _MARKERS
 from eng_harness.servers._buildcheck import GenericExpectation
+from eng_harness.servers._config import DeclaredToolConfig
 
 __all__ = [
+    "CONFIRM_ORDER",
     "GenericProfile",
     "GenericProfileError",
     "ProfileBuild",
     "ProfileSession",
     "ProfileTool",
     "check_profile_schemas",
+    "declared_stricter",
     "load_profile",
+    "merge_declared_tools",
     "path_like_params",
 ]
+
+_LOG = logging.getLogger(__name__)
+
+# How much approval a confirm value asks for, loosest first (lane 18 D5 v1 order): a declaration may
+# only move a profiled tool up this order, never down it.
+CONFIRM_ORDER = ("never", "owned", "approved", "host_dialog")
+_EFFECT_ORDER = ("read", "write")
 
 _Commit = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 _Fingerprint = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -220,6 +232,73 @@ def load_profile(text: str, source: str) -> GenericProfile:
         return GenericProfile.model_validate(tomllib.loads(text))
     except (tomllib.TOMLDecodeError, ValidationError) as error:
         raise GenericProfileError(f"{source}: {error}") from error
+
+
+def _confirm_of(tool: ProfileTool) -> str:
+    """The confirm value a profiled tool carries after its defaults (never for a read, approved for a write)."""
+    return tool.confirm or ("never" if tool.effect == "read" else "approved")
+
+
+def declared_stricter(tool: ProfileTool, declared: DeclaredToolConfig) -> bool:
+    """Whether `declared` is at least as strict as the profiled `tool` on both axes (effect, then confirm)."""
+    if _EFFECT_ORDER.index(declared.effect) < _EFFECT_ORDER.index(tool.effect):
+        return False
+    confirm = declared.confirm or ("never" if declared.effect == "read" else "approved")
+    return CONFIRM_ORDER.index(confirm) >= CONFIRM_ORDER.index(_confirm_of(tool))
+
+
+def merge_declared_tools(profile: GenericProfile, declared: Mapping[str, DeclaredToolConfig]) -> GenericProfile:
+    """The profile with the engineer's `declared_tools` merged onto it, safer direction only (lane 18 D5).
+
+    A declaration for a profiled tool applies only when it is not looser on either axis (`read` may
+    become `write`, never the reverse; `confirm` may only move up `CONFIRM_ORDER`): a looser one found
+    in a file is ignored with a warning, and an escape-hatch name is ignored with a warning too. A tool
+    the profile does not know is served with the declared effect and confirm. The packaged `fingerprint`
+    field is left as the profile pins it: it covers the profiled tools, so a section that declares a new
+    tool joins that tool to the fingerprint check's tool set (the merged tools are what the build check,
+    doctor and the probe filter the live list by) and matches only its `tool_fingerprint_pin` until one
+    is pinned from the live list.
+    """
+    if not declared:
+        return profile
+    tools = list(profile.tools)
+    by_name = {tool.name: index for index, tool in enumerate(tools)}
+    for name, declaration in declared.items():
+        if _DENY.fullmatch(name) or any(marker in name for marker in _MARKERS):
+            _LOG.warning("declared_tools: %s is an escape hatch and is never served; declaration ignored", name)
+            continue
+        confirm = declaration.confirm or ("never" if declaration.effect == "read" else "approved")
+        index = by_name.get(name)
+        if index is None:
+            by_name[name] = len(tools)
+            tools.append(
+                ProfileTool.model_validate(
+                    {
+                        "name": name,
+                        "kind": declaration.effect,
+                        "timeout_class": "normal",
+                        "effect": declaration.effect,
+                        "confirm": confirm,
+                    }
+                )
+            )
+            continue
+        current = tools[index]
+        if not declared_stricter(current, declaration):
+            _LOG.warning(
+                "declared_tools: %s declares %s/%s, looser than the profile's %s/%s; declaration ignored",
+                name,
+                declaration.effect,
+                confirm,
+                current.effect,
+                _confirm_of(current),
+            )
+            continue
+        kind = current.kind
+        if kind == "read" and declaration.effect == "write":
+            kind = "write"
+        tools[index] = current.model_copy(update={"effect": declaration.effect, "confirm": confirm, "kind": kind})
+    return profile.model_copy(update={"tools": tuple(tools)})
 
 
 _PATH_SUFFIXES = ("path", "paths", "dir", "dirs", "file", "files", "folder", "folders")
