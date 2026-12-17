@@ -232,8 +232,10 @@ def test_an_empty_folder_one_dropped_dxf_and_one_sentence_give_a_sourced_answer(
     ])  # fmt: skip
     turn = _converse(workspace, folder, "كم عمودا في المخطط؟", model)
     assert (turn.result, turn.sources, turn.read, turn.note) == (
-        "plan.dxf holds 3 entities on layer COLUMNS.", (source,), ("plan.dxf: summary",), "",
-    )  # fmt: skip
+        "plan.dxf holds 3 entities on layer COLUMNS.", ("الملف plan.dxf، ملخّص",), ("plan.dxf: ملخّص",), "",
+    )  # fmt: skip  # shown in the engineer's language; file names unchanged
+    [record] = agent.turns(folder, "c1")
+    assert record.tool_calls[0]["source"] == source  # the journal keeps the key the checks use
     assert turn.wrote == ()  # no summaries cache, memory or journal listed
     assert sorted(p.name for p in folder.iterdir()) == [".eng", "plan.dxf"]
 
