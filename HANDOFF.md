@@ -162,6 +162,9 @@ Notes:
   the model list's own or, when the list gives none, 8192 (`PRESET_REPLY_TOKENS` in eng-ui `screens/providers.py`);
   the field shows it and the engineer can change it. Before, an empty field saved the provider in the decision role,
   which the Anthropic style does not build, and the first conversation fell back to fixed questions.
+- Provider model version (decided for v1 by lane 15; the owner may reverse it): the harness needs a non-empty
+  `model_version`, and the providers' model lists give no version apart from the id, so a provider saved from a preset
+  or with the field left empty records the model id as its version; a created date is never written as a version.
 - Not run in the build container, owner items: `uv audit --locked` (api.osv.dev is outside AGENTS.md section 9) and the
   Windows CI job; every live host step in LOCAL-TESTING.md.
 
