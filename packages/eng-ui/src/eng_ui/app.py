@@ -512,7 +512,7 @@ def build_root(ctx: UiContext) -> Callable[[], None]:
 
         with (
             ui.left_drawer(value=True, fixed=True, bordered=False)
-            .props(("side=right " if ctx.lang == "ar" else "") + "width=272 behavior=desktop")
+            .props("width=272 behavior=desktop")  # the start side: Quasar mirrors it to the right in Arabic
             .classes("eng-side q-pa-none") as drawer
         ):
             sidebar()
