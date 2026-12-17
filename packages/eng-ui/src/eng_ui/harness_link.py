@@ -135,6 +135,7 @@ from eng_ui.gateway import (
     ProviderKind,
     ProviderRole,
     ProviderView,
+    ReconcileQuestion,
     RunDetail,
     RunServer,
     RunState,
@@ -342,6 +343,7 @@ _MODES = {
     "autonomous_logged": PermissionMode.PRODUCTION,
 }
 _INPUT_KINDS = ("block", "engine.")  # input request kinds; every other kind is an approval (eng_harness.answers)
+_IN_FLIGHT = "engine.in_flight"  # the engine's question whether an interrupted write reached the model
 
 
 def _counted(suggestion: object) -> bool:
@@ -1942,7 +1944,13 @@ class LinkedGateway(NotLinkedGateway):
             if r.kind == "sign_off" and getattr(resolution, "decision", None) == "approve":
                 by = str(getattr(resolution, "by", ""))
                 signed_by, signed_id = (by.split(":", 1)[1] if by.startswith("engineer:") else by), r.request_id
-        inputs = tuple(r.request_id for r in open_requests if r.kind.startswith(_INPUT_KINDS))
+        # A write interrupted by a stop is asked on the run's reconcile card (applied or not), not as a plain question.
+        reconcile = tuple(
+            ReconcileQuestion(step_id=r.request_id, title=r.title, status="unknown")
+            for r in open_requests
+            if r.kind == _IN_FLIGHT
+        )
+        inputs = tuple(r.request_id for r in open_requests if r.kind.startswith(_INPUT_KINDS) and r.kind != _IN_FLIGHT)
         approvals = tuple(r.request_id for r in open_requests if not r.kind.startswith(_INPUT_KINDS))
         summary = _summary(view)
         if (error := self._exchange.error_for(run_id)) is not None:
@@ -1977,6 +1985,7 @@ class LinkedGateway(NotLinkedGateway):
             harness_mode=view.mode,
             approvals=approvals,
             inputs=inputs,
+            reconcile=reconcile,
             awaiting_sign_off=any(r.kind == "sign_off" for r in open_requests),
             sign_off_request=presented[0] if presented is not None else "",
             sign_off_sha256=presented[1].shown_sha256 if presented is not None else "",
@@ -3076,12 +3085,23 @@ class LinkedGateway(NotLinkedGateway):
         self.request_stop(run_id, StopMode.PAUSE)
 
     def answer_reconcile(self, run_id: str, step_id: str, *, applied: bool, engineer: str) -> None:
-        """Refused in words: the harness asks whether an interrupted write reached the model as an input request, so
-        it is answered on its ask card, bound to the question as it was shown."""
-        raise GatewayError(
-            "answer whether the write reached the model on its question card: the harness asks it there, "
-            "bound to what you were shown"
-        )
+        """Answer the engine's question whether an interrupted write reached the model (lane 22): `step_id` is the
+        `engine.in_flight` request the reconcile card showed; the answer is the engineer's `applied` or `not_applied`,
+        bound to that request as presented, and the run takes it when it resumes."""
+        presented = self._exchange.presented_input(step_id)
+        if presented is None or presented[0] != run_id or presented[1].kind != _IN_FLIGHT:
+            raise GatewayError(
+                f"no open question about an interrupted write {step_id}: resume the run to show it again"
+            )
+        request = presented[1]
+        outcome = "applied" if applied else "not_applied"
+        try:
+            answer = answers.choice_answer(
+                request, shown_sha256=answers.answer_sha256(request), choices={"outcome": outcome}, by=engineer
+            )
+        except answers.AnswerRefusedError as exc:
+            raise GatewayError(str(exc)) from exc
+        self._exchange.store_answer(step_id, answer)
 
     def restore_revision(self, run_id: str, revision: int, engineer: str) -> None:
         """Refused in words for v1: putting a saved revision back writes the model file, and the harness has no

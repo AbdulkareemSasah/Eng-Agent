@@ -64,8 +64,8 @@ def test_workflows_come_from_the_shipped_registry() -> None:
 def test_what_is_not_linked_yet_says_so() -> None:
     gw = LinkedGateway()
     assert gw.usage() == ()  # no run made a model call here; the harness records the tokens of each call (lane 22)
-    # answer_reconcile is linked as a refusal in words (the harness asks it on the question card)
-    with pytest.raises(GatewayError, match=r"question card"):
+    # answer_reconcile is linked (lane 22): with no open question about an interrupted write it is refused in words
+    with pytest.raises(GatewayError, match=r"interrupted write"):
         gw.answer_reconcile("run-1", "s1", applied=True, engineer="eng")
 
 
