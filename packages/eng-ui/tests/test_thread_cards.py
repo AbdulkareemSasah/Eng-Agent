@@ -323,6 +323,31 @@ async def test_a_name_changed_on_a_card_is_saved_to_the_profile(gateway: DemoGat
     assert gateway.profile().name == "م. عبدالكريم"
 
 
+async def test_the_replys_gateway_reads_run_off_the_event_loop(
+    gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 7's walk4: slow gateway reads in the reply stalled the page and dropped its connection, so answers did not
+    take. The reply fetches what it reads (here run_summary, which may ask the language model) off the event loop."""
+    import threading
+
+    run_id = _first(gateway, lambda r: bool(gateway.run_engineering(r).verdicts))
+    threads: list[str] = []
+    real = gateway.run_summary
+
+    def summary(r: str, lang: str = "") -> AgentReply:
+        threads.append(threading.current_thread().name)
+        return real(r, lang)
+
+    monkeypatch.setattr(gateway, "run_summary", summary)
+    ctx = UiContext(gateway=gateway, lang="en")
+    async with user_simulation(root=lambda: run_reply(ctx, run_id)) as user:
+        await user.open("/")
+        await user.should_see(marker=f"reply-{run_id}")
+        loop_thread = threading.current_thread().name
+    assert threads
+    assert loop_thread not in threads
+
+
 async def test_one_step_and_one_check_are_said_in_the_singular(
     gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
 ) -> None:
