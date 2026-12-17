@@ -1,4 +1,4 @@
-"""A small TOML writer for `harness.toml` (lane 22 item 4; ADR-0009, Proposed: no TOML-writing dependency).
+"""A small TOML writer for `harness.toml` (lane 22 item 4; ADR-0009: no TOML-writing dependency).
 
 Purpose: write the value types `harness.toml` holds (tables, strings, integers, finite floats, booleans and arrays
 of those scalars) and refuse anything else instead of guessing. The caller re-parses the text with `tomllib` and

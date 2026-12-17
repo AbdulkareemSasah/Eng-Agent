@@ -1,6 +1,7 @@
 # ADR-0009: writing harness.toml with an in-house TOML writer
 
-Status: Proposed · Date: 2026-12-16 · Deciders: owner (taken for the night by the coordinator of lane 22: no new
+Status: Accepted · Date: 2026-12-16, accepted 2026-12-17 · Deciders: decided by the coordinator under the owner's
+delegation of 2026-12-17, the owner may reverse it (first taken for the night by the coordinator of lane 22: no new
 dependency, reversible)
 
 ## Context

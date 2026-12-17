@@ -1,4 +1,4 @@
-"""`eng_harness.settings`: the harness.toml writers of the setup pages (lane 22 item 4; ADR-0009, Proposed).
+"""`eng_harness.settings`: the harness.toml writers of the setup pages (lane 22 item 4; ADR-0009).
 
 Each condition of the writer is pinned here: validation by the harness's own models, the read-back comparison that
 keeps every other section as it was, refusal when the file changed on disk, the `.orig` and `.bak` copies, the atomic
