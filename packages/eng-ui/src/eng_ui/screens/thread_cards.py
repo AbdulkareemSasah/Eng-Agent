@@ -22,6 +22,7 @@ from nicegui import ui
 from eng_ui.context import UiContext
 from eng_ui.engineering import CheckStatus, RunEngineering, Verdict
 from eng_ui.gateway import AgentReply, GatewayError, RunDetail, RunState, ServerEntry, StepState, StepView
+from eng_ui.i18n_requests import shown
 from eng_ui.screens._common import (
     STEP_ICONS,
     answering_name,
@@ -212,10 +213,9 @@ def run_progress(ctx: UiContext, run_id: str) -> None:
     programs = _programs(ctx)
     done = sum(1 for st in steps if st.state in _FINISHED)
     titles = _sep(ctx).join(_iso(step_name(ctx, st)) for st in steps)
-    if done == len(steps):
-        count = ctx.tr("reply.step" if len(steps) == 1 else "reply.steps", n=len(steps))
-    else:
-        count = ctx.tr("reply.step_of" if len(steps) == 1 else "reply.steps_of", done=done, n=len(steps))
+    count = (
+        ctx.tr("reply.steps", n=len(steps)) if done == len(steps) else ctx.tr("reply.steps_of", done=done, n=len(steps))
+    )
     opened = {"value": False}
     with ui.column().classes("w-full gap-0 eng-reply").mark(f"thread-progress-{run_id}"):
         line = ui.row().classes("eng-activity items-center no-wrap gap-2 cursor-pointer")
@@ -319,7 +319,6 @@ def pending_cards(
                     _say(ctx.tr("reply.needs_input"))
                 with _once(ui.column().classes("w-full gap-1").mark(f"thread-input-{request_id}"), request_id):
                     ask_inline(ctx, view, answered)
-                    ui.link(ctx.tr("reply.full_details"), f"/inputs/{request_id}").classes("eng-reply-link")
         for question in detail.reconcile:
             if lead_in:
                 _say(ctx.tr("reply.needs_reconcile"))
@@ -390,7 +389,7 @@ def _approval_card(ctx: UiContext, request_id: str, on_done: Callable[[], object
     if lead_in:
         _say(ctx.tr("reply.needs_approval"))
     with _once(ui.column().classes("w-full gap-2 eng-reply-prompt").mark(f"thread-approval-{request_id}"), request_id):
-        ui.label(view.title).classes("eng-reply-title")
+        ui.label(shown(view.title, ctx.lang)).classes("eng-reply-title")
         if view.preview_error:  # what the hash binds could not be shown as checked: no answer is offered here
             note(view.preview_error, kind="error")
             return True
@@ -401,7 +400,6 @@ def _approval_card(ctx: UiContext, request_id: str, on_done: Callable[[], object
         if changes:
             ui.label(changes).classes("eng-muted").mark(f"thread-approval-changes-{request_id}")
         approval_answer(ctx, view, on_done, compact=True)
-    ui.link(ctx.tr("reply.full_details"), f"/approvals/{request_id}").classes("eng-reply-link")
     return True
 
 
@@ -420,7 +418,6 @@ def _sign_off_card(ctx: UiContext, detail: RunDetail, on_done: Callable[[], obje
                 note(view.preview_error, kind="error")
                 return
         sign_off_form(ctx, detail, exceptions, on_done, compact=True)
-        ui.link(ctx.tr("reply.full_details"), f"/runs/{run_id}/sign-off").classes("eng-reply-link")
 
 
 # ---- the result ----------------------------------------------------------------------------------------------------
@@ -489,9 +486,7 @@ def _checks_counts(ctx: UiContext, run_id: str, e: RunEngineering) -> None:
             for status in (*_ATTENTION, CheckStatus.PASSED, CheckStatus.NOT_APPLICABLE)
             if (n := c.of(status))
         ]
-        _say(ctx.tr("reply.check_one" if c.total == 1 else "reply.checks", n=c.total, parts=sep.join(parts))).mark(
-            f"thread-checks-{run_id}-{i}"
-        )
+        _say(ctx.tr("reply.checks", n=c.total, parts=sep.join(parts))).mark(f"thread-checks-{run_id}-{i}")
     if not e.check_counts:
         _say(ctx.tr("eng.checks.no_counts"), muted=True).mark(f"thread-checks-{run_id}-none")
 

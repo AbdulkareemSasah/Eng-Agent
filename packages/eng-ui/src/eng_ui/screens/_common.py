@@ -276,6 +276,10 @@ def clickable(element: ui.element, on_activate: Callable[..., object], *, role: 
 
 
 def notify_ok(ctx: UiContext) -> None:
+    """A short 'done' toast, except in a conversation: there the answer shows in the thread itself."""
+    path = ui.context.client.sub_pages_router.current_path.split("?", 1)[0]
+    if path == "/" or path.startswith("/c/"):
+        return
     ui.notify(ctx.tr("done"), type="positive", classes="eng-ok", icon="check_circle")
 
 

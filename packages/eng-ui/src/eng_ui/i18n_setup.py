@@ -68,7 +68,8 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "connectors.remove_q": _l("إزالة الخادم {name} وأسراره؟", "Remove the server {name} and its secret values?"),
     "connectors.rules": _l(
         "كل أداة لا تُعلن قراءةً أو كتابةً تُعامل ككتابة تحتاج موافقتك. أدوات التنفيذ الحر "
-        "(script وeval وما يشبهها) مرفوضة. بصمة قائمة الأدوات تُثبّت، وأي تغيير فيها يوقف التشغيل.",
+        "(تشغيل النصوص البرمجية وتقييم الشيفرة وما يشبههما) مرفوضة. "
+        "بصمة قائمة الأدوات تُثبّت، وأي تغيير فيها يوقف التشغيل.",
         "Any tool not declared read or write is treated as a write that needs your approval. Free execution tools "
         "(script, eval and the like) are refused. The tool list's fingerprint is pinned, and any change stops the run.",
     ),
@@ -559,10 +560,8 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "thread.download": _l("تنزيل", "Download"),
     "reply.intro": _l("أشغّل «{title}» على {model}.", "I am running “{title}” on {model}."),
     "reply.intro_no_model": _l("أشغّل «{title}».", "I am running “{title}”."),
-    "reply.steps": _l("{n} خطوات", "{n} steps"),
-    "reply.step": _l("{n} خطوة", "{n} step"),
-    "reply.steps_of": _l("{done} من {n} خطوات", "{done} of {n} steps"),
-    "reply.step_of": _l("{done} من {n} خطوة", "{done} of {n} step"),
+    "reply.steps": _l("{counted}", "{counted}"),
+    "reply.steps_of": _l("{done} من {counted}", "{done} of {counted}"),
     "reply.now.running": _l("الآن: {step}", "Now: {step}"),
     "reply.now.waiting": _l("متوقف عند: {step}، بانتظارك", "Stopped at {step}, waiting for you"),
     "reply.needs_approval": _l(
@@ -577,14 +576,13 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
         "انتهت التحققات؛ وقّع لتصبح النتائج نهائية:", "The checks are done; sign off to make the results final:"
     ),
     "reply.checks": _l("{n} تحققًا كما عدّها المحرك: {parts}.", "{n} checks, as the harness counted them: {parts}."),
-    "reply.check_one": _l("{n} تحققًا كما عدّها المحرك: {parts}.", "{n} check, as the harness counted them: {parts}."),
     "reply.attention": _l("ما يحتاج نظرك أولًا:", "What needs your attention first:"),
     "reply.failed_at": _l("توقف التشغيل عند «{step}».", "The run stopped at “{step}”."),
     "reply.failed": _l("توقف التشغيل قبل أن يكمل.", "The run stopped before it finished."),
     "reply.signed": _l("وقّعها {name}.", "Signed off by {name}."),
     "reply.draft": _l("النتائج مسودة حتى توقّعها.", "The results stay a draft until you sign them off."),
     "reply.full_details": _l("افتح التفاصيل كاملة", "Open full details"),
-    "reply.rows": _l("{n} صفوف", "{n} rows"),
+    "reply.rows": _l("{counted}", "{counted}"),
     "reply.seconds": _l("{n} ث", "{n} s"),
     "reply.paused": _l("توقف التشغيل قبل أن يكتمل", "The run stopped before it finished"),
     "reply.paused_hint": _l(
@@ -708,8 +706,8 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
         "Results appear here when a run gives them: its report, calculation note, schedules and exported drawings.",
     ),
     "results.none_match": _l("لا تشغيل له نتائج تطابق البحث", "No run with results matches the search"),
-    "results.schedule": _l("جدول القواعد: {n} صفوف", "Footing schedule: {n} rows"),
-    "results.quantities": _l("الكميات: {n} صفوف", "Quantities: {n} rows"),
+    "results.schedule": _l("جدول القواعد: {counted}", "Footing schedule: {counted}"),
+    "results.quantities": _l("الكميات: {counted}", "Quantities: {counted}"),
     "results.download_report": _l("تنزيل التقرير", "Download the report"),
     "results.open_run": _l("فتح التشغيل", "Open the run"),
     "results.all_kinds": _l("كل الأنواع", "All kinds"),

@@ -541,6 +541,9 @@ Quantities, alternatives, Revit warnings, SAFE settlement and the tool-call oplo
 
 Lane 24, the reply in the thread (`screens/thread_cards.py`):
 
+- Keyboard and contrast (measured, 2026-12-18): Quasar's layered `.no-outline` removed every button's focus outline, so
+  a button's focus is a 2px blue box-shadow ring. Inside a reply, links are a darker blue on the light page (3.0:1
+  before, 5.2:1 or more after) and the subtle tone draws as muted; the app-wide tokens are unchanged.
 - A name changed through "change" on a card signs that answer and is saved to the profile (`save_profile`, keeping
   the profile's role), so the side bar and the next card show the same name. A gateway without a profile keeps it
   for the session only; a refused save is logged, and the answer already given stands.
@@ -682,6 +685,18 @@ Lane 15 choices (projects and setup):
 - Lane 22, answer right after resume: a request shown again with the same hash keeps an answer already given to it
   (the engine still checks the hash), so an answer in the moment between Resume and the engine showing the card
   again is taken instead of waiting forever. The run tests wait up to 120 s.
+- Lane 22, Arabic-only pass: `test_every_arabic_screen_shows_no_latin_word_but_names` crawls every route, the
+  thread with the agent's reply and a run's reply, in Arabic over the kit; it allows names only (programs, providers,
+  formats, files, paths, ids, acronyms, package names, monospace identifiers) and fails on 'بيانات تجريبية'.
+- Lane 22, Arabic words added: decision-point titles (`eng_harness._point_titles`, via `runs.point_title`), journal
+  event kinds and its source, counts in the four Arabic forms (`i18n.counted`), the usage note without 'demo'. In
+  Arabic the activity shows a tool's own name, since the server catalogs describe tools in English only.
+- Lane 22, demo data stays English: it is behind the developer flag and never on a linked owner's screen; the crawl
+  covers the linked app only.
+- Lane 22, request cards in Arabic: `eng_ui/i18n_requests.py` holds Arabic for the exact English the shipped
+  workflows and the engine send (ask and approval titles, questions, field, option and decision-state names), read
+  from their source; only what is shown changes, never an answer value. `test_every_shipped_request_text_has_its_arabic`
+  fails when a workflow adds an untranslated title, option or state name.
 
 Lane 15, Arabic terms (one Arabic term per concept across every screen; the owner may change any of them):
 

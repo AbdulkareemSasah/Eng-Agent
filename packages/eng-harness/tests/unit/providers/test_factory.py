@@ -261,3 +261,26 @@ def test_check_command_makes_one_call_per_provider(
     assert len(llm.requests) == 1
     assert output.splitlines() == ["decision ok", "llm ok"]
     assert all(value not in output for value in ("provider.example", "key_ref", "Authorization"))
+
+
+def test_a_given_transport_reaches_both_built_providers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lane 22: tests and walks pass one transport, so neither provider reaches the network."""
+    factory = _factory()
+    seen: list[object] = []
+    info = ProviderInfo(provider="p", model="m", version="v", is_local=True, supports_batch=False)
+
+    def build_decision(*args: object, transport: object = None, **kwargs: object) -> _DecisionStub:
+        seen.append(transport)
+        return _DecisionStub(info)
+
+    def build_llm(*args: object, transport: object = None, **kwargs: object) -> _LlmStub:
+        seen.append(transport)
+        return _LlmStub(info)
+
+    monkeypatch.setattr(factory, "build_jev_provider", build_decision)
+    monkeypatch.setattr(factory, "build_llm_provider", build_llm)
+    marker = object()
+    factory.build_providers(
+        ProvidersConfig(decision=_local_decision(), llm=_local_llm()), DecisionSettings(), _Store(), transport=marker
+    )
+    assert seen == [marker, marker]

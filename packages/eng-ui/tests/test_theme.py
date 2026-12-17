@@ -109,3 +109,24 @@ def test_identity_rules_in_the_stylesheet() -> None:
     token_hexes = {v for mode in theme.load_tokens().colors.values() for v in mode.values()}
     token_hexes |= set(theme.load_tokens().accents.values())
     assert hexes <= token_hexes
+
+
+def test_a_buttons_keyboard_focus_is_drawn_where_quasar_cannot_remove_it() -> None:
+    """Quasar's .no-outline (outline: 0 !important) sits in a layer that outranks the app's outline, so the 2px blue
+    focus ring of a button is drawn with box-shadow (found by a keyboard-only pass of the conversation)."""
+    from eng_ui.theme import css
+
+    sheet = css()
+    rule = sheet[sheet.index(".q-btn:focus-visible") :].split("}", 1)[0]
+    assert "box-shadow" in rule
+    assert "var(--eng-blue)" in rule
+
+
+def test_the_replys_links_and_hints_keep_aa_contrast() -> None:
+    """Measured against the tokens: the blue is 3.0:1 on the light page and the subtle tone near 3:1 in both themes,
+    so inside a reply links are a darker blue in light mode and the subtle tone draws as muted."""
+    from eng_ui.theme import css
+
+    sheet = css()
+    assert "body:not(.body--dark) .eng-reply-link" in sheet
+    assert ".eng-reply .eng-subtle { color: var(--eng-text-muted); }" in sheet

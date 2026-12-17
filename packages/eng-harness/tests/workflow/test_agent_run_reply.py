@@ -18,6 +18,7 @@ from eng_harness.block import Registry, workflow
 from eng_harness.ctx import Preview, PreviewItem
 from workflow.test_agent_context import _final, _scripted
 from workflow.test_agent_model_read import CONFIG, MODEL, _setup
+from workflow.test_run_layer import Approvals
 
 
 class _Silent:
@@ -104,6 +105,11 @@ def test_a_paused_run_names_what_waits_for_the_engineer(tmp_path: Path) -> None:
     assert turn.next_step == "Answer “Apply the change” below."
     arabic = agent.run_reply(services, CONFIG, workspace, folder, outcome.run_id, model=lambda: "none", arabic=True)
     assert arabic.needs == ("موافقة: Apply the change",)
+    approving = runs.EngineerPorts(approvals=Approvals(approve=True), inputs=_Silent())
+    resumed = runs.resume_run(services, CONFIG, workspace, outcome.run_id, approving, report=False).outcome
+    assert resumed.status is runs.RunStatus.COMPLETED
+    after = agent.run_reply(services, CONFIG, workspace, folder, outcome.run_id, model=lambda: "none", arabic=False)
+    assert (after.needs, after.next_step) == ((), "Review the results below.")  # the answered card is not asked again
 
 
 def test_an_unknown_run_is_refused(tmp_path: Path) -> None:

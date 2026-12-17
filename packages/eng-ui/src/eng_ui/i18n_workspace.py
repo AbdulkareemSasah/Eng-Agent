@@ -289,7 +289,7 @@ WORKSPACE_LABELS: dict[str, dict[Lang, str]] = {
         "yourself afterwards",
     ),
     "settings.import_bad": _l("الملف ليس ملف إعدادات صالحاً", "This is not a valid settings file"),
-    "settings.import_done": _l("{n} تغيير:", "{n} changes:"),
+    "settings.import_done": _l("{counted}:", "{counted}:"),
     "settings.offline": _l("العمل دون إنترنت", "Working offline"),
     "settings.offline_switch": _l("دون إنترنت", "Offline"),
     "settings.offline_hint": _l(

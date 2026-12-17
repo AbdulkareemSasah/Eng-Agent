@@ -32,6 +32,7 @@ from eng_ui.engineering import (
     totals,
 )
 from eng_ui.gateway import AuditEntry, GatewayError, RunDetail
+from eng_ui.i18n import counted, event_word, source_word
 from eng_ui.screens._common import (
     badge,
     badge_column,
@@ -530,7 +531,7 @@ def checks_summary(ctx: UiContext, e: RunEngineering) -> None:
         failing = c.of(CheckStatus.FAILED) + c.of(CheckStatus.ERROR)
         kind = "error" if failing else ("warn" if c.of(CheckStatus.NEEDS_ENGINEER) else "info")
         with ui.row().classes(f"eng-inset w-full items-center gap-3 eng-note-{kind}").mark(f"checks-summary-{i}"):
-            ui.label(ctx.tr("eng.checks.summary_one" if c.total == 1 else "eng.checks.summary", n=c.total)).classes(
+            ui.label(ctx.tr("eng.checks.summary", counted=counted(c.total, "check", ctx.lang))).classes(
                 "eng-body text-weight-medium"
             )
             for status in (CheckStatus.FAILED, CheckStatus.ERROR, CheckStatus.NEEDS_ENGINEER, CheckStatus.PASSED,
@@ -1347,9 +1348,9 @@ def audit_panel(ctx: UiContext, entries: Sequence[AuditEntry]) -> None:
         {
             "id": i,
             "at": stamp(e.at),
-            "source": e.source,
+            "source": source_word(e.source, ctx.lang),
             "source_key": "idle" if e.source == "journal" else "info",
-            "kind": e.kind,
+            "kind": event_word(e.kind, ctx.lang),
             "text": e.text,
         }
         for i, e in enumerate(entries)
