@@ -121,6 +121,7 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
         "it until the harness adds the HTTP and SSE transports (a linking step)",
     ),
     "server.toolsets": _l("مجموعات الأدوات المفعّلة، مفصولة بفاصلة", "Enabled toolsets, comma separated"),
+    "server.adapter": _l("المحوّل", "Adapter"),
     "server.program": _l("البرنامج الذي يخدمه", "Program it serves"),
     "server.no_program": _l("لا برنامج (أداة عامة)", "No program (general tool)"),
     "server.dedicated": _l("محوّل مخصص", "Dedicated adapter"),
