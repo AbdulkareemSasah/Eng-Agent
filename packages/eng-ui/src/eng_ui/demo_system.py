@@ -39,6 +39,7 @@ from eng_ui.gateway import (
     Evaluation,
     GatewayError,
     InstalledProgram,
+    ModelOption,
     Notice,
     NoticeKind,
     NotifyPrefs,
@@ -47,6 +48,7 @@ from eng_ui.gateway import (
     Profile,
     ProviderDraft,
     ProviderKind,
+    ProviderPreset,
     ProviderRole,
     ProviderView,
     ServerDraft,
@@ -69,6 +71,30 @@ _TOOLSET = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _PROVIDER_NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")  # spec 0009 section 4.2
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _TOOLSET = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
+# Lane 18 P1: the ready-made providers, mirrored for the demo (the linked gateway reads the harness catalog);
+# the demo model list names only demo models.
+_DEMO_PRESETS: tuple[ProviderPreset, ...] = (
+    ProviderPreset("anthropic", "Anthropic", "anthropic", "https://api.anthropic.com", 20000, True),
+    ProviderPreset("openai", "OpenAI", "openai", "https://api.openai.com/v1", 20000, False),
+    ProviderPreset("openrouter", "OpenRouter", "openai", "https://openrouter.ai/api/v1", 20000, True),
+    ProviderPreset("deepseek", "DeepSeek", "openai", "https://api.deepseek.com", 20000, True),
+    ProviderPreset(
+        "gemini", "Google Gemini", "openai", "https://generativelanguage.googleapis.com/v1beta/openai/", 20000, False
+    ),
+    ProviderPreset("xai", "xAI", "openai", "https://api.x.ai/v1", 20000, False),
+    ProviderPreset("mistral", "Mistral", "openai", "https://api.mistral.ai/v1", 20000, False),
+    ProviderPreset("groq", "Groq", "openai", "https://api.groq.com/openai/v1", 20000, False),
+)
+_DEMO_LEVELS: dict[str, tuple[str, ...]] = {
+    "anthropic": ("low", "medium", "high"),
+    "openai": ("none", "minimal", "low", "medium", "high"),
+    "openrouter": ("low", "medium", "high"),
+    "deepseek": ("low", "high", "max"),
+    "gemini": ("minimal", "low", "medium", "high"),
+    "xai": ("none", "low", "medium", "high"),
+    "mistral": ("none", "low", "medium", "high"),
+    "groq": ("none", "minimal", "low", "medium", "high"),
+}
 _SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|CREDENTIAL|COOKIE|SESSION", re.IGNORECASE)
 _HEADER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")  # an HTTP header field name (token), kept simple
 _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
@@ -649,6 +675,26 @@ class DemoSystem:
     def providers(self) -> Sequence[ProviderView]:
         return tuple(self._providers.values())
 
+    def provider_presets(self) -> Sequence[ProviderPreset]:
+        return _DEMO_PRESETS
+
+    def list_provider_models(self, name: str, refresh: bool = False) -> Sequence[ModelOption]:
+        preset = next((p for p in _DEMO_PRESETS if p.name == name), None)
+        if preset is None:
+            raise GatewayError(f"no ready-made provider {name}: open a saved provider to list its models")
+        if name not in self._keys:
+            raise GatewayError(f"no key stored for {preset.display_name}: paste the key first")
+        return (
+            ModelOption(
+                id=f"demo-{name}-model",
+                display_name="Demo model (demo data)",
+                created="demo-1",
+                levels=_DEMO_LEVELS.get(name, ()),
+                levels_reported=preset.levels_reported,
+                max_output_tokens=4096,
+            ),
+        )
+
     def _provider(self, name: str) -> ProviderView:
         provider = self._providers.get(name)
         if provider is None:
@@ -699,6 +745,7 @@ class DemoSystem:
             request_timeout_ms=draft.request_timeout_ms,
             max_output_tokens=draft.max_output_tokens,
             local=draft.local,
+            reasoning_effort=(draft.reasoning_effort or "").strip() or None,
             state=ConnState.UNCHECKED if old is None or old.base_url != draft.base_url.strip() else old.state,
         )
         self._log("", "settings", "event", f"provider {'added' if new else 'changed'}: {name}")
@@ -715,6 +762,12 @@ class DemoSystem:
         self._log("", "settings", "event", f"provider removed: {name} (its key deleted)")
 
     def set_key(self, provider: str, key: str) -> None:
+        if provider not in self._providers and any(p.name == provider for p in _DEMO_PRESETS):
+            if not key.strip():
+                raise GatewayError("enter the key")
+            self._keys.add(provider)
+            self._log("", "settings", "event", f"key stored for {provider}")
+            return
         self._provider(provider)
         if not key.strip():
             raise GatewayError("enter the key")
@@ -730,6 +783,23 @@ class DemoSystem:
         self._log("", "settings", "event", f"key deleted for {provider}")
 
     def test_provider(self, name: str) -> ProviderView:
+        preset = next((p for p in _DEMO_PRESETS if p.name == name), None)
+        if preset is not None and name not in self._providers:
+            if self._offline:
+                raise GatewayError("working offline: only a provider on this computer is reached")
+            kind = ProviderKind.ANTHROPIC_COMPATIBLE if preset.style == "anthropic" else ProviderKind.OPENAI_COMPATIBLE
+            stored = name in self._keys
+            return ProviderView(
+                name,
+                preset.base_url,
+                "",
+                key_stored=stored,
+                kind=kind,
+                request_timeout_ms=preset.request_timeout_ms,
+                state=ConnState.CONNECTED if stored else ConnState.ERROR,
+                error="" if stored else "no_key",
+                checked_at=self._now,
+            )
         provider = self._provider(name)
         if self._offline and not provider.local:
             raise GatewayError("working offline: only a provider on this computer is reached")
