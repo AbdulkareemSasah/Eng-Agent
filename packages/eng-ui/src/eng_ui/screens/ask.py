@@ -13,7 +13,7 @@ from nicegui import events, ui
 
 from eng_ui.context import UiContext
 from eng_ui.gateway import FieldKind, GatewayError, InputField, InputRequestView
-from eng_ui.screens._common import badge, button, card, clickable, notify_error, notify_ok, number
+from eng_ui.screens._common import badge, button, card, clickable, engineer_field, notify_error, notify_ok, number
 
 ValueReader = Callable[[], str]
 
@@ -176,3 +176,85 @@ def ask_card(ctx: UiContext, view: InputRequestView, on_done: Callable[[], objec
                 on_click=submit,
             ).classes("eng-flip").mark(f"{marker}-submit")
             ui.label(ctx.tr("ask.signed")).classes("eng-small eng-subtle")
+
+
+def _line(ctx: UiContext, f: InputField, marker: str) -> ValueReader:
+    """A text answer as one line at body size (the reply's form; the input page keeps the text box)."""
+    widget = ui.input(placeholder=ctx.tr("ask.text")).props("outlined dense").classes("w-full")
+    widget.mark(f"{marker}-{f.name}")
+    return lambda: str(widget.value or "")
+
+
+def _attach(ctx: UiContext, view: InputRequestView, f: InputField, marker: str) -> ValueReader:
+    """A file field as a small attach chip (a paperclip and 'Attach a file', then the file's name); the picker is the
+    window's own, and the file goes to the run folder through the gateway, as on the input page."""
+    chosen = {"name": ""}
+
+    async def received(event: events.UploadEventArguments) -> None:
+        name = event.file.name
+        try:
+            ctx.gateway.attach_file(view.request_id, f.name, name, await event.file.read())
+        except GatewayError as exc:
+            notify_error(str(exc))
+            return
+        chosen["name"] = name
+        label.text = name
+        upload.reset()
+
+    upload = ui.upload(on_upload=received, auto_upload=True, max_files=1).classes("hidden").mark(f"{marker}-{f.name}")
+    if f.accept:
+        upload.props(f'accept="{",".join(f.accept)}"')
+    with clickable(
+        ui.row().classes("eng-file-chip items-center no-wrap gap-2 cursor-pointer"),
+        lambda: upload.run_method("pickFiles"),
+        role="button",
+    ).mark(f"{marker}-{f.name}-attach"):
+        ui.icon("attach_file").classes("eng-reply-icon")
+        label = ui.label(ctx.tr("ask.attach")).classes("eng-file-name").mark(f"{marker}-{f.name}-chosen")
+    if f.accept:
+        ui.label(ctx.tr("ask.accepts", types=", ".join(f.accept))).classes("eng-small eng-subtle")
+    return lambda: chosen["name"]
+
+
+def ask_inline(ctx: UiContext, view: InputRequestView, on_done: Callable[[], object]) -> None:
+    """The data request inside a conversation reply: one quiet card, the fields at body size in one column, a file as
+    a small attach chip, the engineer's name as 'answering as … · change', and one Send. The full ``ask_card`` stays
+    on the input page. The answer is bound to the request as shown (``view.shown_sha256``)."""
+    gw = ctx.gateway
+    marker = f"ask-{view.request_id}"
+    readers: dict[str, ValueReader] = {}
+    with ui.column().classes("w-full gap-3 eng-reply-prompt").mark(marker):
+        with ui.column().classes("gap-0"):
+            ui.label(view.title).classes("eng-reply-title")
+            if view.reason:
+                ui.label(view.reason).classes("eng-muted")
+        if view.suggestions:  # read-only: a shadow suggestion never fills the engineer's answer
+            ui.label(f"{ctx.tr('ask.shadow_suggestion')} {' · '.join(view.suggestions)}").classes("eng-small eng-muted")
+        for f in view.fields:
+            with ui.column().classes("w-full gap-1"):
+                _label(ctx, f)
+                kind = f.field_kind
+                if kind is FieldKind.CHOICE:
+                    readers[f.name] = _choice(ctx, f, marker)
+                elif kind is FieldKind.NUMBER:
+                    readers[f.name] = _number(ctx, f, marker)
+                elif kind is FieldKind.FILE:
+                    readers[f.name] = _attach(ctx, view, f, marker)
+                else:
+                    readers[f.name] = _line(ctx, f, marker)
+        engineer = engineer_field(ctx)
+
+        def submit() -> None:
+            values = {name: read() for name, read in readers.items()}
+            try:
+                gw.answer_input(view.request_id, values, str(engineer.value or ""), shown_sha256=view.shown_sha256)
+            except GatewayError as exc:
+                notify_error(str(exc))
+                return
+            ctx.engineer = str(engineer.value or "").strip()
+            notify_ok(ctx)
+            on_done()
+
+        button(ctx.tr("input.submit"), kind="primary", icon="send", small=True, on_click=submit).classes(
+            "eng-flip self-start"
+        ).mark(f"{marker}-submit")
