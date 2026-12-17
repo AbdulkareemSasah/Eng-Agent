@@ -14,6 +14,7 @@ from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -39,6 +40,7 @@ from eng_ui.demo_system import PERIOD_DAYS
 from eng_ui.engineering import Budget, BudgetPeriod, Price, TeamPreset
 from eng_ui.gateway import (
     Confirm,
+    ConnState,
     GatewayError,
     LinkState,
     PermissionMode,
@@ -427,6 +429,62 @@ async def test_the_connectors_card_switches_a_server_off_and_picks_its_toolsets(
 def test_testing_an_unknown_server_is_refused(gw: LinkedGateway) -> None:
     with pytest.raises(GatewayError, match=r"no server section"):
         gw.test_server("nope")
+
+
+GENERIC_TOML = f"""
+[servers.dxf_mcp]
+adapter = "generic-mcp"
+profile = "dxf_mcp"
+command = "/opt/dxf-mcp/dxf-mcp"
+args = ["serve"]
+client_grace_s = 5
+build = {{ server_commit = "{COMMIT}", uv_lock_sha256 = "{SHA}", version = "1.0" }}
+host_key = "dxf"
+
+[servers.dxf_mcp.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 10
+"""
+
+
+def test_a_tested_server_keeps_its_result_on_the_next_read(
+    tmp_path: Path, store: MemoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Found walking the server page in the browser (lane 7): Test answered at once and the page refreshed, but
+    # the refresh re-read harness.toml (which tests nothing), so the result was lost and the page still said
+    # "not checked" under a success message. The probe is replaced: no process is started here.
+    folder = tmp_path / "tws"
+    folder.mkdir()
+    (folder / "harness.toml").write_text(GENERIC_TOML, encoding="utf-8")
+    gw = LinkedGateway({"ENG_WORKSPACE": str(folder)}, credentials=store)
+    unchecked = gw.server("dxf_mcp")
+    assert unchecked is not None
+    assert unchecked.state is ConnState.UNCHECKED
+
+    def fake_probe(*_args: object, **_kwargs: object) -> SimpleNamespace:
+        return SimpleNamespace(roles=(SimpleNamespace(tools=("walk_tool",), drifted=True, detail="tools changed"),))
+
+    monkeypatch.setattr(server_probe, "probe_server", fake_probe)
+    tested = gw.test_server("dxf_mcp")
+    assert (tested.state, tested.error) == (ConnState.ERROR, "tools changed")
+    reread = gw.server("dxf_mcp")
+    assert reread is not None
+    assert (reread.state, reread.error, reread.checked_at) == (
+        ConnState.ERROR,
+        "tools changed",
+        tested.checked_at,
+    )
+    assert gw.servers()[0].state is ConnState.ERROR
+
+    def fake_connected(*_args: object, **_kwargs: object) -> SimpleNamespace:
+        return SimpleNamespace(roles=(SimpleNamespace(tools=("walk_tool",), drifted=False, detail=""),))
+
+    monkeypatch.setattr(server_probe, "probe_server", fake_connected)
+    assert gw.test_server("dxf_mcp").state is ConnState.CONNECTED
+    connected = gw.server("dxf_mcp")
+    assert connected is not None
+    assert connected.state is ConnState.CONNECTED
+    assert connected.error == ""
 
 
 # ---- providers and keys ----------------------------------------------------------------------------------------------
