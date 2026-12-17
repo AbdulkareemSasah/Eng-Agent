@@ -196,6 +196,7 @@ a { color: var(--eng-blue); text-decoration: none; }
   padding: 12px 14px; }
 .eng-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--eng-border); }
 .eng-row:last-child { border-bottom: 0; }
+.eng-step-current { background: var(--eng-surface-2); border-inline-start: 3px solid var(--eng-coral); }
 .eng-progress { height: 3px; background: var(--eng-surface-2); border-radius: 2px; overflow: hidden; }
 .eng-progress > div { height: 100%; background: var(--eng-coral); }
 

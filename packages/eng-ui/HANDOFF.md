@@ -269,6 +269,13 @@ the owner may reverse it.
 - Lane 15 (the launcher): `packages/eng-ui/eng-ui.cmd` (double-clicked on Windows) goes to the repository root, runs
   `uv sync --locked --all-packages --extra native` quietly (stopping with a plain message when uv is missing or the
   sync fails), then `uv run --locked --no-sync --package eng-ui --extra native eng-ui` with no gateway option.
+- Lane 15 (the live run page): polling stops when the run ends or is paused, and Resume pressed on the run page
+  starts it again; a run that is running or waiting on the engineer keeps polling, so a new request appears
+  without a reload.
+- Lane 15 (the current step): the elapsed time counts up from the step's journaled start only (its
+  `step_started` time, copied from the journal); when that time is not known, no elapsed time is shown.
+- Lane 15 (the Activity tab): one timeline merges the run's tool calls, program messages and audit entries,
+  newest first, each in words; the raw arguments, result JSON and ids stay behind a Details expander per entry.
 
 ## Trying the linked app
 
