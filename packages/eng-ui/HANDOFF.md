@@ -216,6 +216,13 @@ the owner may reverse it.
   fetched (no network from the interface): clone it and add the folder. The harness does not load skills into a run
   yet, so the loads list is empty; the eng-ui checks (front matter, size, servers and programs named) apply as in
   the demo, and the harness itself never reads these files yet.
+- A new model provider: it takes the language-model role when it names an output token limit, else the decision
+  role (a TypeSafe provider is always the decision model). The harness holds one provider per role, so a taken role
+  is refused; its key is stored under a `key_ref` named after the provider, only in the credential store.
+- Moving a provider between roles: allowed into a free role only. A language model needs an output token limit, so a
+  decision provider without one is refused rather than given an invented limit; the limit is dropped on the way back.
+- The Anthropic-compatible style: refused with the way to reach it. The harness speaks the OpenAI-compatible style
+  only; Anthropic also serves that style at https://api.anthropic.com/v1/. A Messages-API client is for after v1.
 
 ## Trying the linked app
 
@@ -317,13 +324,13 @@ Before your first run, mind this:
 | `notify_prefs` | 8 | served |  |
 | `set_notify_prefs` | 8 | served |  |
 | `providers` | 4 | served | whether a key is set (key_status), never the key |
-| `save_provider` | 4, 5 | served | edits an existing provider; new and Anthropic-style refused in words |
+| `save_provider` | 4, 5 | served | edits a provider, or adds one to a free role; the Anthropic style is refused with the way to reach it |
 | `remove_provider` | 4 | served |  |
 | `set_key` | 4 | served |  |
 | `delete_key` | 4 | served |  |
 | `test_provider` | 4 | served |  |
 | `decisions` | 4 | served |  |
-| `assign_role` | 4 | served | only the role that already holds it; moving refused in words |
+| `assign_role` | 4 | served | moves a provider to a free role; a taken role, or a language model without a token limit, refused in words |
 | `set_local_only` | 4 | served |  |
 | `set_point_policy` | 4 | not linked | no field in harness.toml: policies live in the workflows |
 | `release_point` | 4 | refused in words |  |
