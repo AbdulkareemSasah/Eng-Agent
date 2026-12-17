@@ -32,8 +32,7 @@ class _PinnedInspector:
     """The platform inspector, plus a fixed identity for the fake's pinned Revit pid."""
 
     def __init__(self, inner: ProcessInspector, pid: int) -> None:
-        self._inner: ProcessInspector = inner
-        self._pid = pid
+        self._inner, self._pid = inner, pid
 
     def identity(self, pid: int) -> ProcessIdentity | None:
         if pid == self._pid:
@@ -64,7 +63,10 @@ def _ports(tmp_path: Path, name: str, lock_dir: Path, *, host_instance: str | No
     source.write_bytes(b"fake-rvt-bytes-original")
     workspace = Workspace(root=tmp_path / f"ws-{name}", classification=LocationClass.LOCAL)
     store = ResultStore(workspace, HARNESS_KINDS, ids, clock)
-    inspector = _PinnedInspector(platform_inspector(), _PINNED_PID)
+    # The launcher only tracks the server processes it starts; the pinned host identity is the
+    # adapters' concern, and the POSIX launcher needs the real inspector.
+    platform = platform_inspector()
+    inspector = _PinnedInspector(platform, _PINNED_PID)
     return build_ports(
         make_revit_mcp_config(
             tmp_path,
@@ -77,7 +79,7 @@ def _ports(tmp_path: Path, name: str, lock_dir: Path, *, host_instance: str | No
         clock,
         ids,
         inspector=inspector,
-        launcher=platform_launcher(inspector),
+        launcher=platform_launcher(platform),
         lock_dir=lock_dir,
         files={"model": source},
     )
