@@ -598,7 +598,7 @@ async def test_the_run_tab_shows_which_skill_loaded_when_and_why(user: User) -> 
     await user.open("/runs/run-demo-5")
     user.find(marker="tab-activity").click()
     await _settle()
-    await user.should_see("Nothing in Skills yet")
+    await user.should_see("Skills: nothing yet")
 
 
 async def test_workflows_and_team_show_the_skills(user: User) -> None:

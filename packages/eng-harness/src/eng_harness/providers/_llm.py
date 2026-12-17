@@ -241,6 +241,40 @@ class LlmProvider:
         except ValidationError, UnexpectedModelBehavior:
             return ProviderError(ProviderErrorCode.INVALID_OUTPUT)
 
+    async def structured[M: BaseModel](self, system: str, user: str, output: type[M]) -> M:
+        """One call that must answer an instance of `output` through a strict tool (lane 22: the run setup proposal).
+
+        The same client, key handling, redaction check of the body and timeout as `decide`; no retry.
+
+        Raises:
+            ProviderError: the fixed code of the failure (`INVALID_OUTPUT` for an answer that does not fit `output`);
+                the remote text is never carried.
+        """
+        outcome = await self._structured(system, user, output)
+        if isinstance(outcome, ProviderError):
+            raise outcome
+        return outcome
+
+    async def _structured[M: BaseModel](self, system: str, user: str, output: type[M]) -> M | ProviderError:
+        messages = _model_messages([("system", system), ("user", user)])
+        try:
+            tool = ToolOutput(output, max_retries=_NO_RETRIES, strict=True)
+            agent = Agent(self._model, output_type=tool, retries=_NO_RETRIES)
+            agent.instrument = False
+            async with asyncio.timeout(self._timeout_s):
+                result = await agent.run(message_history=messages, infer_name=False)
+            return output.model_validate(result.output.model_dump())
+        except ProviderError as error:
+            return ProviderError(error.code, where=error.where)
+        except (TimeoutError, httpx2.TimeoutException, ModelTimeoutError) as error:
+            return ProviderError(_wrapped_code(error) or ProviderErrorCode.TIMEOUT)
+        except (OSError, httpx2.HTTPError, ModelConnectionError) as error:
+            return ProviderError(_wrapped_code(error) or ProviderErrorCode.NETWORK)
+        except ModelAPIError as error:
+            return ProviderError(_wrapped_code(error) or ProviderErrorCode.BAD_RESPONSE)
+        except ValidationError, UnexpectedModelBehavior:
+            return ProviderError(ProviderErrorCode.INVALID_OUTPUT)
+
     async def decide(self, request: ProviderRequest) -> LLMAnswer:
         outcome = await self._run(request)
         del request

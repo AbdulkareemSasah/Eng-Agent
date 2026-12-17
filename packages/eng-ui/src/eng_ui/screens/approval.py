@@ -11,6 +11,7 @@ from eng_ui.screens._common import (
     badge,
     button,
     card,
+    details,
     empty,
     field_pair,
     mono,
@@ -37,11 +38,14 @@ def _shown_preview(ctx: UiContext, view: ApprovalView, *, show_title: bool = Fal
             ui.label(view.title).classes("eng-h2")
         for item in view.shown_items:
             ui.label(item.label).classes("eng-body")
-            mono(" ".join((item.id, *item.refs)), muted=True).classes("eng-small")
-        for model in view.shown_models:
-            mono(model, muted=True).classes("eng-small")
-        if view.shown_diff:
-            mono(view.shown_diff, muted=True).classes("eng-small")
+        if view.shown_items or view.shown_models or view.shown_diff:
+            with details(ctx):  # ids, result refs, model keys and the diff ref: never under the labels
+                for item in view.shown_items:
+                    mono(" ".join((item.id, *item.refs)), muted=True).classes("eng-small")
+                for model in view.shown_models:
+                    mono(model, muted=True).classes("eng-small")
+                if view.shown_diff:
+                    mono(view.shown_diff, muted=True).classes("eng-small")
         if show_title and empty_preview:
             ui.label(ctx.tr("signoff.empty_preview")).classes("eng-body")
 
@@ -192,7 +196,8 @@ def sign_off(ctx: UiContext, run_id: str) -> None:
         return
     page_header(ctx.tr("run.sign_off"), ctx.tr("signoff.subtitle"), crumb=(detail.summary.title, f"/runs/{run_id}"))
     checks = detail.checks
-    exceptions = [c for c in checks if c.verdict is not Verdict.PASSED]
+    # the harness lists the sign-off's own exceptions (its exc_<n> items); a gateway without them uses its checks
+    exceptions = list(detail.sign_off_exceptions) or [c for c in checks if c.verdict is not Verdict.PASSED]
     with card():
         with ui.row().classes("w-full gap-10"):
             field_pair(ctx.tr("col.run"), detail.summary.title)

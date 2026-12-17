@@ -46,6 +46,15 @@ from eng_harness._step_titles import StepTitle, step_title
 from eng_harness.cli import CliDeps
 from eng_harness.cli._config import HarnessConfig, load_config, resolve_config_path
 from eng_harness.cli._control import StopOrigin, StopRequest
+from eng_harness.cli._proposal import (
+    LastRunSettings,
+    ProposedQuestion,
+    ProposedSuggestion,
+    RunSetupProposal,
+    last_run_settings,
+    project_model_files,
+    propose_run_setup,
+)
 from eng_harness.cli._runlayer import (
     EngineerPorts,
     PendingRequest,
@@ -100,8 +109,11 @@ __all__ = [
     "ContractError",
     "EngineerPorts",
     "HarnessConfig",
+    "LastRunSettings",
     "PendingRequest",
     "PermissionMode",
+    "ProposedQuestion",
+    "ProposedSuggestion",
     "RefusalKind",
     "RequestState",
     "RunClass",
@@ -113,6 +125,7 @@ __all__ = [
     "RunRefusedError",
     "RunResult",
     "RunServices",
+    "RunSetupProposal",
     "RunStatus",
     "StartRequest",
     "StepTitle",
@@ -129,6 +142,7 @@ __all__ = [
     "interface_run_settings",
     "is_running",
     "is_valid_run_id",
+    "last_run_settings",
     "list_runs",
     "list_templates",
     "list_workflows",
@@ -142,6 +156,8 @@ __all__ = [
     "plan_resume",
     "plan_start",
     "production_services",
+    "project_model_files",
+    "propose_run_setup",
     "read_stop_request",
     "report_path",
     "request_stop",
