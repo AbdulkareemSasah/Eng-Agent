@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx2
+import pytest
 from fakes.credential_stores import FakeCredentialStore
 from pydantic import SecretStr
 
@@ -27,7 +28,7 @@ CONFIG = LLMProviderConfig(
     key_ref="fixture", request_timeout_ms=2000, max_output_tokens=500,
 )  # fmt: skip
 LOADS = "case,load_kN\nD,250\nL,120\n"
-OWN_TOOLS = {"list_files", "summary", "read_part", "read_full"}
+OWN_TOOLS = {"list_files", "summary", "read_part", "read_full", "write_draft"}
 
 type Step = tuple[str, dict[str, Any]]
 
@@ -204,3 +205,60 @@ def test_long_conversations_are_compacted_and_the_facts_stay_exact(tmp_path: Pat
     assert memory.earlier[0].startswith("turn 1: Concrete is C30. Turn 1.")
     assert [(q.text, q.turn) for q in memory.facts] == [(fact, 1)]
     assert len(agent.turns(folder, "c1")) == 15
+
+
+PLAN_DXF = "\n".join([
+    "0", "SECTION", "2", "HEADER", "9", "$EXTMIN", "10", "0.0", "20", "0.0", "9", "$EXTMAX", "10", "12.0", "20", "8.0",
+    "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES",
+    "0", "CIRCLE", "8", "COLUMNS", "10", "0.0", "20", "0.0", "40", "0.3",
+    "0", "CIRCLE", "8", "COLUMNS", "10", "6.0", "20", "0.0", "40", "0.3",
+    "0", "CIRCLE", "8", "COLUMNS", "10", "12.0", "20", "0.0", "40", "0.3",
+    "0", "TEXT", "8", "AXES", "10", "0.0", "20", "8.0", "1", "A",
+    "0", "ENDSEC", "0", "EOF",
+]) + "\n"  # fmt: skip
+
+
+def test_an_empty_folder_one_dropped_dxf_and_one_sentence_give_a_sourced_answer(tmp_path: Path) -> None:
+    """The owner's first use: an empty project folder, one DXF dropped in, one sentence; the answer names its source,
+    everything the system writes is under .eng, and the engineer's folder keeps only the engineer's file."""
+    workspace, folder = _project(tmp_path)
+    (folder / "plan.dxf").write_text(PLAN_DXF, encoding="utf-8")
+    source = "file plan.dxf summary"
+    model = _scripted([
+        ("summary", {"path": "plan.dxf"}),
+        _final("plan.dxf holds 3 entities on layer COLUMNS.", [{"value": "COLUMNS 3", "unit": "", "source": source}]),
+    ])  # fmt: skip
+    turn = _converse(workspace, folder, "كم عمودا في المخطط؟", model)
+    assert (turn.result, turn.sources, turn.read, turn.note) == (
+        "plan.dxf holds 3 entities on layer COLUMNS.", (source,), ("plan.dxf: summary",), "",
+    )  # fmt: skip
+    assert all(path.startswith(".eng/") for path in turn.wrote)
+    assert sorted(p.name for p in folder.iterdir()) == [".eng", "plan.dxf"]
+
+
+def test_a_completely_empty_folder_starts_from_the_engineers_words(tmp_path: Path) -> None:
+    workspace, folder = _project(tmp_path)
+    seen: list[dict[str, Any]] = []
+    text = "A two-storey villa. Concrete is C30."
+    model = _scripted([_final("A two-storey villa project, concrete C30.", [], facts=["Concrete is C30."])], seen)
+    turn = _converse(workspace, folder, text, model)
+    assert turn.result == "A two-storey villa project, concrete C30."
+    assert "0 files" in json.dumps(seen[0])
+    assert agent.memory(folder).project == text
+
+
+def test_a_draft_is_written_under_eng_only_and_delivered_only_on_request(tmp_path: Path) -> None:
+    workspace, folder = _project(tmp_path)
+    model = _scripted([
+        ("write_draft", {"name": "note.md", "content": "# Note\nDraft."}),
+        _final("A draft note is in .eng/drafts/note.md.", []),
+    ])  # fmt: skip
+    turn = _converse(workspace, folder, "Write me a short note.", model)
+    assert turn.wrote[0] == ".eng/drafts/note.md"
+    assert sorted(p.name for p in folder.iterdir()) == [".eng"]  # nothing in the engineer's folder
+    delivered = agent.deliver(folder, "note.md", "notes/note.md")
+    assert delivered.read_text(encoding="utf-8") == "# Note\nDraft."
+    for target in ("notes/note.md", "../outside.md", ".eng/x.md"):  # exists already, outside, inside .eng
+        with pytest.raises(agent.ReadRefusedError):
+            agent.deliver(folder, "note.md", target)
+    assert agent.deliver(folder, "note.md", "notes/note.md", replace=True) == delivered

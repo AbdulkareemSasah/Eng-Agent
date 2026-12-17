@@ -460,6 +460,14 @@ Quantities, alternatives, Revit warnings, SAFE settlement and the tool-call oplo
 
 Lane 22, the conversation's context layer (`eng_harness.agent`):
 
+- Project folders: an empty folder is a normal start. Everything the system writes goes under `<project>/.eng`:
+  memory, conversations, summaries, drafts, and the harness workspace (run folders, journals, results and working
+  copies, with `ENG_WORKSPACE` pointing to `<project>/.eng/workspace`). The engineer's folder is read, never written,
+  except by `agent.deliver`, which copies a draft there when the engineer presses "put in the project folder". It
+  refuses to replace a file unless that is confirmed, and refuses any target outside the folder or inside `.eng`.
+- The model makes files only with `write_draft` (into `.eng/drafts`, never over an earlier draft). When a request
+  needs a capability that does not exist, it says so in one sentence and offers the nearest thing that does.
+
 - Context: each model call holds fixed instructions (`INSTRUCTIONS_VERSION`), the project memory, the file index
   (nothing opened), the last 12 turns whole and older turns compacted to one line each, and the message. File content
   comes only through the read tools, under a per-turn budget of 60,000 characters that the model is told about.
