@@ -27,9 +27,12 @@ def _limits(ctx: UiContext, f: InputField) -> str:
     return " · ".join(parts)
 
 
-def _label(ctx: UiContext, f: InputField) -> None:
+def _label(ctx: UiContext, f: InputField, said: frozenset[str] = frozenset()) -> None:
+    """The field's label, its optional mark and its help; a label that repeats what the card already said is left
+    out (the harness may give one string as the title, the reason and the field's label)."""
     with ui.row().classes("items-center gap-2"):
-        ui.label(f.label).classes("eng-body text-weight-bold")
+        if f.label.strip() not in said:
+            ui.label(f.label).classes("eng-body text-weight-bold")
         if not f.required:
             ui.label(ctx.tr("ask.optional")).classes("eng-small eng-subtle")
     if f.help:
@@ -226,13 +229,14 @@ def ask_inline(ctx: UiContext, view: InputRequestView, on_done: Callable[[], obj
     with ui.column().classes("w-full gap-3 eng-reply-prompt").mark(marker):
         with ui.column().classes("gap-0"):
             ui.label(view.title).classes("eng-reply-title")
-            if view.reason:
+            if view.reason and view.reason.strip() != view.title.strip():  # one string given twice is said once
                 ui.label(view.reason).classes("eng-muted")
         if view.suggestions:  # read-only: a shadow suggestion never fills the engineer's answer
             ui.label(f"{ctx.tr('ask.shadow_suggestion')} {' · '.join(view.suggestions)}").classes("eng-small eng-muted")
+        said = frozenset(text.strip() for text in (view.title, view.reason) if text)
         for f in view.fields:
             with ui.column().classes("w-full gap-1"):
-                _label(ctx, f)
+                _label(ctx, f, said)
                 kind = f.field_kind
                 if kind is FieldKind.CHOICE:
                     readers[f.name] = _choice(ctx, f, marker)

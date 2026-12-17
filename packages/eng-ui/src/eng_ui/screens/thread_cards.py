@@ -13,6 +13,7 @@ section names appear only in a step's expanded details. The run page stays reach
 
 from __future__ import annotations
 
+import weakref
 from collections.abc import Callable, Sequence
 
 from nicegui import ui
@@ -43,6 +44,20 @@ _FINISHED = (StepState.DONE, StepState.SKIPPED)
 _LIVE = (RunState.RUNNING, RunState.WAITING)
 # The order the engineer reads the checks in: what failed or errored, then what needs the engineer.
 _ATTENTION = (CheckStatus.FAILED, CheckStatus.ERROR, CheckStatus.NEEDS_ENGINEER)
+
+
+# Each open request's card on a page, by request id: a second draw (two redraws racing) replaces it, never adds one.
+_DRAWN: weakref.WeakValueDictionary[tuple[str, str], ui.element] = weakref.WeakValueDictionary()
+
+
+def _once(element: ui.element, key: str) -> ui.element:
+    """Keep ``element`` as the one card for ``key`` on this page, removing an earlier copy still drawn."""
+    slot = (ui.context.client.id, key)
+    earlier = _DRAWN.get(slot)
+    if earlier is not None and earlier is not element and not earlier.is_deleted:
+        earlier.delete()
+    _DRAWN[slot] = element
+    return element
 
 
 def _detail(ctx: UiContext, run_id: str) -> RunDetail | None:
@@ -277,13 +292,14 @@ def pending_cards(
             if view is not None:
                 if lead_in:
                     _say(ctx.tr("reply.needs_input"))
-                with ui.column().classes("w-full gap-1").mark(f"thread-input-{request_id}"):
+                with _once(ui.column().classes("w-full gap-1").mark(f"thread-input-{request_id}"), request_id):
                     ask_inline(ctx, view, answered)
                     ui.link(ctx.tr("reply.full_details"), f"/inputs/{request_id}").classes("eng-reply-link")
         for question in detail.reconcile:
             if lead_in:
                 _say(ctx.tr("reply.needs_reconcile"))
-            reconcile_card(ctx, run_id, question, answered)
+            with _once(ui.column().classes("w-full"), f"{run_id}:reconcile:{question.step_id}"):
+                reconcile_card(ctx, run_id, question, answered)
         if detail.awaiting_sign_off:
             _sign_off_card(ctx, detail, answered, lead_in=lead_in)
         open_requests = detail.approvals or detail.inputs or detail.reconcile or detail.awaiting_sign_off
@@ -311,7 +327,9 @@ def _resume_card(ctx: UiContext, run_id: str, on_done: Callable[[], object]) -> 
             return
         on_done()
 
-    with ui.column().classes("w-full gap-2 eng-reply-prompt").mark(f"thread-resume-{run_id}"):
+    with _once(
+        ui.column().classes("w-full gap-2 eng-reply-prompt").mark(f"thread-resume-{run_id}"), f"{run_id}:resume"
+    ):
         ui.label(ctx.tr("reply.paused")).classes("eng-reply-title")
         ui.label(ctx.tr("reply.paused_hint")).classes("eng-muted")
         button(ctx.tr("reply.resume"), kind="primary", icon="play_arrow", small=True, on_click=go_on).classes(
@@ -329,7 +347,7 @@ def _approval_card(ctx: UiContext, request_id: str, on_done: Callable[[], object
         return
     if lead_in:
         _say(ctx.tr("reply.needs_approval"))
-    with ui.column().classes("w-full gap-2 eng-reply-prompt").mark(f"thread-approval-{request_id}"):
+    with _once(ui.column().classes("w-full gap-2 eng-reply-prompt").mark(f"thread-approval-{request_id}"), request_id):
         ui.label(view.title).classes("eng-reply-title")
         if view.preview_error:  # what the hash binds could not be shown as checked: no answer is offered here
             note(view.preview_error, kind="error")
@@ -349,7 +367,7 @@ def _sign_off_card(ctx: UiContext, detail: RunDetail, on_done: Callable[[], obje
     exceptions = sign_off_exceptions(detail)
     if lead_in:
         _say(ctx.tr("reply.needs_sign_off"))
-    with ui.column().classes("w-full gap-2").mark(f"thread-sign-off-{run_id}"):
+    with _once(ui.column().classes("w-full gap-2").mark(f"thread-sign-off-{run_id}"), f"{run_id}:sign-off"):
         if detail.sign_off_request:
             try:
                 view = ctx.gateway.approval(detail.sign_off_request)

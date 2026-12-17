@@ -249,3 +249,44 @@ async def test_a_paused_run_with_nothing_open_offers_to_resume(
         user.find(marker=f"thread-resume-go-{run_id}").click()
         await asyncio.sleep(0.2)
     assert resumed == [run_id]
+
+
+async def test_a_second_draw_of_the_cards_replaces_never_adds(gateway: DemoGateway) -> None:
+    """Lane 7's walk: the change-set request was once drawn twice (two redraws racing). Cards are keyed by request
+    id on the page, so drawing the same run's cards again leaves one card per request."""
+    run_id = _first(gateway, lambda r: bool((d := gateway.run(r)) and d.approvals))
+    detail = gateway.run(run_id)
+    assert detail is not None
+    request_id = detail.approvals[0]
+    ctx = UiContext(gateway=gateway, lang="en")
+    ctx.engineer = "Test Engineer"
+
+    def root() -> None:
+        pending_cards(ctx, run_id)
+        pending_cards(ctx, run_id)  # a second draw racing the first
+
+    async with user_simulation(root=root) as user:
+        await user.open("/")
+        await user.should_see(marker=f"thread-approval-{request_id}")
+        shown = [e for e in user.find(marker=f"thread-approval-{request_id}").elements if not e.is_deleted]
+        assert len(shown) == 1
+
+
+async def test_one_string_given_as_title_reason_and_label_is_said_once(gateway: DemoGateway) -> None:
+    """Lane 7's walk: the engineer-turn card repeated one harness string as its title, reason and field label."""
+    from eng_ui.gateway import FieldKind, InputField, InputRequestView
+    from eng_ui.screens.ask import ask_inline
+
+    said = "Engineer turn after the cycle"
+    view = InputRequestView(
+        request_id="inp-turn", run_id="run-x", title=said, reason=said,
+        fields=(InputField(name="turn", label=said, choices=("accept", "change"), kind=FieldKind.CHOICE),),
+    )  # fmt: skip
+    ctx = UiContext(gateway=gateway, lang="en")
+    async with user_simulation(root=lambda: ask_inline(ctx, view, lambda: None)) as user:
+        await user.open("/")
+        await user.should_see(marker="ask-inp-turn")
+        card = user.find(marker="ask-inp-turn").elements.pop()
+        texts = [e.text for e in card.descendants() if isinstance(e, ui.label)]
+        assert texts.count(said) == 1
+        await user.should_see(marker="ask-inp-turn-turn-accept")  # the choice itself is still offered
