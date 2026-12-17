@@ -801,6 +801,7 @@ class AgentReply:
     unread: tuple[str, ...] = ()
     read: tuple[str, ...] = ()  # each file it read and at which level (index, summary, part, full), one line each
     compacted: int = 0  # earlier turns the project memory now holds as one line each (facts and decisions exact)
+    to_open: tuple[str, ...] = ()  # model files the agent asked to read: the thread offers to open each, one click
 
 
 @dataclass(frozen=True)
@@ -869,12 +870,13 @@ class HarnessGateway(Protocol):
     # the conversation: what a message asks for, and this project's last run settings
     def propose_run(self, text: str, answers: Mapping[str, str]) -> RunProposal: ...
     def last_run(self, workflow_id: str = "") -> LastRun | None: ...
-    def converse(self, conversation_id: str, text: str) -> AgentReply: ...  # the agent's turn (lane 22)
+    # the agent's turn (lane 22); open_models: the model files the engineer chose to open for this turn
+    def converse(self, conversation_id: str, text: str, open_models: Sequence[str] = ()) -> AgentReply: ...
     # a draft of .eng/drafts put into the project folder as `target`, on the engineer's own action; the path written
     def deliver(self, draft_name: str, target: str) -> str: ...
     # a run's reply in the thread, worded through the harness's checked reply (the model with a provider, else
     # fixed sentences); every number from the run's stored results
-    def run_summary(self, run_id: str) -> AgentReply: ...
+    def run_summary(self, run_id: str, lang: str = "") -> AgentReply: ...  # lang: the interface's, else the thread's
     def start_refusal(
         self,
         workflow_id: str,
