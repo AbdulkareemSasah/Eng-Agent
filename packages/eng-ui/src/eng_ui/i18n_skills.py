@@ -36,9 +36,9 @@ SKILL_LABELS: dict[str, dict[Lang, str]] = {
         "and {n} enabled skills any workflow may load on a trigger",
     ),
     "skills.category": _l("الفئة", "Category"),
-    "skills.check": _l("تحقق", "Check"),
-    "skills.check_all": _l("تحقق من الكل", "Check all"),
-    "skills.checks": _l("التحقق", "Checks"),
+    "skills.check": _l("فحص", "Check"),
+    "skills.check_all": _l("فحص الكل", "Check all"),
+    "skills.checks": _l("الفحص", "Checks"),
     "skills.checks_hint": _l(
         "الأخطاء تمنع التفعيل؛ التنبيهات تعني أن شيئاً تحتاجه غير موجود هنا",
         "Errors stop it from being enabled; warnings mean something it needs is missing here",
@@ -59,7 +59,7 @@ SKILL_LABELS: dict[str, dict[Lang, str]] = {
     "skills.enabled": _l("مفعلة", "Enabled"),
     "skills.errors": _l("{n} أخطاء", "{n} errors"),
     "skills.errors_block": _l(
-        "في المهارة أخطاء، فلا يمكن تفعيلها. صحّح الملف ثم اضغط تحقق.",
+        "في المهارة أخطاء، فلا يمكن تفعيلها. صحّح الملف ثم اضغط فحص.",
         "The skill has errors, so it cannot be enabled. Fix the file, then press Check.",
     ),
     "skills.file": _l("مسار ملف SKILL.md", "Path of a SKILL.md file"),
