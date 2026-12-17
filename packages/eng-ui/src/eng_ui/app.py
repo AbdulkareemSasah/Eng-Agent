@@ -15,10 +15,10 @@ from pathlib import Path
 
 from nicegui import app as nicegui_app
 from nicegui import ui
+from nicegui.translations import translations as _nicegui_words
 
 from eng_ui import applog, hosts, project_folders, theme
 from eng_ui.context import UiContext
-from eng_ui.demo import DemoGateway
 from eng_ui.gateway import ConnState, HarnessGateway, LinkState, RunSummary
 from eng_ui.gateways import GATEWAYS, GatewayUnavailableError, select_gateway
 from eng_ui.i18n import LANGS, Lang, direction
@@ -574,17 +574,21 @@ def build_root(ctx: UiContext) -> Callable[[], None]:
 
         @ui.refreshable
         def sidebar() -> None:
+            if ctx.start_pending:  # the first screen is the folder picker alone: no runs, projects or names yet
+                return
             with ui.column().classes("w-full h-full no-wrap gap-0 q-pa-md"):
                 _sidebar(ctx, router.current_path)
 
         with (
-            ui.left_drawer(value=True, fixed=True, bordered=False)
+            ui.left_drawer(value=not ctx.start_pending, fixed=True, bordered=False)
             .props("width=272 behavior=desktop")  # the start side: Quasar mirrors it to the right in Arabic
             .classes("eng-side q-pa-none") as drawer
         ):
             sidebar()
 
         def follow(_path: str) -> None:
+            if not ctx.start_pending and not drawer.value:
+                drawer.set_value(True)  # a project folder was chosen on the first screen: the side bar appears
             sidebar.refresh()
 
         router.on_path_changed(follow)
@@ -595,6 +599,8 @@ def build_root(ctx: UiContext) -> Callable[[], None]:
 
         @ui.refreshable
         def top() -> None:
+            if ctx.start_pending:  # nothing above the folder picker on the very first start
+                return
             _top_bar(ctx, top.refresh, notifier.unread, palette, drawer.toggle)
             if ctx.demo:  # inside the refreshable: choosing a workspace folder on /start drops the demo banner
                 with ui.row().classes("eng-badge is-waiting q-mb-lg eng-demo-banner"):
@@ -708,7 +714,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     ctx = UiContext(
         gateway=gateway,
         lang=lang,
-        demo=isinstance(gateway, DemoGateway),
+        demo=plan.gateway == "demo",  # only the developer flag; the first screen is not a demo
         dark=args.theme == "dark",
         environ=start_environ,
         start_pending=plan.gateway == "ask",
@@ -728,6 +734,16 @@ def main(argv: Sequence[str] | None = None) -> None:
         nicegui_app.native.window_args["url"] = f"http://127.0.0.1:{port}{launch}"
         ctx.pick_file = native_file_picker
         ctx.pick_folder = native_folder_picker
+    # NiceGUI has no Arabic words for its own "connection lost" box and falls back to English.
+    _nicegui_words.setdefault(
+        "ar",
+        {
+            "connection_lost": "انقطع الاتصال بالتطبيق.",
+            "trying_to_reconnect": "نحاول الاتصال من جديد...",
+            "message_too_long": "الرسالة طويلة جدًا",
+            "message_too_long_body": "الرسالة أكبر من أن تُرسل دفعة واحدة.",
+        },
+    )
     ui.run(
         build_root(ctx),
         host="127.0.0.1",

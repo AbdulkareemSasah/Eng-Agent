@@ -624,3 +624,30 @@ async def test_every_arabic_screen_shows_no_latin_word_but_names(
                 if "بيانات تجريبية" in text:  # nothing 'demo' on a linked owner's screen
                     found.append(f"{route}: demo wording in {text[:100]!r}")
     assert found == [], chr(10).join(found)
+
+
+async def test_a_run_left_when_the_app_closed_offers_resume_then_its_approval(environ: dict[str, str]) -> None:
+    """Lane 24, found in an Arabic walk: after the app closed while a run waited, the new app lists the run's approval
+    but cannot present it (no worker holds the run). The reply offers Resume instead of a dead end; after resuming,
+    the approval is a card again and can be answered."""
+    from eng_ui.screens.thread_cards import pending_cards
+
+    first = LinkedGateway(
+        environ, services=kit_services(), run_input=lambda _f, _m: {"steps": ["approval"]}, report=False
+    )
+    run_id = first.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    await _until(first, run_id, lambda d: bool(d.approvals))
+    first.take_over(run_id, "1")  # the run stops; its approval stays open in the journal
+    await _until(first, run_id, lambda _d: not runs.is_running(runs.open_workspace(environ), run_id))
+    gw = LinkedGateway(environ, services=kit_services(), run_input=lambda _f, _m: {"steps": ["approval"]}, report=False)
+    listed = await _until(gw, run_id, lambda d: bool(d.approvals))
+    assert gw.approval(listed.approvals[0]) is None  # listed, not presented: nothing holds the run
+    ctx = UiContext(gateway=gw, lang="en")
+    ctx.engineer = "Test Engineer"
+    async with user_simulation(root=lambda: pending_cards(ctx, run_id)) as user:
+        await user.open("/")
+        await user.should_see(marker=f"thread-resume-{run_id}")
+        user.find(marker=f"thread-resume-go-{run_id}").click()
+        resumed = await _until(gw, run_id, lambda d: bool(d.approvals) and gw.approval(d.approvals[0]) is not None)
+        await user.should_see(marker=f"thread-approval-{resumed.approvals[0]}")
+        await user.should_not_see(marker=f"thread-resume-{run_id}")

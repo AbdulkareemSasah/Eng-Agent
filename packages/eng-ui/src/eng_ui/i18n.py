@@ -12,7 +12,7 @@ from eng_ui.i18n_workspace import WORKSPACE_LABELS
 LANGS: tuple[Lang, ...] = ("ar", "en")
 
 LABELS: dict[str, dict[Lang, str]] = {
-    "app.title": {"ar": "منصة الوكيل الهندسي", "en": "Eng-Agent"},
+    "app.title": {"ar": "منصة الوكيل الهندسي", "en": "Structural design agent platform"},
     "demo.banner": {
         "ar": "بيانات تجريبية: الواجهة غير مربوطة بالمحرك بعد",
         "en": "Demo data: not linked to the harness yet",

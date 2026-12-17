@@ -234,11 +234,34 @@ class SafeMcpSession:
         """Whether pid and start time still match a running host process."""
         return self._inspector.alive(ProcessIdentity(instance.pid, instance.started_at, instance.exe_name))
 
+    def _role_started_at(self) -> str | None:
+        """The start time of this run's server role process, or None when the sessions cannot name it."""
+        started_at = getattr(self._sessions, "role_started_at", None)
+        return started_at(self._server, _ROLE) if callable(started_at) else None
+
     async def launch(self, observed_at: Timestamp) -> OpenedInstance:
-        """Bind the server's instance: snapshot, read its pid, confirm it, lock it, record the launch."""
+        """Bind the server's instance: snapshot, read its pid, confirm it, lock it, record the launch.
+
+        The instance the server names is normally the one new process of the snapshot diff; when the
+        server check has already started the server (and with it the instance) before the first launch,
+        no process is new and the named instance still running at the second snapshot is bound instead --
+        but only when it started at or after this run's server role process, so an instance the engineer
+        opened by hand before the run is refused, never adopted.
+        """
         before = self._guard.snapshot()
         pid = _bound_pid(await self._call("safe_get_server_info", {}, CallEffect.READ))
-        found = self._guard.identify_launch(before, named_pid=pid)
+        after = self._guard.snapshot()
+        fresh = [entry for entry in after if entry not in before]
+        if len(fresh) == 1 and fresh[0].pid == pid:
+            found = fresh[0]
+        elif (
+            not fresh
+            and (since := self._role_started_at()) is not None
+            and (held := [entry for entry in after if entry.pid == pid and _at_or_after(entry.started_at, since)])
+        ):
+            found = held[0]
+        else:
+            raise ContractError(ErrorCode.CONFLICT, f"launched instance not identified: {len(fresh)} new, pid {pid}")
         self._locks.acquire(_PROGRAM, found)
         self._guard.record_launch(self._sessions, found, visible=self._visible, server=self._server, role=_ROLE)
         return OpenedInstance(
@@ -358,6 +381,30 @@ def _bound_pid(info: Mapping[str, Any]) -> int:
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         raise ContractError(ErrorCode.CONFLICT, "launched instance not identified: the bound pid is unusable")
     return pid
+
+
+def _at_or_after(started_at: str, since: str) -> bool:
+    """Whether a process start time is at or after `since` (the server role process's start).
+
+    Start times are opaque strings, but both sides come from a platform inspector in production --
+    a Windows FILETIME decimal or a POSIX `<boot>:<ticks>` -- so known shapes compare numerically.
+    Any other stamp (a fake inspector's) falls back to string order.
+    """
+    stamp, boundary = _start_key(started_at), _start_key(since)
+    if stamp is not None and boundary is not None:
+        return stamp >= boundary
+    return started_at >= since
+
+
+def _start_key(value: str) -> tuple[str, int] | None:
+    """The comparable key of a known start-time shape, or None for any other opaque stamp."""
+    text = value.strip()
+    if text.isdigit():
+        return "", int(text)
+    prefix, separator, tail = text.rpartition(":")
+    if separator and tail.isdigit():
+        return prefix, int(tail)
+    return None
 
 
 def _required_str(data: Mapping[str, Any], field: str, ids: IdSource) -> str:
