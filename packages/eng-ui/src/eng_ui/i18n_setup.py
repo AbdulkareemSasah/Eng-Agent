@@ -72,6 +72,16 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     ),
     "server.command": _l("الأمر (مسار مطلق)", "Command (absolute path)"),
     "server.args": _l("الوسائط، واحدة في كل سطر", "Arguments, one per line"),
+    "server.reviewed_edits": _l(
+        "القيم السرية للخادم وتصريحات أدواته وبصمته المثبّتة تعديلات مراجَعة على ملف تعريف الخادم، لا إعدادات؛ "
+        "لا تغيّرها هذه الصفحة. القيم السرية للخوادم غير مدعومة بعد في المحرك.",
+        "A server's secret values, tool declarations and pinned fingerprint are reviewed edits to its profile file, "
+        "not settings; this page does not change them. Server secrets are not supported by the harness yet.",
+    ),
+    "server.reviewed_hint": _l(
+        "لا تكتب مفتاحًا أو كلمة مرور هنا: القيم السرية للخوادم غير مدعومة بعد.",
+        "Do not write a key or password here: server secrets are not supported yet.",
+    ),
     "server.env_hidden": _l(
         "قيم المتغيرات لا تُعرض: المتغير المذكور باسمه فقط يحتفظ بقيمته المحفوظة، واكتب NAME=value لتغييرها",
         "Variable values are not shown: a variable listed by its name alone keeps its stored value; "

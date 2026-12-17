@@ -358,6 +358,7 @@ def _server(name: str, section: ServerConfig) -> ServerEntry:
         args_hidden=bool(section.args),
         arg_count=len(section.args),
         testable=server_probe.attach_refusal(section) is None,
+        reviewed_edits_only=True,
         toolsets=tuple(section.toolsets),
         program=section.product,
         third_party=section.adapter == "generic-mcp",

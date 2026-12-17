@@ -168,7 +168,7 @@ def _form(ctx: UiContext, entry: ServerEntry | None) -> None:
 
         if entry is not None and args_hidden:
             with args_box:
-                ui.label(ctx.tr("server.args_count", n=entry.arg_count)).classes("eng-small eng-muted")
+                count = ui.label(ctx.tr("server.args_count", n=entry.arg_count)).classes("eng-small eng-muted")
 
                 def show() -> None:
                     try:
@@ -178,6 +178,7 @@ def _form(ctx: UiContext, entry: ServerEntry | None) -> None:
                         return
                     revealed["args"] = shown
                     show_button.set_visibility(False)
+                    count.set_visibility(False)
                     args_field("\n".join(shown))
 
                 show_button = button(ctx.tr("server.args_show"), kind="secondary", small=True, on_click=show).mark(
@@ -235,7 +236,8 @@ def _form(ctx: UiContext, entry: ServerEntry | None) -> None:
             .classes("w-full")
             .mark("server-program")
         )
-        ui.label(ctx.tr("server.secrets_hint")).classes("eng-small eng-subtle")
+        hint = "server.reviewed_hint" if entry is not None and entry.reviewed_edits_only else "server.secrets_hint"
+        ui.label(ctx.tr(hint)).classes("eng-small eng-subtle")
 
         def save() -> None:
             field = held["field"]
@@ -355,7 +357,8 @@ def _tool_row(ctx: UiContext, entry: ServerEntry, tool: ServerTool, refresh: Cal
                 refresh,
             )
 
-        button(ctx.tr("tool.declare"), kind="ghost", small=True, on_click=declare).mark(f"declare-{tool.name}")
+        if not entry.reviewed_edits_only:
+            button(ctx.tr("tool.declare"), kind="ghost", small=True, on_click=declare).mark(f"declare-{tool.name}")
 
 
 def _toolsets(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object]) -> None:
@@ -538,7 +541,8 @@ def _declare_dialog(ctx: UiContext, entry: ServerEntry, tool: ServerTool, refres
 
         with ui.row().classes("gap-2 justify-end w-full"):
             button(ctx.tr("cancel"), kind="ghost", on_click=dialog.close)
-            button(ctx.tr("tool.declare"), kind="primary", on_click=declare).mark("dialog-declare")
+            if not entry.reviewed_edits_only:
+                button(ctx.tr("tool.declare"), kind="primary", on_click=declare).mark("dialog-declare")
     dialog.open()
 
 
@@ -592,16 +596,20 @@ def connector(ctx: UiContext, name: str) -> None:
                 with ui.column().classes("gap-1 col"):
                     ui.label(ctx.tr("server.pinned")).classes("eng-label eng-muted")
                     mono(entry.pinned_fingerprint[:16] or "-")
-                button(
-                    ctx.tr("server.pin"),
-                    kind="primary",
-                    icon="push_pin",
-                    on_click=lambda: act(ctx, lambda: gw.pin_fingerprint(name), body.refresh),
-                ).mark("server-pin")
+                if not entry.reviewed_edits_only:
+                    button(
+                        ctx.tr("server.pin"),
+                        kind="primary",
+                        icon="push_pin",
+                        on_click=lambda: act(ctx, lambda: gw.pin_fingerprint(name), body.refresh),
+                    ).mark("server-pin")
             if entry.drifted:
                 note(ctx.tr("server.drifted"), kind="error")
 
-        _secrets(ctx, entry, body.refresh)
+        if entry.reviewed_edits_only:
+            note(ctx.tr("server.reviewed_edits"), kind="info").mark("server-reviewed-note")
+        else:
+            _secrets(ctx, entry, body.refresh)
         section(ctx.tr("server.settings"))
         _form(ctx, entry)
 

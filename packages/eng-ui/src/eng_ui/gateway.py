@@ -425,6 +425,9 @@ class ServerEntry:
     args_hidden: bool = False
     arg_count: int = 0  # how many arguments the section holds, when their values are not carried here
     testable: bool = True
+    # Secrets, tool declarations and the pinned fingerprint are reviewed edits to the server's profile, not settings:
+    # the page offers no control for them (the linked gateway; the demo keeps its own).
+    reviewed_edits_only: bool = False
 
     @property
     def drifted(self) -> bool:
