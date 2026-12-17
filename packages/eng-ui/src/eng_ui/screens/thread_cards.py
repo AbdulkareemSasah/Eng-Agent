@@ -19,8 +19,8 @@ from nicegui import ui
 
 from eng_ui.context import UiContext
 from eng_ui.engineering import CheckStatus, RunEngineering, Verdict
-from eng_ui.gateway import GatewayError, RunDetail, RunState, ServerEntry, StepState, StepView
-from eng_ui.screens._common import STEP_ICONS, clickable, go, mono, note
+from eng_ui.gateway import AgentReply, GatewayError, RunDetail, RunState, ServerEntry, StepState, StepView
+from eng_ui.screens._common import STEP_ICONS, button, clickable, go, mono, note
 from eng_ui.screens.approval import approval_answer, sign_off_exceptions, sign_off_form
 from eng_ui.screens.ask import ask_inline
 from eng_ui.screens.previews import run_outputs
@@ -395,3 +395,122 @@ def _chip(
             save = ui.button(icon="download").props("flat round dense size=sm").classes("eng-muted")
             save.on("click.stop", lambda _e: download())  # the chip itself opens the file; this one saves it
             save.mark(f"{marker}-download").tooltip(ctx.tr("thread.download"))
+
+
+# ---- the agent's reply to a message ----------------------------------------------------------------------------------
+_REPLY_LISTS = ("sources", "needs", "wrote", "unread", "read")
+
+
+def reply_parts(reply: AgentReply) -> dict[str, object]:
+    """The reply's text parts as plain JSON values, kept with the message so the thread can draw them again."""
+    return {
+        "understood": reply.understood,
+        "result": reply.result,
+        "next_step": reply.next_step,
+        **{name: list(getattr(reply, name)) for name in _REPLY_LISTS},
+    }
+
+
+def reply_from_parts(parts: dict[str, object] | None) -> AgentReply | None:
+    """The reply kept with a message, or None for a message that kept no parts (a plain line)."""
+    if not parts or not isinstance(parts.get("understood"), str):
+        return None
+
+    def items(name: str) -> tuple[str, ...]:
+        value = parts.get(name)
+        return tuple(str(v) for v in value) if isinstance(value, list) else ()
+
+    return AgentReply(
+        understood=str(parts["understood"]),
+        result=str(parts.get("result") or ""),
+        next_step=str(parts.get("next_step") or ""),
+        sources=items("sources"),
+        needs=items("needs"),
+        wrote=items("wrote"),
+        unread=items("unread"),
+        read=items("read"),
+    )
+
+
+def agent_reply(ctx: UiContext, reply: AgentReply, project: str = "") -> None:
+    """The agent's reply in its fixed order, at the reply's density: what it understood and the result as prose, the
+    sources and what it read as a quiet small list, what needs the engineer as the same list as a run's, what it wrote
+    as file chips (each with Put in project folder), and the next step as one line. Every part is shown as given."""
+    with ui.column().classes("w-full gap-3 eng-reply").mark("agent-reply"):
+        if reply.understood:
+            _say(reply.understood).classes("eng-prewrap").mark("agent-understood")
+        if reply.result:
+            _say(reply.result).classes("eng-prewrap").mark("agent-result")
+        quiet = [("conv.r.sources", reply.sources, ""), ("conv.r.read", reply.read, ""),
+                 ("conv.r.unread", reply.unread, " is-warn")]  # fmt: skip
+        if any(lines for _, lines, _ in quiet):
+            with ui.column().classes("w-full gap-0 eng-quiet-list").mark("agent-sources"):
+                for key, lines, tone in quiet:
+                    if not lines:
+                        continue
+                    ui.label(ctx.tr(key)).classes("eng-label eng-muted q-mt-xs")
+                    for line in lines:
+                        ui.label(f"• {line}").classes("eng-small eng-muted" + tone)
+        if reply.needs:
+            _say(ctx.tr("conv.r.needs"))
+            with ui.column().classes("w-full gap-0 eng-reply-list").mark("agent-needs"):
+                for need in reply.needs:
+                    ui.label(f"• {need}")
+        if reply.wrote:
+            _say(ctx.tr("conv.r.wrote"), muted=True)
+            with ui.row().classes("gap-2").mark("agent-wrote"):
+                for n, draft in enumerate(reply.wrote):
+                    _draft_chip(ctx, draft, project, n)
+        if reply.next_step:
+            _say(f"{ctx.tr('conv.r.next')} {reply.next_step}").mark("agent-next")
+
+
+def _draft_chip(ctx: UiContext, draft: str, project: str, n: int) -> None:
+    """A file the agent wrote, as an attachment chip: its name, the folder it sits in, and Put in project folder."""
+    name = draft.replace("\\", "/").rsplit("/", 1)[-1]
+    folder = draft[: len(draft) - len(name)].rstrip("/\\")
+    with ui.row().classes("eng-file-chip items-center no-wrap gap-2").mark(f"agent-draft-{n}"):
+        ui.icon("draft").classes("eng-reply-icon")
+        with ui.column().classes("gap-0"):
+            ui.label(name).classes("eng-file-name eng-ltr").props('dir="ltr"')
+            if folder:
+                ui.label(folder).classes("eng-file-kind eng-ltr").props('dir="ltr"')
+        _deliver_action(ctx, draft, name, project, n)
+
+
+def _deliver_action(ctx: UiContext, draft: str, name: str, project: str, n: int) -> None:
+    """Put in project folder: a small action beside the file's name. It names the target in the project folder first
+    and writes only when the engineer confirms; the gateway refuses a target that exists (never replaced), in words."""
+    target = name  # the file's own name at the project folder's top
+    shown = "/".join(p for p in (project.replace("\\", "/").rstrip("/"), target) if p)
+    action = ui.button(icon="drive_file_move").props("flat round dense size=sm").classes("eng-muted")
+    action.mark(f"agent-deliver-{n}").tooltip(ctx.tr("agent.deliver"))
+    action.props["aria-label"] = ctx.tr("agent.deliver")
+    with (
+        action,
+        ui.menu().classes("eng-raised").mark(f"agent-deliver-menu-{n}") as menu,
+        ui.column().classes("gap-2 q-pa-sm eng-reply").style("max-width: 360px"),
+    ):
+        ui.label(ctx.tr("agent.deliver_to")).classes("eng-small eng-muted")
+        ui.label(shown).classes("eng-small eng-mono eng-ltr").props('dir="ltr"').mark(f"agent-deliver-target-{n}")
+        refusal = ui.label("").classes("eng-small is-error").mark(f"agent-deliver-refused-{n}")
+        refusal.set_visibility(False)
+
+        def put() -> None:
+            try:
+                written = ctx.gateway.deliver(draft, target)  # the path the harness wrote
+            except GatewayError as exc:
+                refusal.text = str(exc)
+                refusal.set_visibility(True)
+                return
+            menu.close()
+            action.props["icon"] = "check"
+            action.disable()
+            action.update()
+            ui.notify(ctx.tr("agent.delivered", target=written or shown), type="positive", classes="eng-ok")
+
+        with ui.row().classes("gap-2"):
+            button(ctx.tr("agent.deliver_confirm"), kind="primary", small=True, on_click=put).mark(
+                f"agent-deliver-confirm-{n}"
+            )
+            button(ctx.tr("cancel"), kind="ghost", small=True, on_click=menu.close)
