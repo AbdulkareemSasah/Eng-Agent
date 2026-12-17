@@ -48,7 +48,9 @@ def test_selecting_the_harness_gives_the_linked_gateway() -> None:
 
 
 def test_workflows_come_from_the_shipped_registry() -> None:
-    defs = {b.name: b for b in discover().blocks if isinstance(b, WorkflowDef)}
+    defs = {
+        b.name: b for b in discover().blocks if isinstance(b, WorkflowDef) and not b.internal
+    }  # internal: not offered
     gw = LinkedGateway()
     options = {o.workflow_id: o for o in gw.workflows()}
     listings = {flow.name: flow for flow in runs.list_workflows(gw._services)}

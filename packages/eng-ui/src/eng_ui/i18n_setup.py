@@ -294,6 +294,38 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "perr.invalid_output": _l("المخرجات خارج الخيارات", "The output was outside the options"),
     "perr.redaction_blocked": _l("أوقفه فحص البيانات الخاصة", "Stopped by the private-data check"),
     "perr.not_implemented": _l("غير مدعوم في المحرك بعد", "Not supported by the harness yet"),
+    "pfix.no_key": _l("الصق المفتاح ثم اضغط «اختبار»", "Paste the key, then press Test"),
+    "pfix.credential_store": _l(
+        "تحقق من مخزن المفاتيح على هذا الجهاز ثم اضغط «اختبار»",
+        "Check the credential store on this computer, then press Test",
+    ),
+    "pfix.network": _l(
+        "تحقق من اتصال الإنترنت ثم اضغط «تحديث القائمة»", "Check the internet connection, then press Refresh"
+    ),
+    "pfix.timeout": _l("حاول مرة أخرى بعد قليل بالضغط على «تحديث القائمة»", "Try again shortly by pressing Refresh"),
+    "pfix.auth": _l(
+        "تحقق من المفتاح والصقه من جديد ثم اضغط «اختبار»",
+        "Check the key, paste it again, then press Test",
+    ),
+    "pfix.rate_limited": _l("انتظر دقيقة ثم اضغط «تحديث القائمة»", "Wait a minute, then press Refresh"),
+    "pfix.http_status": _l(
+        "المزوّد لم يُرجع قائمة النماذج؛ اضغط «تحديث القائمة»، وإن تكرر فاكتب معرّف النموذج يدويًا عبر «مخصص»",
+        "The provider returned no model list; press Refresh, and if it repeats, type the model id by hand "
+        "through Custom",
+    ),
+    "pfix.bad_response": _l(
+        "المزوّد لم يُرجع قائمة النماذج؛ اضغط «تحديث القائمة»، وإن تكرر فاكتب معرّف النموذج يدويًا عبر «مخصص»",
+        "The provider returned no model list; press Refresh, and if it repeats, type the model id by hand "
+        "through Custom",
+    ),
+    "pfix.invalid_output": _l(
+        "اضغط «اختبار» مرة أخرى، وإن تكرر فغيّر المستوى أو اتركه «دون مستوى»",
+        "Press Test again, and if it repeats, change the level or leave it at No level",
+    ),
+    "pfix.redaction_blocked": _l(
+        "أزل البيانات الخاصة من النص ثم اضغط «اختبار»", "Remove the private data from the text, then press Test"
+    ),
+    "pfix.not_implemented": _l("جرّب مزوّدًا آخر، أو أكمل عبر «مخصص»", "Try another provider, or continue through Custom"),
     # ---- decision models ----------------------------------------------------------------------------------------
     "decisions.title": _l("نماذج القرار", "Decision models"),
     "decisions.subtitle": _l(

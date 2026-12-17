@@ -140,7 +140,7 @@ def _model_key_line(ctx: UiContext) -> None:
         return
     with ui.row().classes("items-center gap-2 eng-small eng-muted").mark("conv-no-model"):
         ui.label(ctx.tr("conv.no_model"))
-        button(ctx.tr("conv.add_key"), kind="ghost", small=True, on_click=go("/providers")).mark("conv-add-key")
+        button(ctx.tr("conv.add_key"), kind="ghost", small=True, on_click=go("/providers/new")).mark("conv-add-key")
 
 
 def _messages(ctx: UiContext, conv: Conversation, changed: Callable[[], object]) -> None:
