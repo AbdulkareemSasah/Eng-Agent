@@ -79,6 +79,11 @@ def _run_id(path: str) -> str:
     return parts[1] if len(parts) >= 2 and parts[0] == "runs" else ""
 
 
+def _conversation_id(path: str) -> str:
+    parts = [p for p in _path_only(path).split("/") if p]
+    return parts[1] if len(parts) >= 2 and parts[0] == "c" else ""
+
+
 def _live_path(ctx: UiContext) -> str:
     """The page this window is on: the router's live path, else the path the app shell recorded."""
     try:
@@ -90,16 +95,27 @@ def _live_path(ctx: UiContext) -> str:
     return ctx.current_path
 
 
-def on_notice_page(current_path: str, link: str) -> bool:
-    """True when the engineer is already on the page that answers a notice: the notice's own link, or anywhere
-    under the same run (the run page or any of its tabs and sub-pages)."""
+def on_notice_page(
+    current_path: str,
+    link: str,
+    conversation_run_id: str = "",
+    *,
+    notice_run_id: str = "",
+) -> bool:
+    """True when the engineer is already on the page that answers a notice: the notice's own link, anywhere
+    under the same run (the run page or any of its tabs and sub-pages), or the conversation of that run
+    (``/c/<conversation_id>`` whose run is ``conversation_run_id``). The notice's run is the one in its link,
+    or ``notice_run_id`` when the link names none (an approval or input page)."""
     if not link:
         return False
     current, target = _path_only(current_path), _path_only(link)
     if current == target:
         return True
-    run_id = _run_id(target)
-    return bool(run_id) and run_id == _run_id(current)
+    link_run_id = _run_id(target)
+    if link_run_id and link_run_id == _run_id(current):
+        return True
+    run_id = link_run_id or notice_run_id
+    return bool(conversation_run_id) and run_id == conversation_run_id and bool(_conversation_id(current))
 
 
 def _permission(value: object) -> str:
@@ -137,8 +153,14 @@ class Notifier:
         fresh = [n for n in notices if n.notice_id not in self.seen and not n.read]
         self.seen.update(n.notice_id for n in notices)
         current_path = _live_path(self.ctx)
+        conversation_run_id = ""
+        conversation_id = _conversation_id(current_path)
+        if conversation_id:
+            conversation = self.ctx.conversations.get(conversation_id)
+            if conversation is not None:
+                conversation_run_id = conversation.run_id
         for notice in fresh:
-            if on_notice_page(current_path, notice.link):
+            if on_notice_page(current_path, notice.link, conversation_run_id, notice_run_id=notice.run_id):
                 continue  # already on the page that answers it: no pop-up, no desktop alert (still seen, still unread)
             text = notice_text(self.ctx, notice)
             ui.notify(text, type="info", icon=_ICONS[notice.kind], timeout=8000)

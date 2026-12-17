@@ -21,6 +21,7 @@ class Message:
     role: str  # "engineer" or "app"
     text: str
     at: str  # ISO time
+    parts: dict[str, object] | None = None  # an agent reply's parts as given, so the thread draws them in place
 
 
 @dataclass(frozen=True)
@@ -84,9 +85,11 @@ class ConversationStore:
         )
         return self._put(conv)
 
-    def add_message(self, conversation_id: str, role: str, text: str) -> Conversation:
+    def add_message(
+        self, conversation_id: str, role: str, text: str, parts: dict[str, object] | None = None
+    ) -> Conversation:
         conv = self._items[conversation_id]
-        return self._put(replace(conv, messages=(*conv.messages, Message(role, text, _now()))))
+        return self._put(replace(conv, messages=(*conv.messages, Message(role, text, _now(), parts))))
 
     def answer(self, conversation_id: str, key: str, value: str) -> Conversation:
         conv = self._items[conversation_id]

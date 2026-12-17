@@ -18,13 +18,11 @@ from nicegui import ui
 
 from eng_ui import applog, hosts, project_folders, theme
 from eng_ui.context import UiContext
-from eng_ui.conversations import ConversationStore
 from eng_ui.demo import DemoGateway
 from eng_ui.gateway import ConnState, HarnessGateway, LinkState, RunSummary
 from eng_ui.gateways import GATEWAYS, GatewayUnavailableError, select_gateway
 from eng_ui.i18n import LANGS, Lang, direction
 from eng_ui.launch import choose_start
-from eng_ui.project_folders import app_data_folder
 from eng_ui.screens._common import (
     act,
     act_busy,
@@ -45,7 +43,7 @@ from eng_ui.screens.connectors import connector, connector_new, connectors
 from eng_ui.screens.conversation import conversation_new, conversation_page
 from eng_ui.screens.decisions import decisions
 from eng_ui.screens.ecosystem import ecosystem
-from eng_ui.screens.home import home
+from eng_ui.screens.home import home, project_notes
 from eng_ui.screens.input_request import input_request
 from eng_ui.screens.maintenance import about_page, logs_page
 from eng_ui.screens.notifications import SCRIPT as NOTIFY_SCRIPT
@@ -144,6 +142,7 @@ def home_or_start(ctx: UiContext) -> None:
     if ctx.start_pending:
         ui.navigate.to("/start")
         return
+    project_notes(ctx)  # the fallback line and the one-time import offer, seen on the first surface
     conversation_new(ctx)
 
 
@@ -366,7 +365,7 @@ def _sidebar(ctx: UiContext, current: str) -> None:
             _nav_item(ctx, key, path, icon, active=_active(path, current) and not in_settings(current))
 
     runs = {r.run_id: r for r in gw.runs()}
-    conversations = ctx.conversations.all()
+    conversations = ctx.sync_conversations().all()
     in_threads = {c.run_id for c in conversations if c.run_id}
     waiting = [r for r in runs.values() if r.pending and r.run_id not in in_threads]  # runs started elsewhere
     with ui.column().classes("w-full gap-1 col eng-side-runs"):
@@ -383,12 +382,17 @@ def _sidebar(ctx: UiContext, current: str) -> None:
     ui.element("div").classes("eng-rule w-full")
     _nav_item(ctx, "nav.settings", "/settings", "settings", active=in_settings(current), marker="nav-settings")
     profile = linked_or_note(ctx, gw.profile)
-    shown_name = profile.name if profile is not None and profile.name else ctx.tr("profile.unset")
-    with ui.row().classes("w-full items-center no-wrap gap-2 q-px-sm q-mt-xs").mark("side-engineer"):
-        ui.icon("person").classes("eng-muted")
-        ui.label(shown_name).classes("eng-small eng-muted ellipsis col")
-        if ctx.demo:
-            badge(ctx.tr("demo.pill"), "waiting").tooltip(ctx.tr("demo.banner"))
+    shown_name = ((profile.name if profile is not None else "") or ctx.engineer).strip()
+    if shown_name or ctx.demo:
+        row = ui.row().classes("w-full items-center no-wrap gap-2 q-px-sm q-mt-xs")
+        if shown_name:
+            row.mark("side-engineer")
+        with row:
+            ui.icon("person").classes("eng-muted")
+            if shown_name:
+                ui.label(shown_name).classes("eng-small eng-muted ellipsis col")
+            if ctx.demo:
+                badge(ctx.tr("demo.pill"), "waiting").tooltip(ctx.tr("demo.banner"))
 
 
 def _project_switch(ctx: UiContext) -> None:
@@ -585,6 +589,7 @@ def build_root(ctx: UiContext) -> Callable[[], None]:
             sidebar.refresh()
 
         router.on_path_changed(follow)
+        ctx.side_refresh = sidebar.refresh
 
         notifier = Notifier(ctx, lambda: top.refresh())
         palette = Palette(ctx, lambda: top.refresh())
@@ -664,8 +669,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--gateway",
         choices=GATEWAYS,
         default=None,
-        help="demo (in memory) or harness (the real one, over eng-harness); left out, the choice is automatic "
-        "(the workspace folder's harness.toml, else the first screen asks)",
+        help="demo (the developer flag, in memory) or harness (the real one, over eng-harness); left out, the "
+        "choice is automatic (the set or remembered project folder, else the first screen asks for a folder)",
     )
     return parser.parse_args(argv)
 
@@ -675,14 +680,22 @@ def main(argv: Sequence[str] | None = None) -> None:
     lang: Lang = args.lang
     registry = hosts.system_registry()
     environ = dict(os.environ)
+    # The app's own data folder made explicit, so every gateway the app builds finds its one configuration
+    # there (`harness.toml` in it, named by ENG_HARNESS_CONFIG) and its known-projects list.
+    environ.setdefault("ENG_UI_HOME", str(project_folders.app_data_folder(environ)))
     plan = choose_start(args.gateway, environ)  # automatic when --gateway is left out (the double-click way)
     _log.info("start plan: %s (%s)", plan.gateway, plan.reason)
     start_environ = environ
     try:  # the program scan is real for the demo; it only reads
         if plan.gateway == "harness" and plan.workspace is not None:
-            # The workspace is named in the environ the gateway is built with, not in the user's shell, and the
-            # folder is remembered so the next start opens there too.
-            start_environ = {**environ, "ENG_WORKSPACE": plan.workspace}
+            # The project folder is named in the environ the gateway is built with, not in the user's shell, and
+            # the folder is remembered so the next start opens there too. The gateway turns the folder into its
+            # `.eng` working folder and reads its configuration from the app's own file.
+            start_environ = {
+                **environ,
+                "ENG_WORKSPACE": plan.workspace,
+                "ENG_HARNESS_CONFIG": str(project_folders.app_harness_toml(environ)),
+            }
             gateway = select_gateway("harness", scanner=lambda: hosts.scan(registry), environ=start_environ)
             try:
                 project_folders.open_workspace_folder(environ, plan.workspace)
@@ -701,7 +714,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         environ=start_environ,
         start_pending=plan.gateway == "ask",
         open_on_work=plan.gateway != "ask",
-        conversations=ConversationStore(app_data_folder(os.environ) / "conversations.json"),
+        conversations_in_project=True,  # <project>/.eng/conversations.json, following the open project
     )
     token = new_token()
     nicegui_app.add_middleware(LaunchTokenMiddleware, token=token)

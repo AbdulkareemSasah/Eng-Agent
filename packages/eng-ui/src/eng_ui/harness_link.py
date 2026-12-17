@@ -1579,6 +1579,22 @@ def _proposal_view(proposal: runs.RunSetupProposal) -> RunProposal:
     )
 
 
+def _reply_view(turn: agent.AgentTurn) -> AgentReply:
+    """The harness's checked reply as the thread's record, field for field; its note is kept with what it understood."""
+    return AgentReply(
+        understood=chr(10).join(part for part in (turn.understood, turn.note) if part),
+        result=turn.result,
+        sources=tuple(turn.sources),
+        needs=tuple(turn.needs),
+        wrote=tuple(turn.wrote),
+        next_step=turn.next_step,
+        proposal=_proposal_view(turn.proposal) if turn.proposal is not None else None,
+        unread=tuple(turn.unread),
+        read=tuple(turn.read),
+        compacted=turn.compacted,
+    )
+
+
 class LinkedGateway(NotLinkedGateway):
     """`HarnessGateway` over eng-harness. Served so far: `workspace`, `workflows` and `design_basis` (docs/linking.md
     item 3), `run_modes`, `stop_modes` and `request_stop` (item 1), `runs` and `run` (item 2, journal reads),
@@ -1627,6 +1643,25 @@ class LinkedGateway(NotLinkedGateway):
         its report page.
         """
         self._environ = dict(os.environ if environ is None else environ)
+        self._fallback_reason = ""
+        self._project_folder: str | None = None
+        # A gateway the app builds (main and the first screen name the app's data folder or its config file in
+        # the environ) owns one configuration: `ENG_HARNESS_CONFIG` points at `<app data folder>/harness.toml`,
+        # created with the harness defaults on first start, and the project folder's `.eng` working folder is
+        # the workspace. A gateway built without either (direct harness tests) keeps the workspace semantics
+        # the harness itself gives the environ.
+        self._app_configured = bool(self._environ.get("ENG_UI_HOME") or self._environ.get("ENG_HARNESS_CONFIG"))
+        if self._app_configured:
+            named_config = self._environ.get("ENG_HARNESS_CONFIG", "").strip()
+            config_path = Path(named_config) if named_config else project_folders.app_harness_toml(self._environ)
+            self._ensure_app_config(config_path)
+            self._environ["ENG_HARNESS_CONFIG"] = str(config_path)
+            raw_workspace = self._environ.get("ENG_WORKSPACE", "").strip()
+            if raw_workspace:
+                self._apply_project_folder(self._folder_from_workspace(raw_workspace))
+        else:
+            raw_workspace = self._environ.get("ENG_WORKSPACE", "").strip()
+            self._project_folder = raw_workspace or None
         self._credentials: CredentialStore = credentials or KeyringCredentialStore()
         self._scanner = scanner  # eng_ui.hosts' read-only scan of this computer (main passes it)
         self._programs: tuple[InstalledProgram, ...] | None = None
@@ -1646,6 +1681,79 @@ class LinkedGateway(NotLinkedGateway):
         self._model_cache: dict[str, tuple[float, tuple[ModelOption, ...]]] = {}
         # The last test of each server in this session: reading harness.toml tests nothing, so without this the
         # result a test returned would be lost on the next read and the page would still say "not checked".
+
+    @staticmethod
+    def _ensure_app_config(config_path: Path) -> None:
+        """Create the app's own ``harness.toml`` with the harness defaults when it does not exist yet.
+
+        Written through the harness's own settings writer (which validates the result), checked with
+        ``runs.load_config``; when that cannot create the file, the smallest text the harness accepts (every
+        section a default) is written instead. An existing file is never touched here.
+        """
+        if config_path.is_file():
+            return
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            settings.save_engineer(settings.read_settings(config_path), None)
+            runs.load_config(config_path)
+        except (
+            settings.SettingsRefusedError,
+            settings.SettingsConflictError,
+            runs.ConfigError,
+            runs.ContractError,
+            OSError,
+        ):
+            config_path.write_text("# Eng-Agent configuration; the harness defaults apply.\n", encoding="utf-8")
+
+    def _folder_from_workspace(self, raw: str) -> str:
+        """The project folder an ``ENG_WORKSPACE`` value names: a ``.eng`` folder or an app-data fallback
+        workspace (``workspaces/<project id>``) is mapped back to its project folder; anything else is itself."""
+        folder = Path(raw.strip())
+        if folder.name == project_folders.WORKING_DIRNAME:
+            return str(folder.parent)
+        workspaces = project_folders.app_data_folder(self._environ) / "workspaces"
+        if project_folders.same_folder(str(folder.parent), str(workspaces)):
+            for entry in project_folders.load_known_projects(self._environ):
+                if entry.project_id == folder.name:
+                    return entry.folder
+        return str(folder)
+
+    def _apply_project_folder(self, folder: str) -> None:
+        """Make `folder` the project: its ``.eng`` working folder becomes the workspace, or, when the harness
+        refuses that folder as a workspace, ``<app data folder>/workspaces/<project id>`` does instead and the
+        refusal is kept for the screens to show."""
+        self._project_folder = folder
+        candidate = project_folders.working_folder(folder)
+        try:
+            runs.open_workspace({**self._environ, "ENG_WORKSPACE": str(candidate)})
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            self._fallback_reason = str(exc)
+            with suppress(OSError):  # the probe created the empty folder; an accepted fallback needs no trace of it
+                candidate.rmdir()
+            fallback = (
+                project_folders.app_data_folder(self._environ) / "workspaces" / project_folders.project_id_for(folder)
+            )
+            self._environ["ENG_WORKSPACE"] = str(fallback)
+            return
+        self._fallback_reason = ""
+        self._environ["ENG_WORKSPACE"] = str(candidate)
+
+    def _open_project_folder(self, folder: str) -> None:
+        """Open `folder` as the project (see `_apply_project_folder`; a non-app gateway keeps the folder itself)."""
+        if self._app_configured:
+            self._apply_project_folder(folder)
+        else:
+            self._project_folder = folder
+            self._fallback_reason = ""
+            self._environ["ENG_WORKSPACE"] = folder
+
+    def _current_folder(self) -> str:
+        """The open project folder (the workspace itself for a gateway built without the app's data folder)."""
+        return self._project_folder if self._project_folder is not None else self.workspace()
+
+    def workspace_fallback_reason(self) -> str:
+        """Why this project's runs are kept in the app's data folder instead of its ``.eng`` folder ("" when not)."""
+        return self._fallback_reason
 
     def _workflow_titles(self) -> dict[str, tuple[str, str]]:
         """Each shipped workflow's (English, Arabic) titles, as the harness declares them; {} when it cannot."""
@@ -1924,8 +2032,8 @@ class LinkedGateway(NotLinkedGateway):
         )
 
     def open_workspace(self, path: str) -> None:
-        """Open an existing folder as the workspace: it becomes `ENG_WORKSPACE` and a known project."""
-        self._environ["ENG_WORKSPACE"] = project_folders.open_workspace_folder(self._environ, path)
+        """Open an existing folder as the project folder: a known project, its ``.eng`` folder the workspace."""
+        self._open_project_folder(project_folders.open_workspace_folder(self._environ, path))
 
     def _workspace_project(self) -> ProjectView:
         """The open workspace as a project: ``workspace`` until it is known by its folder's hashed id."""
@@ -1935,9 +2043,9 @@ class LinkedGateway(NotLinkedGateway):
         return view
 
     def projects(self) -> Sequence[ProjectView]:
-        """The known projects, most recently opened first, plus the open workspace when it is not known yet."""
+        """The known projects, most recently opened first, plus the open project folder when it is not known yet."""
         return project_folders.list_project_views(
-            self._environ, self.workspace(), tuple(run.run_id for run in self.runs())
+            self._environ, self._current_folder(), tuple(run.run_id for run in self.runs())
         )
 
     def project(self, project_id: str) -> ProjectView | None:
@@ -1949,32 +2057,32 @@ class LinkedGateway(NotLinkedGateway):
         return next((project for project in self.projects() if project.active), None)
 
     def create_project(self, name: str, folder: str) -> str:
-        """Create the project in `folder`, open it as the workspace, and return its id (see `project_folders`)."""
+        """Create the project in `folder` and open it, and return its id (see `project_folders`)."""
         project_id, opened_folder = project_folders.create_project(self._environ, name, folder)
-        self._environ["ENG_WORKSPACE"] = opened_folder
+        self._open_project_folder(opened_folder)
         return project_id
 
     def open_project(self, project_id: str) -> None:
-        """Make a known project's folder the workspace, recording it as most recently opened."""
-        folder = project_folders.open_known_project(self._environ, self.workspace(), project_id)
+        """Make a known project the open one, recording it as most recently opened."""
+        folder = project_folders.open_known_project(self._environ, self._current_folder(), project_id)
         if folder is not None:
-            self._environ["ENG_WORKSPACE"] = folder
+            self._open_project_folder(folder)
 
     def link_project_file(self, project_id: str, path: str) -> None:
         """Link an absolute file path to a project in place; the file stays where it is."""
-        project_folders.link_project_file(self._environ, self.workspace(), project_id, path)
+        project_folders.link_project_file(self._environ, self._current_folder(), project_id, path)
 
     def add_project_file(self, project_id: str, name: str, data: bytes) -> ProjectFile:
         """Copy `data` into a project's folder under `name` and return the copied file."""
-        return project_folders.add_project_file(self._environ, self.workspace(), project_id, name, data)
+        return project_folders.add_project_file(self._environ, self._current_folder(), project_id, name, data)
 
     def unlink_project_file(self, project_id: str, path: str) -> None:
         """Remove a file from a project's list; the file stays on disk."""
-        project_folders.unlink_project_file(self._environ, self.workspace(), project_id, path)
+        project_folders.unlink_project_file(self._environ, self._current_folder(), project_id, path)
 
     def forget_project(self, project_id: str) -> None:
         """Drop a project from the known list; its folder and files stay, and the open project is refused."""
-        project_folders.forget_project(self._environ, self.workspace(), project_id)
+        project_folders.forget_project(self._environ, self._current_folder(), project_id)
 
     def notices(self) -> Sequence[Notice]:
         """One notice per open request of every readable run; a run that cannot be read is skipped.
@@ -2529,9 +2637,14 @@ class LinkedGateway(NotLinkedGateway):
         return next((s for s in self.servers() if s.name == name), None)
 
     def _writable_config_path(self) -> Path:
-        """The config file a write goes to: the resolved `harness.toml`, or the workspace's when there is none yet."""
+        """The config file a write goes to: the resolved `harness.toml`, or the app's own file when there is
+        none yet (a gateway built without the app's data folder keeps the workspace's, as the harness does)."""
         path = self._config_path()
-        return path if path is not None else Path(self.workspace()) / "harness.toml"
+        if path is not None:
+            return path
+        if self._app_configured:
+            return project_folders.app_harness_toml(self._environ)
+        return Path(self.workspace()) / "harness.toml"
 
     def _read_settings(self) -> SettingsFile:
         """`harness.toml` read again just before a write, so a change made since any earlier read is a conflict."""
@@ -3263,13 +3376,14 @@ class LinkedGateway(NotLinkedGateway):
         return tuple(m for m in PermissionMode if _harness_maps(m))
 
     def stop_modes(self) -> tuple[StopMode, ...]:
-        """The harness pauses a run at its next safe point (spec 0006 4.4.8); it has no cancel."""
+        """The one stop the screen offers: at the run's next safe point (spec 0006 4.4.8). A cancel is that same stop
+        (`request_stop`), so the screen shows one button worded as a stop at a safe point, not two that do the same."""
         return (StopMode.PAUSE,)
 
     def request_stop(self, run_id: str, mode: StopMode) -> None:
-        """Ask the run to pause at its next safe point; the harness writes ``stop.json`` only while the run is live."""
-        if mode is not StopMode.PAUSE:
-            raise GatewayError("the harness cannot cancel a run; pause it at a safe point instead")
+        """Stop the run at its next safe point, for a pause and for a cancel alike (lane 22, decided for v1): the step
+        that is running finishes, nothing is undone, and the run can be resumed or left as it is. The harness writes
+        ``stop.json`` only while the run is live."""
         try:
             workspace = runs.open_workspace(self._environ)
             outcome = runs.request_stop(workspace, run_id, self._services.clock, by=self.STOP_ORIGIN)
@@ -3392,17 +3506,20 @@ class LinkedGateway(NotLinkedGateway):
             )
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
-        return AgentReply(
-            understood=chr(10).join(part for part in (turn.understood, turn.note) if part),
-            result=turn.result,
-            sources=tuple(turn.sources),
-            needs=tuple(turn.needs),
-            wrote=tuple(turn.wrote),
-            next_step=turn.next_step,
-            proposal=_proposal_view(turn.proposal) if turn.proposal is not None else None,
-            unread=tuple(turn.unread),
-            read=tuple(turn.read),
-        )
+        return _reply_view(turn)
+
+    def run_summary(self, run_id: str) -> AgentReply:
+        """The run's reply in the thread (eng_harness.agent.run_reply, lane 22): worded by the model and checked against
+        the run's journal and stored results, else the same parts in fixed sentences; the note says which and why."""
+        project = self.active_project()
+        if project is None:
+            raise GatewayError("open a project folder first")
+        try:
+            workspace = runs.open_workspace(self._environ)
+            turn = agent.run_reply(self._services, self._harness_config(), workspace, Path(project.folder), run_id)
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError, JournalIntegrityError) as exc:
+            raise GatewayError(str(exc)) from exc
+        return _reply_view(turn)
 
     def deliver(self, draft_name: str, target: str) -> str:
         """agent.deliver: the one write into the engineer's folder, on his action; a replace or a target outside the

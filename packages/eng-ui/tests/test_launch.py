@@ -82,10 +82,11 @@ def test_eng_workspace_with_harness_toml_starts_the_harness(tmp_path: Path) -> N
     assert plan.reason
 
 
-def test_eng_workspace_without_harness_toml_asks(tmp_path: Path) -> None:
+def test_eng_workspace_without_harness_toml_starts_the_harness(tmp_path: Path) -> None:
+    # Any folder is a project folder: no harness.toml is needed (or created) in it beforehand.
     folder = _workspace(tmp_path, "job", harness=False)
     plan = choose_start(None, {**_environ(tmp_path), "ENG_WORKSPACE": str(folder)})
-    assert plan.gateway == "ask"
+    assert plan.gateway == "harness"
     assert plan.workspace == str(folder)
 
 
@@ -147,12 +148,24 @@ async def test_slash_goes_to_the_start_screen_until_a_choice_is_made(start_user:
     user, _ctx = start_user
     await user.open("/")
     await user.should_see(marker="start-screen")
-    await user.should_see("Open the workspace folder")
+    await user.should_see("Open the project folder")
 
 
-async def test_a_folder_without_harness_toml_is_refused_in_words_and_keeps_the_demo_button(
+async def test_the_start_screen_offers_no_demo_choice(start_user: tuple[User, UiContext]) -> None:
+    # Nothing is shown as demo by choice: no demo button on the first screen (the developer flag is the only way).
+    user, ctx = start_user
+    await user.open("/start")
+    await user.should_see(marker="start-screen")
+    await user.should_not_see(marker="start-demo")
+    await user.should_not_see("Open demo data")
+    assert ctx.start_pending
+
+
+async def test_a_folder_without_harness_toml_is_not_refused_for_lack_of_one(
     start_user: tuple[User, UiContext], tmp_path: Path
 ) -> None:
+    # With eng_harness unimportable (this file's conftest) opening any folder reaches the harness choice itself
+    # and fails only there, never with the old "holds no harness.toml" refusal.
     user, ctx = start_user
     plain = _workspace(tmp_path, "plain", harness=False)
     await user.open("/start")
@@ -160,19 +173,6 @@ async def test_a_folder_without_harness_toml_is_refused_in_words_and_keeps_the_d
     user.find(marker="start-open").click()
     await _settle()
     await user.should_see(marker="start-message")
-    await user.should_see("holds no harness.toml")
-    await user.should_see("never creates or writes harness.toml")
-    user.find(marker="start-demo")  # the demo button is still there
+    await user.should_not_see("holds no harness.toml")
+    await user.should_not_see(marker="start-demo")
     assert ctx.start_pending
-
-
-async def test_open_demo_data_reaches_home_with_demo_data(start_user: tuple[User, UiContext]) -> None:
-    user, ctx = start_user
-    await user.open("/start")
-    await user.should_see(marker="start-screen")
-    user.find(marker="start-demo").click()
-    await _settle()
-    await user.should_see(marker="conv-hello")  # the conversation is the first surface
-    assert ctx.demo is True
-    assert ctx.start_pending is False
-    assert isinstance(ctx.gateway, DemoGateway)

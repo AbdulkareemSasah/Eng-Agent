@@ -2,6 +2,7 @@
 the thread. Over the demo gateway, which reads no message (the fixed questions)."""
 
 import asyncio
+from dataclasses import replace
 
 import pytest
 from nicegui import ui
@@ -9,7 +10,7 @@ from nicegui.testing.user import User
 
 from eng_ui.context import UiContext
 from eng_ui.conversations import ConversationStore
-from eng_ui.gateway import SETUP_KEYS, AgentReply
+from eng_ui.gateway import SETUP_KEYS, AgentReply, GatewayError
 
 pytestmark = pytest.mark.anyio
 
@@ -142,3 +143,110 @@ def test_conversations_are_kept_in_their_file(tmp_path: object) -> None:
 
 def test_the_ui_module_imports() -> None:
     assert ui is not None
+
+
+_REPLY = AgentReply(
+    understood="فهمت: تريد قراءة ملف المخطط.",
+    result="عدد الأعمدة: 12",
+    sources=("plan.dxf, layer COLUMNS",),
+    read=("plan.dxf: full",),
+    needs=("سماكة البلاطة",),
+    wrote=(".eng/extracts/plan-columns.json",),
+    next_step="أقرأ ملف النموذج؟",
+)
+
+
+async def test_an_agent_reply_is_drawn_in_its_parts_at_reply_density(
+    user: User, ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 24: understood and result as prose, sources and what was read as a quiet list, needs as a list, what it
+    wrote as file chips, the next step as one line; the reply is kept with its message and drawn again."""
+    monkeypatch.setattr(ctx.gateway, "converse", lambda conversation_id, text: _REPLY)
+    await user.open("/")
+    await _say(user, "اقرأ المخطط")
+    for marker in ("agent-understood", "agent-result", "agent-sources", "agent-needs", "agent-draft-0", "agent-next"):
+        await user.should_see(marker=marker)
+    await user.should_see("plan-columns.json")
+    conv = ctx.conversations.all()[0]
+    assert conv.messages[-1].parts is not None  # kept, so the thread draws it again after a reload
+
+
+async def test_put_in_project_folder_names_the_target_and_shows_a_refusal_in_words(
+    user: User, ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[str, str]] = []
+
+    def deliver(draft_name: str, target: str) -> str:
+        calls.append((draft_name, target))
+        raise GatewayError("plan-columns.json exists in the project folder: it is not replaced")
+
+    monkeypatch.setattr(ctx.gateway, "converse", lambda conversation_id, text: _REPLY)
+    monkeypatch.setattr(ctx.gateway, "deliver", deliver)
+    await user.open("/")
+    await _say(user, "اقرأ المخطط")
+    user.find(marker="agent-deliver-0").click()
+    await user.should_see(marker="agent-deliver-target-0")  # the target is named before anything is written
+    assert calls == []
+    user.find(marker="agent-deliver-confirm-0").click()
+    await user.should_see("it is not replaced")
+    assert calls == [(".eng/extracts/plan-columns.json", "plan-columns.json")]
+
+
+async def test_put_in_project_folder_writes_on_confirm(
+    user: User, ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    written: list[str] = []
+
+    def deliver(draft_name: str, target: str) -> str:
+        written.append(target)
+        return f"C:/project/{target}"
+
+    monkeypatch.setattr(ctx.gateway, "converse", lambda conversation_id, text: _REPLY)
+    monkeypatch.setattr(ctx.gateway, "deliver", deliver)
+    await user.open("/")
+    await _say(user, "اقرأ المخطط")
+    user.find(marker="agent-deliver-0").click()
+    user.find(marker="agent-deliver-confirm-0").click()
+    await _settle()
+    assert written == ["plan-columns.json"]
+
+
+def test_conversations_live_in_the_open_projects_eng_folder(tmp_path: object, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pathlib import Path
+
+    from eng_ui.demo import DemoGateway
+
+    folder = Path(str(tmp_path)) / "villa"
+    folder.mkdir()
+    gw = DemoGateway()
+    project = gw.active_project()
+    assert project is not None
+    monkeypatch.setattr(gw, "active_project", lambda: replace(project, folder=str(folder)))
+    ctx = UiContext(gateway=gw, lang="ar", conversations_in_project=True)
+    ctx.sync_conversations().start("صمم الأعمدة", str(folder))
+    assert (folder / ".eng" / "conversations.json").is_file()
+    assert [c.title for c in UiContext(gateway=gw, conversations_in_project=True).sync_conversations().all()] == [
+        "صمم الأعمدة"
+    ]
+
+
+async def test_a_request_that_is_no_workflow_is_answered_plainly_and_a_long_one_says_it_was_shortened(
+    user: User, ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 24: no proposal means no setup questions, the nearest thing offered as the next step, and the note that
+    older turns were shortened (the harness's count) in the reply's density."""
+    reply = AgentReply(
+        understood="فهمت: تريد تصميم بلاطة مسطحة.",
+        result="لا يوجد في هذا النظام سير عمل لتصميم البلاطات بعد.",
+        next_step="أقرب ما يمكنني: تعديل النموذج وتشغيل التحليل ثم قراءة القوى؛ هل أبدأ؟",
+        compacted=3,
+    )
+    monkeypatch.setattr(ctx.gateway, "converse", lambda conversation_id, text: reply)
+    await user.open("/")
+    await _say(user, "صمم البلاطة")
+    await user.should_see(marker="agent-next")
+    await user.should_see("أقرب ما يمكنني")
+    await user.should_see(marker="agent-compacted")
+    conv = ctx.conversations.all()[0]
+    assert not conv.setup  # no shipped workflow asked for: no setup questions
+    await user.should_not_see(marker="conv-q-workflow")

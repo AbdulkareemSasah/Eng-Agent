@@ -15,6 +15,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from nicegui import ui
+from nicegui.events import UploadEventArguments
 
 from eng_ui.context import UiContext
 from eng_ui.conversations import Conversation
@@ -25,12 +26,14 @@ from eng_ui.gateway import (
     GatewayError,
     PermissionMode,
     RunProposal,
+    RunState,
     SetupQuestion,
     WorkflowOption,
 )
 from eng_ui.screens._common import button, go, is_not_linked, note, notify_error
-from eng_ui.screens.thread_cards import run_key, run_reply
+from eng_ui.screens.thread_cards import agent_reply, reply_from_parts, reply_parts, run_key, run_reply
 
+LIVE = (RunState.RUNNING, RunState.WAITING)
 POLL_S = 3.0
 
 
@@ -40,7 +43,7 @@ def conversation_new(ctx: UiContext) -> None:
 
 
 def conversation_page(ctx: UiContext, conversation_id: str) -> None:
-    conv = ctx.conversations.get(conversation_id)
+    conv = ctx.sync_conversations().get(conversation_id)
     if conv is None:
         with ui.column().classes("eng-thread w-full"):
             note(ctx.tr("conv.not_found"), kind="info")
@@ -49,7 +52,13 @@ def conversation_page(ctx: UiContext, conversation_id: str) -> None:
 
 
 def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
+    ctx.sync_conversations()
     state: dict[str, str] = {"id": conv.conversation_id if conv is not None else ""}
+
+    def changed() -> None:  # the thread and the side bar (what waits, the conversation's state) redraw together
+        thread.refresh()
+        if ctx.side_refresh is not None:
+            ctx.side_refresh()
 
     @ui.refreshable
     def thread() -> None:
@@ -59,19 +68,13 @@ def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
             return
         _messages(ctx, current)
         if current.run_id:
-            _run(ctx, current, thread.refresh)
+            _run(ctx, current, changed)
         elif current.setup:
-            _setup(ctx, current, thread.refresh)
+            _setup(ctx, current, changed)
 
     with ui.column().classes("eng-thread w-full gap-4").mark("conversation"):
         thread()
-        _composer(ctx, state, thread.refresh)
-
-    last: dict[str, object] = {"key": None}
-    if conv is not None and conv.run_id:
-        built = _safe(lambda: ctx.gateway.run(conv.run_id))
-        if built is not None:
-            last["key"] = run_key(built)
+        _composer(ctx, state, changed)
 
     def poll() -> None:
         current = ctx.conversations.get(state["id"]) if state["id"] else None
@@ -80,11 +83,12 @@ def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
         detail = _safe(lambda: ctx.gateway.run(current.run_id))
         if detail is None:
             return
-        key = run_key(detail)
-        if key != last["key"]:  # the run moved: redraw once. Unchanged, the pending cards keep the
-            last["key"] = key  # engineer's half-typed answer and picked choice (walk3, lane 7)
-            thread.refresh()
+        seen = run_key(detail)  # redraw only when the run moved: a tick must not wipe a half-typed answer (walk3)
+        if seen != last_seen.get("run"):
+            last_seen["run"] = seen
+            changed()
 
+    last_seen: dict[str, object] = {}
     ui.timer(POLL_S, poll)
 
 
@@ -110,7 +114,12 @@ def _messages(ctx: UiContext, conv: Conversation) -> None:
             with ui.row().classes("w-full justify-end"):
                 ui.label(m.text).classes("eng-bubble eng-body").mark(f"conv-msg-{n}")
         else:
-            ui.label(m.text).classes("eng-body eng-reply").mark(f"conv-msg-{n}")
+            reply = reply_from_parts(m.parts)
+            if reply is not None:  # the agent's reply, drawn part by part at the reply's density
+                with ui.column().classes("w-full").mark(f"conv-msg-{n}"):
+                    agent_reply(ctx, reply, conv.project)
+            else:
+                ui.label(m.text).classes("eng-body eng-reply").mark(f"conv-msg-{n}")
 
 
 def _setup_answers(conv: Conversation) -> dict[str, str]:
@@ -133,9 +142,10 @@ def _setup(ctx: UiContext, conv: Conversation, refresh: Callable[[], object]) ->
     proposal = _safe(lambda: ctx.gateway.propose_run(conv.request, _setup_answers(conv)))
     if proposal is None:
         return
+    agent_spoke = any(m.role == "app" for m in conv.messages)  # its reply already says why no model read it
     if proposal.understood:
         ui.label(proposal.understood).classes("eng-body").mark("conv-understood")
-    elif not proposal.by_model:
+    elif not proposal.by_model and not agent_spoke:
         _model_key_line(ctx)
     open_questions = [q for q in proposal.questions if not q.answer]
     if open_questions:
@@ -338,6 +348,34 @@ def _composer(ctx: UiContext, state: dict[str, str], refresh: Callable[[], objec
             refresh()
 
         box.on("keydown.enter.exact.prevent", send)
+
+        async def received(event: UploadEventArguments) -> None:
+            """A file the engineer adds from the message box: copied into the project folder (his own action, the
+            one write there), then named in the thread so the next message can refer to it."""
+            project = _safe(ctx.gateway.active_project)
+            if project is None:
+                notify_error(ctx.tr("conv.no_project"))
+                return
+            name = event.file.name
+            try:
+                ctx.gateway.add_project_file(project.project_id, name, await event.file.read())
+            except GatewayError as exc:
+                notify_error(str(exc))
+                return
+            if not state["id"]:
+                state["id"] = ctx.conversations.start(
+                    ctx.tr("conv.attached", name=name), project.folder
+                ).conversation_id
+                ui.navigate.to(f"/c/{state['id']}")
+                return
+            ctx.conversations.add_message(state["id"], "engineer", ctx.tr("conv.attached", name=name))
+            refresh()
+
+        upload = ui.upload(on_upload=received, auto_upload=True, multiple=True).classes("hidden").mark("conv-upload")
+        attach = ui.button(icon="attach_file", on_click=lambda: upload.run_method("pickFiles"), color=None)
+        attach.props("flat round").classes("eng-muted")
+        attach.props["aria-label"] = ctx.tr("conv.attach")
+        attach.mark("conv-attach")
         send_button = ui.button(icon="send", on_click=send, color=None).props("flat round").classes("eng-send")
         send_button.props["aria-label"] = ctx.tr("conv.send")
         send_button.mark("conv-send")
@@ -353,7 +391,7 @@ def _agent_turn(ctx: UiContext, conversation_id: str, text: str) -> None:
             ctx.conversations.add_message(conversation_id, "app", str(exc))
         ctx.conversations.set_setup(conversation_id)
         return
-    ctx.conversations.add_message(conversation_id, "app", reply_text(ctx, reply))
+    ctx.conversations.add_message(conversation_id, "app", reply_text(ctx, reply), reply_parts(reply))
     if reply.proposal is not None:
         ctx.conversations.set_setup(conversation_id)
 

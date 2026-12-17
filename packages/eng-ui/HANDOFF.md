@@ -36,7 +36,8 @@ Where to pick up the desktop interface work. Read this file, then `README.md`, `
   the screen drew), workflows and the design basis, the shell's reads, and the setup writes through
   `eng_harness.settings` (keys in the credential store only). What the harness lacks is refused in words; the rest
   refuses with "not linked to the harness yet", and the screens show that note in place. A whole run is tested through
-  the screens over `eng_harness.testing`. The demo stays the default.
+  the screens over `eng_harness.testing`. The demo is reachable only by the explicit developer flag `--gateway demo`
+  (lane 15 below): no screen offers it by choice.
 - Known limit: a server argument is shown only when the engineer presses Show arguments for that server, and a value
   that names no credential (a positional secret) is then visible, since it cannot be told apart from any other value.
 
@@ -277,19 +278,48 @@ the owner may reverse it.
   That pin replaces the packaged allowlist fingerprint in the build check and in doctor's tool-list rows, and
   doctor says the pin is in use. The card's Details expander shows the pin beside the packaged fingerprint and
   whether the two match; a switched-off server is refused in the same words as for testing.
-- Lane 15 (automatic gateway choice): `--gateway` has no fixed default (None = automatic; `eng_ui.launch.choose_start`).
-  Explicit `--gateway demo` or `--gateway harness` still wins. Automatic uses `ENG_WORKSPACE` when set, else the most
-  recently opened known project whose folder still exists; that folder holding `harness.toml` starts the harness,
-  and no workspace or a workspace without `harness.toml` asks instead. `--gateway harness` with no workspace asks too.
-- Lane 15 (the first folder screen): route `/start` is shown first when the plan is "ask" (the demo gateway behind it,
-  `ctx.demo` True until the engineer chooses). The engineer types or browses to the workspace folder (مجلد العمل);
-  a folder without `harness.toml` is refused in words on that screen (the app never creates or writes it), and
-  "Open demo data" (البيانات التجريبية) goes Home on the demo. An opened folder is remembered in `projects.json`
-  in the app's own data folder (`ENG_UI_HOME`, else `LOCALAPPDATA\eng-ui` or the XDG state folder), via
-  `project_folders.open_workspace_folder`, and is passed to the LinkedGateway as `ENG_WORKSPACE` in its environ.
+- Lane 15 (any folder is a project; automatic gateway choice): `--gateway` has no fixed default (None = automatic;
+  `eng_ui.launch.choose_start`). Explicit `--gateway demo` or `--gateway harness` still wins. Automatic uses
+  `ENG_WORKSPACE` when set, else the most recently opened known project whose folder still exists, and the harness
+  starts on that folder either way: nothing is needed in it beforehand and the app never requires or creates
+  `harness.toml` there. With neither, the plan asks; `--gateway harness` with no folder asks too. No case leads to
+  the demo by itself: the demo gateway is reachable only by the explicit developer flag `--gateway demo`, with no
+  first-screen button and no Settings entry for it.
+- Lane 15 (the app owns one configuration): `<app data folder>/harness.toml` (app_data_folder in `project_folders`;
+  `ENG_UI_HOME`, else `LOCALAPPDATA\eng-ui` or the XDG state folder), created with the harness defaults on first
+  start (through `eng_harness.settings`, checked with `eng_harness.runs.load_config`). Every LinkedGateway the app
+  builds gets `ENG_HARNESS_CONFIG` pointing at that file, so servers, providers, engineer name and modes are read
+  from and written to the app's own file from Settings. The owner's own `harness.toml` files are never written.
+- Lane 15 (the `.eng` working folder; the main folder is the engineer's): an empty folder is a normal start. The
+  project's working folder is `<project>/.eng`, created on first use (only when something is written); everything
+  the system writes for a project goes there: the project file (`<project>/.eng/eng-project.json`; an old
+  `<project>/eng-project.json` is read, copied to the new place and left untouched), conversations
+  (`project_folders.conversations_path(folder)`), run folders and journals — `ENG_WORKSPACE` for the project is
+  `<project>/.eng`. The main folder is read only: the only write into it is a file the engineer asks to have there
+  (`add_project_file`, named in the confirmation text "<name> will be copied into <folder>" before it happens);
+  linked files stay where they are, and dropped files (DXF, EDB, FDB, PDF, images, spreadsheets) are just files.
+- Lane 15 (the workspace fallback): when the harness refuses `<project>/.eng` as a workspace (`resolve_workspace`
+  raises, e.g. a synced or network folder; a path with Arabic letters is checked the same way), `ENG_WORKSPACE`
+  is `<app data folder>/workspaces/<project id>` instead, one plain line on Home and on the project page says the
+  project's runs are kept in the app's data folder because the harness does not accept that folder (naming the
+  harness's reason), and the project's own files stay in the project folder as before.
+- Lane 15 (the one-time import): when a `harness.toml` exists in the chosen project folder or in the previously
+  remembered workspace and the app's own file was just created with defaults (or holds no servers and providers),
+  Home offers once (Import / Not now; the answer is remembered per source file in the app data folder) to import
+  it: Import backs the app's file up as `harness.toml.bak` in the app data folder and copies the source's content
+  into it; the source file is never written.
+- Lane 15 (the first folder screen): route `/start` is shown first when the plan is "ask" (the demo gateway behind
+  it, `ctx.demo` True until the engineer chooses, but nothing demo is offered there). The engineer types or browses
+  to any folder (مجلد المشروع) and presses the one primary Open; the folder is remembered in `projects.json` in the
+  app's own data folder via `project_folders.open_workspace_folder` and passed to the LinkedGateway as
+  `ENG_WORKSPACE` in its environ. With a remembered project the app opens straight to Home on the harness gateway.
 - Lane 15 (the launcher): `packages/eng-ui/eng-ui.cmd` (double-clicked on Windows) goes to the repository root, runs
   `uv sync --locked --all-packages --extra native` quietly (stopping with a plain message when uv is missing or the
   sync fails), then `uv run --locked --no-sync --package eng-ui --extra native eng-ui` with no gateway option.
+- Lane 15 (no pop-up in its own conversation): while the conversation `/c/<conversation_id>` is open, a request
+  from that conversation's run raises no pop-up and no desktop alert; it still counts as unread.
+- Lane 15 (no placeholder name): an empty profile name is asked once in the thread with one plain card and saved
+  to the profile on submit; it is never shown as a placeholder name.
 - Decided for v1, owner may change — Test all (lane 18 D5): "Test all" on `/connectors` tests one after
   another only the enabled servers whose test starts no host program (the same decision the card's test
   note reads); a launch-mode or attaching server and a switched-off server are never started.
@@ -325,22 +355,29 @@ the owner may reverse it.
 On your Windows machine, from a clone of this repository with the branch checked out
 (`git fetch origin lane/23-desktop-interface` then `git switch lane/23-desktop-interface`), the short way is to
 double-click `packages\eng-ui\eng-ui.cmd`. It syncs the locked environment and starts the app in a native window
-with no gateway option and no environment variables. The first time, choose the folder that holds your
-`harness.toml` on the first screen; it is remembered (in `projects.json` in the app's own data folder), so later
-starts open there on their own. On that first screen you can also open the demo data instead.
+with no gateway option and no environment variables. The first time, pick any project folder once (مجلد المشروع)
+on the first screen — an empty folder is fine; nothing is needed in it beforehand. It is remembered (in
+`projects.json` in the app's own data folder), so later starts open there on their own. The app's own settings
+live in its data folder: one `harness.toml` there, created with the harness defaults on first start and named to
+every gateway by `ENG_HARNESS_CONFIG`, so Settings reads and writes that file and never a `harness.toml` in a
+project folder. What the system writes for a project goes in its `.eng` working folder inside the project folder
+(runs, journals, the project file); the folder itself is read only apart from files you drop in. If the folder you
+picked already holds a `harness.toml`, Home offers once to import it into the app's settings (Import backs the
+app's file up as `harness.toml.bak`; your file is never written). Demo data is reachable only by the developer
+flag `--gateway demo`; no screen offers it.
 
 The long way, by hand, in PowerShell:
 
 ```powershell
 uv sync --all-packages
-$env:ENG_WORKSPACE = "D:\path\to\your\workspace"   # the folder that holds your harness.toml
+$env:ENG_WORKSPACE = "D:\path\to\your\project"   # any project folder; it need not hold harness.toml
 uv run --package eng-ui eng-ui --gateway harness --browser
 ```
 
 Leave out `--browser` for the native window. To go back to demo data, add `--gateway demo` explicitly:
-`uv run --package eng-ui eng-ui --gateway demo --browser` (the demo needs no workspace and touches nothing), or
-choose "Open demo data" on the first screen. Leaving the gateway option out chooses automatically: the workspace
-folder above when it holds `harness.toml`, else the first screen asks.
+`uv run --package eng-ui eng-ui --gateway demo --browser` (the demo needs no workspace and touches nothing).
+Leaving the gateway option out chooses automatically: the project folder above, else the remembered one, else the
+first screen asks for a folder.
 
 What works when linked:
 - **Runs:** the run list and each run's steps, gates and timeline. Starting a run, and its approvals, data requests
@@ -481,6 +518,15 @@ Quantities, alternatives, Revit warnings, SAFE settlement and the tool-call oplo
 
 ## decided for v1, owner may change
 
+Lane 24, the reply in the thread (`screens/thread_cards.py`):
+
+- A long conversation says so: each turn carries `compacted`, the number of earlier turns the project memory holds as
+  one line each (the harness's own count, `AgentTurn.compacted`), and the reply shows one quiet line saying the
+  stated facts and decisions are kept exactly. No line while nothing is shortened.
+- A run's reply redraws only when the run's state, steps or open requests change (a two-second check of `run()`);
+  `run_summary` is asked only on a redraw. A refusal of `run_summary` other than "not linked" shows as one muted line
+  beside the fixed sentences; "not linked" shows nothing extra.
+
 Lane 22, the conversation's context layer (`eng_harness.agent`):
 
 - Project folders: an empty folder is a normal start. Everything the system writes goes under `<project>/.eng`:
@@ -588,6 +634,21 @@ Lane 15 choices (projects and setup):
   journal), with the first configured server among etabs-mcp/sasaah-csi-mcp (.edb) or safe-mcp (.fdb). It opens a
   model only when it is in `converse(..., open_models=...)`; otherwise the reply lists it in `to_open` and says it is
   listed but not opened. The thread shows one "Open" click per `to_open` entry and resends the turn with it confirmed.
+- Lane 22, the run's reply: `agent.run_reply(services, config, workspace, project_folder, run_id)` gives an
+  `AgentTurn` (turn id `run:<id>`) from the run's journal and stored results only: status, steps done and failed, the
+  harness's item counts of each stored result, each open request by title (Approve / Give data), the escalation.
+  With a model the model words it and the harness checks it as in `converse`; refused or no model gives fixed
+  sentences, with the reason in `note`. The language follows the engineer's last message (or `arabic=`). A worded
+  reply is kept per run state in `.eng/run_replies/<id>.json`, so a redraw does not call the model again.
+- Lane 22, conversation as a partner (night item 3): the model is given the shipped workflows (name, title,
+  purpose) each turn and told to answer a request none covers in one plain sentence naming the nearest one; a
+  proposal naming a workflow that is not shipped is dropped, so the plain answer stands. Earlier facts come from the project
+  memory and count as 'engineer, turn N' sources after compaction too. Instructions version agent-3.
+- Lane 22, checklist C3 (cancel): a cancel is the harness's one stop, at the run's next safe point: the running step
+  finishes, nothing is undone, and the run can be resumed or left. `request_stop(CANCEL)` no longer refuses; the run
+  screen keeps one button worded as that stop, not a second one doing the same. A terminal cancel is not built.
+- Lane 22, checklist C2 (dry run): stays refused, in both languages, pointing to Trial on a copy. Building it needs a
+  permission mode that writes nothing, which the night's rule leaves out.
 
 Lane 15, Arabic terms (one Arabic term per concept across every screen; the owner may change any of them):
 

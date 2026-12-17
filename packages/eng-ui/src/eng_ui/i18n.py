@@ -188,6 +188,8 @@ LABELS: dict[str, dict[Lang, str]] = {
     "approval.on_models": {"ar": "على: {models}", "en": "On: {models}"},
     "answer.as": {"ar": "تجيب باسم {name}", "en": "Answering as {name}"},
     "answer.change": {"ar": "تغيير", "en": "change"},
+    "answer.who": {"ar": "باسم من أجيب؟", "en": "Who should I answer as?"},
+    "answer.name_required": {"ar": "اكتب الاسم أولًا", "en": "Enter your name first"},
     "run.started": {"ar": "البدء", "en": "Started"},
     "run.waiting_note": {"ar": "التشغيل ينتظر قرارك ليكمل", "en": "The run waits on your decision to go on"},
     "run.sign_off_note": {"ar": "التشغيل ينتظر توقيعك", "en": "The run waits on your sign-off"},

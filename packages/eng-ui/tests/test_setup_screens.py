@@ -370,6 +370,13 @@ async def test_profile_page(user: User, gateway: DemoGateway, ctx: UiContext) ->
     await user.should_see("Demo Engineer")  # the sidebar shows who signs
 
 
+async def test_the_sidebar_shows_no_name_label_when_the_profile_name_is_empty(user: User, gateway: DemoGateway) -> None:
+    assert gateway.profile().name == ""
+    await user.open("/")
+    await user.should_not_see("No name")
+    await user.should_not_see(marker="side-engineer")
+
+
 async def test_doctor_page(user: User) -> None:
     await user.open("/doctor")
     await user.should_see("The check has not run yet")

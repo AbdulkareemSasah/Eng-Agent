@@ -64,9 +64,15 @@ record exists (ADR-0019). Linking to the harness is a separate step, listed in
 ## Run it
 
 The short way (Windows): double-click `packages\eng-ui\eng-ui.cmd`. It syncs the locked environment and starts
-the app in a native window with no gateway option. The first time, the app asks for the workspace folder — the
-folder that holds `harness.toml` — and remembers it (`projects.json` in the app's own data folder), so later starts
-open there on their own. On that first screen you can also open the demo data instead.
+the app in a native window with no gateway option. The first time, pick any project folder (مجلد المشروع) on
+the first screen — an empty folder is fine, nothing is needed in it beforehand — and the app remembers it
+(`projects.json` in the app's own data folder), so later starts open there on their own. The app's own settings
+live in its data folder too: one `harness.toml` there, created with the harness defaults on first start and
+named to every gateway by `ENG_HARNESS_CONFIG`, so Settings reads and writes that file and never a
+`harness.toml` in a project folder. Your project's own files stay where they are; what the system writes for a
+project goes in its `.eng` working folder inside it. If the folder you picked already holds a `harness.toml`,
+Home offers once to import it into the app's settings (your file is left exactly as it is). Demo data is never
+offered on a screen; it is reachable only by the developer flag `--gateway demo`.
 
 The long way, by hand:
 
@@ -74,8 +80,8 @@ The long way, by hand:
 |---|---|
 | Native window (needs the `native` extra) | `uv run --locked --no-sync --package eng-ui --extra native eng-ui` |
 | In the browser on 127.0.0.1 | `uv run --package eng-ui eng-ui --browser` |
-| Demo data explicitly | add `--gateway demo` |
-| Harness explicitly | add `--gateway harness` (with no workspace folder it asks on the first screen) |
+| Demo data (developer flag only; no screen offers it) | add `--gateway demo` |
+| Harness explicitly | add `--gateway harness` (with no project folder it asks on the first screen) |
 | English labels | add `--lang en` (Arabic is the default and lays out right to left) |
 | Light mode | add `--theme light` (dark is the default; the switch in the sidebar changes it while running) |
 | Fixed port | add `--port 8765` (a free port is picked otherwise) |

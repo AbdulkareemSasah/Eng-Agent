@@ -10,6 +10,7 @@ from nicegui.testing.user_simulation import user_simulation
 
 from eng_ui.context import UiContext
 from eng_ui.demo import DemoGateway
+from eng_ui.gateway import AgentReply, GatewayError
 from eng_ui.screens.thread_cards import pending_cards, result_messages, run_progress, run_reply
 
 pytestmark = pytest.mark.anyio
@@ -113,6 +114,46 @@ async def test_a_data_request_is_answered_in_place_in_its_compact_form(gateway: 
     assert "inp-demo-1" not in detail.inputs
 
 
+def test_the_name_question_in_arabic() -> None:
+    ctx = UiContext(gateway=DemoGateway(), lang="ar")
+    assert ctx.tr("answer.who") == "باسم من أجيب؟"
+
+
+async def test_an_empty_profile_name_is_asked_once_in_the_thread(gateway: DemoGateway) -> None:
+    assert gateway.profile().name == ""
+    ctx = UiContext(gateway=gateway, lang="en")
+    assert ctx.engineer == ""
+    answered: list[int] = []
+
+    def root() -> None:
+        pending_cards(ctx, "run-demo-1", on_done=lambda: answered.append(1))
+
+    async with user_simulation(root=root) as user:
+        await user.open("/")
+        await user.should_see(marker="answer-name-card")
+        await user.should_see("Who should I answer as?")
+        await user.should_not_see("Answering as")
+        await user.should_not_see(marker="thread-input-inp-demo-1")
+        name = user.find(marker="answer-name-input").elements.pop()
+        assert isinstance(name, ui.input)
+        name.value = "New Engineer"
+        user.find(marker="answer-name-submit").click()
+        await user.should_not_see(marker="answer-name-card")
+        await user.should_see(marker="thread-input-inp-demo-1")
+        await user.should_see("Answering as New Engineer")
+        number = user.find(marker="ask-inp-demo-1-demo_value").elements.pop()
+        assert isinstance(number, ui.input)
+        number.value = "3"
+        user.find(marker="ask-inp-demo-1-demo_choice-demo-option-b").click()
+        user.find(marker="ask-inp-demo-1-submit").click()
+        await user.should_not_see(marker="thread-input-inp-demo-1")
+    assert gateway.profile().name == "New Engineer"
+    assert ctx.engineer == "New Engineer"
+    detail = gateway.run("run-demo-1")
+    assert detail is not None
+    assert "inp-demo-1" not in detail.inputs
+
+
 async def test_reject_in_the_reply_asks_for_the_reason_first(gateway: DemoGateway) -> None:
     run_id = _first(gateway, lambda r: bool((d := gateway.run(r)) and d.approvals))
     detail = gateway.run(run_id)
@@ -152,3 +193,51 @@ async def test_a_run_with_nothing_to_show_draws_no_result(gateway: DemoGateway) 
     async for user in _thread(gateway, run_id):
         await user.should_not_see(marker=f"thread-checks-{run_id}-0")
         await user.should_not_see(marker=f"thread-file-calc-note-{run_id}")
+
+
+async def test_the_runs_summary_from_the_gateway_is_the_replys_prose(
+    gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id = _first(gateway, lambda r: bool(gateway.run_engineering(r).verdicts))
+    summary = AgentReply(
+        understood="شغّلت تصميم الأعمدة على النموذج.",
+        result="13 تحققًا: 9 يحقق، 1 لا يحقق، 3 يحتاج المهندس.",
+        needs=("demo-CA1-S3: التسليح الطولي",),
+        next_step="راجع العمود demo-CA1-S3؟",
+    )
+    monkeypatch.setattr(gateway, "run_summary", lambda _run_id: summary)
+    ctx = UiContext(gateway=gateway, lang="ar")
+    async with user_simulation(root=lambda: run_reply(ctx, run_id)) as user:
+        await user.open("/")
+        await user.should_see(marker=f"reply-summary-{run_id}")
+        await user.should_see(summary.result)
+        await user.should_see(marker="agent-needs")
+        await user.should_see(marker="agent-next")
+        await user.should_see(marker=f"thread-progress-{run_id}")  # the activity stays below the prose
+        await user.should_not_see(marker=f"reply-intro-{run_id}")  # no fixed sentence beside the model's words
+
+
+async def test_without_a_summary_the_fixed_sentences_stand_in(gateway: DemoGateway) -> None:
+    run_id = _first(gateway, lambda r: bool(gateway.run_engineering(r).verdicts))
+    ctx = UiContext(gateway=gateway, lang="en")  # the demo refuses run_summary as not linked
+    async with user_simulation(root=lambda: run_reply(ctx, run_id)) as user:
+        await user.open("/")
+        await user.should_see(marker=f"reply-intro-{run_id}")
+        await user.should_see(marker=f"thread-checks-{run_id}-0")
+        await user.should_not_see(marker=f"reply-summary-refused-{run_id}")  # not linked is no refusal
+
+
+async def test_a_refused_summary_says_why_and_keeps_the_fixed_sentences(
+    gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id = _first(gateway, lambda r: bool(gateway.run_engineering(r).verdicts))
+
+    def refuse(_run_id: str) -> AgentReply:
+        raise GatewayError("the reply quoted a number the stored results do not hold")
+
+    monkeypatch.setattr(gateway, "run_summary", refuse)
+    ctx = UiContext(gateway=gateway, lang="en")
+    async with user_simulation(root=lambda: run_reply(ctx, run_id)) as user:
+        await user.open("/")
+        await user.should_see(marker=f"reply-intro-{run_id}")
+        await user.should_see("the stored results do not hold")

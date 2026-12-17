@@ -156,6 +156,8 @@ _RULES = """.eng-viewer { position: relative; overflow: hidden; height: 62vh; bo
   background: var(--eng-surface); }
 .eng-reply-prompt { background: var(--eng-surface-2); border-radius: 12px; padding: 12px 14px; }
 .eng-reply .eng-option { padding: 6px 10px; border-radius: 10px; }
+.eng-prewrap { white-space: pre-line; }
+.eng-quiet-list { padding-inline-start: 2px; }
 .eng-reply-icon { font-size: 16px; color: var(--eng-text-muted); }
 .eng-reply-link { font-size: 13px; }
 .eng-reply-indent { padding-inline-start: 14px; }
@@ -209,6 +211,7 @@ a { color: var(--eng-blue); text-decoration: none; }
 .eng-side-runs { min-height: 0; overflow-y: auto; flex: 1 1 auto; }
 /* the conversation: one reading column of normal width, as the desktop agent apps */
 .eng-thread { max-width: 760px; margin-inline: auto; padding-bottom: 96px; }
+.eng-thread .eng-reply { white-space: pre-line; }  /* the reply's parts, one per paragraph */
 .eng-bubble { background: var(--eng-surface-2); border-radius: 14px; padding: 8px 14px; max-width: 85%;
   white-space: pre-wrap; }
 .eng-question { border: 1px solid var(--eng-border); border-radius: 12px; padding: 12px 14px; }

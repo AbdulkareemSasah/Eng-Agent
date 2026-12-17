@@ -66,6 +66,9 @@ class NotLinkedGateway:
     def workspace(self) -> str:
         raise not_linked("workspace")
 
+    def workspace_fallback_reason(self) -> str:
+        return ""
+
     def workflows(self) -> Sequence[WorkflowOption]:
         raise not_linked("workflows")
 
@@ -121,6 +124,9 @@ class NotLinkedGateway:
 
     def deliver(self, draft_name: str, target: str) -> str:
         raise not_linked("deliver")
+
+    def run_summary(self, run_id: str) -> AgentReply:
+        raise not_linked("run_summary")
 
     def start_refusal(
         self,
