@@ -18,7 +18,7 @@ import asyncio
 import hashlib
 import json
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -27,6 +27,7 @@ from typing import Any, Protocol
 from eng_contract.store import Workspace
 from pydantic import BaseModel, ConfigDict, Field
 
+from eng_harness import runs
 from eng_harness.agent import _readers as readers
 from eng_harness.agent._errors import ReadRefusedError
 from eng_harness.agent._memory import (
@@ -121,6 +122,7 @@ class AgentTurn:
     proposal: RunSetupProposal | None
     by_model: bool
     note: str = ""
+    to_open: tuple[str, ...] = ()  # model files the model asked to read: the thread offers to open each (one click)
 
 
 @dataclass(frozen=True)
@@ -159,6 +161,7 @@ class _Reads:
     calls: list[dict[str, Any]] = field(default_factory=list)
     summarised: dict[str, str] = field(default_factory=dict)
     drafts: list[Path] = field(default_factory=list)
+    to_open: list[str] = field(default_factory=list)
 
     def take(self, tool: str, path: str, level: str, source: str, produce: Callable[[], str]) -> str:
         record: dict[str, Any] = {"tool": tool, "path": path, "level": level}
@@ -197,6 +200,7 @@ def converse(
     budget_chars: int = BUDGET_CHARS,
     model: Callable[[], TurnModel | str] | None = None,
     images: bool = False,
+    open_models: Collection[str] = (),
 ) -> AgentTurn:
     """Answer one message of the conversation `conversation_id` about the project in `project_folder`.
 
@@ -216,23 +220,31 @@ def converse(
         "budget_chars": budget_chars,
     }
     built = model() if model is not None else _default_model(services, config)
+    arabic = bool(_ARABIC.search(text))
     raw: dict[str, Any] | None = None
     if isinstance(built, str):
-        reply = _no_model(services, config, workspace, project_folder, text, turn_id, built)
+        reply = _no_model(services, config, workspace, project_folder, text, turn_id, _said(built, arabic=arabic))
     else:
         try:
-            draft = _ask(built, user, _tools(reads, entries, images=images))
+            opener = _ModelOpener(services, config, workspace, project_folder, frozenset(open_models))
+            draft = _ask(built, user, _tools(reads, entries, images=images, opener=opener))
         except ProviderError as error:
-            note = f"The language model's answer could not be used ({error.code.value}); ask again."
-            reply = _reply(turn_id, reads, note=note, needs=("Ask again",))
+            note = (
+                f"تعذّر استخدام إجابة النموذج اللغوي ({error.code.value})؛ اسأل مرة أخرى."
+                if arabic
+                else f"The language model's answer could not be used ({error.code.value}); ask again."
+            )
+            reply = _reply(turn_id, reads, note=note, needs=(_said("Ask again", arabic=arabic),))
         else:
             raw = draft.model_dump()
-            reply = _checked(draft, reads, memory, number, text, workspace, services, config, project_folder, turn_id)
+            reply = _checked(
+                draft, reads, memory, number, text, workspace, services, config, project_folder, turn_id, arabic=arabic
+            )
     wrote = _remember(project_folder, conversation_id, memory, number, text, reply, reads, raw, context)
     return AgentTurn(
         turn_id=reply.turn_id, understood=reply.understood, result=reply.result, sources=reply.sources,
         needs=reply.needs, wrote=wrote, next_step=reply.next_step, read=reply.read, unread=reply.unread,
-        proposal=reply.proposal, by_model=reply.by_model, note=reply.note,
+        proposal=reply.proposal, by_model=reply.by_model, note=reply.note, to_open=tuple(dict.fromkeys(reads.to_open)),
     )  # fmt: skip
 
 
@@ -271,7 +283,9 @@ def _assemble(memory: ProjectMemory, entries: Sequence[readers.FileEntry], numbe
     )
 
 
-def _tools(reads: _Reads, entries: Sequence[readers.FileEntry], *, images: bool) -> list[Callable[..., object]]:
+def _tools(
+    reads: _Reads, entries: Sequence[readers.FileEntry], *, images: bool, opener: _ModelOpener
+) -> list[Callable[..., object]]:
     folder = reads.folder
 
     def list_files() -> str:
@@ -336,7 +350,26 @@ def _tools(reads: _Reads, entries: Sequence[readers.FileEntry], *, images: bool)
         )
         return [f"[source: file {path} image]", shown]
 
-    tools: list[Callable[..., object]] = [list_files, summary, read_part, read_full, write_draft, view_image]
+    def read_model(path: str) -> str:
+        """Read a model file's state (stories, frames, areas, loads, ...) through its program, on a working copy.
+        Only for a model the request concerns. The engineer confirms opening a model first; until then it is listed
+        but not opened, and you ask them to confirm."""
+        if path not in opener.confirmed:
+            reads.to_open.append(path)
+            reads.unread.append(f"{path} (model): listed, not opened; the engineer has not confirmed opening it")
+            reads.calls.append({"tool": "read_model", "path": path, "refused": "not confirmed"})
+            return "Not opened: the model is listed but not opened. Ask the engineer to confirm opening it."
+        return reads.take("read_model", path, "model state", f"model {path} state", lambda: opener.read(path))
+
+    tools: list[Callable[..., object]] = [
+        list_files,
+        summary,
+        read_part,
+        read_full,
+        write_draft,
+        view_image,
+        read_model,
+    ]
     return tools
 
 
@@ -382,7 +415,7 @@ def _no_model(
 
 def _checked(
     draft: _Reply, reads: _Reads, memory: ProjectMemory, number: int, text: str, workspace: Workspace,
-    services: RunServices, config: HarnessConfig, folder: Path, turn_id: str,
+    services: RunServices, config: HarnessConfig, folder: Path, turn_id: str, *, arabic: bool = False,
 ) -> _Draft:  # fmt: skip
     """The draft as the reply, or a refusal saying which value or claim the records do not hold."""
     said = {f"engineer, turn {q.turn}": q.text for q in memory.facts} | {f"engineer, turn {number}": text}
@@ -401,10 +434,13 @@ def _checked(
     recorded = {listing.run_id for listing in list_runs(workspace)}
     problems += [f"{run} is not a run of this project" for run in _RUN_ID.findall(draft.result) if run not in recorded]
     if problems:
-        note = "The model's answer was not used because it does not match what was read: " + "; ".join(problems[:5])
-        return _reply(
-            turn_id, reads, understood=draft.understood, needs=("Ask again, or name the file that holds it",), note=note
+        lead = (
+            "لم تُستخدم إجابة النموذج لأنها لا تطابق ما قُرئ: "
+            if arabic
+            else ("The model's answer was not used because it does not match what was read: ")
         )
+        needs = (_said("Ask again, or name the file that holds it", arabic=arabic),)
+        return _reply(turn_id, reads, understood=draft.understood, needs=needs, note=lead + "; ".join(problems[:5]))
     proposal = None
     if draft.propose:
         answers = {k: v for k, v in (("workflow", draft.workflow), ("model_file", draft.model_file)) if v}
@@ -455,7 +491,7 @@ def _remember(
     folder: Path, conversation_id: str, memory: ProjectMemory, number: int, text: str, reply: _Draft, reads: _Reads,
     raw: Mapping[str, Any] | None, context: Mapping[str, Any],
 ) -> tuple[str, ...]:  # fmt: skip
-    """Update the memory and append the turn to the conversation journal; returns the files written."""
+    """Update the memory and append the turn to the conversation journal; returns the drafts the turn wrote."""
     at = now()
     files = dict(memory.files) | {path: text_.split(".")[0][:200] for path, text_ in reads.summarised.items()}
     updated = compacted(
@@ -469,7 +505,7 @@ def _remember(
             earlier=memory.earlier,
         )
     )
-    memory_file = save_memory(folder, updated)
+    save_memory(folder, updated)
     journal = folder / ENG_DIR / "conversations" / f"{_safe(conversation_id)}.jsonl"
     journal.parent.mkdir(parents=True, exist_ok=True)
     shown = {k: v for k, v in asdict(reply).items() if k != "proposal"}
@@ -479,9 +515,8 @@ def _remember(
     }  # fmt: skip
     with journal.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-    summaries = [folder / ENG_DIR / "summaries" for _ in reads.summarised][:1]
-    written = [*reads.drafts, memory_file, journal, *summaries]
-    return tuple(p.relative_to(folder).as_posix() for p in written)
+    # the system's own bookkeeping (memory, journal, summaries) is not something the engineer asked for
+    return tuple(p.relative_to(folder).as_posix() for p in reads.drafts)
 
 
 def _safe(conversation_id: str) -> str:
@@ -557,3 +592,85 @@ def deliver(project_folder: Path, draft: str, target: str, *, replace: bool = Fa
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(source.read_bytes())
     return destination
+
+
+_ADAPTER_OF_SUFFIX = {".edb": ("etabs-mcp", "sasaah-csi-mcp"), ".fdb": ("safe-mcp",)}
+
+
+class _Silent:
+    """Engineer ports for a read run: it asks nothing; anything it would ask leaves the run paused, never answered."""
+
+    async def present(self, request: object) -> None:
+        return None
+
+    async def answer(self, request_id: str, *, wait: bool) -> None:
+        return None
+
+
+@dataclass(frozen=True)
+class _ModelOpener:
+    """Reads a model's state by running `read_model_state` through the engine (host lock, working copy, journal)."""
+
+    services: RunServices
+    config: HarnessConfig
+    workspace: Workspace
+    folder: Path
+    confirmed: frozenset[str]
+
+    def read(self, relative: str) -> str:
+        path = readers.resolve(self.folder, relative)
+        adapter = self._adapter(path)
+        request = runs.StartRequest(
+            "read_model_state", runs.PermissionMode.WORK_ON_COPY, runs.RunClass.TRIAL,
+            input={"model": str(path), "adapter": adapter},
+        )  # fmt: skip
+        ports = runs.EngineerPorts(approvals=_Silent(), inputs=_Silent())
+        try:
+            result = runs.start_run(self.services, self.config, self.workspace, request, ports, report=False)
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as refused:
+            raise ReadRefusedError(f"the model could not be opened: {refused}") from None
+        outcome = result.outcome
+        if outcome.status is not runs.RunStatus.COMPLETED or outcome.output is None:
+            raise ReadRefusedError(f"the read run {outcome.run_id} ended {outcome.status.value}; nothing was read")
+        store = runs.open_store(self.services, self.workspace)
+        parts = getattr(outcome.output, "parts", {})
+        lines = [f"run {outcome.run_id} read {relative} through {adapter} on a working copy"]
+        lines += [f"{name}: {_count(store, ref)}" for name, ref in sorted(parts.items())]
+        return "\n".join(lines)
+
+    def _adapter(self, path: Path) -> str:
+        wanted = _ADAPTER_OF_SUFFIX.get(path.suffix.lower(), ())
+        configured = {str(section.get("adapter", "")) for section in self.config.servers.values()}
+        found = next((adapter for adapter in wanted if adapter in configured), None)
+        if found is None:
+            raise ReadRefusedError(f"no server in harness.toml reads {path.suffix} models")
+        return found
+
+
+def _count(store: Any, ref: str) -> str:
+    """How many items a stored part holds (its list, or the first list it holds), as the store has it."""
+    try:
+        value = store.payload(ref.partition("#")[0])
+    except KeyError, ValueError, runs.ContractError:
+        return "not readable"
+    if isinstance(value, dict):
+        value = next((v for v in value.values() if isinstance(v, list)), value)
+    return f"{len(value)} items" if isinstance(value, list | dict) else str(value)
+
+
+_ARABIC = re.compile(r"[؀-ۿ]")
+_ARABIC_SAID = {
+    "No language model is set up (Settings, Model providers), so the run's questions are asked instead.": (
+        "لا يوجد نموذج لغوي مُعدّ (الإعدادات، مزوّدو النماذج)، لذلك تُطرح أسئلة التشغيل بدلاً من ذلك."
+    ),
+    "Only models on this computer may be used (local only), so the run's questions are asked instead.": (
+        "لا تُستخدم إلا النماذج الموجودة على هذا الحاسوب (محلي فقط)، لذلك تُطرح أسئلة التشغيل بدلاً من ذلك."
+    ),
+    "Ask again": "اسأل مرة أخرى",
+    "Ask again, or name the file that holds it": "اسأل مرة أخرى، أو سمِّ الملف الذي يحويه",
+}
+
+
+def _said(english: str, *, arabic: bool) -> str:
+    """A fixed sentence of the turn in the engineer's language (Arabic when the message is Arabic)."""
+    return _ARABIC_SAID.get(english, english) if arabic else english

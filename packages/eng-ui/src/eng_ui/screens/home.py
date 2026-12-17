@@ -20,10 +20,13 @@ from eng_ui.screens._common import (
     note,
     open_rows,
     page_header,
+    project_title,
+    run_title,
     section,
     stamp,
     state_badge,
     table,
+    workflow_title,
 )
 
 
@@ -48,7 +51,11 @@ def _new_run_card(ctx: UiContext, active: ProjectView | None) -> None:
         ui.label(ctx.tr("nav.new_run")).classes("eng-h2")
         ui.label(ctx.tr("home.nothing_pending")).classes("eng-small eng-muted")
         workflow = (
-            ui.select({k: w.title for k, w in flows.items()}, label=ctx.tr("setup.workflow"), value=first or None)
+            ui.select(
+                {k: workflow_title(ctx, w) for k, w in flows.items()},
+                label=ctx.tr("setup.workflow"),
+                value=first or None,
+            )
             .props("outlined")
             .classes("w-full")
             .mark("home-workflow")
@@ -157,7 +164,7 @@ def _project_banner(ctx: UiContext, active: ProjectView | None) -> None:
     else:
         with ui.row().classes("w-full items-center no-wrap gap-2 q-mb-md").mark("home-project"):
             ui.icon("folder_special").classes("eng-muted")
-            ui.label(ctx.tr("home.in_project", name=active.name)).classes("eng-body")
+            ui.label(ctx.tr("home.in_project", name=project_title(active))).classes("eng-body")
             button(ctx.tr("projects.files"), kind="ghost", small=True, on_click=go(f"/projects/{active.project_id}"))
 
 
@@ -170,7 +177,7 @@ def _interrupted(ctx: UiContext, stopped: list[RunSummary]) -> None:
                 ui.label(ctx.tr("home.interrupted_hint")).classes("eng-small eng-muted")
         for r in stopped:
             with ui.row().classes("w-full items-center no-wrap gap-2"):
-                ui.label(r.title).classes("eng-body col ellipsis")
+                ui.label(run_title(ctx, r)).classes("eng-body col ellipsis")
                 button(ctx.tr("home.recover"), kind="secondary", small=True, on_click=go(f"/runs/{r.run_id}")).mark(
                     f"recover-{r.run_id}"
                 )
@@ -194,7 +201,7 @@ def _pending(ctx: UiContext, waiting: list[RunSummary]) -> None:
             with card().classes("eng-pending-card"):
                 with ui.row().classes("w-full items-start justify-between no-wrap"):
                     with ui.column().classes("gap-1"):
-                        ui.label(r.title).classes("eng-h2")
+                        ui.label(run_title(ctx, r)).classes("eng-h2")
                         ui.label(r.model_file).classes("eng-mono eng-muted")
                     state_badge(ctx, r.state.value)
                 ui.label(ctx.tr("home.pending_count", n=r.pending)).classes("eng-small eng-muted")
@@ -243,7 +250,7 @@ def _runs_strip(ctx: UiContext, runs: list[RunSummary]) -> None:
     rows: list[dict[str, object]] = [
         {
             "run_id": r.run_id,
-            "title": r.title,
+            "title": run_title(ctx, r),
             "state": ctx.tr(f"state.{r.state.value}"),
             "state_key": r.state.value,
             "started": stamp(r.started_at),

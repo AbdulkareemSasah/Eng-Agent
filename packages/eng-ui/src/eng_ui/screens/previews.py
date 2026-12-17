@@ -18,7 +18,7 @@ from nicegui import ui
 from eng_ui import theme
 from eng_ui.context import UiContext
 from eng_ui.gateway import GatewayError, HarnessGateway, Preview, PreviewKind, PreviewSummary, RunDetail, Segment
-from eng_ui.screens._common import badge, button, card, clickable, empty, go, mono, page_header, stamp
+from eng_ui.screens._common import badge, button, card, clickable, empty, go, mono, page_header, run_title, stamp
 from eng_ui.screens.run_engineering import NEAR_LIMIT, ratio_state
 
 PREVIEW_URL = "/eng-preview"
@@ -341,7 +341,8 @@ def run_outputs(ctx: UiContext, run_id: str) -> RunOutputs | None:
         previews = ()
     if not (report or calc_note or schedule or quantities or previews):
         return None
-    words = " ".join((detail.summary.title, *(p.title for p in previews))).lower()
+    s = detail.summary
+    words = " ".join((s.title, s.title_en, s.title_ar, s.workflow_id, *(p.title for p in previews))).lower()
     return RunOutputs(detail, report, calc_note, schedule, quantities, previews, words)
 
 
@@ -349,7 +350,7 @@ def result_group(ctx: UiContext, group: RunOutputs) -> None:
     s = group.detail.summary
     with card().classes("w-full gap-3 q-mb-md").mark(f"results-run-{s.run_id}"):
         with ui.row().classes("w-full items-center no-wrap gap-2"):
-            ui.link(s.title, f"/runs/{s.run_id}").classes("eng-h2 col").mark(f"results-open-{s.run_id}")
+            ui.link(run_title(ctx, s), f"/runs/{s.run_id}").classes("eng-h2 col").mark(f"results-open-{s.run_id}")
             badge(ctx.tr(f"state.{s.state.value}"), s.state.value)
             if group.detail.draft:
                 badge(ctx.tr("run.draft"), "waiting")

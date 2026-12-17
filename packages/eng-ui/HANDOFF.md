@@ -234,8 +234,29 @@ the owner may reverse it.
   is refused; its key is stored under a `key_ref` named after the provider, only in the credential store.
 - Moving a provider between roles: allowed into a free role only. A language model needs an output token limit, so a
   decision provider without one is refused rather than given an invented limit; the limit is dropped on the way back.
+- Decided for v1, owner may change — Ready-made providers (lane 18 P1): Settings > Model providers starts with
+  presets already set up — Anthropic first, then OpenAI, OpenRouter, DeepSeek, Google Gemini, xAI, Mistral and
+  Groq — each prefilled with its base URL, API style, request timeout and how its key authenticates (the facts
+  are copied to `docs/provider-apis.md` with their source URLs), plus one Custom entry (مخصص) with today's full
+  form. The engineer only pastes the key, which goes only to the Windows credential store; the preset picker is
+  at the top of the Add provider page, model ids and raw URLs stay behind Details, and no model id is in code,
+  defaults or tests outside fake transports and the demo's marked demo list.
+- Decided for v1, owner may change — Model listing (lane 18 P1): after the key, the app fetches the models the
+  key can use from the provider's own listing endpoint (the harness catalog's `list_models`, Anthropic paginated
+  by `has_more`/`last_id`); the list is cached for a few minutes per provider and Refresh fetches it again. A
+  refusal or an unreachable endpoint comes back in words (a fixed code, no remote text), never a crash; a
+  provider whose listing endpoint the docs do not give (xAI) is tried at its OpenAI-compatible `/models` and
+  refused in words when that fails.
+- Decided for v1, owner may change — Reasoning levels (lane 18 P1): Anthropic, OpenRouter and DeepSeek report
+  thinking/reasoning levels per model in the listing; OpenAI, Google Gemini, xAI, Mistral and Groq do not, so
+  the screen offers each one's documented levels, marked as documented (the provider may refuse some, and the
+  refusal comes back in words). The chosen level is saved as `[providers.llm] reasoning_effort` and sent as
+  Anthropic adaptive thinking with `output_config.effort`, as `reasoning_effort` for the OpenAI style, or as
+  OpenRouter's `reasoning: {effort}` form; unset sends nothing new. No model is preselected unless the endpoint
+  itself marks one recommended (Anthropic marks none, so none is preselected there).
 - The Anthropic-compatible style: refused with the way to reach it. The harness speaks the OpenAI-compatible style
   only; Anthropic also serves that style at https://api.anthropic.com/v1/. A Messages-API client is for after v1.
+  (Superseded for the language-model role by lane 22 and, for the preset flow, lane 18 P1 above.)
 - The run screen's "Servers" strip (shown only when the run has servers) carries one chip per `[servers.<name>]`
   section the run spans, naming the section and its adapter; the linked gateway keeps the sections whose
   `host_key` the journal names (a tool step or a `model_bound`), or every section when none appears.
@@ -384,7 +405,7 @@ Before your first run, mind this:
 
 ## The linked gateway, method by method
 
-95 served, 3 refused in words, 0 not linked (of 98); the item is docs/linking.md's.
+97 served, 3 refused in words, 0 not linked (of 100); the item is docs/linking.md's.
 
 | Method | Item | Linked | Note |
 |---|---|---|---|
@@ -439,11 +460,13 @@ Before your first run, mind this:
 | `notify_prefs` | 8 | served |  |
 | `set_notify_prefs` | 8 | served |  |
 | `providers` | 4 | served | whether a key is set (key_status), never the key |
-| `save_provider` | 4, 5 | served | edits a provider, or adds one to a free role; an Anthropic-compatible provider writes `style = "anthropic"`, an OpenAI-compatible one writes `style` only when the table already has one |
+| `save_provider` | 4, 5 | served | edits a provider, or adds one to a free role; an Anthropic-compatible provider writes `style = "anthropic"`, an OpenAI-compatible one writes `style` only when the table already has one; a language-model draft's `reasoning_effort` writes `[providers.llm] reasoning_effort` |
 | `remove_provider` | 4 | served |  |
 | `set_key` | 4 | served |  |
 | `delete_key` | 4 | served |  |
-| `test_provider` | 4 | served | the linked check (`check_providers`) for every kind, Anthropic-compatible included |
+| `test_provider` | 4 | served | the linked check (`check_providers`) for every kind, Anthropic-compatible included; a preset not yet saved is tested by listing its models with the stored key |
+| `provider_presets` | 4 | served | the harness catalog's ready-made providers, Anthropic first; the demo mirrors the same table |
+| `list_provider_models` | 4 | served | the provider's own listing endpoint with the stored key, cached a few minutes per provider; Refresh bypasses the cache; a refusal comes back in words |
 | `decisions` | 4 | served | shows `decisions.wire_not_built` when linked (`decision_wire_built` is False) |
 | `assign_role` | 4 | served | moves a provider to a free role; a taken role, or a language model without a token limit, refused in words |
 | `set_local_only` | 4 | served |  |
@@ -593,6 +616,11 @@ Lane 15 choices (projects and setup):
   etabs-mcp, safe-mcp and sap2000-mcp; the `toolsets` key for revit-mcp and idea-statica-mcp); `core` always
   stays on, the configuration's own refusals still refuse (for example no `plans` on etabs-mcp), and a server
   with no toolsets setting keeps its refusal in words.
+- Lane 22, conversation model read: the agent's `read_model` tool reads a model (.edb, .fdb) only through the
+  `read_model_state` workflow, a trial run in "work on a copy" mode through the engine (host lock, working copy,
+  journal), with the first configured server among etabs-mcp/sasaah-csi-mcp (.edb) or safe-mcp (.fdb). It opens a
+  model only when it is in `converse(..., open_models=...)`; otherwise the reply lists it in `to_open` and says it is
+  listed but not opened. The thread shows one "Open" click per `to_open` entry and resends the turn with it confirmed.
 
 Lane 15, Arabic terms (one Arabic term per concept across every screen; the owner may change any of them):
 

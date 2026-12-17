@@ -35,6 +35,8 @@ from eng_ui.screens._common import (
     go,
     linked_or_note,
     note,
+    project_title,
+    run_title,
     serves,
 )
 from eng_ui.screens.approval import approval, sign_off
@@ -318,7 +320,7 @@ def _run_item(ctx: UiContext, run: RunSummary, current: str) -> None:
         .mark(f"session-{run.run_id}"),
         go(path),
     ):
-        ui.label(run.title).classes("eng-body ellipsis")
+        ui.label(run_title(ctx, run)).classes("eng-body ellipsis")
         with ui.row().classes("items-center gap-2 no-wrap"):
             if run.pending:
                 ui.element("span").classes("eng-dot is-waiting")
@@ -397,9 +399,11 @@ def _project_switch(ctx: UiContext) -> None:
     switch = (
         ui.button(icon="folder").props("flat no-caps dense").classes("eng-project-switch eng-muted").mark("top-project")
     )
-    switch.props["aria-label"] = ctx.tr("top.project", name=active.name) if active else ctx.tr("projects.none_open")
+    switch.props["aria-label"] = (
+        ctx.tr("top.project", name=project_title(active)) if active else ctx.tr("projects.none_open")
+    )
     with switch:
-        ui.label(active.name if active else ctx.tr("projects.none_open")).classes("eng-body ellipsis q-mx-xs")
+        ui.label(project_title(active) if active else ctx.tr("projects.none_open")).classes("eng-body ellipsis q-mx-xs")
         with ui.menu().classes("eng-menu"):
             if active is not None:  # the folder is detail: in the menu, not in the bar
                 ui.label(active.folder).classes("eng-mono eng-small eng-subtle q-px-md q-py-xs").mark("top-workspace")
@@ -409,7 +413,9 @@ def _project_switch(ctx: UiContext) -> None:
                 def pick(project_id: str = p.project_id) -> None:
                     act(ctx, lambda: gw.open_project(project_id), go(f"/projects/{project_id}"))
 
-                ui.menu_item(p.name + ("  ✓" if p.active else ""), on_click=pick).mark(f"top-project-{p.project_id}")
+                ui.menu_item(project_title(p) + ("  ✓" if p.active else ""), on_click=pick).mark(
+                    f"top-project-{p.project_id}"
+                )
             ui.separator()
             ui.menu_item(ctx.tr("projects.new"), on_click=go("/projects/new")).mark("top-project-new")
             ui.menu_item(ctx.tr("projects.all"), on_click=go("/projects")).mark("top-projects")

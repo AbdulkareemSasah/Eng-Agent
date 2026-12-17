@@ -63,7 +63,7 @@ class Palette:
         self._draw()
 
     def hits(self) -> list[Hit]:
-        return search(self.ctx.gateway, self.ctx.tr, self.query)
+        return search(self.ctx.gateway, self.ctx.tr, self.query, lang=self.ctx.lang)
 
     def _draw(self) -> None:
         self.results.clear()

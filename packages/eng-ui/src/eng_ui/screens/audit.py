@@ -10,7 +10,7 @@ from nicegui import ui
 
 from eng_ui.context import UiContext
 from eng_ui.gateway import AuditEntry
-from eng_ui.screens._common import badge_column, button, empty, page_header, stamp, table
+from eng_ui.screens._common import badge_column, button, empty, page_header, run_title, stamp, table
 
 
 def to_csv(entries: Sequence[AuditEntry]) -> str:
@@ -53,7 +53,7 @@ def audit(ctx: UiContext) -> None:
     @ui.refreshable
     def view() -> None:
         with ui.row().classes("gap-2 q-mb-md").mark("audit-filter"):
-            for run_id, label in (("", ctx.tr("audit.all")), *((r.run_id, r.title) for r in gw.runs())):
+            for run_id, label in (("", ctx.tr("audit.all")), *((r.run_id, run_title(ctx, r)) for r in gw.runs())):
                 ui.button(label, on_click=picker("run", run_id), color=None).props("unelevated no-caps").classes(
                     "eng-pill" + (" is-active" if chosen["run"] == run_id else "")
                 )
@@ -64,7 +64,8 @@ def audit(ctx: UiContext) -> None:
                     "eng-pill" + (" is-active" if chosen["source"] == source else "")
                 ).mark(f"source-{source or 'all'}")
         entries = visible()
-        titles = {r.run_id: r.title for r in gw.runs()}  # a run is named by its title; the id stays in search and CSV
+        # a run is named by its title; the id stays in search and CSV
+        titles = {r.run_id: run_title(ctx, r) for r in gw.runs()}
         if not entries:
             empty(ctx.tr("audit.empty"))
             return
@@ -72,7 +73,7 @@ def audit(ctx: UiContext) -> None:
             {
                 "i": i,
                 "at": stamp(e.at),
-                "run": titles.get(e.run_id, e.run_id) if e.run_id else "-",
+                "run": titles.get(e.run_id, ctx.tr("notices.run")) if e.run_id else "-",
                 "run_id": e.run_id,  # kept in the row's data, not shown
                 "source": e.source,
                 "source_key": "idle" if e.source == "journal" else "info",
