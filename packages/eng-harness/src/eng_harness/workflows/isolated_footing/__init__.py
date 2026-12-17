@@ -16,12 +16,12 @@ from typing import Any
 
 from eng_contract.quantity import Quantity
 from eng_contract.refs import Ref
-from eng_contract.verdicts import VerdictStatus
 from pydantic import BaseModel, ConfigDict, Field
 
 from eng_harness.block import FieldSpec, ModelFile, workflow
-from eng_harness.ctx import ApprovalKind, Preview, PreviewItem
+from eng_harness.ctx import ApprovalKind
 from eng_harness.errors import NotImplementedGap
+from eng_harness.workflows._sign_off import sign_off_preview
 from eng_harness.workflows.isolated_footing._block import (
     CHECK_BASE_IDS,
     DesignIsolatedFootingInput,
@@ -199,7 +199,6 @@ class FootingCases(_Model):
     s: Quantity
 
 
-_OK = (VerdictStatus.PASS, VerdictStatus.NOT_APPLICABLE)
 """Verdicts that need no exception item on the sign-off preview."""
 
 
@@ -228,7 +227,7 @@ async def _verdict_sets(ctx: Any, refs: list[Ref]) -> list[tuple[Ref, list[Any]]
 
 @workflow(
     name="isolated_footing_design",
-    version=3,
+    version=4,
     description="Design isolated footings under the columns of an analysed ETABS model: size, check, decide, schedule.",
     min_server_builds={"etabs_mcp": ETABS_BUILD, "safe_mcp": SAFE_BUILD},
     basis_fields=BASIS_FIELDS,
@@ -366,27 +365,24 @@ async def isolated_footing_design(ctx: Any, inp: FootingInput) -> FootingOutput:
             safe_reason=safe_reason,
             safe_warnings=safe_warnings,
         )
-    items: list[PreviewItem] = []
-    for label, ref in (("Footing schedule", schedule), ("Footing design", out.design), ("Footing status", out.status)):
-        if ref is not None:
-            items.append(PreviewItem(id=f"out_{len(items)}", label=label, refs=(ref,)))
-    found: list[str] = []
-    for _, verdicts in await _verdict_sets(ctx, list(out.verdict_sets)):
-        for verdict in verdicts:
-            if VerdictStatus(verdict["status"]) in _OK:
-                continue
-            found.append(str(verdict["status"]))
-            subject = verdict["subject"]
-            items.append(
-                PreviewItem(
-                    id=f"exc_{len(found)}",
-                    label=f"{subject['kind']} {subject['id']} {verdict['check_id']} {verdict['status']}",
-                    refs=(),
-                )
-            )
-    approval = await ctx.approve(
-        "Sign off the footing design", Preview(items=tuple(items), diff_ref=None, models=()), kind=ApprovalKind.SIGN_OFF
+    outputs = [
+        (label, ref)
+        for label, ref in (
+            ("Footing schedule", schedule),
+            ("Footing design", out.design),
+            ("Footing status", out.status),
+        )
+        if ref is not None
+    ]
+    review_counts = ", ".join(f"{status} {len(footings)}" for status, footings in sorted(counts.items()))
+    shown = await sign_off_preview(
+        ctx,
+        outputs=outputs,
+        outcome=f"Review accepted; footings by status: {review_counts}",
+        outcome_refs=tuple(ref for ref in (out.status,) if ref is not None),
+        verdict_results=list(out.verdict_sets),
     )
+    approval = await ctx.approve("Sign off the footing design", shown, kind=ApprovalKind.SIGN_OFF)
     return FootingOutput(
         schedule=schedule,
         verdict_sets=list(out.verdict_sets),

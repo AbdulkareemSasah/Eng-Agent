@@ -24,7 +24,10 @@ def test_revit_workflow_definition() -> None:
     from eng_harness.workflows.isolated_footing import ETABS_BUILD
 
     assert isinstance(column_revit_update, WorkflowDef)
-    assert (column_revit_update.name, column_revit_update.version) == ("column_revit_update", 3)
+    assert (column_revit_update.name, column_revit_update.version) == (
+        "column_revit_update",
+        4,
+    )
     assert tuple((f.path, f.kind, f.unit) for f in column_revit_update.basis_fields) == SPEC_FIELDS
     assert column_revit_update.required_basis == tuple(path for path, _, _ in SPEC_FIELDS)
     assert all(f.required and f.min is None and f.max is None for f in column_revit_update.basis_fields)
@@ -42,5 +45,5 @@ def test_revit_workflow_definition() -> None:
     import eng_harness.block as block_module
 
     lock = load_lock(Path(block_module.__file__).resolve().parent / "blocks.lock.json")
-    assert ("column_revit_update", 3) in [(e["name"], e["version"]) for e in lock]
+    assert ("column_revit_update", 4) in [(e["name"], e["version"]) for e in lock]
     assert "column_revit_update" in {b.name for b in discover().blocks}

@@ -264,6 +264,27 @@ def test_review_accept_signs(tmp_path: Path) -> None:
     assert list(exc) == ["exc_1"]
     assert "bearing_pressure_service" in exc["exc_1"]["label"]
     assert exc["exc_1"]["label"].endswith("FAIL")
+    # Lane 22, decision 9 (spec 0006 4.4.6): the outcome, the counts of stored verdicts and a ref per exception.
+    ids = [item["id"] for item in entries]
+    assert ids.index("outcome") == ids.index("verdict_counts") - 1 < ids.index("exc_1")
+    assert items["outcome"]["label"] == "Review accepted; footings by status: PASSED 1"
+    set_refs = [ref.ref for ref in out.verdict_sets]
+    assert items["verdict_counts"]["refs"] == [{"$ref": ref} for ref in set_refs]
+    stored = [(ref, cast(list[dict[str, Any]], stand.store.payload(ref)["verdicts"])) for ref in set_refs]
+    statuses = [verdict["status"] for _, verdicts in stored for verdict in verdicts]
+    counted = ", ".join(
+        f"{status} {statuses.count(status)}" for status in ("PASS", "FAIL", "NOT_APPLICABLE", "NEEDS_ENGINEER", "ERROR")
+    )
+    assert items["verdict_counts"]["label"] == f"Verdicts by status: {counted}"
+    ref, index, verdict = next(
+        (ref, i, v)
+        for ref, verdicts in stored
+        for i, v in enumerate(verdicts)
+        if v["status"] not in ("PASS", "NOT_APPLICABLE")
+    )
+    trace = verdict.get("trace_ref")
+    expected = f"{ref}#/verdicts/{index}" if trace is None else (f"{ref}{trace}" if trace.startswith("#") else trace)
+    assert exc["exc_1"]["refs"] == [{"$ref": expected}]
 
 
 def test_review_reject_skips_sign_off(tmp_path: Path) -> None:
