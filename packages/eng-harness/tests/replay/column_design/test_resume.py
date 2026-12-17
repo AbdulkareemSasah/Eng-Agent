@@ -32,7 +32,7 @@ import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 from eng_contract.store import ResultStore
@@ -342,7 +342,7 @@ def test_restored_expectation_only_adjusts_a_restored_case(tmp_path: Path) -> No
     def event(seq: int, kind: EventType, path: str | None, attempt: int | None, payload: Any) -> ev.Event:
         return ev.Event(seq=seq, type=kind, path=path, attempt=attempt, at=at, payload=payload)
 
-    def tool(name: str, action: str, op: str) -> ev.StepStarted:
+    def tool(name: str, action: Literal["analysis", "design"], op: str) -> ev.StepStarted:
         return ev.StepStarted(
             kind="tool", name=name, args={"model": "m@copy"}, args_sha256="a" * 64, effect="write",
             action=action, model_key="m@copy", op_id=op,

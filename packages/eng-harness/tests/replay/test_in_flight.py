@@ -11,7 +11,7 @@ rig's port-call log show what the resume asked of the ports.
 import asyncio
 import hashlib
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 from eng_contract.canonical import payload_sha256
@@ -671,7 +671,7 @@ def _forged_cut_events() -> list[ev.Event]:
     def event(seq: int, kind: EventType, path: str | None, payload: Any) -> ev.Event:
         return ev.Event(seq=seq, type=kind, path=path, attempt=1 if path else None, at=at, payload=payload)
 
-    def tool(name: str, action: str, sha: str) -> ev.StepStarted:
+    def tool(name: str, action: Literal["analysis", "design"], sha: str) -> ev.StepStarted:
         return ev.StepStarted(
             kind="tool", name=name, args={"model": "m1"}, args_sha256=sha, effect="write",
             action=action, model_key="m1", op_id=OP,
