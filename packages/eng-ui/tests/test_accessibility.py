@@ -10,6 +10,7 @@ from nicegui.testing.user import User
 
 from eng_ui import theme
 from eng_ui.demo import DemoGateway
+from eng_ui.display import project_title
 from eng_ui.projects import FileKind
 from eng_ui.screens._common import ltr, number, stamp
 
@@ -94,7 +95,7 @@ async def test_icon_only_buttons_have_names(user: User, gateway: DemoGateway) ->
     assert _one(user, "top-search").props.get("aria-label") == "Search and commands"
     project = gateway.active_project()
     assert project is not None
-    assert _one(user, "top-project").props.get("aria-label") == f"Open project: {project.name}"
+    assert _one(user, "top-project").props.get("aria-label") == f"Open project: {project_title(project)}"
     await user.open(f"/previews/{gateway.previews()[0].preview_id}")
     names = {mark: _one(user, f"zoom-{mark}").props.get("aria-label") for mark in ("in", "out", "fit")}
     assert names == {"in": "Zoom in", "out": "Zoom out", "fit": "Fit to the window"}

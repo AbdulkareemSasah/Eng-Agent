@@ -26,6 +26,7 @@ from eng_ui.screens._common import (
     empty,
     go,
     mono,
+    notice_run_title,
     page_header,
     section,
     stamp,
@@ -60,7 +61,13 @@ _ICONS: dict[NoticeKind, str] = {
 
 
 def notice_text(ctx: UiContext, notice: Notice) -> str:
-    return ctx.tr(f"notice.{notice.kind.value}", subject=notice.subject)
+    # A subject that is only the run's raw title (the fallback a gateway gives) is shown by the run's readable
+    # title in this language, so a pop-up or a bell row never names a run by its internal workflow name.
+    subject = notice.subject
+    shown = notice_run_title(ctx, notice)
+    if subject and subject in (notice.run_title, notice.run_title_en, notice.run_title_ar) and shown:
+        subject = shown
+    return ctx.tr(f"notice.{notice.kind.value}", subject=subject)
 
 
 def _path_only(path: str) -> str:
@@ -180,17 +187,19 @@ def _row(ctx: UiContext, notice: Notice) -> None:
         )
 
 
-def group_by_run(notices: Sequence[Notice]) -> list[tuple[str, str, list[Notice]]]:
+def group_by_run(notices: Sequence[Notice], ctx: UiContext | None = None) -> list[tuple[str, str, list[Notice]]]:
     """The notices grouped by their run, newest first: each group placed by its newest notice, each group's notices
-    newest first. Notices with no run (a server, the spending) form one group of their own."""
+    newest first. Notices with no run (a server, the spending) form one group of their own. The group's title is
+    the run's readable title in the interface's language when a context is given."""
     groups: dict[str, tuple[str, list[Notice]]] = {}
     for notice in sorted(notices, key=lambda n: n.at, reverse=True):
-        groups.setdefault(notice.run_id, (notice.run_title, []))[1].append(notice)
+        title = notice_run_title(ctx, notice) if ctx is not None else notice.run_title
+        groups.setdefault(notice.run_id, (title, []))[1].append(notice)
     return [(run_id, title, items) for run_id, (title, items) in groups.items()]
 
 
 def notice_list(ctx: UiContext, notices: Sequence[Notice]) -> None:
-    for run_id, title, items in group_by_run(notices):
+    for run_id, title, items in group_by_run(notices, ctx):
         unread = sum(not n.read for n in items)
         with card().classes("gap-0 q-py-sm q-mb-md").mark(f"notices-group-{run_id or 'other'}"):
             with ui.row().classes("w-full items-center no-wrap gap-2 q-pb-xs"):
@@ -232,8 +241,9 @@ def bell_menu(ctx: UiContext, notices: Sequence[Notice]) -> ui.menu:
                     ui.label(notice_text(ctx, notice)).classes(
                         "eng-small" + ("" if notice.read else " text-weight-bold")
                     )
-                    if notice.run_title and notice.run_title != notice.subject:
-                        ui.label(notice.run_title).classes("eng-small eng-muted")
+                    shown_run = notice_run_title(ctx, notice)
+                    if shown_run and shown_run not in notice_text(ctx, notice):
+                        ui.label(shown_run).classes("eng-small eng-muted")
                 if not notice.read:
                     ui.element("span").classes("eng-dot is-waiting q-mt-xs")
         with ui.row().classes("w-full justify-between q-pt-xs"):

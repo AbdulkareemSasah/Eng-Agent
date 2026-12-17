@@ -14,7 +14,7 @@ from nicegui import events, ui
 
 from eng_ui.context import UiContext
 from eng_ui.engineering import TeamPreset
-from eng_ui.gateway import ConnState, GatewayError, ServerEntry
+from eng_ui.gateway import ConnState, GatewayError, RunDetail, ServerEntry
 from eng_ui.screens._common import (
     act,
     badge,
@@ -33,9 +33,12 @@ from eng_ui.screens._common import (
     notify_ok,
     open_rows,
     page_header,
+    run_title,
     section,
     stamp,
+    step_title,
     table,
+    workflow_title,
 )
 from eng_ui.skills import (
     SKILL_FILE,
@@ -363,7 +366,7 @@ def _links(ctx: UiContext, skill: SkillView, refresh: Callable[[], object]) -> N
     gw = ctx.gateway
     section(ctx.tr("skills.links"), ctx.tr("skills.links_hint"))
     with card().classes("gap-3").mark("skill-links"):
-        options = {w.workflow_id: w.title for w in gw.workflows()}
+        options = {w.workflow_id: workflow_title(ctx, w) for w in gw.workflows()}
         workflows = (
             ui.select(
                 options,
@@ -461,6 +464,17 @@ def _skill_loads(ctx: UiContext, skill: SkillView) -> None:
     if not loads:
         ui.label(ctx.tr("skills.no_loads")).classes("eng-small eng-muted")
         return
+    gw = ctx.gateway
+    run_titles = {r.run_id: run_title(ctx, r) for r in gw.runs()}
+    step_titles: dict[tuple[str, str], str] = {}
+    for loaded_run_id in {x.run_id for x in loads}:
+
+        def load_run(rid: str = loaded_run_id) -> RunDetail | None:
+            return gw.run(rid)
+
+        detail = linked_or_note(ctx, load_run)
+        if detail is not None:
+            step_titles.update({(loaded_run_id, s.step_id): step_title(ctx, s) for s in detail.steps})
     grid = table(
         [
             ("at", ctx.tr("skills.col.at")),
@@ -473,9 +487,10 @@ def _skill_loads(ctx: UiContext, skill: SkillView) -> None:
         [
             {
                 "key": f"{x.run_id}-{i}",
+                "run_id": x.run_id,  # kept in the row's data, not shown
                 "at": stamp(x.at),
-                "run": x.run_id,
-                "step": x.step_id,
+                "run": run_titles.get(x.run_id, ctx.tr("notices.run")),
+                "step": step_titles.get((x.run_id, x.step_id), x.step_id),
                 "role": ctx.tr(f"skillrole.{x.role.value}"),
                 "reason": ctx.tr(f"loadreason.{x.reason.value}"),
                 "outcome": ctx.tr(f"loadout.{x.outcome.value}"),
@@ -484,11 +499,11 @@ def _skill_loads(ctx: UiContext, skill: SkillView) -> None:
             for i, x in enumerate(reversed(loads))
         ],
         row_key="key",
-        mono_columns=("run", "step"),
+        mono_columns=("at",),
         clickable=True,
     ).mark("skill-loads")
     badge_column(grid, "outcome")
-    open_rows(grid, "run", lambda row: ui.navigate.to(f"/runs/{row['run']}"))
+    open_rows(grid, "run", lambda row: ui.navigate.to(f"/runs/{row['run_id']}"))
 
 
 def skill_page(ctx: UiContext, name: str) -> None:
@@ -550,7 +565,7 @@ def run_skills_panel(ctx: UiContext, run_id: str) -> None:
         button(ctx.tr("skills.open_library"), kind="ghost", icon="school", small=True, on_click=go("/skills"))
         return
     detail = gw.run(run_id)
-    titles = {s.step_id: s.title for s in detail.steps} if detail else {}
+    titles = {s.step_id: step_title(ctx, s) for s in detail.steps} if detail else {}
     loaded = sum(1 for x in loads if x.outcome is LoadOutcome.LOADED)
     with ui.row().classes("w-full gap-6 q-mb-sm").mark("run-skills-figures"):
         _fact(ctx.tr("skills.loaded"), str(loaded))
@@ -572,7 +587,7 @@ def run_skills_panel(ctx: UiContext, run_id: str) -> None:
             {
                 "key": str(i),
                 "at": x.at.strftime("%H:%M:%S"),
-                "step": f"{x.step_id} · {titles.get(x.step_id, '')}".strip(" ·"),
+                "step": titles.get(x.step_id, x.step_id),
                 "role": ctx.tr(f"skillrole.{x.role.value}"),
                 "skill": x.skill,
                 "version": x.version,
