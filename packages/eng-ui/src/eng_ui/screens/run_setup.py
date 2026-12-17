@@ -26,7 +26,7 @@ from eng_ui.gateway import (
     WorkflowOption,
 )
 from eng_ui.projects import FileKind
-from eng_ui.screens._common import badge, button, card, clickable, go, note, notify_error, page_header, section
+from eng_ui.screens._common import badge, button, card, clickable, note, notify_error, page_header, section
 
 _SOURCE_STATE = {"template": "idle", "project": "idle", "detected": "info", "asked each run": "waiting"}
 
@@ -312,11 +312,10 @@ def run_setup(ctx: UiContext) -> None:
         with ui.column().classes("w-full gap-2").mark("ready"):
             readiness()
         ui.label(ctx.tr("setup.freeze_note")).classes("eng-small eng-subtle q-mt-sm")
-        with ui.row().classes("gap-2 q-mt-sm"):
+        with ui.row().classes("gap-2 q-mt-sm"):  # Start is the page's one action; Back is in the header
             holder["start"] = button(ctx.tr("setup.start"), kind="primary", icon="play_arrow", on_click=start).mark(
                 "setup-start"
             )
-            button(ctx.tr("back"), kind="ghost", on_click=go("/"))
         readiness.refresh()
 
         def recheck(_e: object = None) -> None:
