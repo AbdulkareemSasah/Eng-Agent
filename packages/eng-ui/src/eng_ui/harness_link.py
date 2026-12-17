@@ -59,6 +59,7 @@ from eng_harness.settings import SettingsFile
 from eng_harness.templates import TemplateInvalid
 from pydantic import BaseModel, JsonValue, SecretStr, ValidationError
 
+from eng_ui import project_folders
 from eng_ui.demo_system import Scanner
 from eng_ui.engineering import (
     Actor,
@@ -130,7 +131,7 @@ from eng_ui.gateway import (
 )
 from eng_ui.gateway import StepView as ScreenStep
 from eng_ui.not_linked import NotLinkedGateway
-from eng_ui.projects import ProjectView
+from eng_ui.projects import ProjectFile, ProjectView
 from eng_ui.version import app_version
 
 
@@ -956,8 +957,12 @@ class LinkedGateway(NotLinkedGateway):
     `set_local_only`; `set_server_enabled`, `set_server_secret`, `declare_tool`, `pin_fingerprint`,
     `set_server_toolsets` and `release_point` refuse in words what the harness does not support, and
     `set_point_policy` stays not linked, and the shell reads: `profile`, `connection` and `reconnect`,
-    `decisions` and `settings` from `harness.toml`, the open workspace as the one project, `notices` from the open
-    requests of readable runs with its read marks and prefs kept in memory here, and `setup_state`; and the
+    `decisions` and `settings` from `harness.toml`, `notices` from the open
+    requests of readable runs with its read marks and prefs kept in memory here, and `setup_state`; the projects
+    (item 20) as folders opened as the workspace, with each project's name and files in its `eng-project.json` and
+    the known list in this app's own `projects.json`: `projects`, `project`, `active_project`, `create_project`,
+    `open_project`, `link_project_file`, `add_project_file`, `unlink_project_file` and `forget_project`, with
+    `open_workspace` making its folder the workspace and `finish_setup` storing nothing; and the
     engineering reads `audit` (item 24, from the journal) and `run_engineering` (item 13, from the journal and the
     result store, translating its records and designing nothing)."""
 
@@ -1068,34 +1073,58 @@ class LinkedGateway(NotLinkedGateway):
             default_mode_raw=config.engine.default_mode if config.engine.default_mode == "autonomous_logged" else "",
         )
 
+    def open_workspace(self, path: str) -> None:
+        """Open an existing folder as the workspace: it becomes `ENG_WORKSPACE` and a known project."""
+        self._environ["ENG_WORKSPACE"] = project_folders.open_workspace_folder(self._environ, path)
+
     def _workspace_project(self) -> ProjectView:
-        """The open workspace as the one project: the harness has one workspace per folder."""
-        folder = Path(self.workspace())
-        try:
-            created_at = datetime.fromtimestamp(folder.stat().st_ctime, UTC)
-        except OSError as exc:
-            raise GatewayError(str(exc)) from exc
-        return ProjectView(
-            project_id="workspace",
-            name=folder.name or str(folder),
-            folder=str(folder),
-            created_at=created_at,
-            opened_at=datetime.now(UTC),
-            run_ids=tuple(r.run_id for r in self.runs()),
-            active=True,
-        )
+        """The open workspace as a project: ``workspace`` until it is known by its folder's hashed id."""
+        view = next((project for project in self.projects() if project.active), None)
+        if view is None:  # the open workspace is always among the projects, active
+            raise GatewayError("no active project")
+        return view
 
     def projects(self) -> Sequence[ProjectView]:
-        """The one project: the open workspace."""
-        return (self._workspace_project(),)
+        """The known projects, most recently opened first, plus the open workspace when it is not known yet."""
+        return project_folders.list_project_views(
+            self._environ, self.workspace(), tuple(run.run_id for run in self.runs())
+        )
 
     def project(self, project_id: str) -> ProjectView | None:
-        """The open workspace when `project_id` names it ("workspace"), else None."""
-        return self._workspace_project() if project_id == "workspace" else None
+        """The project `project_id` names, from `projects`, or None when there is none."""
+        return next((project for project in self.projects() if project.project_id == project_id), None)
 
     def active_project(self) -> ProjectView | None:
-        """The open workspace, which is always the active project."""
-        return self._workspace_project()
+        """The open workspace's project: the active one among `projects`."""
+        return next((project for project in self.projects() if project.active), None)
+
+    def create_project(self, name: str, folder: str) -> str:
+        """Create the project in `folder`, open it as the workspace, and return its id (see `project_folders`)."""
+        project_id, opened_folder = project_folders.create_project(self._environ, name, folder)
+        self._environ["ENG_WORKSPACE"] = opened_folder
+        return project_id
+
+    def open_project(self, project_id: str) -> None:
+        """Make a known project's folder the workspace, recording it as most recently opened."""
+        folder = project_folders.open_known_project(self._environ, self.workspace(), project_id)
+        if folder is not None:
+            self._environ["ENG_WORKSPACE"] = folder
+
+    def link_project_file(self, project_id: str, path: str) -> None:
+        """Link an absolute file path to a project in place; the file stays where it is."""
+        project_folders.link_project_file(self._environ, self.workspace(), project_id, path)
+
+    def add_project_file(self, project_id: str, name: str, data: bytes) -> ProjectFile:
+        """Copy `data` into a project's folder under `name` and return the copied file."""
+        return project_folders.add_project_file(self._environ, self.workspace(), project_id, name, data)
+
+    def unlink_project_file(self, project_id: str, path: str) -> None:
+        """Remove a file from a project's list; the file stays on disk."""
+        project_folders.unlink_project_file(self._environ, self.workspace(), project_id, path)
+
+    def forget_project(self, project_id: str) -> None:
+        """Drop a project from the known list; its folder and files stay, and the open project is refused."""
+        project_folders.forget_project(self._environ, self.workspace(), project_id)
 
     def notices(self) -> Sequence[Notice]:
         """One notice per open request of every readable run; a run that cannot be read is skipped."""
@@ -1158,6 +1187,10 @@ class LinkedGateway(NotLinkedGateway):
             server_ok=bool(self.servers()),
             done=True,
         )
+
+    def finish_setup(self) -> None:
+        """Nothing to store: the linked app already treats setup as done (`setup_state`), so this writes nothing."""
+        return None
 
     def runs(self) -> Sequence[RunSummary]:
         """Every run of the workspace, newest first; a run whose journal cannot be read is a row with its error."""

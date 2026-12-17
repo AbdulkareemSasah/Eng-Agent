@@ -221,7 +221,7 @@ What works when linked:
 - **Checks:** the harness doctor (without starting servers), the installed-programs scan, and about.
 
 What says "not linked" (or is refused in words): usage and cost, the agent team, skills, previews, quantities,
-creating or opening other projects, restore, retry and take-over, cancel (the harness only pauses), dry run (every
+restore, retry and take-over, cancel (the harness only pauses), dry run (every
 permission mode of the harness writes), server secrets, tool declarations and fingerprint pinning (reviewed edits),
 and testing all servers at once. The table below lists every method.
 
@@ -236,7 +236,7 @@ Before your first run, mind this:
 
 ## The linked gateway, method by method
 
-52 served, 7 refused in words, 39 not linked (of 98); the item is docs/linking.md's.
+60 served, 7 refused in words, 31 not linked (of 98); the item is docs/linking.md's.
 
 | Method | Item | Linked | Note |
 |---|---|---|---|
@@ -265,11 +265,11 @@ Before your first run, mind this:
 | `answer_reconcile` | 9 | not linked |  |
 | `sign_off` | 2 | served | bound to the hash shown; exceptions refused in words |
 | `set_default_mode` | 4 | served | work_on_copy or approve_each_write only (ADR-0007) |
-| `open_workspace` | 20 | not linked |  |
+| `open_workspace` | 20 | served | an existing folder becomes `ENG_WORKSPACE` and a known project |
 | `profile` | 4 | served |  |
 | `save_profile` | 4 | served | the name only; a role is refused in words |
 | `setup_state` | 4 | served |  |
-| `finish_setup` | 4 | not linked | no field in harness.toml |
+| `finish_setup` | 4 | served | stores nothing; setup is already done when linked |
 | `doctor` | 24 | served | eng_harness.doctor with no_servers |
 | `servers` | 21 | served | variable names only, no argument value |
 | `server` | 21 | served | variable names only, no argument value |
@@ -326,12 +326,12 @@ Before your first run, mind this:
 | `projects` | 20 | served | the workspace is the one project |
 | `project` | 20 | served |  |
 | `active_project` | 20 | served |  |
-| `create_project` | 20 | not linked |  |
-| `open_project` | 20 | not linked |  |
-| `link_project_file` | 20 | not linked |  |
-| `add_project_file` | 20 | not linked |  |
-| `unlink_project_file` | 20 | not linked |  |
-| `forget_project` | 20 | not linked |  |
+| `create_project` | 20 | served | folder created, `eng-project.json` written, opened as the workspace |
+| `open_project` | 20 | served | its folder becomes `ENG_WORKSPACE`; `opened_at` updated |
+| `link_project_file` | 20 | served | absolute path, in `eng-project.json` with `copied` false |
+| `add_project_file` | 20 | served | copied into the folder, `copied` true |
+| `unlink_project_file` | 20 | served | off the list only; the file stays on disk |
+| `forget_project` | 20 | served | off `projects.json` only; the open project is refused |
 | `connection` | 22 | served |  |
 | `reconnect` | 22 | served |  |
 | `set_offline` | 22 | not linked |  |
@@ -340,6 +340,12 @@ Before your first run, mind this:
 | `about` | 24 | served |  |
 
 Quantities, alternatives, Revit warnings, SAFE settlement and the tool-call oplog have no public payload model in the harness yet, so `run_engineering` shows them as absent.
+
+## Decided for v1, owner may change
+
+- Projects are folders opened as `ENG_WORKSPACE`, with their name and file list in `eng-project.json` in the folder.
+- The list of known projects is `projects.json` in the app's own data folder (`ENG_UI_HOME`, else `LOCALAPPDATA\eng-ui` or the XDG state folder), never `harness.toml`.
+- `finish_setup` stores nothing in the linked app.
 
 ## Where things are
 
