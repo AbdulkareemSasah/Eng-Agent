@@ -152,9 +152,11 @@ Notes:
   may reverse it): servers keep the SERVER job policy (ADR-0030 decision 8), so an ETABS started by the server survives
   a harness crash. On the owner's machine, kill the harness mid-run with a server-launched ETABS open, resume, and
   record whether the new server attaches to it, starts a second ETABS, or finds the working copy locked; also whether
-  reopening a restored `.EDB` alone (without its side files) gives a consistent model (R2 option A, lane 7m). The
-  result also settles `docs/build/open-items/etabs-mcp-resume-original-not-reopened.md` (lane 18, draft #789), which
-  says a server-launched hidden instance ends with its server; correct whichever of the two the check contradicts.
+  reopening a restored `.EDB` alone (without its side files) gives a consistent model (R2 option A, lane 7m). This item
+  and lane 18's `docs/build/open-items/etabs-mcp-resume-original-not-reopened.md` (draft #789) state opposite
+  expectations: this one, from a stand-in test only, says a program started by a SERVER-policy server keeps running
+  after a harness crash; lane 18's says a server-launched hidden ETABS instance ends with its server. Neither was
+  tested with a real ETABS. The owner live check settles it; correct whichever of the two it contradicts.
 - Not run in the build container, owner items: `uv audit --locked` (api.osv.dev is outside AGENTS.md section 9) and the
   Windows CI job; every live host step in LOCAL-TESTING.md.
 
