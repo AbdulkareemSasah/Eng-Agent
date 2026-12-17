@@ -70,7 +70,10 @@ def test_product_profile() -> None:
 
 
 def test_existing_profiles_unchanged() -> None:
-    """Adding product changes no existing floor and no workspace member's (profile, layer); none uses product."""
+    """Adding product changes no existing floor/member except eng-ui, the one product package.
+
+    eng-ui may be absent, still harness, or product; every other member is pinned and none uses product.
+    """
     assert {p: (f.layer, f.line, f.branch, f.mutation_required) for p, f in FLOORS.items() if p != "product"} == {
         "contract": (1, 95, 90, True),
         "server": (2, 85, 75, False),
@@ -89,8 +92,10 @@ def test_existing_profiles_unchanged() -> None:
     actual: dict[str, tuple[str, int | str]] = {}
     for member in discover_members(ROOT):
         config = load_package_config(member.directory / "pyproject.toml")
-        assert config.profile != "product"
         actual[member.path] = (config.profile, config.layer)
+    # eng-ui is the one product package: may be absent, still harness, or product.
+    ui = actual.pop("packages/eng-ui", None)
+    assert ui in (None, ("harness", 4), ("product", "product"))
     assert actual == expected
 
 
