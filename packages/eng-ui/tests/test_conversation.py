@@ -214,3 +214,25 @@ def test_conversations_live_in_the_open_projects_eng_folder(tmp_path: object, mo
     assert [c.title for c in UiContext(gateway=gw, conversations_in_project=True).sync_conversations().all()] == [
         "صمم الأعمدة"
     ]
+
+
+async def test_a_request_that_is_no_workflow_is_answered_plainly_and_a_long_one_says_it_was_shortened(
+    user: User, ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 24: no proposal means no setup questions, the nearest thing offered as the next step, and the note that
+    older turns were shortened (the harness's count) in the reply's density."""
+    reply = AgentReply(
+        understood="فهمت: تريد تصميم بلاطة مسطحة.",
+        result="لا يوجد في هذا النظام سير عمل لتصميم البلاطات بعد.",
+        next_step="أقرب ما يمكنني: تعديل النموذج وتشغيل التحليل ثم قراءة القوى؛ هل أبدأ؟",
+        compacted=3,
+    )
+    monkeypatch.setattr(ctx.gateway, "converse", lambda conversation_id, text: reply)
+    await user.open("/")
+    await _say(user, "صمم البلاطة")
+    await user.should_see(marker="agent-next")
+    await user.should_see("أقرب ما يمكنني")
+    await user.should_see(marker="agent-compacted")
+    conv = ctx.conversations.all()[0]
+    assert not conv.setup  # no shipped workflow asked for: no setup questions
+    await user.should_not_see(marker="conv-q-workflow")

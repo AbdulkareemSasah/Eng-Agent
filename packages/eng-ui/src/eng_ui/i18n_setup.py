@@ -472,8 +472,10 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     ),
     "setup.not_available": _l("غير متاح", "Not available"),
     "setup.dry_run_why": _l(
-        "التشغيل دون كتابة غير متاح: كل أوضاع المحرك تكتب، على نسخة أو في الملف بعد موافقتك",
-        "Dry run is not available: every mode of the harness writes, to a copy or to the file after your approval",
+        "التشغيل دون كتابة غير متاح: كل أوضاع المحرك تكتب، على نسخة أو في الملف بعد موافقتك؛ "
+        "استعمل التشغيل التجريبي على نسخة، فلا يُمسّ ملفك",
+        "Dry run is not available: every mode of the harness writes, to a copy or to the file after your approval; "
+        "use Trial on a copy, which leaves your file untouched",
     ),
     "setup.template": _l("القالب", "Template"),
     "setup.template_hint": _l("آخر قالب استعملته يأتي أولًا", "The template you used last comes first"),
@@ -579,7 +581,14 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "reply.draft": _l("النتائج مسودة حتى توقّعها.", "The results stay a draft until you sign them off."),
     "reply.full_details": _l("افتح التفاصيل كاملة", "Open full details"),
     "reply.rows": _l("{n} صفوف", "{n} rows"),
+    "reply.seconds": _l("{n} ث", "{n} s"),
+    "reply.kind.page": _l("صفحة للعرض والطباعة", "Page to read and print"),
     "ask.attach": _l("إرفاق ملف", "Attach a file"),
+    "agent.sources_line": _l("المصادر ({sources}) · ما قرأته ({read})", "Sources ({sources}) · What I read ({read})"),
+    "agent.compacted": _l(
+        "اختُصرت {n} من الأدوار الأقدم في سطر لكل منها؛ الحقائق والقرارات التي ذكرتها محفوظة كما هي.",
+        "{n} older turns are kept as one line each; the facts and decisions you stated are kept exactly.",
+    ),
     "agent.deliver": _l("ضعه في مجلد المشروع", "Put in project folder"),
     "agent.deliver_to": _l("سأكتبه في:", "I will write it to:"),
     "agent.deliver_confirm": _l("ضعه هناك", "Put it there"),

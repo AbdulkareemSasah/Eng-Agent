@@ -530,6 +530,15 @@ Quantities, alternatives, Revit warnings, SAFE settlement and the tool-call oplo
 
 ## decided for v1, owner may change
 
+Lane 24, the reply in the thread (`screens/thread_cards.py`):
+
+- A long conversation says so: each turn carries `compacted`, the number of earlier turns the project memory holds as
+  one line each (the harness's own count, `AgentTurn.compacted`), and the reply shows one quiet line saying the
+  stated facts and decisions are kept exactly. No line while nothing is shortened.
+- A run's reply redraws only when the run's state, steps or open requests change (a two-second check of `run()`);
+  `run_summary` is asked only on a redraw. A refusal of `run_summary` other than "not linked" shows as one muted line
+  beside the fixed sentences; "not linked" shows nothing extra.
+
 Lane 22, the conversation's context layer (`eng_harness.agent`):
 
 - Project folders: an empty folder is a normal start. Everything the system writes goes under `<project>/.eng`:
@@ -643,6 +652,15 @@ Lane 15 choices (projects and setup):
   With a model the model words it and the harness checks it as in `converse`; refused or no model gives fixed
   sentences, with the reason in `note`. The language follows the engineer's last message (or `arabic=`). A worded
   reply is kept per run state in `.eng/run_replies/<id>.json`, so a redraw does not call the model again.
+- Lane 22, conversation as a partner (night item 3): the model is given the shipped workflows (name, title,
+  purpose) each turn and told to answer a request none covers in one plain sentence naming the nearest one; a
+  proposal naming a workflow that is not shipped is dropped, so the plain answer stands. Earlier facts come from the project
+  memory and count as 'engineer, turn N' sources after compaction too. Instructions version agent-3.
+- Lane 22, checklist C3 (cancel): a cancel is the harness's one stop, at the run's next safe point: the running step
+  finishes, nothing is undone, and the run can be resumed or left. `request_stop(CANCEL)` no longer refuses; the run
+  screen keeps one button worded as that stop, not a second one doing the same. A terminal cancel is not built.
+- Lane 22, checklist C2 (dry run): stays refused, in both languages, pointing to Trial on a copy. Building it needs a
+  permission mode that writes nothing, which the night's rule leaves out.
 
 Lane 15, Arabic terms (one Arabic term per concept across every screen; the owner may change any of them):
 

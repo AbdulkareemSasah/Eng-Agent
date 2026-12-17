@@ -176,12 +176,13 @@ def _facts(
         facts[key] = f"step: {name}\ncounts: {'; '.join(counts) or 'none'}\nstored: {text}"
         counted += [f"{_step(view.workflow, step.kind, step.name, arabic=arabic)}: {c}" for c in counts]
     status_en, status_ar = _STATUS.get(view.status, (view.status, view.status))
-    if arabic:
+    result = ""  # a run with no steps yet says nothing of steps: never "0 of 0"
+    if latest and arabic:
         result = f"اكتملت {len(done)} من {len(latest)} خطوات" + (f"، وفشلت {len(failed)}" if failed else "") + "."
-    else:
+    elif latest:
         result = f"{len(done)} of {len(latest)} steps completed" + (f"; {len(failed)} failed" if failed else "") + "."
     if counted:
-        result += "\n" + "\n".join(counted[:10])
+        result = "\n".join([result, *counted[:10]]) if result else "\n".join(counted[:10])
     needs = tuple(f"{_KIND[_kind(r.request_id, approvals)][1 if arabic else 0]}: {r.title}" for r in waiting)
     plain = AgentTurn(
         turn_id=f"run:{run_id}",

@@ -197,10 +197,13 @@ def test_without_a_language_model_the_turn_says_so_and_offers_the_run_questions(
 def test_long_conversations_are_compacted_and_the_facts_stay_exact(tmp_path: Path) -> None:
     workspace, folder = _project(tmp_path)
     fact = "Concrete is C30."
+    folded = []
     for n in range(1, 16):
         said = f"{fact} Turn {n}." if n == 1 else f"Question {n}."
         facts = [fact] if n == 1 else []
-        _converse(workspace, folder, said, _scripted([_final(f"Answer {n}.", [], facts=facts)]))
+        turn = _converse(workspace, folder, said, _scripted([_final(f"Answer {n}.", [], facts=facts)]))
+        folded.append(turn.compacted)
+    assert folded == [0] * 12 + [1, 2, 3]  # each turn says how many earlier turns the memory holds as one line
     memory = agent.memory(folder)
     assert len(memory.turns) == 12
     assert len(memory.earlier) == 3
