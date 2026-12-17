@@ -692,6 +692,7 @@ class Capabilities:
     enable_servers: bool
     remote_servers: bool
     usage_recorded: bool = True  # False when the gateway records no model token counts (the harness, lane 7)
+    decision_wire_built: bool = True  # False only for a gateway whose decision role has no wire format at all
 
 
 @dataclass(frozen=True)

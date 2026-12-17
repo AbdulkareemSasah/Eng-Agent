@@ -21,7 +21,7 @@ from eng_harness.providers._outgoing import find_body_place
 
 __all__ = ["ProviderClient", "build_http_client"]
 
-_NOISY_LOGGERS = ("openai", "httpx2", "httpcore2", "pydantic_ai")  # spec 0009 section 4.5
+_NOISY_LOGGERS = ("anthropic", "openai", "httpx2", "httpcore2", "pydantic_ai")  # spec 0009 section 4.5
 _HEADERS = {"Content-Type": "application/json", "Accept": "application/json"}
 
 type ProviderConfig = DecisionProviderConfig | LLMProviderConfig

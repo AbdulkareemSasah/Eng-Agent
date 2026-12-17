@@ -461,7 +461,7 @@ def test_editing_a_provider(gw: LinkedGateway, root: Path) -> None:
     )
 
 
-def test_an_anthropic_style_provider_is_refused_until_the_spec_names_it(gw: LinkedGateway) -> None:
+def test_an_anthropic_style_provider_is_saved_with_its_style(gw: LinkedGateway, root: Path) -> None:
     draft = ProviderDraft(
         name="model_a",
         kind=ProviderKind.ANTHROPIC_COMPATIBLE,
@@ -471,8 +471,11 @@ def test_an_anthropic_style_provider_is_refused_until_the_spec_names_it(gw: Link
         request_timeout_ms=1000,
         max_output_tokens=10,
     )
-    with pytest.raises(GatewayError, match=r"OpenAI-compatible"):
-        gw.save_provider(draft, new=False)
+    gw.save_provider(draft, new=False)
+    config = runs.load_providers(runs.production_services(), runs.load_config(root / "harness.toml"))
+    assert config.llm is not None
+    assert config.llm.style == "anthropic"
+    assert [p.kind for p in gw.providers() if p.name == "model_a"] == [ProviderKind.ANTHROPIC_COMPATIBLE]
 
 
 def test_assigning_a_provider_to_the_language_model_role(gw: LinkedGateway, root: Path) -> None:
