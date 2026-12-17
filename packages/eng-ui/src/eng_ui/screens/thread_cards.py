@@ -30,6 +30,7 @@ from eng_ui.screens._common import (
     is_not_linked,
     mono,
     note,
+    notify_error,
 )
 from eng_ui.screens.approval import approval_answer, sign_off_exceptions, sign_off_form
 from eng_ui.screens.ask import ask_inline
@@ -96,10 +97,12 @@ def run_reply(ctx: UiContext, run_id: str, on_done: Callable[[], object] | None 
                 if refused:
                     _say(refused, muted=True).classes("eng-small").mark(f"reply-summary-refused-{run_id}")
             run_progress(ctx, run_id)
-            pending_cards(ctx, run_id, on_done=answered)
+            if summary is not None:  # what it needs and the next step, then the cards they point to
+                agent_asks(ctx, summary)
+            pending_cards(ctx, run_id, on_done=answered, lead_in=summary is None)
             with ui.column().classes("w-full gap-2").mark(f"thread-results-{run_id}"):
                 if summary is not None:
-                    agent_rest(ctx, summary, _project_folder(ctx))
+                    agent_rest(ctx, summary, _project_folder(ctx), asks=False)
                     _signed_line(ctx, detail)
                 else:
                     _fixed_rest(ctx, detail, e)
@@ -247,7 +250,9 @@ def _step_line(ctx: UiContext, run_id: str, st: StepView, programs: dict[str, st
 
 
 # ---- what waits on the engineer --------------------------------------------------------------------------------------
-def pending_cards(ctx: UiContext, run_id: str, on_done: Callable[[], object] | None = None) -> None:
+def pending_cards(
+    ctx: UiContext, run_id: str, on_done: Callable[[], object] | None = None, *, lead_in: bool = True
+) -> None:
     """What the run stopped for, each as a small card answered in place, after one sentence saying what is needed.
     After an answer the cards draw again (the answered one is gone) and ``on_done`` runs. When an answer needs
     the engineer's name and none is known, one plain name card asks for it first instead of any pending card."""
@@ -262,7 +267,7 @@ def pending_cards(ctx: UiContext, run_id: str, on_done: Callable[[], object] | N
             engineer_name_card(ctx, answered)
             return
         for request_id in detail.approvals:
-            _approval_card(ctx, request_id, answered)
+            _approval_card(ctx, request_id, answered, lead_in=lead_in)
         for request_id in detail.inputs:
             try:
                 view = ctx.gateway.input_request(request_id)
@@ -270,15 +275,20 @@ def pending_cards(ctx: UiContext, run_id: str, on_done: Callable[[], object] | N
                 note(str(exc), kind="error")
                 continue
             if view is not None:
-                _say(ctx.tr("reply.needs_input"))
+                if lead_in:
+                    _say(ctx.tr("reply.needs_input"))
                 with ui.column().classes("w-full gap-1").mark(f"thread-input-{request_id}"):
                     ask_inline(ctx, view, answered)
                     ui.link(ctx.tr("reply.full_details"), f"/inputs/{request_id}").classes("eng-reply-link")
         for question in detail.reconcile:
-            _say(ctx.tr("reply.needs_reconcile"))
+            if lead_in:
+                _say(ctx.tr("reply.needs_reconcile"))
             reconcile_card(ctx, run_id, question, answered)
         if detail.awaiting_sign_off:
-            _sign_off_card(ctx, detail, answered)
+            _sign_off_card(ctx, detail, answered, lead_in=lead_in)
+        open_requests = detail.approvals or detail.inputs or detail.reconcile or detail.awaiting_sign_off
+        if detail.summary.state is RunState.PAUSED and not open_requests:
+            _resume_card(ctx, run_id, answered)
 
     def answered() -> None:
         cards.refresh()
@@ -289,7 +299,27 @@ def pending_cards(ctx: UiContext, run_id: str, on_done: Callable[[], object] | N
         cards()
 
 
-def _approval_card(ctx: UiContext, request_id: str, on_done: Callable[[], object]) -> None:
+def _resume_card(ctx: UiContext, run_id: str, on_done: Callable[[], object]) -> None:
+    """A paused or interrupted run (the app closed while it ran): one quiet prompt to continue it where it stopped;
+    what it asked for shows again once it runs."""
+
+    def go_on() -> None:
+        try:
+            ctx.gateway.resume(run_id)
+        except GatewayError as exc:
+            notify_error(str(exc))
+            return
+        on_done()
+
+    with ui.column().classes("w-full gap-2 eng-reply-prompt").mark(f"thread-resume-{run_id}"):
+        ui.label(ctx.tr("reply.paused")).classes("eng-reply-title")
+        ui.label(ctx.tr("reply.paused_hint")).classes("eng-muted")
+        button(ctx.tr("reply.resume"), kind="primary", icon="play_arrow", small=True, on_click=go_on).classes(
+            "self-start eng-flip"
+        ).mark(f"thread-resume-go-{run_id}")
+
+
+def _approval_card(ctx: UiContext, request_id: str, on_done: Callable[[], object], *, lead_in: bool = True) -> None:
     try:
         view = ctx.gateway.approval(request_id)
     except GatewayError as exc:
@@ -297,7 +327,8 @@ def _approval_card(ctx: UiContext, request_id: str, on_done: Callable[[], object
         return
     if view is None:
         return
-    _say(ctx.tr("reply.needs_approval"))
+    if lead_in:
+        _say(ctx.tr("reply.needs_approval"))
     with ui.column().classes("w-full gap-2 eng-reply-prompt").mark(f"thread-approval-{request_id}"):
         ui.label(view.title).classes("eng-reply-title")
         if view.preview_error:  # what the hash binds could not be shown as checked: no answer is offered here
@@ -313,10 +344,11 @@ def _approval_card(ctx: UiContext, request_id: str, on_done: Callable[[], object
     ui.link(ctx.tr("reply.full_details"), f"/approvals/{request_id}").classes("eng-reply-link")
 
 
-def _sign_off_card(ctx: UiContext, detail: RunDetail, on_done: Callable[[], object]) -> None:
+def _sign_off_card(ctx: UiContext, detail: RunDetail, on_done: Callable[[], object], *, lead_in: bool = True) -> None:
     run_id = detail.summary.run_id
     exceptions = sign_off_exceptions(detail)
-    _say(ctx.tr("reply.needs_sign_off"))
+    if lead_in:
+        _say(ctx.tr("reply.needs_sign_off"))
     with ui.column().classes("w-full gap-2").mark(f"thread-sign-off-{run_id}"):
         if detail.sign_off_request:
             try:
@@ -531,8 +563,20 @@ def agent_prose(ctx: UiContext, reply: AgentReply) -> None:
         _say(reply.result).classes("eng-prewrap").mark("agent-result")
 
 
-def agent_rest(ctx: UiContext, reply: AgentReply, project: str = "") -> None:
-    """The parts after the prose: sources and what was read, what needs the engineer, what it wrote, the next step."""
+def agent_asks(ctx: UiContext, reply: AgentReply) -> None:
+    """What needs the engineer and the next step: in a run's reply they come before the cards they point to."""
+    if reply.needs:
+        _say(ctx.tr("conv.r.needs"))
+        with ui.column().classes("w-full gap-0 eng-reply-list").mark("agent-needs"):
+            for need in reply.needs:
+                ui.label(f"• {need}")
+    if reply.next_step:
+        _say(f"{ctx.tr('conv.r.next')} {reply.next_step}").mark("agent-next")
+
+
+def agent_rest(ctx: UiContext, reply: AgentReply, project: str = "", *, asks: bool = True) -> None:
+    """The parts after the prose: sources and what was read, what needs the engineer, what it wrote, the next step
+    (``asks=False`` when needs and the next step were drawn before the cards)."""
     if reply.unread:  # what was not read in full stays in view: it limits the answer
         with ui.column().classes("w-full gap-0 eng-quiet-list").mark("agent-unread"):
             ui.label(ctx.tr("conv.r.unread")).classes("eng-label is-warn")
@@ -540,7 +584,7 @@ def agent_rest(ctx: UiContext, reply: AgentReply, project: str = "") -> None:
                 ui.label(f"• {line}").classes("eng-small is-warn")
     if reply.sources or reply.read:  # sources and reads name files and runs by id: one quiet line, opened on a click
         _sources(ctx, reply)
-    if reply.needs:
+    if asks and reply.needs:
         _say(ctx.tr("conv.r.needs"))
         with ui.column().classes("w-full gap-0 eng-reply-list").mark("agent-needs"):
             for need in reply.needs:
@@ -550,7 +594,7 @@ def agent_rest(ctx: UiContext, reply: AgentReply, project: str = "") -> None:
         with ui.row().classes("gap-2").mark("agent-wrote"):
             for n, draft in enumerate(reply.wrote):
                 _draft_chip(ctx, draft, project, n)
-    if reply.next_step:
+    if asks and reply.next_step:
         _say(f"{ctx.tr('conv.r.next')} {reply.next_step}").mark("agent-next")
     if reply.compacted:  # a long conversation: the older turns are kept as one line each, the stated facts exactly
         _say(ctx.tr("agent.compacted", n=reply.compacted), muted=True).classes("eng-small").mark("agent-compacted")

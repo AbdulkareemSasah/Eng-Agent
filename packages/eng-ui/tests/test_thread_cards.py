@@ -1,7 +1,9 @@
 """A run read as the assistant's reply (screens/thread_cards.py), over the demo: each part draws only what the
 gateway gives, answers in place, and links to the full details."""
 
+import asyncio
 from collections.abc import AsyncIterator, Callable
+from dataclasses import replace
 
 import pytest
 from nicegui import ui
@@ -10,7 +12,7 @@ from nicegui.testing.user_simulation import user_simulation
 
 from eng_ui.context import UiContext
 from eng_ui.demo import DemoGateway
-from eng_ui.gateway import AgentReply, GatewayError
+from eng_ui.gateway import AgentReply, GatewayError, RunState
 from eng_ui.screens.thread_cards import pending_cards, result_messages, run_progress, run_reply
 
 pytestmark = pytest.mark.anyio
@@ -227,3 +229,23 @@ async def test_a_refused_summary_says_why_and_keeps_the_fixed_sentences(
         await user.open("/")
         await user.should_see(marker=f"reply-intro-{run_id}")
         await user.should_see("the stored results do not hold")
+
+
+async def test_a_paused_run_with_nothing_open_offers_to_resume(
+    gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 24, found in a walk: after the app closed mid-run, the run shows paused with no open request; its reply
+    offers one Resume, which asks the gateway to resume it."""
+    run_id = "run-demo-5"
+    detail = gateway.run(run_id)
+    assert detail is not None
+    paused = replace(detail, summary=replace(detail.summary, state=RunState.PAUSED), reconcile=(), approvals=(),
+                     inputs=(), awaiting_sign_off=False)  # fmt: skip
+    resumed: list[str] = []
+    monkeypatch.setattr(gateway, "run", lambda r: paused if r == run_id else None)
+    monkeypatch.setattr(gateway, "resume", resumed.append)
+    async for user in _thread(gateway, run_id):
+        await user.should_see(marker=f"thread-resume-{run_id}")
+        user.find(marker=f"thread-resume-go-{run_id}").click()
+        await asyncio.sleep(0.2)
+    assert resumed == [run_id]
