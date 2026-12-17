@@ -157,6 +157,11 @@ Notes:
   expectations: this one, from a stand-in test only, says a program started by a SERVER-policy server keeps running
   after a harness crash; lane 18's says a server-launched hidden ETABS instance ends with its server. Neither was
   tested with a real ETABS. The owner live check settles it; correct whichever of the two it contradicts.
+- Ready-made provider reply limit (decided for v1 by lane 15; the owner may reverse it): a provider saved from a
+  ready-made preset (Settings > Model providers) is the conversation's language model, so its reply-token limit is
+  the model list's own or, when the list gives none, 8192 (`PRESET_REPLY_TOKENS` in eng-ui `screens/providers.py`);
+  the field shows it and the engineer can change it. Before, an empty field saved the provider in the decision role,
+  which the Anthropic style does not build, and the first conversation fell back to fixed questions.
 - Not run in the build container, owner items: `uv audit --locked` (api.osv.dev is outside AGENTS.md section 9) and the
   Windows CI job; every live host step in LOCAL-TESTING.md.
 
