@@ -1,0 +1,462 @@
+"""One conversation turn: the context assembled, the model's tools, the reply checked against the records.
+
+Purpose (lane 22, decided for v1, owner may change): each model call is assembled from fixed instructions, the
+project memory, the file index (nothing opened), the recent turns and the engineer's text. File content reaches the
+model only through the read tools, in levels and under a per-turn budget it is told about; over budget a read is
+refused with what is left, never cut silently, and the reply lists what was read and what was not. The reply has a
+fixed shape. Before it is returned the harness checks it: every engineering value must be found, as written, in the
+content of the source the model names (a file part read this turn, or the engineer's own words); every number with a
+unit in the result must be one of those values; every run id must be one the journal holds. A reply that fails is not
+shown: the turn says why and what it needs. Every turn, its assembled context, each tool call and the model's raw
+reply are recorded in `<project>/.eng/conversations/<id>.jsonl`, so an answer traces to what the model was given.
+
+Units: the budget is in characters. Errors: `RunRefusedError` from the run layer; a provider failure becomes the
+turn's note, never an exception.
+"""
+
+import asyncio
+import hashlib
+import json
+import re
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+
+from eng_contract.store import Workspace
+from pydantic import BaseModel, ConfigDict, Field
+
+from eng_harness.agent import _readers as readers
+from eng_harness.agent._memory import (
+    Done,
+    ProjectMemory,
+    Quoted,
+    Turn,
+    compacted,
+    load_memory,
+    now,
+    save_memory,
+)
+from eng_harness.agent._readers import ENG_DIR, ReadRefusedError
+from eng_harness.cli._config import HarnessConfig
+from eng_harness.cli._proposal import RunSetupProposal, propose_run_setup
+from eng_harness.cli._runlayer import RunServices, list_runs, load_providers
+from eng_harness.decisions.interfaces import ProviderError
+
+INSTRUCTIONS_VERSION = "agent-1"
+BUDGET_CHARS = 60_000
+_MAX_REQUESTS = 12
+_INDEX_SHOWN = 200
+_RUN_ID = re.compile(r"\brun_[0-7][0-9A-HJKMNP-TV-Z]{25}\b")
+_UNITS = (
+    "mm", "cm", "m", "m2", "m²", "m3", "m³", "kN", "kN/m", "kN/m2", "kN/m²", "kN.m", "kNm", "kN·m", "kPa", "MPa",
+    "GPa", "N/mm2", "N/mm²", "kg", "t", "ton", "%",
+)  # fmt: skip
+_QUANTITY = re.compile(
+    r"(?<![\w.])(\d+(?:[.,]\d+)?)\s*("
+    + "|".join(re.escape(u) for u in sorted(_UNITS, key=len, reverse=True))
+    + r")(?![\w/²³])"
+)
+
+_INSTRUCTIONS = """You answer a structural engineer about the project in front of you, in the language they write in.
+Rules you must keep:
+- Read files only through the tools, cheapest level first: the index is given; call summary(path) for an outline; call
+  read_part(path, part) for the part the question needs; call read_full(path) only when the task needs the whole file.
+  Never read a file the request does not concern. You have a budget of file characters for this turn.
+- Every engineering value in your result must come from a file you read this turn or from the engineer's own words,
+  written exactly as it appears there, and listed in `values` with its source as the tool returned it (for example
+  'file loads.csv part rows 1-5') or 'engineer, turn N'. Never use general knowledge for a value: put what is
+  missing in `needs` and ask.
+- Write every number with its unit. Never say something was done unless a run id from the memory shows it.
+- `facts` and `decisions`: copy, word for word, any fact or decision the engineer states in this message.
+- To start a shipped workflow, set `propose` with the workflow and model file; the engineer presses Start."""
+
+
+class _Value(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    value: str = Field(max_length=60)
+    unit: str = Field(max_length=20)
+    source: str = Field(max_length=300)
+
+
+class _Reply(BaseModel):
+    """The model's draft of the reply; the harness checks it before anything is shown."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    understood: str = Field(max_length=500)
+    result: str = Field(max_length=4000)
+    values: list[_Value] = Field(max_length=50)
+    needs: list[str] = Field(max_length=10)
+    next_step: str = Field(max_length=500)
+    facts: list[str] = Field(max_length=20)
+    decisions: list[str] = Field(max_length=20)
+    propose: bool
+    workflow: str = Field(max_length=100)
+    model_file: str = Field(max_length=300)
+
+
+@dataclass(frozen=True)
+class AgentTurn:
+    """The reply of one turn, in its fixed order; built and checked by the harness, rendered as it is."""
+
+    turn_id: str
+    understood: str
+    result: str
+    sources: tuple[str, ...]
+    needs: tuple[str, ...]
+    wrote: tuple[str, ...]
+    next_step: str
+    read: tuple[str, ...]
+    unread: tuple[str, ...]
+    proposal: RunSetupProposal | None
+    by_model: bool
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class TurnRecord:
+    """One turn as the conversation journal holds it."""
+
+    turn: int
+    at: str
+    text: str
+    context: Mapping[str, Any]
+    tool_calls: tuple[Mapping[str, Any], ...]
+    raw: Mapping[str, Any] | None
+    reply: Mapping[str, Any]
+
+
+class TurnModel(Protocol):
+    """The language-model role's tool-using call (`providers.LlmProvider.agent_turn`)."""
+
+    async def agent_turn[M: BaseModel](
+        self, system: str, user: str, output: type[M], tools: Sequence[Callable[..., str]], *, max_requests: int
+    ) -> M: ...
+
+    async def aclose(self) -> None: ...
+
+
+@dataclass
+class _Reads:
+    """What this turn read: the budget spent, each source's content, the files and levels, what was not read."""
+
+    folder: Path
+    budget: int
+    spent: int = 0
+    contents: dict[str, str] = field(default_factory=dict)
+    read: list[str] = field(default_factory=list)
+    unread: list[str] = field(default_factory=list)
+    calls: list[dict[str, Any]] = field(default_factory=list)
+    summarised: dict[str, str] = field(default_factory=dict)
+
+    def take(self, tool: str, path: str, level: str, source: str, produce: Callable[[], str]) -> str:
+        record: dict[str, Any] = {"tool": tool, "path": path, "level": level}
+        try:
+            content = produce()
+        except ReadRefusedError as refused:
+            record["refused"] = str(refused)
+            self.unread.append(f"{path} ({level}): {refused}")
+            self.calls.append(record)
+            return f"Not read: {refused}"
+        left = self.budget - self.spent
+        if len(content) > left:
+            record["over_budget"] = len(content)
+            self.unread.append(f"{path} ({level}): over this turn's budget, {len(content)} characters")
+            self.calls.append(record)
+            return (
+                f"Not read: this {level} is {len(content)} characters and {left} are left this turn. "
+                "Read a smaller part, or ask the engineer which part matters."
+            )
+        self.spent += len(content)
+        self.contents[source] = content
+        self.read.append(f"{path}: {level}")
+        record.update(source=source, chars=len(content))
+        self.calls.append(record)
+        return f"[source: {source}] [budget left: {self.budget - self.spent}]\n{content}"
+
+
+def converse(
+    services: RunServices,
+    config: HarnessConfig,
+    workspace: Workspace,
+    project_folder: Path,
+    conversation_id: str,
+    text: str,
+    *,
+    budget_chars: int = BUDGET_CHARS,
+    model: Callable[[], TurnModel | str] | None = None,
+) -> AgentTurn:
+    """Answer one message of the conversation `conversation_id` about the project in `project_folder`.
+
+    `model` builds the language-model role or returns why there is none; by default it is built from `[providers]`.
+    """
+    memory = _with_done(load_memory(project_folder), workspace)
+    number = memory.next_turn
+    turn_id = f"{conversation_id}:{number}"
+    entries = readers.index(project_folder)
+    reads = _Reads(project_folder, budget_chars)
+    user = _assemble(memory, entries, number, text, budget_chars)
+    context = {
+        "instructions": INSTRUCTIONS_VERSION,
+        "memory_sha256": hashlib.sha256(json.dumps(asdict(memory), sort_keys=True).encode()).hexdigest(),
+        "turns_included": [t.turn for t in memory.turns],
+        "index_entries": len(entries),
+        "budget_chars": budget_chars,
+    }
+    built = model() if model is not None else _default_model(services, config)
+    raw: dict[str, Any] | None = None
+    if isinstance(built, str):
+        reply = _no_model(services, config, workspace, project_folder, text, turn_id, built)
+    else:
+        try:
+            draft = _ask(built, user, _tools(reads, entries))
+        except ProviderError as error:
+            note = f"The language model's answer could not be used ({error.code.value}); ask again."
+            reply = _reply(turn_id, reads, note=note, needs=("Ask again",))
+        else:
+            raw = draft.model_dump()
+            reply = _checked(draft, reads, memory, number, text, workspace, services, config, project_folder, turn_id)
+    wrote = _remember(project_folder, conversation_id, memory, number, text, reply, reads, raw, context)
+    return AgentTurn(
+        turn_id=reply.turn_id, understood=reply.understood, result=reply.result, sources=reply.sources,
+        needs=reply.needs, wrote=wrote, next_step=reply.next_step, read=reply.read, unread=reply.unread,
+        proposal=reply.proposal, by_model=reply.by_model, note=reply.note,
+    )  # fmt: skip
+
+
+def _default_model(services: RunServices, config: HarnessConfig) -> TurnModel | str:
+    from eng_harness.providers import KeyringCredentialStore  # only when a model is asked
+    from eng_harness.providers._llm import build_llm_provider
+
+    providers = load_providers(services, config)
+    if providers.llm is None:
+        return "No language model is set up (Settings, Model providers), so the run's questions are asked instead."
+    if config.decisions.local_only and not providers.llm.local:
+        return "Only models on this computer may be used (local only), so the run's questions are asked instead."
+    return build_llm_provider(providers.llm, KeyringCredentialStore())
+
+
+def _assemble(memory: ProjectMemory, entries: Sequence[readers.FileEntry], number: int, text: str, budget: int) -> str:
+    """The user part of the call: memory, file index (names only), recent turns, the budget and the message."""
+    remembered = {
+        "project": memory.project,
+        "facts (exact quotes)": [asdict(q) for q in memory.facts],
+        "decisions (exact quotes)": [asdict(q) for q in memory.decisions],
+        "files": memory.files,
+        "done (from the journal)": [asdict(d) for d in memory.done],
+        "earlier turns": list(memory.earlier),
+        "recent turns": [asdict(t) for t in memory.turns],
+    }
+    shown = [f"{e.path} | {e.kind} | {e.size} bytes | {e.modified}" for e in entries[:_INDEX_SHOWN]]
+    more = (
+        f"\n... and {len(entries) - _INDEX_SHOWN} more files (call list_files)" if len(entries) > _INDEX_SHOWN else ""
+    )
+    return (
+        f"Project memory:\n{json.dumps(remembered, ensure_ascii=False)}\n\n"
+        f"Project files (index only, nothing read yet), {len(entries)} files:\n" + "\n".join(shown) + more + "\n\n"
+        f"File characters you may read this turn: {budget}.\n\n"
+        f"The engineer wrote (turn {number}):\n{text}"
+    )
+
+
+def _tools(reads: _Reads, entries: Sequence[readers.FileEntry]) -> list[Callable[..., str]]:
+    folder = reads.folder
+
+    def list_files() -> str:
+        """The whole project file index: path, type, size and date of each file. Nothing is opened."""
+        return "\n".join(f"{e.path} | {e.kind} | {e.size} bytes | {e.modified}" for e in entries)
+
+    def summary(path: str) -> str:
+        """A short outline of one file made by code (cached by the file's hash). Cheapest look inside a file."""
+
+        def made() -> str:
+            text, cached = readers.summary(folder, path)
+            reads.summarised[path] = text
+            return text + (" (cached)" if cached else "")
+
+        return reads.take("summary", path, "summary", f"file {path} summary", made)
+
+    def read_part(path: str, part: str) -> str:
+        """One part of a file: 'lines A-B' (text), 'rows A-B' (CSV), 'layer NAME' (DXF), 'sheet NAME rows A-B'."""
+        return reads.take(
+            "read_part", path, f"part {part}", f"file {path} part {part}", lambda: readers.part(folder, path, part)
+        )
+
+    def read_full(path: str) -> str:
+        """The whole file; only when the task truly needs all of it."""
+        return reads.take("read_full", path, "full", f"file {path} full", lambda: readers.full(folder, path))
+
+    return [list_files, summary, read_part, read_full]
+
+
+def _ask(built: TurnModel, user: str, tools: list[Callable[..., str]]) -> _Reply:
+    async def call() -> _Reply:
+        try:
+            return await built.agent_turn(_INSTRUCTIONS, user, _Reply, tools, max_requests=_MAX_REQUESTS)
+        finally:
+            await built.aclose()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:  # its own event loop, whatever thread the screen calls from
+        return pool.submit(asyncio.run, call()).result()
+
+
+@dataclass(frozen=True)
+class _Draft:
+    turn_id: str
+    understood: str = ""
+    result: str = ""
+    sources: tuple[str, ...] = ()
+    needs: tuple[str, ...] = ()
+    wrote: tuple[str, ...] = ()
+    next_step: str = ""
+    read: tuple[str, ...] = ()
+    unread: tuple[str, ...] = ()
+    proposal: RunSetupProposal | None = None
+    by_model: bool = True
+    note: str = ""
+    facts: tuple[str, ...] = ()
+    decisions: tuple[str, ...] = ()
+
+
+def _reply(turn_id: str, reads: _Reads, **fields: Any) -> _Draft:
+    return _Draft(turn_id=turn_id, read=tuple(reads.read), unread=tuple(reads.unread), **fields)
+
+
+def _no_model(
+    services: RunServices, config: HarnessConfig, workspace: Workspace, folder: Path, text: str, turn_id: str, why: str
+) -> _Draft:
+    proposal = propose_run_setup(services, config, workspace, text, {}, model=lambda: why, project_folder=folder)
+    return _Draft(turn_id=turn_id, by_model=False, note=why, proposal=proposal)
+
+
+def _checked(
+    draft: _Reply, reads: _Reads, memory: ProjectMemory, number: int, text: str, workspace: Workspace,
+    services: RunServices, config: HarnessConfig, folder: Path, turn_id: str,
+) -> _Draft:  # fmt: skip
+    """The draft as the reply, or a refusal saying which value or claim the records do not hold."""
+    said = {f"engineer, turn {q.turn}": q.text for q in memory.facts} | {f"engineer, turn {number}": text}
+    known = reads.contents | said
+    problems: list[str] = []
+    for value in draft.values:
+        content = known.get(value.source)
+        if content is None:
+            problems.append(f"{value.value} {value.unit} names a source not read this turn ({value.source})")
+        elif not _found(value.value, content):
+            problems.append(f"{value.value} {value.unit} is not in {value.source}")
+    stated = {(_number(v.value), v.unit.strip().lower()) for v in draft.values}
+    for amount, unit in _QUANTITY.findall(draft.result):
+        if (_number(amount), unit.lower()) not in stated:
+            problems.append(f"{amount} {unit} in the answer has no source")
+    recorded = {listing.run_id for listing in list_runs(workspace)}
+    problems += [f"{run} is not a run of this project" for run in _RUN_ID.findall(draft.result) if run not in recorded]
+    if problems:
+        note = "The model's answer was not used because it does not match what was read: " + "; ".join(problems[:5])
+        return _reply(
+            turn_id, reads, understood=draft.understood, needs=("Ask again, or name the file that holds it",), note=note
+        )
+    proposal = None
+    if draft.propose:
+        answers = {k: v for k, v in (("workflow", draft.workflow), ("model_file", draft.model_file)) if v}
+        proposal = propose_run_setup(
+            services, config, workspace, text, answers, model=lambda: "set from the conversation", project_folder=folder
+        )
+    return _reply(
+        turn_id, reads,
+        understood=draft.understood, result=draft.result,
+        sources=tuple(dict.fromkeys(v.source for v in draft.values)),
+        needs=tuple(draft.needs), next_step=draft.next_step, proposal=proposal,
+        facts=tuple(f for f in draft.facts if f and f in text),
+        decisions=tuple(d for d in draft.decisions if d and d in text),
+    )  # fmt: skip
+
+
+def _number(text: str) -> str:
+    return text.strip().replace(",", ".")
+
+
+def _found(value: str, content: str) -> bool:
+    """The value as written, or with a decimal comma for a point, in the source's content."""
+    plain = value.strip()
+    return bool(plain) and (
+        plain in content or plain.replace(".", ",") in content or plain.replace(",", ".") in content
+    )
+
+
+def _with_done(memory: ProjectMemory, workspace: Workspace) -> ProjectMemory:
+    """The memory with every completed run of the workspace recorded as done, from the journal only."""
+    known = {d.run_id for d in memory.done}
+    added = tuple(
+        Done(
+            what=listing.view.workflow,
+            run_id=listing.run_id,
+            result=listing.view.status,
+            at=listing.view.ended_at or "",
+        )
+        for listing in list_runs(workspace)
+        if listing.view is not None and listing.view.status == "COMPLETED" and listing.run_id not in known
+    )
+    if not added:
+        return memory
+    return ProjectMemory(**{**asdict(memory), "done": memory.done + added})
+
+
+def _remember(
+    folder: Path, conversation_id: str, memory: ProjectMemory, number: int, text: str, reply: _Draft, reads: _Reads,
+    raw: Mapping[str, Any] | None, context: Mapping[str, Any],
+) -> tuple[str, ...]:  # fmt: skip
+    """Update the memory and append the turn to the conversation journal; returns the files written."""
+    at = now()
+    files = dict(memory.files) | {path: text_.split(".")[0][:200] for path, text_ in reads.summarised.items()}
+    updated = compacted(
+        ProjectMemory(
+            project=memory.project or (text if number == 1 else ""),
+            facts=memory.facts + tuple(Quoted(f, number, at) for f in reply.facts),
+            decisions=memory.decisions + tuple(Quoted(d, number, at) for d in reply.decisions),
+            files=files,
+            done=memory.done,
+            turns=(*memory.turns, Turn(number, text, reply.understood, reply.result)),
+            earlier=memory.earlier,
+        )
+    )
+    memory_file = save_memory(folder, updated)
+    journal = folder / ENG_DIR / "conversations" / f"{_safe(conversation_id)}.jsonl"
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    shown = {k: v for k, v in asdict(reply).items() if k != "proposal"}
+    record = {
+        "turn": number, "at": at, "text": text, "context": dict(context), "tool_calls": reads.calls, "raw": raw,
+        "reply": shown | {"proposal": reply.proposal is not None},
+    }  # fmt: skip
+    with journal.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    summaries = [folder / ENG_DIR / "summaries" for _ in reads.summarised][:1]
+    written = [memory_file, journal, *summaries]
+    return tuple(p.relative_to(folder).as_posix() for p in written)
+
+
+def _safe(conversation_id: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", conversation_id)[:80] or "conversation"
+
+
+def turns(project_folder: Path, conversation_id: str) -> tuple[TurnRecord, ...]:
+    """The recorded turns of a conversation, oldest first; empty when it has none."""
+    journal = project_folder / ENG_DIR / "conversations" / f"{_safe(conversation_id)}.jsonl"
+    if not journal.is_file():
+        return ()
+    records = []
+    for line in journal.read_text(encoding="utf-8").splitlines():
+        data = json.loads(line)
+        records.append(
+            TurnRecord(
+                turn=data["turn"],
+                at=data["at"],
+                text=data["text"],
+                context=data["context"],
+                tool_calls=tuple(data["tool_calls"]),
+                raw=data["raw"],
+                reply=data["reply"],
+            )
+        )
+    return tuple(records)

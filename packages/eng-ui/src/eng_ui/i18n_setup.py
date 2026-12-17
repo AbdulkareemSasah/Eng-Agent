@@ -500,6 +500,31 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "thread.open_sign_off": _l("افتح صفحة التوقيع", "Open the sign-off page"),
     "thread.open_checks": _l("افتح التحققات", "Open the checks"),
     "thread.download": _l("تنزيل", "Download"),
+    "reply.intro": _l("أشغّل «{title}» على {model}.", "I am running “{title}” on {model}."),
+    "reply.intro_no_model": _l("أشغّل «{title}».", "I am running “{title}”."),
+    "reply.steps": _l("{n} خطوات", "{n} steps"),
+    "reply.steps_of": _l("{done} من {n} خطوات", "{done} of {n} steps"),
+    "reply.now.running": _l("الآن: {step}", "Now: {step}"),
+    "reply.now.waiting": _l("متوقف عند: {step}، بانتظارك", "Stopped at {step}, waiting for you"),
+    "reply.needs_approval": _l(
+        "أحتاج موافقتك قبل أن أكتب في النموذج:", "I need your approval before I write to the model:"
+    ),
+    "reply.needs_input": _l("أحتاج منك قيمة لأكمل:", "I need a value from you to go on:"),
+    "reply.needs_reconcile": _l(
+        "توقف التشغيل أثناء الكتابة؛ أخبرني هل وصلت التغييرات إلى النموذج:",
+        "The run stopped while writing; tell me whether the changes reached the model:",
+    ),
+    "reply.needs_sign_off": _l(
+        "انتهت التحققات؛ وقّع لتصبح النتائج نهائية:", "The checks are done; sign off to make the results final:"
+    ),
+    "reply.checks": _l("{n} تحققًا كما عدّها المحرك: {parts}.", "{n} checks, as the harness counted them: {parts}."),
+    "reply.attention": _l("ما يحتاج نظرك أولًا:", "What needs your attention first:"),
+    "reply.failed_at": _l("توقف التشغيل عند «{step}».", "The run stopped at “{step}”."),
+    "reply.failed": _l("توقف التشغيل قبل أن يكمل.", "The run stopped before it finished."),
+    "reply.signed": _l("وقّعها {name}.", "Signed off by {name}."),
+    "reply.draft": _l("النتائج مسودة حتى توقّعها.", "The results stay a draft until you sign them off."),
+    "reply.full_details": _l("افتح التفاصيل كاملة", "Open full details"),
+    "reply.rows": _l("{n} صفوف", "{n} rows"),
     "notices.run": _l("تشغيل", "Run"),
     "notices.other": _l("الخوادم والإنفاق", "Servers and spending"),
     "notices.all": _l("كل الإشعارات", "All notifications"),
