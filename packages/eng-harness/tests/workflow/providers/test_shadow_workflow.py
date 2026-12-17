@@ -454,3 +454,44 @@ def test_run_header_records_runtime_summary(
     )
     for needle in (KEY_REF, HOST, "https://"):
         assert needle.encode() not in journal
+
+
+def test_the_shadow_suggestions_are_shown_read_only_beside_the_options(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stores: list[LabelStore]
+) -> None:
+    """Lane 22 (decided for v1): each suggestion a model made in shadow is read-only evidence on the engineer's
+    decision screen, labelled as not used, with its choice, confidence and provider (and the rationale of the language
+    model); the engineer's question has no default, so nothing is chosen for the engineer."""
+    from eng_harness.engine._decide import SHADOW_LABEL
+
+    model = RecordedDecisionProvider()
+    llm = RecordedLLMProvider()
+    monkeypatch.setattr("eng_harness.providers._factory.build_jev_provider", lambda *args, **kwargs: model)
+    monkeypatch.setattr("eng_harness.providers._factory.build_llm_provider", lambda *args, **kwargs: llm)
+    rig = make_rig(tmp_path)
+    engine, _ = _engine(rig, flow(_ask_both), stores, _assemble(rig.workspace))
+    paused = asyncio.run(engine.start(request()))
+    assert paused.status is RunStatus.PAUSED
+    shown = rig.inputs.presented[-1]
+    props = cast(dict[str, Any], shown.fields_schema["properties"])
+    item = stores[0].get_pending(shown.request_id)
+    assert item is not None
+    suggestions = item.screen.items[0].suggestions
+    evidence = {name: prop for name, prop in props.items() if prop.get("x-eng-evidence")}
+    shadow = [prop for prop in evidence.values() if prop["title"] == SHADOW_LABEL]
+    assert len(shadow) == len([s for s in suggestions if s.outcome == "shadow" and s.choice is not None]) == 2
+    for suggestion in suggestions:
+        text = next(prop["default"] for prop in shadow if f"by {suggestion.by}" in prop["default"])
+        assert f"({suggestion.choice})" in text
+        assert prop_read_only(props, text)
+        if suggestion.confidence is not None:
+            assert f"confidence {suggestion.confidence:.2f}" in text
+        if suggestion.reasoning:
+            assert suggestion.reasoning in text
+    questions = [prop for prop in props.values() if "enum" in prop]
+    assert questions
+    assert all("default" not in prop for prop in questions)  # never preselected
+
+
+def prop_read_only(props: dict[str, Any], text: str) -> bool:
+    return any(prop.get("default") == text and prop.get("readOnly") is True for prop in props.values())

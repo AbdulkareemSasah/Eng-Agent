@@ -279,6 +279,7 @@ async def test_decisions_roles_local_only_and_points(user: User, gateway: DemoGa
     _set(user, "role-decision", "demo-openrouter")
     await _settle()
     assert gateway.decisions().decision_provider == "demo-openrouter"
+    await user.should_see("Answers in shadow over the OpenAI-compatible style")  # lane 22: the wire format is built
     _set(user, "local-only", True)
     await _settle()
     await user.should_see("not on this computer")
