@@ -575,7 +575,7 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "reply.needs_sign_off": _l(
         "انتهت التحققات؛ وقّع لتصبح النتائج نهائية:", "The checks are done; sign off to make the results final:"
     ),
-    "reply.checks": _l("{n} تحققًا كما عدّها المحرك: {parts}.", "{n} checks, as the harness counted them: {parts}."),
+    "reply.checks": _l("{counted} كما عدّها المحرك: {parts}.", "{counted}, as the harness counted them: {parts}."),
     "reply.attention": _l("ما يحتاج نظرك أولًا:", "What needs your attention first:"),
     "reply.failed_at": _l("توقف التشغيل عند «{step}».", "The run stopped at “{step}”."),
     "reply.failed": _l("توقف التشغيل قبل أن يكمل.", "The run stopped before it finished."),
