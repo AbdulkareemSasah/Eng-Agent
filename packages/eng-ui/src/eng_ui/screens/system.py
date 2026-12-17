@@ -16,6 +16,7 @@ from eng_ui.screens._common import (
     button,
     card,
     conn_badge,
+    details,
     empty,
     go,
     mono,
@@ -123,7 +124,6 @@ def workflows(ctx: UiContext) -> None:
                 with ui.column().classes("gap-1"):
                     ui.label(w.title).classes("eng-h2")
                     with ui.row().classes("items-center gap-2"):
-                        mono(w.workflow_id)
                         badge(w.server, "info")
                     if w.description:
                         ui.label(w.description).classes("eng-body eng-muted")
@@ -145,6 +145,8 @@ def workflows(ctx: UiContext) -> None:
                                 if v.unit:
                                     mono(v.unit, muted=True)
                                 badge(ctx.tr(f"source.{v.source}"), "idle")
+            with details(ctx).mark(f"details-workflow-{w.workflow_id}"):
+                mono(w.workflow_id)
 
 
 def _workflow_skills(ctx: UiContext, workflow_id: str, installed: Sequence[SkillView]) -> None:
@@ -202,12 +204,14 @@ def welcome(ctx: UiContext) -> None:
             elif step["n"] == 2:
                 ui.label(ctx.tr("welcome.programs_text")).classes("eng-body")
                 for prog in gw.programs():
-                    with ui.row().classes("w-full items-center no-wrap gap-2"):
-                        ui.label(prog.program).classes("eng-body col")
-                        mono(prog.version)
-                        if prog.server:
-                            mono(prog.server, muted=True)
-                            conn_badge(ctx, prog.server_state.value)
+                    with ui.column().classes("w-full gap-1"):
+                        with ui.row().classes("w-full items-center no-wrap gap-2"):
+                            ui.label(prog.program).classes("eng-body col")
+                            if prog.server:
+                                mono(prog.server, muted=True)
+                                conn_badge(ctx, prog.server_state.value)
+                        with details(ctx).mark(f"details-program-{prog.program}"):
+                            mono(prog.version)
                 with ui.row().classes("gap-2"):
                     button(
                         ctx.tr("programs.scan"),

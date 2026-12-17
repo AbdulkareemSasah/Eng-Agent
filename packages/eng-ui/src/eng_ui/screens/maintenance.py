@@ -24,6 +24,7 @@ from eng_ui.screens._common import (
     act,
     button,
     card,
+    details,
     empty,
     field_pair,
     note,
@@ -131,7 +132,7 @@ def about_page(ctx: UiContext) -> None:
     gw = ctx.gateway
     view = gw.about()
     page_header(ctx.tr("about.title"), ctx.tr("about.subtitle"))
-    with card().classes("max-w-4xl"):
+    with card().classes("max-w-4xl"), details(ctx), ui.column().classes("w-full gap-3"):
         with ui.row().classes("w-full gap-10"):
             field_pair(ctx.tr("about.app"), view.app_version, mono_value=True)
             field_pair(ctx.tr("settings.engine"), view.engine_version, mono_value=True)

@@ -74,6 +74,11 @@ def card(*, raised: bool = False) -> ui.column:
     return ui.column().classes(("eng-raised" if raised else "eng-card") + " w-full gap-3")
 
 
+def details(ctx: UiContext) -> ui.expansion:
+    """A closed 'Details' expander for ids, hashes, fingerprints, raw arguments, env names, paths and versions."""
+    return ui.expansion(ctx.tr("details")).classes("w-full eng-expansion").mark("details")
+
+
 def inset() -> ui.column:
     return ui.column().classes("eng-inset w-full gap-1")
 
