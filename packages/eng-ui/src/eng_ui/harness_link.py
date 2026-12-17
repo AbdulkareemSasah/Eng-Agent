@@ -62,6 +62,7 @@ from eng_harness.templates import TemplateInvalid
 from pydantic import BaseModel, JsonValue, SecretStr, ValidationError
 
 from eng_ui import project_folders, settings_file
+from eng_ui.catalog import catalog as _catalog
 from eng_ui.demo_skills import SkillStore
 from eng_ui.demo_system import PERIOD_DAYS, Scanner
 from eng_ui.engineering import (
@@ -534,6 +535,84 @@ def _hidden_args(args: Sequence[str]) -> tuple[tuple[str, ...], bool]:
     return tuple(shown), hidden
 
 
+_ARGS_TOOLSETS = ("etabs-mcp", "safe-mcp", "sap2000-mcp")  # their sections carry `--toolsets` in `args`
+_FIELD_TOOLSETS = ("revit-mcp", "idea-statica-mcp")  # their launchers build `--toolsets` from the `toolsets` key
+
+
+def _flag_toolsets(args: Sequence[str]) -> tuple[str, ...] | None:
+    """The `--toolsets` value in `args` (either spelling) as names; `None` when the flag is absent."""
+    for index, arg in enumerate(args):
+        if arg == "--toolsets" and index + 1 < len(args) and not args[index + 1].startswith("--"):
+            return tuple(item.strip() for item in args[index + 1].split(",") if item.strip())
+        if arg.startswith("--toolsets="):
+            return tuple(item.strip() for item in arg.partition("=")[2].split(",") if item.strip())
+    return None
+
+
+def _effective_toolsets(section: ServerConfig) -> tuple[str, ...]:
+    """The toolsets the section serves: its `--toolsets` argument when it carries one, else its `toolsets` key."""
+    flagged = _flag_toolsets(section.args)
+    return flagged if flagged is not None else tuple(section.toolsets)
+
+
+def _toolset_counts(section: ServerConfig) -> tuple[tuple[str, int], ...]:
+    """Every toolset the adapter offers with its tool count, from the interface's catalog of the server's tools.
+
+    The catalog is keyed by adapter (or, for generic-mcp, by its profile's server); an adapter it does not
+    list offers the picker no known toolsets, so the counts stay empty and no picker is shown.
+    """
+    found = None
+    if section.adapter in _ARGS_TOOLSETS or section.adapter in _FIELD_TOOLSETS:
+        found = _catalog(section.adapter)
+    elif section.adapter == "generic-mcp" and section.profile:
+        found = _catalog(section.profile.replace("_", "-"))
+    return tuple((name, found.count(name)) for name in found.toolsets) if found is not None else ()
+
+
+def _chosen_toolsets(toolsets: Sequence[str]) -> tuple[str, ...]:
+    """A toolset choice as written: `core` first (it always stays on), then the rest once, in the order given."""
+    chosen = ["core"]
+    for item in toolsets:
+        name = item.strip()
+        if name and name.lower() != "core" and name not in chosen:
+            chosen.append(name)
+    return tuple(chosen)
+
+
+def _apply_toolsets(table: dict[str, Any], adapter: str, chosen: Sequence[str], name: str) -> None:
+    """Rewrite `table`'s toolsets the way `adapter` keeps them; a server with no toolsets setting is refused."""
+    args = table.get("args")
+    stored = [arg for arg in args if isinstance(arg, str)] if isinstance(args, list | tuple) else []
+    if adapter in _ARGS_TOOLSETS or (adapter == "generic-mcp" and _flag_toolsets(stored) is not None):
+        value = ",".join(chosen)
+        rewritten: list[str] = []
+        found = False
+        index = 0
+        while index < len(stored):
+            arg = stored[index]
+            if arg == "--toolsets":
+                rewritten += ["--toolsets", value]
+                found = True
+                index += 2 if index + 1 < len(stored) and not stored[index + 1].startswith("--") else 1
+            elif arg.startswith("--toolsets="):
+                rewritten.append(f"--toolsets={value}")
+                found = True
+                index += 1
+            else:
+                rewritten.append(arg)
+                index += 1
+        if not found:
+            rewritten += ["--toolsets", value]
+        table["args"] = rewritten
+        return
+    if adapter in _FIELD_TOOLSETS:
+        table["toolsets"] = list(chosen)
+        return
+    raise GatewayError(
+        f"server {name!r} ({adapter}) has no toolsets setting: its tools are not chosen by toolsets in harness.toml"
+    )
+
+
 def _server(name: str, section: ServerConfig) -> ServerEntry:
     """A `[servers.<name>]` section for the screens: no value of `env` and no argument is ever copied here (any of
     them may be a credential kept in harness.toml); the names of the set variables and the number of arguments are.
@@ -548,9 +627,11 @@ def _server(name: str, section: ServerConfig) -> ServerEntry:
         env_set=tuple(section.env),
         args_hidden=bool(section.args),
         arg_count=len(section.args),
-        testable=server_probe.attach_refusal(section) is None,
+        testable=section.enabled and server_probe.attach_refusal(section) is None,
         reviewed_edits_only=True,
-        toolsets=tuple(section.toolsets),
+        toolsets=_effective_toolsets(section),
+        toolset_counts=_toolset_counts(section),
+        enabled=section.enabled,
         program=section.product,
         third_party=section.adapter == "generic-mcp",
         state=ConnState.UNCHECKED,  # reading the file tests nothing
@@ -1262,10 +1343,11 @@ class LinkedGateway(NotLinkedGateway):
     `start_run`, `resume`, `approval`, `input_request`, `answer_approval`, `answer_input` and `sign_off` (items 1 to
     2, the run layer over the exchange), `servers`, `server` and `providers` from `harness.toml` (items 21 and 4)
     with their writes through the harness's own writers: `save_server` (an existing stdio section's command, args
-    and env), `remove_server`, `test_server`, `save_provider` (an existing provider's table), `remove_provider`,
-    `set_key`, `delete_key`, `test_provider`, `assign_role` when the provider already holds the role, and
-    `set_local_only`; `set_server_enabled`, `set_server_secret`, `declare_tool`, `pin_fingerprint`,
-    `set_server_toolsets` and `release_point` refuse in words what the harness does not support, and
+    and env), `remove_server`, `test_server`, `set_server_enabled` (the section's `enabled` switch),
+    `set_server_toolsets` (written the way the adapter keeps them), `save_provider` (an existing provider's table),
+    `remove_provider`, `set_key`, `delete_key`, `test_provider`, `assign_role` when the provider already holds the
+    role, and `set_local_only`; `set_server_secret`, `declare_tool`, `pin_fingerprint` and `release_point` refuse
+    in words what the harness does not support, and
     `set_point_policy` stays not linked, and the shell reads: `profile`, `connection` and `reconnect`,
     `decisions` and `settings` from `harness.toml`, `notices` from the open
     requests of readable runs with its read marks and prefs kept in memory here, and `setup_state`; the projects
@@ -1330,8 +1412,9 @@ class LinkedGateway(NotLinkedGateway):
         return Profile(name=self._harness_config().engine.engineer or "", role="")
 
     def capabilities(self) -> Capabilities:
-        """The harness offers no check-all, no enable switch and no remote servers yet, and records no usage."""
-        return Capabilities(check_all_servers=False, enable_servers=False, remote_servers=False, usage_recorded=False)
+        """The harness offers the enable switch (`enabled` in the section) but no check-all and no remote servers,
+        and records no usage."""
+        return Capabilities(check_all_servers=False, enable_servers=True, remote_servers=False, usage_recorded=False)
 
     def connection(self) -> ConnectionView:
         """The gateway runs in this process, so the link is the connection: always connected."""
@@ -2078,9 +2161,20 @@ class LinkedGateway(NotLinkedGateway):
         if not isinstance(section, Mapping):
             raise GatewayError(f"there is no server section {draft.name!r}")
         listed = section.get("toolsets", [])
-        existing = tuple(listed) if isinstance(listed, list | tuple) else (listed,)
-        if tuple(draft.toolsets) != existing:
-            raise GatewayError(_PROFILE_REFUSAL)
+        field_toolsets = (
+            tuple(item for item in listed if isinstance(item, str))
+            if isinstance(listed, list | tuple)
+            else (str(listed),)
+        )
+        stored_for_toolsets = section.get("args", [])
+        stored_flag = (
+            _flag_toolsets([a for a in stored_for_toolsets if isinstance(a, str)])
+            if isinstance(stored_for_toolsets, list | tuple)
+            else None
+        )
+        existing = stored_flag if stored_flag is not None else field_toolsets
+        chosen_toolsets = _chosen_toolsets(draft.toolsets)
+        toolsets_changed = chosen_toolsets != _chosen_toolsets(existing)
         table = dict(section)
         stored_env = section.get("env", {})
         stored_env = stored_env if isinstance(stored_env, Mapping) else {}
@@ -2108,6 +2202,10 @@ class LinkedGateway(NotLinkedGateway):
             table["command"] = draft.command
         table["args"] = args
         table["env"] = env
+        if toolsets_changed:
+            # The toolsets field is a harness setting, written the way the adapter keeps them; the writer's
+            # validation still refuses what the configuration refuses (for example `plans` on etabs-mcp).
+            _apply_toolsets(table, str(section.get("adapter", "")), chosen_toolsets, draft.name)
         try:
             settings.save_server(current, draft.name, table)
         except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
@@ -2188,8 +2286,12 @@ class LinkedGateway(NotLinkedGateway):
             raise GatewayError(str(exc)) from exc
 
     def set_server_enabled(self, name: str, enabled: bool) -> None:
-        """Refused: the harness has no switch to disable a server section; removing the section is the switch."""
-        raise GatewayError("the harness has no switch to disable a server section: remove it instead")
+        """Switch the section on or off through the harness's own writer (`enabled` key; on removes it)."""
+        current = self._read_settings()
+        try:
+            settings.save_server_enabled(current, name, enabled)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
 
     def set_server_secret(self, name: str, variable: str, value: str) -> None:
         """Refused: server secrets are not supported yet; the harness reads server variables from the file only."""
@@ -2202,8 +2304,13 @@ class LinkedGateway(NotLinkedGateway):
         raise GatewayError(_PROFILE_REFUSAL)
 
     def set_server_toolsets(self, name: str, toolsets: Sequence[str]) -> None:
-        """Refused: a server's toolsets live in its profile file, so changing them is a reviewed edit there."""
-        raise GatewayError(_PROFILE_REFUSAL)
+        """Write the section's toolsets through the harness's own writer, the way its adapter keeps them;
+        `core` always stays on, and a server with no toolsets setting is refused in words."""
+        current = self._read_settings()
+        try:
+            settings.save_server_toolsets(current, name, tuple(toolsets))
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
 
     def pin_fingerprint(self, name: str) -> None:
         """Refused: a new fingerprint pin is a reviewed edit to the profile file, never written from here."""
@@ -2221,6 +2328,8 @@ class LinkedGateway(NotLinkedGateway):
         section = config.servers.get(name)
         if section is None:
             raise GatewayError(f"there is no server section {name!r}")
+        if not section.enabled:
+            raise GatewayError(f"server {name!r} is switched off (enabled = false); switch it on to test it")
         if (refusal := server_probe.attach_refusal(section)) is not None:
             raise GatewayError(refusal)
         try:

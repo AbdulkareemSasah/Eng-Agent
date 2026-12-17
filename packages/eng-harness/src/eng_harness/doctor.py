@@ -359,8 +359,14 @@ def _standalone_command(title: str, shown: str, path: Path, which: Callable[[str
 def _collect(
     config: ServersConfig, deps: DoctorDeps, show: bool, extra: Sequence[CheckProvider], no_servers: bool = False
 ) -> DoctorReport:
+    # A switched-off section is left out as if absent: it is not inspected (nothing starts) and gets one skip row.
+    active = (
+        config
+        if all(server.enabled for server in config.servers.values())
+        else config.model_copy(update={"servers": {n: s for n, s in config.servers.items() if s.enabled}})
+    )
     with tempfile.TemporaryDirectory(prefix="eng-doctor-") as folder:
-        facts = deps.roles.inspect(config, Path(folder)) if config.servers and not no_servers else {}
+        facts = deps.roles.inspect(active, Path(folder)) if active.servers and not no_servers else {}
     version = deps.uv_version() if deps.which("uv") else None
     right = deps.implementation == "CPython" and deps.version == _PY
     base = f"{version or 'uv is not on PATH'}; {deps.implementation} {deps.version[0]}.{deps.version[1]}"
@@ -370,6 +376,11 @@ def _collect(
     missed, statuses = RoleFacts({}, None, "the role was not inspected"), []
     revit_providers: list[CheckProvider] = []
     for name, server in config.servers.items():
+        if not server.enabled:
+            rows.append(
+                _row(f"server {name}", "skip", "switched off (enabled = false): not started, routed or checked")
+            )
+            continue
         looked_up = deps.allowlist_for(server.adapter)
         # A profile is only meaningful on its own adapter; anywhere else the section has no allowlist.
         allow = None if isinstance(looked_up, GenericProfile) else looked_up
@@ -452,9 +463,9 @@ def _collect(
             rows.append(_fingerprint(name, role, hit, allow, no_servers))
             if hit.status is not None:
                 statuses.append(hit.status)
-    if len(config.servers) > 1:
+    if len(active.servers) > 1:
         sections = "; ".join(
-            f"{name} (adapter {server.adapter}, host_key {server.host_key})" for name, server in config.servers.items()
+            f"{name} (adapter {server.adapter}, host_key {server.host_key})" for name, server in active.servers.items()
         )
         routing = (
             "models routed by [model_servers] override, else by the one section claiming the model file "
@@ -464,7 +475,7 @@ def _collect(
             overrides = ", ".join(f"{key} -> {section}" for key, section in sorted(config.model_servers.items()))
             routing += f"; [model_servers] {overrides}"
         by_adapter: dict[str, list[str]] = {}
-        for name, server in config.servers.items():
+        for name, server in active.servers.items():
             by_adapter.setdefault(server.adapter, []).append(name)
         dupes = [adapter for adapter, names in by_adapter.items() if len(names) > 1]
         if dupes:
@@ -475,14 +486,14 @@ def _collect(
                 _row(
                     "multi-section run",
                     "fail",
-                    f"{len(config.servers)} server sections: {sections}; duplicate adapter: {detail}; "
+                    f"{len(active.servers)} server sections: {sections}; duplicate adapter: {detail}; "
                     "sections sharing an adapter have overlapping tool names, so the run is refused at "
                     "start by build_ports (RoutedToolPort); use distinct adapters such as etabs-mcp and safe-mcp",
                 )
             )
         else:
             rows.append(
-                _row("multi-section run", "ok", f"{len(config.servers)} server sections: {sections}; {routing}")
+                _row("multi-section run", "ok", f"{len(active.servers)} server sections: {sections}; {routing}")
             )
     parts, failed = [], False
     for name, program in config.host_programs.items():

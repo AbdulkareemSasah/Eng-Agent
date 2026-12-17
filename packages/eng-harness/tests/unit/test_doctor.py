@@ -1992,6 +1992,26 @@ def test_doctor_no_servers(tmp_path: Path) -> None:
         assert static in rows
         assert rows[static][1] != "not started (--no-servers)"
 
+    # A switched-off section gets one skip row and no other row (D2: left out as if absent, not started).
+    _write_etabs(config, str(exe), str(install), commit=allow.sasaah_commit, version="0.1.0")
+    header = "[servers.etabs_mcp]\n"
+    text = config.read_text(encoding="utf-8").replace(header, header + "enabled = false\n", 1)
+    config.write_text(text, encoding="utf-8")
+    live_deps = _deps(
+        doctor,
+        home,
+        programs=_Dirs({str(install)}),
+        roles=_NeverRoles(),  # nothing enabled to inspect: starting a server would fail the test
+        allowlist_for=lambda _adapter: allow,
+        inspector=_Procs({}),
+    )
+    code, table = _run(doctor, config, live_deps, json_output=False, show_paths=False, no_servers=False)
+    rows = {name: (state, detail) for state, name, detail in (line.split(" | ", 2) for line in table.splitlines())}
+    assert rows["server etabs_mcp"][0] == "skip"
+    assert "switched off" in rows["server etabs_mcp"][1]
+    assert "server executable etabs_mcp" not in rows
+    assert "ETABS pinned build etabs_mcp" not in rows
+
     # The pinned-build row still fails on a wrong server_commit, without live facts.
     _write_etabs(config, str(exe), str(install), commit="b" * 40, version="0.1.0")
     code, bad = _run(doctor, config, deps, json_output=False, show_paths=False, no_servers=True)
