@@ -35,6 +35,7 @@ from eng_ui.engineering import (
 )
 from eng_ui.gateway import (
     AboutView,
+    AgentReply,
     ApprovalView,
     AuditEntry,
     BasisSection,
@@ -74,6 +75,7 @@ from eng_ui.gateway import (
     Verdict,
     WorkflowOption,
 )
+from eng_ui.not_linked import not_linked
 from eng_ui.projects import ProjectFile, ProjectView
 from eng_ui.proposals import fixed_proposal
 from eng_ui.skills import SkillLoad, SkillRole, SkillSourceKind, SkillView
@@ -800,6 +802,9 @@ class DemoGateway(DemoSystem):
             modes=self.run_modes(),
             model_note="demo data: no language model reads the message",
         )
+
+    def converse(self, conversation_id: str, text: str) -> AgentReply:
+        raise not_linked("converse")  # no agent reads the demo's messages: the fixed questions
 
     def last_run(self, workflow_id: str = "") -> LastRun | None:
         """The newest demo run of this workflow (any workflow when none is named), as 'same as last time'."""

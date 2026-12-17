@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from eng_ui.i18n_conversation import CONVERSATION_LABELS
 from eng_ui.i18n_engineering import ENGINEERING_LABELS
 from eng_ui.i18n_setup import SETUP_LABELS
 from eng_ui.i18n_setup import Lang as Lang
@@ -240,6 +241,7 @@ LABELS.update(SETUP_LABELS)
 LABELS.update(ENGINEERING_LABELS)
 LABELS.update(SKILL_LABELS)
 LABELS.update(WORKSPACE_LABELS)
+LABELS.update(CONVERSATION_LABELS)
 
 
 def t(key: str, lang: Lang, **values: object) -> str:
