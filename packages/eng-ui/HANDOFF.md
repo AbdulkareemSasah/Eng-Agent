@@ -466,6 +466,31 @@ Lane 15 choices (projects and setup):
   stays on, the configuration's own refusals still refuse (for example no `plans` on etabs-mcp), and a server
   with no toolsets setting keeps its refusal in words.
 
+Lane 15, Arabic terms (one Arabic term per concept across every screen; the owner may change any of them):
+
+| Concept | Arabic | Not |
+|---|---|---|
+| run | تشغيل (تشغيلات) | عملية، جولة |
+| step | خطوة | مرحلة |
+| approval | موافقة | اعتماد |
+| sign-off | توقيع | اعتماد |
+| design check (a verdict on a member) | تحقق (تحققات) | فحص |
+| system, server or skill check | فحص | تحقق |
+| verdict pass / fail | يحقق / لا يحقق | ناجح / راسب |
+| design basis | أساس التصميم | الأساس وحده |
+| model file | ملف النموذج | الملف وحده |
+| structural model | النموذج | مودل |
+| language model | النموذج اللغوي | LLM |
+| server | خادم (خوادم) | سيرفر |
+| provider | مزوّد (مزوّدون) | مزود بلا شدة، موفّر |
+| API style | نمط | أسلوب |
+| input (data) request | طلب بيانات | طلب مدخل، طلب قيمة |
+| dry run | تشغيل دون كتابة | تجربة جافة |
+| the harness | المحرك | |
+
+Product names, file names, units and technical keys (ETABS, SAFE, Revit, MCP, stdio, HTTP, JSON, SKILL.md,
+harness.toml) stay in Latin letters inside Arabic labels.
+
 ## Where things are
 
 | Path | What |

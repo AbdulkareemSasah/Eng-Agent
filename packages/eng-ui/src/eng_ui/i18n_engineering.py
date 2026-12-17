@@ -81,7 +81,7 @@ ENGINEERING_LABELS: dict[str, dict[Lang, str]] = {
     "eng.col.calls": _l("الاستدعاءات", "Calls"),
     "eng.col.cost": _l("التكلفة", "Cost"),
     "eng.col.priced": _l("التسعير", "Priced"),
-    "eng.col.provider": _l("المزود", "Provider"),
+    "eng.col.provider": _l("المزوّد", "Provider"),
     "eng.col.model": _l("النموذج", "Model"),
     "eng.col.role": _l("الدور", "Role"),
     "eng.col.run": _l("التشغيل", "Run"),
@@ -255,11 +255,11 @@ ENGINEERING_LABELS: dict[str, dict[Lang, str]] = {
     # ---- usage of a run -----------------------------------------------------------------------------------------
     "eng.usage.by_step": _l("حسب الخطوة", "By step"),
     "eng.usage.by_role": _l("حسب الدور", "By role"),
-    "eng.usage.by_model": _l("حسب المزود", "By provider"),
+    "eng.usage.by_model": _l("حسب المزوّد", "By provider"),
     "eng.usage.priced": _l("مسعّر", "Priced"),
     "eng.usage.unpriced": _l("{n} بلا سعر", "{n} not priced"),
     "eng.usage.unpriced_note": _l(
-        "{n} استدعاء من مزود بلا سعر: التكلفة الظاهرة حد أدنى. أدخل السعر في صفحة المزود.",
+        "{n} استدعاء من مزوّد بلا سعر: التكلفة الظاهرة حد أدنى. أدخل السعر في صفحة المزوّد.",
         "{n} calls are to a provider without a price: the cost shown is a lower bound. Enter the price on its page.",
     ),
     "eng.usage.all": _l("كل الاستهلاك", "All usage"),
@@ -268,10 +268,10 @@ ENGINEERING_LABELS: dict[str, dict[Lang, str]] = {
     # ---- usage page ---------------------------------------------------------------------------------------------
     "usage.title": _l("الاستهلاك والتكلفة", "Usage and cost"),
     "usage.subtitle": _l(
-        "الرموز والتكلفة حسب المزود والنموذج والدور والتشغيل", "Tokens and cost by provider, model, role and run"
+        "الرموز والتكلفة حسب المزوّد والنموذج والدور والتشغيل", "Tokens and cost by provider, model, role and run"
     ),
     "usage.demo_note": _l(
-        "بيانات تجريبية: التكلفة هي الرموز مضروبة في أسعارك أنت لكل مزود.",
+        "بيانات تجريبية: التكلفة هي الرموز مضروبة في أسعارك أنت لكل مزوّد.",
         "Demo data: cost is tokens times your own price for each provider.",
     ),
     "usage.period": _l("الفترة", "Period"),
@@ -285,8 +285,8 @@ ENGINEERING_LABELS: dict[str, dict[Lang, str]] = {
         "هذا المحرك لا يسجّل رموز النماذج: لا توجد أرقام استهلاك لعرضها، وليست صفرًا محسوبًا.",
         "This harness does not record model tokens: there are no usage figures to show, and none is a counted zero.",
     ),
-    "usage.by_provider": _l("حسب المزود", "By provider"),
-    "usage.by_provider_hint": _l("الأسعار تُضبط في صفحة كل مزود", "Prices are set on each provider's page"),
+    "usage.by_provider": _l("حسب المزوّد", "By provider"),
+    "usage.by_provider_hint": _l("الأسعار تُضبط في صفحة كل مزوّد", "Prices are set on each provider's page"),
     "usage.by_model": _l("حسب النموذج", "By model"),
     "usage.by_role": _l("حسب الدور", "By role"),
     "usage.by_role_hint": _l("القائد والمنفذ ونموذج القرار", "Leader, executor and decision model"),
@@ -308,7 +308,7 @@ ENGINEERING_LABELS: dict[str, dict[Lang, str]] = {
     "price.title": _l("السعر والاستهلاك", "Price and usage"),
     "price.hint": _l("سعرك لكل مليون رمز؛ لا يُجلب من أي مكان", "Your price per million tokens; never looked up"),
     "price.none": _l(
-        "لا سعر لهذا المزود: يظهر استهلاكه بلا تكلفة.", "No price for this provider: its usage shows without a cost."
+        "لا سعر لهذا المزوّد: يظهر استهلاكه بلا تكلفة.", "No price for this provider: its usage shows without a cost."
     ),
     "price.input": _l("الإدخال لكل مليون رمز", "Input per million tokens"),
     "price.output": _l("الإخراج لكل مليون رمز", "Output per million tokens"),
@@ -327,17 +327,17 @@ ENGINEERING_LABELS: dict[str, dict[Lang, str]] = {
     "preset.leader_executor": _l("قائد ومنفذ", "Leader and executor"),
     "team.leader": _l("القائد", "Leader"),
     "team.leader_hint": _l(
-        "القائد هو مزود دور النموذج اللغوي أعلاه، لا إعداد ثانٍ",
+        "القائد هو مزوّد دور النموذج اللغوي أعلاه، لا إعداد ثانٍ",
         "The leader is the language-model role's provider above, not a second setting",
     ),
     "team.executors": _l("المنفذون", "Executors"),
     "team.executors_hint": _l(
-        "مزودون بأسلوب OpenAI أو Anthropic؛ محليون فقط إن كان الوضع المحلي مفعّلًا",
+        "مزوّدون بنمط OpenAI أو Anthropic؛ محليون فقط إن كان الوضع المحلي مفعّلًا",
         "OpenAI- or Anthropic-style providers; local ones only in local-only mode",
     ),
     "team.review": _l("القائد يراجع كل نتيجة قبل استعمالها", "The leader reviews every result before it is used"),
     "team.needs_llm": _l(
-        "عيّن مزود النموذج اللغوي أولًا: هو القائد.", "Assign the language-model provider first: it is the leader."
+        "عيّن مزوّد النموذج اللغوي أولًا: هو القائد.", "Assign the language-model provider first: it is the leader."
     ),
     # ---- model preview ------------------------------------------------------------------------------------------
     "preview.by_changes": _l("تلوين بالتغييرات", "Color by changes"),
