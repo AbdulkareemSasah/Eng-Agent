@@ -394,6 +394,16 @@ Quantities, alternatives, Revit warnings, SAFE settlement and the tool-call oplo
 
 ## decided for v1, owner may change
 
+Lane 22 choices: the decision model's wire format and readable step titles.
+
+- Decision model wire format (harness, gap J-G1): the `openrouter` backend speaks OpenAI-compatible chat completions,
+  one request per decision point, and the model answers one JSON object with the choice (or yes or no), a confidence
+  and a reason. An answer that is not JSON, names no option of the point or has no reason is refused, and its text is
+  never repeated. Scores and batches are not offered, `typesafe` still waits for S-07, and every answer stays shadow
+  until the owner releases a point.
+- Step titles: each step's English and Arabic title is declared in `eng_harness/_step_titles.py`, keyed by step kind
+  and name, and copied to the run page. A step that has no title shows its identifier.
+
 Lane 7 choices (the simplest way that works); three lines each, the owner may reverse any of them.
 
 - Usage: `usage` always returns empty, because the harness records no model token counts (checked in its
