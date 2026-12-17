@@ -138,6 +138,24 @@ filtered for IM006 only, and was wrong. Gate steps are reported from their full 
 7. ADR-0002 (eng-harness as the optional `harness` extra) is `Proposed`; it does not decide 5.
 8. How the interface's modes (dry run, trial, production) map to the harness's `PermissionMode` and `RunClass`: no
    spec pairs them, so the linked `start_run` waits for this.
+9. What an engineer signs. A sign-off in the harness binds only the preview the workflow passes to it
+   (`shown_sha256` is the hash of that preview, stored as `harness.approval_preview/1`). It carries no run outcome,
+   no check counts and no open items. The interface shows the request's title and the whole preview before the
+   button, and says so when it holds nothing, but it cannot add what the harness does not give. Read from the source
+   of the shipped workflows (`packages/eng-harness/src/eng_harness/workflows`):
+
+   | Workflow | Sign-off preview items | What the engineer does not see there |
+   |---|---|---|
+   | `model_edit_cycle` (`sign_off_run`, `_finish.py`) | one item per run output (its label and result ref); one item per verdict that is not a pass (subject, check id, status; no ref) | the run outcome; how many checks passed; each exception's numbers and calculation trace (no ref on the item); open requests |
+   | `isolated_footing_design` (`__init__.py`) | footing schedule, design and status (label and ref); one item per verdict that is not a pass (no ref) | the same as above; the SAFE cross-check's own result, except through those refs |
+   | `footing_safe_cross_check` (SAFE stage, `_safe.py`) | no sign-off: its one approval is for writing loads and combinations to SAFE | there is no sign-off of this stage |
+   | `column_design` (ETABS stage) | no sign-off request at all | the run ends with no sign-off by the engineer in the harness |
+   | `column_revit_update` (`_revit.py`) | one item, "Revit column update", with the plan and read-back refs; models ETABS and Revit | the column verdicts and any exception, the read-back status, except through those refs |
+   | `blank` template | a design-basis template, not a workflow: no sign-off | not applicable |
+
+   The fix is in the workflows or the engine (for example, sign-off items for the verdict counts, each failed or
+   needs-engineer check with the ref of its trace, and the open requests), and needs a spec decision. Nothing in the
+   harness was changed for this.
 
 ## Decisions taken by the coordinator for the owner to confirm (2026-12-16, owner away)
 
