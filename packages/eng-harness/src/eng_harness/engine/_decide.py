@@ -156,6 +156,8 @@ def _shadow_text(item: ScreenItem, suggestion: Suggestion) -> str:
     if suggestion.confidence is not None:
         parts.append(f"confidence {suggestion.confidence:.2f}")
     parts.append(f"by {suggestion.by}")
+    if suggestion.reason:
+        parts.append(suggestion.reason)
     if suggestion.reasoning:
         parts.append(suggestion.reasoning)
     return "; ".join(parts)
