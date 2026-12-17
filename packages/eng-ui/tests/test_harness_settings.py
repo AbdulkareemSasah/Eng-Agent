@@ -524,3 +524,12 @@ def test_save_profile_keeps_an_existing_autonomous_logged_default_mode(tmp_path:
     assert _raw_default_mode(folder) == "autonomous_logged"
     assert runs.load_config(folder / "harness.toml").engine.default_mode == "autonomous_logged"
     assert gw.profile().name == "A Engineer"
+
+
+async def test_the_settings_page_says_the_default_mode_sets_the_permission_mode_only(
+    root: Path, store: MemoryStore
+) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/settings")
+        await user.should_see(marker="default-mode-note")

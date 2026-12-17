@@ -916,9 +916,12 @@ def test_footing_schedule_rows_keep_the_design_row_values() -> None:
         (0.5, CheckStatus.PASSED, 1.0, "ok"),
         (run_engineering.NEAR_LIMIT * 2.0, CheckStatus.PASSED, 2.0, "warn"),
         (1.0, CheckStatus.PASSED, 2.0, "ok"),
-        (0.9, CheckStatus.NEEDS_ENGINEER, 1.0, "warn"),
-        (0.5, CheckStatus.NEEDS_ENGINEER, 1.0, "ok"),
-        (1.5, CheckStatus.NOT_APPLICABLE, None, "ok"),  # no limit given: the near band never applies
+        (0.9, CheckStatus.NEEDS_ENGINEER, 1.0, "warn"),  # needs the engineer: amber, never green
+        (0.5, CheckStatus.NEEDS_ENGINEER, 1.0, "warn"),
+        (None, CheckStatus.NEEDS_ENGINEER, None, "warn"),
+        (0.5, CheckStatus.ERROR, 1.0, "error"),  # an error is red, never green
+        (1.5, CheckStatus.NOT_APPLICABLE, None, "idle"),  # not applicable: no colour
+        (0.5, CheckStatus.NOT_APPLICABLE, 1.0, "idle"),
         (None, CheckStatus.PASSED, 1.0, "ok"),
         (1.5, CheckStatus.PASSED, None, "ok"),
     ],
@@ -991,3 +994,9 @@ def test_mode_label_names_autonomous_logged_by_its_own_name() -> None:
     assert label_for(unnamed) == "mode.dry_run"
     for lang in LANGS:
         assert LABELS["mode.autonomous_logged"][lang]
+
+
+def test_the_colour_mapping_names_every_status_so_none_can_fall_through_to_green() -> None:
+    mapping = _screen_function(run_engineering, "STATUS_BAND")
+    assert set(mapping) == set(CheckStatus)  # a status added later fails here until it is given a colour
+    assert all(band in {"ok", "warn", "error", "idle"} for band in mapping.values())
