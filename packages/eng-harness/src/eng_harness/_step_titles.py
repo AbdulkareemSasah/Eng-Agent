@@ -28,11 +28,11 @@ def _t(en: str, ar: str) -> StepTitle:
 
 _COMMON: Mapping[tuple[str, str], StepTitle] = {
     # approvals
-    ("approve", "change_set"): _t("Approve the change set", "اعتماد مجموعة التعديلات"),
-    ("approve", "promotion"): _t("Approve the promotion over the original", "اعتماد ترقية النسخة فوق الأصل"),
+    ("approve", "change_set"): _t("Approve the change set", "الموافقة على مجموعة التعديلات"),
+    ("approve", "promotion"): _t("Approve the promotion over the original", "الموافقة على ترقية النسخة فوق الأصل"),
     ("approve", "sign_off"): _t("Sign off the run", "توقيع التشغيل"),
     ("approve", "info"): _t("Acknowledge", "إقرار"),
-    ("promote", "file_copy"): _t("Promote the accepted revision", "ترقية النسخة المعتمدة"),
+    ("promote", "file_copy"): _t("Promote the accepted revision", "ترقية النسخة المقبولة"),
     # engine reads and inserted steps
     ("read", "read"): _t("Read a stored result", "قراءة نتيجة محفوظة"),
     ("read", "units"): _t("Read the model units", "قراءة وحدات النموذج"),
@@ -48,7 +48,7 @@ _COMMON: Mapping[tuple[str, str], StepTitle] = {
     ("block", "edit_cycle_once"): _t("One edit cycle", "دورة تعديل واحدة"),
     ("block", "run_and_summarize"): _t("Analyse, design and summarise", "التحليل والتصميم والتلخيص"),
     ("block", "engineer_turn_only"): _t("Engineer's turn", "دور المهندس"),
-    ("block", "promote_revision"): _t("Promote the accepted revision", "ترقية النسخة المعتمدة"),
+    ("block", "promote_revision"): _t("Promote the accepted revision", "ترقية النسخة المقبولة"),
     ("block", "sign_off_run"): _t("Sign off", "التوقيع"),
     ("block", "finish"): _t("Promote and sign off", "الترقية والتوقيع"),
     ("block", "design_isolated_footing"): _t("Design the isolated footings", "تصميم القواعد المنفصلة"),
@@ -77,7 +77,7 @@ _COMMON: Mapping[tuple[str, str], StepTitle] = {
     ("calc", "harness.expected_effects"): _t("Expected effects of the change", "الآثار المتوقعة للتعديل"),
     ("calc", "harness.readback_check"): _t("Check the read-back", "فحص القراءة الراجعة"),
     ("calc", "harness.analysis_summary"): _t("Summarise the analysis", "تلخيص التحليل"),
-    ("calc", "harness.host_design_verdicts"): _t("Collect the design checks", "جمع فحوص التصميم"),
+    ("calc", "harness.host_design_verdicts"): _t("Collect the design checks", "جمع تحققات التصميم"),
     ("calc", "harness.design_summary"): _t("Summarise the design", "تلخيص التصميم"),
     ("calc", "harness.footing_subjects"): _t("List the footings", "حصر القواعد"),
     ("calc", "harness.footing_plan_size"): _t("Size the footings in plan", "تحديد أبعاد القواعد"),
@@ -90,7 +90,7 @@ _COMMON: Mapping[tuple[str, str], StepTitle] = {
     ("calc", "harness.footing_rows_design"): _t("Schedule rows: design", "صفوف الجدول: التصميم"),
     ("calc", "harness.footing_rows_status"): _t("Schedule rows: status", "صفوف الجدول: الحالة"),
     ("calc", "harness.reactions_to_joint_loads"): _t("Reactions to joint loads", "تحويل ردود الأفعال إلى أحمال نقاط"),
-    ("calc", "harness.safe_equilibrium"): _t("Check the SAFE equilibrium", "فحص الاتزان في SAFE"),
+    ("calc", "harness.safe_equilibrium"): _t("Check the SAFE equilibrium", "التحقق من الاتزان في SAFE"),
     ("calc", "harness.column_select"): _t("Select the columns", "اختيار الأعمدة"),
     ("calc", "harness.column_demands"): _t("Column demands", "القوى المؤثرة على الأعمدة"),
     ("calc", "harness.column_review"): _t("Review the columns", "مراجعة الأعمدة"),
@@ -154,7 +154,7 @@ _COMMON: Mapping[tuple[str, str], StepTitle] = {
 
 _BY_WORKFLOW: Mapping[str, Mapping[tuple[str, str], StepTitle]] = {
     "testing_kit": {
-        ("approve", "change_set"): _t("Test kit: approve", "عدة الاختبار: اعتماد"),
+        ("approve", "change_set"): _t("Test kit: approve", "عدة الاختبار: موافقة"),
         ("ask", "KitValues"): _t("Test kit: give a label", "عدة الاختبار: إدخال تسمية"),
         ("approve", "sign_off"): _t("Test kit: sign off", "عدة الاختبار: التوقيع"),
     },
