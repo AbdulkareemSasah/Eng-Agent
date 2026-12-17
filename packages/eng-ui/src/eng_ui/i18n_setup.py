@@ -375,6 +375,7 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     # ---- run view, reconciliation, sign-off ---------------------------------------------------------------------
     "run.details": _l("التفاصيل", "Details"),
     "run.inputs": _l("المدخلات", "Inputs"),
+    "run.step_id": _l("معرّف الخطوة", "Step id"),
     "run.result": _l("النتيجة", "Result"),
     "run.draft": _l("مسودة: غير موقّعة", "Draft: not signed"),
     "run.signed": _l("موقّعة", "Signed"),
