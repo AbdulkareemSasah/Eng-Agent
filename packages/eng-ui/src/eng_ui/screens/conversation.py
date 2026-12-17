@@ -34,7 +34,7 @@ from eng_ui.gateway import (
 )
 from eng_ui.screens._common import button, go, is_not_linked, note, notify_error
 from eng_ui.screens.home import project_notes
-from eng_ui.screens.thread_cards import agent_reply, reply_from_parts, reply_parts, run_reply
+from eng_ui.screens.thread_cards import agent_reply, reply_from_parts, reply_parts, run_key, run_reply
 
 LIVE = (RunState.RUNNING, RunState.WAITING)
 POLL_S = 3.0
@@ -88,12 +88,15 @@ def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
         detail = _safe(lambda: ctx.gateway.run(current.run_id))
         if detail is None:
             return
-        seen = (detail.summary.state.value, detail.summary.pending)
-        if detail.summary.state in LIVE or seen != last_seen.get("run"):
+        seen = run_key(detail)  # redraw only when the run moved: a tick must not wipe a half-typed answer (walk3)
+        if "run" not in last_seen:  # the first tick only learns what the page already drew
+            last_seen["run"] = seen
+            return
+        if seen != last_seen["run"]:
             last_seen["run"] = seen
             changed()
 
-    last_seen: dict[str, tuple[str, int]] = {}
+    last_seen: dict[str, object] = {}
     ui.timer(POLL_S, poll)
 
 
