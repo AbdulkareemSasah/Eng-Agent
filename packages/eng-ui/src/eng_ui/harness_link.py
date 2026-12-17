@@ -1418,14 +1418,23 @@ class LinkedGateway(NotLinkedGateway):
 
     def capabilities(self) -> Capabilities:
         """The harness offers the enable switch (`enabled` in the section) but no check-all and no remote servers,
-        records no usage, and has no decision wire format yet (J-G1)."""
+        and records no usage. The decision wire format is built for the OpenAI-compatible style only, so it counts as
+        built when the chosen decision provider speaks that style (none chosen, Anthropic or TypeSafe: not built)."""
         return Capabilities(
             check_all_servers=False,
             enable_servers=True,
             remote_servers=False,
             usage_recorded=False,
-            decision_wire_built=False,
+            decision_wire_built=self._decision_wire_built(),
         )
+
+    def _decision_wire_built(self) -> bool:
+        try:
+            chosen = self.decisions().decision_provider
+            kinds = {p.name: p.kind for p in self.providers()}
+        except GatewayError:
+            return False
+        return bool(chosen) and kinds.get(chosen) is ProviderKind.OPENAI_COMPATIBLE
 
     def connection(self) -> ConnectionView:
         """The gateway runs in this process, so the link is the connection: always connected."""

@@ -692,7 +692,7 @@ class Capabilities:
     enable_servers: bool
     remote_servers: bool
     usage_recorded: bool = True  # False when the gateway records no model token counts (the harness, lane 7)
-    decision_wire_built: bool = True  # False when linked: no decision-role wire format is built yet (gap J-G1)
+    decision_wire_built: bool = True  # linked: True only when the chosen decision provider is OpenAI-compatible
 
 
 @dataclass(frozen=True)
