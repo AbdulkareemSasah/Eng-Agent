@@ -124,7 +124,7 @@ def test_sign_off_exception_items(stand: Stand) -> None:
     assert items[: len(outputs)] == outputs
     stated, counts, *rest = items[len(outputs) :]
     assert stated[0] == "outcome"
-    assert stated[1] == "Accepted after 2 cycles; the accepted revision is promoted over the original"
+    assert stated[1] == "Accepted after edit cycles: 2; the accepted revision is promoted over the original"
     statuses = [v["status"] for result in results for v in result["verdicts"]]
     expected = ", ".join(
         f"{s} {statuses.count(s)}" for s in ("PASS", "FAIL", "NOT_APPLICABLE", "NEEDS_ENGINEER", "ERROR")

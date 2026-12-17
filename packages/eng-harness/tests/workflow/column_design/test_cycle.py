@@ -318,7 +318,10 @@ def test_sign_off_shows_the_outcome_and_the_verdict_counts(column_stand: ColumnS
     preview: dict[str, Any] = dict(column_stand.store.payload(requested.preview_ref))
     items = {item["id"]: item for item in preview["items"]}
     assert [key for key in items if key.startswith("out_")] == ["out_0", "out_1", "out_2"]
-    assert items["outcome"]["label"] == "Accepted after 2 cycles; the accepted revision is promoted over the original"
+    assert (
+        items["outcome"]["label"]
+        == "Accepted after edit cycles: 2; the accepted revision is promoted over the original"
+    )
     verdicts = calc_results(column_stand, "harness.host_design_verdicts")
     assert items["verdict_counts"]["refs"] == [{"$ref": result.ref} for result in verdicts]
     statuses = [v["status"] for result in verdicts for v in column_stand.store.payload(result.ref)["verdicts"]]

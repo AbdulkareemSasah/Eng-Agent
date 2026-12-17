@@ -31,8 +31,8 @@
   },
   {
     "name": "engineer_turn_only",
-    "version": 3,
-    "code_sha256": "154df25016a1fe96bd76a356f2451b5327dc016046a227432bd53e10f71bd402"
+    "version": 4,
+    "code_sha256": "e996ce53ad207879da56f70c663f6522b1b06766be301a948cef9d0a1c916177"
   },
   {
     "name": "finish",
@@ -61,8 +61,8 @@
   },
   {
     "name": "promote_revision",
-    "version": 3,
-    "code_sha256": "154df25016a1fe96bd76a356f2451b5327dc016046a227432bd53e10f71bd402"
+    "version": 4,
+    "code_sha256": "e996ce53ad207879da56f70c663f6522b1b06766be301a948cef9d0a1c916177"
   },
   {
     "name": "read_state",
@@ -76,7 +76,7 @@
   },
   {
     "name": "sign_off_run",
-    "version": 3,
-    "code_sha256": "154df25016a1fe96bd76a356f2451b5327dc016046a227432bd53e10f71bd402"
+    "version": 4,
+    "code_sha256": "e996ce53ad207879da56f70c663f6522b1b06766be301a948cef9d0a1c916177"
   }
 ]

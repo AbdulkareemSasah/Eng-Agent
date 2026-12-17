@@ -12,6 +12,7 @@ is open, so there is no item for an open request.
 Units: none. Errors: `ValueError` for a stored verdict whose status is not a `VerdictStatus`; `ctx.read` errors pass.
 """
 
+from collections import Counter
 from collections.abc import Sequence
 from typing import Any
 
@@ -58,20 +59,20 @@ async def sign_off_preview(
     """
     items = [PreviewItem(id=f"out_{n}", label=label, refs=(ref,)) for n, (label, ref) in enumerate(outputs)]
     items.append(PreviewItem(id=OUTCOME, label=outcome, refs=tuple(outcome_refs)))
-    counts = dict.fromkeys(VerdictStatus, 0)
+    counts: Counter[VerdictStatus] = Counter()
     exceptions: list[PreviewItem] = []
     for result in verdict_results:
         for index, verdict in enumerate((await ctx.read(result, "/verdicts")).data):
             status = VerdictStatus(verdict["status"])
-            counts[status] += 1
+            counts.update((status,))
             if status in _OK:
                 continue
             subject = verdict["subject"]
             label = f"{subject['kind']} {subject['id']} {verdict['check_id']} {status.value}"
             exceptions.append(
-                PreviewItem(id=f"exc_{len(exceptions) + 1}", label=label, refs=(_trace(result, index, verdict),))
+                PreviewItem(id=f"exc_{len((*exceptions, None))}", label=label, refs=(_trace(result, index, verdict),))
             )
-    counted = ", ".join(f"{status.value} {count}" for status, count in counts.items())
+    counted = ", ".join(f"{status.value} {counts[status]}" for status in VerdictStatus)
     items.append(PreviewItem(id=COUNTS, label=f"Verdicts by status: {counted}", refs=tuple(verdict_results)))
     return Preview(items=(*items, *exceptions), diff_ref=None, models=tuple(models))
 

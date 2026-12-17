@@ -24,9 +24,7 @@ def test_workflow_definitions() -> None:
     assert "column_design" in definitions, "column_design is missing from shipped block discovery"
     flow = definitions["column_design"]
     assert isinstance(flow, WorkflowDef)
-    assert (
-        flow.version == 3
-    )  # v3: the sign-off outcome (lane 22)
+    assert flow.version == 3  # v3: the sign-off outcome (lane 22)
     assert dict(flow.min_server_builds) == {"etabs_mcp": etabs_mcp_allowlist().sasaah_commit}
     assert flow.always_ask == ("etabs_delete_analysis_results",)
     assert flow.copy_on_open is True

@@ -92,7 +92,7 @@ class FinishInput(_M):
     model: str
 
 
-@block(name="engineer_turn_only", version=3)
+@block(name="engineer_turn_only", version=4)
 async def engineer_turn_only(ctx: Any, inp: TurnOnlyInput) -> TurnOnlyOutput:
     """The engineer turn when steps 5 to 14 were skipped (locked model or stop_cycle / rejected set)."""
     turn = await ctx.decide(
@@ -115,7 +115,7 @@ async def engineer_turn_only(ctx: Any, inp: TurnOnlyInput) -> TurnOnlyOutput:
     return TurnOnlyOutput(turn=turn.choice)
 
 
-@block(name="promote_revision", version=3)
+@block(name="promote_revision", version=4)
 async def promote_revision(ctx: Any, inp: PromoteInput) -> PromoteOutput:
     """Step 16: always-ask PROMOTION, then promote the working copy over the original by file copy."""
     shown = Preview(
@@ -145,11 +145,10 @@ async def promote_revision(ctx: Any, inp: PromoteInput) -> PromoteOutput:
 
 def accepted_outcome(cycles: int) -> str:
     """The outcome an accepted edit cycle signs: how many cycles ran and the promotion of the accepted revision."""
-    counted = f"{cycles} cycle" if cycles == 1 else f"{cycles} cycles"
-    return f"Accepted after {counted}; the accepted revision is promoted over the original"
+    return f"Accepted after edit cycles: {cycles}; the accepted revision is promoted over the original"
 
 
-@block(name="sign_off_run", version=3)
+@block(name="sign_off_run", version=4)
 async def sign_off_run(ctx: Any, inp: SignOffInput) -> SignOffOutput:
     """Step 17: always-ask SIGN_OFF with the outputs, the outcome, the verdict counts and one item `exc_<n>` per
     exception with its trace ref (B-670; spec 0006 4.4.6, lane 22). The verdict results come in call order, which is
