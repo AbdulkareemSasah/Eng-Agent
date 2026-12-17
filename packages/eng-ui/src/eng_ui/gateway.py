@@ -223,6 +223,7 @@ class StepView:
     server: str = ""  # the [servers.<name>] section that served a tool step; "" for a step no server served
     title_en: str = ""  # the workflow's readable title of the step, copied from the harness; "" when none is declared
     title_ar: str = ""
+    started_at: datetime | None = None  # the time the harness journaled the step's start; None when it is not known
 
 
 @dataclass(frozen=True)

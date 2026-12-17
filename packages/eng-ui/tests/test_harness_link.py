@@ -4,6 +4,7 @@ test is the harness itself, never a copied value."""
 import io
 import json
 import re
+from contextlib import closing
 from importlib import metadata, resources
 from pathlib import Path
 from typing import get_args
@@ -32,7 +33,7 @@ from eng_ui.gateway import (
     Transport,
 )
 from eng_ui.gateways import select_gateway
-from eng_ui.harness_link import LinkedGateway, _input_fields, _shadow_suggestions
+from eng_ui.harness_link import LinkedGateway, _input_fields, _shadow_suggestions, _when
 from eng_ui.hosts import Found
 
 
@@ -285,6 +286,28 @@ def test_a_run_names_the_servers_that_served_its_steps(tmp_path: Path) -> None:
     assert by_id["1"] == "safe"
     assert by_id["2"] == "other"  # no section has this host_key: the host_key itself is shown
     assert by_id["3"] == ""  # not a tool step: no server served it
+
+
+def test_steps_carry_their_journaled_start(tmp_path: Path) -> None:
+    environ = _workspace(tmp_path, TWO_SERVERS_TOML)
+    run_id = "run_7ZZZZZZZZZZZZZZZZZZZZZZZZZ"
+    _journal_with_tool_steps(Path(environ["ENG_WORKSPACE"]) / "runs" / run_id, run_id, environ)
+
+    detail = LinkedGateway(environ).run(run_id)
+    assert detail is not None
+    workspace = runs.open_workspace(environ)
+    with closing(runs.open_journal(workspace, run_id)) as journal:
+        starts = {
+            (e.path, e.attempt): e.at
+            for e in journal.events()
+            if e.type is EventType.STEP_STARTED and e.path is not None and e.attempt is not None
+        }
+        journal_steps = [s for s in journal.steps() if not s.inserted]
+    by_id = {s.step_id: s for s in detail.steps}
+    assert set(by_id) == {f"{s.path}#{s.attempt}" if s.attempt > 1 else s.path for s in journal_steps}
+    for step in journal_steps:
+        shown = by_id[f"{step.path}#{step.attempt}" if step.attempt > 1 else step.path]
+        assert shown.started_at == _when(starts[(step.path, step.attempt)])  # copied from step_started
 
 
 def test_a_harness_toml_the_harness_refuses_is_a_refusal(tmp_path: Path) -> None:

@@ -416,7 +416,7 @@ def _unreadable(folder: Path, run_id: str, error: str) -> RunSummary:
     )
 
 
-def _step(step: StepView, server: str = "", workflow: str = "") -> ScreenStep:
+def _step(step: StepView, server: str = "", workflow: str = "", started_at: datetime | None = None) -> ScreenStep:
     titled = runs.step_title(workflow, step.kind, step.name)  # copied from the workflow's declaration, never generated
     return ScreenStep(
         step_id=f"{step.path}#{step.attempt}" if step.attempt > 1 else step.path,
@@ -428,6 +428,7 @@ def _step(step: StepView, server: str = "", workflow: str = "") -> ScreenStep:
         server=server,
         title_en=titled.en if titled is not None else "",
         title_ar=titled.ar if titled is not None else "",
+        started_at=started_at,
     )
 
 
@@ -2060,9 +2061,12 @@ class LinkedGateway(NotLinkedGateway):
                 # was bound to. The journal reader's StepView carries no host_key, so it is read here, the way
                 # run() already reads the steps themselves (journal.events()).
                 step_host_keys: dict[tuple[str, int], str] = {}
+                step_starts: dict[tuple[str, int], str] = {}
                 seen_host_keys: set[str] = set()
                 for e in events:
                     payload = e.payload
+                    if e.type is EventType.STEP_STARTED and e.path is not None and e.attempt is not None:
+                        step_starts[(e.path, e.attempt)] = e.at  # the journaled start, copied as written
                     if e.type is EventType.STEP_STARTED and getattr(payload, "kind", "") == "tool":
                         host_key = str(getattr(payload, "host_key", "") or "")
                         if host_key and e.path is not None and e.attempt is not None:
@@ -2128,6 +2132,9 @@ class LinkedGateway(NotLinkedGateway):
                     if (s.path, s.attempt) in step_host_keys
                     else "",
                     workflow=view.workflow,
+                    started_at=_when(step_starts[(s.path, s.attempt)])
+                    if (s.path, s.attempt) in step_starts
+                    else (_when(s.started_at) if s.started_at else None),
                 )
                 for s in steps
                 if not s.inserted

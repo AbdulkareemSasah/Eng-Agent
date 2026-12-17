@@ -824,7 +824,15 @@ def calc_note_page(ctx: UiContext, run_id: str) -> None:
 
 
 # ---- programs and revisions -----------------------------------------------------------------------------------------
-def programs_panel(ctx: UiContext, run_id: str, e: RunEngineering, refresh: Callable[[], object]) -> None:
+def programs_panel(
+    ctx: UiContext,
+    run_id: str,
+    e: RunEngineering,
+    refresh: Callable[[], object],
+    *,
+    messages: bool = True,
+) -> None:
+    """`messages=False` leaves the host messages to the Activity timeline, which already lists them."""
     if not (e.programs or e.revisions):
         _empty(ctx, "eng.tab.programs")
         return
@@ -884,7 +892,7 @@ def programs_panel(ctx: UiContext, run_id: str, e: RunEngineering, refresh: Call
                             small=True,
                             on_click=_restorer(ctx, run_id, r.revision, refresh),
                         ).mark(f"restore-{i}")
-    if e.messages:
+    if messages and e.messages:
         messages_table(ctx, e)
 
 
@@ -942,7 +950,8 @@ def _handoff(ctx: UiContext, h: Handoff) -> None:
                     mono(h.step_id, muted=True).classes("eng-small")
 
 
-def agent_panel(ctx: UiContext, e: RunEngineering) -> None:
+def agent_panel(ctx: UiContext, e: RunEngineering, *, calls: bool = True) -> None:
+    """`calls=False` leaves the tool calls to the Activity timeline, which already lists them."""
     team = ctx.gateway.team()
     stops = [g for g in e.gates if g.stopped and g.outcome in ("waiting", "stopped")]  # still open
     with card().mark("agent-now"):
@@ -1053,7 +1062,7 @@ def agent_panel(ctx: UiContext, e: RunEngineering) -> None:
         badge_column(grid, "source")
     if e.timeline:
         timeline(ctx, e)
-    if e.tool_calls:
+    if calls and e.tool_calls:
         tool_calls(ctx, e)
     if e.task_log:
         section(ctx.tr("eng.agent.task_log"), ctx.tr("eng.agent.task_log_hint"))
@@ -1067,7 +1076,7 @@ def agent_panel(ctx: UiContext, e: RunEngineering) -> None:
     if e.integrity:
         with details(ctx).mark("details-integrity"):
             ui.label(ctx.tr("eng.agent.integrity", chain=e.integrity)).classes("eng-small eng-subtle")
-    if not (e.handoffs or e.gates or e.assumptions or e.timeline or e.tool_calls or e.task_log):
+    if not (e.handoffs or e.gates or e.assumptions or e.timeline or (calls and e.tool_calls) or e.task_log):
         _empty(ctx, "eng.tab.agent")
 
 
