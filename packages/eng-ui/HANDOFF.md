@@ -631,6 +631,10 @@ Lane 15 choices (projects and setup):
   With a model the model words it and the harness checks it as in `converse`; refused or no model gives fixed
   sentences, with the reason in `note`. The language follows the engineer's last message (or `arabic=`). A worded
   reply is kept per run state in `.eng/run_replies/<id>.json`, so a redraw does not call the model again.
+- Lane 22, conversation as a partner (night item 3): the model is given the shipped workflows (name, title,
+  purpose) each turn and told to answer a request none covers in one plain sentence naming the nearest one; a
+  proposal naming a workflow that is not shipped is dropped to an empty choice. Earlier facts come from the project
+  memory and count as 'engineer, turn N' sources after compaction too. Instructions version agent-3.
 
 Lane 15, Arabic terms (one Arabic term per concept across every screen; the owner may change any of them):
 
