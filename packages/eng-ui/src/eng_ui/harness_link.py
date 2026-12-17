@@ -83,6 +83,7 @@ from eng_ui.engineering import (
     CalcTrace,
     CalcValue,
     ChangeKind,
+    CheckCounts,
     CheckStatus,
     DriftRow,
     GateEvent,
@@ -1209,6 +1210,13 @@ def _verdicts(payload: VerdictSet | HostDesignVerdicts) -> tuple[Verdict, ...]:
     return tuple(rows)
 
 
+def _check_counts(payload: VerdictSet | HostDesignVerdicts, kind: str) -> CheckCounts:
+    """The payload's own count of verdicts per status, copied; the screens never count the verdicts again."""
+    return CheckCounts(
+        counts=tuple((CheckStatus(status.value.lower()), n) for status, n in payload.counts.items()), source=kind
+    )
+
+
 def _traces(payload: VerdictSet | HostDesignVerdicts) -> tuple[CalcTrace, ...]:
     """The traces as the screens show them: the payload's inputs, cited constants and steps copied, the fields it does
     not carry (clause, title, demand, capacity, a substituted text) empty, and a trace with no status listed with
@@ -2058,6 +2066,9 @@ class LinkedGateway(NotLinkedGateway):
             r.request_id for r in open_requests if r.kind != "sign_off" and not r.kind.startswith(_INPUT_KINDS)
         )
         summary = _summary(view)
+        if open_requests and summary.state is RunState.RUNNING:  # the journal view above can predate the request
+            # events read here: a running run with an open request waits on the engineer; paused or ended stay as read
+            summary = replace(summary, state=RunState.WAITING)
         if (error := self._exchange.error_for(run_id)) is not None:
             summary = replace(summary, title=f"{summary.title}: {error}")
         # The run's [servers.<name>] sections, read from the workspace's harness.toml as servers() reads them;
@@ -2232,6 +2243,7 @@ class LinkedGateway(NotLinkedGateway):
         messages: list[HostMessage] = []
         assumptions: list[Assumption] = []
         schedule: list[ScheduleRow] = []
+        counts: list[CheckCounts] = []
         seen: set[str] = set()
 
         def visit(root_id: str) -> None:
@@ -2261,6 +2273,7 @@ class LinkedGateway(NotLinkedGateway):
                 elif isinstance(payload, (VerdictSet, HostDesignVerdicts)):
                     verdicts.extend(_verdicts(payload))
                     traces.extend(_traces(payload))
+                    counts.append(_check_counts(payload, record.kind))
                 elif isinstance(payload, DesignBasis):
                     assumptions.extend(_assumptions_from_design_basis(payload))
                 elif isinstance(payload, DesignSummary):
@@ -2286,6 +2299,7 @@ class LinkedGateway(NotLinkedGateway):
             gates=tuple(gates),
             timeline=timeline,
             schedule=tuple(schedule),
+            check_counts=tuple(counts),
             model_id=saved_models[-1].saved.model_id if saved_models else "",
         )
 
@@ -3019,9 +3033,10 @@ class LinkedGateway(NotLinkedGateway):
     def workflows(self) -> Sequence[WorkflowOption]:
         """The shipped workflows of the harness registry, each offered with every shipped template.
 
-        The harness names a workflow and describes it; it holds no separate title, so the name is the title. Which
-        template fits which workflow is not recorded in the harness, so every shipped template is offered, the first
-        one first; the harness checks the template against the workflow when the run starts.
+        Each title and one-line purpose is copied as the harness declares it, in English and in Arabic; a workflow the
+        harness gives no title is shown by its name and its registry description. Which template fits which workflow
+        is not recorded in the harness, so every shipped template is offered, the first one first; the harness checks
+        the template against the workflow when the run starts.
         """
         templates = _shipped_templates()
         try:
@@ -3036,10 +3051,12 @@ class LinkedGateway(NotLinkedGateway):
             WorkflowOption(
                 workflow_id=flow.name,
                 template_id=templates[0] if templates else "",
-                title=flow.name,
+                title=flow.title_en or flow.name,
                 server=", ".join(sorted(servers.get(flow.name, {}))),
                 templates=templates,
-                description=flow.description,
+                description=flow.purpose_en or flow.description,
+                title_ar=flow.title_ar,
+                description_ar=flow.purpose_ar,
             )
             for flow in flows
         ]

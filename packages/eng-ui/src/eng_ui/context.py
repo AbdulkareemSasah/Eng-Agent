@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+import os
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 
 from eng_ui.gateway import HarnessGateway
@@ -18,6 +19,13 @@ class UiContext:
     dark: bool = True
     # The native window's file dialog (None in the browser, where the path is typed); returns the chosen path.
     pick_file: Callable[[], Awaitable[str | None]] | None = None
+    # The native window's folder dialog, for the first screen (None in the browser, where the path is typed).
+    pick_folder: Callable[[], Awaitable[str | None]] | None = None
+    # The environ the launch was planned with (ENG_WORKSPACE, ENG_UI_HOME); the process's own when None. Screens
+    # that record a folder (the first screen) pass this mapping on, never the owner's real app data by accident.
+    environ: Mapping[str, str] | None = None
+    # True until the engineer chooses a workspace folder or the demo data on the first screen (route /start).
+    start_pending: bool = False
     next_workflow: str = ""  # the workflow the catalog asked the run setup to open with
     next_model: str = ""  # the model file Home asked the run setup to open with, read and cleared there
     current_path: str = ""  # the page this window is on, set by the app shell as it routes
@@ -29,6 +37,11 @@ class UiContext:
     # linking does not change while the app runs.
     served: dict[str, bool] = field(default_factory=dict)
     open_on_work: bool = False  # the app's first window opens on the waiting or latest run instead of Home
+
+    @property
+    def effective_environ(self) -> Mapping[str, str]:
+        """The launch environ: the mapping this context was built with, else the process's."""
+        return self.environ if self.environ is not None else os.environ
 
     @property
     def engineer_name(self) -> str:

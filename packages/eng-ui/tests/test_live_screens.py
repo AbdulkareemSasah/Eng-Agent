@@ -166,6 +166,25 @@ async def test_the_byte_route(gateway: DemoGateway) -> None:
     await app({"type": "lifespan"}, receive=_never, send=_never)  # anything but http is left alone
 
 
+async def test_the_byte_route_follows_a_gateway_switch(gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Lane 15: the route is mounted with the context behind /start (demo gateway), and the engineer then switches
+    # that same context to another gateway; the bytes must come from the new gateway, per request, not the old one.
+    ctx = UiContext(gateway=gateway, lang="en")
+    app = PreviewFiles(ctx)
+    status, _, _body = await _call(app, "GET", "/eng-preview/pv-demo-sheet")
+    assert status == 200
+    other = DemoGateway()
+
+    def no_preview(_preview_id: str) -> None:
+        return None
+
+    monkeypatch.setattr(other, "preview", no_preview)
+    ctx.gateway = other
+    assert app.gateway is other
+    status, _, _body = await _call(app, "GET", "/eng-preview/pv-demo-sheet")
+    assert status == 404
+
+
 async def _never(*_args: object) -> Any:
     raise AssertionError("not called")
 

@@ -1000,3 +1000,12 @@ def test_the_colour_mapping_names_every_status_so_none_can_fall_through_to_green
     mapping = _screen_function(run_engineering, "STATUS_BAND")
     assert set(mapping) == set(CheckStatus)  # a status added later fails here until it is given a colour
     assert all(band in {"ok", "warn", "error", "idle"} for band in mapping.values())
+
+
+def test_the_check_counts_are_the_payloads_own() -> None:
+    """Lane 24: the Deliverables summary line shows the verdict set's own counts; the screens never count again."""
+    payload = _verdict_set()
+    counted = harness_link._check_counts(payload, "verdicts.set/1")
+    assert counted.source == "verdicts.set/1"
+    assert dict(counted.counts) == {CheckStatus(s.value.lower()): n for s, n in payload.counts.items()}
+    assert counted.total == sum(payload.counts.values())
