@@ -131,7 +131,9 @@ filtered for IM006 only, and was wrong. Gate steps are reported from their full 
    - (b) the interface moves into eng-harness as an `eng-harness[ui]` extra (ADR-0002 lists what moves), so its
      imports are within one package; eng-harness's `public_modules` still names the interface's public modules.
    - (c) a change to the gate's rule (protected, `tools/eng-dev-gate`).
-   The gateway's code is the same under (a) and (b).
+   The gateway's code is the same under (a) and (b). Recount at `79b69caf` (after batch B), same command: 91
+   findings, all in eng-ui (IM001 37, IM002 11, IM003 43, of which 6 are eng-contract, imported by batch B for the
+   harness's kind models: under (a) eng-ui also declares eng-contract). Every other package has none.
 6. The items in "Gaps that need a spec or ADR first" above.
 7. ADR-0002 (eng-harness as the optional `harness` extra) is `Proposed`; it does not decide 5.
 8. How the interface's modes (dry run, trial, production) map to the harness's `PermissionMode` and `RunClass`: no
