@@ -11,7 +11,8 @@ project folder, or the model's pick among those; the engineer confirms by clicki
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from functools import partial
 from pathlib import Path
 
 from nicegui import ui
@@ -19,6 +20,7 @@ from nicegui.events import UploadEventArguments
 
 from eng_ui.context import UiContext
 from eng_ui.conversations import Conversation
+from eng_ui.display import run_title
 from eng_ui.gateway import (
     SETUP_KEYS,
     AgentReply,
@@ -31,6 +33,7 @@ from eng_ui.gateway import (
     WorkflowOption,
 )
 from eng_ui.screens._common import button, go, is_not_linked, note, notify_error
+from eng_ui.screens.home import project_notes
 from eng_ui.screens.thread_cards import agent_reply, reply_from_parts, reply_parts, run_reply
 
 LIVE = (RunState.RUNNING, RunState.WAITING)
@@ -66,14 +69,16 @@ def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
         if current is None:
             _greeting(ctx)
             return
-        _messages(ctx, current)
+        _messages(ctx, current, changed)
         if current.run_id:
             _run(ctx, current, changed)
         elif current.setup:
             _setup(ctx, current, changed)
 
-    with ui.column().classes("eng-thread w-full gap-4").mark("conversation"):
-        thread()
+    empty = not state["id"]
+    with ui.column().classes("eng-thread w-full gap-4" + (" is-empty" if empty else "")).mark("conversation"):
+        with ui.column().classes("eng-thread-body w-full gap-4"):
+            thread()
         _composer(ctx, state, changed)
 
     def poll() -> None:
@@ -94,8 +99,23 @@ def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
 
 # ---- pieces --------------------------------------------------------------------------------------------------------
 def _greeting(ctx: UiContext) -> None:
-    ui.label(ctx.tr("conv.hello")).classes("eng-h2 q-mt-xl").mark("conv-hello")
+    ui.label(ctx.tr("conv.hello")).classes("eng-greeting").mark("conv-hello")
+    project_notes(ctx, quiet=True)  # the workspace fallback line and the one-time import offer, quietly
     _model_key_line(ctx)
+    _interrupted_line(ctx)
+
+
+def _interrupted_line(ctx: UiContext) -> None:
+    """Runs a stop left asking whether a write reached the model: one quiet line each, opening the run."""
+    runs = _safe(ctx.gateway.runs) or ()
+    for r in runs:
+        detail = _safe(partial(ctx.gateway.run, r.run_id))
+        if detail is None or not detail.reconcile:
+            continue
+        with ui.row().classes("items-center gap-2 eng-small eng-muted").mark(f"conv-interrupted-{r.run_id}"):
+            ui.icon("restart_alt").classes("is-waiting")
+            ui.label(ctx.tr("conv.interrupted", title=run_title(ctx, r)))
+            button(ctx.tr("home.recover"), kind="ghost", small=True, on_click=go(f"/runs/{r.run_id}"))
 
 
 def _model_key_line(ctx: UiContext) -> None:
@@ -108,7 +128,14 @@ def _model_key_line(ctx: UiContext) -> None:
         button(ctx.tr("conv.add_key"), kind="ghost", small=True, on_click=go("/providers")).mark("conv-add-key")
 
 
-def _messages(ctx: UiContext, conv: Conversation) -> None:
+def _messages(ctx: UiContext, conv: Conversation, changed: Callable[[], object]) -> None:
+    def open_to_read(path: str) -> None:  # the engineer's own action: the next turn reads that model file
+        name = path.replace(chr(92), "/").rsplit("/", 1)[-1]
+        said = ctx.tr("agent.open_to_read_said", name=name)
+        ctx.conversations.add_message(conv.conversation_id, "engineer", said)
+        _agent_turn(ctx, conv.conversation_id, said, open_models=(path,))
+        changed()
+
     for n, m in enumerate(conv.messages):
         if m.role == "engineer":
             with ui.row().classes("w-full justify-end"):
@@ -117,7 +144,7 @@ def _messages(ctx: UiContext, conv: Conversation) -> None:
             reply = reply_from_parts(m.parts)
             if reply is not None:  # the agent's reply, drawn part by part at the reply's density
                 with ui.column().classes("w-full").mark(f"conv-msg-{n}"):
-                    agent_reply(ctx, reply, conv.project)
+                    agent_reply(ctx, reply, conv.project, on_open=open_to_read)
             else:
                 ui.label(m.text).classes("eng-body eng-reply").mark(f"conv-msg-{n}")
 
@@ -150,8 +177,9 @@ def _setup(ctx: UiContext, conv: Conversation, refresh: Callable[[], object]) ->
     open_questions = [q for q in proposal.questions if not q.answer]
     if open_questions:
         ui.label(ctx.tr("conv.fixed_intro")).classes("eng-body")
-        for q in open_questions:
-            _question(ctx, conv, q, refresh)
+        with ui.column().classes("eng-questions w-full gap-0").mark("conv-questions"):
+            for q in open_questions:
+                _question(ctx, conv, q, refresh)
         return
     _summary(ctx, conv, proposal, refresh)
 
@@ -321,11 +349,11 @@ def _run(ctx: UiContext, conv: Conversation, refresh: Callable[[], object]) -> N
 
 def _composer(ctx: UiContext, state: dict[str, str], refresh: Callable[[], object]) -> None:
     """The message box at the bottom: Enter sends, Shift+Enter starts a new line."""
-    with ui.row().classes("eng-composer w-full items-end no-wrap gap-2"):
+    with ui.column().classes("eng-composer w-full gap-0"), ui.column().classes("eng-composer-box w-full gap-1"):
         box = (
             ui.textarea(placeholder=ctx.tr("conv.placeholder"))
-            .props("outlined autogrow dense rows=1")
-            .classes("col")
+            .props("borderless autogrow dense rows=1")
+            .classes("w-full eng-composer-input")
             .mark("conv-input")
         )
 
@@ -372,20 +400,27 @@ def _composer(ctx: UiContext, state: dict[str, str], refresh: Callable[[], objec
             refresh()
 
         upload = ui.upload(on_upload=received, auto_upload=True, multiple=True).classes("hidden").mark("conv-upload")
-        attach = ui.button(icon="attach_file", on_click=lambda: upload.run_method("pickFiles"), color=None)
-        attach.props("flat round").classes("eng-muted")
-        attach.props["aria-label"] = ctx.tr("conv.attach")
-        attach.mark("conv-attach")
-        send_button = ui.button(icon="send", on_click=send, color=None).props("flat round").classes("eng-send")
-        send_button.props["aria-label"] = ctx.tr("conv.send")
-        send_button.mark("conv-send")
+        with ui.row().classes("w-full items-center no-wrap"):
+            attach = ui.button(icon="attach_file", on_click=lambda: upload.run_method("pickFiles"), color=None)
+            attach.props("flat round dense").classes("eng-muted")
+            attach.props["aria-label"] = ctx.tr("conv.attach")
+            attach.tooltip(ctx.tr("conv.attach"))
+            attach.mark("conv-attach")
+            ui.space()
+            send_button = ui.button(icon="arrow_upward", on_click=send, color=None).props("unelevated round dense")
+            send_button.classes("eng-send")
+            send_button.props["aria-label"] = ctx.tr("conv.send")
+            send_button.mark("conv-send")
 
 
-def _agent_turn(ctx: UiContext, conversation_id: str, text: str) -> None:
+def _agent_turn(ctx: UiContext, conversation_id: str, text: str, open_models: Sequence[str] = ()) -> None:
     """The agent's reply to this message, kept in the thread in its fixed order; without an agent (not linked, or no
     language model), the conversation asks the fixed setup questions instead."""
     try:
-        reply = ctx.gateway.converse(conversation_id, text)
+        if open_models:  # only a turn the engineer opened a model file for names it
+            reply = ctx.gateway.converse(conversation_id, text, open_models=tuple(open_models))
+        else:
+            reply = ctx.gateway.converse(conversation_id, text)
     except GatewayError as exc:
         if not is_not_linked(exc):
             ctx.conversations.add_message(conversation_id, "app", str(exc))

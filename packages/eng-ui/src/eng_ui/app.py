@@ -43,7 +43,7 @@ from eng_ui.screens.connectors import connector, connector_new, connectors
 from eng_ui.screens.conversation import conversation_new, conversation_page
 from eng_ui.screens.decisions import decisions
 from eng_ui.screens.ecosystem import ecosystem
-from eng_ui.screens.home import home, project_notes
+from eng_ui.screens.home import home
 from eng_ui.screens.input_request import input_request
 from eng_ui.screens.maintenance import about_page, logs_page
 from eng_ui.screens.notifications import SCRIPT as NOTIFY_SCRIPT
@@ -142,8 +142,7 @@ def home_or_start(ctx: UiContext) -> None:
     if ctx.start_pending:
         ui.navigate.to("/start")
         return
-    project_notes(ctx)  # the fallback line and the one-time import offer, seen on the first surface
-    conversation_new(ctx)
+    conversation_new(ctx)  # the fallback line and the one-time import offer show quietly in its greeting
 
 
 SCREENS: dict[str, Callable[..., None]] = {

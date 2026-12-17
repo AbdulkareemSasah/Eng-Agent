@@ -210,16 +210,30 @@ a { color: var(--eng-blue); text-decoration: none; }
 .eng-session.is-active { border-inline-end-color: var(--eng-coral); }
 .eng-side-runs { min-height: 0; overflow-y: auto; flex: 1 1 auto; }
 /* the conversation: one reading column of normal width, as the desktop agent apps */
-.eng-thread { max-width: 760px; margin-inline: auto; padding-bottom: 96px; }
-.eng-thread .eng-reply { white-space: pre-line; }  /* the reply's parts, one per paragraph */
-.eng-bubble { background: var(--eng-surface-2); border-radius: 14px; padding: 8px 14px; max-width: 85%;
+.eng-thread { max-width: 760px; margin-inline: auto; min-height: calc(100vh - 150px); display: flex;
+  flex-direction: column; }
+.eng-thread-body { flex: 1 1 auto; padding-bottom: 12px; }
+.eng-thread.is-empty { justify-content: center; }
+.eng-thread.is-empty .eng-thread-body { flex: 0 0 auto; align-items: center; text-align: center; }
+.eng-greeting { font-family: var(--eng-font-serif, inherit); font-size: 28px; font-weight: 600; line-height: 1.3;
+  margin-bottom: 4px; }
+.eng-bubble { background: var(--eng-surface-2); border-radius: 16px; padding: 8px 14px; max-width: 85%;
   white-space: pre-wrap; }
 .eng-question { border: 1px solid var(--eng-border); border-radius: 12px; padding: 12px 14px; }
+.eng-questions { border: 1px solid var(--eng-border); border-radius: 14px; padding: 2px 14px; }
+.eng-questions > .eng-question { border: 0; border-radius: 0; padding: 12px 0;
+  border-bottom: 1px solid var(--eng-border); }
+.eng-questions > .eng-question:last-child { border-bottom: 0; }
 .q-btn.eng-suggestion { background: var(--eng-surface-2); border: 1px solid var(--eng-border); border-radius: 10px;
   padding: 6px 12px; text-align: start; color: var(--eng-text); }
 .q-btn.eng-suggestion:hover { border-color: var(--eng-coral); }
-.eng-composer { position: sticky; bottom: 0; padding: 12px 0; background: var(--eng-bg); }
-.q-btn.eng-send { color: var(--eng-coral); }
+.eng-composer { position: sticky; bottom: 0; padding: 8px 0 16px; background: var(--eng-bg); }
+.eng-composer-box { border: 1px solid var(--eng-border); border-radius: 18px; background: var(--eng-surface);
+  padding: 10px 12px 8px; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.eng-composer-box:focus-within { border-color: var(--eng-coral); }
+.eng-composer-input .q-field__native { font-size: 15px; line-height: 1.6; padding: 0; }
+.q-btn.eng-send { background: var(--eng-coral) !important; color: var(--eng-on-accent) !important; width: 34px;
+  height: 34px; min-height: 34px; min-width: 34px; padding: 0; border-radius: 50%; }
 .eng-session > .q-label, .eng-session .ellipsis { max-width: 100%; }
 .eng-side-runs { overflow-x: hidden; }
 .eng-settings-nav { width: 232px; flex: none; position: sticky; top: 0; padding-inline-end: 12px;

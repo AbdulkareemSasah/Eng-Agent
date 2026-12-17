@@ -550,9 +550,18 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "reply.full_details": _l("افتح التفاصيل كاملة", "Open full details"),
     "reply.rows": _l("{n} صفوف", "{n} rows"),
     "reply.seconds": _l("{n} ث", "{n} s"),
+    "reply.paused": _l("توقف التشغيل قبل أن يكتمل", "The run stopped before it finished"),
+    "reply.paused_hint": _l(
+        "أكمله من حيث توقف؛ ما ينتظرك يظهر هنا من جديد بعد أن يعمل",
+        "Continue it from where it stopped; what waits on you shows here again once it runs",
+    ),
+    "reply.resume": _l("استأنف", "Resume"),
     "reply.kind.page": _l("صفحة للعرض والطباعة", "Page to read and print"),
     "ask.attach": _l("إرفاق ملف", "Attach a file"),
     "agent.sources_line": _l("المصادر ({sources}) · ما قرأته ({read})", "Sources ({sources}) · What I read ({read})"),
+    "agent.to_open": _l("لأجيب أحتاج أن أقرأ:", "To answer, I need to read:"),
+    "agent.open_to_read": _l("افتحه للقراءة", "Open it to read"),
+    "agent.open_to_read_said": _l("افتح {name} للقراءة", "Open {name} to read"),
     "agent.compacted": _l(
         "اختُصرت {n} من الأدوار الأقدم في سطر لكل منها؛ الحقائق والقرارات التي ذكرتها محفوظة كما هي.",
         "{n} older turns are kept as one line each; the facts and decisions you stated are kept exactly.",
