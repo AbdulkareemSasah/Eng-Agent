@@ -5,13 +5,14 @@ from __future__ import annotations
 from nicegui import ui
 
 from eng_ui.context import UiContext
-from eng_ui.gateway import GatewayError, Verdict
+from eng_ui.gateway import ApprovalView, GatewayError, Verdict
 from eng_ui.screens._common import (
     badge,
     button,
     card,
     empty,
     field_pair,
+    mono,
     note,
     notify_error,
     notify_ok,
@@ -20,6 +21,31 @@ from eng_ui.screens._common import (
     table,
 )
 from eng_ui.screens.run_view import checks_table, mode_label_key
+
+
+def _shown_preview(ctx: UiContext, view: ApprovalView, *, show_title: bool = False) -> None:
+    """What the approval's hash covers, shown before the answer buttons: the title (the sign-off page repeats
+    it, its own header being the run's), then each item's label with its id and refs in small mono text, the
+    models and the diff ref when present. A sign-off request that holds nothing says so in a plain line."""
+    empty_preview = not view.shown_items and not view.shown_models and not view.shown_diff
+    if empty_preview and not show_title:
+        return
+    with card():
+        if show_title:
+            ui.label(view.title).classes("eng-h2")
+        for item in view.shown_items:
+            ui.label(item.label).classes("eng-body")
+            mono(" ".join((item.id, *item.refs)), muted=True).classes("eng-small")
+        for model in view.shown_models:
+            mono(model, muted=True).classes("eng-small")
+        if view.shown_diff:
+            mono(view.shown_diff, muted=True).classes("eng-small")
+        if show_title and empty_preview:
+            ui.label(ctx.tr("signoff.empty_preview")).classes("eng-body")
+
+
+def _results_link(ctx: UiContext, run_id: str) -> None:
+    ui.link(ctx.tr("results.title"), f"/runs/{run_id}").classes("eng-body")
 
 
 def _engineer_input(ctx: UiContext) -> ui.input:
@@ -60,6 +86,8 @@ def approval(ctx: UiContext, request_id: str) -> None:
                     with ui.row().classes("gap-2"):
                         for sheet in view.sheets:
                             badge(sheet, "idle").classes("eng-sheet")
+
+    _shown_preview(ctx, view)
 
     section(ctx.tr("approval.changes"))
     rows: list[dict[str, object]] = [
@@ -129,6 +157,11 @@ def sign_off(ctx: UiContext, run_id: str) -> None:
     if checks:
         section(ctx.tr("signoff.checks"))
         checks_table(ctx, checks)
+    if detail.sign_off_request:
+        sign_off_view = gw.approval(detail.sign_off_request)
+        if sign_off_view is not None:
+            _shown_preview(ctx, sign_off_view, show_title=True)
+            _results_link(ctx, run_id)
     shown = detail.sign_off_sha256
     reasons: dict[str, ui.textarea] = {}
     with card(raised=True).classes("max-w-2xl q-mt-md"):

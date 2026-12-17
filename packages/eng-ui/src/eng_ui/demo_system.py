@@ -31,6 +31,7 @@ from eng_ui.gateway import (
     ROLE_KINDS,
     TEST_REQUESTS,
     AuditEntry,
+    Capabilities,
     Confirm,
     ConnState,
     DecisionsView,
@@ -285,6 +286,9 @@ class DemoSystem:
     # ---- shared -----------------------------------------------------------------------------------------------------
     def _log(self, run_id: str, source: str, kind: str, text: str, at: datetime | None = None) -> None:
         self._audit.append(AuditEntry(at or self._now, run_id, source, kind, text))
+
+    def capabilities(self) -> Capabilities:
+        return Capabilities(check_all_servers=True, enable_servers=True, remote_servers=True)
 
     def workspace(self) -> str:
         return self._workspace

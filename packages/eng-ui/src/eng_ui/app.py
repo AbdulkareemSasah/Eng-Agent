@@ -58,8 +58,46 @@ from eng_ui.security import LaunchTokenMiddleware, new_token
 
 _log = applog.logger("app")
 
+# Each route's own title key, for the neutral line a not-linked part shows; a route with no title names itself.
+_SCREEN_TITLES: dict[str, str] = {
+    "/": "nav.home",
+    "/projects": "projects.title",
+    "/projects/new": "projects.new",
+    "/projects/{project_id}": "projects.title",
+    "/runs/new": "setup.title",
+    "/runs/{run_id}": "run.title",
+    "/runs/{run_id}/sign-off": "run.sign_off",
+    "/runs/{run_id}/calc-note": "eng.calc.note",
+    "/approvals/{request_id}": "approval.title",
+    "/inputs/{request_id}": "input.title",
+    "/audit": "audit.title",
+    "/results": "results.title",
+    "/previews/{preview_id}": "preview.title",
+    "/notifications": "notices.title",
+    "/settings": "settings.title",
+    "/workflows": "workflows.title",
+    "/connectors": "connectors.title",
+    "/connectors/new": "connectors.add",
+    "/connectors/{name}": "connectors.title",
+    "/programs": "programs.title",
+    "/providers": "providers.title",
+    "/providers/new": "providers.add",
+    "/providers/{name}": "providers.title",
+    "/decisions": "decisions.title",
+    "/skills": "skills.title",
+    "/skills/new": "skills.add",
+    "/skills/{name}": "skills.title",
+    "/usage": "usage.title",
+    "/profile": "profile.title",
+    "/doctor": "doctor.title",
+    "/welcome": "welcome.title",
+    "/ecosystem": "eco.title",
+    "/logs": "logs.title",
+    "/about": "about.title",
+}
 
-def guarded(builder: Callable[..., None]) -> Callable[..., None]:
+
+def guarded(builder: Callable[..., None], route: str = "") -> Callable[..., None]:
     """Build a screen so that a failure shows on that screen, with a retry and the way to the log, instead of
     leaving the window blank; the rest of the window keeps working."""
 
@@ -77,8 +115,10 @@ def guarded(builder: Callable[..., None]) -> Callable[..., None]:
                     _log.exception("screen %s failed", builder.__name__)
                     holder.clear()
                     if isinstance(ctx, UiContext):
+                        title_key = _SCREEN_TITLES.get(route)
+                        what = ctx.tr(title_key) if title_key else route
                         with holder:
-                            failure(ctx, exc, build)
+                            failure(ctx, exc, build, what=what)
 
         build()
 
@@ -121,7 +161,7 @@ SCREENS: dict[str, Callable[..., None]] = {
     "/logs": logs_page,
     "/about": about_page,
 }
-ROUTES: dict[str, Callable[..., None]] = {path: guarded(builder) for path, builder in SCREENS.items()}
+ROUTES: dict[str, Callable[..., None]] = {path: guarded(builder, path) for path, builder in SCREENS.items()}
 
 _NAV = (  # (group label, items)
     (
@@ -295,12 +335,13 @@ def _top_bar(ctx: UiContext, refresh: Callable[[], object], unread: int, palette
             if unread:
                 ui.badge(str(unread), color="negative").props("floating").mark("top-unread")
 
-        check = button(ctx.tr("top.check"), kind="ghost", icon="network_check", small=True).mark("top-check")
+        if gw.capabilities().check_all_servers:
+            check = button(ctx.tr("top.check"), kind="ghost", icon="network_check", small=True).mark("top-check")
 
-        async def run_check() -> None:
-            await act_busy(ctx, check, gw.check_servers, refresh)
+            async def run_check() -> None:
+                await act_busy(ctx, check, gw.check_servers, refresh)
 
-        check.on_click(run_check)
+            check.on_click(run_check)
     _link_banner(ctx, refresh)
 
 

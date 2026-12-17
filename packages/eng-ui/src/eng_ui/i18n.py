@@ -78,6 +78,14 @@ LABELS: dict[str, dict[Lang, str]] = {
         "ar": "هذا الجزء غير مربوط بالمحرك بعد.",
         "en": "This part is not linked to the harness yet.",
     },
+    "not_linked.screen": {
+        "ar": "{what} غير مربوط بالمحرك بعد.",
+        "en": "{what} is not linked to the harness yet.",
+    },
+    "signoff.empty_preview": {
+        "ar": "لم يقدّم المحرك شيئًا للمراجعة في هذا الاعتماد: لا يحمل عناصر أو نماذج أو اختلافًا.",
+        "en": "The harness gave nothing to review for this sign-off: it holds no items, models or diff.",
+    },
     "settings.mode.scope": {
         "ar": (
             "يغيّر هذا وضع الإذن الافتراضي للتشغيلات التي تبدأ دون وضع (من سطر الأوامر)، ولا يغيّر فئة التشغيل. "

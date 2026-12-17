@@ -234,6 +234,7 @@ class RunDetail:
     signed_at: datetime | None = None
     goal: str = ""  # what the run is for, in the engineer's terms
     sign_off_sha256: str = ""  # the hash of what the sign-off page shows; a sign-off must quote it
+    sign_off_request: str = ""  # the open sign-off approval's request id; "" when none is open
     tasks: tuple[RunTask, ...] = ()
     harness_mode: str = ""  # the harness's own permission mode for the run, as its journal names it; "" when none
 
@@ -257,6 +258,15 @@ class ChangeRow:
 
 
 @dataclass(frozen=True)
+class ShownItem:
+    """One item of the stored preview an approval's hash covers, as the page shows it."""
+
+    id: str
+    label: str
+    refs: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class ApprovalView:
     request_id: str
     run_id: str
@@ -266,6 +276,9 @@ class ApprovalView:
     changes: tuple[ChangeRow, ...]
     counts: dict[str, int] = field(default_factory=dict)
     sheets: tuple[str, ...] = ()
+    shown_items: tuple[ShownItem, ...] = ()
+    shown_models: tuple[str, ...] = ()
+    shown_diff: str = ""
 
 
 class FieldKind(StrEnum):
@@ -642,6 +655,15 @@ class ConnectionView:
 
 
 @dataclass(frozen=True)
+class Capabilities:
+    """Which server controls the gateway can honour; the screens offer only these."""
+
+    check_all_servers: bool
+    enable_servers: bool
+    remote_servers: bool
+
+
+@dataclass(frozen=True)
 class Component:
     """One part of the platform with the version this interface knows of."""
 
@@ -801,6 +823,8 @@ class HarnessGateway(Protocol):
     def add_project_file(self, project_id: str, name: str, data: bytes) -> ProjectFile: ...  # copied into the folder
     def unlink_project_file(self, project_id: str, path: str) -> None: ...  # the file stays on disk
     def forget_project(self, project_id: str) -> None: ...  # off the list; the folder stays
+
+    def capabilities(self) -> Capabilities: ...
 
     # ---- the link to the harness, settings files and this copy -------------------------------------------------------
     def connection(self) -> ConnectionView: ...

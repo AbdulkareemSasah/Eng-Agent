@@ -15,6 +15,7 @@ from eng_ui.gateway import (
     ApprovalView,
     AuditEntry,
     BasisSection,
+    Capabilities,
     Confirm,
     ConnectionView,
     DecisionsView,
@@ -340,6 +341,9 @@ class NotLinkedGateway:
 
     def forget_project(self, project_id: str) -> None:
         raise not_linked("forget_project")
+
+    def capabilities(self) -> Capabilities:
+        raise not_linked("capabilities")
 
     def connection(self) -> ConnectionView:
         raise not_linked("connection")

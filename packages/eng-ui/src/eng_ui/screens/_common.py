@@ -290,8 +290,26 @@ async def act_busy(
         then()
 
 
-def failure(ctx: UiContext, exc: BaseException, retry: Callable[[], object] | None = None) -> None:
-    """What a screen shows when it could not be built: what happened, a retry, and where the details are."""
+def is_not_linked(exc: BaseException) -> bool:
+    """True when a whole-screen failure is only a part the harness does not serve yet."""
+    return isinstance(exc, GatewayError) and str(exc).endswith(NOT_LINKED)
+
+
+def failure(ctx: UiContext, exc: BaseException, retry: Callable[[], object] | None = None, *, what: str = "") -> None:
+    """What a screen shows when it could not be built: what happened, a retry, and where the details are.
+
+    A part the harness does not serve yet (`... eng_ui.not_linked.NOT_LINKED`) is not a failure of the screen:
+    it shows one neutral line naming the part, with no error card and no raw method name.
+    """
+    if is_not_linked(exc):
+        text = ctx.tr("not_linked.screen", what=what) if what else ctx.tr("not_linked.part")
+        with (
+            ui.column().classes("eng-card w-full items-start gap-3 q-pa-lg"),
+            ui.row().classes("items-center gap-2 no-wrap"),
+        ):
+            ui.icon("info").classes("is-info text-2xl")
+            ui.label(text).classes("eng-body")
+        return
     refused = isinstance(exc, GatewayError)
     with ui.column().classes("eng-card w-full items-start gap-3 q-pa-lg").mark("screen-error"):
         with ui.row().classes("items-center gap-2 no-wrap"):

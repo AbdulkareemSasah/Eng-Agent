@@ -67,12 +67,13 @@ def _server_row(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object
             conn_badge(ctx, entry.state.value)
             if entry.checked_at is not None:
                 ui.label(stamp(entry.checked_at)).classes("eng-small eng-subtle")
-        ui.switch(
-            value=entry.enabled,
-            on_change=lambda e: act(
-                ctx, lambda: gw.set_server_enabled(entry.name, bool(e.value)), refresh, revert=True
-            ),
-        ).props("dense").mark(f"enable-{entry.name}")
+        if gw.capabilities().enable_servers:
+            ui.switch(
+                value=entry.enabled,
+                on_change=lambda e: act(
+                    ctx, lambda: gw.set_server_enabled(entry.name, bool(e.value)), refresh, revert=True
+                ),
+            ).props("dense").mark(f"enable-{entry.name}")
         test_button = button(
             ctx.tr("test"),
             kind="secondary",
@@ -93,12 +94,13 @@ def connectors(ctx: UiContext) -> None:
     def body() -> None:
         entries = gw.servers()
         with page_header(ctx.tr("connectors.title"), ctx.tr("connectors.subtitle")), ui.row().classes("gap-2"):
-            button(
-                ctx.tr("test_all"),
-                kind="secondary",
-                icon="network_check",
-                on_click=lambda: act(ctx, gw.check_servers, body.refresh),
-            )
+            if gw.capabilities().check_all_servers:
+                button(
+                    ctx.tr("test_all"),
+                    kind="secondary",
+                    icon="network_check",
+                    on_click=lambda: act(ctx, gw.check_servers, body.refresh),
+                )
             button(ctx.tr("connectors.add"), kind="primary", icon="add", on_click=go("/connectors/new"))
         if not entries:
             empty(ctx.tr("connectors.empty"), "dns")
@@ -130,14 +132,17 @@ def _form(ctx: UiContext, entry: ServerEntry | None) -> None:
             .classes("w-full eng-mono-input")
             .mark("server-name")
         )
+        transport_options: dict[str, str] = {Transport.STDIO.value: ctx.tr("server.stdio")}
+        if gw.capabilities().remote_servers:
+            transport_options[Transport.HTTP.value] = ctx.tr("server.http")
+            transport_options[Transport.SSE.value] = ctx.tr("server.sse")
+        start_transport = Transport.STDIO if entry is None else entry.transport
+        if start_transport.value not in transport_options:
+            start_transport = Transport.STDIO
         transport = (
             ui.toggle(
-                {
-                    Transport.STDIO.value: ctx.tr("server.stdio"),
-                    Transport.HTTP.value: ctx.tr("server.http"),
-                    Transport.SSE.value: ctx.tr("server.sse"),
-                },
-                value=(Transport.STDIO if entry is None else entry.transport).value,
+                transport_options,
+                value=start_transport.value,
             )
             .props("dense no-caps unelevated toggle-color=none")
             .classes("eng-seg")

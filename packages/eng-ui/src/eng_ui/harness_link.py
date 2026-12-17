@@ -90,6 +90,7 @@ from eng_ui.gateway import (
     AuditEntry,
     BasisSection,
     BasisValue,
+    Capabilities,
     Component,
     Confirm,
     ConnectionView,
@@ -119,6 +120,7 @@ from eng_ui.gateway import (
     ServerStatus,
     SettingsView,
     SetupState,
+    ShownItem,
     StepState,
     StopMode,
     ToolEffect,
@@ -187,6 +189,49 @@ def _harness_maps(mode: PermissionMode) -> bool:
     except runs.RunRefusedError:
         return False
     return True
+
+
+def _as_text(value: object) -> str:
+    return "" if value is None else str(value)
+
+
+def _preview_ref_text(value: object) -> str:
+    """One stored preview ref as its text: the string itself, or the ``$ref`` of its mapping."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, Mapping):
+        return _as_text(value.get("$ref"))
+    ref = getattr(value, "ref", None)
+    return _as_text(ref) if ref is not None else str(value)
+
+
+def _preview_model_text(value: object) -> str:
+    """One stored preview model as its text: the key string itself, or its ``model_key``."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, Mapping):
+        return _as_text(value.get("model_key"))
+    key = getattr(value, "model_key", None)
+    return _as_text(key) if key is not None else str(value)
+
+
+def _shown_preview(payload: Mapping[str, object]) -> tuple[tuple[ShownItem, ...], tuple[str, ...], str]:
+    """The preview the hash covers, as shown items, model keys and the diff ref, each copied as text."""
+    items: list[ShownItem] = []
+    raw_items = payload.get("items")
+    if isinstance(raw_items, list):
+        for entry in raw_items:
+            if isinstance(entry, Mapping):
+                raw_refs = entry.get("refs")
+                refs = tuple(_preview_ref_text(ref) for ref in raw_refs) if isinstance(raw_refs, list) else ()
+                items.append(ShownItem(id=_as_text(entry.get("id")), label=_as_text(entry.get("label")), refs=refs))
+    raw_models = payload.get("models")
+    models = tuple(_preview_model_text(model) for model in raw_models) if isinstance(raw_models, list) else ()
+    return tuple(items), models, _preview_ref_text(payload.get("diff_ref"))
 
 
 # The journal's run status (`RunView.status`) as the screens' state. A run that waits on the engineer (open requests,
@@ -963,6 +1008,10 @@ class LinkedGateway(NotLinkedGateway):
         """The engineer named in `[engine]`; the harness holds no role for them."""
         return Profile(name=self._harness_config().engine.engineer or "", role="")
 
+    def capabilities(self) -> Capabilities:
+        """The harness offers no check-all, no enable switch and no remote servers yet."""
+        return Capabilities(check_all_servers=False, enable_servers=False, remote_servers=False)
+
     def connection(self) -> ConnectionView:
         """The gateway runs in this process, so the link is the connection: always connected, never offline."""
         return ConnectionView(state=LinkState.CONNECTED)
@@ -1172,6 +1221,7 @@ class LinkedGateway(NotLinkedGateway):
             approvals=approvals,
             inputs=inputs,
             awaiting_sign_off=any(r.kind == "sign_off" for r in open_requests),
+            sign_off_request=presented[0] if presented is not None else "",
             sign_off_sha256=presented[1].shown_sha256 if presented is not None else "",
             signed_by=signed_by,
             signed_at=_when(resolved_at[signed_id]) if signed_id in resolved_at else None,
@@ -1905,11 +1955,21 @@ class LinkedGateway(NotLinkedGateway):
             time.sleep(0.05)
 
     def approval(self, request_id: str) -> ApprovalView | None:
-        """The presented approval `request_id` as the screen shows it; None when this process has not presented it."""
+        """The presented approval `request_id` as the screen shows it; None when this process has not presented it.
+
+        The shown items, models and diff are the stored preview the hash covers, read back from the result
+        store; a preview that cannot be read is refused in the store's words.
+        """
         presented = self._exchange.presented_approval(request_id)
         if presented is None:
             return None
         run_id, request = presented
+        try:
+            workspace = runs.open_workspace(self._environ)
+            payload = runs.open_store(self._services, workspace).payload(request.preview_ref)
+        except Exception as exc:
+            raise GatewayError(str(exc)) from exc
+        shown_items, shown_models, shown_diff = _shown_preview(payload)
         return ApprovalView(
             request_id=request.request_id,
             run_id=run_id,
@@ -1918,6 +1978,9 @@ class LinkedGateway(NotLinkedGateway):
             host_model=", ".join(binding.model_key for binding in request.binding),
             changes=(),  # the preview's changes are linking item 13
             counts={"items": len(request.items)},
+            shown_items=shown_items,
+            shown_models=shown_models,
+            shown_diff=shown_diff,
         )
 
     def input_request(self, request_id: str) -> InputRequestView | None:
