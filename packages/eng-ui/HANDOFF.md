@@ -458,6 +458,27 @@ Quantities, alternatives, Revit warnings, SAFE settlement and the tool-call oplo
 
 ## decided for v1, owner may change
 
+Lane 22, the conversation's context layer (`eng_harness.agent`):
+
+- Project folders: an empty folder is a normal start. Everything the system writes goes under `<project>/.eng`:
+  memory, conversations, summaries, drafts, and the harness workspace (run folders, journals, results and working
+  copies, with `ENG_WORKSPACE` pointing to `<project>/.eng/workspace`). The engineer's folder is read, never written,
+  except by `agent.deliver`, which copies a draft there when the engineer presses "put in the project folder". It
+  refuses to replace a file unless that is confirmed, and refuses any target outside the folder or inside `.eng`.
+- The model makes files only with `write_draft` (into `.eng/drafts`, never over an earlier draft). When a request
+  needs a capability that does not exist, it says so in one sentence and offers the nearest thing that does.
+
+- Context: each model call holds fixed instructions (`INSTRUCTIONS_VERSION`), the project memory, the file index
+  (nothing opened), the last 12 turns whole and older turns compacted to one line each, and the message. File content
+  comes only through the read tools, under a per-turn budget of 60,000 characters that the model is told about.
+- Reading in levels: index, then summary (made by code, cached in `.eng/summaries` by file hash), then a part, then
+  the whole file. There are readers for text, Markdown, CSV, JSON and DXF, and PDF gives a page count only. Model
+  files, images, spreadsheets (no safe XML parser in this build: save as CSV) and unknown types are listed, not read.
+- Replies: the harness refuses a number with a unit whose value is not found in the source the model names, and a
+  run id the journal does not hold. The engineer's facts and decisions are kept only as exact quotes.
+- Memory lives in `<project>/.eng/memory.json`, and every turn goes to `.eng/conversations/<id>.jsonl` with its
+  context, tool calls and the model's raw reply.
+
 Lane 22 choices: the decision model's wire format and readable step titles.
 
 - Decision model wire format (harness, gap J-G1): the `openrouter` backend speaks OpenAI-compatible chat completions,

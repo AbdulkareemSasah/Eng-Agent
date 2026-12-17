@@ -1,0 +1,52 @@
+"""The harness context layer of the conversation (lane 22, decided for v1, owner may change).
+
+Public surface: `converse` answers one message with an `AgentTurn` (understood, result with sourced values, sources,
+needs, files written, next step, files read with their level, what was not read, an optional run proposal); `memory`
+reads the project memory the harness keeps in `<project>/.eng/memory.json`; `turns` reads a conversation's journal,
+each turn with its assembled context, tool calls and the model's raw reply; `index`, `summary`, `part` and `full`
+read project files in levels. The interface renders what these return; it adds nothing and decides nothing.
+"""
+
+from pathlib import Path
+
+from eng_harness.agent._memory import Done, ProjectMemory, Quoted, Turn, load_memory
+from eng_harness.agent._readers import READERS, FileEntry, ReadRefusedError, full, index, part, summary
+from eng_harness.agent._turn import (
+    BUDGET_CHARS,
+    INSTRUCTIONS_VERSION,
+    AgentTurn,
+    TurnRecord,
+    converse,
+    deliver,
+    turns,
+    write_draft_file,
+)
+
+
+def memory(project_folder: Path) -> ProjectMemory:
+    """The project memory as the harness keeps it (read-only)."""
+    return load_memory(project_folder)
+
+
+__all__ = [
+    "BUDGET_CHARS",
+    "INSTRUCTIONS_VERSION",
+    "READERS",
+    "AgentTurn",
+    "Done",
+    "FileEntry",
+    "ProjectMemory",
+    "Quoted",
+    "ReadRefusedError",
+    "Turn",
+    "TurnRecord",
+    "converse",
+    "deliver",
+    "full",
+    "index",
+    "memory",
+    "part",
+    "summary",
+    "turns",
+    "write_draft_file",
+]
