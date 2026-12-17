@@ -210,6 +210,12 @@ the owner may reverse it.
   so the separate reconcile button refuses in words and points there.
 - Previews: the harness exports no drawing or model view as a result yet, so the list is empty, not "not linked";
   the previews tab shows no previews.
+- Skills: the linked app keeps the engineer's skills under the workspace. A folder on this computer is read in
+  place; an uploaded SKILL.md is saved as `<workspace>/skills/<name>/SKILL.md`; the list with each skill's enabled
+  state, workflows and roles is `<workspace>/skills/skills.json`. A new skill starts disabled. A repository is not
+  fetched (no network from the interface): clone it and add the folder. The harness does not load skills into a run
+  yet, so the loads list is empty; the eng-ui checks (front matter, size, servers and programs named) apply as in
+  the demo, and the harness itself never reads these files yet.
 
 ## Trying the linked app
 
@@ -240,7 +246,7 @@ What works when linked:
 Also linked: retry of a failed step (the run resumes), take-over (the run pauses at a safe point), a file for a path
 answer (saved in the run folder), and previews (none yet, since the harness exports none).
 
-What says "not linked" (or is refused in words): usage and cost, the agent team, skills, quantities,
+What says "not linked" (or is refused in words): usage and cost, the agent team, quantities,
 creating or opening other projects, restoring a revision, cancel (the harness only pauses), dry run (every
 permission mode of the harness writes), server secrets, tool declarations and fingerprint pinning (reviewed edits),
 and testing all servers at once. The table below lists every method.
@@ -256,7 +262,7 @@ Before your first run, mind this:
 
 ## The linked gateway, method by method
 
-57 served, 9 refused in words, 32 not linked (of 98); the item is docs/linking.md's.
+67 served, 9 refused in words, 22 not linked (of 98); the item is docs/linking.md's.
 
 | Method | Item | Linked | Note |
 |---|---|---|---|
@@ -333,16 +339,16 @@ Before your first run, mind this:
 | `period_start` | 15 | not linked |  |
 | `team` | 16 | served |  |
 | `set_team` | 16 | not linked |  |
-| `skills` |  | not linked |  |
-| `skill` |  | not linked |  |
-| `skill_file` |  | not linked |  |
-| `add_skill` |  | not linked |  |
-| `set_skill_enabled` |  | not linked |  |
-| `set_skill_links` |  | not linked |  |
-| `remove_skill` |  | not linked |  |
-| `validate_skill` |  | not linked |  |
-| `validate_skills` |  | not linked |  |
-| `skill_loads` |  | not linked |  |
+| `skills` | 19 | served | the workspace's skills (`<workspace>/skills/`), never the demo's |
+| `skill` | 19 | served |  |
+| `skill_file` | 19 | served |  |
+| `add_skill` | 19 | served | a folder read in place, or an uploaded SKILL.md saved under the workspace; a repository is refused in words |
+| `set_skill_enabled` | 19 | served |  |
+| `set_skill_links` | 19 | served |  |
+| `remove_skill` | 19 | served |  |
+| `validate_skill` | 19 | served |  |
+| `validate_skills` | 19 | served |  |
+| `skill_loads` | 19 | served | empty: the harness does not load skills into a run yet |
 | `projects` | 20 | served | the workspace is the one project |
 | `project` | 20 | served |  |
 | `active_project` | 20 | served |  |
