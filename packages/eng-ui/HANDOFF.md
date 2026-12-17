@@ -330,12 +330,12 @@ Before your first run, mind this:
 | `notify_prefs` | 8 | served |  |
 | `set_notify_prefs` | 8 | served |  |
 | `providers` | 4 | served | whether a key is set (key_status), never the key |
-| `save_provider` | 4, 5 | served | edits a provider, or adds one to a free role; the Anthropic style is refused with the way to reach it |
+| `save_provider` | 4, 5 | served | edits a provider, or adds one to a free role; an Anthropic-compatible provider writes `style = "anthropic"`, an OpenAI-compatible one writes `style` only when the table already has one |
 | `remove_provider` | 4 | served |  |
 | `set_key` | 4 | served |  |
 | `delete_key` | 4 | served |  |
-| `test_provider` | 4 | served |  |
-| `decisions` | 4 | served |  |
+| `test_provider` | 4 | served | the linked check (`check_providers`) for every kind, Anthropic-compatible included |
+| `decisions` | 4 | served | shows `decisions.wire_not_built` when linked (`decision_wire_built` is False) |
 | `assign_role` | 4 | served | moves a provider to a free role; a taken role, or a language model without a token limit, refused in words |
 | `set_local_only` | 4 | served |  |
 | `set_point_policy` | 4 | not linked | no field in harness.toml: policies live in the workflows |
@@ -404,6 +404,13 @@ Lane 7 choices (the simplest way that works); three lines each, the owner may re
 
 Lane 15 choices (projects and setup):
 
+- Provider style: `[providers.*]` carries a `style` field (`openai` or `anthropic`), defaulting to `openai`
+  when absent, so every existing `harness.toml` reads as before.
+- Anthropic style, language-model role: an Anthropic-compatible provider is served end to end for the
+  language-model role (the harness's Anthropic model over the Messages API); `save_provider` writes it and
+  `test_provider` checks it like any other kind.
+- Anthropic style, decision role: accepted and validated, but the decision role's wire format is not built
+  for any style (gap J-G1, spike S-07); the linked `/decisions` screen says so (`decisions.wire_not_built`).
 - Projects are folders opened as `ENG_WORKSPACE`, with their name and file list in `eng-project.json` in the folder.
 - The list of known projects is `projects.json` in the app's own data folder (`ENG_UI_HOME`, else `LOCALAPPDATA\eng-ui` or the XDG state folder), never `harness.toml`.
 - `finish_setup` stores nothing in the linked app.
