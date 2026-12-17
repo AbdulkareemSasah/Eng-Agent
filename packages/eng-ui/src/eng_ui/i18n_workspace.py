@@ -111,6 +111,7 @@ WORKSPACE_LABELS: dict[str, dict[Lang, str]] = {
         "The program or computer stopped before the write finished. Open the run, answer what was applied, then resume",
     ),
     "home.recover": _l("راجع واستأنف", "Review and resume"),
+    "home.continue": _l("متابعة", "Continue"),
     # the platform page
     "eco.title": _l("المنظومة", "Platform"),
     "eco.subtitle": _l(

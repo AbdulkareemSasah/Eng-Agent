@@ -249,7 +249,7 @@ async def test_unknown_approval_and_input(user: User) -> None:
     await user.should_see("No open input request with this id")
 
 
-async def test_home_with_nothing_pending(user: User, gateway: DemoGateway) -> None:
+def _clear_pending(gateway: DemoGateway) -> None:
     view = gateway.approval("apr-demo-1")
     assert view is not None
     gateway.answer_approval("apr-demo-1", shown_sha256=view.shown_sha256, approve=False, reason="demo", engineer="e")
@@ -266,8 +266,47 @@ async def test_home_with_nothing_pending(user: User, gateway: DemoGateway) -> No
         shown_sha256=_sign_off_hash(gateway, "run-demo-2"),
     )
     gateway.answer_reconcile("run-demo-5", "s5", applied=True, engineer="e")
+
+
+async def test_home_with_nothing_pending(user: User, gateway: DemoGateway) -> None:
+    _clear_pending(gateway)
     await user.open("/")
     await user.should_see("Nothing waits on you")
+
+
+async def test_home_shows_the_new_run_card_when_nothing_waits(user: User, gateway: DemoGateway) -> None:
+    _clear_pending(gateway)
+    await user.open("/")
+    await user.should_see(marker="home-new-run")
+    await user.should_see(marker="home-workflow")
+    await user.should_see(marker="home-model")
+    await user.should_see(marker="home-continue")
+    await user.should_not_see(marker="home-ask-inp-demo-1")  # no waiting card
+    await user.should_see(marker="home-runs")  # recent runs still show below
+
+
+async def test_home_new_run_carries_workflow_and_model_into_setup(
+    user: User, gateway: DemoGateway, ctx: UiContext
+) -> None:
+    _clear_pending(gateway)
+    active = gateway.active_project()
+    assert active is not None
+    expected_model = next(f.path for f in active.files if f.name == "demo-model.EDB")
+    await user.open("/")
+    set_value(user, "home-workflow", "column_design")
+    user.find(marker="home-model-file-demo-model.EDB").click()
+    await _settle()
+    user.find(marker="home-continue").click()
+    await _settle()
+    await user.should_see(marker="setup-workflow")
+    workflow = user.find(marker="setup-workflow").elements.pop()
+    model = user.find(marker="setup-model").elements.pop()
+    assert isinstance(workflow, ValueElement)
+    assert isinstance(model, ValueElement)
+    assert workflow.value == "column_design"
+    assert model.value == expected_model
+    assert ctx.next_workflow == ""  # read and cleared by run setup
+    assert ctx.next_model == ""
 
 
 async def test_switch_to_arabic(user: User, ctx: UiContext) -> None:

@@ -397,6 +397,19 @@ class ServerTool:
     destructive: bool = False  # deletes or overwrites what cannot be read back (the server's own annotation)
 
 
+# The stdio adapters a new section may name in v1, and the adapter each scanned program maps to. The linked
+# gateway fills every other section field for these (see LinkedGateway.save_server); the demo only carries the name.
+SERVER_ADAPTERS = ("etabs-mcp", "safe-mcp", "sap2000-mcp", "revit-mcp", "idea-statica-mcp", "generic-mcp")
+PROGRAM_ADAPTERS = {
+    "ETABS": "etabs-mcp",
+    "SAFE": "safe-mcp",
+    "SAP2000": "sap2000-mcp",
+    "Revit": "revit-mcp",
+    "IDEA StatiCa": "idea-statica-mcp",
+    "AutoCAD": "generic-mcp",
+}
+
+
 @dataclass(frozen=True)
 class ServerDraft:
     """What the engineer types to add or change a server. Secrets are not here: they go to ``set_server_secret``."""
@@ -410,6 +423,7 @@ class ServerDraft:
     headers: dict[str, str] = field(default_factory=dict)  # plain request headers of a remote server, never secrets
     toolsets: tuple[str, ...] = ()
     program: str = ""  # the host program it drives, if any
+    adapter: str = ""  # for a new section: the adapter to write; "" derives it from `program`
     keep_env: tuple[str, ...] = ()  # variables whose stored value is kept as it is (it was never shown)
     keep_args: bool = False  # the stored arguments are kept as they are (they were never revealed)
     args_shown: tuple[str, ...] = ()  # the arguments as revealed; an argument left as revealed keeps its stored value

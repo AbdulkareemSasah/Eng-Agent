@@ -389,7 +389,7 @@ async def test_doctor_runs_off_the_window_thread(user: User) -> None:
     user.find(ui.table)
 
 
-async def test_every_screen_opens_without_an_error(user: User, gateway: DemoGateway) -> None:
+def _route_paths(gateway: DemoGateway) -> list[str]:
     filled = {
         "run_id": "run-demo-1",
         "request_id": "",
@@ -417,8 +417,25 @@ async def test_every_screen_opens_without_an_error(user: User, gateway: DemoGate
         if route.startswith("/skills/{"):
             path = f"/skills/{gateway.skills()[0].name}"
         paths.append(path)
-    for path in paths:
+    return paths
+
+
+async def test_every_screen_opens_without_an_error(user: User, gateway: DemoGateway) -> None:
+    for path in _route_paths(gateway):
         await user.open(path)
         await _settle()
         await user.should_not_see(marker="screen-error", retries=1)
     assert any(s.state is ConnState.UNCHECKED for s in gateway.servers())
+
+
+async def test_at_most_one_primary_button_on_each_screen(user: User, gateway: DemoGateway) -> None:
+    # The side bar's own New run (eng-new-run) is the shell's one primary action, not the screen's.
+    for path in _route_paths(gateway):
+        await user.open(path)
+        await _settle()
+        primaries = [
+            e
+            for e in user.find(kind=ui.button).elements
+            if "eng-btn-primary" in e.classes and "eng-new-run" not in e.classes
+        ]
+        assert len(primaries) <= 1, path
