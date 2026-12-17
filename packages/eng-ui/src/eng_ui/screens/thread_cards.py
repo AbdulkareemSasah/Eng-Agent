@@ -510,7 +510,7 @@ def _chip(
 
 
 # ---- the agent's reply to a message ----------------------------------------------------------------------------------
-_REPLY_LISTS = ("sources", "needs", "wrote", "unread", "read")
+_REPLY_LISTS = ("sources", "needs", "wrote", "unread", "read", "to_open")
 
 
 def reply_parts(reply: AgentReply) -> dict[str, object]:
@@ -542,17 +542,20 @@ def reply_from_parts(parts: dict[str, object] | None) -> AgentReply | None:
         wrote=items("wrote"),
         unread=items("unread"),
         read=items("read"),
+        to_open=items("to_open"),
         compacted=folded if isinstance(folded := parts.get("compacted"), int) else 0,
     )
 
 
-def agent_reply(ctx: UiContext, reply: AgentReply, project: str = "") -> None:
+def agent_reply(
+    ctx: UiContext, reply: AgentReply, project: str = "", on_open: Callable[[str], object] | None = None
+) -> None:
     """The agent's reply in its fixed order, at the reply's density: what it understood and the result as prose, the
     sources and what it read as a quiet small list, what needs the engineer as the same list as a run's, what it wrote
     as file chips (each with Put in project folder), and the next step as one line. Every part is shown as given."""
     with ui.column().classes("w-full gap-3 eng-reply").mark("agent-reply"):
         agent_prose(ctx, reply)
-        agent_rest(ctx, reply, project)
+        agent_rest(ctx, reply, project, on_open=on_open)
 
 
 def agent_prose(ctx: UiContext, reply: AgentReply) -> None:
@@ -574,7 +577,14 @@ def agent_asks(ctx: UiContext, reply: AgentReply) -> None:
         _say(f"{ctx.tr('conv.r.next')} {reply.next_step}").mark("agent-next")
 
 
-def agent_rest(ctx: UiContext, reply: AgentReply, project: str = "", *, asks: bool = True) -> None:
+def agent_rest(
+    ctx: UiContext,
+    reply: AgentReply,
+    project: str = "",
+    *,
+    asks: bool = True,
+    on_open: Callable[[str], object] | None = None,
+) -> None:
     """The parts after the prose: sources and what was read, what needs the engineer, what it wrote, the next step
     (``asks=False`` when needs and the next step were drawn before the cards)."""
     if reply.unread:  # what was not read in full stays in view: it limits the answer
@@ -589,6 +599,22 @@ def agent_rest(ctx: UiContext, reply: AgentReply, project: str = "", *, asks: bo
         with ui.column().classes("w-full gap-0 eng-reply-list").mark("agent-needs"):
             for need in reply.needs:
                 ui.label(f"• {need}")
+    if reply.to_open and on_open is not None:  # model files it asked to read: opened only on the engineer's click
+        _say(ctx.tr("agent.to_open"))
+        with ui.row().classes("gap-2").mark("agent-to-open"):
+            for n, path in enumerate(reply.to_open):
+                name = path.replace("\\", "/").rsplit("/", 1)[-1]
+
+                def read_it(chosen: str = path) -> None:
+                    on_open(chosen)
+
+                with clickable(
+                    ui.row().classes("eng-file-chip items-center no-wrap gap-2 cursor-pointer"), read_it, role="button"
+                ).mark(f"agent-open-{n}"):
+                    ui.icon("menu_open").classes("eng-reply-icon")
+                    with ui.column().classes("gap-0"):
+                        ui.label(ctx.tr("agent.open_to_read")).classes("eng-file-name")
+                        ui.label(name).classes("eng-file-kind eng-ltr").props('dir="ltr"')
     if reply.wrote:
         _say(ctx.tr("conv.r.wrote"), muted=True)
         with ui.row().classes("gap-2").mark("agent-wrote"):

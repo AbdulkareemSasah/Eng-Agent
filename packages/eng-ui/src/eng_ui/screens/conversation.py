@@ -11,7 +11,7 @@ project folder, or the model's pick among those; the engineer confirms by clicki
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import partial
 from pathlib import Path
 
@@ -69,7 +69,7 @@ def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
         if current is None:
             _greeting(ctx)
             return
-        _messages(ctx, current)
+        _messages(ctx, current, changed)
         if current.run_id:
             _run(ctx, current, changed)
         elif current.setup:
@@ -128,7 +128,14 @@ def _model_key_line(ctx: UiContext) -> None:
         button(ctx.tr("conv.add_key"), kind="ghost", small=True, on_click=go("/providers")).mark("conv-add-key")
 
 
-def _messages(ctx: UiContext, conv: Conversation) -> None:
+def _messages(ctx: UiContext, conv: Conversation, changed: Callable[[], object]) -> None:
+    def open_to_read(path: str) -> None:  # the engineer's own action: the next turn reads that model file
+        name = path.replace(chr(92), "/").rsplit("/", 1)[-1]
+        said = ctx.tr("agent.open_to_read_said", name=name)
+        ctx.conversations.add_message(conv.conversation_id, "engineer", said)
+        _agent_turn(ctx, conv.conversation_id, said, open_models=(path,))
+        changed()
+
     for n, m in enumerate(conv.messages):
         if m.role == "engineer":
             with ui.row().classes("w-full justify-end"):
@@ -137,7 +144,7 @@ def _messages(ctx: UiContext, conv: Conversation) -> None:
             reply = reply_from_parts(m.parts)
             if reply is not None:  # the agent's reply, drawn part by part at the reply's density
                 with ui.column().classes("w-full").mark(f"conv-msg-{n}"):
-                    agent_reply(ctx, reply, conv.project)
+                    agent_reply(ctx, reply, conv.project, on_open=open_to_read)
             else:
                 ui.label(m.text).classes("eng-body eng-reply").mark(f"conv-msg-{n}")
 
@@ -406,11 +413,14 @@ def _composer(ctx: UiContext, state: dict[str, str], refresh: Callable[[], objec
             send_button.mark("conv-send")
 
 
-def _agent_turn(ctx: UiContext, conversation_id: str, text: str) -> None:
+def _agent_turn(ctx: UiContext, conversation_id: str, text: str, open_models: Sequence[str] = ()) -> None:
     """The agent's reply to this message, kept in the thread in its fixed order; without an agent (not linked, or no
     language model), the conversation asks the fixed setup questions instead."""
     try:
-        reply = ctx.gateway.converse(conversation_id, text)
+        if open_models:  # only a turn the engineer opened a model file for names it
+            reply = ctx.gateway.converse(conversation_id, text, open_models=tuple(open_models))
+        else:
+            reply = ctx.gateway.converse(conversation_id, text)
     except GatewayError as exc:
         if not is_not_linked(exc):
             ctx.conversations.add_message(conversation_id, "app", str(exc))
