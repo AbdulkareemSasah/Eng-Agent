@@ -24,6 +24,7 @@ from eng_ui.gateway import (
     InputRequestView,
     InstalledProgram,
     LastRun,
+    ModelOption,
     Notice,
     NotifyPrefs,
     PermissionMode,
@@ -32,6 +33,7 @@ from eng_ui.gateway import (
     PreviewSummary,
     Profile,
     ProviderDraft,
+    ProviderPreset,
     ProviderRole,
     ProviderView,
     RunDetail,
@@ -252,6 +254,12 @@ class NotLinkedGateway:
 
     def test_provider(self, name: str) -> ProviderView:
         raise not_linked("test_provider")
+
+    def provider_presets(self) -> Sequence[ProviderPreset]:
+        raise not_linked("provider_presets")
+
+    def list_provider_models(self, name: str, refresh: bool = False) -> Sequence[ModelOption]:
+        raise not_linked("list_provider_models")
 
     def decisions(self) -> DecisionsView:
         raise not_linked("decisions")

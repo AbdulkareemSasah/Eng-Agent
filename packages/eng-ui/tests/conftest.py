@@ -23,6 +23,7 @@ HARNESS_TESTS = frozenset(
         "test_harness_skills.py",
         "test_harness_providers_v1.py",
         "test_harness_providers_anthropic.py",
+        "test_harness_providers_preset.py",
         "test_harness_projects.py",
     }
 )

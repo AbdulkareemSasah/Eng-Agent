@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Sequence
 from typing import cast, override
+from urllib.parse import urlsplit
 
 import httpx2
 from pydantic import BaseModel, SecretStr, ValidationError
@@ -151,6 +152,7 @@ class LlmProvider:
         self._timeout_s = config.request_timeout_ms / _MS_PER_SECOND
         self._http = build_http_client(config, store, transport=transport)
         self._http.event_hooks = {"request": [self._check_request], "response": [_check_response]}
+        effort = config.reasoning_effort
         if config.style == "anthropic":
             # The SDK key is a placeholder (as for OpenAI): the shared HTTP auth hook reads the real key from the
             # store at send time and `_check_request` places it in the `x-api-key` header, so no client holds it.
@@ -160,15 +162,21 @@ class LlmProvider:
                 base_url=anthropic_base_url, api_key=_SDK_KEY, http_client=self._http
             )
             anthropic_provider.client.max_retries = _NO_RETRIES
+            anthropic_settings: AnthropicModelSettings = {
+                "temperature": _TEMPERATURE,
+                "max_tokens": config.max_output_tokens,
+                "max_retries": _NO_RETRIES,
+                "extra_headers": {"x-api-key": ""},  # Only the shared HTTP auth hook supplies the store key
+            }
+            if effort is not None:
+                anthropic_settings["extra_body"] = {
+                    "thinking": {"type": "adaptive"},
+                    "output_config": {"effort": effort},
+                }
             self._model: OpenAIChatModel | AnthropicModel = _ClientBoundAnthropicModel(
                 config.model,
                 provider=anthropic_provider,
-                settings=AnthropicModelSettings(
-                    temperature=_TEMPERATURE,
-                    max_tokens=config.max_output_tokens,
-                    max_retries=_NO_RETRIES,
-                    extra_headers={"x-api-key": ""},  # Only the shared HTTP auth hook supplies the store key
-                ),
+                settings=anthropic_settings,
             )
             return
         provider = OpenAICompatibleProvider(
@@ -177,15 +185,23 @@ class LlmProvider:
         sdk = provider.client
         sdk.max_retries = _NO_RETRIES
         sdk.admin_api_key = sdk.organization = sdk.project = sdk.webhook_secret = None
+        openai_settings: OpenAIChatModelSettings = {
+            "temperature": _TEMPERATURE,
+            "max_tokens": config.max_output_tokens,
+            "extra_headers": {"Authorization": ""},
+        }
+        if effort is not None:
+            extra_body: dict[str, object] = (
+                {"reasoning": {"effort": effort}}
+                if config.name == "openrouter" or urlsplit(config.base_url).hostname == "openrouter.ai"
+                else {"reasoning_effort": effort}
+            )
+            openai_settings["extra_body"] = extra_body
         self._model = _ClientBoundChatModel(
             config.model,
             provider=provider,
             profile=OpenAIModelProfile(openai_supports_strict_tool_definition=True, openai_supports_reasoning=False),
-            settings=OpenAIChatModelSettings(
-                temperature=_TEMPERATURE,
-                max_tokens=config.max_output_tokens,
-                extra_headers={"Authorization": ""},  # Only the shared HTTP auth hook supplies a bearer key.
-            ),
+            settings=openai_settings,
         )
 
     async def _check_request(self, request: httpx2.Request) -> None:

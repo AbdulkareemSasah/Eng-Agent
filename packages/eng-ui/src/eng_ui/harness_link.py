@@ -24,7 +24,9 @@ from datetime import UTC, datetime, timedelta
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path, PureWindowsPath
 from typing import Any, ClassVar, Literal, cast
+from urllib.parse import urlsplit
 
+import httpx2
 from eng_contract.canonical import payload_sha256
 from eng_contract.kinds.basis import DesignBasis
 from eng_contract.kinds.issues import ModelCheck
@@ -41,7 +43,7 @@ from eng_harness.basis import (
 from eng_harness.block import WorkflowDef, discover
 from eng_harness.decisions._points import DecisionPoint
 from eng_harness.decisions._policy import DecisionPolicy, DecisionSettings, PointPolicyOverride, stricter_policy
-from eng_harness.decisions.interfaces import ProviderError
+from eng_harness.decisions.interfaces import ProviderError, ProviderErrorCode
 from eng_harness.errors import JournalIntegrityError
 from eng_harness.journal import Event, EventType, RunView, StepView
 from eng_harness.kinds.calcs import DesignSummary, ModelDiff
@@ -126,6 +128,7 @@ from eng_ui.gateway import (
     InstalledProgram,
     LastRun,
     LinkState,
+    ModelOption,
     Notice,
     NoticeKind,
     NotifyPrefs,
@@ -136,6 +139,7 @@ from eng_ui.gateway import (
     Profile,
     ProviderDraft,
     ProviderKind,
+    ProviderPreset,
     ProviderRole,
     ProviderView,
     ReconcileQuestion,
@@ -807,6 +811,13 @@ def _server(name: str, section: ServerConfig, credentials: CredentialStore | Non
 
 
 _STORE_DOWN = "credential_store"  # spec 0009 ProviderErrorCode.CREDENTIAL_STORE
+_MODEL_CACHE_TTL_S = 300  # lane 18 P1: a model list is cached for a few minutes; Refresh fetches it again
+
+
+def url_no_local(base_url: str) -> bool:
+    """True when the base URL is not a loopback one (the listing is then a network call)."""
+    host = (urlsplit(base_url).hostname or "").lower()
+    return host not in ("127.0.0.1", "localhost", "::1")
 
 
 def _provider(section: DecisionProviderConfig | LLMProviderConfig, store: CredentialStore) -> ProviderView:
@@ -820,9 +831,11 @@ def _provider(section: DecisionProviderConfig | LLMProviderConfig, store: Creden
         else:
             kind = ProviderKind.OPENAI_COMPATIBLE
         max_output = None
+        effort: str | None = None
     else:
         kind = ProviderKind.ANTHROPIC_COMPATIBLE if section.style == "anthropic" else ProviderKind.OPENAI_COMPATIBLE
         max_output = section.max_output_tokens
+        effort = section.reasoning_effort
     return ProviderView(
         name=section.name,
         base_url=section.base_url,
@@ -834,6 +847,7 @@ def _provider(section: DecisionProviderConfig | LLMProviderConfig, store: Creden
         max_output_tokens=max_output,
         local=section.local,
         error=_STORE_DOWN if status == "credential store unavailable" else "",
+        reasoning_effort=effort,
     )
 
 
@@ -1576,6 +1590,7 @@ class LinkedGateway(NotLinkedGateway):
         services: runs.RunServices | None = None,
         run_input: Callable[[str, str], Mapping[str, Any]] | None = None,
         report: bool = True,
+        provider_transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         """``environ`` names the workspace (``ENG_WORKSPACE``) as for the command line; the process's by default.
 
@@ -1599,6 +1614,9 @@ class LinkedGateway(NotLinkedGateway):
         self._read_notices: set[str] = set()  # notice ids the engineer marked read in this session
         self._notify_prefs = NotifyPrefs()  # the interface's own prefs, kept in memory until they are stored
         self._offline = False  # the engineer's offline choice (lane 7): kept in memory on this gateway
+        self._provider_transport = provider_transport  # fake transport in tests; None reaches the real provider
+        # preset/provider name -> (deadline, models): the brief model-list cache of lane 18 P1
+        self._model_cache: dict[str, tuple[float, tuple[ModelOption, ...]]] = {}
         # The last test of each server in this session: reading harness.toml tests nothing, so without this the
         # result a test returned would be lost on the next read and the page would still say "not checked".
 
@@ -2378,6 +2396,91 @@ class LinkedGateway(NotLinkedGateway):
             raise GatewayError(str(exc)) from exc
         return [_provider(section, self._credentials) for section in (config.decision, config.llm) if section]
 
+    def provider_presets(self) -> Sequence[ProviderPreset]:
+        """The ready-made providers (lane 18 P1), Anthropic first; the catalog in the harness holds them."""
+        return tuple(
+            ProviderPreset(
+                name=preset.name,
+                display_name=preset.display_name,
+                style=preset.style,
+                base_url=preset.base_url,
+                request_timeout_ms=preset.request_timeout_ms,
+                levels_reported=preset.levels_reported,
+            )
+            for preset in providers.PROVIDER_PRESETS
+        )
+
+    def _listed_models(self, name: str, *, refresh: bool = False) -> tuple[ModelOption, ...]:
+        """The models `name`'s stored key may use, from the provider's listing endpoint; cached for a few
+        minutes per provider, and a refresh bypasses the cache. Raises ProviderError (a code, never a text)."""
+        if not refresh:
+            cached = self._model_cache.get(name)
+            if cached is not None and cached[0] > time.monotonic():
+                return cached[1]
+        preset = providers.provider_preset(name)
+        if preset is not None:
+            source: Any = preset
+            key_ref: str | None = preset.name
+            base_url = preset.base_url
+            timeout_ms = preset.request_timeout_ms
+        else:
+            _, section = self._provider_section(name)
+            source = section
+            key_ref = section.key_ref
+            base_url = section.base_url
+            timeout_ms = section.request_timeout_ms
+        if key_ref is None:
+            raise ProviderError(ProviderErrorCode.NO_KEY)
+        secret = self._credentials.get(key_ref)
+        if secret is None:
+            raise ProviderError(ProviderErrorCode.NO_KEY)
+        if self._offline and url_no_local(base_url):
+            raise ProviderError(ProviderErrorCode.NETWORK)
+
+        async def fetch() -> tuple[providers.ModelOption, ...]:
+            async with httpx2.AsyncClient(
+                base_url=base_url,
+                transport=self._provider_transport,
+                timeout=httpx2.Timeout(timeout_ms / 1000),
+                follow_redirects=False,
+                trust_env=False,
+            ) as client:
+                return await providers.list_models(source, secret, client=client)
+
+        listed = _without_running_loop(lambda: asyncio.run(fetch()))
+        models = tuple(
+            ModelOption(
+                id=option.id,
+                display_name=option.display_name,
+                created=option.created,
+                levels=option.levels,
+                levels_reported=option.levels_reported,
+                max_output_tokens=option.max_output_tokens,
+                recommended=option.recommended,
+            )
+            for option in listed
+        )
+        self._model_cache[name] = (time.monotonic() + _MODEL_CACHE_TTL_S, models)
+        return models
+
+    def list_provider_models(self, name: str, refresh: bool = False) -> Sequence[ModelOption]:
+        """The listed models for a preset (or a saved provider), in words of refusal when the listing fails:
+        a code from the harness, never the provider's own text beyond its status."""
+        try:
+            return self._listed_models(name, refresh=refresh)
+        except ProviderError as error:
+            if error.code is ProviderErrorCode.NO_KEY:
+                raise GatewayError(f"no key stored for {name}: paste the provider key first") from None
+            raise GatewayError(
+                f"the provider did not list its models ({error.code.value}): check the key, then try Refresh"
+            ) from None
+        except GatewayError:
+            raise
+        except (TimeoutError, httpx2.HTTPError, OSError) as exc:
+            raise GatewayError(
+                f"the provider did not list its models ({exc}): check the key, then try Refresh"
+            ) from None
+
     def server(self, name: str) -> ServerEntry | None:
         return next((s for s in self.servers() if s.name == name), None)
 
@@ -2802,8 +2905,23 @@ class LinkedGateway(NotLinkedGateway):
         return tested
 
     def set_key(self, provider: str, key: str) -> None:
-        """Store a provider's key in the credential store under its `key_ref`; the key itself never reaches a screen."""
-        _, section = self._provider_section(provider)
+        """Store a provider's key in the credential store under its `key_ref`; the key itself never reaches a screen.
+
+        A ready-made provider with no saved section yet stores under its preset name (the `key_ref` its saved
+        section will name), so the model list can be fetched before Save.
+        """
+        try:
+            _, section = self._provider_section(provider)
+        except GatewayError:
+            preset = providers.provider_preset(provider)
+            if preset is None:
+                raise
+            try:
+                self._credentials.set(preset.name, SecretStr(key))
+            except (ProviderError, ValueError) as exc:
+                raise GatewayError(str(exc)) from exc
+            self._model_cache.pop(provider, None)
+            return
         if section.key_ref is None:
             raise GatewayError("this provider takes no key")
         try:
@@ -2813,7 +2931,18 @@ class LinkedGateway(NotLinkedGateway):
 
     def delete_key(self, provider: str) -> None:
         """Delete a provider's key from the credential store, by the `key_ref` its section names."""
-        _, section = self._provider_section(provider)
+        try:
+            _, section = self._provider_section(provider)
+        except GatewayError:
+            preset = providers.provider_preset(provider)
+            if preset is None:
+                raise
+            try:
+                self._credentials.delete(preset.name)
+            except (ProviderError, ValueError) as exc:
+                raise GatewayError(str(exc)) from exc
+            self._model_cache.pop(provider, None)
+            return
         if section.key_ref is None:
             raise GatewayError("this provider takes no key")
         try:
@@ -2845,6 +2974,8 @@ class LinkedGateway(NotLinkedGateway):
             table["request_timeout_ms"] = draft.request_timeout_ms
         if role == "llm" and draft.max_output_tokens is not None:
             table["max_output_tokens"] = draft.max_output_tokens
+        if role == "llm" and draft.reasoning_effort and draft.reasoning_effort.strip():
+            table["reasoning_effort"] = draft.reasoning_effort.strip()
         table["local"] = draft.local
         if draft.kind is ProviderKind.ANTHROPIC_COMPATIBLE:
             table["style"] = "anthropic"
@@ -2888,6 +3019,8 @@ class LinkedGateway(NotLinkedGateway):
             table["key_ref"] = key_ref
         if role == "llm":
             table["max_output_tokens"] = draft.max_output_tokens
+            if draft.reasoning_effort and draft.reasoning_effort.strip():
+                table["reasoning_effort"] = draft.reasoning_effort.strip()
         elif draft.kind is ProviderKind.TYPESAFE:
             table["backend"] = "typesafe"
         if draft.kind is ProviderKind.ANTHROPIC_COMPATIBLE:
@@ -2908,7 +3041,34 @@ class LinkedGateway(NotLinkedGateway):
             raise GatewayError(str(exc)) from exc
 
     def test_provider(self, name: str) -> ProviderView:
-        """Make spec 0009's one synthetic request for this provider and report its status code, only when called."""
+        """Make spec 0009's one synthetic request for this provider and report its status code, only when called.
+
+        A ready-made provider with no saved section yet is tested by listing its models with the stored key:
+        the listing authenticates the same way, and a refusal comes back as this view's error code.
+        """
+        preset = providers.provider_preset(name)
+        if preset is not None:
+            try:
+                self._provider_section(name)
+            except GatewayError:
+                if self._offline:
+                    raise GatewayError("working offline: only a provider on this computer is reached") from None
+                kind = (
+                    ProviderKind.ANTHROPIC_COMPATIBLE if preset.style == "anthropic" else ProviderKind.OPENAI_COMPATIBLE
+                )
+                view = ProviderView(
+                    name=preset.name,
+                    base_url=preset.base_url,
+                    model="",
+                    key_stored=self._credentials.get(preset.name) is not None,
+                    kind=kind,
+                    request_timeout_ms=preset.request_timeout_ms,
+                )
+                try:
+                    self._listed_models(name, refresh=True)
+                except ProviderError as error:
+                    return replace(view, state=ConnState.ERROR, error=error.code.value, checked_at=datetime.now(UTC))
+                return replace(view, state=ConnState.CONNECTED, error="", checked_at=datetime.now(UTC))
         role, section = self._provider_section(name)
         if self._offline and not _provider(section, self._credentials).local:
             raise GatewayError("working offline: only a provider on this computer is reached")
@@ -2957,6 +3117,7 @@ class LinkedGateway(NotLinkedGateway):
             table.pop("backend", None)
         else:
             table.pop("max_output_tokens", None)
+            table.pop("reasoning_effort", None)
         try:
             moved = settings.save_provider(current, target, table)
             settings.remove_provider(moved, source)

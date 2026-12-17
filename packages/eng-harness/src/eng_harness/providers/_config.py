@@ -74,6 +74,7 @@ class LLMProviderConfig(_Provider):
     """`[providers.llm]`: the language-model tier."""
 
     max_output_tokens: PositiveInt  # unit: tokens
+    reasoning_effort: str | None = Field(default=None, min_length=1, max_length=20)
 
 
 class ConfigWarning(BaseModel):
