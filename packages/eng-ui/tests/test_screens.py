@@ -224,10 +224,10 @@ async def test_retry_a_failed_step(user: User, gateway: DemoGateway) -> None:
 async def test_pause_then_resume_from_the_screen(user: User, gateway: DemoGateway, start: Callable[..., str]) -> None:
     run_id = start(gateway, PermissionMode.DRY_RUN)
     await user.open(f"/runs/{run_id}")
-    user.find("Pause at a safe point").click()
-    await user.should_see("Resume")
-    user.find("Resume").click()
-    await user.should_see("Pause at a safe point")
+    user.find(kind=ui.button, content="Pause at a safe point").click()
+    await user.should_see(kind=ui.button, content="Resume")  # the pause hint also says the word Resume
+    user.find(kind=ui.button, content="Resume").click()
+    await user.should_see(kind=ui.button, content="Pause at a safe point")
     detail = gateway.run(run_id)
     assert detail is not None
     assert detail.summary.state is RunState.RUNNING

@@ -124,6 +124,7 @@ from eng_ui.gateway import (
     InputField,
     InputRequestView,
     InstalledProgram,
+    LastRun,
     LinkState,
     Notice,
     NoticeKind,
@@ -139,6 +140,7 @@ from eng_ui.gateway import (
     ProviderView,
     ReconcileQuestion,
     RunDetail,
+    RunProposal,
     RunServer,
     RunState,
     RunSummary,
@@ -147,6 +149,7 @@ from eng_ui.gateway import (
     ServerStatus,
     ServerTool,
     SettingsView,
+    SetupQuestion,
     SetupState,
     ShownItem,
     StepState,
@@ -157,6 +160,7 @@ from eng_ui.gateway import (
 )
 from eng_ui.gateway import Check as SignOffCheck
 from eng_ui.gateway import StepView as ScreenStep
+from eng_ui.gateway import Suggestion as SetupSuggestion
 from eng_ui.gateway import Verdict as CheckVerdict
 from eng_ui.not_linked import NotLinkedGateway
 from eng_ui.projects import ProjectFile, ProjectView
@@ -413,7 +417,7 @@ def _unreadable(folder: Path, run_id: str, error: str) -> RunSummary:
     )
 
 
-def _step(step: StepView, server: str = "", workflow: str = "") -> ScreenStep:
+def _step(step: StepView, server: str = "", workflow: str = "", started_at: datetime | None = None) -> ScreenStep:
     titled = runs.step_title(workflow, step.kind, step.name)  # copied from the workflow's declaration, never generated
     return ScreenStep(
         step_id=f"{step.path}#{step.attempt}" if step.attempt > 1 else step.path,
@@ -425,6 +429,7 @@ def _step(step: StepView, server: str = "", workflow: str = "") -> ScreenStep:
         server=server,
         title_en=titled.en if titled is not None else "",
         title_ar=titled.ar if titled is not None else "",
+        started_at=started_at,
     )
 
 
@@ -2057,9 +2062,12 @@ class LinkedGateway(NotLinkedGateway):
                 # was bound to. The journal reader's StepView carries no host_key, so it is read here, the way
                 # run() already reads the steps themselves (journal.events()).
                 step_host_keys: dict[tuple[str, int], str] = {}
+                step_starts: dict[tuple[str, int], str] = {}
                 seen_host_keys: set[str] = set()
                 for e in events:
                     payload = e.payload
+                    if e.type is EventType.STEP_STARTED and e.path is not None and e.attempt is not None:
+                        step_starts[(e.path, e.attempt)] = e.at  # the journaled start, copied as written
                     if e.type is EventType.STEP_STARTED and getattr(payload, "kind", "") == "tool":
                         host_key = str(getattr(payload, "host_key", "") or "")
                         if host_key and e.path is not None and e.attempt is not None:
@@ -2125,6 +2133,9 @@ class LinkedGateway(NotLinkedGateway):
                     if (s.path, s.attempt) in step_host_keys
                     else "",
                     workflow=view.workflow,
+                    started_at=_when(step_starts[(s.path, s.attempt)])
+                    if (s.path, s.attempt) in step_starts
+                    else (_when(s.started_at) if s.started_at else None),
                 )
                 for s in steps
                 if not s.inserted
@@ -3148,6 +3159,55 @@ class LinkedGateway(NotLinkedGateway):
             )
 
         return self._started(run_id, workspace, config, work)
+
+    def propose_run(self, text: str, answers: Mapping[str, str]) -> RunProposal:
+        """The harness's reading of the message (runs.propose_run_setup, lane 22): the workflow and the questions
+        still unanswered, each with suggestions from the project folder, the last run, the template and a trial; the
+        language-model role reads the message when one is set up, else the questions are asked in full."""
+        project = self.active_project()
+        try:
+            workspace = runs.open_workspace(self._environ)
+            proposal = runs.propose_run_setup(
+                self._services, self._harness_config(), workspace, text, dict(answers),
+                project_folder=Path(project.folder) if project is not None else None,
+            )  # fmt: skip
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        return RunProposal(
+            understood=proposal.understood,
+            workflow_id=proposal.workflow,
+            template_id=proposal.template,
+            questions=tuple(
+                SetupQuestion(
+                    key=q.key,
+                    prompt=q.prompt,
+                    suggestions=tuple(SetupSuggestion(s.value, s.label, s.source) for s in q.suggestions),
+                    answer=q.answer,
+                )
+                for q in proposal.questions
+                if not q.answer  # the screen asks only what is still unknown
+            ),
+            by_model=proposal.by_model,
+            model_note=proposal.note,
+        )
+
+    def last_run(self, workflow_id: str = "") -> LastRun | None:
+        """This project's last run of `workflow_id` (any workflow when empty), read from its journal."""
+        try:
+            last = runs.last_run_settings(self._services, runs.open_workspace(self._environ), workflow_id)
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        if last is None:
+            return None
+        return LastRun(
+            run_id=last.run_id,
+            workflow_id=last.workflow,
+            template_id=last.template,
+            model_file=last.model_file,
+            mode=PermissionMode(last.mode) if last.mode in {m.value for m in PermissionMode} else None,
+            basis=dict(last.basis),
+            ended_at=_when(last.ended_at) if last.ended_at else None,
+        )
 
     def start_refusal(
         self,

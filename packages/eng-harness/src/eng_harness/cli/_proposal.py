@@ -218,14 +218,17 @@ def propose_run_setup(
     answers: Mapping[str, str],
     *,
     model: Callable[[], StructuredModel | str] | None = None,
+    project_folder: Path | None = None,
 ) -> RunSetupProposal:
     """The run setup the engineer's `text` asks for, with `answers` already given kept as they are.
 
     `model` builds the language-model role or returns why there is none; by default it is built from `[providers]`.
+    `project_folder` is where the model files are looked for (the workspace folder when None). A question's `prompt`
+    is the model's own words, or "" for the screen's fixed wording of its key.
     """
     arabic = bool(_ARABIC.search(text))
     flows = list_workflows(services)
-    files = project_model_files(workspace.root)
+    files = project_model_files(project_folder or workspace.root)
     built = model() if model is not None else _default_model(services, config)
     if isinstance(built, str):
         return _proposal(flows, files, answers, None, arabic, services, workspace, note=built)
@@ -304,7 +307,7 @@ def _proposal(
     questions = tuple(
         ProposedQuestion(
             key=key,
-            prompt=prompts.get(key) or _PROMPTS[key][arabic],
+            prompt=prompts.get(key, ""),
             suggestions=_suggestions(key, flows, files, last, said, arabic),
             answer=settled[key],
         )
@@ -318,14 +321,6 @@ def _proposal(
         by_model=said is not None,
         note=note,
     )
-
-
-_PROMPTS: dict[QuestionKey, tuple[str, str]] = {  # (English, Arabic), indexed by `arabic`
-    "workflow": ("Which workflow should run?", "أي سير عمل تريد تشغيله؟"),
-    "model_file": ("Which model file?", "أي ملف نموذج؟"),
-    "basis": ("Which design basis values?", "أي قيم لأساس التصميم؟"),
-    "mode": ("Trial on a copy, or production?", "تشغيل تجريبي على نسخة، أم تشغيل فعلي؟"),
-}
 
 
 def _suggestions(
