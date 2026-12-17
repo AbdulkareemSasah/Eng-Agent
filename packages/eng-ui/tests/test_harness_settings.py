@@ -19,6 +19,7 @@ from pydantic import SecretStr
 from eng_ui import applog
 from eng_ui.app import build_root
 from eng_ui.context import UiContext
+from eng_ui.demo import DemoGateway
 from eng_ui.gateway import (
     Confirm,
     GatewayError,
@@ -32,6 +33,7 @@ from eng_ui.gateway import (
     Transport,
 )
 from eng_ui.harness_link import LinkedGateway
+from eng_ui.i18n import LABELS
 from eng_ui.screens._common import ltr
 from eng_ui.screens.maintenance import diagnostics
 
@@ -113,6 +115,23 @@ def _raw_default_mode(root: Path) -> str:
     """`[engine] default_mode` exactly as written in the file, "" when the key is absent."""
     value = _engine_table(root).get("default_mode")
     return value if isinstance(value, str) else ""
+
+
+_MISSING_FIELD: object = object()
+
+
+def _field(row: object, name: str) -> Any:
+    """A record field the implementer creates, reached by name so this file type-checks before it exists."""
+    value = getattr(row, name, _MISSING_FIELD)
+    assert value is not _MISSING_FIELD, f"{type(row).__name__}.{name} is missing"
+    return value
+
+
+def _capabilities(gateway: object) -> Any:
+    """The gateway's capability record, reached by name so this file type-checks before the method exists."""
+    method = getattr(gateway, "capabilities", None)
+    assert callable(method), "capabilities() is missing from the gateway"
+    return method()
 
 
 def _view_default_mode_raw(view: object) -> str:
@@ -555,3 +574,50 @@ async def test_a_server_path_keeps_its_order_in_a_right_to_left_page(root: Path,
     async with user_simulation(root=build_root(UiContext(gateway=gw, lang="ar"))) as user:
         await user.open("/connectors/csi")
         await user.should_see(ltr(entry.command))  # isolated left to right: the leading slash stays first
+
+
+# ---- gateway capabilities: what the screens may offer ----------------------------------------------------------------
+
+
+def test_the_demo_gateways_capabilities_offer_every_server_control() -> None:
+    capabilities = _capabilities(DemoGateway())
+    assert _field(capabilities, "check_all_servers") is True
+    assert _field(capabilities, "enable_servers") is True
+    assert _field(capabilities, "remote_servers") is True
+
+
+def test_the_linked_gateways_capabilities_offer_no_server_control(gw: LinkedGateway) -> None:
+    capabilities = _capabilities(gw)
+    assert _field(capabilities, "check_all_servers") is False
+    assert _field(capabilities, "enable_servers") is False
+    assert _field(capabilities, "remote_servers") is False
+
+
+async def test_a_linked_app_hides_the_server_controls_the_harness_does_not_offer(
+    root: Path, store: MemoryStore
+) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+    [entry] = gw.servers()
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/connectors")
+        await user.should_not_see(marker="top-check")
+        await user.should_not_see(LABELS["test_all"]["en"])
+        await user.should_not_see(marker=f"enable-{entry.name}")
+
+
+async def test_a_linked_server_editor_offers_only_the_stdio_transport(root: Path, store: MemoryStore) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/connectors/csi")
+        await user.should_see(LABELS["server.stdio"]["en"])
+        await user.should_not_see(LABELS["server.http"]["en"])
+        await user.should_not_see(LABELS["server.sse"]["en"])
+
+
+async def test_a_demo_server_editor_still_offers_the_remote_transports() -> None:
+    demo = DemoGateway()
+    entry = demo.servers()[0]
+    async with user_simulation(root=build_root(UiContext(gateway=demo, lang="en"))) as user:
+        await user.open(f"/connectors/{entry.name}")
+        await user.should_see(LABELS["server.http"]["en"])
+        await user.should_see(LABELS["server.sse"]["en"])
