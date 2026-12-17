@@ -20,6 +20,7 @@ from eng_harness.block import FieldSpec, workflow
 from eng_harness.ctx import ApprovalKind, Preview, PreviewItem
 from eng_harness.errors import ModelIntegrityError, ToolFailed
 from eng_harness.rules.column_design import map_result_clean, readback_pass
+from eng_harness.workflows._sign_off import sign_off_preview
 from eng_harness.workflows.column_design._points import (
     COLUMN_POLICY,
     MapAction,
@@ -141,7 +142,7 @@ def _target_ref(targets: Any, ref: Ref) -> Ref:
 
 @workflow(
     name="column_revit_update",
-    version=3,
+    version=4,
     description="Update the Revit column types to the accepted column design: map, plan, preview, write, read back.",
     min_server_builds={"etabs_mcp": ETABS_BUILD, "revit": REVIT_BUILD},
     basis_fields=BASIS_FIELDS,
@@ -400,15 +401,14 @@ async def column_revit_update(ctx: Any, inp: ColumnRevitInput) -> ColumnRevitOut
         [readback_pass],
         COLUMN_POLICY,
     )
-    sign = await ctx.approve(
-        "Sign off the Revit column update",
-        Preview(
-            items=(PreviewItem(id="signoff", label="Revit column update", refs=(plan.ref, readback.ref)),),
-            diff_ref=None,
-            models=(etabs_key, revit_key),
-        ),
-        kind=ApprovalKind.SIGN_OFF,
+    shown = await sign_off_preview(
+        ctx,
+        outputs=(("Revit column update plan", plan.ref), ("Revit column read-back", readback.ref)),
+        outcome=f"Read-back {checked.get('status')}; {len(done)} changes written; the Revit model is not saved",
+        outcome_refs=(readback.ref,),
+        models=(etabs_key, revit_key),
     )
+    sign = await ctx.approve("Sign off the Revit column update", shown, kind=ApprovalKind.SIGN_OFF)
     return ColumnRevitOutput(
         plan=plan.ref, readback=readback.ref, written=len(done), revit_unsaved=True, signed=sign.approved
     )

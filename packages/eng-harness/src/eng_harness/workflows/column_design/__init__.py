@@ -39,6 +39,7 @@ from eng_harness.workflows.column_design._revit import (
 from eng_harness.workflows.isolated_footing import ETABS_BUILD
 from eng_harness.workflows.model_edit_cycle import BASIS_FIELDS as _EDIT_FIELDS
 from eng_harness.workflows.model_edit_cycle import AcceptedRevision, FinishInput, finish
+from eng_harness.workflows.model_edit_cycle._finish import accepted_outcome
 
 __all__ = [
     "BASIS_FIELDS",
@@ -100,7 +101,7 @@ class ColumnDesignOutput(_M):
 
 @workflow(
     name="column_design",
-    version=2,
+    version=3,
     description="Review and design the selected ETABS columns: scope, forces, code checks, engineer turn.",
     min_server_builds={"etabs_mcp": ETABS_BUILD},
     always_ask=("etabs_delete_analysis_results",),
@@ -209,6 +210,7 @@ async def column_design(ctx: Any, inp: ColumnDesignInput) -> ColumnDesignOutput:
                 ("Column review", last.review),
                 ("Column design record", record.ref),
             ),
+            outcome=accepted_outcome(len(done)),
             verdicts=tuple(verdicts),
         ),
     )

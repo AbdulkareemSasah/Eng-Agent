@@ -894,6 +894,32 @@ and numbers the exceptions `exc_1`, `exc_2`, ... in that order; the edit cycle's
 order (spec 0007 §4.5 step 17). Plan T9c changes the page; plan 0007 T9c adds the items. Decision (B-544): the page
 validates each result as the model of its kind, because the verdict-set model refuses the other kind's members.
 
+**What an engineer signs (amendment lane 22, open decision 9; decided by the coordinator under the owner's delegation
+of 2026-12-17, the owner may reverse it).** The `SIGN_OFF` preview of every shipped workflow that asks for a sign-off
+(`model_edit_cycle`, `column_design`, whose ETABS stage ends with the edit cycle's `finish` and so its `sign_off_run`,
+`isolated_footing_design` and `column_revit_update`) is built by one shared helper,
+`eng_harness.workflows._sign_off.sign_off_preview`, from the run's own stored results only, never from the interface.
+Its items, in this order:
+
+1. `out_<n>`: the outputs, as before.
+2. `outcome`: the workflow's outcome, stated by the workflow from its own results, with the refs of those results.
+3. `verdict_counts`: the number of stored verdicts of each `VerdictStatus` (in the enum's order, zeros included) in the
+   verdict results the workflow passes, with the refs of those results. They are the results and the order the page
+   counts here, so the two agree. Nothing is computed that the store does not hold: a count is a count of stored
+   verdicts.
+4. `exc_<n>`: one item per exception, numbered and labelled as before (`<subject.kind> <subject.id> <check_id>
+   <status>`), now with one ref: the verdict's `trace_ref` (a payload-local `#/traces/<i>` rebased onto its result),
+   or the verdict's own place `<result>#/verdicts/<i>` for a verdict without a trace.
+
+The items are items of the preview, so `shown_sha256` covers them and no hash rule changes. An approved sign-off's
+`signed_off.outputs` lists the refs of its accepted items (engine §4.9), so it now also lists the verdict results and
+the exceptions' traces; this replaces "no refs" in Q24 and in spec 0007 §4.5 step 17. A sign-off is asked only when no
+other request of the run is open (no shipped workflow asks one inside `ctx.parallel`, pinned by a test over the shipped
+workflows), so the preview holds no item for an open request. Nothing without a sign-off gains one; listed for the
+owner: the block `footing_safe_cross_check` (spec 0010 §4.9) asks none of its own (it runs inside
+`isolated_footing_design`, whose sign-off covers it). The `column_design` ETABS stage was named as having none when
+this was decided; it does sign off, through `finish`, so it gets these items with the edit cycle.
+
 #### 4.4.7 Basis confirmation
 
 Before a run exists (spec 0004 §4.6), `PageBasisSetupPort.present(view)` registers the `BasisSetupView` and
