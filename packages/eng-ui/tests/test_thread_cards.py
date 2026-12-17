@@ -321,3 +321,58 @@ async def test_a_name_changed_on_a_card_is_saved_to_the_profile(gateway: DemoGat
         user.find(marker=f"approve-{request_id}").click()
         await user.should_not_see(marker=f"thread-approval-{request_id}")
     assert gateway.profile().name == "م. عبدالكريم"
+
+
+async def test_one_step_and_one_check_are_said_in_the_singular(
+    gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 7 walk4: a run held at one step with one check counted read "1 steps" / "1 checks" (Arabic: "1 خطوات")."""
+    from eng_ui.engineering import CheckCounts, CheckStatus
+    from eng_ui.gateway import StepState
+    from eng_ui.screens.run_engineering import checks_summary
+
+    run_id = _first(
+        gateway,
+        lambda r: (
+            bool(gateway.run_engineering(r).verdicts)
+            and bool((d := gateway.run(r)) and any(s.state is StepState.DONE for s in d.steps))
+        ),
+    )
+    detail = gateway.run(run_id)
+    assert detail is not None
+    done_step = next(s for s in detail.steps if s.state is StepState.DONE)
+    one = replace(detail, steps=(done_step,))
+    running = replace(detail, steps=(replace(done_step, state=StepState.RUNNING),))
+    engineering = replace(gateway.run_engineering(run_id), check_counts=(CheckCounts(((CheckStatus.PASSED, 1),)),))
+    orig_run, orig_eng = gateway.run, gateway.run_engineering
+    monkeypatch.setattr(gateway, "run", lambda r: one if r == run_id else orig_run(r))
+    monkeypatch.setattr(gateway, "run_engineering", lambda r: engineering if r == run_id else orig_eng(r))
+
+    async def shown(lang: str) -> tuple[str, str]:
+        ctx = UiContext(gateway=gateway, lang=lang)  # type: ignore[arg-type]
+        ctx.engineer = "Test Engineer"
+
+        def root() -> None:
+            run_progress(ctx, run_id)
+            result_messages(ctx, run_id)
+            checks_summary(ctx, engineering)
+
+        async with user_simulation(root=root) as user:
+            await user.open("/")
+            await user.should_see(marker=f"thread-progress-count-{run_id}")
+            await user.should_see(marker=f"thread-checks-{run_id}-0")
+            count = user.find(marker=f"thread-progress-count-{run_id}").elements.pop()
+            checks = user.find(marker=f"thread-checks-{run_id}-0").elements.pop()
+            assert isinstance(count, ui.label)
+            assert isinstance(checks, ui.label)
+            return count.text, checks.text
+
+    en_count, en_checks = await shown("en")
+    assert en_count == "1 step"
+    assert en_checks.startswith("1 check,")
+    ar_count, ar_checks = await shown("ar")
+    assert ar_count == "خطوة واحدة"  # the shared plural helper (i18n.counted)
+    assert ar_checks.startswith("فحص واحد")
+    monkeypatch.setattr(gateway, "run", lambda r: running if r == run_id else orig_run(r))
+    en_of, _ = await shown("en")
+    assert en_of == "0 of 1 step"

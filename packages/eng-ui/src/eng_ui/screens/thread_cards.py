@@ -22,6 +22,7 @@ from nicegui import ui
 from eng_ui.context import UiContext
 from eng_ui.engineering import CheckStatus, RunEngineering, Verdict
 from eng_ui.gateway import AgentReply, GatewayError, RunDetail, RunState, ServerEntry, StepState, StepView
+from eng_ui.i18n import counted
 from eng_ui.i18n_requests import shown
 from eng_ui.screens._common import (
     STEP_ICONS,
@@ -486,7 +487,9 @@ def _checks_counts(ctx: UiContext, run_id: str, e: RunEngineering) -> None:
             for status in (*_ATTENTION, CheckStatus.PASSED, CheckStatus.NOT_APPLICABLE)
             if (n := c.of(status))
         ]
-        _say(ctx.tr("reply.checks", n=c.total, parts=sep.join(parts))).mark(f"thread-checks-{run_id}-{i}")
+        _say(ctx.tr("reply.checks", counted=counted(c.total, "check", ctx.lang), parts=sep.join(parts))).mark(
+            f"thread-checks-{run_id}-{i}"
+        )
     if not e.check_counts:
         _say(ctx.tr("eng.checks.no_counts"), muted=True).mark(f"thread-checks-{run_id}-none")
 
