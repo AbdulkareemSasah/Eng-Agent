@@ -525,6 +525,8 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "reply.draft": _l("النتائج مسودة حتى توقّعها.", "The results stay a draft until you sign them off."),
     "reply.full_details": _l("افتح التفاصيل كاملة", "Open full details"),
     "reply.rows": _l("{n} صفوف", "{n} rows"),
+    "ask.attach": _l("إرفاق ملف", "Attach a file"),
+    "approval.reason_first": _l("اكتب سبب الرفض ثم اضغط رفض", "Write why you reject, then press Reject"),
     "notices.run": _l("تشغيل", "Run"),
     "notices.other": _l("الخوادم والإنفاق", "Servers and spending"),
     "notices.all": _l("كل الإشعارات", "All notifications"),

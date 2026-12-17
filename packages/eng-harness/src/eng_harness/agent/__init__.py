@@ -11,7 +11,16 @@ from pathlib import Path
 
 from eng_harness.agent._memory import Done, ProjectMemory, Quoted, Turn, load_memory
 from eng_harness.agent._readers import READERS, FileEntry, ReadRefusedError, full, index, part, summary
-from eng_harness.agent._turn import BUDGET_CHARS, INSTRUCTIONS_VERSION, AgentTurn, TurnRecord, converse, turns
+from eng_harness.agent._turn import (
+    BUDGET_CHARS,
+    INSTRUCTIONS_VERSION,
+    AgentTurn,
+    TurnRecord,
+    converse,
+    deliver,
+    turns,
+    write_draft_file,
+)
 
 
 def memory(project_folder: Path) -> ProjectMemory:
@@ -32,10 +41,12 @@ __all__ = [
     "Turn",
     "TurnRecord",
     "converse",
+    "deliver",
     "full",
     "index",
     "memory",
     "part",
     "summary",
     "turns",
+    "write_draft_file",
 ]

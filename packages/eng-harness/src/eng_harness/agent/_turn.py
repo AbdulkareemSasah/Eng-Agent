@@ -44,7 +44,7 @@ from eng_harness.cli._proposal import RunSetupProposal, propose_run_setup
 from eng_harness.cli._runlayer import RunServices, list_runs, load_providers
 from eng_harness.decisions.interfaces import ProviderError
 
-INSTRUCTIONS_VERSION = "agent-1"
+INSTRUCTIONS_VERSION = "agent-2"
 BUDGET_CHARS = 60_000
 _MAX_REQUESTS = 12
 _INDEX_SHOWN = 200
@@ -70,7 +70,12 @@ Rules you must keep:
   missing in `needs` and ask.
 - Write every number with its unit. Never say something was done unless a run id from the memory shows it.
 - `facts` and `decisions`: copy, word for word, any fact or decision the engineer states in this message.
-- To start a shipped workflow, set `propose` with the workflow and model file; the engineer presses Start."""
+- To start a shipped workflow, set `propose` with the workflow and model file; the engineer presses Start.
+- Files you make go into the project's .eng folder through write_draft; you never write into the engineer's folder.
+  Say what you wrote; the engineer moves a draft into the project folder from the app when they want it there.
+- When a request needs something this system cannot do yet, say so in one plain sentence and offer the nearest thing
+  it can do. Changes to a model in a host program happen only through a run, with the engineer's approval.
+- The folder may be empty: work from what the engineer says and ask only for what the next step needs."""
 
 
 class _Value(BaseModel):
@@ -151,6 +156,7 @@ class _Reads:
     unread: list[str] = field(default_factory=list)
     calls: list[dict[str, Any]] = field(default_factory=list)
     summarised: dict[str, str] = field(default_factory=dict)
+    drafts: list[Path] = field(default_factory=list)
 
     def take(self, tool: str, path: str, level: str, source: str, produce: Callable[[], str]) -> str:
         record: dict[str, Any] = {"tool": tool, "path": path, "level": level}
@@ -280,7 +286,7 @@ def _tools(reads: _Reads, entries: Sequence[readers.FileEntry]) -> list[Callable
         return reads.take("summary", path, "summary", f"file {path} summary", made)
 
     def read_part(path: str, part: str) -> str:
-        """One part of a file: 'lines A-B' (text), 'rows A-B' (CSV), 'layer NAME' (DXF), 'sheet NAME rows A-B'."""
+        """One part of a file: 'lines A-B' (text), 'rows A-B' (CSV, row 1 is the first data row), 'layer NAME' (DXF)."""
         return reads.take(
             "read_part", path, f"part {part}", f"file {path} part {part}", lambda: readers.part(folder, path, part)
         )
@@ -289,7 +295,20 @@ def _tools(reads: _Reads, entries: Sequence[readers.FileEntry]) -> list[Callable
         """The whole file; only when the task truly needs all of it."""
         return reads.take("read_full", path, "full", f"file {path} full", lambda: readers.full(folder, path))
 
-    return [list_files, summary, read_part, read_full]
+    def write_draft(name: str, content: str) -> str:
+        """Write a text file the task needs (a note, a table, a calculation draft) into the project's .eng/drafts
+        folder. It never writes into the engineer's folder: the engineer moves a draft there from the app."""
+        try:
+            path = write_draft_file(folder, name, content)
+        except ReadRefusedError as refused:
+            reads.calls.append({"tool": "write_draft", "path": name, "refused": str(refused)})
+            return f"Not written: {refused}"
+        written = path.relative_to(folder).as_posix()
+        reads.drafts.append(path)
+        reads.calls.append({"tool": "write_draft", "path": written, "chars": len(content)})
+        return f"Written: {written}"
+
+    return [list_files, summary, read_part, read_full, write_draft]
 
 
 def _ask(built: TurnModel, user: str, tools: list[Callable[..., str]]) -> _Reply:
@@ -432,7 +451,7 @@ def _remember(
     with journal.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
     summaries = [folder / ENG_DIR / "summaries" for _ in reads.summarised][:1]
-    written = [memory_file, journal, *summaries]
+    written = [*reads.drafts, memory_file, journal, *summaries]
     return tuple(p.relative_to(folder).as_posix() for p in written)
 
 
@@ -460,3 +479,52 @@ def turns(project_folder: Path, conversation_id: str) -> tuple[TurnRecord, ...]:
             )
         )
     return tuple(records)
+
+
+_DRAFT_NAME = re.compile(r"[\w\- .()؀-ۿ]{1,100}\.(md|txt|csv|json)")
+DRAFT_CHARS = 200_000
+
+
+def write_draft_file(project_folder: Path, name: str, content: str) -> Path:
+    """Write a draft into `<project>/.eng/drafts`, never over an earlier draft (a new name is taken instead).
+
+    Raises:
+        ReadRefusedError: the name is not a plain file name ending .md, .txt, .csv or .json, or the content is over
+            the bound.
+    """
+    if not _DRAFT_NAME.fullmatch(name) or name != name.strip(" ."):  # no leading or trailing dot or space
+        raise ReadRefusedError("name the draft as a plain file name ending .md, .txt, .csv or .json")
+    if len(content) > DRAFT_CHARS:
+        raise ReadRefusedError(f"a draft holds at most {DRAFT_CHARS} characters")
+    drafts = project_folder / ENG_DIR / "drafts"
+    drafts.mkdir(parents=True, exist_ok=True)
+    stem, suffix = Path(name).stem, Path(name).suffix
+    target, number = drafts / name, 1
+    while target.exists():
+        number += 1
+        target = drafts / f"{stem} ({number}){suffix}"
+    target.write_text(content, encoding="utf-8")
+    return target
+
+
+def deliver(project_folder: Path, draft: str, target: str, *, replace: bool = False) -> Path:
+    """Copy a draft from `.eng/drafts` into the engineer's folder as `target`: the one way the system writes there,
+    called only on the engineer's own action (the app's "put in the project folder").
+
+    Raises:
+        ReadRefusedError: no such draft, a target outside the project folder or inside .eng, or an existing file
+            when `replace` is false.
+    """
+    drafts = (project_folder / ENG_DIR / "drafts").resolve()
+    source = (drafts / draft).resolve()
+    if not source.is_relative_to(drafts) or not source.is_file():
+        raise ReadRefusedError(f"there is no draft {draft}")
+    root = project_folder.resolve()
+    destination = (project_folder / target).resolve()
+    if not destination.is_relative_to(root) or destination == root or ENG_DIR in destination.relative_to(root).parts:
+        raise ReadRefusedError(f"{target} is not a place in the project folder")
+    if destination.exists() and not replace:
+        raise ReadRefusedError(f"{target} exists already; choose another name or confirm the replacement")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_bytes(source.read_bytes())
+    return destination

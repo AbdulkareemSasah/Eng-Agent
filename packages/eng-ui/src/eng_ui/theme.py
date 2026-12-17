@@ -154,6 +154,8 @@ _RULES = """.eng-viewer { position: relative; overflow: hidden; height: 62vh; bo
 .eng-reply .q-btn { min-height: 30px; font-size: 13px; }
 .eng-reply-card { border: 1px solid var(--eng-border); border-radius: 12px; padding: 12px 14px;
   background: var(--eng-surface); }
+.eng-reply-prompt { background: var(--eng-surface-2); border-radius: 12px; padding: 12px 14px; }
+.eng-reply .eng-option { padding: 6px 10px; border-radius: 10px; }
 .eng-reply-icon { font-size: 16px; color: var(--eng-text-muted); }
 .eng-reply-link { font-size: 13px; }
 .eng-reply-indent { padding-inline-start: 14px; }
