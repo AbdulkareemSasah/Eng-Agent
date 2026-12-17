@@ -2,6 +2,7 @@
 the thread. Over the demo gateway, which reads no message (the fixed questions)."""
 
 import asyncio
+from dataclasses import replace
 
 import pytest
 from nicegui import ui
@@ -194,3 +195,22 @@ async def test_put_in_project_folder_writes_on_confirm(
     user.find(marker="agent-deliver-confirm-0").click()
     await _settle()
     assert written == ["plan-columns.json"]
+
+
+def test_conversations_live_in_the_open_projects_eng_folder(tmp_path: object, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pathlib import Path
+
+    from eng_ui.demo import DemoGateway
+
+    folder = Path(str(tmp_path)) / "villa"
+    folder.mkdir()
+    gw = DemoGateway()
+    project = gw.active_project()
+    assert project is not None
+    monkeypatch.setattr(gw, "active_project", lambda: replace(project, folder=str(folder)))
+    ctx = UiContext(gateway=gw, lang="ar", conversations_in_project=True)
+    ctx.sync_conversations().start("صمم الأعمدة", str(folder))
+    assert (folder / ".eng" / "conversations.json").is_file()
+    assert [c.title for c in UiContext(gateway=gw, conversations_in_project=True).sync_conversations().all()] == [
+        "صمم الأعمدة"
+    ]
