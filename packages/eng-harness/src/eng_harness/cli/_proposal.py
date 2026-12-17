@@ -41,6 +41,7 @@ from eng_harness.cli._runlayer import (
 )
 from eng_harness.decisions.interfaces import ProviderError
 from eng_harness.journal import EventType
+from eng_harness.providers._words import refusal_note
 
 type QuestionKey = Literal["workflow", "model_file", "basis", "mode"]
 type SuggestionSource = Literal["last run", "template", "project folder", "model", "default"]
@@ -235,9 +236,22 @@ def propose_run_setup(
     try:
         said = _ask(built, text, flows, files, answers)
     except ProviderError as error:
-        note = f"the language model's answer could not be used ({error.code.value}); the questions are asked in full"
+        # The note reaches the engineer in the app (the proposal's model_note), so it is worded like the turn's.
+        note = refusal_note(error.code, arabic=arabic, effort=_effort_of(services, config, built))
         return _proposal(flows, files, answers, None, arabic, services, workspace, note=note)
     return _proposal(flows, files, answers, said, arabic, services, workspace)
+
+
+def _effort_of(services: RunServices, config: HarnessConfig, built: object) -> str | None:
+    """The configured language-model role's reasoning level: the built provider's, else the config's."""
+    effort = getattr(built, "reasoning_effort", None)
+    if isinstance(effort, str) and effort:
+        return effort
+    try:
+        llm = load_providers(services, config).llm
+    except Exception:  # an unreadable config names no level; the note then stays plain
+        return None
+    return llm.reasoning_effort if llm is not None else None
 
 
 def _default_model(services: RunServices, config: HarnessConfig) -> StructuredModel | str:

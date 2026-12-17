@@ -57,6 +57,10 @@ CONVERSATION_LABELS: dict[str, dict[Lang, str]] = {
     "conv.advanced": _l("إعداد متقدم", "Advanced setup"),
     "conv.not_found": _l("لم أجد هذه المحادثة.", "This conversation was not found."),
     "conv.none": _l("لا محادثات بعد", "No conversations yet"),
+    "conv.interrupted": _l(
+        "توقّف «{title}» أثناء الكتابة، وينتظر أن تؤكد ما وصل إلى النموذج.",
+        "«{title}» stopped while writing and waits for you to say what reached the model.",
+    ),
     "conv.attach": _l("إرفاق ملف إلى المشروع", "Add a file to the project"),
     "conv.attached": _l("أضفتُ الملف {name} إلى مجلد المشروع.", "I added the file {name} to the project folder."),
     "conv.no_project": _l("افتح مجلد مشروع أولًا.", "Open a project folder first."),

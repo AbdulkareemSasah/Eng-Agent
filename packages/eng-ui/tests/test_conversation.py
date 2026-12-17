@@ -251,3 +251,29 @@ async def test_a_request_that_is_no_workflow_is_answered_plainly_and_a_long_one_
     conv = ctx.conversations.all()[0]
     assert not conv.setup  # no shipped workflow asked for: no setup questions
     await user.should_not_see(marker="conv-q-workflow")
+
+
+async def test_a_model_file_the_agent_asks_to_read_opens_on_one_click_as_the_next_turn(
+    user: User, ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 24: each file in to_open is an 'open to read' chip; a click is the engineer's own action, kept in the
+    thread, and the next turn goes to the agent with that file in open_models."""
+    asked = AgentReply(understood="أحتاج أن أقرأ النموذج لأعدّ الأعمدة.", to_open=("C:/p/villa.EDB",))
+    answered = AgentReply(understood="قرأت النموذج.", result="عدد الأعمدة: 12")
+    calls: list[tuple[str, tuple[str, ...]]] = []
+
+    def converse(conversation_id: str, text: str, open_models: tuple[str, ...] = ()) -> AgentReply:
+        calls.append((text, tuple(open_models)))
+        return answered if open_models else asked
+
+    monkeypatch.setattr(ctx.gateway, "converse", converse)
+    await user.open("/")
+    await _say(user, "كم عمودًا في النموذج؟")
+    await user.should_see(marker="agent-to-open")
+    assert calls == [("كم عمودًا في النموذج؟", ())]  # nothing opened before the click
+    user.find(marker="agent-open-0").click()
+    await _settle()
+    assert calls[-1] == (ctx.tr("agent.open_to_read_said", name="villa.EDB"), ("C:/p/villa.EDB",))
+    await user.should_see("عدد الأعمدة: 12")
+    conv = ctx.conversations.all()[0]
+    assert [m.role for m in conv.messages] == ["engineer", "app", "engineer", "app"]

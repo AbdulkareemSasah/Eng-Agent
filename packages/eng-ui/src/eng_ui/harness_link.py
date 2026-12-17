@@ -141,6 +141,7 @@ from eng_ui.gateway import (
     ProviderDraft,
     ProviderKind,
     ProviderPreset,
+    ProviderRefusedError,
     ProviderRole,
     ProviderView,
     ReconcileQuestion,
@@ -1592,6 +1593,7 @@ def _reply_view(turn: agent.AgentTurn) -> AgentReply:
         unread=tuple(turn.unread),
         read=tuple(turn.read),
         compacted=turn.compacted,
+        to_open=tuple(turn.to_open),
     )
 
 
@@ -2622,15 +2624,20 @@ class LinkedGateway(NotLinkedGateway):
             return self._listed_models(name, refresh=refresh)
         except ProviderError as error:
             if error.code is ProviderErrorCode.NO_KEY:
-                raise GatewayError(f"no key stored for {name}: paste the provider key first") from None
-            raise GatewayError(
-                f"the provider did not list its models ({error.code.value}): check the key, then try Refresh"
+                raise ProviderRefusedError(
+                    "no_key", f"no key stored for {name}: paste the provider key first"
+                ) from None
+            raise ProviderRefusedError(
+                error.code.value,
+                f"the provider did not list its models ({error.code.value}): check the key, then try Refresh",
             ) from None
         except GatewayError:
             raise
         except (TimeoutError, httpx2.HTTPError, OSError) as exc:
-            raise GatewayError(
-                f"the provider did not list its models ({exc}): check the key, then try Refresh"
+            code = ProviderErrorCode.TIMEOUT if isinstance(exc, TimeoutError) else ProviderErrorCode.NETWORK
+            raise ProviderRefusedError(
+                code.value,
+                f"the provider did not list its models ({code.value}): check the key, then try Refresh",
             ) from None
 
     def server(self, name: str) -> ServerEntry | None:
@@ -3493,7 +3500,7 @@ class LinkedGateway(NotLinkedGateway):
             raise GatewayError(str(exc)) from exc
         return _proposal_view(proposal)
 
-    def converse(self, conversation_id: str, text: str) -> AgentReply:
+    def converse(self, conversation_id: str, text: str, open_models: Sequence[str] = ()) -> AgentReply:
         """The harness's agent turn (eng_harness.agent.converse, lane 22): the reply in its fixed order, every number
         sourced, what it read and at which level; the harness refuses a reply its records do not hold."""
         project = self.active_project()
@@ -3502,13 +3509,19 @@ class LinkedGateway(NotLinkedGateway):
         try:
             workspace = runs.open_workspace(self._environ)
             turn = agent.converse(
-                self._services, self._harness_config(), workspace, Path(project.folder), conversation_id, text
+                self._services,
+                self._harness_config(),
+                workspace,
+                Path(project.folder),
+                conversation_id,
+                text,
+                open_models=tuple(open_models),
             )
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
         return _reply_view(turn)
 
-    def run_summary(self, run_id: str) -> AgentReply:
+    def run_summary(self, run_id: str, lang: str = "") -> AgentReply:
         """The run's reply in the thread (eng_harness.agent.run_reply, lane 22): worded by the model and checked against
         the run's journal and stored results, else the same parts in fixed sentences; the note says which and why."""
         project = self.active_project()
@@ -3516,7 +3529,10 @@ class LinkedGateway(NotLinkedGateway):
             raise GatewayError("open a project folder first")
         try:
             workspace = runs.open_workspace(self._environ)
-            turn = agent.run_reply(self._services, self._harness_config(), workspace, Path(project.folder), run_id)
+            arabic = {"ar": True, "en": False}.get(lang)  # unset: the thread's own language, as the harness reads it
+            turn = agent.run_reply(
+                self._services, self._harness_config(), workspace, Path(project.folder), run_id, arabic=arabic
+            )
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError, JournalIntegrityError) as exc:
             raise GatewayError(str(exc)) from exc
         return _reply_view(turn)
