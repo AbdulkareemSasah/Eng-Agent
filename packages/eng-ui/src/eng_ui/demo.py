@@ -24,6 +24,8 @@ from eng_ui.demo_system import DemoSystem, Scanner
 from eng_ui.ecosystem import PARTS
 from eng_ui.engineering import (
     Actor,
+    CheckCounts,
+    CheckStatus,
     Handoff,
     HandoffKind,
     ModelRevision,
@@ -907,7 +909,11 @@ class DemoGateway(DemoSystem):
     # ---- engineering of a run ---------------------------------------------------------------------------------------
     def run_engineering(self, run_id: str) -> RunEngineering:
         self._detail(run_id)
-        return self._eng.get(run_id, RunEngineering(run_id))
+        e = self._eng.get(run_id, RunEngineering(run_id))
+        if e.verdicts and not e.check_counts:  # the demo stands in for the harness, which gives its counts with them
+            tally = tuple((s, sum(1 for v in e.verdicts if v.status is s)) for s in CheckStatus)
+            e = replace(e, check_counts=(CheckCounts(tally),))
+        return e
 
     def restore_revision(self, run_id: str, revision: int, engineer: str) -> None:
         """D-2: the engineer chooses to restore a saved revision. The run must not be writing."""

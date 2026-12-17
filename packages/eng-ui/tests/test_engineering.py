@@ -6,6 +6,7 @@ and the leader and executor team."""
 import asyncio
 import math
 import re
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -30,7 +31,7 @@ from eng_ui.engineering import (
     totals,
 )
 from eng_ui.gateway import GatewayError, NoticeKind, PermissionMode, ProviderRole, RunState
-from eng_ui.screens.run_engineering import NEAR_LIMIT, calc_note_html, check_line, ratio_state
+from eng_ui.screens.run_engineering import NEAR_LIMIT, attention_first, calc_note_html, check_line, ratio_state
 
 pytestmark = pytest.mark.anyio
 KEY = re.compile(r"^[a-z_]+(\.[a-z_]+)+$")
@@ -121,15 +122,32 @@ def test_check_line_reads_like_a_calc_note() -> None:
     assert "(ACI 318-14 22.6.5.2)" in line
 
 
+def test_check_line_invents_no_code_and_no_sign() -> None:
+    trace = replace(eng.punching("demo-F", 500, 500, 1800, 1170.0), status=CheckStatus.NEEDS_ENGINEER, clause="")
+    line = check_line(trace, "")
+    assert "ACI" not in line  # no code pack is named unless the verdict gives one
+    assert "≤" not in line  # the sign follows only a pass or a failure
+    assert ">" not in line.replace("→", "")
+    bare = replace(trace, demand="", capacity="", status=None)
+    assert check_line(bare, "") == "→ not given by the harness"
+
+
 def test_calc_note_is_escaped_and_draft_until_signed(gateway: DemoGateway) -> None:
+    ctx = UiContext(gateway=gateway, lang="en")
     detail = gateway.run("run-demo-2")
     assert detail is not None
-    page = calc_note_html(detail, gateway.run_engineering("run-demo-2"))
-    assert "DRAFT: not signed off" in page
-    assert "DEMO DATA" in page
+    page = calc_note_html(ctx, detail, gateway.run_engineering("run-demo-2"))
+    assert "Draft: not signed" in page
+    assert "Demo data" in page
     signed = gateway.run("run-demo-6")
     assert signed is not None
-    assert "Signed off by demo-engineer" in calc_note_html(signed, gateway.run_engineering("run-demo-6"))
+    assert "Signed off by demo-engineer" in calc_note_html(ctx, signed, gateway.run_engineering("run-demo-6"))
+    linked = UiContext(gateway=gateway, lang="ar", demo=False)
+    arabic = calc_note_html(linked, signed, gateway.run_engineering("run-demo-6"))
+    assert "dir='rtl'" in arabic
+    assert "Demo data" not in arabic  # only the demo says it is the demo
+    assert "بيانات تجريبية" not in arabic
+    assert "مذكرة الحساب" in arabic
 
 
 def test_usage_totals_and_unpriced_calls() -> None:
@@ -317,26 +335,50 @@ async def test_handoffs_filter_by_actor(user: User) -> None:
     assert total >= 2
 
 
-async def test_checks_and_calculations(user: User) -> None:
+async def test_checks_and_calculations(user: User, gateway: DemoGateway) -> None:
+    e = gateway.run_engineering("run-demo-2")
     await user.open("/runs/run-demo-2")
     await _tab(user, "checks")
-    await user.should_see(marker="checks-table")
+    await user.should_see(marker="checks-summary-0")  # the harness's counts, first
     await user.should_see(marker="checks-fail")
-    await user.should_see("10.6.1.1")
+    await user.should_see(f"{e.check_counts[0].total} checks, as the harness counted them:")
+    waiting = next(v for v in e.verdicts if v.status is CheckStatus.NEEDS_ENGINEER)
+    passing = next(v for v in e.verdicts if v.status is CheckStatus.PASSED)
     _set(user, "checks-filter", "needs_engineer")
     await _settle()
-    grid = user.find(marker="checks-table").elements.pop()
-    assert isinstance(grid, ui.table)
-    assert grid.rows
-    assert all(str(r["status_key"]) == "waiting" for r in grid.rows)
+    await user.should_see(marker=f"verdict-{waiting.check_id}-{waiting.subject}")
+    await user.should_not_see(marker=f"verdict-{passing.check_id}-{passing.subject}")
     await user.should_see(marker="calc-note-open")
-    await user.should_see(marker="trace-tr-demo-CA1-S3-rho")
+    cited = next(v for v in e.verdicts if v.trace_id)
+    _set(user, "checks-filter", "all")
+    await _settle()
+    await user.should_not_see(marker=f"steps-{cited.trace_id}")  # the calculation is behind a click
+    _set(user, f"verdict-{cited.check_id}-{cited.subject}", True)
+    await _settle()
+    await user.should_see(marker=f"steps-{cited.trace_id}")
+    await user.should_see(marker=f"details-verdict-{cited.check_id}-{cited.subject}")
 
 
-async def test_calc_note_page(user: User) -> None:
+def test_failures_and_needs_engineer_come_before_passes(gateway: DemoGateway) -> None:
+    ordered = [v.status for v in attention_first(gateway.run_engineering("run-demo-2").verdicts)]
+    assert CheckStatus.PASSED in ordered
+    assert CheckStatus.FAILED in ordered
+    last_attention = max(i for i, s in enumerate(ordered) if s in (CheckStatus.FAILED, CheckStatus.NEEDS_ENGINEER))
+    assert last_attention < ordered.index(CheckStatus.PASSED)
+
+
+async def test_calc_note_page(user: User, gateway: DemoGateway) -> None:
+    e = gateway.run_engineering("run-demo-6")
     await user.open("/runs/run-demo-6/calc-note")
     await user.should_see(marker="calc-note")
     await user.should_see("Two-way (punching) shear")
+    await user.should_see(marker="calc-note-summary")
+    await user.should_see(marker="calc-note-print")
+    for trace in e.traces:  # every trace, in order, each step shown
+        await user.should_see(marker=f"calc-note-trace-{trace.trace_id}")
+        await user.should_see(marker=f"steps-{trace.trace_id}")
+    if e.assumptions:
+        await user.should_see(marker="calc-note-basis")
     user.find(marker="calc-note-download").click()
     await user.open("/runs/run-none/calc-note")
     await user.should_see("No such run")
