@@ -33,6 +33,8 @@ What a gateway reads: `list_runs` and `open_journal` (the journal's run, steps, 
 `open_store(...).payload(ref)`. Answers to the engineer's ports are built by `eng_harness.answers`, bound to the hash
 of what the engineer was shown.
 
+The run setup lists `list_workflows` and `list_templates`, and shows the design basis with `draft_basis`.
+
 Units: timeouts in seconds. Errors: a request refused before the engine starts is `RunRefusedError`, whose `kind`
 says why; the engine's own refusals (`eng_harness.errors.RunRefused`, `RunLocked`, `JournalIntegrityError`), a
 `ConfigError` and a `ContractError` pass through unchanged.
@@ -56,14 +58,19 @@ from eng_harness.cli._runlayer import (
     RunServices,
     StartRequest,
     StopOutcome,
+    TemplateListing,
+    WorkflowListing,
     check_start,
     clear_stop,
+    draft_basis,
     execute,
     finish,
     interface_run_settings,
     is_running,
     is_valid_run_id,
     list_runs,
+    list_templates,
+    list_workflows,
     load_providers,
     model_file_fields,
     new_run_id,
@@ -108,14 +115,19 @@ __all__ = [
     "StopOrigin",
     "StopOutcome",
     "StopRequest",
+    "TemplateListing",
+    "WorkflowListing",
     "check_start",
     "clear_stop",
+    "draft_basis",
     "execute",
     "finish",
     "interface_run_settings",
     "is_running",
     "is_valid_run_id",
     "list_runs",
+    "list_templates",
+    "list_workflows",
     "load_config",
     "load_providers",
     "model_file_fields",
