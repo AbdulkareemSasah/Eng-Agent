@@ -375,12 +375,33 @@ async def test_bell_list_and_read_all(user: User, gateway: DemoGateway) -> None:
     await user.should_see(marker="top-bell")
     await user.should_see(marker="top-unread")
     user.find(marker="top-bell").click()
+    await user.should_see(marker="bell-menu")
+    await user.should_see(marker="bell-input:inp-demo-1")  # the newest notices, in words, in the bell's menu
+    user.find(marker="bell-all").click()
     await user.should_see("Notifications")
     await user.should_see(marker="notice-input:inp-demo-1")
     user.find(marker="notices-read-all").click()
     await _settle()
     assert all(n.read for n in gateway.notices())
     await user.should_not_see(marker="top-unread")
+
+
+async def test_notices_are_grouped_by_run_newest_first(user: User, gateway: DemoGateway) -> None:
+    notices = gateway.notices()
+    waiting = next(n for n in notices if n.notice_id == "input:inp-demo-1")
+    assert waiting.run_id
+    assert waiting.run_title
+    await user.open("/notifications")
+    await user.should_see(marker=f"notices-group-{waiting.run_id}")
+    await user.should_see(marker=f"notices-run-{waiting.run_id}")
+    await user.should_see(marker=f"notice-unread-{waiting.notice_id}")
+    row = user.find(marker=f"notice-{waiting.notice_id}").elements.pop()
+    words = [e.text for e in row.descendants() if isinstance(e, ui.label)]
+    assert words
+    assert not any("inp-demo-1" in w for w in words)  # the row says it in words; the id is in the group's Details
+    await user.should_see(marker=f"details-notices-{waiting.run_id}")
+    stamps = [n.at for n in notices]
+    assert stamps == sorted(stamps, reverse=True)
 
 
 async def test_opening_a_notice_marks_it_read(user: User, gateway: DemoGateway) -> None:

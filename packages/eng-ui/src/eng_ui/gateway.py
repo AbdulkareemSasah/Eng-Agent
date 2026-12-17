@@ -650,6 +650,8 @@ class Notice:
     subject: str
     link: str
     read: bool = False
+    run_id: str = ""  # the run the notice belongs to, "" for a server or the spending
+    run_title: str = ""  # that run's title as the gateway gives it
 
 
 @dataclass(frozen=True)

@@ -11,13 +11,25 @@ from __future__ import annotations
 
 import json
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from nicegui import Client, ui
 
 from eng_ui.context import UiContext
 from eng_ui.gateway import Notice, NoticeKind, NotifyPrefs
-from eng_ui.screens._common import badge, button, card, empty, page_header, section, stamp
+from eng_ui.screens._common import (
+    badge,
+    button,
+    card,
+    clickable,
+    details,
+    empty,
+    go,
+    mono,
+    page_header,
+    section,
+    stamp,
+)
 
 APP_NAME = "Eng-Agent"
 PERMISSIONS = ("granted", "denied", "default", "unsupported")
@@ -151,16 +163,90 @@ def _opener(ctx: UiContext, notice: Notice) -> Callable[[], None]:
 
 
 def _row(ctx: UiContext, notice: Notice) -> None:
-    with ui.row().classes("eng-row w-full items-center no-wrap gap-3").mark(f"notice-{notice.notice_id}"):
-        ui.icon(_ICONS[notice.kind]).classes("eng-muted text-xl")
+    """One notice in words: what waits or what happened, when, unread marked; its id only behind Details. A click
+    anywhere on the row opens the request inside its run. Its id is in the group's Details."""
+    row = ui.row().classes(
+        "eng-row w-full items-center no-wrap gap-3 cursor-pointer" + ("" if notice.read else " is-unread")
+    )
+    with clickable(row.mark(f"notice-{notice.notice_id}"), _opener(ctx, notice)):
+        ui.icon(_ICONS[notice.kind]).classes(("is-waiting" if not notice.read else "eng-muted") + " text-xl")
         with ui.column().classes("gap-0 col"):
             ui.label(notice_text(ctx, notice)).classes("eng-body" + ("" if notice.read else " text-weight-bold"))
             ui.label(stamp(notice.at)).classes("eng-small eng-subtle")
         if not notice.read:
-            ui.element("span").classes("eng-dot is-waiting")
+            badge(ctx.tr("notices.new"), "waiting").mark(f"notice-unread-{notice.notice_id}")
         button(ctx.tr("open"), kind="ghost", small=True, on_click=_opener(ctx, notice)).mark(
             f"notice-open-{notice.notice_id}"
         )
+
+
+def group_by_run(notices: Sequence[Notice]) -> list[tuple[str, str, list[Notice]]]:
+    """The notices grouped by their run, newest first: each group placed by its newest notice, each group's notices
+    newest first. Notices with no run (a server, the spending) form one group of their own."""
+    groups: dict[str, tuple[str, list[Notice]]] = {}
+    for notice in sorted(notices, key=lambda n: n.at, reverse=True):
+        groups.setdefault(notice.run_id, (notice.run_title, []))[1].append(notice)
+    return [(run_id, title, items) for run_id, (title, items) in groups.items()]
+
+
+def notice_list(ctx: UiContext, notices: Sequence[Notice]) -> None:
+    for run_id, title, items in group_by_run(notices):
+        unread = sum(not n.read for n in items)
+        with card().classes("gap-0 q-py-sm q-mb-md").mark(f"notices-group-{run_id or 'other'}"):
+            with ui.row().classes("w-full items-center no-wrap gap-2 q-pb-xs"):
+                if run_id:
+                    ui.link(title or ctx.tr("notices.run"), f"/runs/{run_id}").classes("eng-h2 col").mark(
+                        f"notices-run-{run_id}"
+                    )
+                else:
+                    ui.label(ctx.tr("notices.other")).classes("eng-h2 col")
+                if unread:
+                    badge(ctx.tr("notices.unread", n=unread), "waiting")
+            for notice in items:
+                _row(ctx, notice)
+            with details(ctx).mark(f"details-notices-{run_id or 'other'}"):
+                if run_id:
+                    mono(run_id, muted=True)
+                for notice in items:
+                    mono(notice.notice_id, muted=True)
+
+
+def bell_menu(ctx: UiContext, notices: Sequence[Notice]) -> ui.menu:
+    """The bell's menu: the newest notices in words, each opening its request inside its run, Mark all read and the
+    page with every notice."""
+    newest = sorted(notices, key=lambda n: n.at, reverse=True)[:6]
+    with (
+        ui.menu().props("anchor='bottom end' self='top end'").classes("eng-raised").mark("bell-menu") as menu,
+        ui.column().classes("gap-0 q-pa-sm").style("width: 380px; max-width: 90vw"),
+    ):
+        ui.label(ctx.tr("notices.title")).classes("eng-h2 q-px-sm q-pb-xs")
+        if not newest:
+            ui.label(ctx.tr("notices.empty")).classes("eng-small eng-muted q-pa-sm")
+        for notice in newest:
+            with clickable(
+                ui.row().classes("w-full items-start no-wrap gap-2 q-pa-sm cursor-pointer eng-bell-item"),
+                _opener(ctx, notice),
+            ).mark(f"bell-{notice.notice_id}"):
+                ui.icon(_ICONS[notice.kind]).classes(("is-waiting" if not notice.read else "eng-muted") + " text-lg")
+                with ui.column().classes("gap-0 col"):
+                    ui.label(notice_text(ctx, notice)).classes(
+                        "eng-small" + ("" if notice.read else " text-weight-bold")
+                    )
+                    if notice.run_title and notice.run_title != notice.subject:
+                        ui.label(notice.run_title).classes("eng-small eng-muted")
+                if not notice.read:
+                    ui.element("span").classes("eng-dot is-waiting q-mt-xs")
+        with ui.row().classes("w-full justify-between q-pt-xs"):
+
+            def read_all() -> None:
+                ctx.gateway.mark_read(None)
+                recount()
+
+            button(ctx.tr("notices.read_all"), kind="ghost", small=True, icon="done_all", on_click=read_all).mark(
+                "bell-read-all"
+            )
+            button(ctx.tr("notices.all"), kind="ghost", small=True, on_click=go("/notifications")).mark("bell-all")
+    return menu
 
 
 def _prefs(ctx: UiContext) -> None:
@@ -240,9 +326,7 @@ def notifications(ctx: UiContext) -> None:
         if not notices:
             empty(ctx.tr("notices.empty"), "notifications_none")
         else:
-            with card().classes("gap-0 q-py-sm"):
-                for notice in notices:
-                    _row(ctx, notice)
+            notice_list(ctx, notices)
 
     body()
     _prefs(ctx)

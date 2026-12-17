@@ -1864,6 +1864,8 @@ class LinkedGateway(NotLinkedGateway):
         the notices page, where an id like ``ask_dd4a…`` says nothing."""
         found: list[Notice] = []
 
+        run: dict[str, str] = {"id": "", "title": ""}
+
         def add(kind: NoticeKind, notice_id: str, subject: str, at: datetime, link: str) -> None:
             found.append(
                 Notice(
@@ -1873,6 +1875,8 @@ class LinkedGateway(NotLinkedGateway):
                     subject=subject,
                     link=link,
                     read=notice_id in self._read_notices,
+                    run_id=run["id"],
+                    run_title=run["title"],
                 )
             )
 
@@ -1898,6 +1902,7 @@ class LinkedGateway(NotLinkedGateway):
             if detail is None:
                 continue
             title, at = detail.summary.title, detail.summary.started_at
+            run["id"], run["title"] = detail.summary.run_id, title
             for request_id in detail.approvals:
                 add(
                     NoticeKind.APPROVAL,
@@ -1922,6 +1927,7 @@ class LinkedGateway(NotLinkedGateway):
                     at,
                     f"/runs/{detail.summary.run_id}/sign-off",
                 )
+        found.sort(key=lambda n: n.at, reverse=True)  # newest first; the sort keeps each run's own order
         return tuple(found)
 
     def mark_read(self, notice_id: str | None = None) -> None:

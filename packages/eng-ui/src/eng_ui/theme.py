@@ -136,6 +136,16 @@ _RULES = """.eng-viewer { position: relative; overflow: hidden; height: 62vh; bo
   .eng-print-page { border: none !important; box-shadow: none !important; }
   .eng-print-keep { break-inside: avoid; }
 }
+.eng-row.is-unread { background: var(--eng-surface-2); border-radius: 8px; padding-inline: 8px; }
+.eng-bell-item { border-radius: 8px; }
+.eng-bell-item:hover { background: var(--eng-surface-2); }
+.eng-scroll-card { min-width: 0; max-width: 100%; overflow: hidden; }
+.eng-pin-first .q-table__middle { overflow-x: auto; max-width: 100%; }
+.eng-pin-first thead th { white-space: normal; min-width: 72px; vertical-align: bottom; }
+.eng-pin-first thead th:first-child, .eng-pin-first tbody td:first-child { position: sticky; inset-inline-start: 0;
+  z-index: 1; }
+.eng-pin-first tbody td:first-child { background: var(--eng-surface); }
+.eng-pin-first thead th:first-child { background: var(--eng-surface-2); }
 .eng-option { border: 1px solid var(--eng-border); border-radius: 12px; padding: 10px 14px; }
 .eng-choice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
 .eng-option.is-active { border-color: var(--eng-coral); background: var(--eng-surface-2); }

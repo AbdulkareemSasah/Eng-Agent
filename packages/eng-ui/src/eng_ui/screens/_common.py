@@ -372,7 +372,10 @@ def table(
     mono_columns: tuple[str, ...] = (),
     wrap_columns: tuple[str, ...] = (),
     clickable: bool = False,
+    pin_first: bool = False,
 ) -> ui.table:
+    """A plain table. ``pin_first`` keeps the first column in view at the start side (the right in Arabic) while a
+    table wider than its card scrolls inside it, and lets the headers wrap; no column is dropped."""
     cols = []
     for key, label in columns:
         classes = " ".join(
@@ -388,7 +391,8 @@ def table(
             }
         )
     grid = ui.table(columns=cols, rows=rows, row_key=row_key, pagination=0)
-    grid.classes("w-full" + (" eng-clickable" if clickable else "")).props("flat dense hide-bottom")
+    grid.classes("w-full" + (" eng-clickable" if clickable else "") + (" eng-pin-first" if pin_first else ""))
+    grid.props("flat dense hide-bottom")
     return grid
 
 
