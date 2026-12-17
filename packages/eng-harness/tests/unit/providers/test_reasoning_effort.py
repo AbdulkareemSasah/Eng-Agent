@@ -70,6 +70,9 @@ def test_anthropic_effort_sends_adaptive_thinking_and_output_config() -> None:
     body = json.loads(calls[0].content)
     assert body["thinking"] == {"type": "adaptive"}
     assert body["output_config"] == {"effort": "high"}
+    assert "temperature" not in body
+    assert "top_p" not in body
+    assert "top_k" not in body
 
 
 def test_openai_effort_sends_reasoning_effort() -> None:
@@ -87,6 +90,7 @@ def test_openai_effort_sends_reasoning_effort() -> None:
     asyncio.run(check())
     body = json.loads(calls[0].content)
     assert body["reasoning_effort"] == "medium"
+    assert body["temperature"] == 0.0  # the openai style keeps spec 0009 4.7's temperature
     assert "thinking" not in body
     assert "output_config" not in body
 
@@ -136,5 +140,9 @@ def test_no_effort_sends_nothing_new() -> None:
     openai_body, anthropic_body = bodies
     assert "reasoning_effort" not in openai_body
     assert "reasoning" not in openai_body
+    assert openai_body["temperature"] == 0.0
     assert "thinking" not in anthropic_body
     assert "output_config" not in anthropic_body
+    assert "temperature" not in anthropic_body
+    assert "top_p" not in anthropic_body
+    assert "top_k" not in anthropic_body
