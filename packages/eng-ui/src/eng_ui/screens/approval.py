@@ -72,6 +72,10 @@ def approval(ctx: UiContext, request_id: str) -> None:
     with card():
         with ui.row().classes("w-full gap-10"):
             field_pair(ctx.tr("approval.host"), view.host_model, mono_value=True)
+        with (
+            ui.expansion(ctx.tr("details")).props("dense").classes("w-full eng-details").mark("approval-details"),
+            ui.row().classes("w-full gap-10"),
+        ):
             field_pair(ctx.tr("col.run"), view.run_id, mono_value=True)
             field_pair(ctx.tr("approval.shown"), view.shown_sha256[:12], mono_value=True)
         if view.counts or view.sheets:

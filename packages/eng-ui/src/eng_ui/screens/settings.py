@@ -11,9 +11,9 @@ from collections.abc import Callable
 from nicegui import ui
 
 from eng_ui.context import UiContext
-from eng_ui.gateway import ConnState, PermissionMode
+from eng_ui.gateway import PermissionMode
 from eng_ui.i18n import LANGS
-from eng_ui.screens._common import act, button, card, clickable, field_pair, go, mono, note, page_header, section
+from eng_ui.screens._common import act, button, card, field_pair, mono, note, page_header, section
 from eng_ui.screens.maintenance import settings_files
 
 
@@ -82,44 +82,15 @@ def settings(ctx: UiContext) -> None:
 
                 ui.toggle(
                     {"ar": "العربية", "en": "English"}, value=ctx.lang, on_change=lambda e: switch_lang(e.value)
-                ).props("dense no-caps unelevated toggle-color=none").classes("eng-seg")
+                ).props("dense no-caps unelevated toggle-color=none").classes("eng-seg").mark("settings-lang")
 
-        section(ctx.tr("settings.setup"))
-        servers = gw.servers()
-        providers = gw.providers()
-        decisions = gw.decisions()
-        tiles = (
-            (
-                "connectors.title",
-                "/connectors",
-                "dns",
-                ctx.tr(
-                    "connectors.count",
-                    n=sum(1 for e in servers if e.state is ConnState.CONNECTED),
-                    total=len(servers),
-                ),
-            ),
-            ("programs.title", "/programs", "apps", ctx.tr("programs.count", n=len(gw.programs()))),
-            ("providers.title", "/providers", "hub", ctx.tr("providers.count", n=len(providers))),
-            (
-                "decisions.title",
-                "/decisions",
-                "alt_route",
-                ctx.tr("decisions.count", n=sum(1 for p in decisions.points if p.shadow), total=len(decisions.points)),
-            ),
-            ("profile.title", "/profile", "badge", gw.profile().name or ctx.tr("profile.unset")),
-            ("doctor.title", "/doctor", "health_and_safety", ctx.tr("doctor.subtitle")),
-            ("welcome.title", "/welcome", "flag", ctx.tr("welcome.subtitle")),
-        )
-        with ui.grid(columns="repeat(auto-fill, minmax(240px, 1fr))").classes("w-full gap-3"):
-            for key, target, icon, line in tiles:
-                with clickable(
-                    ui.column().classes("eng-card eng-tile gap-1 cursor-pointer").mark(f"tile-{target}"),
-                    go(target),
-                ):
-                    ui.icon(icon).classes("eng-muted text-2xl")
-                    ui.label(ctx.tr(key)).classes("eng-body text-weight-bold")
-                    ui.label(line).classes("eng-small eng-muted")
+            def switch_dark(value: object) -> None:
+                ctx.dark = bool(value)
+                ui.dark_mode(ctx.dark)
+
+            ui.switch(ctx.tr("settings.dark"), value=ctx.dark, on_change=lambda e: switch_dark(e.value)).props(
+                "dense"
+            ).mark("settings-dark")
 
         settings_files(ctx, body.refresh)
 
