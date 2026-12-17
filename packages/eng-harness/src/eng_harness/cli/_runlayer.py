@@ -13,7 +13,7 @@ import sqlite3
 import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing, suppress
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
@@ -28,6 +28,7 @@ from eng_harness import __version__, errors
 from eng_harness import templates as templates_pkg
 from eng_harness._kinds import HARNESS_KINDS
 from eng_harness._runlock import is_locked
+from eng_harness._workflow_titles import workflow_title
 from eng_harness.basis import (
     BasisDraft,
     BasisIncomplete,
@@ -743,6 +744,8 @@ class WorkflowListing:
         model_file_fields: The input fields that take a model file (`model_file_fields`).
         allowed_modes: The permission modes the workflow allows; empty allows every mode (spec 0013 AC31).
         options: The JSON schema of the workflow's options model, `{}` when it has none.
+        title_en, title_ar, purpose_en, purpose_ar: The workflow's declared title and one-line purpose in English and
+            Arabic (`eng_harness._workflow_titles`), copied; empty when none is declared.
     """
 
     name: str
@@ -752,6 +755,10 @@ class WorkflowListing:
     model_file_fields: tuple[str, ...]
     allowed_modes: tuple[str, ...]
     options: Mapping[str, JsonValue]
+    title_en: str = ""
+    title_ar: str = ""
+    purpose_en: str = ""
+    purpose_ar: str = ""
 
 
 @dataclass(frozen=True)
@@ -787,6 +794,7 @@ def list_workflows(services: RunServices) -> list[WorkflowListing]:
             model_file_fields=model_file_fields(flow),
             allowed_modes=flow.allowed_modes,
             options=flow.options_model.model_json_schema() if flow.options_model is not None else {},
+            **asdict(workflow_title(flow.name)),
         )
         for flow in flows
     ]

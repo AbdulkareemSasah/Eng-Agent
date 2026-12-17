@@ -107,6 +107,29 @@ def test_defaults_for_software_settings(tmp_path: Path) -> None:
     server = load_servers_config(_write(tmp_path, _minimal())).servers["csi"]
     assert (server.max_restarts_per_run, server.shutdown_grace_s) == (1, 10)
     assert (server.audit_log, server.mcp_mode, server.route) == (True, "legacy", None)
+    assert (server.secret_env, server.tool_fingerprint_pin) == ((), None)
+
+
+def test_secret_env_names_load_and_a_fingerprint_pin_loads(tmp_path: Path) -> None:
+    pin = "f" * 64
+    server = load_servers_config(
+        _write(tmp_path, _minimal(extra=f'secret_env = ["LICENSE_TOKEN"]\ntool_fingerprint_pin = "{pin}"\n'))
+    ).servers["csi"]
+    assert server.secret_env == ("LICENSE_TOKEN",)  # names only: the values live in the credential store
+    assert server.tool_fingerprint_pin == pin
+
+
+def test_a_variable_in_both_env_and_secret_env_is_refused(tmp_path: Path) -> None:
+    text = _minimal(extra='env = { EXTRA = "1" }\nsecret_env = ["EXTRA"]\n')
+    with pytest.raises(ConfigError, match="either plain \\(in env\\) or secret"):
+        load_servers_config(_write(tmp_path, text))
+
+
+def test_a_bad_secret_name_and_a_bad_fingerprint_pin_are_refused(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="not a valid environment variable name"):
+        load_servers_config(_write(tmp_path, _minimal(extra='secret_env = ["bad name"]\n')))
+    with pytest.raises(ConfigError, match="tool_fingerprint_pin"):
+        load_servers_config(_write(tmp_path, _minimal(extra='tool_fingerprint_pin = "zz"\n')))
 
 
 @pytest.mark.parametrize(

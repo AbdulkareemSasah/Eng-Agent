@@ -87,14 +87,16 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "server.command": _l("الأمر (مسار مطلق)", "Command (absolute path)"),
     "server.args": _l("الوسائط، واحدة في كل سطر", "Arguments, one per line"),
     "server.reviewed_edits": _l(
-        "القيم السرية للخادم وتصريحات أدواته وبصمته المثبّتة تعديلات مراجَعة على ملف تعريف الخادم، لا إعدادات؛ "
-        "لا تغيّرها هذه الصفحة. القيم السرية للخوادم غير مدعومة بعد في المحرك.",
-        "A server's secret values, tool declarations and pinned fingerprint are reviewed edits to its profile file, "
-        "not settings; this page does not change them. Server secrets are not supported by the harness yet.",
+        "إعلانات أدوات الخادم تعديلات مراجَعة على ملف تعريف الخادم، لا إعدادات؛ لا تغيّرها هذه الصفحة. "
+        "القيم السرية وتثبيت البصمة يُغيَّران من بطاقة الخادم في صفحة الخوادم.",
+        "A server's tool declarations are reviewed edits to its profile file, not settings; this page does not "
+        "change them. Secret values and the fingerprint pin are changed from the server's card on the servers page.",
     ),
     "server.reviewed_hint": _l(
-        "لا تكتب مفتاحًا أو كلمة مرور هنا: القيم السرية للخوادم غير مدعومة بعد.",
-        "Do not write a key or password here: server secrets are not supported yet.",
+        "لا تكتب مفتاحًا أو كلمة سر هنا: أضف القيمة السرية تحت «القيم السرية» "
+        "في بطاقة هذا الخادم، حيث تذهب إلى مخزن المفاتيح.",
+        "Do not write a key or password here: add a secret value under Secret values on this server's card, "
+        "where it goes to the credential store.",
     ),
     "server.env_hidden": _l(
         "قيم المتغيرات لا تُعرض: المتغير المذكور باسمه فقط يحتفظ بقيمته المحفوظة، واكتب NAME=value لتغييرها",
@@ -148,6 +150,21 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "server.fingerprint": _l("بصمة الأدوات", "Tool fingerprint"),
     "server.pinned": _l("المثبّتة", "Pinned"),
     "server.pin": _l("تثبيت البصمة الحالية", "Pin the current fingerprint"),
+    "server.pin_current": _l("تثبيت الأدوات الحالية", "Pin current tools"),
+    "server.pin_q": _l(
+        "تثبيت بصمة الأدوات التي يقدّمها {name} الآن في harness.toml؟ سيستعملها فحص البناء وفحص النظام "
+        "بدل البصمة المعبّأة.",
+        "Pin the fingerprint of the tools {name} serves now in harness.toml? The build check and doctor "
+        "will use it instead of the packaged fingerprint.",
+    ),
+    "server.packaged": _l("المعبّأة", "Packaged"),
+    "server.pin_none": _l("لا تثبيت مضبوط؛ تُستعمل البصمة المعبّأة", "No pin is set; the packaged fingerprint is used"),
+    "server.pin_matches": _l("التثبيت يطابق البصمة المعبّأة", "The pin matches the packaged fingerprint"),
+    "server.pin_differs": _l("التثبيت يختلف عن البصمة المعبّأة", "The pin differs from the packaged fingerprint"),
+    "server.pin_no_packaged": _l(
+        "تعذّرت قراءة البصمة المعبّأة لهذا المحوّل", "No packaged fingerprint could be read for this adapter"
+    ),
+    "server.secret_missing": _l("غير محفوظة", "Not stored"),
     "server.drifted": _l("تغيّرت الأدوات منذ التثبيت", "Tools changed since pinning"),
     "tool.declare": _l("إعلان", "Declare"),
     "tool.refused": _l("مرفوضة: تنفيذ حر", "Refused: free execution"),
@@ -364,9 +381,26 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "settings.recent": _l("المفتوحة مؤخرًا", "Recent"),
     "settings.setup": _l("التجهيز", "Setup"),
     # ---- run setup ----------------------------------------------------------------------------------------------
-    "setup.step_workflow": _l("1. سير العمل", "1. Workflow"),
-    "setup.step_basis": _l("2. أساس التصميم", "2. Design basis"),
-    "setup.step_model": _l("3. الملف ووضع الإذن", "3. File and permission mode"),
+    "setup.step_what": _l("1. ما العمل", "1. What to do"),
+    "setup.step_what_hint": _l("سير العمل كما يعرّفه المحرك", "The workflows as the harness declares them"),
+    "setup.step_model": _l("2. على أي نموذج", "2. On which model"),
+    "setup.step_basis": _l("3. أساس التصميم", "3. The design basis"),
+    "setup.step_write": _l("4. كيف يكتب", "4. How it may write"),
+    "setup.step_start": _l("5. جاهز للبدء", "5. Ready to start"),
+    "setup.needs": _l("يحتاج", "Needs"),
+    "setup.needs_none": _l("لم يسمِّ المحرك برنامجًا", "The harness names no program"),
+    "setup.no_workflows": _l("لا يقدّم المحرك أي سير عمل", "The harness offers no workflow"),
+    "setup.no_basis": _l("لا يأخذ سير العمل هذا أساس تصميم", "This workflow takes no design basis"),
+    "setup.mode_plain.dry_run": _l("تشغيل دون كتابة", "Dry run, writes nothing"),
+    "setup.mode_plain.trial": _l("تجربة على نسخة من الملف", "Trial on a copy of the file"),
+    "setup.mode_plain.production": _l(
+        "إنتاج: يكتب في الملف بعد موافقتك على كل كتابة", "Production: writes to the file after you approve each write"
+    ),
+    "setup.not_available": _l("غير متاح", "Not available"),
+    "setup.dry_run_why": _l(
+        "التشغيل دون كتابة غير متاح: كل أوضاع المحرك تكتب، على نسخة أو في الملف بعد موافقتك",
+        "Dry run is not available: every mode of the harness writes, to a copy or to the file after your approval",
+    ),
     "setup.template": _l("القالب", "Template"),
     "setup.template_hint": _l("آخر قالب استعملته يأتي أولًا", "The template you used last comes first"),
     "setup.basis_hint": _l(
@@ -529,10 +563,19 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "preview.unsupported": _l("لا يمكن عرض هذا النوع هنا: {media}", "This type cannot be shown here: {media}"),
     "results.title": _l("النتائج", "Results"),
     "results.subtitle": _l(
-        "الرسومات والنماذج ونتائج الخطوات من كل التشغيلات",
-        "Drawings, models and step results from every run",
+        "ما أعطاه كل تشغيل، الأحدث أولاً: التقرير ومذكرة الحساب والجداول والرسومات",
+        "What each run gave, newest first: report, calculation note, schedules and drawings",
     ),
     "results.all_runs": _l("كل التشغيلات", "All runs"),
+    "results.empty_how": _l(
+        "تظهر النتائج هنا حين يعطيها تشغيل: تقريره ومذكرة الحساب والجداول والرسومات المصدّرة.",
+        "Results appear here when a run gives them: its report, calculation note, schedules and exported drawings.",
+    ),
+    "results.none_match": _l("لا تشغيل له نتائج تطابق البحث", "No run with results matches the search"),
+    "results.schedule": _l("جدول القواعد: {n} صفوف", "Footing schedule: {n} rows"),
+    "results.quantities": _l("الكميات: {n} صفوف", "Quantities: {n} rows"),
+    "results.download_report": _l("تنزيل التقرير", "Download the report"),
+    "results.open_run": _l("فتح التشغيل", "Open the run"),
     "results.all_kinds": _l("كل الأنواع", "All kinds"),
     "results.search": _l("ابحث في النتائج", "Search the results"),
     "results.previews": _l("الرسومات والنماذج", "Drawings and models"),

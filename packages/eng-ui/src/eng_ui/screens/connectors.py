@@ -56,6 +56,93 @@ def _where(entry: ServerEntry) -> str:
     return entry.url if entry.transport.remote else entry.command
 
 
+def _pin_lines(ctx: UiContext, entry: ServerEntry) -> None:
+    """The card's Details fingerprint lines: the pin, the packaged fingerprint, and whether they match."""
+    with ui.column().classes("gap-1"):
+        ui.label(ctx.tr("server.pinned")).classes("eng-label eng-muted")
+        mono(entry.pinned_fingerprint or "-")
+        if entry.packaged_fingerprint:
+            ui.label(ctx.tr("server.packaged")).classes("eng-label eng-muted")
+            mono(entry.packaged_fingerprint)
+        if not entry.pinned_fingerprint:
+            ui.label(ctx.tr("server.pin_none")).classes("eng-small eng-muted")
+        elif not entry.packaged_fingerprint:
+            ui.label(ctx.tr("server.pin_no_packaged")).classes("eng-small eng-muted")
+        elif entry.pinned_fingerprint == entry.packaged_fingerprint:
+            ui.label(ctx.tr("server.pin_matches")).classes("eng-small eng-muted")
+        else:
+            ui.label(ctx.tr("server.pin_differs")).classes("eng-small eng-muted")
+
+
+def _card_secrets(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object]) -> None:
+    """The card's Secrets area: names with their stored/missing status, a password field, and delete buttons.
+
+    A value is typed into a password field, stored by the gateway (the credential store, never a file), and
+    cleared from the screen at once; it is never shown again.
+    """
+    gw = ctx.gateway
+    remote = entry.transport.remote
+    with ui.column().classes("gap-1 w-full").mark(f"secrets-{entry.name}"):
+        ui.label(ctx.tr("server.secrets")).classes("eng-label eng-muted")
+        if not entry.secret_env:
+            ui.label(ctx.tr("server.no_secrets")).classes("eng-small eng-muted")
+        for stored in entry.secret_env:
+            with ui.row().classes("w-full items-center no-wrap gap-2").mark(f"secret-{entry.name}-{stored}"):
+                ui.label(stored).classes("eng-mono col")
+                if stored in entry.secrets_stored:
+                    badge(ctx.tr("settings.key_stored"), "ok")
+                else:
+                    badge(ctx.tr("server.secret_missing"), "warn")
+                button(
+                    ctx.tr("delete"),
+                    kind="danger",
+                    small=True,
+                    on_click=_remover(ctx, entry.name, stored, refresh),
+                ).mark(f"secret-delete-{entry.name}-{stored}")
+        with ui.row().classes("w-full items-start gap-2 no-wrap"):
+            variable = (
+                ui.input(ctx.tr("server.secret_header" if remote else "server.secret_name"))
+                .props("outlined dense")
+                .classes("eng-mono-input")
+                .mark(f"secret-name-{entry.name}")
+            )
+            value = (
+                ui.input(ctx.tr("server.secret_value"), password=True)
+                .props("outlined dense autocomplete=off")
+                .classes("col")
+                .mark(f"secret-value-{entry.name}")
+            )
+
+            def store() -> None:
+                try:
+                    gw.set_server_secret(entry.name, str(variable.value or ""), str(value.value or ""))
+                except GatewayError as exc:
+                    notify_error(str(exc))
+                    return
+                value.value = ""  # the value leaves the screen as soon as it is stored
+                notify_ok(ctx)
+                refresh()
+
+            button(ctx.tr("store"), kind="secondary", small=True, icon="key", on_click=store).mark(
+                f"secret-store-{entry.name}"
+            )
+
+
+def _test(ctx: UiContext, name: str, refresh: Callable[[], object]) -> None:
+    """Test one server and say what the test found: a server that does not answer is an error shown as one,
+    not a success message over a refreshed page that still says "not checked"."""
+    try:
+        result = ctx.gateway.test_server(name)
+    except GatewayError as exc:
+        notify_error(str(exc))
+        return
+    if result.state is ConnState.ERROR:
+        notify_error(result.error or ctx.tr("server.error"))
+    else:
+        notify_ok(ctx)
+    refresh()
+
+
 def _toolset_switches(entry: ServerEntry, mark_suffix: str) -> dict[str, ui.switch]:
     """One switch per toolset the server offers (from `entry.toolset_counts`); `core` is checked and locked."""
     switches: dict[str, ui.switch] = {}
@@ -88,6 +175,7 @@ def _server_row(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object
             else:
                 with details(ctx).mark(f"details-server-{entry.name}"):
                     mono(ltr(entry.command), muted=True).classes("ellipsis")
+                    _pin_lines(ctx, entry)
             if entry.error:
                 ui.label(entry.error).classes("eng-small is-error")
             if entry.drifted:
@@ -105,6 +193,19 @@ def _server_row(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object
                     button(ctx.tr("save"), kind="ghost", small=True, icon="save", on_click=save_row_toolsets).mark(
                         f"toolsets-save-{entry.name}"
                     )
+            _card_secrets(ctx, entry, refresh)
+            button(
+                ctx.tr("server.pin_current"),
+                kind="ghost",
+                small=True,
+                icon="push_pin",
+                on_click=lambda: confirm(
+                    ctx,
+                    ctx.tr("server.pin_q", name=entry.name),
+                    lambda: gw.pin_fingerprint(entry.name),
+                    refresh,
+                ),
+            ).mark(f"pin-{entry.name}")
         with ui.column().classes("items-end gap-1"):
             conn_badge(ctx, entry.state.value)
             if entry.checked_at is not None:
@@ -120,7 +221,7 @@ def _server_row(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object
             ctx.tr("test"),
             kind="secondary",
             small=True,
-            on_click=lambda: act(ctx, lambda: gw.test_server(entry.name), refresh),
+            on_click=lambda: _test(ctx, entry.name, refresh),
         ).mark(f"test-{entry.name}")
         if not entry.testable:
             test_button.disable()
@@ -190,6 +291,9 @@ def _form(ctx: UiContext, entry: ServerEntry | None) -> None:
             .classes("eng-seg")
             .mark("server-transport")
         )
+        if len(transport_options) == 1:  # only a local program is offered: one line, no one-choice toggle
+            transport.set_visibility(False)  # it stays for the fields that bind to its value
+            ui.label(ctx.tr("server.stdio")).classes("eng-small eng-muted").mark("server-transport-only")
         command = (
             ui.input(ctx.tr("server.command"), value="" if entry is None else entry.command)
             .props("outlined")
@@ -633,7 +737,7 @@ def connector(ctx: UiContext, name: str) -> None:
                 ctx.tr("test"),
                 kind="secondary",
                 icon="network_check",
-                on_click=lambda: act(ctx, lambda: gw.test_server(name), body.refresh),
+                on_click=lambda: _test(ctx, name, body.refresh),
             ).mark("server-test")
             if not entry.testable:
                 test_button.disable()

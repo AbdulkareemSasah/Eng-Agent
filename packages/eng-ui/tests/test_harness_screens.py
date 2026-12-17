@@ -146,7 +146,7 @@ def _results_links(user: User) -> list[Any]:
 async def _start_kit_run(user: User, linked: LinkedGateway) -> str:
     """A kit run started on the setup screen, as the whole-run test starts it."""
     await user.open("/runs/new")
-    _set(user, "setup-workflow", KIT_WORKFLOW)
+    user.find(marker=f"setup-workflow-{KIT_WORKFLOW}").click()
     _set(user, "setup-mode", "trial")
     await user.should_see(marker="ready-accepts")  # the readiness card enables Start once the harness accepts
     user.find(marker="setup-start").click()
@@ -166,7 +166,7 @@ async def _until(gw: LinkedGateway, run_id: str, ready: Callable[[RunDetail], bo
 
 async def test_a_whole_run_through_the_screens(user: User, linked: LinkedGateway, environ: dict[str, str]) -> None:
     await user.open("/runs/new")
-    _set(user, "setup-workflow", KIT_WORKFLOW)
+    user.find(marker=f"setup-workflow-{KIT_WORKFLOW}").click()
     _set(user, "setup-mode", "trial")
     await user.should_see(marker="ready-accepts")  # the readiness card enables Start once the harness accepts
     user.find(marker="setup-start").click()
@@ -382,6 +382,22 @@ async def test_a_linked_approval_never_shows_a_zero_it_was_not_given(user: User,
     await user.should_see(marker="changes-not-linked")
     await user.should_not_see("items: 1")  # a count is shown with its label, never its raw key
     await user.should_see("Items in the request: 1")
+
+
+async def test_results_says_how_results_appear_when_no_run_gave_any(user: User, linked: LinkedGateway) -> None:
+    await _start_kit_run(user, linked)  # a kit run writes no report, calc note, schedule or drawing
+    await user.open("/results")
+    await user.should_see("Results appear here when a run gives them")
+
+
+async def test_new_run_shows_the_workflow_in_arabic_as_the_harness_gives_it(linked: LinkedGateway) -> None:
+    [kit] = [flow for flow in runs.list_workflows(kit_services()) if flow.name == KIT_WORKFLOW]
+    assert kit.title_ar  # the kit declares its title and purpose in Arabic; the screen copies them
+    async with user_simulation(root=build_root(UiContext(gateway=linked, lang="ar"))) as arabic:
+        await arabic.open("/runs/new")
+        await arabic.should_see(kit.title_ar)
+        await arabic.should_see(kit.purpose_ar)
+        await arabic.should_see(marker="setup-dry-run-unavailable")  # the harness has no dry run
 
 
 async def test_the_start_screen_opens_a_workspace_folder_on_the_harness(

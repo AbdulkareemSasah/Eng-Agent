@@ -299,6 +299,12 @@ class ServerConfig(_Model):
     command: str
     args: tuple[str, ...] = ()
     env: Mapping[str, str] = Field(default_factory=dict)
+    # Names of environment variables whose values live in the credential store, never in this file (lane 18 D4);
+    # a name here must not also be a key of `env`.
+    secret_env: tuple[str, ...] = Field(default=(), validate_default=True)
+    # The engineer's pin of this server's tool-list fingerprint; when set it replaces the packaged
+    # allowlist/profile fingerprint in the build check and in doctor's tool-list rows (lane 18 D4).
+    tool_fingerprint_pin: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     toolsets: tuple[str, ...] = Field(default=(), validate_default=True)
     client_grace_s: Seconds
     max_restarts_per_run: int = Field(default=1, ge=0)  # software setting
@@ -585,6 +591,29 @@ class ServerConfig(_Model):
                 if name.startswith("SASAAH_MCP_"):
                     raise ValueError(f"{name} is forbidden for {_REVIT_ADAPTER} (adapter-only)")
         return value
+
+    @field_validator("secret_env")
+    @classmethod
+    def _secret_env_names(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        seen: set[str] = set()
+        for name in value:
+            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) is None:
+                raise ValueError(f"secret_env name {name!r} is not a valid environment variable name")
+            if name.upper() in seen:
+                raise ValueError(f"secret_env name {name!r} is listed twice")
+            seen.add(name.upper())
+        return value
+
+    @model_validator(mode="after")
+    def _secret_env_not_in_env(self) -> Self:
+        plain = {key.upper() for key in self.env}  # Windows env names are case-insensitive
+        for name in self.secret_env:
+            if name.upper() in plain:
+                raise ValueError(
+                    f"{name} is listed in both env and secret_env: a variable is either plain (in env) "
+                    "or secret (its value in the credential store), never both"
+                )
+        return self
 
     @field_validator("toolsets")
     @classmethod

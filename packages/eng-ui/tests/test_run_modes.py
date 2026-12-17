@@ -31,9 +31,11 @@ def test_the_demo_offers_every_mode() -> None:
 async def test_run_setup_offers_only_the_supported_modes(user: User) -> None:
     await user.open("/runs/new")
     select = user.find(marker="setup-mode").elements.pop()
-    assert isinstance(select, ui.select)
+    assert isinstance(select, ui.radio)
     assert set(select.options) == {"trial", "production"}
     assert select.value in {"trial", "production"}  # the default falls back to a mode the gateway supports
+    await user.should_see(marker="setup-dry-run-unavailable")  # shown as not available, with why
+    await user.should_see("every mode of the harness writes")
 
 
 async def test_settings_offer_only_the_supported_modes_as_the_default(user: User, gateway: DemoGateway) -> None:
@@ -52,5 +54,5 @@ async def test_run_setup_with_an_unsupported_saved_default_starts_from_a_support
     gateway.set_default_mode(PermissionMode.DRY_RUN)
     await user.open("/runs/new")
     select = user.find(marker="setup-mode").elements.pop()
-    assert isinstance(select, ui.select)
+    assert isinstance(select, ui.radio)
     assert select.value == "trial"

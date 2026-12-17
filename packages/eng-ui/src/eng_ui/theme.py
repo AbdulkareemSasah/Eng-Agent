@@ -128,6 +128,7 @@ _RULES = """.eng-viewer { position: relative; overflow: hidden; height: 62vh; bo
 .eng-pdf { width: 100%; height: 72vh; border: 1px solid var(--eng-border); border-radius: 12px;
   background: var(--eng-surface); }
 .eng-option { border: 1px solid var(--eng-border); border-radius: 12px; padding: 10px 14px; }
+.eng-choice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
 .eng-option.is-active { border-color: var(--eng-coral); background: var(--eng-surface-2); }
 .eng-option.is-active .eng-option-mark { color: var(--eng-coral); }
 .eng-legend { display: inline-block; width: 22px; height: 4px; border-radius: 2px; }

@@ -328,11 +328,10 @@ async def test_home_new_run_carries_workflow_and_model_into_setup(
     user.find(marker="home-continue").click()
     await _settle()
     await user.should_see(marker="setup-workflow")
-    workflow = user.find(marker="setup-workflow").elements.pop()
+    chosen = user.find(marker="setup-workflow-column_design").elements.pop()
     model = user.find(marker="setup-model").elements.pop()
-    assert isinstance(workflow, ValueElement)
     assert isinstance(model, ValueElement)
-    assert workflow.value == "column_design"
+    assert chosen.props["aria-checked"] == "true"
     assert model.value == expected_model
     assert ctx.next_workflow == ""  # read and cleared by run setup
     assert ctx.next_model == ""
@@ -435,3 +434,28 @@ async def test_states_are_dot_plus_word(user: User) -> None:
     await user.open("/runs/run-demo-3")
     pills = _badge_classes(user, "Failed")
     assert any("eng-badge" in classes and "is-failed" in classes for classes in pills)
+
+
+async def test_new_run_is_one_page_in_five_steps(user: User) -> None:
+    await user.open("/runs/new")
+    for step in ("1. What to do", "2. On which model", "3. The design basis", "4. How it may write",
+                 "5. Ready to start"):  # fmt: skip
+        await user.should_see(step)
+    await user.should_see(marker="setup-workflow-column_design")
+    await user.should_see(marker="setup-needs-column_design")
+    mode = user.find(marker="setup-mode").elements.pop()
+    assert isinstance(mode, ui.radio)
+    assert "dry_run" in mode.options  # the demo runs a dry run, so it is offered, not shown as unavailable
+    await user.should_not_see(marker="setup-dry-run-unavailable")
+    await user.should_see("Trial on a copy of the file")
+
+
+async def test_new_run_picks_a_workflow_by_its_card(user: User) -> None:
+    await user.open("/runs/new")
+    card = user.find(marker="setup-workflow-isolated_footing_design").elements.pop()
+    assert card.props["aria-checked"] == "false"
+    user.find(marker="setup-workflow-isolated_footing_design").click()
+    await _settle()
+    assert card.props["aria-checked"] == "true"
+    other = user.find(marker="setup-workflow-column_design").elements.pop()
+    assert other.props["aria-checked"] == "false"

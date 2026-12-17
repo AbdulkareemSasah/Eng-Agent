@@ -18,7 +18,7 @@ import threading
 import time
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import closing
+from contextlib import closing, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import PackageNotFoundError, version
@@ -55,6 +55,7 @@ from eng_harness.providers import (
     LLMProviderConfig,
     ProvidersConfig,
     key_status,
+    server_secret_key_ref,
 )
 from eng_harness.runs import EngineerPorts, StartRequest
 from eng_harness.servers import ConfigError, ServerConfig, load_servers_config
@@ -135,6 +136,7 @@ from eng_ui.gateway import (
     ProviderKind,
     ProviderRole,
     ProviderView,
+    ReconcileQuestion,
     RunDetail,
     RunServer,
     RunState,
@@ -342,6 +344,7 @@ _MODES = {
     "autonomous_logged": PermissionMode.PRODUCTION,
 }
 _INPUT_KINDS = ("block", "engine.")  # input request kinds; every other kind is an approval (eng_harness.answers)
+_IN_FLIGHT = "engine.in_flight"  # the engine's question whether an interrupted write reached the model
 
 
 def _counted(suggestion: object) -> bool:
@@ -703,10 +706,38 @@ def _apply_toolsets(table: dict[str, Any], adapter: str, chosen: Sequence[str], 
     )
 
 
-def _server(name: str, section: ServerConfig) -> ServerEntry:
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _packaged_fingerprint(section: ServerConfig) -> str:
+    """The fingerprint the packaged allowlist or profile pins for this adapter; "" when none can be read."""
+    try:
+        if section.adapter == "generic-mcp":
+            profile = doctor._doctor_profile(section.profile)
+            return profile.fingerprint if profile is not None else ""
+        allowlist = doctor._doctor_allowlist(section.adapter)
+        return allowlist.tool_fingerprint if allowlist is not None else ""
+    except Exception:  # a load with several products or routes pins none the card can name
+        return ""
+
+
+def _secret_stored(store: CredentialStore | None, name: str, variable: str) -> bool:
+    """Whether `variable`'s value is in the credential store (the value itself is never returned here)."""
+    if store is None:
+        return False
+    try:
+        secret = store.get(server_secret_key_ref(name, variable))
+    except ProviderError, ValueError:
+        return False
+    return secret is not None and bool(secret.get_secret_value())
+
+
+def _server(name: str, section: ServerConfig, credentials: CredentialStore | None = None) -> ServerEntry:
     """A `[servers.<name>]` section for the screens: no value of `env` and no argument is ever copied here (any of
     them may be a credential kept in harness.toml); the names of the set variables and the number of arguments are.
-    The arguments are shown only by `reveal_server_args`, on the engineer's request."""
+    The arguments are shown only by `reveal_server_args`, on the engineer's request. Secret values likewise never
+    reach here: only their names (`secret_env`), which of them are stored, the section's fingerprint pin and the
+    packaged fingerprint (for the Details expander) are carried."""
     return ServerEntry(
         name=name,
         transport=Transport.STDIO,  # the harness runs stdio servers only (ADR-0038)
@@ -715,6 +746,10 @@ def _server(name: str, section: ServerConfig) -> ServerEntry:
         args=(),
         env={},
         env_set=tuple(section.env),
+        secret_env=tuple(section.secret_env),
+        secrets_stored=tuple(v for v in section.secret_env if _secret_stored(credentials, name, v)),
+        pinned_fingerprint=section.tool_fingerprint_pin or "",
+        packaged_fingerprint=_packaged_fingerprint(section),
         args_hidden=bool(section.args),
         arg_count=len(section.args),
         testable=section.enabled and server_probe.attach_refusal(section) is None,
@@ -1444,7 +1479,9 @@ class LinkedGateway(NotLinkedGateway):
     role, and `set_local_only`, plus the decision points' writes (lane 18 D3): `release_point` and
     `return_to_shadow` (the owner's release in `[decisions.shadow_released]`, verified again at each run) and
     `set_point_policy` (a stricter-only override in `[decisions.point_policies]`); `set_server_secret`,
-    `declare_tool` and `pin_fingerprint` refuse in words what the harness does not support, and the shell
+    `delete_server_secret` (the value in the credential store, its name in the section's `secret_env`) and
+    `pin_fingerprint` (the live tool list's fingerprint written as the section's pin), while `declare_tool`
+    still refuses in words what the harness does not support, and the shell
     reads: `profile`, `connection` and `reconnect`,
     `decisions` and `settings` from `harness.toml`, `notices` from the open
     requests of readable runs with its read marks and prefs kept in memory here, and `setup_state`; the projects
@@ -1489,6 +1526,8 @@ class LinkedGateway(NotLinkedGateway):
         self._read_notices: set[str] = set()  # notice ids the engineer marked read in this session
         self._notify_prefs = NotifyPrefs()  # the interface's own prefs, kept in memory until they are stored
         self._offline = False  # the engineer's offline choice (lane 7): kept in memory on this gateway
+        # The last test of each server in this session: reading harness.toml tests nothing, so without this the
+        # result a test returned would be lost on the next read and the page would still say "not checked".
 
     def _config_path(self) -> Path | None:
         try:
@@ -1811,20 +1850,37 @@ class LinkedGateway(NotLinkedGateway):
         project_folders.forget_project(self._environ, self.workspace(), project_id)
 
     def notices(self) -> Sequence[Notice]:
-        """One notice per open request of every readable run; a run that cannot be read is skipped."""
+        """One notice per open request of every readable run; a run that cannot be read is skipped.
+
+        The subject is what the request asks (its title), never its raw id: a notice is read in a pop-up and on
+        the notices page, where an id like ``ask_dd4a…`` says nothing."""
         found: list[Notice] = []
 
-        def add(kind: NoticeKind, notice_id: str, title: str, at: datetime, link: str) -> None:
+        def add(kind: NoticeKind, notice_id: str, subject: str, at: datetime, link: str) -> None:
             found.append(
                 Notice(
                     notice_id=notice_id,
                     kind=kind,
                     at=at,
-                    subject=f"{title}: {notice_id.split(':', 1)[-1]}",
+                    subject=subject,
                     link=link,
                     read=notice_id in self._read_notices,
                 )
             )
+
+        def approval_title(request_id: str, fallback: str) -> str:
+            try:
+                view = self.approval(request_id)
+            except GatewayError:
+                return fallback
+            return view.title if view is not None and view.title else fallback
+
+        def input_title(request_id: str, fallback: str) -> str:
+            try:
+                view = self.input_request(request_id)
+            except GatewayError:
+                return fallback
+            return view.title if view is not None and view.title else fallback
 
         for summary in self.runs():
             try:
@@ -1835,14 +1891,26 @@ class LinkedGateway(NotLinkedGateway):
                 continue
             title, at = detail.summary.title, detail.summary.started_at
             for request_id in detail.approvals:
-                add(NoticeKind.APPROVAL, f"approval:{request_id}", title, at, f"/approvals/{request_id}")
+                add(
+                    NoticeKind.APPROVAL,
+                    f"approval:{request_id}",
+                    approval_title(request_id, title),
+                    at,
+                    f"/approvals/{request_id}",
+                )
             for request_id in detail.inputs:
-                add(NoticeKind.INPUT, f"input:{request_id}", title, at, f"/inputs/{request_id}")
+                add(
+                    NoticeKind.INPUT,
+                    f"input:{request_id}",
+                    input_title(request_id, title),
+                    at,
+                    f"/inputs/{request_id}",
+                )
             if detail.awaiting_sign_off:
                 add(
                     NoticeKind.SIGN_OFF,
                     f"sign_off:{detail.summary.run_id}",
-                    title,
+                    approval_title(detail.sign_off_request, title) if detail.sign_off_request else title,
                     at,
                     f"/runs/{detail.summary.run_id}/sign-off",
                 )
@@ -1942,8 +2010,17 @@ class LinkedGateway(NotLinkedGateway):
             if r.kind == "sign_off" and getattr(resolution, "decision", None) == "approve":
                 by = str(getattr(resolution, "by", ""))
                 signed_by, signed_id = (by.split(":", 1)[1] if by.startswith("engineer:") else by), r.request_id
-        inputs = tuple(r.request_id for r in open_requests if r.kind.startswith(_INPUT_KINDS))
-        approvals = tuple(r.request_id for r in open_requests if not r.kind.startswith(_INPUT_KINDS))
+        # A write interrupted by a stop is asked on the run's reconcile card (applied or not), not as a plain question.
+        reconcile = tuple(
+            ReconcileQuestion(step_id=r.request_id, title=r.title, status="unknown")
+            for r in open_requests
+            if r.kind == _IN_FLIGHT
+        )
+        inputs = tuple(r.request_id for r in open_requests if r.kind.startswith(_INPUT_KINDS) and r.kind != _IN_FLIGHT)
+        # The sign-off is an open request too, but not also an approval: it has its own page and waiting card.
+        approvals = tuple(
+            r.request_id for r in open_requests if r.kind != "sign_off" and not r.kind.startswith(_INPUT_KINDS)
+        )
         summary = _summary(view)
         if open_requests and summary.state is RunState.RUNNING:  # the journal view above can predate the request
             # events read here: a running run with an open request waits on the engineer; paused or ended stay as read
@@ -1980,6 +2057,7 @@ class LinkedGateway(NotLinkedGateway):
             harness_mode=view.mode,
             approvals=approvals,
             inputs=inputs,
+            reconcile=reconcile,
             awaiting_sign_off=any(r.kind == "sign_off" for r in open_requests),
             sign_off_request=presented[0] if presented is not None else "",
             sign_off_sha256=presented[1].shown_sha256 if presented is not None else "",
@@ -2179,7 +2257,10 @@ class LinkedGateway(NotLinkedGateway):
         )
 
     def servers(self) -> Sequence[ServerEntry]:
-        """The `[servers.*]` sections of `harness.toml`, read only; no file means no server is configured."""
+        """The `[servers.*]` sections of `harness.toml`, read only; no file means no server is configured.
+
+        A server tested in this session keeps that test's state, checked time and error: reading the file alone
+        tests nothing, so without the kept result every read would fall back to "not checked" again."""
         path = self._config_path()
         if path is None:
             return []
@@ -2189,7 +2270,7 @@ class LinkedGateway(NotLinkedGateway):
             raise GatewayError(str(exc)) from exc
         shown = []
         for name, section in config.servers.items():
-            entry = _server(name, section)
+            entry = _server(name, section, self._credentials)
             last = self._tested.get(name)
             if last is not None and replace(last, state=entry.state, checked_at=None, error="") == entry:
                 entry = last  # the last test this session, while the section is unchanged
@@ -2299,6 +2380,7 @@ class LinkedGateway(NotLinkedGateway):
 
     def save_server(self, draft: ServerDraft, *, new: bool) -> None:
         """Change an existing stdio server section's command, args and env, or add a new one (`_save_new_server`)."""
+        self._tested.pop(draft.name.strip(), None)  # a changed section must be tested again to claim a state
         if draft.transport.remote or draft.headers:
             raise GatewayError("the harness runs stdio servers only (ADR-0038)")
         if new:
@@ -2429,6 +2511,7 @@ class LinkedGateway(NotLinkedGateway):
     def remove_server(self, name: str) -> None:
         """Remove the `[servers.<name>]` section through the harness's own writer."""
         current = self._read_settings()
+        self._tested.pop(name, None)
         try:
             settings.remove_server(current, name)
         except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
@@ -2442,11 +2525,77 @@ class LinkedGateway(NotLinkedGateway):
         except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
 
+    def _section_named(self, name: str) -> tuple[Any, ServerConfig]:
+        """The loaded config and one section; a refusal in words when there is no such section."""
+        path = self._config_path()
+        if path is None:
+            raise GatewayError(f"there is no server section {name!r}")
+        try:
+            config = load_servers_config(path)
+        except ConfigError as exc:
+            raise GatewayError(str(exc)) from exc
+        section = config.servers.get(name)
+        if section is None:
+            raise GatewayError(f"there is no server section {name!r}")
+        return config, section
+
     def set_server_secret(self, name: str, variable: str, value: str) -> None:
-        """Refused: server secrets are not supported yet; the harness reads server variables from the file only."""
-        raise GatewayError(
-            "server secrets are not supported yet: the harness reads server variables from harness.toml only"
-        )
+        """Store a server secret's value in the credential store and its name in `[servers.<name>] secret_env`.
+
+        The value goes only to the store, under `server/<name>/<variable>`; the file records the name alone, and
+        the value never reaches a screen, log or message again. A variable already in the section's plain `env`
+        is refused: a variable is either plain or secret, never both.
+        """
+        _, section = self._section_named(name)
+        variable = variable.strip()
+        if not _ENV_NAME.fullmatch(variable):
+            raise GatewayError(f"{variable}: not a valid variable name")
+        if not value.strip():
+            raise GatewayError("enter the value")
+        if "\r" in value or "\n" in value:
+            raise GatewayError("the value must be on one line")
+        if variable.upper() in {key.upper() for key in section.env}:
+            raise GatewayError(
+                f"{variable} is already a plain variable of {name!r} (in env): "
+                "a variable is either plain or secret, never both"
+            )
+        key_ref = server_secret_key_ref(name, variable)
+        try:
+            self._credentials.set(key_ref, SecretStr(value))
+        except (ProviderError, ValueError) as exc:
+            raise GatewayError(str(exc)) from exc
+        try:
+            settings.save_server_secret_name(self._read_settings(), name, variable)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            with suppress(ProviderError, ValueError):  # best effort: never leave the stored value nameless on purpose
+                self._credentials.delete(key_ref)
+            raise GatewayError(str(exc)) from exc
+        self._tested.pop(name, None)
+
+    def delete_server_secret(self, name: str, variable: str) -> None:
+        """Delete a server secret from the credential store and its name from `[servers.<name>] secret_env`."""
+        key_ref = server_secret_key_ref(name, variable)
+        try:
+            self._credentials.delete(key_ref)
+        except (ProviderError, ValueError) as exc:
+            raise GatewayError(str(exc)) from exc
+        path = self._config_path()
+        if path is not None:
+            try:
+                section = load_servers_config(path).servers.get(name)
+            except ConfigError as exc:
+                raise GatewayError(str(exc)) from exc
+            if section is not None and variable in section.secret_env:
+                try:
+                    settings.remove_server_secret_name(self._read_settings(), name, variable)
+                except (
+                    settings.SettingsRefusedError,
+                    settings.SettingsConflictError,
+                    ConfigError,
+                    runs.ContractError,
+                ) as exc:
+                    raise GatewayError(str(exc)) from exc
+        self._tested.pop(name, None)
 
     def declare_tool(self, name: str, tool: str, effect: ToolEffect, confirm: Confirm) -> None:
         """Refused: a tool declaration is a reviewed edit to the server's profile file, not a setting."""
@@ -2461,22 +2610,12 @@ class LinkedGateway(NotLinkedGateway):
         except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
 
-    def pin_fingerprint(self, name: str) -> None:
-        """Refused: a new fingerprint pin is a reviewed edit to the profile file, never written from here."""
-        raise GatewayError(_PROFILE_REFUSAL)
+    def _probe_once(self, name: str) -> tuple[Any, ServerConfig, server_probe.ServerProbe]:
+        """Start server `name` once and list its tools, as `test_server` does; refused in words when it may not run.
 
-    def test_server(self, name: str) -> ServerEntry:
-        """Start the server once, list its tools and compare their pin; only ever run when this is called."""
-        path = self._config_path()
-        if path is None:
-            raise GatewayError(f"there is no server section {name!r}")
-        try:
-            config = load_servers_config(path)
-        except ConfigError as exc:
-            raise GatewayError(str(exc)) from exc
-        section = config.servers.get(name)
-        if section is None:
-            raise GatewayError(f"there is no server section {name!r}")
+        A switched-off server is refused here exactly as `test_server` refused it, before any process starts.
+        """
+        config, section = self._section_named(name)
         if not section.enabled:
             raise GatewayError(f"server {name!r} is switched off (enabled = false); switch it on to test it")
         if (refusal := server_probe.attach_refusal(section)) is not None:
@@ -2486,15 +2625,41 @@ class LinkedGateway(NotLinkedGateway):
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
         try:
-            probe = _without_running_loop(lambda: server_probe.probe_server(workspace, config, name, timeout_s=60))
+            probe = _without_running_loop(
+                lambda: server_probe.probe_server(workspace, config, name, timeout_s=60, credentials=self._credentials)
+            )
         except server_probe.ServerProbeRefusedError as exc:
             raise GatewayError(str(exc)) from exc
         except (ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
+        return config, section, probe
+
+    def pin_fingerprint(self, name: str) -> None:
+        """Pin the fingerprint of the tools the server serves now: start it once, then write that fingerprint.
+
+        The start is `test_server`'s own (a switched-off server is refused in the same words, before anything
+        starts); the fingerprint written is the probe's over the listed tools, recorded by the harness's writer
+        as the section's `tool_fingerprint_pin`, which then replaces the packaged fingerprint in the build
+        check and in doctor.
+        """
+        _, _, probe = self._probe_once(name)
+        fingerprint = next((role.fingerprint for role in probe.roles if role.fingerprint), "")
+        if not fingerprint:
+            detail = next((role.detail for role in probe.roles if role.detail), "")
+            raise GatewayError(detail or f"{name!r} gave no tool list to pin: test the server first")
+        try:
+            settings.save_server_fingerprint_pin(self._read_settings(), name, fingerprint)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        self._tested.pop(name, None)
+
+    def test_server(self, name: str) -> ServerEntry:
+        """Start the server once, list its tools and compare their pin; only ever run when this is called."""
+        _, section, probe = self._probe_once(name)
         connected = bool(probe.roles) and all(role.tools and not role.drifted for role in probe.roles)
         error = "" if connected else next((role.detail for role in probe.roles if role.detail), "")
         tested = replace(
-            _server(name, section),
+            _server(name, section, self._credentials),
             state=ConnState.CONNECTED if connected else ConnState.ERROR,
             checked_at=datetime.now(UTC),
             error=error,
@@ -2777,9 +2942,10 @@ class LinkedGateway(NotLinkedGateway):
     def workflows(self) -> Sequence[WorkflowOption]:
         """The shipped workflows of the harness registry, each offered with every shipped template.
 
-        The harness names a workflow and describes it; it holds no separate title, so the name is the title. Which
-        template fits which workflow is not recorded in the harness, so every shipped template is offered, the first
-        one first; the harness checks the template against the workflow when the run starts.
+        Each title and one-line purpose is copied as the harness declares it, in English and in Arabic; a workflow the
+        harness gives no title is shown by its name and its registry description. Which template fits which workflow
+        is not recorded in the harness, so every shipped template is offered, the first one first; the harness checks
+        the template against the workflow when the run starts.
         """
         templates = _shipped_templates()
         try:
@@ -2794,10 +2960,12 @@ class LinkedGateway(NotLinkedGateway):
             WorkflowOption(
                 workflow_id=flow.name,
                 template_id=templates[0] if templates else "",
-                title=flow.name,
+                title=flow.title_en or flow.name,
                 server=", ".join(sorted(servers.get(flow.name, {}))),
                 templates=templates,
-                description=flow.description,
+                description=flow.purpose_en or flow.description,
+                title_ar=flow.title_ar,
+                description_ar=flow.purpose_ar,
             )
             for flow in flows
         ]
@@ -3079,12 +3247,23 @@ class LinkedGateway(NotLinkedGateway):
         self.request_stop(run_id, StopMode.PAUSE)
 
     def answer_reconcile(self, run_id: str, step_id: str, *, applied: bool, engineer: str) -> None:
-        """Refused in words: the harness asks whether an interrupted write reached the model as an input request, so
-        it is answered on its ask card, bound to the question as it was shown."""
-        raise GatewayError(
-            "answer whether the write reached the model on its question card: the harness asks it there, "
-            "bound to what you were shown"
-        )
+        """Answer the engine's question whether an interrupted write reached the model (lane 22): `step_id` is the
+        `engine.in_flight` request the reconcile card showed; the answer is the engineer's `applied` or `not_applied`,
+        bound to that request as presented, and the run takes it when it resumes."""
+        presented = self._exchange.presented_input(step_id)
+        if presented is None or presented[0] != run_id or presented[1].kind != _IN_FLIGHT:
+            raise GatewayError(
+                f"no open question about an interrupted write {step_id}: resume the run to show it again"
+            )
+        request = presented[1]
+        outcome = "applied" if applied else "not_applied"
+        try:
+            answer = answers.choice_answer(
+                request, shown_sha256=answers.answer_sha256(request), choices={"outcome": outcome}, by=engineer
+            )
+        except answers.AnswerRefusedError as exc:
+            raise GatewayError(str(exc)) from exc
+        self._exchange.store_answer(step_id, answer)
 
     def restore_revision(self, run_id: str, revision: int, engineer: str) -> None:
         """Refused in words for v1: putting a saved revision back writes the model file, and the harness has no
