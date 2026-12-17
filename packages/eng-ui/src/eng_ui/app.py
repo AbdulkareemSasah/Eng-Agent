@@ -504,6 +504,7 @@ def build_root(ctx: UiContext) -> Callable[[], None]:
         ui.dark_mode(ctx.dark)
         ui.query("body").props(f"dir={direction(ctx.lang)}")
         router = ui.context.client.sub_pages_router
+        ctx.current_path = router.current_path
 
         @ui.refreshable
         def sidebar() -> None:
@@ -529,7 +530,8 @@ def build_root(ctx: UiContext) -> Callable[[], None]:
         def top() -> None:
             _top_bar(ctx, top.refresh, notifier.unread, palette, drawer.toggle)
 
-        def follow_top(_path: str) -> None:
+        def follow_top(path: str) -> None:
+            ctx.current_path = path
             notifier.poll()  # a new notification shows on the next page, not only on the next timer tick
             top.refresh()
 

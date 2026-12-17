@@ -144,7 +144,7 @@ def approval(ctx: UiContext, request_id: str) -> None:
 
         with ui.row().classes("gap-2"):
             button(ctx.tr("approval.approve"), kind="primary", icon="check", on_click=lambda: answer(True))
-            button(ctx.tr("approval.reject"), kind="danger", icon="close", on_click=lambda: answer(False))
+            button(ctx.tr("approval.reject"), kind="danger-outline", icon="close", on_click=lambda: answer(False))
 
 
 def sign_off(ctx: UiContext, run_id: str) -> None:

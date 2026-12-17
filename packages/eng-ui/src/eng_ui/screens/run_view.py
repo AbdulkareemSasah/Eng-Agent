@@ -472,7 +472,7 @@ def run_view(ctx: UiContext, run_id: str) -> None:
                 else:
                     button(
                         ctx.tr("run.resume"),
-                        kind="primary",
+                        kind="secondary" if detail.reconcile else "primary",
                         icon="play_arrow",
                         on_click=lambda: act(ctx, lambda: gw.resume(run_id), refresh),
                     )

@@ -93,6 +93,8 @@ def test_identity_rules_in_the_stylesheet() -> None:
     sheet = theme.css()
     # coral acts: the primary button is coral with the dark background color as its text
     assert ".eng-btn-primary { background: var(--eng-coral) !important; color: var(--eng-on-accent)" in sheet
+    # a rejection beside the primary is a danger outline: transparent, danger border and text
+    assert ".eng-btn-danger-outline { background: transparent !important; color: var(--eng-danger)" in sheet
     assert "--eng-on-accent: #1A1918;" in sheet
     # focus is a 2px blue ring; disabled is 40% opacity
     assert ":focus-visible { outline: 2px solid var(--eng-blue)" in sheet
