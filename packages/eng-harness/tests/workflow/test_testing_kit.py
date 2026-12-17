@@ -105,6 +105,23 @@ def test_a_kit_run_asks_approval_data_and_sign_off_through_the_real_engine(tmp_p
     assert asked == [("change_set", True), ("block", True), ("sign_off", True)]
 
 
+def test_a_finished_kit_run_names_its_report_path_whether_or_not_a_report_was_built(tmp_path: Path) -> None:
+    """`runs.report_path` is the run's report path once the run exists. A kit run asks for its report, but under the
+    real engine a workflow with no basis gets no report (spec Q23, interim basis reference): the path is named and no
+    file is there. When Q23 is settled the report appears at exactly that path."""
+    config, workspace = _workspace(tmp_path)
+    warnings: list[str] = []
+    result = runs.start_run(
+        _services(), config, workspace, _request(ALL_STEPS), _ports(answering=True), warn=warnings.append
+    )
+    run_id = result.outcome.run_id
+    assert result.outcome.status is runs.RunStatus.COMPLETED
+    path = runs.report_path(workspace, run_id)
+    assert path == runs.run_folder(workspace, run_id) / "report" / "report.html"
+    assert (result.report, path.exists()) == (None, False)  # Q23: not built, so no file at the path
+    assert [w for w in warnings if w.startswith("the report was not written")]
+
+
 def test_a_kit_run_pauses_unanswered_and_resumes(tmp_path: Path) -> None:
     config, workspace = _workspace(tmp_path)
     services = _services()
