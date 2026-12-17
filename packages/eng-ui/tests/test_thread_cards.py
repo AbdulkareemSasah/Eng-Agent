@@ -4,6 +4,7 @@ gateway gives, answers in place, and links to the full details."""
 from collections.abc import AsyncIterator, Callable
 
 import pytest
+from nicegui import ui
 from nicegui.testing.user import User
 from nicegui.testing.user_simulation import user_simulation
 
@@ -82,14 +83,34 @@ async def test_an_approval_is_answered_in_place_bound_to_the_shown_hash(gateway:
     assert request_id not in after.approvals
 
 
-async def test_a_data_request_is_answered_in_place(gateway: DemoGateway) -> None:
-    run_id = _first(gateway, lambda r: bool((d := gateway.run(r)) and d.inputs))
+async def test_a_data_request_is_answered_in_place_in_its_compact_form(gateway: DemoGateway) -> None:
+    async for user in _thread(gateway, "run-demo-1"):
+        await user.should_see(marker="thread-input-inp-demo-1")
+        await user.should_see(marker="ask-inp-demo-1-demo_drawing-attach")  # a small attach chip, no drop zone
+        await user.should_see("Answering as Test Engineer")
+        number = user.find(marker="ask-inp-demo-1-demo_value").elements.pop()
+        assert isinstance(number, ui.input)
+        number.value = "3"
+        user.find(marker="ask-inp-demo-1-demo_choice-demo-option-b").click()
+        user.find(marker="ask-inp-demo-1-submit").click()
+        await user.should_not_see(marker="thread-input-inp-demo-1")
+    detail = gateway.run("run-demo-1")
+    assert detail is not None
+    assert "inp-demo-1" not in detail.inputs
+
+
+async def test_reject_in_the_reply_asks_for_the_reason_first(gateway: DemoGateway) -> None:
+    run_id = _first(gateway, lambda r: bool((d := gateway.run(r)) and d.approvals))
     detail = gateway.run(run_id)
     assert detail is not None
-    request_id = detail.inputs[0]
+    request_id = detail.approvals[0]
     async for user in _thread(gateway, run_id):
-        await user.should_see(marker=f"thread-input-{request_id}")
-        await user.should_see(marker=f"ask-{request_id}")
+        await user.should_not_see(marker=f"approval-reason-{request_id}")  # a prompt: Approve and Reject only
+        user.find(marker=f"reject-{request_id}").click()
+        await user.should_see(marker=f"approval-reason-{request_id}")
+    after = gateway.run(run_id)
+    assert after is not None
+    assert request_id in after.approvals  # nothing was answered by the first click
 
 
 async def test_the_sign_off_card_signs_in_place(gateway: DemoGateway) -> None:

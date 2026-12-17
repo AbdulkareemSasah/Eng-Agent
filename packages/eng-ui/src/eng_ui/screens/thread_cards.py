@@ -22,7 +22,7 @@ from eng_ui.engineering import CheckStatus, RunEngineering, Verdict
 from eng_ui.gateway import GatewayError, RunDetail, RunState, ServerEntry, StepState, StepView
 from eng_ui.screens._common import STEP_ICONS, clickable, go, mono, note
 from eng_ui.screens.approval import approval_answer, sign_off_exceptions, sign_off_form
-from eng_ui.screens.ask import ask_card
+from eng_ui.screens.ask import ask_inline
 from eng_ui.screens.previews import run_outputs
 from eng_ui.screens.run_engineering import calc_note_html
 from eng_ui.screens.run_view import reconcile_card, step_name
@@ -224,8 +224,9 @@ def pending_cards(ctx: UiContext, run_id: str, on_done: Callable[[], object] | N
                 continue
             if view is not None:
                 _say(ctx.tr("reply.needs_input"))
-                with ui.column().classes("w-full").mark(f"thread-input-{request_id}"):
-                    ask_card(ctx, view, answered, compact=True)
+                with ui.column().classes("w-full gap-1").mark(f"thread-input-{request_id}"):
+                    ask_inline(ctx, view, answered)
+                    ui.link(ctx.tr("reply.full_details"), f"/inputs/{request_id}").classes("eng-reply-link")
         for question in detail.reconcile:
             _say(ctx.tr("reply.needs_reconcile"))
             reconcile_card(ctx, run_id, question, answered)
@@ -250,19 +251,19 @@ def _approval_card(ctx: UiContext, request_id: str, on_done: Callable[[], object
     if view is None:
         return
     _say(ctx.tr("reply.needs_approval"))
-    with ui.column().classes("w-full gap-2 eng-reply-card").mark(f"thread-approval-{request_id}"):
+    with ui.column().classes("w-full gap-2 eng-reply-prompt").mark(f"thread-approval-{request_id}"):
         ui.label(view.title).classes("eng-reply-title")
         if view.preview_error:  # what the hash binds could not be shown as checked: no answer is offered here
             note(view.preview_error, kind="error")
             return
-        for item in view.shown_items:  # what it changes, in the harness's words
-            ui.label(f"• {item.label}")
-        if view.shown_models:
-            ui.label(ctx.tr("approval.on_models", models=", ".join(view.shown_models))).classes("eng-muted")
+        changes = _sep(ctx).join(_iso(item.label) for item in view.shown_items)  # what it changes, in one line
         if view.changes_given:
-            ui.label(ctx.tr("approval.total", n=len(view.changes))).classes("eng-muted")
+            count = ctx.tr("approval.total", n=len(view.changes))
+            changes = f"{changes} · {count}" if changes else count
+        if changes:
+            ui.label(changes).classes("eng-muted").mark(f"thread-approval-changes-{request_id}")
         approval_answer(ctx, view, on_done, compact=True)
-        ui.link(ctx.tr("thread.open_approval"), f"/approvals/{request_id}").classes("eng-reply-link")
+    ui.link(ctx.tr("reply.full_details"), f"/approvals/{request_id}").classes("eng-reply-link")
 
 
 def _sign_off_card(ctx: UiContext, detail: RunDetail, on_done: Callable[[], object]) -> None:
@@ -279,7 +280,7 @@ def _sign_off_card(ctx: UiContext, detail: RunDetail, on_done: Callable[[], obje
                 note(view.preview_error, kind="error")
                 return
         sign_off_form(ctx, detail, exceptions, on_done)
-        ui.link(ctx.tr("thread.open_sign_off"), f"/runs/{run_id}/sign-off").classes("eng-reply-link")
+        ui.link(ctx.tr("reply.full_details"), f"/runs/{run_id}/sign-off").classes("eng-reply-link")
 
 
 # ---- the result ----------------------------------------------------------------------------------------------------
