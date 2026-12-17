@@ -119,6 +119,16 @@ def test_the_probe_refuses_an_unknown_section(tmp_path: Path) -> None:
         probe_server(_workspace(tmp_path), config, "other", timeout_s=5)
 
 
+def test_the_probe_refuses_a_switched_off_server_without_starting_it(tmp_path: Path) -> None:
+    """D2: `enabled = false` is left out of a server test as if absent: refused in words, nothing started."""
+    config, control = _fake(tmp_path)
+    section = config.servers["test"].model_copy(update={"enabled": False})
+    config = config.model_copy(update={"servers": {"test": section}})
+    with pytest.raises(ServerProbeRefusedError, match="switched off"):
+        probe_server(_workspace(tmp_path), config, "test", timeout_s=5)
+    assert json.loads(control.read_text(encoding="utf-8")).get("calls", []) == []
+
+
 def _live_run_using(workspace: Workspace, server: str) -> RunLock:
     """A run folder whose header lists `server`, with its run lock held as a live engine holds it."""
     clock = FixedClock(1_767_225_600_000, 1)
