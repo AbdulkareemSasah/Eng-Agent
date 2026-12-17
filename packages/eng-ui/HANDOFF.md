@@ -312,7 +312,7 @@ Before your first run, mind this:
 | `doctor` | 24 | served | eng_harness.doctor with no_servers |
 | `servers` | 21 | served | variable names only, no argument value |
 | `server` | 21 | served | variable names only, no argument value |
-| `save_server` | 4 | served | edits an existing stdio section; new, remote and headers refused in words |
+| `save_server` | 4 | served | edits an existing stdio section, or adds a new one (adapter and defaults filled, build pin read from its checkout); remote and headers refused in words |
 | `remove_server` | 4 | served |  |
 | `reveal_server_args` | 4 | served | on Show arguments only |
 | `set_server_enabled` | 4 | refused in words |  |
@@ -397,6 +397,20 @@ Lane 7 choices (the simplest way that works); three lines each, the owner may re
 - Offline: `set_offline` only stores the flag in memory on the gateway; `connection()` and `reconnect()` report it.
   The one linked method that reaches a network provider, `test_provider`, refuses a non-local provider while
   offline in the demo's words; linked servers are local stdio processes, so nothing else is guarded in v1.
+- A new server's adapter map: ETABS to `etabs-mcp`, SAFE to `safe-mcp`, SAP2000 to `sap2000-mcp`, Revit to
+  `revit-mcp`, IDEA StatiCa to `idea-statica-mcp`, and AutoCAD (a drawing server) to `generic-mcp` with the
+  `dxf_mcp` profile; SAFE and SAP2000 use their own mcp adapters, not `sasaah-csi-mcp`. The add page's adapter
+  select is prefilled from the picked program and may be changed; the linked gateway derives it from `program` too.
+- A new server's defaults: copied from the known-good sections in eng-harness's `tests/unit/servers/test_config.py`
+  (`_etabs`, `_safe`, `_sap2000`, `_revit_mcp`, `_idea_statica`, `_generic`): `client_grace_s` 5, `audit_log` false
+  for the standalone adapters, one `main` role (session/call/long; `call_timeout_s` 10, revit-mcp 1200), revit-mcp's
+  toolsets (`core, read, structure_read`) and `checkout`, idea-statica-mcp's `legacy21` route and toolsets, and
+  generic-mcp's `dxf_mcp` profile with no product. The page's toolsets field is not used for a new section.
+- A new server's build pin: computed, never invented, from the checkout the command runs (`uv run --project` or
+  `--directory`, or its entry point in the checkout's `.venv`), read as the harness's build check reads it
+  (`observe_checkout`: git HEAD and the `uv.lock` SHA-256; `version` from the checkout's `pyproject.toml`
+  `[project] version`, else an existing section's pin at the same commit). A missing checkout, HEAD, `uv.lock`
+  or version refuses the save in words and writes nothing.
 - Settings file: `export_settings` is `settings_file.export(self)` and `import_settings` is
   `settings_file.apply(self, data)`, exactly as the demo. One guard was needed: `settings_file` treats a gateway
   whose `skills()` refuses as holding no skills, so an export round-trips instead of stopping at the unlinked
