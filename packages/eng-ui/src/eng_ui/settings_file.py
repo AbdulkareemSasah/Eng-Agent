@@ -26,10 +26,19 @@ from eng_ui.gateway import (
     ServerDraft,
     Transport,
 )
-from eng_ui.skills import SkillRole
+from eng_ui.skills import SkillRole, SkillView
 
 SCHEMA = "eng-ui/settings"
 VERSION = 1
+
+
+def _gateway_skills(gw: HarnessGateway) -> Sequence[SkillView]:
+    """The gateway's skills, or none when the gateway does not serve them (the linked one, lane 7): an export then
+    holds no skill links and an import finds no library, instead of stopping at the unlinked skills methods."""
+    try:
+        return gw.skills()
+    except GatewayError:
+        return ()
 
 
 def export(gw: HarnessGateway) -> dict[str, object]:
@@ -91,7 +100,8 @@ def export(gw: HarnessGateway) -> dict[str, object]:
             "currency": budget.currency,
         },
         "skills": [
-            {"name": s.name, "workflows": list(s.workflows), "roles": [r.value for r in s.roles]} for s in gw.skills()
+            {"name": s.name, "workflows": list(s.workflows), "roles": [r.value for r in s.roles]}
+            for s in _gateway_skills(gw)
         ],
     }
 
@@ -252,7 +262,7 @@ def apply(gw: HarnessGateway, raw: object) -> Sequence[str]:
         if wanted_budget != gw.budget():
             gw.set_budget(wanted_budget)
             changes.append("spend limit")
-    have = {s.name: s for s in gw.skills()}
+    have = {s.name: s for s in _gateway_skills(gw)}
     for item in _items(data, "skills"):
         skill = have.get(str(item.get("name", "")))
         if skill is None:

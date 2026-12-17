@@ -19,7 +19,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path, PureWindowsPath
 from typing import Any, ClassVar, Literal, cast
@@ -59,11 +59,14 @@ from eng_harness.settings import SettingsFile
 from eng_harness.templates import TemplateInvalid
 from pydantic import BaseModel, JsonValue, SecretStr, ValidationError
 
+from eng_ui import settings_file
 from eng_ui.demo_skills import SkillStore
-from eng_ui.demo_system import Scanner
+from eng_ui.demo_system import PERIOD_DAYS, Scanner
 from eng_ui.engineering import (
     Actor,
     Assumption,
+    Budget,
+    BudgetPeriod,
     CalcStep,
     CalcTrace,
     CalcValue,
@@ -76,6 +79,7 @@ from eng_ui.engineering import (
     MemberChange,
     MemberResult,
     ModelRevision,
+    Price,
     RevisionRole,
     RunEngineering,
     ScheduleRow,
@@ -84,6 +88,7 @@ from eng_ui.engineering import (
     TeamPreset,
     TeamView,
     TimelineEntry,
+    UsageRecord,
     Verdict,
 )
 from eng_ui.gateway import (
@@ -1148,6 +1153,7 @@ class LinkedGateway(NotLinkedGateway):
         self._skills_root: Path | None = None  # (request id, field) -> the file saved in the run folder
         self._read_notices: set[str] = set()  # notice ids the engineer marked read in this session
         self._notify_prefs = NotifyPrefs()  # the interface's own prefs, kept in memory until they are stored
+        self._offline = False  # the engineer's offline choice (lane 7): kept in memory on this gateway
 
     def _config_path(self) -> Path | None:
         try:
@@ -1168,16 +1174,20 @@ class LinkedGateway(NotLinkedGateway):
         return Profile(name=self._harness_config().engine.engineer or "", role="")
 
     def capabilities(self) -> Capabilities:
-        """The harness offers no check-all, no enable switch and no remote servers yet."""
-        return Capabilities(check_all_servers=False, enable_servers=False, remote_servers=False)
+        """The harness offers no check-all, no enable switch and no remote servers yet, and records no usage."""
+        return Capabilities(check_all_servers=False, enable_servers=False, remote_servers=False, usage_recorded=False)
 
     def connection(self) -> ConnectionView:
-        """The gateway runs in this process, so the link is the connection: always connected, never offline."""
-        return ConnectionView(state=LinkState.CONNECTED)
+        """The gateway runs in this process, so the link is the connection: always connected."""
+        return ConnectionView(state=LinkState.CONNECTED, offline=self._offline)
 
     def reconnect(self) -> ConnectionView:
         """Nothing to reconnect: the in-process gateway is connected, as `connection` says."""
         return self.connection()
+
+    def set_offline(self, offline: bool) -> None:
+        """Keep the engineer's offline choice on this gateway; `connection` and `reconnect` report it."""
+        self._offline = offline
 
     def decisions(self) -> DecisionsView:
         """The provider roles and `local_only` from `harness.toml`; phase 1 runs no model tier (ADR-0025)."""
@@ -1206,6 +1216,142 @@ class LinkedGateway(NotLinkedGateway):
             executors=(),
             review=True,
         )
+
+    def set_team(self, preset: TeamPreset, executors: Sequence[str], *, review: bool) -> None:
+        """Phase 1 runs one model: the single preset with no executors is accepted as a no-op; anything else is
+        refused in these words (lane 7)."""
+        chosen = tuple(dict.fromkeys(e for e in executors if e))
+        if preset is TeamPreset.SINGLE and not chosen:
+            return
+        raise GatewayError("phase 1 runs one model: executors are not available yet")
+
+    # ---- usage, prices and budget (lane 7): the harness records no tokens; prices and the limit are the
+    # interface's own file in the workspace data folder (`about().data_folder` is the workspace root) ---------------
+
+    def usage(self, since: datetime | None = None, run_id: str | None = None) -> Sequence[UsageRecord]:
+        """Empty, always: the harness records no model token counts (checked in its providers and journal: only a
+        configured output limit, never a counted usage). The screens say "not recorded" for this empty list via
+        `capabilities().usage_recorded`, never a counted zero."""
+        return ()
+
+    def _costs_path(self) -> Path:
+        return Path(self.workspace()) / ".eng-ui" / "costs.json"
+
+    def _load_costs(self) -> tuple[dict[str, Price], Budget]:
+        path = self._costs_path()
+        if not path.is_file():
+            return {}, Budget()
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            prices = {
+                str(item["provider"]): Price(
+                    str(item["provider"]),
+                    str(item["model"]),
+                    float(item["input_per_mtok"]),
+                    float(item["output_per_mtok"]),
+                    str(item["currency"]),
+                )
+                for item in data["prices"]
+            }
+            raw_budget = data["budget"]
+            budget = Budget(
+                None if raw_budget["limit"] is None else float(raw_budget["limit"]),
+                BudgetPeriod(str(raw_budget["period"])),
+                float(raw_budget["warn_ratio"]),
+                str(raw_budget["currency"]),
+            )
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise GatewayError(f"the costs file {path} cannot be read: {exc}") from exc
+        return prices, budget
+
+    def _save_costs(self, prices: dict[str, Price], budget: Budget) -> None:
+        path = self._costs_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = {
+            "prices": [
+                {
+                    "provider": p.provider,
+                    "model": p.model,
+                    "input_per_mtok": p.input_per_mtok,
+                    "output_per_mtok": p.output_per_mtok,
+                    "currency": p.currency,
+                }
+                for p in sorted(prices.values(), key=lambda item: item.provider)
+            ],
+            "budget": {
+                "limit": budget.limit,
+                "period": budget.period.value,
+                "warn_ratio": budget.warn_ratio,
+                "currency": budget.currency,
+            },
+        }
+        temporary = path.with_name(path.name + ".tmp")
+        temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(temporary, path)
+
+    def _known_provider(self, name: str) -> ProviderView:
+        provider = next((p for p in self.providers() if p.name == name), None)
+        if provider is None:
+            raise GatewayError(f"no provider {name}")
+        return provider
+
+    def prices(self) -> Sequence[Price]:
+        prices, _budget = self._load_costs()
+        return tuple(prices[name] for name in sorted(prices))
+
+    def set_price(self, price: Price) -> None:
+        """The demo's validation and refusals (`demo_system.set_price`), stored in the costs file."""
+        provider = self._known_provider(price.provider)
+        if price.input_per_mtok < 0 or price.output_per_mtok < 0:
+            raise GatewayError("prices: 0 or more per million tokens")
+        currency = price.currency.strip().upper()
+        if not re.fullmatch(r"[A-Z]{3}", currency):
+            raise GatewayError("currency: a three-letter code such as USD or SAR")
+        prices, budget = self._load_costs()
+        if budget.limit is not None and currency != budget.currency:
+            raise GatewayError(f"the budget is in {budget.currency}: price in the same currency")
+        others = {p.currency for p in prices.values() if p.provider != price.provider}
+        if others and currency not in others:
+            raise GatewayError(f"the other prices are in {', '.join(sorted(others))}: use one currency")
+        prices[price.provider] = replace(price, model=provider.model, currency=currency)
+        self._save_costs(prices, budget)
+
+    def clear_price(self, provider: str) -> None:
+        self._known_provider(provider)
+        prices, budget = self._load_costs()
+        prices.pop(provider, None)
+        self._save_costs(prices, budget)
+
+    def budget(self) -> Budget:
+        _prices, budget = self._load_costs()
+        return budget
+
+    def set_budget(self, budget: Budget) -> None:
+        """The demo's validation and refusals (`demo_system.set_budget`), stored in the costs file."""
+        if budget.limit is not None and budget.limit <= 0:
+            raise GatewayError("spend limit: more than 0, or none")
+        if not 0 < budget.warn_ratio <= 1:
+            raise GatewayError("warn at: a share above 0 and up to 1 (100 %)")
+        prices, _current = self._load_costs()
+        currencies = {p.currency for p in prices.values()}
+        if budget.limit is not None and currencies and budget.currency not in currencies:
+            raise GatewayError(f"the prices are in {', '.join(sorted(currencies))}: set the limit in the same currency")
+        self._save_costs(prices, budget)
+
+    def period_start(self, period: BudgetPeriod) -> datetime:
+        """The start of the window ending now, by this gateway's clock, with the demo's `PERIOD_DAYS`."""
+        return datetime.now(UTC) - timedelta(days=PERIOD_DAYS[period])
+
+    # ---- the settings file (lane 7): exactly as the demo does it -----------------------------------------------------
+
+    def export_settings(self) -> dict[str, object]:
+        """`settings_file.export(self)`: software settings only, never a secret value or a key."""
+        return settings_file.export(self)
+
+    def import_settings(self, data: dict[str, object]) -> Sequence[str]:
+        """`settings_file.apply(self, data)`: every change goes through this gateway, so its refusals surface in
+        `settings_file`'s words where they stop the import; the changes before them stay applied."""
+        return settings_file.apply(self, data)
 
     def settings(self) -> SettingsView:
         """The workspace, its config file and version, and the default mode as `harness.toml` names it.
@@ -1834,16 +1980,20 @@ class LinkedGateway(NotLinkedGateway):
             raise GatewayError(str(exc)) from exc
 
     def save_provider(self, draft: ProviderDraft, *, new: bool) -> None:
-        """Change an existing provider section's software settings; its `key_ref` and the rest of the table stay."""
+        """Add a provider to a free role, or change an existing one's software settings (its `key_ref` stays).
+
+        A new provider takes the language-model role when it names an output token limit, else the decision role
+        (a TypeSafe provider is always the decision model); the harness holds one provider per role, so a taken role
+        is refused in words. Its key is stored by `set_key` under a `key_ref` named after the provider.
+        """
         if draft.kind is ProviderKind.ANTHROPIC_COMPATIBLE:
             raise GatewayError(
-                "spec 0009 names the OpenAI-compatible style only; the Anthropic-compatible style needs a spec change"
+                "the harness speaks the OpenAI-compatible style only: choose it, with the provider's OpenAI-compatible "
+                "address (Anthropic serves one at https://api.anthropic.com/v1/)"
             )
         if new:
-            raise GatewayError(
-                "the harness holds one provider per role:"
-                " edit the provider of that role, or assign this one in harness.toml"
-            )
+            self._add_provider(draft)
+            return
         role, _section = self._provider_section(draft.name)
         current = self._read_settings()
         tables = current.data.get("providers")
@@ -1866,6 +2016,45 @@ class LinkedGateway(NotLinkedGateway):
         except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
 
+    def _add_provider(self, draft: ProviderDraft) -> None:
+        config = self._providers_config()
+        present = [s for s in (config.decision, config.llm) if s is not None]
+        if any(s.name == draft.name for s in present):
+            raise GatewayError(f"a provider named {draft.name} exists already: edit it instead")
+        role: Literal["decision", "llm"] = (
+            "llm" if draft.max_output_tokens is not None and draft.kind is not ProviderKind.TYPESAFE else "decision"
+        )
+        holder = config.llm if role == "llm" else config.decision
+        if holder is not None:
+            what = "language model" if role == "llm" else "decision model"
+            raise GatewayError(
+                f"the harness holds one {what} provider and {holder.name} is it: edit or remove it first"
+            )
+        if draft.request_timeout_ms is None:
+            raise GatewayError("give the request timeout in ms: the harness has no default for it (spec 0009)")
+        table: dict[str, Any] = {
+            "name": draft.name,
+            "base_url": draft.base_url,
+            "model": draft.model,
+            "model_version": draft.model_version,
+            "request_timeout_ms": draft.request_timeout_ms,
+            "local": draft.local,
+        }
+        key_ref = re.sub(r"[^a-z0-9_-]", "-", draft.name.strip().lower())[:32]
+        if not draft.local:
+            if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", key_ref):
+                raise GatewayError(f"{draft.name}: a provider's name must start with a letter to name its stored key")
+            table["key_ref"] = key_ref
+        if role == "llm":
+            table["max_output_tokens"] = draft.max_output_tokens
+        elif draft.kind is ProviderKind.TYPESAFE:
+            table["backend"] = "typesafe"
+        current = self._read_settings()
+        try:
+            settings.save_provider(current, role, table)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
     def remove_provider(self, name: str) -> None:
         """Remove the provider section of the role that holds it; its stored key stays in the credential store."""
         role, _section = self._provider_section(name)
@@ -1878,6 +2067,8 @@ class LinkedGateway(NotLinkedGateway):
     def test_provider(self, name: str) -> ProviderView:
         """Make spec 0009's one synthetic request for this provider and report its status code, only when called."""
         role, section = self._provider_section(name)
+        if self._offline and not _provider(section, self._credentials).local:
+            raise GatewayError("working offline: only a provider on this computer is reached")
         harness_config = self._harness_config()
         try:
             config = runs.load_providers(self._services, harness_config)
@@ -1898,12 +2089,36 @@ class LinkedGateway(NotLinkedGateway):
         return replace(view, state=ConnState.ERROR, error=error_text, checked_at=datetime.now(UTC))
 
     def assign_role(self, role: ProviderRole, provider: str) -> None:
-        """Nothing when `provider` already holds `role`; moving a provider between roles is not linked yet."""
+        """Move `provider` to `role` (nothing when it holds it already); the role must be free, as the harness holds
+        one provider per role. A language model needs its output token limit, which a decision model has none of."""
         config = self._providers_config()
-        section = config.decision if role is ProviderRole.DECISION else config.llm
-        if section is not None and section.name == provider:
+        holder = config.decision if role is ProviderRole.DECISION else config.llm
+        if holder is not None and holder.name == provider:
             return
-        raise GatewayError("moving a provider between roles is not linked yet: edit harness.toml")
+        if holder is not None:
+            raise GatewayError(f"{holder.name} holds that role: remove it first, then move {provider} there")
+        source, _section = self._provider_section(provider)
+        target: Literal["decision", "llm"] = "decision" if role is ProviderRole.DECISION else "llm"
+        current = self._read_settings()
+        tables = current.data.get("providers")
+        existing = tables.get(source) if isinstance(tables, Mapping) else None
+        if not isinstance(existing, Mapping):
+            raise GatewayError(f"no provider {provider}")
+        table = dict(existing)
+        if target == "llm":
+            if "max_output_tokens" not in table:
+                raise GatewayError(
+                    f"{provider} has no output token limit, which a language model needs: remove it and add it again "
+                    "with one"
+                )
+            table.pop("backend", None)
+        else:
+            table.pop("max_output_tokens", None)
+        try:
+            moved = settings.save_provider(current, target, table)
+            settings.remove_provider(moved, source)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
 
     def set_local_only(self, local_only: bool) -> None:
         """Set `[decisions] local_only` through the harness's own writer."""
