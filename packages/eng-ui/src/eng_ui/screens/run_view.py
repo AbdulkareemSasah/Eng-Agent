@@ -235,8 +235,8 @@ def _step_row(ctx: UiContext, run_id: str, live: bool, step: StepView, refresh: 
         with ui.row().classes("items-center gap-3 no-wrap"):
             if step.tier is not None:
                 badge(ctx.tr(f"tier.{step.tier.value}"), "idle")
-            if step.seconds is not None:
-                ui.label(f"{step.seconds:g} s").classes("eng-mono eng-muted")
+            if step.seconds:  # only a duration the harness gave; an instant step shows none
+                ui.label(ltr(f"{step.seconds:g} s")).classes("eng-mono eng-muted").mark("step-seconds")
             if step.state is StepState.FAILED:
                 button(
                     ctx.tr("run.retry"),
@@ -386,9 +386,11 @@ def run_view(ctx: UiContext, run_id: str) -> None:
         with card():
             with ui.row().classes("w-full items-center justify-between"):
                 ui.label(s.model_file).classes("eng-mono")
-                ui.label(ctx.tr("run.progress", done=done, total=total)).classes("eng-small eng-muted")
-            with ui.element("div").classes("eng-progress w-full"):
-                ui.element("div").style(f"width: {100 * done / total if total else 0:.0f}%")
+                if total:  # never '0 of 0 steps'
+                    ui.label(ctx.tr("run.progress", done=done, total=total)).classes("eng-small eng-muted")
+            if total:
+                with ui.element("div").classes("eng-progress w-full"):
+                    ui.element("div").style(f"width: {100 * done / total:.0f}%")
 
             if s.state is RunState.WAITING:
                 key = "run.waiting_note" if detail.approvals or detail.inputs else "run.sign_off_note"
@@ -507,10 +509,13 @@ def run_view(ctx: UiContext, run_id: str) -> None:
                 for server in detail.servers:
                     badge(f"{server.name} · {server.adapter}", "info").mark(f"run-server-{server.name}")
 
-        section(ctx.tr("col.step"))
-        with card().classes("gap-0 q-py-sm"):
-            for step in detail.steps:
-                _step_row(ctx, run_id, live, step, refresh)
+        if detail.steps:
+            section(ctx.tr("col.step"))
+            with card().classes("gap-0 q-py-sm"):
+                for step in detail.steps:
+                    _step_row(ctx, run_id, live, step, refresh)
+        else:  # no empty Step box: one line says what the run is doing
+            ui.label(ctx.tr(f"run.doing.{s.state.value}")).classes("eng-body eng-muted q-mt-md").mark("run-no-steps")
 
         if live or s.state is RunState.PAUSED:
             section(ctx.tr("run.controls"))
