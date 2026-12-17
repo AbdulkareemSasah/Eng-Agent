@@ -14,7 +14,7 @@ PENPOT_DARK = {
     "border": "#3A3835",
     "text": "#ECEAE4",
     "text-muted": "#A5A199",
-    "text-subtle": "#6F6B64",
+    "text-subtle": "#949089",  # lightness raised for 4.5:1 small text (decided for v1, 2026-12-18)
 }
 PENPOT_LIGHT = {
     "bg": "#F7F5EF",
@@ -24,7 +24,7 @@ PENPOT_LIGHT = {
     "border": "#E2DED4",
     "text": "#1F1E1C",
     "text-muted": "#5E5A52",
-    "text-subtle": "#8D887E",
+    "text-subtle": "#6F6A62",  # lightness lowered for 4.5:1 small text (decided for v1, 2026-12-18)
 }
 PENPOT_ACCENTS = {
     "coral": "#D97757",
@@ -107,7 +107,7 @@ def test_identity_rules_in_the_stylesheet() -> None:
     # no hard-coded color outside the token variables, apart from shadows
     hexes = set(re.findall(r"#[0-9A-Fa-f]{6}\b", sheet))
     token_hexes = {v for mode in theme.load_tokens().colors.values() for v in mode.values()}
-    token_hexes |= set(theme.load_tokens().accents.values())
+    token_hexes |= set(theme.load_tokens().accents.values()) | {theme.load_tokens().light_blue}
     assert hexes <= token_hexes
 
 
@@ -122,11 +122,30 @@ def test_a_buttons_keyboard_focus_is_drawn_where_quasar_cannot_remove_it() -> No
     assert "var(--eng-blue)" in rule
 
 
-def test_the_replys_links_and_hints_keep_aa_contrast() -> None:
-    """Measured against the tokens: the blue is 3.0:1 on the light page and the subtle tone near 3:1 in both themes,
-    so inside a reply links are a darker blue in light mode and the subtle tone draws as muted."""
-    from eng_ui.theme import css
+def _contrast(a: str, b: str) -> float:
+    def lum(h: str) -> float:
+        def ch(v: float) -> float:
+            return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
 
-    sheet = css()
-    assert "body:not(.body--dark) .eng-reply-link" in sheet
-    assert ".eng-reply .eng-subtle { color: var(--eng-text-muted); }" in sheet
+        r, g, b_ = (int(h.lstrip("#")[i : i + 2], 16) / 255 for i in (0, 2, 4))
+        return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b_)
+
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def test_small_text_tones_reach_aa_on_the_page_and_the_cards_in_both_themes() -> None:
+    """WCAG AA for small text (4.5:1): the subtle tone in both themes and the light theme's blue, on the page, the
+    card and the inset fill (decided for v1: lightness changed, hues kept)."""
+    tokens = theme.load_tokens()
+    for mode in ("light", "dark"):
+        c = tokens.colors[mode]
+        for fill in ("bg", "surface", "surface-2"):
+            assert _contrast(c["text-subtle"], c[fill]) >= 4.5, (mode, fill)
+            assert _contrast(c["text-muted"], c[fill]) >= 4.5, (mode, fill)
+            blue = tokens.light_blue if mode == "light" else tokens.accents["blue"]
+            if mode == "light":
+                assert _contrast(blue, c[fill]) >= 4.5, ("blue", fill)
+    sheet = theme.css()
+    assert f"--eng-blue: {tokens.light_blue};" in sheet  # the light theme's blue at the root
+    assert f"--eng-blue: {tokens.accents['blue']};" in sheet  # the brand blue in the dark theme
