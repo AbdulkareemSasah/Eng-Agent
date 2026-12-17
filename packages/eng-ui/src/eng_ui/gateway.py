@@ -249,6 +249,9 @@ class RunDetail:
     goal: str = ""  # what the run is for, in the engineer's terms
     sign_off_sha256: str = ""  # the hash of what the sign-off page shows; a sign-off must quote it
     sign_off_request: str = ""  # the open sign-off approval's request id; "" when none is open
+    # The exceptions the open sign-off asks a reason for, from the run's own results (its `exc_<n>` items); empty for
+    # a gateway that lists its exceptions as step checks instead
+    sign_off_exceptions: tuple[Check, ...] = ()
     tasks: tuple[RunTask, ...] = ()
     harness_mode: str = ""  # the harness's own permission mode for the run, as its journal names it; "" when none
     servers: tuple[RunServer, ...] = ()  # the [servers.<name>] sections the run spans; () when none are known

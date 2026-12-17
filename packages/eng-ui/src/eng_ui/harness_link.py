@@ -155,7 +155,9 @@ from eng_ui.gateway import (
     Transport,
     WorkflowOption,
 )
+from eng_ui.gateway import Check as SignOffCheck
 from eng_ui.gateway import StepView as ScreenStep
+from eng_ui.gateway import Verdict as CheckVerdict
 from eng_ui.not_linked import NotLinkedGateway
 from eng_ui.projects import ProjectFile, ProjectView
 from eng_ui.skills import NAME, SKILL_FILE, SkillLoad, SkillRole, SkillSourceKind, SkillView, parse, read_text
@@ -2135,6 +2137,7 @@ class LinkedGateway(NotLinkedGateway):
             awaiting_sign_off=any(r.kind == "sign_off" for r in open_requests),
             sign_off_request=presented[0] if presented is not None else "",
             sign_off_sha256=presented[1].shown_sha256 if presented is not None else "",
+            sign_off_exceptions=self._sign_off_exceptions(presented[1]) if presented is not None else (),
             signed_by=signed_by,
             signed_at=_when(resolved_at[signed_id]) if signed_id in resolved_at else None,
             servers=_run_servers(sections, seen_host_keys),
@@ -3330,18 +3333,44 @@ class LinkedGateway(NotLinkedGateway):
         self._exchange.store_answer(request_id, answer)
 
     def sign_off(self, run_id: str, engineer: str, exceptions: dict[str, str], *, shown_sha256: str) -> None:
-        """Sign off a run awaiting it: approve its presented sign-off request with the hash that was shown."""
+        """Sign off a run awaiting it: approve its presented sign-off request with the hash that was shown, each
+        exception (`exc_<n>` item of the preview, from the run's own results) accepted with the engineer's written
+        reason. Signing is refused until every exception has a reason; no verdict is changed."""
         presented = self._exchange.sign_off_request(run_id)
         if presented is None:
             raise GatewayError("the run is not waiting for a sign-off")
-        if exceptions:
-            raise GatewayError("sign-off exceptions are not linked to the harness yet")
         request_id, request = presented
+        given = {item: text.strip() for item, text in exceptions.items()}
+        listed = [check.check_id for check in self._sign_off_exceptions(request)]
+        if stray := sorted(set(given) - set(listed)):
+            raise GatewayError(f"{', '.join(stray)}: not an exception of this sign-off")
+        if missing := [item for item in listed if not given.get(item)]:
+            raise GatewayError(f"write a reason for each exception before signing: {', '.join(missing)}")
         try:
-            answer = answers.approval_answer(request, shown_sha256=shown_sha256, approve=True, by=engineer)
+            answer = answers.approval_answer(
+                request, shown_sha256=shown_sha256, approve=True, by=engineer, item_reasons=given or None
+            )
         except answers.AnswerRefusedError as exc:
             raise GatewayError(str(exc)) from exc
         self._exchange.store_answer(request_id, answer)
+
+    def _sign_off_exceptions(self, request: ApprovalRequest) -> tuple[SignOffCheck, ...]:
+        """The exceptions of a sign-off: its `exc_<n>` preview items, each labelled `<subject> <check> <status>` by
+        the harness from the run's stored verdicts (spec 0006 4.4.6); the verdict is shown as recorded."""
+        try:
+            payload = runs.open_store(self._services, runs.open_workspace(self._environ)).payload(request.preview_ref)
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError, OSError) as exc:
+            raise GatewayError(f"the sign-off preview cannot be read: {exc}") from exc
+        items = payload.get("items") if isinstance(payload, dict) else None
+        found: list[SignOffCheck] = []
+        for item in items if isinstance(items, list) else []:
+            if not isinstance(item, dict) or not str(item.get("id", "")).startswith("exc_"):
+                continue
+            label = str(item.get("label", ""))
+            status = label.rpartition(" ")[2]
+            verdict = CheckVerdict.NEEDS_ENGINEER if status == "NEEDS_ENGINEER" else CheckVerdict.FAILED
+            found.append(SignOffCheck(check_id=str(item["id"]), title=label, verdict=verdict))
+        return tuple(found)
 
     # ---- the run's own actions (linking items 9, 12 and 14; decided for v1 with lane 22, see HANDOFF.md) ----------
 
