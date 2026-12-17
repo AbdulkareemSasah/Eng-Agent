@@ -42,9 +42,10 @@ from eng_harness.agent._memory import (
 )
 from eng_harness.agent._readers import ENG_DIR
 from eng_harness.cli._config import HarnessConfig
-from eng_harness.cli._proposal import RunSetupProposal, propose_run_setup
+from eng_harness.cli._proposal import RunSetupProposal, _effort_of, propose_run_setup
 from eng_harness.cli._runlayer import RunServices, list_runs, load_providers
-from eng_harness.decisions.interfaces import ProviderError
+from eng_harness.decisions.interfaces import ProviderError, ProviderErrorCode
+from eng_harness.providers._words import refusal_note
 
 INSTRUCTIONS_VERSION = "agent-3"
 BUDGET_CHARS = 60_000
@@ -234,12 +235,11 @@ def converse(
             opener = _ModelOpener(services, config, workspace, project_folder, frozenset(open_models))
             draft = _ask(built, user, _tools(reads, entries, images=images, opener=opener))
         except ProviderError as error:
-            note = (
-                f"تعذّر استخدام إجابة النموذج اللغوي ({error.code.value})؛ اسأل مرة أخرى."
-                if arabic
-                else f"The language model's answer could not be used ({error.code.value}); ask again."
-            )
-            reply = _reply(turn_id, reads, note=note, needs=(_said("Ask again", arabic=arabic),))
+            effort = _effort_of(services, config, built)
+            note = refusal_note(error.code, arabic=arabic, effort=effort)
+            refused_level = error.code is ProviderErrorCode.HTTP_STATUS and bool(effort)
+            needs = () if refused_level else (_said("Ask again", arabic=arabic),)
+            reply = _reply(turn_id, reads, note=note, needs=needs)
         else:
             raw = draft.model_dump()
             reply = _checked(

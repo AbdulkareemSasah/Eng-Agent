@@ -839,6 +839,17 @@ class GatewayError(Exception):
     """A refused action, with a message the screen can show as is."""
 
 
+class ProviderRefusedError(GatewayError):
+    """A provider refused, carrying its fixed code (a ProviderErrorCode value, or ``no_key``).
+
+    ``str()`` stays a plain English sentence for logs; the screen shows the code's Arabic words and what to do.
+    """
+
+    def __init__(self, code: str, message: str | None = None) -> None:
+        self.code = code
+        super().__init__(message or f"the provider refused ({code})")
+
+
 class HarnessGateway(Protocol):
     """Everything the screens need from the harness. Implementations must not block the event loop for long."""
 
