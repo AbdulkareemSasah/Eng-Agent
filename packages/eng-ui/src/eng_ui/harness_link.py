@@ -54,7 +54,7 @@ from eng_harness.providers import (
     ProvidersConfig,
     key_status,
 )
-from eng_harness.runs import EngineerPorts
+from eng_harness.runs import EngineerPorts, StartRequest
 from eng_harness.servers import ConfigError, ServerConfig, load_servers_config
 from eng_harness.servers._buildcheck import observe_checkout, standalone_checkout
 from eng_harness.settings import SettingsFile
@@ -1290,6 +1290,7 @@ class LinkedGateway(NotLinkedGateway):
         self._exchange = _Exchange()
         self._attached: dict[tuple[str, str], Path] = {}
         self._skills_store: _WorkspaceSkills | None = None
+        self._tested: dict[str, ServerEntry] = {}  # server name -> its last test in this session
         self._skills_root: Path | None = None  # (request id, field) -> the file saved in the run folder
         self._read_notices: set[str] = set()  # notice ids the engineer marked read in this session
         self._notify_prefs = NotifyPrefs()  # the interface's own prefs, kept in memory until they are stored
@@ -1939,7 +1940,14 @@ class LinkedGateway(NotLinkedGateway):
             config = load_servers_config(path)
         except ConfigError as exc:
             raise GatewayError(str(exc)) from exc
-        return [_server(name, section) for name, section in config.servers.items()]
+        shown = []
+        for name, section in config.servers.items():
+            entry = _server(name, section)
+            last = self._tested.get(name)
+            if last is not None and replace(last, state=entry.state, checked_at=None, error="") == entry:
+                entry = last  # the last test this session, while the section is unchanged
+            shown.append(entry)
+        return shown
 
     def providers(self) -> Sequence[ProviderView]:
         """The `[providers.decision]` and `[providers.llm]` tables, read only; a key's value never reaches here."""
@@ -2212,12 +2220,14 @@ class LinkedGateway(NotLinkedGateway):
             raise GatewayError(str(exc)) from exc
         connected = bool(probe.roles) and all(role.tools and not role.drifted for role in probe.roles)
         error = "" if connected else next((role.detail for role in probe.roles if role.detail), "")
-        return replace(
+        tested = replace(
             _server(name, section),
             state=ConnState.CONNECTED if connected else ConnState.ERROR,
             checked_at=datetime.now(UTC),
             error=error,
         )
+        self._tested[name] = tested  # shown by servers() for the rest of this session; a later edit resets it
+        return tested
 
     def set_key(self, provider: str, key: str) -> None:
         """Store a provider's key in the credential store under its `key_ref`; the key itself never reaches a screen."""
@@ -2516,6 +2526,38 @@ class LinkedGateway(NotLinkedGateway):
         itself then runs in the worker (an approval or a data request without an answer holds it there, a stop
         pauses it), and the screens answer it through the exchange.
         """
+        workspace, config, request = self._checked_start(workflow_id, template_id, model_file, mode, basis)
+        run_id = runs.new_run_id(self._services)
+        self._exchange.set_confirmed(run_id, tuple(confirmed))
+
+        def work(ports: EngineerPorts) -> None:
+            runs.start_run(
+                self._services, config, workspace, request, ports, run_id=run_id, wait=True, report=self._report
+            )
+
+        return self._started(run_id, workspace, config, work)
+
+    def start_refusal(
+        self,
+        workflow_id: str,
+        template_id: str,
+        model_file: str,
+        mode: PermissionMode,
+        basis: dict[str, str],
+        confirmed: Sequence[str],
+    ) -> str:
+        """The harness's own refusal of this start in words (`runs.check_start` and the checks before it), or ""
+        when it would accept it; nothing is created."""
+        try:
+            self._checked_start(workflow_id, template_id, model_file, mode, basis)
+        except GatewayError as exc:
+            return str(exc)
+        return ""
+
+    def _checked_start(
+        self, workflow_id: str, template_id: str, model_file: str, mode: PermissionMode, basis: dict[str, str]
+    ) -> tuple[Any, Any, StartRequest]:
+        """Every refusal a start can meet, raised as `GatewayError`: the workspace, config, request and its checks."""
         try:
             workspace = runs.open_workspace(self._environ)
             config = runs.load_config(runs.resolve_config_path(None, self._environ, workspace.root))
@@ -2538,14 +2580,10 @@ class LinkedGateway(NotLinkedGateway):
             runs.check_start(self._services, config, workspace, request)
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError, TemplateInvalid, BasisInvalid) as exc:
             raise GatewayError(str(exc)) from exc
-        run_id = runs.new_run_id(self._services)
-        self._exchange.set_confirmed(run_id, tuple(confirmed))
+        return workspace, config, request
 
-        def work(ports: EngineerPorts) -> None:
-            runs.start_run(
-                self._services, config, workspace, request, ports, run_id=run_id, wait=True, report=self._report
-            )
-
+    def _started(self, run_id: str, workspace: Any, config: Any, work: Callable[[EngineerPorts], object]) -> str:
+        """Launch `work` for `run_id` and return once its journal can be read, or raise the worker's error."""
         thread = self._launch(run_id, config.engine.engineer, work)
 
         def journal_exists() -> bool:
