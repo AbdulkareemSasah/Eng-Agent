@@ -19,6 +19,9 @@ HARNESS_TESTS = frozenset(
         "test_harness_screens.py",
         "test_harness_settings.py",
         "test_harness_engineering.py",
+        "test_harness_run_actions.py",
+        "test_harness_skills.py",
+        "test_harness_providers_v1.py",
         "test_harness_projects.py",
     }
 )

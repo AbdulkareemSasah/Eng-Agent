@@ -2,9 +2,13 @@
 changes the harness does not support, refused with clear words. harness.toml read back by the harness is the oracle;
 no key ever reaches the file or the interface."""
 
+import io
+import json
 import tomllib
+import zipfile
 from collections.abc import Callable
 from contextlib import suppress
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -20,9 +24,12 @@ from eng_ui import applog
 from eng_ui.app import build_root
 from eng_ui.context import UiContext
 from eng_ui.demo import DemoGateway
+from eng_ui.demo_system import PERIOD_DAYS
+from eng_ui.engineering import Budget, BudgetPeriod, Price, TeamPreset
 from eng_ui.gateway import (
     Confirm,
     GatewayError,
+    LinkState,
     PermissionMode,
     ProviderDraft,
     ProviderKind,
@@ -209,8 +216,6 @@ def test_a_change_to_the_file_since_it_was_read_is_refused(gw: LinkedGateway, ro
         (lambda gw: gw.set_server_toolsets("csi", ("x",)), "reviewed edit to the profile"),
         (lambda gw: gw.set_server_enabled("csi", False), "no switch"),
         (lambda gw: gw.request_stop("run_x", StopMode.CANCEL), "cannot cancel"),
-        (lambda gw: gw.retry_step("run_x", "s1"), "not linked"),
-        (lambda gw: gw.take_over("run_x", "s1"), "not linked"),
         (lambda gw: gw.release_point("point", "record"), "no release exists in phase 1"),
     ],
 )
@@ -420,8 +425,11 @@ def test_argument_values_stay_out_of_every_view_and_log_before_and_after_a_revea
         for shown in (gw.servers(), gw.server("csi"), gw.settings()):
             assert HIDDEN_VALUE not in repr(shown)
         assert HIDDEN_VALUE not in applog.as_text(applog.memory().entries())
-        with pytest.raises(GatewayError):
-            diagnostics(gw)  # the linked gateway does not build the diagnostics file yet, so nothing can leak there
+        # lane 7 linked export_settings, so the diagnostics file builds: its settings.json is the export,
+        # whose server entries carry no argument value, so nothing hidden reaches it either
+        with zipfile.ZipFile(io.BytesIO(diagnostics(gw))) as bundle:
+            for name in bundle.namelist():
+                assert HIDDEN_VALUE not in bundle.read(name).decode("utf-8", errors="ignore"), name
 
     nowhere()
     [entry] = gw.servers()
@@ -621,3 +629,139 @@ async def test_a_demo_server_editor_still_offers_the_remote_transports() -> None
         await user.open(f"/connectors/{entry.name}")
         await user.should_see(LABELS["server.http"]["en"])
         await user.should_see(LABELS["server.sse"]["en"])
+
+
+# ---- lane 7: usage, prices and budget, the team refusal, offline and the settings file ------------------------------
+
+
+def test_usage_is_empty_and_says_not_recorded(gw: LinkedGateway) -> None:
+    assert gw.usage() == ()
+    assert gw.usage(run_id="any-run") == ()
+    assert gw.capabilities().usage_recorded is False
+    assert _capabilities(DemoGateway()).usage_recorded is True
+
+
+async def test_the_usage_screen_says_not_recorded_never_a_counted_zero(gw: LinkedGateway) -> None:
+    gw.set_price(Price("model_a", "model-a", 1.0, 2.0, "USD"))
+    gw.set_budget(Budget(100.0, BudgetPeriod.MONTH, 0.8, "USD"))
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/usage")
+        await user.should_see("does not record model tokens")
+        await user.should_see(marker="budget-not-recorded")
+        await user.should_not_see(marker="budget-ok")
+
+
+def test_prices_and_budget_round_trip_through_the_costs_file(gw: LinkedGateway, root: Path, store: MemoryStore) -> None:
+    assert gw.prices() == ()
+    assert gw.budget() == Budget()
+    gw.set_price(Price("model_a", "typed-model", 1.5, 3.0, "usd"))
+    [price] = gw.prices()
+    assert (price.provider, price.model, price.input_per_mtok, price.output_per_mtok, price.currency) == (
+        "model_a",
+        "model-a",  # the provider's own model, as the demo stores it, not the typed one
+        1.5,
+        3.0,
+        "USD",
+    )
+    gw.set_budget(Budget(50.0, BudgetPeriod.WEEK, 0.75, "USD"))
+    costs = root / ".eng-ui" / "costs.json"
+    assert costs.is_file()
+    assert not (root / ".eng-ui" / "costs.json.tmp").exists()
+    again = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)  # a new gateway, the same workspace
+    assert again.prices() == gw.prices()
+    assert again.budget() == gw.budget()
+    again.clear_price("model_a")
+    assert again.prices() == ()
+    assert json.loads(costs.read_text(encoding="utf-8"))["prices"] == []
+
+
+@pytest.mark.parametrize(
+    ("call", "words"),
+    [
+        (lambda gw: gw.set_price(Price("model_a", "m", -1.0, 0.0, "USD")), "0 or more per million tokens"),
+        (lambda gw: gw.set_price(Price("model_a", "m", 0.0, 0.0, "US")), "three-letter code"),
+        (lambda gw: gw.set_price(Price("nope", "m", 0.0, 0.0, "USD")), "no provider nope"),
+        (lambda gw: gw.clear_price("nope"), "no provider nope"),
+        (lambda gw: gw.set_budget(Budget(0.0)), "more than 0, or none"),
+        (lambda gw: gw.set_budget(Budget(-5.0)), "more than 0, or none"),
+        (lambda gw: gw.set_budget(Budget(None, BudgetPeriod.MONTH, 0.0)), "warn at: a share above 0"),
+        (lambda gw: gw.set_budget(Budget(None, BudgetPeriod.MONTH, 1.5)), "warn at: a share above 0"),
+    ],
+)
+def test_price_and_budget_refusals(gw: LinkedGateway, call: Callable[[LinkedGateway], object], words: str) -> None:
+    with pytest.raises(GatewayError, match=words):
+        call(gw)
+
+
+def test_price_and_budget_currencies_must_agree(gw: LinkedGateway) -> None:
+    gw.set_price(Price("model_a", "model-a", 1.0, 2.0, "USD"))
+    with pytest.raises(GatewayError, match=r"the prices are in USD: set the limit in the same currency"):
+        gw.set_budget(Budget(10.0, BudgetPeriod.MONTH, 0.8, "SAR"))
+    gw.set_budget(Budget(10.0, BudgetPeriod.MONTH, 0.8, "USD"))
+    with pytest.raises(GatewayError, match=r"the budget is in USD: price in the same currency"):
+        gw.set_price(Price("model_a", "model-a", 1.0, 2.0, "SAR"))
+
+
+def test_period_start_is_the_window_ending_now(gw: LinkedGateway) -> None:
+    for period, days in PERIOD_DAYS.items():
+        before = datetime.now(UTC)
+        start = gw.period_start(period)
+        after = datetime.now(UTC)
+        assert before - timedelta(days=days) <= start <= after - timedelta(days=days)
+
+
+def test_set_team_accepts_single_and_refuses_executors(gw: LinkedGateway) -> None:
+    gw.set_team(TeamPreset.SINGLE, (), review=True)  # a no-op
+    gw.set_team(TeamPreset.SINGLE, ("",), review=False)
+    with pytest.raises(GatewayError, match=r"phase 1 runs one model: executors are not available yet"):
+        gw.set_team(TeamPreset.SINGLE, ("model_a",), review=True)
+    with pytest.raises(GatewayError, match=r"phase 1 runs one model: executors are not available yet"):
+        gw.set_team(TeamPreset.LEADER_EXECUTOR, ("model_a",), review=True)
+    assert gw.team().preset is TeamPreset.SINGLE
+
+
+def test_set_offline_is_reported_by_connection_and_reconnect(gw: LinkedGateway) -> None:
+    assert (gw.connection().state, gw.connection().offline) == (LinkState.CONNECTED, False)
+    gw.set_offline(True)
+    assert gw.connection().offline is True
+    assert gw.reconnect().offline is True
+    with pytest.raises(GatewayError, match=r"working offline: only a provider on this computer is reached"):
+        gw.test_provider("model_a")  # the one linked method that reaches a network provider
+    gw.set_offline(False)
+    assert gw.connection().offline is False
+
+
+def test_export_import_round_trip_without_any_secret(gw: LinkedGateway, store: MemoryStore, tmp_path: Path) -> None:
+    gw.set_key("model_a", "test-only-key-value")
+    gw.save_profile("A Engineer", "")
+    gw.set_price(Price("model_a", "model-a", 1.0, 2.0, "USD"))
+    gw.set_budget(Budget(25.0, BudgetPeriod.MONTH, 0.9, "USD"))
+    exported = gw.export_settings()
+    text = json.dumps(exported)
+    assert "test-only-key-value" not in text
+    assert exported["prices"] == [
+        {"provider": "model_a", "model": "model-a", "input_per_mtok": 1.0, "output_per_mtok": 2.0, "currency": "USD"}
+    ]
+    other_root = tmp_path / "other"
+    other_root.mkdir()
+    (other_root / "harness.toml").write_text(TOML, encoding="utf-8")
+    other_store = MemoryStore()
+    other = LinkedGateway({"ENG_WORKSPACE": str(other_root)}, credentials=other_store)
+    changes = other.import_settings(json.loads(text))
+    assert "price: model_a" in changes
+    assert "spend limit" in changes
+    assert other.prices() == gw.prices()
+    assert other.budget() == gw.budget()
+    assert other.profile().name == "A Engineer"
+    assert all(p.key_stored is False for p in other.providers())  # the key was never exported
+    assert key_status(store, "model_a_key") == "key present"
+    assert key_status(other_store, "model_a_key") == "key absent"
+
+
+def test_import_surfaces_a_refusal_in_words_not_a_crash(gw: LinkedGateway) -> None:
+    data = gw.export_settings()
+    data["prices"] = [
+        {"provider": "nope", "model": "m", "input_per_mtok": 1.0, "output_per_mtok": 1.0, "currency": "USD"}
+    ]
+    with pytest.raises(GatewayError, match=r"no provider nope"):
+        gw.import_settings(data)
