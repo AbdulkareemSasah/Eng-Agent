@@ -384,13 +384,13 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "profile.unset": _l("بلا اسم", "No name"),
     "doctor.title": _l("فحص النظام", "System check"),
     "doctor.subtitle": _l(
-        "الخوادم والمزوّدون والبرامج ومساحة العمل في فحص واحد", "Servers, providers, programs and workspace at once"
+        "الخوادم والمزوّدون والبرامج ومجلد المشروع في فحص واحد", "Servers, providers, programs and the project folder at once"
     ),
     "doctor.run": _l("تشغيل الفحص", "Run the check"),
     "doctor.empty": _l("لم يُشغّل الفحص بعد", "The check has not run yet"),
     "doctor.area": _l("الجزء", "Area"),
     "doctor.detail": _l("التفاصيل", "Detail"),
-    "area.workspace": _l("مساحة العمل", "Workspace"),
+    "area.workspace": _l("مجلد المشروع", "Project folder"),
     "area.server": _l("خادم", "Server"),
     "area.provider": _l("مزوّد", "Provider"),
     "area.program": _l("البرامج", "Programs"),
@@ -410,16 +410,16 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "settings.workspace_hint": _l(
         "المجلد الذي تحفظ فيه التشغيلات والمشاريع", "The folder that keeps your runs and projects"
     ),
-    "settings.workspace_is": _l("مساحة العمل المفتوحة", "The open workspace"),
-    "settings.no_workspace": _l("لا مساحة عمل مفتوحة", "No workspace open"),
+    "settings.workspace_is": _l("مجلد المشروع المفتوح", "The open project folder"),
+    "settings.no_workspace": _l("لا مجلد مشروع مفتوح", "No project folder open"),
     "settings.folder": _l("المجلد", "Folder"),
-    "settings.open_another": _l("افتح مساحة عمل أخرى", "Open another workspace"),
+    "settings.open_another": _l("افتح مجلد مشروع آخر", "Open another project folder"),
     "settings.your_name": _l("اسمك", "Your name"),
     "settings.name_missing": _l("لم يُحدَّد بعد", "Not set yet"),
     "settings.your_name_hint": _l(
         "يظهر اسمك على كل موافقة وكل توقيع", "Your name goes on every approval and every sign-off"
     ),
-    "settings.open_path": _l("مسار مساحة عمل أخرى", "Another workspace's path"),
+    "settings.open_path": _l("مسار مجلد مشروع آخر", "Another project folder's path"),
     "settings.recent": _l("المفتوحة مؤخرًا", "Recent"),
     "settings.setup": _l("التجهيز", "Setup"),
     # ---- run setup ----------------------------------------------------------------------------------------------
