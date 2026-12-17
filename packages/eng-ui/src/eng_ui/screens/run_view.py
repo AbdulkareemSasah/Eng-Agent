@@ -167,6 +167,8 @@ def _step_row(ctx: UiContext, run_id: str, live: bool, step: StepView, refresh: 
             with ui.row().classes("items-center gap-2"):
                 ui.label(step.title).classes("eng-body text-weight-bold").mark("step-title")
                 ui.label(ctx.tr(f"state.{step.state.value}")).classes(f"eng-small {state_class}")
+                if step.server:
+                    ui.label(step.server).classes("eng-small eng-muted").mark("step-server")
             if step.detail:
                 ui.label(step.detail).classes("eng-small eng-muted")
             for warning in step.warnings:
@@ -431,6 +433,12 @@ def run_view(ctx: UiContext, run_id: str) -> None:
                 ask_card(ctx, view, refresh, compact=True)
         for question in detail.reconcile:
             _reconcile(ctx, run_id, question, refresh)
+
+        if detail.servers:
+            with ui.row().classes("w-full items-center gap-2").mark("run-servers"):
+                ui.label(ctx.tr("run.servers")).classes("eng-label eng-muted")
+                for server in detail.servers:
+                    badge(f"{server.name} · {server.adapter}", "info").mark(f"run-server-{server.name}")
 
         section(ctx.tr("col.step"))
         with card().classes("gap-0 q-py-sm"):

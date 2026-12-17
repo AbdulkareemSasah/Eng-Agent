@@ -4,7 +4,7 @@ from typing import Any
 import pytest
 
 from eng_ui.demo import DemoGateway
-from eng_ui.gateway import GatewayError, HarnessGateway, PermissionMode, RunState, StopMode
+from eng_ui.gateway import GatewayError, HarnessGateway, PermissionMode, RunServer, RunState, StopMode
 
 
 def _input_hash(gw: Any, request_id: str) -> str:
@@ -24,6 +24,22 @@ def _sign_off_hash(gw: Any, run_id: str) -> str:
 def test_demo_satisfies_the_port() -> None:
     gateway: HarnessGateway = DemoGateway()
     assert gateway.runs()
+
+
+def test_demo_runs_name_their_servers(gateway: DemoGateway) -> None:
+    waiting = gateway.run("run-demo-1")
+    assert waiting is not None
+    assert waiting.servers == (RunServer("etabs_mcp", "etabs-mcp", "etabs"),)
+    by_id = {s.step_id: s.server for s in waiting.steps}
+    assert by_id["s1"] == by_id["s3"] == "etabs_mcp"
+    assert by_id["s4"] == ""  # the approval step is no tool step
+
+    footing = gateway.run("run-demo-6")
+    assert footing is not None
+    assert footing.servers == (RunServer("etabs_mcp", "etabs-mcp", "etabs"), RunServer("safe", "safe-mcp", "safe"))
+    by_id = {s.step_id: s.server for s in footing.steps}
+    assert by_id["s6"] == "safe"  # the SAFE cross-check step
+    assert by_id["s1"] == "etabs_mcp"
 
 
 def test_demo_values_are_marked_as_demo(gateway: DemoGateway) -> None:

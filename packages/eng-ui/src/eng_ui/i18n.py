@@ -142,6 +142,7 @@ LABELS: dict[str, dict[Lang, str]] = {
     },
     "run.paused_note": {"ar": "التشغيل متوقف عند نقطة آمنة", "en": "The run is paused at a safe point"},
     "run.controls": {"ar": "التحكم", "en": "Controls"},
+    "run.servers": {"ar": "الخوادم", "en": "Servers"},
     "approval.subtitle": {
         "ar": "راجع التغييرات قبل أن تصل إلى النموذج",
         "en": "Review the changes before they reach the model",
