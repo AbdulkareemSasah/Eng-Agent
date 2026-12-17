@@ -17,14 +17,16 @@ from workflow.test_run_layer import Approvals, NoInputs
 MISSING = "run_01ARZ3NDEKTSV4RRFFQ69G5FAV"
 
 
-def _start(rig: Rig, services: runs.RunServices | None = None) -> tuple[runs.HarnessConfig, Workspace, str]:
+def _start(
+    rig: Rig, services: runs.RunServices | None = None, *, report: bool = False
+) -> tuple[runs.HarnessConfig, Workspace, str]:
     rig.workspace.mkdir(parents=True, exist_ok=True)
     environ = {"ENG_WORKSPACE": str(rig.workspace)}
     workspace = runs.open_workspace(environ)
     config = runs.load_config(runs.resolve_config_path(None, environ, workspace.root))
     request = runs.StartRequest(WORKFLOW, runs.PermissionMode.WORK_ON_COPY, runs.RunClass.TRIAL)
     engineer = runs.EngineerPorts(approvals=Approvals(approve=False), inputs=NoInputs())
-    result = runs.start_run(services or rig.deps(), config, workspace, request, engineer, report=False)
+    result = runs.start_run(services or rig.deps(), config, workspace, request, engineer, report=report)
     return config, workspace, result.outcome.run_id
 
 
@@ -36,6 +38,41 @@ def test_run_folder_is_the_folder_of_a_run_with_a_journal(tmp_path: Path) -> Non
         with pytest.raises(runs.RunRefusedError) as refused:
             runs.run_folder(workspace, missing)
         assert refused.value.kind is runs.RefusalKind.NOT_FOUND
+
+
+def test_report_path_is_where_finish_writes_the_report(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, script=completes)
+    rig.workspace.mkdir(parents=True, exist_ok=True)
+    environ = {"ENG_WORKSPACE": str(rig.workspace)}
+    workspace = runs.open_workspace(environ)
+    config = runs.load_config(runs.resolve_config_path(None, environ, workspace.root))
+    request = runs.StartRequest(WORKFLOW, runs.PermissionMode.WORK_ON_COPY, runs.RunClass.TRIAL)
+    engineer = runs.EngineerPorts(approvals=Approvals(approve=False), inputs=NoInputs())
+    result = runs.start_run(rig.deps(), config, workspace, request, engineer)  # the report is written
+    run_id = result.outcome.run_id
+    assert result.report is not None
+    assert runs.report_path(workspace, run_id) == result.report
+    assert runs.report_path(workspace, run_id).read_text(encoding="utf-8").startswith("<!doctype html>")
+
+
+def test_report_path_is_given_whether_or_not_the_report_exists(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, script=completes)
+    _, workspace, run_id = _start(rig, report=False)
+    path = runs.report_path(workspace, run_id)
+    assert not path.exists()
+    assert path.parent.parent == runs.run_folder(workspace, run_id)
+
+
+def test_report_path_refuses_no_such_run_as_run_folder_does(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, script=completes)
+    _, workspace, _ = _start(rig)
+    for missing in (MISSING, "not-a-run", "../outside"):
+        with pytest.raises(runs.RunRefusedError) as refused:
+            runs.report_path(workspace, missing)
+        assert refused.value.kind is runs.RefusalKind.NOT_FOUND
+        with pytest.raises(runs.RunRefusedError) as by_folder:
+            runs.run_folder(workspace, missing)
+        assert str(refused.value) == str(by_folder.value)
 
 
 def test_list_runs_newest_first_with_damaged_journals_named(tmp_path: Path) -> None:
