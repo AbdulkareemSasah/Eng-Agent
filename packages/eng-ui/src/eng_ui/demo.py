@@ -117,6 +117,35 @@ _SAFE_SERVER = RunServer("safe", "safe-mcp", "safe")
 _STEP_TITLES = ("Read model", "Plan changes", "Dry run", "Approval", "Apply", "Read back", "Report")
 _DESIGN_TITLES = ("Read model", "Read forces", "Design", "Check", "Report")
 _FOOTING_TITLES = ("Read model", "Read reactions", "Size and check", "Fix", "Check again", "SAFE cross-check", "Report")
+# The demo steps' titles in both languages, as a workflow declares them for a linked run (decided for v1).
+_STEP_TITLES_AR = {
+    "Read model": "قراءة النموذج",
+    "Plan changes": "إعداد مجموعة التعديلات",
+    "Dry run": "تشغيل تجريبي",
+    "Approval": "اعتماد مجموعة التعديلات",
+    "Apply": "تطبيق مجموعة التعديلات",
+    "Read back": "القراءة الراجعة",
+    "Report": "التقرير",
+    "Read forces": "قراءة القوى",
+    "Design": "التصميم",
+    "Check": "الفحص",
+    "Read reactions": "قراءة ردود الأفعال",
+    "Size and check": "تحديد الأبعاد والفحص",
+    "Fix": "المعالجة",
+    "Check again": "إعادة الفحص",
+    "SAFE cross-check": "التحقق المقابل في SAFE",
+}
+
+
+def _titled(detail: RunDetail) -> RunDetail:
+    """The run with each step's English and Arabic title; a step not in the table keeps only its identifier."""
+    steps = tuple(
+        replace(step, title_en=step.title, title_ar=_STEP_TITLES_AR[step.title])
+        if step.title in _STEP_TITLES_AR
+        else step
+        for step in detail.steps
+    )
+    return replace(detail, steps=steps)
 
 
 def _sha(text: str) -> str:
@@ -619,9 +648,11 @@ class DemoGateway(DemoSystem):
         if moved is not None and time.monotonic() - moved >= LIVE_SECONDS:
             self.advance(run_id)
         d = self._details.get(run_id)
-        if d is None or not d.awaiting_sign_off:
-            return d
-        return replace(d, sign_off_sha256=_shown_hash(run_id, d.checks))
+        if d is None:
+            return None
+        if not d.awaiting_sign_off:
+            return _titled(d)
+        return _titled(replace(d, sign_off_sha256=_shown_hash(run_id, d.checks)))
 
     def previews(self, run_id: str | None = None) -> Sequence[PreviewSummary]:
         found = [p.summary for p in self._previews.values() if run_id is None or p.summary.run_id == run_id]

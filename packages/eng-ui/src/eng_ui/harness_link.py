@@ -313,7 +313,8 @@ def _unreadable(folder: Path, run_id: str, error: str) -> RunSummary:
     )
 
 
-def _step(step: StepView, server: str = "") -> ScreenStep:
+def _step(step: StepView, server: str = "", workflow: str = "") -> ScreenStep:
+    titled = runs.step_title(workflow, step.kind, step.name)  # copied from the workflow's declaration, never generated
     return ScreenStep(
         step_id=f"{step.path}#{step.attempt}" if step.attempt > 1 else step.path,
         title=step.name,
@@ -322,6 +323,8 @@ def _step(step: StepView, server: str = "") -> ScreenStep:
         detail=step.error.message if step.error is not None else "",
         result=step.result_ref or "",
         server=server,
+        title_en=titled.en if titled is not None else "",
+        title_ar=titled.ar if titled is not None else "",
     )
 
 
@@ -1721,6 +1724,7 @@ class LinkedGateway(NotLinkedGateway):
                     server=_server_name_for_host_key(step_host_keys[(s.path, s.attempt)], sections)
                     if (s.path, s.attempt) in step_host_keys
                     else "",
+                    workflow=view.workflow,
                 )
                 for s in steps
                 if not s.inserted

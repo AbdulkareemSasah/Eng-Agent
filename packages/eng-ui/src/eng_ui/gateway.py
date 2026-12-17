@@ -219,6 +219,8 @@ class StepView:
     checks: tuple[Check, ...] = ()
     thoughts: tuple[Thought, ...] = ()
     server: str = ""  # the [servers.<name>] section that served a tool step; "" for a step no server served
+    title_en: str = ""  # the workflow's readable title of the step, copied from the harness; "" when none is declared
+    title_ar: str = ""
 
 
 @dataclass(frozen=True)
