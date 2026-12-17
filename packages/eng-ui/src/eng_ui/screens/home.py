@@ -8,7 +8,7 @@ from nicegui import ui
 
 from eng_ui import project_folders
 from eng_ui.context import UiContext
-from eng_ui.gateway import RunSummary
+from eng_ui.gateway import GatewayError, RunSummary
 from eng_ui.projects import FileKind, ProjectView
 from eng_ui.screens._common import (
     ButtonKind,
@@ -85,7 +85,7 @@ def _new_run_card(ctx: UiContext, active: ProjectView | None) -> None:
         ).mark("home-continue")
 
 
-def _workspace_fallback(ctx: UiContext) -> None:
+def workspace_fallback(ctx: UiContext) -> None:
     """One plain line when this project's runs are kept in the app's data folder (the harness refused its
     ``.eng`` folder as a workspace), naming the harness's reason."""
     reason = ctx.gateway.workspace_fallback_reason()
@@ -93,7 +93,7 @@ def _workspace_fallback(ctx: UiContext) -> None:
         note(ctx.tr("home.workspace_fallback", reason=reason), kind="warn").mark("home-workspace-fallback")
 
 
-def _import_card(ctx: UiContext, active: ProjectView | None) -> None:
+def import_card(ctx: UiContext, active: ProjectView | None) -> None:
     """The one-time offer to import an existing ``harness.toml`` into the app's own configuration.
 
     Shown only on the harness gateway with the app's data folder named in the environ, while that file holds
@@ -267,6 +267,17 @@ def _runs_strip(ctx: UiContext, runs: list[RunSummary]) -> None:
     open_rows(grid, "title", lambda row: ui.navigate.to(f"/runs/{row['run_id']}"))
 
 
+def project_notes(ctx: UiContext) -> None:
+    """The project's one-line workspace fallback and its one-time import offer, for the first surface (the
+    conversation) as well as Home; a refused read draws nothing here, so the page below still draws."""
+    try:
+        active = ctx.gateway.active_project()
+    except GatewayError:
+        return
+    workspace_fallback(ctx)
+    import_card(ctx, active)
+
+
 def home(ctx: UiContext) -> None:
     gw = ctx.gateway
     runs = list(gw.runs())
@@ -277,8 +288,8 @@ def home(ctx: UiContext) -> None:
 
     active = gw.active_project()
     _project_banner(ctx, active)
-    _workspace_fallback(ctx)
-    _import_card(ctx, active)
+    workspace_fallback(ctx)
+    import_card(ctx, active)
 
     waiting = [r for r in runs if r.pending]
     stopped = [r for r in runs if (d := gw.run(r.run_id)) is not None and d.reconcile]

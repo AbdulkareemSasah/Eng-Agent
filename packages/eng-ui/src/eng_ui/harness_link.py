@@ -29,7 +29,7 @@ from eng_contract.canonical import payload_sha256
 from eng_contract.kinds.basis import DesignBasis
 from eng_contract.kinds.issues import ModelCheck
 from eng_contract.kinds.verdicts import VerdictSet
-from eng_harness import answers, doctor, providers, runs, server_probe, settings
+from eng_harness import agent, answers, doctor, providers, runs, server_probe, settings
 from eng_harness.basis import (
     BasisInvalid,
     BasisSetupAnswer,
@@ -108,6 +108,7 @@ from eng_ui.gateway import (
     PROGRAM_ADAPTERS,
     SERVER_ADAPTERS,
     AboutView,
+    AgentReply,
     ApprovalView,
     AuditEntry,
     BasisSection,
@@ -149,6 +150,7 @@ from eng_ui.gateway import (
     ServerStatus,
     ServerTool,
     SettingsView,
+    SetupQuestion,
     SetupState,
     ShownItem,
     StepState,
@@ -159,10 +161,10 @@ from eng_ui.gateway import (
 )
 from eng_ui.gateway import Check as SignOffCheck
 from eng_ui.gateway import StepView as ScreenStep
+from eng_ui.gateway import Suggestion as SetupSuggestion
 from eng_ui.gateway import Verdict as CheckVerdict
 from eng_ui.not_linked import NotLinkedGateway
 from eng_ui.projects import ProjectFile, ProjectView
-from eng_ui.proposals import fixed_proposal, model_files_in
 from eng_ui.skills import NAME, SKILL_FILE, SkillLoad, SkillRole, SkillSourceKind, SkillView, parse, read_text
 from eng_ui.version import app_version
 
@@ -1536,6 +1538,27 @@ class _WorkspaceSkills(SkillStore):
 
     def skill_loads(self, run_id: str | None = None, skill: str | None = None) -> Sequence[SkillLoad]:
         return ()  # the harness does not load skills into a run yet, so none is recorded
+
+
+def _proposal_view(proposal: runs.RunSetupProposal) -> RunProposal:
+    """The harness's run setup proposal as the conversation's record; only the unanswered questions are asked."""
+    return RunProposal(
+        understood=proposal.understood,
+        workflow_id=proposal.workflow,
+        template_id=proposal.template,
+        questions=tuple(
+            SetupQuestion(
+                key=q.key,
+                prompt=q.prompt,
+                suggestions=tuple(SetupSuggestion(s.value, s.label, s.source) for s in q.suggestions),
+                answer=q.answer,
+            )
+            for q in proposal.questions
+            if not q.answer  # the screen asks only what is still unknown
+        ),
+        by_model=proposal.by_model,
+        model_note=proposal.note,
+    )
 
 
 class LinkedGateway(NotLinkedGateway):
@@ -3257,23 +3280,74 @@ class LinkedGateway(NotLinkedGateway):
         return self._started(run_id, workspace, config, work)
 
     def propose_run(self, text: str, answers: Mapping[str, str]) -> RunProposal:
-        """The app's fixed questions over this project's model files; lane 22 replaces it with the harness's
-        language-model reading (runs.propose_run_setup) and the project's last run."""
+        """The harness's reading of the message (runs.propose_run_setup, lane 22): the workflow and the questions
+        still unanswered, each with suggestions from the project folder, the last run, the template and a trial; the
+        language-model role reads the message when one is set up, else the questions are asked in full."""
         project = self.active_project()
-        files = [f.path for f in project.models()] if project is not None else []
-        if project is not None:
-            files += [f for f in model_files_in(project.folder) if f not in files]
-        return fixed_proposal(
-            answers,
-            workflows=self.workflows(),
-            model_files=files,
-            last=self.last_run(answers.get("workflow", "")),
-            modes=self.run_modes(),
-            model_note="the language-model reading is not linked yet",
+        try:
+            workspace = runs.open_workspace(self._environ)
+            proposal = runs.propose_run_setup(
+                self._services, self._harness_config(), workspace, text, dict(answers),
+                project_folder=Path(project.folder) if project is not None else None,
+            )  # fmt: skip
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        return _proposal_view(proposal)
+
+    def converse(self, conversation_id: str, text: str) -> AgentReply:
+        """The harness's agent turn (eng_harness.agent.converse, lane 22): the reply in its fixed order, every number
+        sourced, what it read and at which level; the harness refuses a reply its records do not hold."""
+        project = self.active_project()
+        if project is None:
+            raise GatewayError("open a project folder first")
+        try:
+            workspace = runs.open_workspace(self._environ)
+            turn = agent.converse(
+                self._services, self._harness_config(), workspace, Path(project.folder), conversation_id, text
+            )
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        return AgentReply(
+            understood=chr(10).join(part for part in (turn.understood, turn.note) if part),
+            result=turn.result,
+            sources=tuple(turn.sources),
+            needs=tuple(turn.needs),
+            wrote=tuple(turn.wrote),
+            next_step=turn.next_step,
+            proposal=_proposal_view(turn.proposal) if turn.proposal is not None else None,
+            unread=tuple(turn.unread),
+            read=tuple(turn.read),
         )
 
+    def deliver(self, draft_name: str, target: str) -> str:
+        """agent.deliver: the one write into the engineer's folder, on his action; a replace or a target outside the
+        folder or inside .eng is refused in words."""
+        project = self.active_project()
+        if project is None:
+            raise GatewayError("open a project folder first")
+        try:
+            written = agent.deliver(Path(project.folder), draft_name, target)
+        except agent.ReadRefusedError as exc:
+            raise GatewayError(str(exc)) from exc
+        return str(written)
+
     def last_run(self, workflow_id: str = "") -> LastRun | None:
-        return None  # the harness's last-run read is lane 22's (runs.last_run_settings)
+        """This project's last run of `workflow_id` (any workflow when empty), read from its journal."""
+        try:
+            last = runs.last_run_settings(self._services, runs.open_workspace(self._environ), workflow_id)
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        if last is None:
+            return None
+        return LastRun(
+            run_id=last.run_id,
+            workflow_id=last.workflow,
+            template_id=last.template,
+            model_file=last.model_file,
+            mode=PermissionMode(last.mode) if last.mode in {m.value for m in PermissionMode} else None,
+            basis=dict(last.basis),
+            ended_at=_when(last.ended_at) if last.ended_at else None,
+        )
 
     def start_refusal(
         self,

@@ -15,6 +15,7 @@ from eng_ui.screens._common import (
     card,
     details,
     empty,
+    engineer_field,
     field_pair,
     mono,
     note,
@@ -54,29 +55,6 @@ def _shown_preview(ctx: UiContext, view: ApprovalView, *, show_title: bool = Fal
 
 def _results_link(ctx: UiContext, run_id: str) -> None:
     ui.link(ctx.tr("results.title"), f"/runs/{run_id}").classes("eng-body")
-
-
-def _engineer_input(ctx: UiContext) -> ui.input:
-    """Who answers: shown as read-only attribution with a small 'change' link that opens the field; with no name
-    known yet, the field itself."""
-    name = ctx.engineer_name
-    attribution = ui.row().classes("items-center gap-2").mark("engineer-attribution")
-    field = ui.input(ctx.tr("engineer"), value=name).props("outlined").classes("w-full max-w-sm").mark("engineer")
-    if not name:
-        attribution.set_visibility(False)
-        return field
-    field.set_visibility(False)
-
-    def open_field() -> None:
-        attribution.set_visibility(False)
-        field.set_visibility(True)
-
-    with attribution:
-        ui.label(ctx.tr("answer.as", name=name)).classes("eng-body")
-        ui.button(ctx.tr("answer.change"), on_click=open_field).props("flat dense no-caps size=sm").classes(
-            "eng-small"
-        ).mark("engineer-change")
-    return field
 
 
 def approval_summary(ctx: UiContext, view: ApprovalView) -> None:
@@ -172,16 +150,20 @@ def approval_answer(
     an optional reason. ``on_done`` runs once the gateway accepted the answer. Used by the approval page and by the
     approval card in the conversation."""
     gw = ctx.gateway
-    with (
-        card(raised=not compact)
-        .classes("max-w-2xl" + (" gap-2" if compact else ""))
-        .mark(f"approval-answer-{view.request_id}")
-    ):
-        engineer = _engineer_input(ctx)
+    box = ui.column().classes("w-full gap-2") if compact else card(raised=True).classes("max-w-2xl")
+    with box.mark(f"approval-answer-{view.request_id}"):  # compact: inside the reply's own card, no second box
+        engineer = engineer_field(ctx)
         reason = ui.textarea(ctx.tr("approval.reason")).props("outlined autogrow" + (" dense" if compact else ""))
         reason.classes("w-full").mark(f"approval-reason-{view.request_id}")
+        if compact:  # a prompt: the reason opens only when the engineer rejects
+            reason.set_visibility(False)
 
         def answer(approve: bool) -> None:
+            if not approve and compact and not reason.visible:
+                reason.set_visibility(True)
+                reason.run_method("focus")
+                ui.notify(ctx.tr("approval.reason_first"))
+                return
             try:
                 gw.answer_approval(
                     view.request_id,
@@ -198,12 +180,13 @@ def approval_answer(
             on_done()
 
         with ui.row().classes("gap-2"):
-            button(ctx.tr("approval.approve"), kind="primary", icon="check", on_click=lambda: answer(True)).mark(
-                f"approve-{view.request_id}"
-            )
-            button(ctx.tr("approval.reject"), kind="danger-outline", icon="close", on_click=lambda: answer(False)).mark(
-                f"reject-{view.request_id}"
-            )
+            button(
+                ctx.tr("approval.approve"), kind="primary", icon="check", small=compact, on_click=lambda: answer(True)
+            ).mark(f"approve-{view.request_id}")
+            button(
+                ctx.tr("approval.reject"), kind="danger-outline", icon="close", small=compact,
+                on_click=lambda: answer(False),
+            ).mark(f"reject-{view.request_id}")  # fmt: skip
 
 
 def sign_off(ctx: UiContext, run_id: str) -> None:
@@ -266,7 +249,7 @@ def sign_off_form(
                 .classes("w-full")
                 .mark(f"reason-{c.check_id}")
             )
-        engineer = _engineer_input(ctx)
+        engineer = engineer_field(ctx)
         ui.label(ctx.tr("signoff.draft_note")).classes("eng-small eng-subtle")
 
         def sign() -> None:

@@ -66,3 +66,12 @@ def test_the_demo_proposes_the_fixed_questions_with_its_project_files() -> None:
     assert p.model_note
     assert [q.key for q in p.questions] == list(SETUP_KEYS)
     assert gw.last_run() is not None
+
+
+def test_the_demo_delivers_nothing_into_the_project_folder() -> None:
+    import pytest
+
+    from eng_ui.gateway import GatewayError
+
+    with pytest.raises(GatewayError, match="not linked"):
+        DemoGateway().deliver("calc-note.html", "calc-note.html")

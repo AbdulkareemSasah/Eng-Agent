@@ -18,11 +18,13 @@ from nicegui import ui
 
 from eng_ui import applog, hosts, project_folders, theme
 from eng_ui.context import UiContext
+from eng_ui.conversations import ConversationStore
 from eng_ui.demo import DemoGateway
 from eng_ui.gateway import ConnState, HarnessGateway, LinkState, RunSummary
 from eng_ui.gateways import GATEWAYS, GatewayUnavailableError, select_gateway
 from eng_ui.i18n import LANGS, Lang, direction
 from eng_ui.launch import choose_start
+from eng_ui.project_folders import app_data_folder
 from eng_ui.screens._common import (
     act,
     act_busy,
@@ -38,9 +40,10 @@ from eng_ui.screens._common import (
 from eng_ui.screens.approval import approval, sign_off
 from eng_ui.screens.audit import audit
 from eng_ui.screens.connectors import connector, connector_new, connectors
+from eng_ui.screens.conversation import conversation_new, conversation_page
 from eng_ui.screens.decisions import decisions
 from eng_ui.screens.ecosystem import ecosystem
-from eng_ui.screens.home import home
+from eng_ui.screens.home import home, project_notes
 from eng_ui.screens.input_request import input_request
 from eng_ui.screens.maintenance import about_page, logs_page
 from eng_ui.screens.notifications import SCRIPT as NOTIFY_SCRIPT
@@ -65,7 +68,9 @@ _log = applog.logger("app")
 
 # Each route's own title key, for the neutral line a not-linked part shows; a route with no title names itself.
 _SCREEN_TITLES: dict[str, str] = {
-    "/": "nav.home",
+    "/": "conv.title",
+    "/c/{conversation_id}": "conv.title",
+    "/home": "nav.home",
     "/projects": "projects.title",
     "/projects/new": "projects.new",
     "/projects/{project_id}": "projects.title",
@@ -132,17 +137,20 @@ def guarded(builder: Callable[..., None], route: str = "") -> Callable[..., None
 
 
 def home_or_start(ctx: UiContext) -> None:
-    """Home, unless the start plan is still ``ask``: then the first screen (``/start``) comes first, until the
-    engineer chooses a project folder there."""
+    """The conversation (owner's order of 2026-12-17), unless the start plan is still ``ask``: then the first screen
+    (``/start``) comes first, until the engineer chooses a project folder."""
     if ctx.start_pending:
         ui.navigate.to("/start")
         return
-    home(ctx)
+    project_notes(ctx)  # the fallback line and the one-time import offer, seen on the first surface
+    conversation_new(ctx)
 
 
 SCREENS: dict[str, Callable[..., None]] = {
     "/": home_or_start,
     "/start": start_screen,
+    "/c/{conversation_id}": conversation_page,
+    "/home": home,
     "/projects": projects_page,
     "/projects/new": project_new,
     "/projects/{project_id}": project_page,
@@ -178,7 +186,6 @@ SCREENS: dict[str, Callable[..., None]] = {
     "/about": about_page,
 }
 _NAV = (  # level 1: what an engineer uses daily (label, path, icon); everything that configures is under Settings
-    ("nav.home", "/", "home"),
     ("projects.title", "/projects", "folder_special"),
     ("results.title", "/results", "photo_library"),
 )
@@ -321,6 +328,26 @@ def _run_item(ctx: UiContext, run: RunSummary, current: str) -> None:
                 ui.label(ctx.tr(f"state.{run.state.value}")).classes("eng-small eng-muted")
 
 
+def _conversation_item(ctx: UiContext, conversation_id: str, title: str, run: RunSummary | None, current: str) -> None:
+    """One conversation in the side bar: what was asked, and its run's state when it started one."""
+    path = f"/c/{conversation_id}"
+    with clickable(
+        ui.column()
+        .classes("eng-session w-full gap-1" + (" is-active" if _active(path, current) else ""))
+        .mark(f"conv-item-{conversation_id}"),
+        go(path),
+    ):
+        ui.label(title).classes("eng-body ellipsis")
+        if run is not None:
+            with ui.row().classes("items-center gap-2 no-wrap"):
+                if run.pending:
+                    ui.element("span").classes("eng-dot is-waiting")
+                    ui.label(ctx.tr("home.pending_count", n=run.pending)).classes("eng-small eng-muted")
+                else:
+                    ui.element("span").classes(f"eng-dot is-{run.state.value}")
+                    ui.label(ctx.tr(f"state.{run.state.value}")).classes("eng-small eng-muted")
+
+
 def _sidebar(ctx: UiContext, current: str) -> None:
     """Start-side bar, as in the desktop agent apps: the one primary action, the few daily places, the runs (those
     waiting on the engineer first), and one Settings entry at the foot. Everything that configures is in Settings."""
@@ -330,24 +357,27 @@ def _sidebar(ctx: UiContext, current: str) -> None:
         with ui.column().classes("gap-0"):
             ui.label(ctx.tr("app.brand")).classes("eng-h2")
             ui.label(ctx.tr("app.title")).classes("eng-small eng-muted")
-    button(ctx.tr("nav.new_run"), kind="primary", icon="add", on_click=go("/runs/new")).classes("w-full eng-new-run")
+    button(ctx.tr("conv.new"), kind="primary", icon="add", on_click=go("/")).classes("w-full eng-new-run").mark(
+        "conv-new"
+    )
     with ui.column().classes("w-full gap-1 q-mt-md"):
         for key, path, icon in _NAV:
             _nav_item(ctx, key, path, icon, active=_active(path, current) and not in_settings(current))
 
-    runs = list(gw.runs())
-    waiting = [r for r in runs if r.pending]
-    recent = [r for r in runs if not r.pending][:RECENT_RUNS]
+    runs = {r.run_id: r for r in gw.runs()}
+    conversations = ctx.conversations.all()
+    in_threads = {c.run_id for c in conversations if c.run_id}
+    waiting = [r for r in runs.values() if r.pending and r.run_id not in in_threads]  # runs started elsewhere
     with ui.column().classes("w-full gap-1 col eng-side-runs"):
         if waiting:
             ui.label(ctx.tr("home.pending")).classes("eng-label eng-section")
             for r in waiting:
                 _run_item(ctx, r, current)
         ui.label(ctx.tr("nav.recent")).classes("eng-label eng-section")
-        if not recent and not waiting:
-            ui.label(ctx.tr("nav.no_runs")).classes("eng-small eng-subtle q-px-sm")
-        for r in recent:
-            _run_item(ctx, r, current)
+        if not conversations and not waiting:
+            ui.label(ctx.tr("conv.none")).classes("eng-small eng-subtle q-px-sm")
+        for c in conversations[: RECENT_RUNS * 2]:
+            _conversation_item(ctx, c.conversation_id, c.title, runs.get(c.run_id), current)
 
     ui.element("div").classes("eng-rule w-full")
     _nav_item(ctx, "nav.settings", "/settings", "settings", active=in_settings(current), marker="nav-settings")
@@ -431,10 +461,13 @@ def _top_bar(
 def work_to_open(ctx: UiContext) -> str:
     """Where the app opens, as the agent desktop apps do: the run waiting on the engineer, else the latest run, else
     Home (an empty string)."""
-    runs = list(ctx.gateway.runs())
-    waiting = [r for r in runs if r.pending]
-    pick = waiting[0] if waiting else (runs[0] if runs else None)
-    return f"/runs/{pick.run_id}" if pick is not None else ""
+    runs = {r.run_id: r for r in ctx.gateway.runs()}
+    for conv in ctx.conversations.all():  # the conversation whose run waits on the engineer
+        run = runs.get(conv.run_id)
+        if run is not None and run.pending:
+            return f"/c/{conv.conversation_id}"
+    waiting = [r for r in runs.values() if r.pending]
+    return f"/runs/{waiting[0].run_id}" if waiting else ""  # else the conversation box
 
 
 def _status_chip(ctx: UiContext, refresh: Callable[[], object]) -> None:
@@ -671,6 +704,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         environ=start_environ,
         start_pending=plan.gateway == "ask",
         open_on_work=plan.gateway != "ask",
+        conversations=ConversationStore(app_data_folder(os.environ) / "conversations.json"),
     )
     token = new_token()
     nicegui_app.add_middleware(LaunchTokenMiddleware, token=token)

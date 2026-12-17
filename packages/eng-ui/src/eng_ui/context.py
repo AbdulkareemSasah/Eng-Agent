@@ -6,6 +6,7 @@ import os
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 
+from eng_ui.conversations import ConversationStore
 from eng_ui.gateway import HarnessGateway
 from eng_ui.i18n import Lang, t
 
@@ -37,6 +38,7 @@ class UiContext:
     # linking does not change while the app runs.
     served: dict[str, bool] = field(default_factory=dict)
     open_on_work: bool = False  # the app's first window opens on the waiting or latest run instead of Home
+    conversations: ConversationStore = field(default_factory=ConversationStore)  # in memory unless main() sets a file
 
     @property
     def effective_environ(self) -> Mapping[str, str]:
