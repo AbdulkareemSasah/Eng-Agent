@@ -674,6 +674,7 @@ class Capabilities:
     check_all_servers: bool
     enable_servers: bool
     remote_servers: bool
+    usage_recorded: bool = True  # False when the gateway records no model token counts (the harness, lane 7)
 
 
 @dataclass(frozen=True)

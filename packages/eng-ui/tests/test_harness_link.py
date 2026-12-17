@@ -62,8 +62,7 @@ def test_workflows_come_from_the_shipped_registry() -> None:
 
 def test_what_is_not_linked_yet_says_so() -> None:
     gw = LinkedGateway()
-    with pytest.raises(GatewayError, match=r"usage: not linked to the harness yet"):
-        gw.usage()
+    assert gw.usage() == ()  # lane 7: empty, and the screens say "not recorded" (capabilities().usage_recorded)
     # answer_reconcile is linked as a refusal in words (the harness asks it on the question card)
     with pytest.raises(GatewayError, match=r"question card"):
         gw.answer_reconcile("run-1", "s1", applied=True, engineer="eng")
