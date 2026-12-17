@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from eng_harness.decisions._points import DecisionDefinitionError, DecisionPoint, Label, Refs, decision_point
-from eng_harness.decisions._policy import DecisionPolicy
+from eng_harness.decisions._policy import DecisionPolicy, PointPolicyOverride
 from eng_harness.decisions._rules import Rationale, Rule, RuleBasis, rule
 
 __all__ = [
@@ -16,6 +16,7 @@ __all__ = [
     "DecisionPolicy",
     "Label",
     "Pick",
+    "PointPolicyOverride",
     "Rationale",
     "Refs",
     "Rule",

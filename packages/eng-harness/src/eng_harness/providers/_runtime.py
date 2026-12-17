@@ -13,7 +13,7 @@ from eng_contract.store import Workspace
 from pydantic import BaseModel, ConfigDict, JsonValue
 
 from eng_harness.decisions import _points
-from eng_harness.decisions._policy import DecisionSettings, ShadowRelease
+from eng_harness.decisions._policy import DecisionSettings, ShadowRelease, stricter_policy
 from eng_harness.decisions.evaluation import EvalStore, ReleaseFinding, verify_releases
 from eng_harness.decisions.interfaces import DecisionProvider, LLMProvider, ProviderInfo
 from eng_harness.decisions.types import DecisionPolicy
@@ -49,10 +49,14 @@ def _verified_releases(
     if build.llm is not None:
         infos["llm"] = build.llm.info
     versions = {point.name: point.version for point in _points.discover().points}
+    effective = {
+        name: stricter_policy(policies.get(name, DecisionPolicy()), settings.point_policies.get(name))
+        for name in settings.shadow_released
+    }
     clock = SystemClock()
     store = EvalStore(workspace.root, clock, SystemIdSource(clock))
     try:
-        verified = verify_releases(settings, store, infos, policies, point_versions=versions)
+        verified = verify_releases(settings, store, infos, effective, point_versions=versions)
     finally:
         store.close()
     return dict(verified.releases), list(verified.findings)

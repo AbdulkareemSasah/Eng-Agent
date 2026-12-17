@@ -769,6 +769,16 @@ class DemoSystem:
             raise GatewayError("minimum confidence: from 0.85 to 1.0; it can be raised, never lowered (12 section 6)")
         if policy.timeout_ms_model < 1 or policy.timeout_ms_llm < 1:
             raise GatewayError("timeouts: 1 millisecond or more")
+        # Stricter only (lane 18 D3), as the linked gateway refuses through the harness writer: a tier may be
+        # turned off, never on; the engineer may be required, never un-required; confidence may only rise.
+        if policy.model and not old.model:
+            raise GatewayError("a policy override can only make the point stricter: the decision model tier is off")
+        if policy.llm and not old.llm:
+            raise GatewayError("a policy override can only make the point stricter: the LLM tier is off")
+        if not policy.require_engineer and old.require_engineer:
+            raise GatewayError("a policy override can only make the point stricter: the engineer always decides")
+        if policy.min_confidence < old.min_confidence:
+            raise GatewayError("minimum confidence: from 0.85 to 1.0; it can be raised, never lowered (12 section 6)")
         self._points[policy.point] = replace(
             policy, title=old.title, workflow=old.workflow, released=old.released, evaluation=old.evaluation
         )

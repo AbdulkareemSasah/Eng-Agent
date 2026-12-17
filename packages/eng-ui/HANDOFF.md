@@ -292,7 +292,7 @@ Before your first run, mind this:
 
 ## The linked gateway, method by method
 
-87 served, 8 refused in words, 3 not linked (of 98); the item is docs/linking.md's.
+90 served, 7 refused in words, 1 not linked (of 98); the item is docs/linking.md's.
 
 | Method | Item | Linked | Note |
 |---|---|---|---|
@@ -355,9 +355,9 @@ Before your first run, mind this:
 | `decisions` | 4 | served | shows `decisions.wire_not_built` when linked (`decision_wire_built` is False) |
 | `assign_role` | 4 | served | moves a provider to a free role; a taken role, or a language model without a token limit, refused in words |
 | `set_local_only` | 4 | served |  |
-| `set_point_policy` | 4 | not linked | no field in harness.toml: policies live in the workflows |
-| `release_point` | 4 | refused in words |  |
-| `return_to_shadow` | 4 | not linked |  |
+| `set_point_policy` | 4 | served | a stricter-only override in `[decisions.point_policies]` over the workflow's policy; a looser one is refused in words |
+| `release_point` | 4 | served | basis `owner` with the engineer's written record at the point's current version; verified again at each run |
+| `return_to_shadow` | 4 | served | removes the point's release entry |
 | `run_engineering` | 13 | served | kinds with a payload model, copied; absent kinds absent; statuses as given |
 | `restore_revision` | 14 | refused in words | writes the model file; no public harness call |
 | `usage` | 15 | served | always empty; the harness records no model tokens, and the screens say "not recorded" |
@@ -411,6 +411,21 @@ Lane 22 choices: the decision model's wire format and readable step titles.
 - Decision model's reason: the reason a decision model gives is kept on its shadow suggestion in the decision record
   (an optional `reason`, absent from older records and left out when there is none), cut to 500 characters, and shown
   in the ask card's shadow box. It is evidence only and never answers for the engineer.
+
+Lane 18 (D3) choices (the decision points on `/decisions`); three lines each, the owner may reverse any of them.
+
+- Release basis: `release_point` writes `[decisions.shadow_released.<point>]` with basis `owner` and the point's
+  current version, through `eng_harness.settings.save_shadow_release`, and `return_to_shadow` removes the entry.
+- Written record: the engineer's reason is kept with the release, and a blank record is refused in words, in the
+  linked gateway, in the demo gateway and in the settings writer alike.
+- Verification still applies: the existing release verification runs at each run assembly, so a release that no
+  longer matches (a moved point version, a blanked record) is dropped and the point stays in shadow.
+- Stricter-only override: `[decisions.point_policies.<point>]` merges onto the workflow's policy in the stricter
+  direction only: `require_engineer` false to true, a tier (`model`, `llm`) off, `min_confidence` only up.
+- Looser is refused or ignored: the writer refuses a looser override in words when it is written; one found in a
+  hand-edited file is ignored with a warning when the engine asks the point, and the workflow's policy stands.
+- Bounds stay: `min_confidence` keeps its [0.85, 1.0] bounds and the timeouts may change only within theirs (1 ms
+  or more); the `/decisions` controls offer only the stricter choices, and the demo gateway refuses the same way.
 
 Lane 7 choices (the simplest way that works); three lines each, the owner may reverse any of them.
 

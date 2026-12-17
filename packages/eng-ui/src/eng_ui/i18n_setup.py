@@ -291,6 +291,16 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "decisions.release": _l("إطلاق", "Release"),
     "decisions.record_shown": _l("أُطلقت بالسجل: {record}", "Released by record: {record}"),
     "decisions.to_shadow": _l("إعادتها إلى الظل", "Return to shadow"),
+    "decisions.shadow_suggestion": _l(
+        "حتى تُطلق هذه النقطة، تُعرض إجابة النموذج اقتراحًا في الظل فقط ويقرر المهندس",
+        "Until this point is released, a model's answer is shown as a shadow suggestion only and the engineer decides",
+    ),
+    "decisions.stricter_hint": _l(
+        "لا يمكن لتغييرات السياسة إلا أن تجعل هذه النقطة أكثر تشددًا: يمكن إيقاف طبقة نموذج، ويمكن اشتراط المهندس، "
+        "ولا يمكن إلا رفع أدنى ثقة",
+        "Policy changes can only make this point stricter: a model tier can be turned off, the engineer can be "
+        "required, and the minimum confidence can only rise",
+    ),
     "reason.too_few_cases": _l("حالات أقل من 50", "Fewer than 50 cases"),
     "reason.low_agreement": _l("توافق أقل من 0.95", "Agreement below 0.95"),
     "reason.calibration_not_evaluated": _l("المعايرة لم تُقيَّم بعد", "Calibration not evaluated yet"),

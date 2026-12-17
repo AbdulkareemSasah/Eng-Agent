@@ -6,7 +6,14 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from eng_harness.decisions._policy import DecisionPolicy, DecisionSettings, ShadowRelease
+from eng_harness.decisions._policy import (
+    DecisionPolicy,
+    DecisionSettings,
+    PointPolicyOverride,
+    ShadowRelease,
+    looser_fields,
+    stricter_policy,
+)
 from eng_harness.decisions.types import DecisionDefinitionError, Label, Pick, Rationale
 
 GOLDEN = Path(__file__).resolve().parents[2] / "data" / "golden" / "decision_policy_defaults.json"
@@ -49,6 +56,7 @@ def test_settings_defaults_and_frozen() -> None:
     assert settings.sensitive_values == ()
     assert settings.extra_denied_tokens == ()
     assert dict(settings.shadow_released) == {}
+    assert dict(settings.point_policies) == {}
     with pytest.raises(ValidationError):
         settings.max_options = 5
     with pytest.raises(ValidationError):
@@ -68,6 +76,35 @@ def test_shadow_release_rules() -> None:
         ShadowRelease(point_version=1, basis="evaluation", record="")
     settings = DecisionSettings(shadow_released={"p": release})
     assert settings.shadow_released["p"] == release
+
+
+def test_override_defaults_to_unset_and_keeps_the_policy_bounds() -> None:
+    override = PointPolicyOverride()
+    assert override.model_dump(exclude_none=True) == {}
+    assert PointPolicyOverride(model=False).model_dump(exclude_none=True) == {"model": False}
+    with pytest.raises(ValidationError):
+        PointPolicyOverride(min_confidence=0.84)
+    with pytest.raises(ValidationError):
+        PointPolicyOverride(timeout_ms_model=0)
+    with pytest.raises(ValidationError):
+        PointPolicyOverride.model_validate({"unknown": 1})
+    settings = DecisionSettings(point_policies={"p": PointPolicyOverride(require_engineer=True)})
+    assert settings.point_policies["p"].require_engineer is True
+
+
+def test_stricter_merge_applies_only_the_stricter_direction() -> None:
+    base = DecisionPolicy(model=True, llm=False, min_confidence=0.9, require_engineer=True, shadow=True)
+    stricter = PointPolicyOverride(
+        model=False, llm=True, min_confidence=0.95, shadow=False, timeout_ms_model=3000, require_engineer=False
+    )
+    assert looser_fields(base, stricter) == ("llm", "shadow", "require_engineer")
+    merged = stricter_policy(base, stricter)
+    assert (merged.model, merged.llm, merged.min_confidence, merged.shadow) == (False, False, 0.95, True)
+    assert (merged.timeout_ms_model, merged.timeout_ms_llm, merged.require_engineer) == (3000, 20000, True)
+    assert stricter_policy(base, None) == base
+    lowered = PointPolicyOverride(min_confidence=0.85)
+    assert looser_fields(base, lowered) == ("min_confidence",)
+    assert stricter_policy(base, lowered).min_confidence == 0.9
 
 
 @pytest.mark.parametrize("text", ["Bearing", "a" * 80, "plan size 2"])

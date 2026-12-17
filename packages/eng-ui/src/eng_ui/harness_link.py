@@ -39,6 +39,8 @@ from eng_harness.basis import (
     SetupSection,
 )
 from eng_harness.block import WorkflowDef, discover
+from eng_harness.decisions._points import DecisionPoint
+from eng_harness.decisions._policy import DecisionPolicy, DecisionSettings, PointPolicyOverride, stricter_policy
 from eng_harness.decisions.interfaces import ProviderError
 from eng_harness.errors import JournalIntegrityError
 from eng_harness.journal import Event, EventType, RunView, StepView
@@ -59,6 +61,12 @@ from eng_harness.servers import ConfigError, ServerConfig, load_servers_config
 from eng_harness.servers._buildcheck import observe_checkout, standalone_checkout
 from eng_harness.settings import SettingsFile
 from eng_harness.templates import TemplateInvalid
+from eng_harness.workflows.column_design import _points as _column_points
+from eng_harness.workflows.column_design._points import COLUMN_POLICY
+from eng_harness.workflows.isolated_footing import _points as _footing_points
+from eng_harness.workflows.isolated_footing._points import FIX_STRATEGY_POLICY, REVIEW_POLICY
+from eng_harness.workflows.model_edit_cycle import _points as _edit_points
+from eng_harness.workflows.model_edit_cycle._points import ANALYSIS_POLICY, READBACK_POLICY, TURN_POLICY
 from pydantic import BaseModel, JsonValue, SecretStr, ValidationError
 
 from eng_ui import project_folders, settings_file
@@ -119,6 +127,7 @@ from eng_ui.gateway import (
     NoticeKind,
     NotifyPrefs,
     PermissionMode,
+    PointPolicy,
     Preview,
     PreviewSummary,
     Profile,
@@ -155,6 +164,62 @@ def _version_of(distribution: str) -> str:
         return version(distribution)
     except PackageNotFoundError:
         return ""
+
+
+# The workflow policy of each shipped decision point (its `_points.py` constant) and the workflow that declares
+# it: the base policies `decisions()` merges `[decisions.point_policies]` onto and the writes check against.
+_POINT_POLICIES: dict[str, DecisionPolicy] = {
+    "footing_fix_strategy": FIX_STRATEGY_POLICY,
+    "footing_review": REVIEW_POLICY,
+    "edit_cycle_readback_result": READBACK_POLICY,
+    "edit_cycle_analysis_messages": ANALYSIS_POLICY,
+    "edit_cycle_engineer_turn": TURN_POLICY,
+    "column_design_member_action": COLUMN_POLICY,
+    "column_design_engineer_turn": COLUMN_POLICY,
+    "column_revit_map_result": COLUMN_POLICY,
+    "column_revit_readback_result": COLUMN_POLICY,
+}
+_POINT_MODULES: tuple[tuple[object, str], ...] = (
+    (_footing_points, "isolated_footing_design"),
+    (_edit_points, "model_edit_cycle"),
+    (_column_points, "column_design"),
+)
+
+
+def _point_catalog() -> tuple[tuple[DecisionPoint, DecisionPolicy, str], ...]:
+    """Every shipped decision point with its workflow policy and workflow id, sorted by point name."""
+    rows: list[tuple[DecisionPoint, DecisionPolicy, str]] = []
+    for module, workflow in _POINT_MODULES:
+        for value in vars(module).values():  # the points the module declares, as `discover()` collects them
+            if isinstance(value, DecisionPoint):
+                rows.append((value, _POINT_POLICIES.get(value.name, DecisionPolicy()), workflow))
+    return tuple(sorted(rows, key=lambda row: row[0].name))
+
+
+def _point_view(
+    point: DecisionPoint, base: DecisionPolicy, workflow: str, decisions_settings: DecisionSettings
+) -> PointPolicy:
+    """One point as the screen shows it: the effective (workflow merged with the stricter override) policy and,
+    when a release of the point's current version stands in `harness.toml`, its written record."""
+    effective = stricter_policy(base, decisions_settings.point_policies.get(point.name))
+    release = decisions_settings.shadow_released.get(point.name)
+    released = (
+        release.record
+        if release is not None and release.point_version == point.version and release.record.strip()
+        else ""
+    )
+    return PointPolicy(
+        point.name,
+        point.title,
+        workflow,
+        model=effective.model,
+        llm=effective.llm,
+        min_confidence=effective.min_confidence,
+        timeout_ms_model=effective.timeout_ms_model,
+        timeout_ms_llm=effective.timeout_ms_llm,
+        require_engineer=effective.require_engineer,
+        released=released,
+    )
 
 
 def _harness_version() -> str:
@@ -277,6 +342,31 @@ _MODES = {
     "autonomous_logged": PermissionMode.PRODUCTION,
 }
 _INPUT_KINDS = ("block", "engine.")  # input request kinds; every other kind is an approval (eng_harness.answers)
+
+
+def _counted(suggestion: object) -> bool:
+    """A suggestion that carries the provider's own token figures."""
+    return isinstance(suggestion, dict) and any(
+        isinstance(suggestion.get(key), int) for key in ("input_tokens", "output_tokens")
+    )
+
+
+def _usage_record(at: datetime, run_id: str, step_id: str, suggestion: Any) -> UsageRecord:
+    """A usage record from a suggestion: `by` is `model:<provider>/<model>@<version>` (tier 2, the decision model)
+    or `llm:...` (tier 3, the team leader)."""
+    by = str(suggestion.get("by", ""))
+    kind, _, named = by.partition(":")
+    provider, _, model = named.partition("/")
+    return UsageRecord(
+        at=at,
+        run_id=run_id,
+        step_id=step_id,
+        role="decision" if kind == "model" else "leader",
+        provider=provider,
+        model=model.rpartition("@")[0] or model,
+        input_tokens=int(suggestion.get("input_tokens") or 0),
+        output_tokens=int(suggestion.get("output_tokens") or 0),
+    )
 
 
 def _when(text: str) -> datetime:
@@ -1351,9 +1441,11 @@ class LinkedGateway(NotLinkedGateway):
     and env), `remove_server`, `test_server`, `set_server_enabled` (the section's `enabled` switch),
     `set_server_toolsets` (written the way the adapter keeps them), `save_provider` (an existing provider's table),
     `remove_provider`, `set_key`, `delete_key`, `test_provider`, `assign_role` when the provider already holds the
-    role, and `set_local_only`; `set_server_secret`, `declare_tool`, `pin_fingerprint` and `release_point` refuse
-    in words what the harness does not support, and
-    `set_point_policy` stays not linked, and the shell reads: `profile`, `connection` and `reconnect`,
+    role, and `set_local_only`, plus the decision points' writes (lane 18 D3): `release_point` and
+    `return_to_shadow` (the owner's release in `[decisions.shadow_released]`, verified again at each run) and
+    `set_point_policy` (a stricter-only override in `[decisions.point_policies]`); `set_server_secret`,
+    `declare_tool` and `pin_fingerprint` refuse in words what the harness does not support, and the shell
+    reads: `profile`, `connection` and `reconnect`,
     `decisions` and `settings` from `harness.toml`, `notices` from the open
     requests of readable runs with its read marks and prefs kept in memory here, and `setup_state`; the projects
     (item 20) as folders opened as the workspace, with each project's name and files in its `eng-project.json` and
@@ -1418,13 +1510,14 @@ class LinkedGateway(NotLinkedGateway):
 
     def capabilities(self) -> Capabilities:
         """The harness offers the enable switch (`enabled` in the section) but no check-all and no remote servers,
-        and records no usage. The decision wire format is built for the OpenAI-compatible style only, so it counts as
-        built when the chosen decision provider speaks that style (none chosen, Anthropic or TypeSafe: not built)."""
+        and records each model call's tokens (lane 22). The decision wire format is built for the OpenAI-compatible
+        style only, so it counts as built when the chosen decision provider speaks that style (none chosen, Anthropic
+        or TypeSafe: not built)."""
         return Capabilities(
             check_all_servers=False,
             enable_servers=True,
             remote_servers=False,
-            usage_recorded=False,
+            usage_recorded=True,
             decision_wire_built=self._decision_wire_built(),
         )
 
@@ -1449,19 +1542,22 @@ class LinkedGateway(NotLinkedGateway):
         self._offline = offline
 
     def decisions(self) -> DecisionsView:
-        """The provider roles and `local_only` from `harness.toml`; phase 1 runs no model tier (ADR-0025)."""
+        """The provider roles, `local_only` and every shipped point's effective policy from `harness.toml`:
+        the workflow's policy merged with its `[decisions.point_policies]` override (stricter fields only), and
+        its shadow release when one of the point's current version stands there. Phase 1 (ADR-0025)."""
         config = self._harness_config()
         try:
             providers = runs.load_providers(self._services, config)
         except (runs.ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
-        # The decision points' policies are not listed yet.
         return DecisionsView(
             decision_provider=providers.decision.name if providers.decision else "",
             llm_provider=providers.llm.name if providers.llm else "",
             local_only=config.decisions.local_only,
             phase=1,
-            points=(),
+            points=tuple(
+                _point_view(point, base, workflow, config.decisions) for point, base, workflow in _point_catalog()
+            ),
         )
 
     def team(self) -> TeamView:
@@ -1488,10 +1584,40 @@ class LinkedGateway(NotLinkedGateway):
     # interface's own file in the workspace data folder (`about().data_folder` is the workspace root) ---------------
 
     def usage(self, since: datetime | None = None, run_id: str | None = None) -> Sequence[UsageRecord]:
-        """Empty, always: the harness records no model token counts (checked in its providers and journal: only a
-        configured output limit, never a counted usage). The screens say "not recorded" for this empty list via
-        `capabilities().usage_recorded`, never a counted zero."""
-        return ()
+        """One record per model call the journals hold with its tokens: each `decision_made` suggestion that carries
+        the provider's own usage figures (lane 22). A run whose journal cannot be read contributes nothing; a named run
+        that cannot be read is a refusal in the harness's own words. Nothing is estimated: a call without figures is
+        not counted."""
+        try:
+            workspace = runs.open_workspace(self._environ)
+            run_ids = [run_id] if run_id is not None else [item.run_id for item in runs.list_runs(workspace)]
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        records: list[UsageRecord] = []
+        for one_id in run_ids:
+            try:
+                with closing(runs.open_journal(workspace, one_id)) as journal:
+                    events = journal.events()
+            except (
+                runs.RunRefusedError,
+                JournalIntegrityError,
+                runs.ConfigError,
+                runs.ContractError,
+                sqlite3.Error,
+                OSError,
+            ) as exc:
+                if run_id is None:
+                    continue
+                raise GatewayError(str(exc)) from exc
+            for event in events:
+                if event.type is not EventType.DECISION_MADE:
+                    continue
+                at = _when(event.at)
+                if since is not None and at < since:
+                    continue
+                suggestions = getattr(event.payload, "suggestions", [])
+                records.extend(_usage_record(at, one_id, event.path or "", s) for s in suggestions if _counted(s))
+        return tuple(records)
 
     def _costs_path(self) -> Path:
         return Path(self.workspace()) / ".eng-ui" / "costs.json"
@@ -2569,9 +2695,55 @@ class LinkedGateway(NotLinkedGateway):
         except (settings.SettingsRefusedError, settings.SettingsConflictError) as exc:
             raise GatewayError(str(exc)) from exc
 
+    def _catalog_point(self, name: str) -> tuple[DecisionPoint, DecisionPolicy, str]:
+        """The shipped point called `name` with its workflow policy; unknown names are refused in words."""
+        for row in _point_catalog():
+            if row[0].name == name:
+                return row
+        raise GatewayError(f"no decision point {name}")
+
+    def set_point_policy(self, policy: PointPolicy) -> None:
+        """Write the point's stricter-only override through the harness's own writer: the screen's effective
+        policy over the workflow's base, refused in words when any field would loosen it."""
+        point, base, _workflow = self._catalog_point(policy.point)
+        if not 0.85 <= policy.min_confidence <= 1.0:
+            raise GatewayError("minimum confidence: from 0.85 to 1.0; it can be raised, never lowered (12 section 6)")
+        if policy.timeout_ms_model < 1 or policy.timeout_ms_llm < 1:
+            raise GatewayError("timeouts: 1 millisecond or more")
+        override = PointPolicyOverride(
+            model=policy.model,
+            llm=policy.llm,
+            min_confidence=policy.min_confidence,
+            timeout_ms_model=policy.timeout_ms_model,
+            timeout_ms_llm=policy.timeout_ms_llm,
+            require_engineer=policy.require_engineer,
+        )
+        current = self._read_settings()
+        try:
+            settings.save_point_policy(current, point.name, override, base)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
     def release_point(self, point: str, record: str) -> None:
-        """Refused: no release exists in phase 1 (spec 0005), so there is no release record to write."""
-        raise GatewayError("no release exists in phase 1 (spec 0005)")
+        """Release the point from shadow mode through the harness's own writer (basis `owner`, the engineer's
+        written record at the point's current version); a blank record is refused in words."""
+        found, _base, _workflow = self._catalog_point(point)
+        if not record.strip():
+            raise GatewayError("write why this point may leave shadow mode: the record is kept with the release")
+        current = self._read_settings()
+        try:
+            settings.save_shadow_release(current, found.name, found.version, record)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def return_to_shadow(self, point: str) -> None:
+        """Return the point to shadow mode through the harness's own writer: its release entry is removed."""
+        found, _base, _workflow = self._catalog_point(point)
+        current = self._read_settings()
+        try:
+            settings.remove_shadow_release(current, found.name)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
 
     def workspace(self) -> str:
         try:
