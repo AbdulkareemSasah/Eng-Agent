@@ -19,7 +19,7 @@ from eng_ui.screens._common import (
     section,
     table,
 )
-from eng_ui.screens.run_view import checks_table
+from eng_ui.screens.run_view import checks_table, mode_label_key
 
 
 def _engineer_input(ctx: UiContext) -> ui.input:
@@ -121,7 +121,7 @@ def sign_off(ctx: UiContext, run_id: str) -> None:
         with ui.row().classes("w-full gap-10"):
             field_pair(ctx.tr("col.run"), detail.summary.title)
             field_pair(ctx.tr("col.model"), detail.summary.model_file, mono_value=True)
-            field_pair(ctx.tr("setup.mode"), ctx.tr(f"mode.{detail.mode.value}"))
+            field_pair(ctx.tr("setup.mode"), ctx.tr(mode_label_key(detail)))
         if checks:
             ui.label(ctx.tr("signoff.summary", passed=len(checks) - len(exceptions), total=len(checks))).classes(
                 "eng-body"

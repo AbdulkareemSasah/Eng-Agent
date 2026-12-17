@@ -325,6 +325,8 @@ def longitudinal(mark: str, b: float, bars: str, ast: float) -> CalcTrace:
 
 
 def verdict_of(trace: CalcTrace, code: str = ACI, combo: str = "1.2D+1.6L") -> Verdict:
+    if trace.status is None:
+        raise ValueError("a demo trace always carries its demo status")
     demand = float(trace.demand.split()[0].replace(",", ""))
     capacity = float(trace.capacity.split()[0].replace(",", ""))
     return Verdict(
@@ -340,6 +342,7 @@ def verdict_of(trace: CalcTrace, code: str = ACI, combo: str = "1.2D+1.6L") -> V
         trace.status,
         combo,
         trace.trace_id,
+        ratio_limit=1.0,  # demo: the demo rows stand in for harness verdicts against a limit of 1.0
     )
 
 
@@ -356,6 +359,7 @@ def sbc_needs_engineer(aci_clause: str, name: str, title: str, subject: str) -> 
         None,
         CheckStatus.NEEDS_ENGINEER,
         note="SBC_CLAUSE_UNCONFIRMED: the SBC clause for this check is not confirmed in the code pack yet",
+        ratio_limit=1.0,
     )
 
 
@@ -421,6 +425,7 @@ def members(*, after: bool) -> tuple[MemberResult, ...]:
                 "host: ETABS concrete frame design (PMM)",
                 "1.2D+1.6L",
                 before if after else None,
+                ratio_limit=1.0,
             )
         )
     out += [
@@ -434,6 +439,7 @@ def members(*, after: bool) -> tuple[MemberResult, ...]:
             "host: ETABS concrete frame design (flexure)",
             "1.2D+1.6L",
             0.97 if after else None,
+            ratio_limit=1.0,
         ),
         MemberResult(
             "demo-B23-S2",
@@ -445,6 +451,7 @@ def members(*, after: bool) -> tuple[MemberResult, ...]:
             "host: ETABS concrete frame design (flexure)",
             "1.2D+1.6L",
             0.88 if after else None,
+            ratio_limit=1.0,
         ),
         MemberResult(
             "demo-B12-S3",
@@ -456,6 +463,7 @@ def members(*, after: bool) -> tuple[MemberResult, ...]:
             "host: not designed (torsion over the host's limit)",
             "",
             None,
+            ratio_limit=1.0,
         ),
     ]
     return tuple(sorted(out, key=lambda m: -(m.ratio or 2.0)))
@@ -1025,6 +1033,7 @@ def column_design(run_id: str, start: datetime) -> RunEngineering:
                 "1.2D+1.6L",
                 source="host",
                 note="the program's own verdict; the code pack's uniaxial check covers one direction only",
+                ratio_limit=1.0,
             )
         )
         verdicts.append(sbc_needs_engineer("22.4.2.1", "max_axial_strength", "Maximum axial strength", mark))
@@ -1252,6 +1261,7 @@ def footing_design(run_id: str, start: datetime) -> RunEngineering:
             round(as_min / as_prov, 3),
             CheckStatus.PASSED,
             note="0.0018 Ag for grade 420 bars",
+            ratio_limit=1.0,
         ),
         sbc_needs_engineer("22.6.5.2", "punching_shear", "Two-way (punching) shear", mark),
     )

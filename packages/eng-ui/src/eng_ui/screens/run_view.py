@@ -60,6 +60,14 @@ from eng_ui.screens.run_engineering import (
 )
 from eng_ui.screens.skills import run_skills_panel
 
+
+def mode_label_key(detail: RunDetail) -> str:
+    """The label key for a run's mode: the harness's own mode when it names the run, else the interface mode."""
+    if detail.harness_mode == "autonomous_logged":
+        return "mode.autonomous_logged"
+    return f"mode.{detail.mode.value}"
+
+
 _LIVE = (RunState.RUNNING, RunState.WAITING)
 TASK_ICONS = {
     TaskState.DONE: ("check_circle", "is-done"),
@@ -305,9 +313,12 @@ def run_view(ctx: UiContext, run_id: str) -> None:
             return
         s = detail.summary
         live = s.state in _LIVE
-        subtitle = f"{ctx.tr('mode.' + detail.mode.value)} · {ctx.tr('run.started')} {ltr(stamp(s.started_at))}"
+        subtitle = f"{ctx.tr(mode_label_key(detail))} · {ctx.tr('run.started')} {ltr(stamp(s.started_at))}"
         with page_header(s.title, subtitle, back=(ctx.tr("back"), "/")), ui.row().classes("items-center gap-2"):
-            badge(ctx.tr(f"mode.{detail.mode.value}"), "warn" if detail.mode.value == "production" else "info")
+            badge(
+                ctx.tr(mode_label_key(detail)),
+                "warn" if detail.harness_mode == "autonomous_logged" or detail.mode.value == "production" else "info",
+            )
             state_badge(ctx, s.state.value)
             if detail.draft:
                 badge(ctx.tr("run.draft"), "waiting").mark("run-draft")

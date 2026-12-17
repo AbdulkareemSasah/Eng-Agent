@@ -736,6 +736,7 @@ def _verdicts(payload: VerdictSet | HostDesignVerdicts) -> tuple[Verdict, ...]:
                 trace_id=verdict.trace_ref or "",
                 note="; ".join(verdict.assumptions),
                 source=verdict.source.value,
+                ratio_limit=verdict.ratio_limit,
             )
         )
     return tuple(rows)
@@ -743,11 +744,10 @@ def _verdicts(payload: VerdictSet | HostDesignVerdicts) -> tuple[Verdict, ...]:
 
 def _traces(payload: VerdictSet | HostDesignVerdicts) -> tuple[CalcTrace, ...]:
     """The traces as the screens show them: the payload's inputs, cited constants and steps copied, the fields it does
-    not carry (clause, title, demand, capacity, a substituted text) empty, and a trace with no status not shown."""
+    not carry (clause, title, demand, capacity, a substituted text) empty, and a trace with no status listed with
+    no status, never dropped and never given one here."""
     rows: list[CalcTrace] = []
     for index, trace in enumerate(payload.traces):
-        if trace.status is None:
-            continue
         rows.append(
             CalcTrace(
                 trace_id=f"#/traces/{index}",
@@ -787,7 +787,7 @@ def _traces(payload: VerdictSet | HostDesignVerdicts) -> tuple[CalcTrace, ...]:
                 demand="",
                 capacity="",
                 ratio=None,
-                status=CheckStatus(trace.status.value.lower()),
+                status=CheckStatus(trace.status.value.lower()) if trace.status is not None else None,
                 assumptions=(),
                 gaps=(),
                 messages=tuple(trace.messages),  # the calculation's own messages, as written
@@ -999,7 +999,10 @@ class LinkedGateway(NotLinkedGateway):
         )
 
     def settings(self) -> SettingsView:
-        """The workspace, its config file and version, and the default mode as `harness.toml` names it."""
+        """The workspace, its config file and version, and the default mode as `harness.toml` names it.
+
+        A harness default the interface cannot offer (`autonomous_logged`) is exposed by its raw name in
+        `default_mode_raw` and maps to no interface default the screen can select; reading changes nothing."""
         config = self._harness_config()
         path = self._config_path()
         return SettingsView(
@@ -1011,6 +1014,7 @@ class LinkedGateway(NotLinkedGateway):
             servers=(),
             providers=tuple(self.providers()),
             recent_workspaces=(),
+            default_mode_raw=config.engine.default_mode if config.engine.default_mode == "autonomous_logged" else "",
         )
 
     def _workspace_project(self) -> ProjectView:
@@ -1151,6 +1155,7 @@ class LinkedGateway(NotLinkedGateway):
             summary=summary,
             steps=tuple(_step(s) for s in steps if not s.inserted),
             mode=_MODES.get(view.mode, PermissionMode.PRODUCTION),
+            harness_mode=view.mode,
             approvals=approvals,
             inputs=inputs,
             awaiting_sign_off=any(r.kind == "sign_off" for r in open_requests),
@@ -1666,6 +1671,32 @@ class LinkedGateway(NotLinkedGateway):
         try:
             settings.save_local_only(current, local_only)
         except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def save_profile(self, name: str, role: str) -> None:
+        """Write the engineer's name into `[engine]` through the harness's own writer; a role is refused, since the
+        harness keeps the engineer's name only and holds no role for them."""
+        if role.strip():
+            raise GatewayError("the harness keeps the engineer's name only: it holds no role for the engineer")
+        path = self._writable_config_path()
+        try:
+            settings.save_engineer(settings.read_settings(path), name.strip() or None)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def set_default_mode(self, mode: PermissionMode) -> None:
+        """Write the harness mode behind the interface mode as `[engine] default_mode`, through the harness's writer.
+
+        The interface mode is translated by the harness's own mapping, which refuses the modes it cannot run; a
+        harness mode the interface cannot offer is never written from here."""
+        try:
+            permission, _run_class = runs.interface_run_settings(mode.value)
+        except runs.RunRefusedError as exc:
+            raise GatewayError(str(exc)) from exc
+        path = self._writable_config_path()
+        try:
+            settings.save_default_mode(settings.read_settings(path), permission.value)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError) as exc:
             raise GatewayError(str(exc)) from exc
 
     def release_point(self, point: str, record: str) -> None:

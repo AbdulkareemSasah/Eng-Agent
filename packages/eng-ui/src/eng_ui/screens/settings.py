@@ -13,7 +13,7 @@ from nicegui import ui
 from eng_ui.context import UiContext
 from eng_ui.gateway import ConnState, PermissionMode
 from eng_ui.i18n import LANGS
-from eng_ui.screens._common import act, button, card, clickable, field_pair, go, mono, page_header, section
+from eng_ui.screens._common import act, button, card, clickable, field_pair, go, mono, note, page_header, section
 from eng_ui.screens.maintenance import settings_files
 
 
@@ -67,9 +67,11 @@ def settings(ctx: UiContext) -> None:
             ui.select(
                 {m.value: ctx.tr(f"mode.{m.value}") for m in supported},
                 label=ctx.tr("settings.mode"),
-                value=s.default_mode.value if s.default_mode in supported else None,
+                value=(None if s.default_mode_raw else (s.default_mode.value if s.default_mode in supported else None)),
                 on_change=lambda e: act(ctx, lambda: gw.set_default_mode(PermissionMode(str(e.value))), body.refresh),
             ).props("outlined").classes("w-full").mark("default-mode")
+            if s.default_mode_raw:
+                note(ctx.tr("settings.mode.autonomous_note"), kind="warn").mark("default-mode-raw")
             with ui.row().classes("items-center gap-4"):
                 ui.label(ctx.tr("settings.language")).classes("eng-label eng-muted")
 

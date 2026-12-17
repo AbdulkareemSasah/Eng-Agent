@@ -70,6 +70,7 @@ class MemberResult:
     check_id: str = ""
     combo: str = ""
     ratio_before: float | None = None
+    ratio_limit: float | None = None  # the limit the ratio is measured against, as given; None when none was given
 
 
 @dataclass(frozen=True)
@@ -136,7 +137,7 @@ class CalcTrace:
     demand: str
     capacity: str
     ratio: float | None
-    status: CheckStatus
+    status: CheckStatus | None  # None when the harness gave no status for this trace
     assumptions: tuple[str, ...] = ()
     gaps: tuple[str, ...] = ()  # declared gaps of the check (``G-n``): what it does not cover
     messages: tuple[str, ...] = ()  # the calculation's own messages (such as an unconfirmed clause), as written
@@ -160,6 +161,7 @@ class Verdict:
     trace_id: str = ""
     note: str = ""  # why it needs the engineer, or what is not applicable
     source: str = "code_pack"  # "code_pack" or "host": a host verdict is the program's own, not checked by a pack
+    ratio_limit: float | None = None  # the payload's limit for this ratio, copied; None when the payload gave none
 
 
 class Severity(StrEnum):

@@ -235,6 +235,7 @@ class RunDetail:
     goal: str = ""  # what the run is for, in the engineer's terms
     sign_off_sha256: str = ""  # the hash of what the sign-off page shows; a sign-off must quote it
     tasks: tuple[RunTask, ...] = ()
+    harness_mode: str = ""  # the harness's own permission mode for the run, as its journal names it; "" when none
 
     @property
     def checks(self) -> tuple[Check, ...]:
@@ -619,6 +620,7 @@ class SettingsView:
     servers: tuple[ServerStatus, ...]
     providers: tuple[ProviderView, ...]
     recent_workspaces: tuple[str, ...] = ()
+    default_mode_raw: str = ""  # the harness default name the interface cannot offer; "" when it can show the default
 
 
 class LinkState(StrEnum):

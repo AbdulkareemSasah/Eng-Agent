@@ -84,6 +84,7 @@ TABS = ("overview", "changes", "results", "checks", "programs", "agent", "skills
 
 
 def ratio_state(ratio: float | None) -> str:
+    """The preview's own band, where a segment carries a ratio and no status or limit of its own."""
     if ratio is None:
         return "idle"
     if ratio > 1.0:
@@ -91,11 +92,29 @@ def ratio_state(ratio: float | None) -> str:
     return "warn" if ratio >= NEAR_LIMIT else "ok"
 
 
-def _ratio_cells(ratio: float | None) -> dict[str, object]:
+def ratio_band(ratio: float | None, status: CheckStatus | None, ratio_limit: float | None) -> str:
+    """A ratio's color from the row's own status and limit: no status, no color; error only for a failed status;
+    otherwise amber from ``NEAR_LIMIT`` of the row's limit, and never red on a pass."""
+    if status is None:
+        return "idle"
+    if status is CheckStatus.FAILED:
+        return "error"
+    if ratio is not None and ratio_limit is not None and ratio >= NEAR_LIMIT * ratio_limit:
+        return "warn"
+    return "ok"
+
+
+def _ratio_cells(
+    ratio: float | None, status: CheckStatus | None = None, ratio_limit: float | None = None
+) -> dict[str, object]:
     """The cells a ratio bar needs: the number, its color and the bar's width (a ratio of 1.25 fills the bar)."""
     if ratio is None:
-        return {"ratio": "", "ratio_key": "idle", "ratio_pct": 0}
-    return {"ratio": f"{ratio:.2f}", "ratio_key": ratio_state(ratio), "ratio_pct": round(min(ratio / 1.25, 1) * 100)}
+        return {"ratio": "", "ratio_key": ratio_band(ratio, status, ratio_limit), "ratio_pct": 0}
+    return {
+        "ratio": f"{ratio:.2f}",
+        "ratio_key": ratio_band(ratio, status, ratio_limit),
+        "ratio_pct": round(min(ratio / 1.25, 1) * 100),
+    }
 
 
 def ratio_column(grid: ui.table, column: str = "ratio") -> None:
@@ -214,7 +233,7 @@ def results_panel(ctx: UiContext, e: RunEngineering) -> None:
                 ctx,
                 ctx.tr("eng.results.governing"),
                 f"{worst.ratio:.2f} · {worst.member}",
-                ratio_state(worst.ratio),
+                ratio_band(worst.ratio, worst.status, worst.ratio_limit),
                 "results-governing",
             )
         _figure(ctx, ctx.tr("eng.results.failing"), str(failing), "error" if failing else "ok", "results-failing")
@@ -235,7 +254,7 @@ def results_panel(ctx: UiContext, e: RunEngineering) -> None:
                 "kind": m.member_kind,
                 "story": m.story,
                 "section": m.section,
-                **_ratio_cells(m.ratio),
+                **_ratio_cells(m.ratio, m.status, m.ratio_limit),
                 "before": f"{m.ratio_before:.2f}" if m.ratio_before is not None else "",
                 "delta": _delta(m.ratio_before, m.ratio),
                 "status": ctx.tr(f"cstatus.{m.status.value}"),
@@ -301,7 +320,7 @@ def results_panel(ctx: UiContext, e: RunEngineering) -> None:
                 "location": x.location,
                 "value": f"{number(x.value)} {x.unit}",
                 "limit": f"{number(x.limit)} {x.unit}",
-                **_ratio_cells(x.ratio),
+                **_ratio_cells(x.ratio, x.status, None),
                 "ref": x.limit_ref,
                 "program": f"{x.program} · {x.combo}".strip(" ·"),
                 **_status_cells(ctx, x.status),
@@ -373,9 +392,8 @@ def _verdict_rows(ctx: UiContext, verdicts: Sequence[Verdict]) -> list[dict[str,
             "subject": v.subject,
             "demand": f"{v.demand:g} {v.unit}" if v.demand is not None else "",
             "capacity": f"{v.capacity:g} {v.unit}" if v.capacity is not None else "",
-            **_ratio_cells(v.ratio),
-            "status": ctx.tr(f"cstatus.{v.status.value}"),
-            "status_key": STATUS_STATE[v.status],
+            **_ratio_cells(v.ratio, v.status, v.ratio_limit),
+            **_status_cells(ctx, v.status),
             "source": ctx.tr(f"eng.vsource.{v.source}"),
             "note": v.note,
         }
@@ -386,21 +404,24 @@ def _verdict_rows(ctx: UiContext, verdicts: Sequence[Verdict]) -> list[dict[str,
 def check_line(trace: CalcTrace, code: str) -> str:
     """The calculation note's check line: demand against capacity, the clause, and the outcome."""
     sign = "≤" if trace.status is CheckStatus.PASSED else ">"
-    outcome = {CheckStatus.PASSED: "OK", CheckStatus.FAILED: "NOT OK"}.get(trace.status, trace.status.value)
+    if trace.status is None:
+        outcome = "not given by the harness"
+    else:
+        outcome = {CheckStatus.PASSED: "OK", CheckStatus.FAILED: "NOT OK"}.get(trace.status, trace.status.value)
     return f"{trace.demand} {sign} {trace.capacity} ({code} {trace.clause}) → {outcome}"
 
 
 def trace_view(ctx: UiContext, trace: CalcTrace, code: str) -> None:
     """One check of one member, step by step: inputs, cited constants, each step with its formula, the numbers put in,
     the result and its clause, then the check line, the assumptions and what the check does not cover."""
-    state = STATUS_STATE[trace.status]
+    state = STATUS_STATE[trace.status] if trace.status is not None else "idle"
     title = f"{trace.title} · {trace.subject} · {trace.ratio if trace.ratio is not None else ''}"
     with (
         ui.expansion(title, icon="functions").classes("w-full eng-expansion").mark(f"trace-{trace.trace_id}"),
         ui.column().classes("w-full gap-3"),
     ):
         with ui.row().classes("items-center gap-2"):
-            badge(ctx.tr(f"cstatus.{trace.status.value}"), state)
+            badge(ctx.tr("cstatus.absent") if trace.status is None else ctx.tr(f"cstatus.{trace.status.value}"), state)
             mono(trace.check_id, muted=True)
         for key, values in (("eng.calc.inputs", trace.inputs), ("eng.calc.constants", trace.constants)):
             if not values:
@@ -562,7 +583,7 @@ def calc_note_html(detail: RunDetail, e: RunEngineering) -> str:
             f"<br><b>= {esc(st.value)} {esc(st.unit)}</b></td><td>{esc(st.source)}</td></tr>"
             for st in trace.steps
         ]
-        css = "ok" if trace.status is CheckStatus.PASSED else "bad"
+        css = "ok" if trace.status is CheckStatus.PASSED else ("bad" if trace.status is not None else "")
         parts.append(f"</table><p class='m {css}'>{esc(check_line(trace, code))}</p>")
         if trace.assumptions:
             parts.append("<p>Assumptions: " + esc("; ".join(trace.assumptions)) + "</p>")
@@ -612,7 +633,7 @@ def calc_note_page(ctx: UiContext, run_id: str) -> None:
                             "eng-mono eng-small"
                         )
                 ui.label(check_line(trace, codes.get(trace.trace_id, "ACI 318-14"))).classes(
-                    f"eng-mono is-{STATUS_STATE[trace.status]}"
+                    f"eng-mono is-{STATUS_STATE[trace.status] if trace.status is not None else 'idle'}"
                 )
             ui.element("div").classes("eng-rule w-full")
 

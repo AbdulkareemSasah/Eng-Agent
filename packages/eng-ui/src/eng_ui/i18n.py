@@ -74,6 +74,13 @@ LABELS: dict[str, dict[Lang, str]] = {
     "settings.config": {"ar": "ملف الإعدادات", "en": "Config file"},
     "settings.engine": {"ar": "إصدار المحرك", "en": "Engine version"},
     "settings.mode": {"ar": "وضع الإذن الافتراضي", "en": "Default permission mode"},
+    "settings.mode.autonomous_note": {
+        "ar": "الوضع الافتراضي في harness.toml هو autonomous_logged، ولا يمكن اختياره من هنا؛ أي اختيار هنا يستبدله.",
+        "en": (
+            "The default in harness.toml is autonomous_logged, which cannot be chosen here; "
+            "choosing a mode here replaces it."
+        ),
+    },
     "settings.servers": {"ar": "الخوادم", "en": "Servers"},
     "settings.providers": {"ar": "مزوّدو النماذج", "en": "Model providers"},
     "settings.policy": {"ar": "سياسة القرار", "en": "Decision policy"},
@@ -156,6 +163,7 @@ LABELS: dict[str, dict[Lang, str]] = {
     "mode.dry_run": {"ar": "تجربة جافة", "en": "Dry run"},
     "mode.trial": {"ar": "تشغيل تجريبي", "en": "Trial"},
     "mode.production": {"ar": "إنتاجي", "en": "Production"},
+    "mode.autonomous_logged": {"ar": "تلقائي مع السجل (دون موافقات)", "en": "Autonomous, logged (no approvals)"},
 }
 LABELS.update(SETUP_LABELS)
 LABELS.update(ENGINEERING_LABELS)
