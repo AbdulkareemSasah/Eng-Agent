@@ -731,23 +731,25 @@ class DemoGateway(DemoSystem):
         for d in self._details.values():
             s = d.summary
             link = f"/runs/{s.run_id}"
-            found += [
+            of_run: list[Notice] = []
+            of_run += [
                 Notice(f"approval:{r}", NoticeKind.APPROVAL, s.started_at, s.title, f"/approvals/{r}")
                 for r in d.approvals
             ]
-            found += [Notice(f"input:{r}", NoticeKind.INPUT, s.started_at, s.title, f"/inputs/{r}") for r in d.inputs]
-            found += [
+            of_run += [Notice(f"input:{r}", NoticeKind.INPUT, s.started_at, s.title, f"/inputs/{r}") for r in d.inputs]
+            of_run += [
                 Notice(f"reconcile:{s.run_id}:{q.step_id}", NoticeKind.RECONCILE, s.started_at, s.title, link)
                 for q in d.reconcile
             ]
             if d.awaiting_sign_off:
-                found.append(
+                of_run.append(
                     Notice(f"sign_off:{s.run_id}", NoticeKind.SIGN_OFF, s.started_at, s.title, f"{link}/sign-off")
                 )
             if s.state is RunState.FAILED:
-                found.append(Notice(f"failed:{s.run_id}", NoticeKind.RUN_FAILED, s.started_at, s.title, link))
+                of_run.append(Notice(f"failed:{s.run_id}", NoticeKind.RUN_FAILED, s.started_at, s.title, link))
             if s.state is RunState.DONE:
-                found.append(Notice(f"done:{s.run_id}", NoticeKind.RUN_DONE, s.started_at, s.title, link))
+                of_run.append(Notice(f"done:{s.run_id}", NoticeKind.RUN_DONE, s.started_at, s.title, link))
+            found += [replace(n, run_id=s.run_id, run_title=s.title) for n in of_run]
         found.sort(key=lambda n: (n.at, n.notice_id), reverse=True)
         return tuple(replace(n, read=n.notice_id in self._read) for n in found)
 

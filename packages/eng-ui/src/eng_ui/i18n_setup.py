@@ -165,6 +165,14 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
         "تعذّرت قراءة البصمة المعبّأة لهذا المحوّل", "No packaged fingerprint could be read for this adapter"
     ),
     "server.secret_missing": _l("غير محفوظة", "Not stored"),
+    "server.not_tested": _l("لم يُختبر", "Not tested"),
+    "server.check_ok": _l("فُحص: متصل", "Checked: connected"),
+    "server.check_use_test": _l(
+        "استخدم زر الاختبار في هذه البطاقة لاختباره.", "Use this card's Test button to test it."
+    ),
+    "server.declared_title": _l("الأدوات المعلنة", "Declared tools"),
+    "server.declared_none": _l("لا أدوات معلنة بعد", "No tools declared yet"),
+    "server.declare_tool": _l("اسم الأداة", "Tool name"),
     "server.drifted": _l("تغيّرت الأدوات منذ التثبيت", "Tools changed since pinning"),
     "tool.declare": _l("إعلان", "Declare"),
     "tool.refused": _l("مرفوضة: تنفيذ حر", "Refused: free execution"),
@@ -377,6 +385,18 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "workflows.template": _l("القالب: {t}", "Template: {t}"),
     # ---- settings additions -------------------------------------------------------------------------------------
     "settings.open": _l("فتح", "Open"),
+    "settings.workspace_hint": _l(
+        "المجلد الذي تحفظ فيه التشغيلات والمشاريع", "The folder that keeps your runs and projects"
+    ),
+    "settings.workspace_is": _l("مساحة العمل المفتوحة", "The open workspace"),
+    "settings.no_workspace": _l("لا مساحة عمل مفتوحة", "No workspace open"),
+    "settings.folder": _l("المجلد", "Folder"),
+    "settings.open_another": _l("افتح مساحة عمل أخرى", "Open another workspace"),
+    "settings.your_name": _l("اسمك", "Your name"),
+    "settings.name_missing": _l("لم يُحدَّد بعد", "Not set yet"),
+    "settings.your_name_hint": _l(
+        "يظهر اسمك على كل موافقة وكل توقيع", "Your name goes on every approval and every sign-off"
+    ),
     "settings.open_path": _l("مسار مساحة عمل أخرى", "Another workspace's path"),
     "settings.recent": _l("المفتوحة مؤخرًا", "Recent"),
     "settings.setup": _l("التجهيز", "Setup"),
@@ -474,6 +494,10 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
         "What waits on you, runs that failed or finished, and servers whose test failed",
     ),
     "notices.empty": _l("لا إشعارات", "No notifications"),
+    "notices.new": _l("جديد", "New"),
+    "notices.run": _l("تشغيل", "Run"),
+    "notices.other": _l("الخوادم والإنفاق", "Servers and spending"),
+    "notices.all": _l("كل الإشعارات", "All notifications"),
     "notices.unread": _l("{n} غير مقروء", "{n} unread"),
     "notices.read_all": _l("تعليم الكل كمقروء", "Mark all read"),
     "notices.prefs": _l("التنبيهات", "Alerts"),

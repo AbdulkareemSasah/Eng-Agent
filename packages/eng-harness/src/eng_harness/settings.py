@@ -21,8 +21,11 @@ Secrets never enter the file. Provider keys go to the system credential store th
 `eng_harness.providers.KeyringCredentialStore` (spec 0009 section 4.4), named by the provider's `key_ref`. A server
 secret's value goes to the same store under `server/<section>/<variable>`; this file records only its name, in the
 section's `secret_env`, written by `save_server_secret_name` / `remove_server_secret_name`, and the harness reads
-the value back at launch. A section's `tool_fingerprint_pin` (the fingerprint `pin_fingerprint` writes through
-`save_server_fingerprint_pin`) likewise holds only a hash, never a secret.
+the value back at launch. A generic-mcp section's tool declaration (`save_server_declared_tool`) is written as
+`[servers.<name>.declared_tools.<tool>]` with its `effect` and `confirm` only when it is not looser than the
+packaged profile's declaration of the same tool: a looser one is refused here, and one found in a hand-written
+file is ignored with a warning when the profile is merged. A section's `tool_fingerprint_pin` (the fingerprint
+`pin_fingerprint` writes through `save_server_fingerprint_pin`) likewise holds only a hash, never a secret.
 
 For v1 this module also writes the release of a decision point from shadow mode (`[decisions.shadow_released.<point>]`,
 basis `owner`, with the engineer's written record) and a point's stricter-only policy override
@@ -193,6 +196,87 @@ def save_server_fingerprint_pin(current: SettingsFile, name: str, fingerprint: s
     if not isinstance(fingerprint, str) or not _FINGERPRINT.fullmatch(fingerprint):
         raise SettingsRefusedError("tool_fingerprint_pin: a SHA-256 hex digest (64 lower-case hex characters)")
     return _change(current, ("servers", name, "tool_fingerprint_pin"), fingerprint)
+
+
+_TOOL_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+def save_server_declared_tool(current: SettingsFile, name: str, tool: str, effect: str, confirm: str) -> SettingsFile:
+    """Declare one tool of a generic-mcp server: write `[servers.<name>.declared_tools.<tool>]`.
+
+    Only a generic-mcp section may carry declarations (every other adapter's allowlist is packaged and
+    reviewed). For a tool the packaged profile already declares the declaration must not be looser
+    (`read` may become `write`, never the reverse; `confirm` may only become stricter), or it is refused
+    in words and nothing is written; the packaged profile file itself is never edited. A tool the profile
+    does not know is written as declared and becomes served with that effect and confirm. An escape-hatch
+    name is refused.
+
+    Raises:
+        SettingsRefusedError: there is no such section, the adapter is not generic-mcp, the tool name,
+            effect or confirm is not one the harness accepts, the declaration loosens the profile, or the
+            result does not validate.
+        SettingsConflictError: the file changed since `current` was read.
+    """
+    from importlib import resources
+
+    from eng_harness.adapters._allowlist import _DENY, _MARKERS
+    from eng_harness.adapters.generic_mcp._profile import (
+        CONFIRM_ORDER,
+        GenericProfileError,
+        declared_stricter,
+        load_profile,
+    )
+    from eng_harness.servers import DeclaredToolConfig
+
+    section = _server_section(current, name)
+    adapter = section.get("adapter")
+    if adapter != "generic-mcp":
+        raise SettingsRefusedError(
+            f"server {name!r} ({adapter}) takes no tool declaration here: only a generic-mcp server declares "
+            "tools in harness.toml (every other adapter's allowlist is packaged and reviewed; a change to it "
+            "is a reviewed edit to its profile file)"
+        )
+    if not isinstance(tool, str) or not _TOOL_NAME.fullmatch(tool):
+        raise SettingsRefusedError(f"{tool!r}: not a tool name (a lower-case name starting with a letter)")
+    if _DENY.fullmatch(tool) or any(marker in tool for marker in _MARKERS):
+        raise SettingsRefusedError(f"{tool} is an escape hatch and is never served")
+    if effect not in ("read", "write"):
+        raise SettingsRefusedError("effect: read or write")
+    if confirm not in CONFIRM_ORDER:
+        raise SettingsRefusedError(f"confirm: one of {', '.join(CONFIRM_ORDER)}")
+    profile_name = section.get("profile")
+    profile = None
+    if isinstance(profile_name, str) and profile_name:
+        try:
+            text = (
+                resources.files("eng_harness.adapters.generic_mcp")
+                .joinpath(f"profiles/{profile_name}.toml")
+                .read_text(encoding="utf-8")
+            )
+            profile = load_profile(text, f"profiles/{profile_name}.toml")
+        except (OSError, GenericProfileError) as error:
+            raise SettingsRefusedError(
+                f"server {name!r} names profile {profile_name!r}, which is not a packaged profile: "
+                f"cannot check the declaration against it ({error})"
+            ) from error
+    if profile is not None:
+        try:
+            known = profile.descriptor(tool)
+        except KeyError:
+            known = None
+        declaration = DeclaredToolConfig.model_validate({"effect": effect, "confirm": confirm})
+        if known is not None and not declared_stricter(known, declaration):
+            raise SettingsRefusedError(
+                f"{tool} is declared by the profile as {known.effect} with confirm "
+                f"{known.confirm or ('never' if known.effect == 'read' else 'approved')}: a declaration in "
+                "harness.toml can only make it stricter (read may become write, confirm may only rise), "
+                "never looser"
+            )
+    return _change(
+        current,
+        ("servers", name, "declared_tools", tool),
+        {"effect": effect, "confirm": confirm},
+    )
 
 
 _ARGS_TOOLSETS = ("etabs-mcp", "safe-mcp", "sap2000-mcp")  # their sections carry `--toolsets` in `args`

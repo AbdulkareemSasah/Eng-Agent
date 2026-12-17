@@ -542,3 +542,17 @@ async def test_arabic_pages_have_no_missing_labels(user: User, ctx: UiContext) -
         texts += [str(e.props.get("label", "")) for e in user.find(kind=ui.element).elements]
         leaked = [t for t in texts if t.count(".") == 1 and t.replace(".", "").replace("_", "").isalpha()]
         assert leaked == [], (path, leaked)
+
+
+async def test_settings_general_reads_as_an_engineer_reads_it(user: User, gateway: DemoGateway) -> None:
+    s = gateway.settings()
+    await user.open("/settings")
+    await user.should_see(marker="workspace-name")
+    await user.should_see(marker="details-workspace")  # the folder and harness.toml are behind Details
+    await user.should_see(marker="settings-name")
+    await user.should_see(marker="settings-name-change")
+    await user.should_see("Trial on a copy of the file")
+    details = user.find(marker="details-workspace").elements.pop()
+    assert isinstance(details, ui.expansion)
+    assert details.value is False  # closed until the engineer opens it
+    assert s.config_path

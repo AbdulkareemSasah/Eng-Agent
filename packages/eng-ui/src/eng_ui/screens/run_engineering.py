@@ -258,6 +258,7 @@ def results_panel(ctx: UiContext, e: RunEngineering) -> None:
             )
     if e.members:
         section(ctx.tr("eng.results.members"), ctx.tr("eng.results.band", near=f"{NEAR_LIMIT:.2f}"))
+        members_card = card().classes("q-pa-sm eng-scroll-card")
         rows: list[dict[str, object]] = [
             {
                 "id": m.member,
@@ -275,23 +276,25 @@ def results_panel(ctx: UiContext, e: RunEngineering) -> None:
             }
             for m in e.members
         ]
-        grid = table(
-            [
-                ("member", ctx.tr("eng.col.member")),
-                ("story", ctx.tr("eng.col.story")),
-                ("section", ctx.tr("eng.col.section")),
-                ("ratio", ctx.tr("eng.col.dc")),
-                ("before", ctx.tr("eng.col.before")),
-                ("delta", ctx.tr("eng.col.delta")),
-                ("status", ctx.tr("eng.col.status")),
-                ("combo", ctx.tr("eng.col.combo")),
-                ("check", ctx.tr("eng.col.source")),
-            ],
-            rows,
-            row_key="id",
-            mono_columns=("member", "section", "before", "delta", "combo"),
-            wrap_columns=("check",),
-        ).mark("results-members")
+        with members_card:
+            grid = table(
+                [
+                    ("member", ctx.tr("eng.col.member")),
+                    ("story", ctx.tr("eng.col.story")),
+                    ("section", ctx.tr("eng.col.section")),
+                    ("ratio", ctx.tr("eng.col.dc")),
+                    ("before", ctx.tr("eng.col.before")),
+                    ("delta", ctx.tr("eng.col.delta")),
+                    ("status", ctx.tr("eng.col.status")),
+                    ("combo", ctx.tr("eng.col.combo")),
+                    ("check", ctx.tr("eng.col.source")),
+                ],
+                rows,
+                row_key="id",
+                mono_columns=("member", "section", "before", "delta", "combo"),
+                wrap_columns=("check",),
+                pin_first=True,
+            ).mark("results-members")
         ratio_column(grid)
         badge_column(grid, "status")
     if e.drifts:

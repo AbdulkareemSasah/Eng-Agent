@@ -145,6 +145,7 @@ from eng_ui.gateway import (
     ServerDraft,
     ServerEntry,
     ServerStatus,
+    ServerTool,
     SettingsView,
     SetupState,
     ShownItem,
@@ -154,7 +155,9 @@ from eng_ui.gateway import (
     Transport,
     WorkflowOption,
 )
+from eng_ui.gateway import Check as SignOffCheck
 from eng_ui.gateway import StepView as ScreenStep
+from eng_ui.gateway import Verdict as CheckVerdict
 from eng_ui.not_linked import NotLinkedGateway
 from eng_ui.projects import ProjectFile, ProjectView
 from eng_ui.skills import NAME, SKILL_FILE, SkillLoad, SkillRole, SkillSourceKind, SkillView, parse, read_text
@@ -379,7 +382,9 @@ def _when(text: str) -> datetime:
 
 
 def _state(view: RunView) -> RunState:
-    if view.pending or (view.status == "COMPLETED" and view.draft):
+    # A completed run whose calcs are draft is DONE, not waiting: the sign-off it waited on is a step
+    # inside the workflow, so by RUN_COMPLETED nothing is pending; the Draft/Signed badge says the rest.
+    if view.pending:
         return RunState.WAITING
     return _RUN_STATES.get(view.status, RunState.FAILED)
 
@@ -439,10 +444,12 @@ def _run_servers(sections: Sequence[RunServer], seen_host_keys: set[str]) -> tup
 
 
 _PROFILE_REFUSAL = (
-    "this is a reviewed edit to the profile file of the server, not a setting: propose it as a change for review"
+    "only a generic-mcp server declares tools in harness.toml: this adapter's allowlist is packaged and "
+    "reviewed, so a tool declaration is a reviewed edit to the profile file, not a setting"
 )
 _HOST_TEST_NOTE = "testing starts this server, which starts its host program (a hidden program per test)"
 _LAUNCH_ADAPTERS = ("safe-mcp", "sap2000-mcp", "etabs-mcp")
+_LAUNCH_PROGRAMS = {"etabs-mcp": "ETABS", "safe-mcp": "SAFE", "sap2000-mcp": "SAP2000", "revit-mcp": "Revit"}
 
 
 def _without_running_loop[Result](work: Callable[[], Result]) -> Result:
@@ -469,14 +476,35 @@ def _without_running_loop[Result](work: Callable[[], Result]) -> Result:
     return cast(Result, value)
 
 
+def _launches_host(section: ServerConfig) -> bool:
+    """Whether starting `section`'s server starts its host program (the decision `test_server`'s note reads)."""
+    args = tuple(section.args)
+    launches = any(arg == "--host-mode" and following == "launch" for arg, following in itertools.pairwise(args))
+    return launches or section.adapter in _LAUNCH_ADAPTERS
+
+
+def _test_blocked_reason(section: ServerConfig) -> str:
+    """Why a test started from here must not start `section`; "" when its test starts no host program.
+
+    This is the one decision both the card's test note and `check_servers` read: an attaching server is
+    refused by the harness (`server_probe.attach_refusal`), and a server whose start launches its host
+    program names that program. A server with no reason here may be tested from here.
+    """
+    refusal = server_probe.attach_refusal(section)
+    if refusal is not None:
+        return refusal
+    if _launches_host(section):
+        program = section.product or _LAUNCH_PROGRAMS.get(section.adapter, section.adapter)
+        return f"testing this server would start {program} (a hidden program per test)"
+    return ""
+
+
 def _test_note(section: ServerConfig) -> str:
     """Why testing `section` needs care: the harness's attach refusal, else that a test launches its host program."""
     refusal = server_probe.attach_refusal(section)
     if refusal is not None:
         return refusal
-    args = tuple(section.args)
-    launches = any(arg == "--host-mode" and following == "launch" for arg, following in itertools.pairwise(args))
-    if launches or section.adapter in _LAUNCH_ADAPTERS:
+    if _launches_host(section):
         return _HOST_TEST_NOTE
     return ""
 
@@ -755,7 +783,16 @@ def _server(name: str, section: ServerConfig, credentials: CredentialStore | Non
         args_hidden=bool(section.args),
         arg_count=len(section.args),
         testable=section.enabled and server_probe.attach_refusal(section) is None,
-        reviewed_edits_only=True,
+        reviewed_edits_only=section.adapter != "generic-mcp",
+        declared_tools=tuple(
+            ServerTool(
+                name=tool_name,
+                effect=ToolEffect(declaration.effect),
+                confirm=Confirm(declaration.confirm or ("never" if declaration.effect == "read" else "approved")),
+                declared=True,
+            )
+            for tool_name, declaration in sorted(section.declared_tools.items())
+        ),
         toolsets=_effective_toolsets(section),
         toolset_counts=_toolset_counts(section),
         enabled=section.enabled,
@@ -816,10 +853,12 @@ class _Exchange:
     def present_approval(self, run_id: str, request: ApprovalRequest) -> None:
         with self.lock:
             self.approvals[request.request_id] = (run_id, request)
+            self.answers.pop(request.request_id, None)  # a fresh showing takes no stale answer
 
     def present_input(self, run_id: str, request: InputRequest) -> None:
         with self.lock:
             self.inputs[request.request_id] = (run_id, request)
+            self.answers.pop(request.request_id, None)  # a fresh showing takes no stale answer
 
     def present_setup(self, view: BasisSetupView) -> None:
         with self.lock:
@@ -889,7 +928,9 @@ async def _wait_for_answer(
     while True:
         given = exchange.take_answer(request_id)
         if given is not None:
-            exchange.drop(request_id)
+            # The presented request stays in the exchange: the engine may refuse the answer and keep the
+            # request open, and then the card must show again. The run page only draws it while the journal
+            # still lists the request open, and a fresh presentation clears any stale stored answer.
             return given
         try:
             stopped = runs.read_stop_request(workspace, run_id) is not None
@@ -1073,7 +1114,9 @@ def _input_fields(request: InputRequest) -> tuple[InputField, ...]:
 
 
 def _converted_values(request: InputRequest, values: Mapping[str, str]) -> dict[str, JsonValue]:
-    """A data answer's texts converted by each property's JSON type: a number, an integer, a boolean, else text."""
+    """A data answer's texts converted by each property's JSON type: a number, an integer, a boolean, an object
+    or array parsed from the JSON text the engineer typed, else text. An object or array that is not valid JSON
+    (or not of that kind) is refused here, so the ask card stays and can be corrected."""
     properties = request.fields_schema.get("properties")
     converted: dict[str, JsonValue] = {}
     for name, text in values.items():
@@ -1086,6 +1129,22 @@ def _converted_values(request: InputRequest, values: Mapping[str, str]) -> dict[
                 converted[name] = int(text)
             elif kind == "boolean":
                 converted[name] = text.strip().lower() == "true"
+            elif kind in ("object", "array"):
+                parsed = json.loads(text)
+                if kind == "object" and not isinstance(parsed, dict):
+                    raise GatewayError(f"the answer to {name} is refused: expected a JSON object")
+                if kind == "array" and not isinstance(parsed, list):
+                    raise GatewayError(f"the answer to {name} is refused: expected a JSON array")
+                converted[name] = parsed
+            elif kind is None:
+                # A nested model property carries a $ref (or a union), not a type: the typed JSON text is the
+                # value when it parses to an object or array, else the text itself (the engine validates).
+                try:
+                    parsed = json.loads(text)
+                except ValueError:
+                    converted[name] = text
+                else:
+                    converted[name] = parsed if isinstance(parsed, (dict, list)) else text
             else:
                 converted[name] = text
         except ValueError as exc:
@@ -1489,8 +1548,10 @@ class LinkedGateway(NotLinkedGateway):
     `return_to_shadow` (the owner's release in `[decisions.shadow_released]`, verified again at each run) and
     `set_point_policy` (a stricter-only override in `[decisions.point_policies]`); `set_server_secret`,
     `delete_server_secret` (the value in the credential store, its name in the section's `secret_env`) and
-    `pin_fingerprint` (the live tool list's fingerprint written as the section's pin), while `declare_tool`
-    still refuses in words what the harness does not support, and the shell
+    `pin_fingerprint` (the live tool list's fingerprint written as the section's pin), `check_servers` (the
+    safe check-all: only servers whose test starts no host program are started, lane 18 D5) and
+    `declare_tool` for a generic-mcp section (written in `harness.toml`; every other adapter still refuses
+    in words), and the shell
     reads: `profile`, `connection` and `reconnect`,
     `decisions` and `settings` from `harness.toml`, `notices` from the open
     requests of readable runs with its read marks and prefs kept in memory here, and `setup_state`; the projects
@@ -1557,12 +1618,13 @@ class LinkedGateway(NotLinkedGateway):
         return Profile(name=self._harness_config().engine.engineer or "", role="")
 
     def capabilities(self) -> Capabilities:
-        """The harness offers the enable switch (`enabled` in the section) but no check-all and no remote servers,
-        and records each model call's tokens (lane 22). The decision wire format is built for the OpenAI-compatible
+        """The harness offers the enable switch (`enabled` in the section) and the safe check-all (lane 18 D5:
+        only servers whose test starts no host program are started), but no remote servers, and records each
+        model call's tokens (lane 22). The decision wire format is built for the OpenAI-compatible
         style only, so it counts as built when the chosen decision provider speaks that style (none chosen, Anthropic
         or TypeSafe: not built)."""
         return Capabilities(
-            check_all_servers=False,
+            check_all_servers=True,
             enable_servers=True,
             remote_servers=False,
             usage_recorded=True,
@@ -1865,6 +1927,8 @@ class LinkedGateway(NotLinkedGateway):
         the notices page, where an id like ``ask_dd4a…`` says nothing."""
         found: list[Notice] = []
 
+        run: dict[str, str] = {"id": "", "title": ""}
+
         def add(kind: NoticeKind, notice_id: str, subject: str, at: datetime, link: str) -> None:
             found.append(
                 Notice(
@@ -1874,6 +1938,8 @@ class LinkedGateway(NotLinkedGateway):
                     subject=subject,
                     link=link,
                     read=notice_id in self._read_notices,
+                    run_id=run["id"],
+                    run_title=run["title"],
                 )
             )
 
@@ -1899,6 +1965,7 @@ class LinkedGateway(NotLinkedGateway):
             if detail is None:
                 continue
             title, at = detail.summary.title, detail.summary.started_at
+            run["id"], run["title"] = detail.summary.run_id, title
             for request_id in detail.approvals:
                 add(
                     NoticeKind.APPROVAL,
@@ -1923,6 +1990,7 @@ class LinkedGateway(NotLinkedGateway):
                     at,
                     f"/runs/{detail.summary.run_id}/sign-off",
                 )
+        found.sort(key=lambda n: n.at, reverse=True)  # newest first; the sort keeps each run's own order
         return tuple(found)
 
     def mark_read(self, notice_id: str | None = None) -> None:
@@ -2076,6 +2144,7 @@ class LinkedGateway(NotLinkedGateway):
             awaiting_sign_off=any(r.kind == "sign_off" for r in open_requests),
             sign_off_request=presented[0] if presented is not None else "",
             sign_off_sha256=presented[1].shown_sha256 if presented is not None else "",
+            sign_off_exceptions=self._sign_off_exceptions(presented[1]) if presented is not None else (),
             signed_by=signed_by,
             signed_at=_when(resolved_at[signed_id]) if signed_id in resolved_at else None,
             servers=_run_servers(sections, seen_host_keys),
@@ -2474,10 +2543,42 @@ class LinkedGateway(NotLinkedGateway):
         return self.programs()
 
     def check_servers(self) -> Sequence[ServerStatus]:
-        """Refused: testing a server may start its host program, so each is tested on request from its own page."""
-        raise GatewayError(
-            "servers are tested one at a time from their own page, as testing one may start its host program"
-        )
+        """Test every server whose test starts no host program, one after another; never start the others.
+
+        The decision is `_test_blocked_reason`'s, the same one `test_server`'s card note reads: a server
+        that attaches to a running program or whose start launches its host program is not started and
+        carries that reason, and a switched-off server is not started either. Each tested server goes
+        through `test_server` itself, so its result is kept for the session as a single test's is.
+        """
+        path = self._config_path()
+        if path is None:
+            return ()
+        try:
+            config = load_servers_config(path)
+        except ConfigError as exc:
+            raise GatewayError(str(exc)) from exc
+        statuses: list[ServerStatus] = []
+        for name, section in config.servers.items():
+            entry = _server(name, section, self._credentials)
+            pinned = bool(entry.pinned_fingerprint)
+            if not section.enabled:
+                statuses.append(
+                    ServerStatus(name, entry.version, pinned, None, "not tested: this server is switched off")
+                )
+                continue
+            blocked = _test_blocked_reason(section)
+            if blocked:
+                statuses.append(ServerStatus(name, entry.version, pinned, None, f"not tested: {blocked}"))
+                continue
+            try:
+                tested = self.test_server(name)
+            except GatewayError as exc:
+                statuses.append(ServerStatus(name, entry.version, pinned, False, str(exc)))
+                continue
+            statuses.append(
+                ServerStatus(name, tested.version, pinned, tested.state is ConnState.CONNECTED, tested.error)
+            )
+        return tuple(statuses)
 
     def doctor(self) -> Sequence[DoctorRow]:
         """The harness's doctor over harness.toml, without starting any server (`no_servers`); read only."""
@@ -2616,8 +2717,20 @@ class LinkedGateway(NotLinkedGateway):
         self._tested.pop(name, None)
 
     def declare_tool(self, name: str, tool: str, effect: ToolEffect, confirm: Confirm) -> None:
-        """Refused: a tool declaration is a reviewed edit to the server's profile file, not a setting."""
-        raise GatewayError(_PROFILE_REFUSAL)
+        """Declare one tool of a generic-mcp server in `harness.toml` through the harness's writer (lane 18 D5).
+
+        Only generic-mcp sections take a declaration here; every other adapter keeps today's refusal in
+        words (its allowlist is packaged and reviewed). The writer refuses a declaration looser than the
+        packaged profile's and never edits the profile file.
+        """
+        _, section = self._section_named(name)
+        if section.adapter != "generic-mcp":
+            raise GatewayError(_PROFILE_REFUSAL)
+        try:
+            settings.save_server_declared_tool(self._read_settings(), name, tool.strip(), effect.value, confirm.value)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        self._tested.pop(name, None)
 
     def set_server_toolsets(self, name: str, toolsets: Sequence[str]) -> None:
         """Write the section's toolsets through the harness's own writer, the way its adapter keeps them;
@@ -3227,18 +3340,44 @@ class LinkedGateway(NotLinkedGateway):
         self._exchange.store_answer(request_id, answer)
 
     def sign_off(self, run_id: str, engineer: str, exceptions: dict[str, str], *, shown_sha256: str) -> None:
-        """Sign off a run awaiting it: approve its presented sign-off request with the hash that was shown."""
+        """Sign off a run awaiting it: approve its presented sign-off request with the hash that was shown, each
+        exception (`exc_<n>` item of the preview, from the run's own results) accepted with the engineer's written
+        reason. Signing is refused until every exception has a reason; no verdict is changed."""
         presented = self._exchange.sign_off_request(run_id)
         if presented is None:
             raise GatewayError("the run is not waiting for a sign-off")
-        if exceptions:
-            raise GatewayError("sign-off exceptions are not linked to the harness yet")
         request_id, request = presented
+        given = {item: text.strip() for item, text in exceptions.items()}
+        listed = [check.check_id for check in self._sign_off_exceptions(request)]
+        if stray := sorted(set(given) - set(listed)):
+            raise GatewayError(f"{', '.join(stray)}: not an exception of this sign-off")
+        if missing := [item for item in listed if not given.get(item)]:
+            raise GatewayError(f"write a reason for each exception before signing: {', '.join(missing)}")
         try:
-            answer = answers.approval_answer(request, shown_sha256=shown_sha256, approve=True, by=engineer)
+            answer = answers.approval_answer(
+                request, shown_sha256=shown_sha256, approve=True, by=engineer, item_reasons=given or None
+            )
         except answers.AnswerRefusedError as exc:
             raise GatewayError(str(exc)) from exc
         self._exchange.store_answer(request_id, answer)
+
+    def _sign_off_exceptions(self, request: ApprovalRequest) -> tuple[SignOffCheck, ...]:
+        """The exceptions of a sign-off: its `exc_<n>` preview items, each labelled `<subject> <check> <status>` by
+        the harness from the run's stored verdicts (spec 0006 4.4.6); the verdict is shown as recorded."""
+        try:
+            payload = runs.open_store(self._services, runs.open_workspace(self._environ)).payload(request.preview_ref)
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError, OSError) as exc:
+            raise GatewayError(f"the sign-off preview cannot be read: {exc}") from exc
+        items = payload.get("items") if isinstance(payload, dict) else None
+        found: list[SignOffCheck] = []
+        for item in items if isinstance(items, list) else []:
+            if not isinstance(item, dict) or not str(item.get("id", "")).startswith("exc_"):
+                continue
+            label = str(item.get("label", ""))
+            status = label.rpartition(" ")[2]
+            verdict = CheckVerdict.NEEDS_ENGINEER if status == "NEEDS_ENGINEER" else CheckVerdict.FAILED
+            found.append(SignOffCheck(check_id=str(item["id"]), title=label, verdict=verdict))
+        return tuple(found)
 
     # ---- the run's own actions (linking items 9, 12 and 14; decided for v1 with lane 22, see HANDOFF.md) ----------
 
