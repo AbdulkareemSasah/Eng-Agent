@@ -1,7 +1,8 @@
 """Writers of `harness.toml` for the desktop interface's setup pages (eng-ui linking item 4; ADR-0009, Proposed).
 
 Purpose: change one section of `harness.toml` at a time (a `[servers.<name>]` section, `[providers.decision]` or
-`[providers.llm]`, `[decisions] local_only`, `[model_servers]`) and nothing else, safely:
+`[providers.llm]`, `[decisions] local_only`, `[engine] engineer` or `default_mode`, `[model_servers]`) and nothing else,
+safely:
 
 1. The new file is validated by the harness's own models before it is saved: `HarnessConfig` (unknown sections are
    refused, as the harness refuses them when it reads), the servers model of spec 0002 (with lane 18's
@@ -154,6 +155,42 @@ def save_local_only(current: SettingsFile, local_only: bool) -> SettingsFile:
     return _change(current, ("decisions", "local_only"), local_only)
 
 
+def save_engineer(current: SettingsFile, engineer: str | None) -> SettingsFile:
+    """Set `[engine] engineer`, the name proposed to the engineer on approval pages; `None` removes the key.
+
+    This writes the engineer's own configuration file and grants nothing by itself: the name is only proposed, and
+    every answer still carries the name the engineer gives.
+
+    Raises:
+        SettingsRefusedError: a name `HarnessConfig` refuses (empty or longer than 100 characters), or the result does
+            not validate.
+        SettingsConflictError: the file changed since `current` was read.
+    """
+    if engineer is not None and not isinstance(engineer, str):
+        raise SettingsRefusedError("engine.engineer: a name or nothing")
+    return _change(current, ("engine", "engineer"), engineer)
+
+
+def save_default_mode(current: SettingsFile, mode: str) -> SettingsFile:
+    """Set `[engine] default_mode` to one of the values `EngineSection` accepts: `work_on_copy`, `approve_each_write`
+    or `autonomous_logged`; any other value is refused and nothing is written.
+
+    This writes the engineer's own configuration file and grants nothing by itself: the permission mode of a run is
+    still resolved and checked when the run starts, as for a hand-written file. The key is only the default the command
+    line takes when `--mode` is not given, and the engine enforces the run's mode (in every mode a delete, a save over
+    an original and an always-ask tool still ask). The interface does not read the key: its runs take their mode from
+    `eng_harness.runs.interface_run_settings` (ADR-0007).
+
+    Raises:
+        SettingsRefusedError: a value `EngineSection` does not accept (also `None`, which would remove the key), or the
+            result does not validate.
+        SettingsConflictError: the file changed since `current` was read.
+    """
+    if not isinstance(mode, str):
+        raise SettingsRefusedError(f"engine.default_mode: not a permission mode: {mode!r}")
+    return _change(current, ("engine", "default_mode"), mode)
+
+
 def _change(current: SettingsFile, path: tuple[str, ...], value: object) -> SettingsFile:
     intended = _with(current.data, path, value)
     _validate(intended)
@@ -285,6 +322,8 @@ __all__ = [
     "read_settings",
     "remove_provider",
     "remove_server",
+    "save_default_mode",
+    "save_engineer",
     "save_local_only",
     "save_model_servers",
     "save_provider",
