@@ -68,8 +68,9 @@ def test_adapter_on_recordings(recording: RecordedHost) -> None:
         if parsed.raw_error is not None:
             assert exchange.result.get("isError"), label
             error = parsed.raw_error
+            code_value = error.get("code")
             reply = ErrorReply(
-                code=error.get("code") if isinstance(error.get("code"), str) else None,
+                code=code_value if isinstance(code_value, str) else None,
                 message=str(error.get("message") or "failed"),
                 data={str(k): v for k, v in error.items() if k not in ("code", "message")},
             )
@@ -84,6 +85,7 @@ def test_adapter_on_recordings(recording: RecordedHost) -> None:
             instances = (parsed.data or {}).get("instances")
             assert isinstance(instances, list), label
             assert instances, label
+            assert parsed.data is not None, label
             assert parsed.data["server_version"] == "1.0.0rc1", label
         elif exchange.tool == "revit_reconcile_operation":
             assert (parsed.data or {}).get("status") in ("applied", "not_applied"), label

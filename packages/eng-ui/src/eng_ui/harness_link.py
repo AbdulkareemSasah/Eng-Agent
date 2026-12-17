@@ -21,7 +21,7 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import PackageNotFoundError, version
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, ClassVar, Literal, cast
 
 from eng_contract.canonical import payload_sha256
@@ -60,6 +60,7 @@ from eng_harness.templates import TemplateInvalid
 from pydantic import BaseModel, JsonValue, SecretStr, ValidationError
 
 from eng_ui import settings_file
+from eng_ui.demo_skills import SkillStore
 from eng_ui.demo_system import PERIOD_DAYS, Scanner
 from eng_ui.engineering import (
     Actor,
@@ -113,6 +114,8 @@ from eng_ui.gateway import (
     NoticeKind,
     NotifyPrefs,
     PermissionMode,
+    Preview,
+    PreviewSummary,
     Profile,
     ProviderDraft,
     ProviderKind,
@@ -136,6 +139,7 @@ from eng_ui.gateway import (
 from eng_ui.gateway import StepView as ScreenStep
 from eng_ui.not_linked import NotLinkedGateway
 from eng_ui.projects import ProjectView
+from eng_ui.skills import NAME, SKILL_FILE, SkillLoad, SkillRole, SkillSourceKind, SkillView, parse, read_text
 from eng_ui.version import app_version
 
 
@@ -656,6 +660,16 @@ def _bound(value: JsonValue | None) -> float | None:
     return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
 
 
+def _is_path(raw: Mapping[str, object]) -> bool:
+    """Whether a JSON-schema property names a file path (`format: path`, alone or in an `anyOf` with null)."""
+    if raw.get("format") == "path":
+        return True
+    alternatives = raw.get("anyOf")
+    return isinstance(alternatives, list) and any(
+        isinstance(item, dict) and item.get("format") == "path" for item in alternatives
+    )
+
+
 def _input_fields(request: InputRequest) -> tuple[InputField, ...]:
     """The fields of an input request from its JSON schema: the model's properties for data, the questions (each
     with its options) for a choice; read-only evidence properties and the schema's marker keys are not fields."""
@@ -682,7 +696,13 @@ def _input_fields(request: InputRequest) -> tuple[InputField, ...]:
                 minimum=_bound(raw.get("minimum")),
                 maximum=_bound(raw.get("maximum")),
                 required=name in required,
-                kind=FieldKind.TEXT if raw.get("type") == "string" and not choices else None,
+                kind=(
+                    FieldKind.FILE
+                    if _is_path(raw)
+                    else FieldKind.TEXT
+                    if raw.get("type") == "string" and not choices
+                    else None
+                ),
             )
         )
     return tuple(fields)
@@ -950,6 +970,141 @@ def _audit_text(event: Event) -> str:
     return " ".join(parts) if parts else event.type.value
 
 
+SKILLS_FOLDER = "skills"  # under the workspace: uploaded skills, and the list of skills with their settings
+SKILLS_STATE = "skills.json"
+
+
+class _WorkspaceSkills(SkillStore):
+    """The engineer's skills for the linked app (decided for v1, owner may change): kept under the workspace.
+
+    A folder on this computer is read in place, as in the demo; an uploaded SKILL.md is saved as
+    `<workspace>/skills/<name>/SKILL.md` and read from there. Which skills are on the list, enabled, and linked to
+    which workflows and roles is kept in `<workspace>/skills/skills.json`. A repository is not fetched (no network
+    from the interface). The harness does not load skills into a run yet, so no load is recorded.
+    """
+
+    def __init__(
+        self,
+        root: Path,
+        servers: Callable[[], Sequence[ServerEntry]],
+        programs: Callable[[], Sequence[InstalledProgram]],
+        workflows: Callable[[], Sequence[WorkflowOption]],
+    ) -> None:
+        super().__init__(datetime.now(UTC), servers, programs, workflows, lambda *_: None, seed=False)
+        self._folder = root / SKILLS_FOLDER
+        self._loading = True
+        try:
+            self._load()
+        finally:
+            self._loading = False
+
+    def _load(self) -> None:
+        try:
+            raw = json.loads((self._folder / SKILLS_STATE).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError) as exc:
+            raise GatewayError(f"the list of skills cannot be read: {exc}") from exc
+        entries = raw.get("skills") if isinstance(raw, dict) else None
+        for entry in entries if isinstance(entries, list) else []:
+            if not isinstance(entry, dict) or not isinstance(entry.get("source"), str):
+                continue
+            try:
+                added = self._add_folder(entry["source"])
+            except GatewayError:
+                continue  # a folder that is gone is dropped from the list; adding it again brings it back
+            for skill in added:
+                if skill.name != entry.get("name"):
+                    continue
+                roles = tuple(SkillRole(r) for r in entry.get("roles", []) if r in {x.value for x in SkillRole})
+                workflows = tuple(str(w) for w in entry.get("workflows", []))
+                self._skills[skill.name] = replace(
+                    self._skills[skill.name],
+                    enabled=bool(entry.get("enabled")) and not self._view(self._skills[skill.name]).errors,
+                    roles=roles or (SkillRole.EXECUTOR,),
+                    workflows=workflows,
+                    added_at=_when(str(entry.get("added_at", ""))) if entry.get("added_at") else skill.added_at,
+                )
+
+    def _save(self) -> None:
+        if self._loading:
+            return
+        entries = [
+            {
+                "name": skill.name,
+                "source": skill.source,
+                "enabled": skill.enabled,
+                "roles": [r.value for r in skill.roles],
+                "workflows": list(skill.workflows),
+                "added_at": skill.added_at.isoformat(),
+            }
+            for skill in sorted(self._skills.values(), key=lambda x: x.name)
+        ]
+        self._folder.mkdir(parents=True, exist_ok=True)
+        target = self._folder / SKILLS_STATE
+        temporary = self._folder / f".{SKILLS_STATE}.{os.getpid()}.tmp"
+        try:
+            temporary.write_text(json.dumps({"skills": entries}, indent=2, ensure_ascii=False), encoding="utf-8")
+            os.replace(temporary, target)
+        except OSError as exc:
+            temporary.unlink(missing_ok=True)
+            raise GatewayError(f"the list of skills cannot be saved: {exc}") from exc
+
+    def _add_repo(self, location: str) -> Sequence[SkillView]:
+        raise GatewayError(
+            "fetching a repository is not offered yet: clone it on this computer and add its folder instead"
+        )
+
+    def _add_file(self, location: str, data: bytes | None) -> SkillView:
+        """Save the uploaded SKILL.md under the workspace's skills folder, then read it from there as a folder."""
+        if data is None:
+            path = Path(location).expanduser()
+            if not location or not path.is_absolute() or not path.is_file():
+                raise GatewayError(f"no file at {location or '(empty)'}")
+            data = path.read_bytes()
+        try:
+            doc = parse(read_text(data, location or SKILL_FILE))
+        except ValueError as exc:
+            raise GatewayError(str(exc)) from exc
+        if not doc.name or not NAME.match(doc.name):
+            raise GatewayError(f"{location or SKILL_FILE}: the front matter needs a valid name (lowercase, digits, -)")
+        folder = self._folder / doc.name
+        old = self._skills.get(doc.name)
+        if old is not None and Path(old.source) != folder:
+            raise GatewayError(
+                f"a skill named {doc.name} is already installed from {old.source}; remove it first to replace it"
+            )
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / SKILL_FILE).write_bytes(data)
+        added = self._add_folder(str(folder))
+        return next(s for s in added if s.name == doc.name)
+
+    def add_skill(self, kind: SkillSourceKind, location: str, data: bytes | None = None) -> Sequence[SkillView]:
+        added = super().add_skill(kind, location, data)
+        self._save()
+        return added
+
+    def set_skill_enabled(self, name: str, enabled: bool) -> None:
+        super().set_skill_enabled(name, enabled)
+        self._save()
+
+    def set_skill_links(self, name: str, workflows: Sequence[str], roles: Sequence[SkillRole]) -> None:
+        super().set_skill_links(name, workflows, roles)
+        self._save()
+
+    def remove_skill(self, name: str) -> None:
+        super().remove_skill(name)  # the folder itself is left as it is
+        self._save()
+
+    def validate_skill(self, name: str) -> SkillView:
+        checked = super().validate_skill(name)
+        self._save()
+        return checked
+
+    def skill_loads(self, run_id: str | None = None, skill: str | None = None) -> Sequence[SkillLoad]:
+        return ()  # the harness does not load skills into a run yet, so none is recorded
+
+
 class LinkedGateway(NotLinkedGateway):
     """`HarnessGateway` over eng-harness. Served so far: `workspace`, `workflows` and `design_basis` (docs/linking.md
     item 3), `run_modes`, `stop_modes` and `request_stop` (item 1), `runs` and `run` (item 2, journal reads),
@@ -993,6 +1148,9 @@ class LinkedGateway(NotLinkedGateway):
         self._run_input = run_input or _default_run_input(self._services)
         self._report = report
         self._exchange = _Exchange()
+        self._attached: dict[tuple[str, str], Path] = {}
+        self._skills_store: _WorkspaceSkills | None = None
+        self._skills_root: Path | None = None  # (request id, field) -> the file saved in the run folder
         self._read_notices: set[str] = set()  # notice ids the engineer marked read in this session
         self._notify_prefs = NotifyPrefs()  # the interface's own prefs, kept in memory until they are stored
         self._offline = False  # the engineer's offline choice (lane 7): kept in memory on this gateway
@@ -2183,8 +2341,12 @@ class LinkedGateway(NotLinkedGateway):
         shown = shown_sha256  # the hash the ask card drew; a stale one is refused
         try:
             if request.kind == "block":
+                given = dict(values)
+                for (attached_to, field), path in self._attached.items():
+                    if attached_to == request_id and field in given:
+                        given[field] = str(path)  # the file as saved in the run folder, not the name typed
                 answer = answers.data_answer(
-                    request, shown_sha256=shown, values=_converted_values(request, values), by=engineer
+                    request, shown_sha256=shown, values=_converted_values(request, given), by=engineer
                 )
             else:
                 answer = answers.choice_answer(request, shown_sha256=shown, choices=values, by=engineer)
@@ -2205,3 +2367,142 @@ class LinkedGateway(NotLinkedGateway):
         except answers.AnswerRefusedError as exc:
             raise GatewayError(str(exc)) from exc
         self._exchange.store_answer(request_id, answer)
+
+    # ---- the run's own actions (linking items 9, 12 and 14; decided for v1 with lane 22, see HANDOFF.md) ----------
+
+    def _run_status(self, run_id: str) -> str:
+        """The run's status as its journal folds it (RUNNING, PAUSED, NEEDS_ENGINEER, COMPLETED, FAILED, ...)."""
+        try:
+            with closing(runs.open_journal(runs.open_workspace(self._environ), run_id)) as journal:
+                return journal.run().status
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError, JournalIntegrityError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def retry_step(self, run_id: str, step_id: str) -> None:
+        """Run again what the engine left unfinished: the run resumes from its journal (`runs.resume_run`).
+
+        The engine decides what reruns; an ended run (completed or failed) reruns nothing, so it is refused in words.
+        """
+        status = self._run_status(run_id)
+        if status in ("COMPLETED", "FAILED"):
+            raise GatewayError(f"the run has ended ({status.lower()}); the harness reruns nothing in an ended run")
+        self.resume(run_id)
+
+    def take_over(self, run_id: str, step_id: str) -> None:
+        """Pause the run at its next safe point so the engineer can work by hand (`runs.request_stop`)."""
+        self.request_stop(run_id, StopMode.PAUSE)
+
+    def answer_reconcile(self, run_id: str, step_id: str, *, applied: bool, engineer: str) -> None:
+        """Refused in words: the harness asks whether an interrupted write reached the model as an input request, so
+        it is answered on its ask card, bound to the question as it was shown."""
+        raise GatewayError(
+            "answer whether the write reached the model on its question card: the harness asks it there, "
+            "bound to what you were shown"
+        )
+
+    def restore_revision(self, run_id: str, revision: int, engineer: str) -> None:
+        """Refused in words for v1: putting a saved revision back writes the model file, and the harness has no
+        public call for it outside its own resume of a run whose host died."""
+        raise GatewayError(
+            "restoring a saved revision is not offered yet: it writes the model file, and the harness does it only "
+            "itself, when it resumes a run whose program stopped"
+        )
+
+    def previews(self, run_id: str | None = None) -> Sequence[PreviewSummary]:
+        """None: the harness exports no drawing or model view as a result yet, so there is nothing to list."""
+        return ()
+
+    def preview(self, preview_id: str) -> Preview | None:
+        """None: the harness exports no preview yet (see `previews`)."""
+        return None
+
+    def attach_file(self, request_id: str, field: str, name: str, data: bytes) -> None:
+        """Save a file the engineer gives for a path field of a data request into the run folder; the answer then
+        names that saved file (`answer_input`). Only the file's own name is kept, never a folder from it."""
+        presented = self._exchange.presented_input(request_id)
+        if presented is None:
+            raise GatewayError(f"no open input {request_id} in this session: resume the run to show it again")
+        run_id, request = presented
+        properties = request.fields_schema.get("properties")
+        raw = properties.get(field) if isinstance(properties, dict) else None
+        if request.kind != "block" or not isinstance(raw, dict) or not _is_path(raw):
+            raise GatewayError(f"{field}: this answer takes no file")
+        base = PureWindowsPath(name).name  # no folder from the browser's name, on either separator
+        if not base or base in (".", ".."):
+            raise GatewayError(f"{field}: the file has no name")
+        if not data:
+            raise GatewayError(f"{field}: the file is empty")
+        try:
+            folder = runs.run_folder(runs.open_workspace(self._environ), run_id) / "attachments" / request_id
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        target = folder / base
+        temporary = folder / f".{base}.{os.getpid()}.tmp"
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            temporary.write_bytes(data)
+            os.replace(temporary, target)
+        except OSError as exc:
+            temporary.unlink(missing_ok=True)
+            raise GatewayError(f"{field}: the file could not be saved in the run folder: {exc}") from exc
+        self._attached[(request_id, field)] = target
+
+    # ---- skills (linking item 19; decided for v1, see HANDOFF.md) ---------------------------------------------------
+
+    def _skill_store(self) -> _WorkspaceSkills:
+        try:
+            root = runs.open_workspace(self._environ).root
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        if self._skills_store is None or self._skills_root != root:
+
+            def servers() -> Sequence[ServerEntry]:
+                try:
+                    return self.servers()
+                except GatewayError:
+                    return ()
+
+            def programs() -> Sequence[InstalledProgram]:
+                try:
+                    return self.programs()
+                except GatewayError:
+                    return ()
+
+            def workflows() -> Sequence[WorkflowOption]:
+                try:
+                    return self.workflows()
+                except GatewayError:
+                    return ()
+
+            self._skills_store, self._skills_root = _WorkspaceSkills(root, servers, programs, workflows), root
+        return self._skills_store
+
+    def skills(self) -> Sequence[SkillView]:
+        return self._skill_store().skills()
+
+    def skill(self, name: str) -> SkillView | None:
+        return self._skill_store().skill(name)
+
+    def skill_file(self, name: str, path: str) -> str:
+        return self._skill_store().skill_file(name, path)
+
+    def add_skill(self, kind: SkillSourceKind, location: str, data: bytes | None = None) -> Sequence[SkillView]:
+        return self._skill_store().add_skill(kind, location, data)
+
+    def set_skill_enabled(self, name: str, enabled: bool) -> None:
+        self._skill_store().set_skill_enabled(name, enabled)
+
+    def set_skill_links(self, name: str, workflows: Sequence[str], roles: Sequence[SkillRole]) -> None:
+        self._skill_store().set_skill_links(name, workflows, roles)
+
+    def remove_skill(self, name: str) -> None:
+        self._skill_store().remove_skill(name)
+
+    def validate_skill(self, name: str) -> SkillView:
+        return self._skill_store().validate_skill(name)
+
+    def validate_skills(self) -> Sequence[SkillView]:
+        return self._skill_store().validate_skills()
+
+    def skill_loads(self, run_id: str | None = None, skill: str | None = None) -> Sequence[SkillLoad]:
+        return self._skill_store().skill_loads(run_id, skill)

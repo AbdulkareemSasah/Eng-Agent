@@ -349,7 +349,8 @@ def _journal_seen(tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
     op_id = args.get("op_id")
     if not isinstance(op_id, str) or not op_id:
         return None
-    seen = _STATE["journal"].get(op_id)
+    journal: dict[str, tuple[str, dict[str, Any]]] = _STATE["journal"]
+    seen = journal.get(op_id)
     if seen is None:
         return None
     if seen[0] == json.dumps(args, sort_keys=True):
@@ -363,7 +364,10 @@ def _record_change(tool: str, op_id: str, body: dict[str, Any]) -> None:
     _STATE["change_records"].append(
         {"id": f"cr-{_STATE['change_seq']}", "reason": f"{tool} {op_id}", "date": "2026-01-01"}
     )
-    changes = body.get("changes") if isinstance(body.get("changes"), dict) else {}
+    raw_changes = body.get("changes")
+    changes: dict[str, Any] = (
+        {str(key): value for key, value in raw_changes.items()} if isinstance(raw_changes, dict) else {}
+    )
     for kind in ("created", "updated"):
         for row in changes.get(kind) or []:
             if isinstance(row, dict):
@@ -753,7 +757,8 @@ def _apply_parameters(records: list[dict[str, Any]], entries: Any) -> list[dict[
     for entry in entries if isinstance(entries, list) else []:
         if not isinstance(entry, dict):
             continue
-        ref = entry.get("parameter") if isinstance(entry.get("parameter"), dict) else {}
+        raw_ref = entry.get("parameter")
+        ref: dict[str, Any] = {str(k): v for k, v in raw_ref.items()} if isinstance(raw_ref, dict) else {}
         key = next(iter(ref.values()), None)
         record = next(
             (row for row in records if key is not None and key in (row.get("name"), row.get("key"))),

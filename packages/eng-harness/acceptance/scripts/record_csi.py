@@ -169,7 +169,12 @@ async def record(
 ) -> Path:
     """Record one session on the copy `model` into a folder under `out`; `RefusedError` after writing it."""
     role_name, role = next(iter(server.roles.items()))
-    build = f"{server.build.sasaah_commit[:12]}+{server.build.exe_sha256[:12]}"
+    commit, executable = server.build.sasaah_commit, server.build.exe_sha256
+    if commit is None:
+        raise ValueError("build.sasaah_commit is required")
+    if executable is None:
+        raise ValueError("build.exe_sha256 is required")
+    build = f"{commit[:12]}+{executable[:12]}"
     folder = out / f"{server.adapter}-{build}"
     spec = LaunchSpec(
         argv=launch_argv(server, server.host_key, role_name, role, run_dir),

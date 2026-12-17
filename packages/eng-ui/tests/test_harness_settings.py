@@ -216,8 +216,6 @@ def test_a_change_to_the_file_since_it_was_read_is_refused(gw: LinkedGateway, ro
         (lambda gw: gw.set_server_toolsets("csi", ("x",)), "reviewed edit to the profile"),
         (lambda gw: gw.set_server_enabled("csi", False), "no switch"),
         (lambda gw: gw.request_stop("run_x", StopMode.CANCEL), "cannot cancel"),
-        (lambda gw: gw.retry_step("run_x", "s1"), "not linked"),
-        (lambda gw: gw.take_over("run_x", "s1"), "not linked"),
         (lambda gw: gw.release_point("point", "record"), "no release exists in phase 1"),
     ],
 )

@@ -3,6 +3,7 @@
 import math
 
 from eng_contract.units import convert
+from pydantic import JsonValue
 
 from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist
 
@@ -112,18 +113,18 @@ def test_read_back_loads_canonical() -> None:
         load_effect_name="LE1",
         member_id=7,
         position=0,
-        n_kn=10.0,
-        qy_kn=1.0,
-        qz_kn=-2.0,
-        mx_knm=0.5,
-        my_knm=3.0,
-        mz_knm=-4.0,
+        n_kN=10.0,
+        qy_kN=1.0,
+        qz_kN=-2.0,
+        mx_kNm=0.5,
+        my_kNm=3.0,
+        mz_kNm=-4.0,
     )
     assert loads.compare_readback([item], page, tolerance_ratio=0.001, connection_id=item.connection_id) == []
     mismatched = loads.compare_readback([item], page, tolerance_ratio=0.0, connection_id=item.connection_id)
     assert [issue.code for issue in mismatched] == ["READBACK_UNAVAILABLE"]
 
-    def _basis(value: object, *, confirmed: bool = True) -> DesignBasis:
+    def _basis(value: JsonValue, *, confirmed: bool = True) -> DesignBasis:
         return DesignBasis(
             template=None,
             fields={

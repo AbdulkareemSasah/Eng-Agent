@@ -361,9 +361,9 @@ def run_design(stand: ColumnStand, script: DesignScript) -> RunOutcome:
     return stand.play(flow, _scripted(script))
 
 
-def rect_proposal(frame_id: str, mm: float) -> dict[str, Any]:
+def rect_proposal(frame_id: str, mm: float) -> dict[str, JsonValue]:
     """One synthetic proposal row: a square required size, an engineer input value with unit (spec 0013 4.3)."""
-    size = {"source": "input", "value": mm, "unit": "mm"}
+    size: dict[str, JsonValue] = {"source": "input", "value": mm, "unit": "mm"}
     return {"frame_id": frame_id, "required": {"b": size, "h": dict(size)}}
 
 
@@ -403,9 +403,9 @@ class DesignScript:
     """The engineer's scripted answers of one run (plan 0013 T12): consumed in order, never repeated."""
 
     frames: list[str]
-    layouts: list[dict[str, Any]] = field(default_factory=lambda: [LAYOUT])
+    layouts: list[dict[str, JsonValue]] = field(default_factory=lambda: [LAYOUT])
     turns: list[str] = field(default_factory=list)
-    proposals: list[list[dict[str, Any]]] = field(default_factory=list)
+    proposals: list[list[dict[str, JsonValue]]] = field(default_factory=list)
     member_choices: list[list[str]] = field(default_factory=list)
     on_hand_edit: Callable[[Stand], None] | None = None
 
@@ -436,10 +436,12 @@ def _scripted(
                     },
                 )
             if "layouts" in properties:
-                return stand.give(request, {"layouts": {"sections": script.layouts}})
+                sections: list[JsonValue] = [*script.layouts]
+                return stand.give(request, {"layouts": {"sections": sections}})
             assert "proposals" in properties, request
             assert proposals, "no scripted proposals left for the proposal request"
-            return stand.give(request, {"proposals": {"columns": proposals.pop(0)}})
+            columns: list[JsonValue] = [*proposals.pop(0)]
+            return stand.give(request, {"proposals": {"columns": columns}})
         options = {
             option
             for prop in properties.values()

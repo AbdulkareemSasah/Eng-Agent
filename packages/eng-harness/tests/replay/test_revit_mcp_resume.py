@@ -198,7 +198,8 @@ def _host_read(rpc: Rpc, *, fail_reconcile: bool = False) -> Any:
                 op_id="",
             )
             raise ContractError(detail.code, detail.message, retryable=detail.retryable, op_id=detail.op_id)
-        return body
+        assert isinstance(body, dict)
+        return {str(key): value for key, value in body.items()}
 
     return read
 
