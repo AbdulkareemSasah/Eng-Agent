@@ -106,6 +106,18 @@ def test_sign_off_is_an_approval_of_kind_sign_off() -> None:
     assert given.decision == "approve"
 
 
+def test_a_sign_off_accepts_each_exception_with_its_own_reason_and_rejects_nothing() -> None:
+    """Spec 0006 4.4.6 (Q24): each exception item is accepted with the engineer's reason; no item is rejected."""
+    sign = _approval(kind=ApprovalKind.SIGN_OFF, items=("out_0", "exc_1", "exc_2"))
+    reasons = {"exc_1": "accepted: the slab is checked by hand", "exc_2": "accepted: temporary support"}
+    given = answers.approval_answer(sign, shown_sha256=SHA, approve=True, by="Ada", item_reasons=reasons)
+    assert (given.decision, given.rejected_items, dict(given.item_reasons)) == ("approve", (), reasons)
+    refused = _refused(
+        lambda: answers.approval_answer(sign, shown_sha256=SHA, approve=True, by="Ada", item_reasons={"exc_9": "x"})
+    )
+    assert "not an item of this request" in str(refused)  # a reason for an item the sign-off does not hold
+
+
 KINDS: tuple[Kind, ...] = ("engine.in_flight", "engine.host_state", "engine.escalation", "engine.decision")
 
 
