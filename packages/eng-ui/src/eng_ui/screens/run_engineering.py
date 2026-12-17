@@ -623,7 +623,7 @@ def calc_note_page(ctx: UiContext, run_id: str) -> None:
         ui.download.content(calc_note_html(detail, e), f"{run_id}-calc-note.html", media_type="text/html")
 
     with (
-        page_header(ctx.tr("eng.calc.note"), detail.summary.title, back=(ctx.tr("back"), f"/runs/{run_id}")),
+        page_header(ctx.tr("eng.calc.note"), crumb=(detail.summary.title, f"/runs/{run_id}")),
         ui.row().classes("items-center gap-2"),
     ):
         badge(ctx.tr("run.draft") if detail.draft else ctx.tr("run.signed"), "waiting" if detail.draft else "ok")
