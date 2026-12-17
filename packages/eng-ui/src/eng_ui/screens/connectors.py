@@ -128,6 +128,21 @@ def _card_secrets(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], obje
             )
 
 
+def _test(ctx: UiContext, name: str, refresh: Callable[[], object]) -> None:
+    """Test one server and say what the test found: a server that does not answer is an error shown as one,
+    not a success message over a refreshed page that still says "not checked"."""
+    try:
+        result = ctx.gateway.test_server(name)
+    except GatewayError as exc:
+        notify_error(str(exc))
+        return
+    if result.state is ConnState.ERROR:
+        notify_error(result.error or ctx.tr("server.error"))
+    else:
+        notify_ok(ctx)
+    refresh()
+
+
 def _toolset_switches(entry: ServerEntry, mark_suffix: str) -> dict[str, ui.switch]:
     """One switch per toolset the server offers (from `entry.toolset_counts`); `core` is checked and locked."""
     switches: dict[str, ui.switch] = {}
@@ -206,7 +221,7 @@ def _server_row(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object
             ctx.tr("test"),
             kind="secondary",
             small=True,
-            on_click=lambda: act(ctx, lambda: gw.test_server(entry.name), refresh),
+            on_click=lambda: _test(ctx, entry.name, refresh),
         ).mark(f"test-{entry.name}")
         if not entry.testable:
             test_button.disable()
@@ -276,6 +291,9 @@ def _form(ctx: UiContext, entry: ServerEntry | None) -> None:
             .classes("eng-seg")
             .mark("server-transport")
         )
+        if len(transport_options) == 1:  # only a local program is offered: one line, no one-choice toggle
+            transport.set_visibility(False)  # it stays for the fields that bind to its value
+            ui.label(ctx.tr("server.stdio")).classes("eng-small eng-muted").mark("server-transport-only")
         command = (
             ui.input(ctx.tr("server.command"), value="" if entry is None else entry.command)
             .props("outlined")
@@ -719,7 +737,7 @@ def connector(ctx: UiContext, name: str) -> None:
                 ctx.tr("test"),
                 kind="secondary",
                 icon="network_check",
-                on_click=lambda: act(ctx, lambda: gw.test_server(name), body.refresh),
+                on_click=lambda: _test(ctx, name, body.refresh),
             ).mark("server-test")
             if not entry.testable:
                 test_button.disable()

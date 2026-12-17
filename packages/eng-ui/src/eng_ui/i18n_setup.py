@@ -239,7 +239,7 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "role.decision": _l("نموذج القرار", "Decision model"),
     "role.llm": _l("نموذج اللغة", "LLM"),
     "role.decision_shadow": _l(
-        "يجيب في وضع الظل عبر الأسلوب المتوافق مع OpenAI، وإجابة المهندس هي المعتمدة. آخر فحص: {state}",
+        "يجيب في وضع الظل عبر النمط المتوافق مع OpenAI، وإجابة المهندس هي المعتمدة. آخر فحص: {state}",
         "Answers in shadow over the OpenAI-compatible style; the engineer's answer is the one that counts. "
         "Last check: {state}",
     ),
@@ -286,10 +286,12 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
         "evaluated, and their answers are not used until you release the point with a record",
     ),
     "decisions.wire_not_built": _l(
-        "لم تُبنَ بعد صيغة إرسال نموذج القرار (الثغرة J-G1، التجربة S-07)، أيًّا كان نمط المزوّد. "
-        "وحتى تُبنى، يجيب المهندس عن كل نقطة قرار في التشغيل.",
-        "The decision model's wire format is not built yet (gap J-G1, spike S-07), whatever the provider style. "
-        "Until it is, the engineer answers each decision point in the run.",
+        (
+            "صيغة إرسال نموذج القرار مبنية للنمط المتوافق مع OpenAI وحده، والمزوّد المختار لدور القرار ليس منه. "
+            "لذلك يجيب المهندس عن كل نقطة قرار في التشغيل."
+        ),
+        "The decision model's wire format is built for the OpenAI-compatible style only, and the chosen decision "
+        "provider does not speak it. The engineer answers each decision point in the run.",
     ),
     "decisions.shadow": _l("في الظل", "In shadow"),
     "decisions.released": _l("مُطلقة", "Released"),
@@ -395,7 +397,7 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "setup.browse": _l("استعراض", "Browse"),
     "setup.from_project": _l("من المشروع المفتوح", "From the open project"),
     "setup.freeze_note": _l(
-        "عند البدء يُجمَّد الأساس ولا يتغير أثناء التشغيل", "Starting freezes the basis for the whole run"
+        "عند البدء يُجمَّد أساس التصميم ولا يتغير أثناء التشغيل", "Starting freezes the basis for the whole run"
     ),
     "setup.mode_note.dry_run": _l(
         "لا يكتب شيئًا في النموذج: يقرأ ويحسب ويعرض ما كان سيفعله",
@@ -433,13 +435,13 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "col.verdict": _l("النتيجة", "Verdict"),
     "col.ratio": _l("النسبة", "Ratio"),
     "col.clause": _l("البند", "Clause"),
-    "verdict.pass": _l("ناجح", "Pass"),
-    "verdict.fail": _l("راسب", "Fail"),
+    "verdict.pass": _l("يحقق", "Pass"),
+    "verdict.fail": _l("لا يحقق", "Fail"),
     "verdict.needs_engineer": _l("يحتاج المهندس", "Needs the engineer"),
-    "signoff.summary": _l("{passed} من {total} فحوص ناجحة", "{passed} of {total} checks pass"),
-    "signoff.checks": _l("الفحوص", "Checks"),
+    "signoff.summary": _l("اجتاز {passed} من {total} تحققات", "{passed} of {total} checks pass"),
+    "signoff.checks": _l("التحققات", "Checks"),
     "signoff.exceptions_note": _l(
-        "كل فحص غير ناجح يحتاج سببًا مكتوبًا قبل التوقيع", "Every check that does not pass needs a written reason"
+        "كل تحقق لم ينجح يحتاج سببًا مكتوبًا قبل التوقيع", "Every check that does not pass needs a written reason"
     ),
     "signoff.reason": _l("سبب قبول «{title}»", "Reason to accept “{title}”"),
     "signoff.draft_note": _l(
@@ -483,15 +485,15 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
         "linking step",
     ),
     "notice.approval": _l("موافقة تنتظرك: {subject}", "Approval waiting: {subject}"),
-    "notice.input": _l("قيمة تنتظرك: {subject}", "Input waiting: {subject}"),
-    "notice.sign_off": _l("اعتماد ينتظرك: {subject}", "Sign-off waiting: {subject}"),
+    "notice.input": _l("طلب بيانات ينتظرك: {subject}", "Input waiting: {subject}"),
+    "notice.sign_off": _l("توقيع ينتظرك: {subject}", "Sign-off waiting: {subject}"),
     "notice.reconcile": _l("سؤال بعد توقف أثناء الكتابة: {subject}", "Question after a stop while writing: {subject}"),
     "notice.run_failed": _l("فشل التشغيل: {subject}", "Run failed: {subject}"),
     "notice.run_done": _l("اكتمل التشغيل: {subject}", "Run finished: {subject}"),
     "notice.server_error": _l("فشل اختبار الخادم: {subject}", "Server test failed: {subject}"),
     "notify.approval": _l("طلب موافقة", "An approval"),
-    "notify.input": _l("طلب قيمة", "An input request"),
-    "notify.sign_off": _l("انتظار الاعتماد", "A sign-off"),
+    "notify.input": _l("طلب بيانات", "An input request"),
+    "notify.sign_off": _l("طلب توقيع", "A sign-off"),
     "notify.reconcile": _l("سؤال بعد توقف", "A question after a stop"),
     "notify.run_failed": _l("فشل تشغيل", "A failed run"),
     "notify.run_done": _l("اكتمال تشغيل", "A finished run"),
@@ -544,10 +546,19 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "preview.unsupported": _l("لا يمكن عرض هذا النوع هنا: {media}", "This type cannot be shown here: {media}"),
     "results.title": _l("النتائج", "Results"),
     "results.subtitle": _l(
-        "الرسومات والنماذج ونتائج الخطوات من كل التشغيلات",
-        "Drawings, models and step results from every run",
+        "ما أعطاه كل تشغيل، الأحدث أولاً: التقرير ومذكرة الحساب والجداول والرسومات",
+        "What each run gave, newest first: report, calculation note, schedules and drawings",
     ),
     "results.all_runs": _l("كل التشغيلات", "All runs"),
+    "results.empty_how": _l(
+        "تظهر النتائج هنا حين يعطيها تشغيل: تقريره ومذكرة الحساب والجداول والرسومات المصدّرة.",
+        "Results appear here when a run gives them: its report, calculation note, schedules and exported drawings.",
+    ),
+    "results.none_match": _l("لا تشغيل له نتائج تطابق البحث", "No run with results matches the search"),
+    "results.schedule": _l("جدول القواعد: {n} صفوف", "Footing schedule: {n} rows"),
+    "results.quantities": _l("الكميات: {n} صفوف", "Quantities: {n} rows"),
+    "results.download_report": _l("تنزيل التقرير", "Download the report"),
+    "results.open_run": _l("فتح التشغيل", "Open the run"),
     "results.all_kinds": _l("كل الأنواع", "All kinds"),
     "results.search": _l("ابحث في النتائج", "Search the results"),
     "results.previews": _l("الرسومات والنماذج", "Drawings and models"),

@@ -17,8 +17,8 @@ from nicegui import ui
 
 from eng_ui import theme
 from eng_ui.context import UiContext
-from eng_ui.gateway import HarnessGateway, Preview, PreviewKind, PreviewSummary, RunDetail, Segment
-from eng_ui.screens._common import badge, button, card, clickable, empty, go, mono, page_header, section, stamp, table
+from eng_ui.gateway import GatewayError, HarnessGateway, Preview, PreviewKind, PreviewSummary, RunDetail, Segment
+from eng_ui.screens._common import badge, button, card, clickable, empty, go, mono, page_header, stamp
 from eng_ui.screens.run_engineering import NEAR_LIMIT, ratio_state
 
 PREVIEW_URL = "/eng-preview"
@@ -252,84 +252,107 @@ def preview_cards(ctx: UiContext, previews: Sequence[PreviewSummary]) -> None:
                 mono(f"{p.source} · {p.file_name}", muted=True).classes("ellipsis")
 
 
-def _result_rows(runs: Sequence[RunDetail], query: str) -> list[dict[str, object]]:
-    rows: list[dict[str, object]] = []
-    for d in runs:
-        for step in d.steps:
-            if not step.result:
-                continue
-            text = f"{d.summary.title} {step.title} {step.result} {' '.join(step.inputs)}".lower()
-            if query and query.lower() not in text:
-                continue
-            rows.append(
-                {
-                    "id": f"{d.summary.run_id}:{step.step_id}",
-                    "run": d.summary.title,
-                    "step": step.title,
-                    "result": step.result,
-                    "checks": str(len(step.checks)) if step.checks else "",
-                    "at": stamp(d.summary.started_at),
-                }
-            )
-    return rows
-
-
 def results(ctx: UiContext) -> None:
-    """Every run's previews and step results in one place, filtered by run, kind and text."""
+    """The runs' outputs as an engineer reads them: grouped by run, newest first, each run with its title, state and
+    whether it is signed, then what the harness gave it (report, calculation note, schedules, exported drawings).
+    Nothing is computed: a run that gave nothing yet is not listed."""
     gw = ctx.gateway
-    runs = [d for d in (gw.run(r.run_id) for r in gw.runs()) if d is not None]
     page_header(ctx.tr("results.title"), ctx.tr("results.subtitle"))
-    with ui.row().classes("w-full items-center gap-3"):
-        run_filter = (
-            ui.select({"": ctx.tr("results.all_runs"), **{d.summary.run_id: d.summary.title for d in runs}}, value="")
-            .props("outlined dense")
-            .classes("w-72")
-            .mark("results-run")
-        )
-        kind_filter = (
-            ui.select(
-                {"": ctx.tr("results.all_kinds"), **{k.value: ctx.tr(f"preview.kind.{k.value}") for k in PreviewKind}},
-                value="",
-            )
-            .props("outlined dense")
-            .classes("w-48")
-            .mark("results-kind")
-        )
-        search = ui.input(placeholder=ctx.tr("results.search")).props("outlined dense clearable").classes("col")
-        search.mark("results-search")
+    search = (
+        ui.input(placeholder=ctx.tr("results.search"))
+        .props("outlined dense clearable")
+        .classes("w-full max-w-md q-mb-md")
+        .mark("results-search")
+    )
+    summaries = sorted(gw.runs(), key=lambda r: r.started_at, reverse=True)
+    groups = [g for g in (_run_outputs(ctx, s.run_id) for s in summaries) if g is not None]
 
     @ui.refreshable
     def body() -> None:
-        run_id = str(run_filter.value or "") or None
-        kind = str(kind_filter.value or "")
-        query = str(search.value or "").strip()
-        found = [
-            p
-            for p in gw.previews(run_id)
-            if (not kind or p.kind.value == kind) and (not query or query.lower() in p.title.lower())
-        ]
-        section(ctx.tr("results.previews"), ctx.tr("results.count", n=len(found)))
-        if found:
-            preview_cards(ctx, found)
-        else:
-            empty(ctx.tr("results.no_previews"), "image_not_supported")
-        section(ctx.tr("results.steps"))
-        rows = _result_rows([d for d in runs if run_id is None or d.summary.run_id == run_id], query)
-        if not rows:
-            empty(ctx.tr("results.no_results"), "inbox")
+        query = str(search.value or "").strip().lower()
+        shown = [g for g in groups if not query or query in g.words]
+        if not groups:
+            empty(ctx.tr("results.empty_how"), "inventory_2")
             return
-        table(
-            [
-                ("run", ctx.tr("col.run")),
-                ("step", ctx.tr("col.step")),
-                ("result", ctx.tr("run.result")),
-                ("checks", ctx.tr("results.checks")),
-                ("at", ctx.tr("col.started")),
-            ],
-            rows,
-            row_key="id",
-        ).mark("results-table")
+        if not shown:
+            empty(ctx.tr("results.none_match"), "search_off")
+            return
+        for group in shown:
+            _result_group(ctx, group)
 
-    for control in (run_filter, kind_filter, search):
-        control.on_value_change(lambda _e: body.refresh())
+    search.on_value_change(lambda _e: body.refresh())
     body()
+
+
+@dataclass(frozen=True)
+class _Outputs:
+    detail: RunDetail
+    report: str  # the report as the harness wrote it, "" when it wrote none
+    calc_note: bool
+    schedule: int
+    quantities: int
+    previews: tuple[PreviewSummary, ...]
+    words: str  # what the search looks in: the run's title and its outputs' titles
+
+
+def _run_outputs(ctx: UiContext, run_id: str) -> _Outputs | None:
+    """What the harness gave one run, each read on its own (a part it does not serve counts as nothing)."""
+    gw = ctx.gateway
+    detail = gw.run(run_id)
+    if detail is None:
+        return None
+    try:
+        report = gw.report_html(run_id)
+    except GatewayError:
+        report = ""
+    try:
+        e = gw.run_engineering(run_id)
+        calc_note, schedule, quantities = bool(e.traces or e.verdicts), len(e.schedule), len(e.quantities)
+    except GatewayError:
+        calc_note, schedule, quantities = False, 0, 0
+    try:
+        previews = tuple(gw.previews(run_id))
+    except GatewayError:
+        previews = ()
+    if not (report or calc_note or schedule or quantities or previews):
+        return None
+    words = " ".join((detail.summary.title, *(p.title for p in previews))).lower()
+    return _Outputs(detail, report, calc_note, schedule, quantities, previews, words)
+
+
+def _result_group(ctx: UiContext, group: _Outputs) -> None:
+    s = group.detail.summary
+    with card().classes("w-full gap-3 q-mb-md").mark(f"results-run-{s.run_id}"):
+        with ui.row().classes("w-full items-center no-wrap gap-2"):
+            ui.link(s.title, f"/runs/{s.run_id}").classes("eng-h2 col").mark(f"results-open-{s.run_id}")
+            badge(ctx.tr(f"state.{s.state.value}"), s.state.value)
+            if group.detail.draft:
+                badge(ctx.tr("run.draft"), "waiting")
+            else:
+                badge(ctx.tr("run.signed"), "ok")
+        ui.label(stamp(s.started_at)).classes("eng-small eng-muted")
+        with ui.row().classes("items-center gap-2"):
+            if group.report:
+
+                def download(content: str = group.report, run_id: str = s.run_id) -> None:
+                    ui.download.content(content, f"{run_id}-report.html", media_type="text/html")
+
+                button(ctx.tr("results.download_report"), icon="description", small=True, on_click=download).mark(
+                    f"results-report-{s.run_id}"
+                )
+            if group.calc_note:
+                button(
+                    ctx.tr("eng.calc.note"), icon="calculate", small=True, on_click=go(f"/runs/{s.run_id}/calc-note")
+                ).mark(f"results-calc-{s.run_id}")
+            if group.schedule:
+                button(
+                    ctx.tr("results.schedule", n=group.schedule), icon="table_view", small=True,
+                    on_click=go(f"/runs/{s.run_id}"),
+                ).mark(f"results-schedule-{s.run_id}")  # fmt: skip
+            if group.quantities:
+                button(
+                    ctx.tr("results.quantities", n=group.quantities), icon="inventory", small=True,
+                    on_click=go(f"/runs/{s.run_id}"),
+                ).mark(f"results-quantities-{s.run_id}")  # fmt: skip
+        if group.previews:
+            preview_cards(ctx, group.previews)

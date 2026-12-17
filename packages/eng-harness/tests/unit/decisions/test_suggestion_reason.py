@@ -31,3 +31,13 @@ def test_an_older_record_without_a_reason_still_reads() -> None:
 def test_a_bare_confidence_is_still_judged_as_before() -> None:
     entry = _model_entry(INFO, "accept", 0.95, VALUES, False, 0.9, 1)
     assert (entry.outcome, entry.confidence, entry.reason) == ("accepted", 0.95, None)
+
+
+def test_the_tokens_a_provider_reported_are_kept_on_its_suggestion() -> None:
+    answer = ChoiceAnswer(choice="accept", confidence=0.7, input_tokens=120, output_tokens=30)
+    entry = _model_entry(INFO, "accept", answer, VALUES, True, 0.9, 12)
+    assert (entry.input_tokens, entry.output_tokens) == (120, 30)
+    dumped = entry.model_dump(mode="json", by_alias=True)
+    assert (dumped["input_tokens"], dumped["output_tokens"]) == (120, 30)
+    plain = _model_entry(INFO, "accept", ChoiceAnswer(choice="accept", confidence=0.7), VALUES, True, 0.9, 12)
+    assert "input_tokens" not in plain.model_dump(mode="json", by_alias=True)

@@ -64,6 +64,7 @@ def audit(ctx: UiContext) -> None:
                     "eng-pill" + (" is-active" if chosen["source"] == source else "")
                 ).mark(f"source-{source or 'all'}")
         entries = visible()
+        titles = {r.run_id: r.title for r in gw.runs()}  # a run is named by its title; the id stays in search and CSV
         if not entries:
             empty(ctx.tr("audit.empty"))
             return
@@ -71,7 +72,8 @@ def audit(ctx: UiContext) -> None:
             {
                 "i": i,
                 "at": stamp(e.at),
-                "run": e.run_id or "-",
+                "run": titles.get(e.run_id, e.run_id) if e.run_id else "-",
+                "run_id": e.run_id,  # kept in the row's data, not shown
                 "source": e.source,
                 "source_key": "idle" if e.source == "journal" else "info",
                 "kind": e.kind,
@@ -89,8 +91,9 @@ def audit(ctx: UiContext) -> None:
             ],
             data,
             row_key="i",
-            mono_columns=("at", "run", "kind"),
+            mono_columns=("at", "kind"),
         )
+        grid.props("wrap-cells").classes("eng-audit")  # a long event text wraps in its cell, the time never
         badge_column(grid, "source")
 
     def picker(key: str, value: str) -> Callable[[], None]:

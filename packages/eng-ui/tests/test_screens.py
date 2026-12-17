@@ -347,7 +347,9 @@ async def test_audit_filter_and_csv_export(user: User) -> None:
     await user.open("/audit")
     user.find(kind=ui.button, content="Isolated footing design (demo)").click()
     await _settle()  # a refresh runs on the event loop after the click
-    assert {row["run"] for table in user.find(ui.table).elements for row in table.rows} == {"run-demo-3"}
+    rows = [row for table in user.find(ui.table).elements for row in table.rows]
+    assert {row["run_id"] for row in rows} == {"run-demo-3"}
+    assert {row["run"] for row in rows} == {"Isolated footing design (demo)"}  # the run's title, not its id
     assert "is-active" in {
         c for e in user.find(kind=ui.button, content="Isolated footing design (demo)").elements for c in e.classes
     }

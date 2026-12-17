@@ -64,9 +64,9 @@ def test_previews_are_an_empty_list_not_a_refusal(tmp_path: Path) -> None:
     assert gw.preview("any") is None
 
 
-def test_reconcile_and_restore_are_refused_in_words(tmp_path: Path) -> None:
+def test_reconcile_without_a_question_and_restore_are_refused_in_words(tmp_path: Path) -> None:
     gw, _ = _gateway(tmp_path, [])
-    with pytest.raises(GatewayError, match="question card") as reconcile:
+    with pytest.raises(GatewayError, match="interrupted write") as reconcile:
         gw.answer_reconcile("run_any", "1", applied=True, engineer=ENGINEER)
     with pytest.raises(GatewayError, match="model file") as restore:
         gw.restore_revision("run_any", 1, ENGINEER)
@@ -152,3 +152,26 @@ def test_a_path_answer_takes_a_file_saved_in_the_run_folder(tmp_path: Path) -> N
 
     _approve_open(gw, run_id)
     _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
+
+
+def test_the_reconcile_card_answers_the_engines_question_about_an_interrupted_write(tmp_path: Path) -> None:
+    """Lane 22: the engine asks `engine.in_flight` (applied, not_applied or abandon); the run page shows it as a
+    reconcile card and the engineer's answer goes back as that choice, bound to the question as presented."""
+    from eng_contract.ids import FixedClock, SeededIdSource
+    from eng_harness.engine._inputs import Question, build_request, choice_schema
+    from eng_harness.ports import InputAnswer
+
+    gw, _ = _gateway(tmp_path, [])
+    question = Question(
+        name="outcome", prompt="What happened to the write", options=("applied", "not_applied", "abandon")
+    )
+    clock = FixedClock(1_767_225_600_000, 1)
+    request = build_request(SeededIdSource(b"rc", clock), "inf_1", "engine.in_flight", "Write to m1",
+                            choice_schema([question]))  # fmt: skip
+    gw._exchange.present_input("run_x", request)
+    gw.answer_reconcile("run_x", "inf_1", applied=False, engineer=ENGINEER)
+    answer = gw._exchange.answers["inf_1"]
+    assert isinstance(answer, InputAnswer)
+    assert (answer.choices, answer.shown_sha256) == ({"outcome": "not_applied"}, request.fields_schema_sha256)
+    with pytest.raises(GatewayError, match="interrupted write"):
+        gw.answer_reconcile("another_run", "inf_1", applied=True, engineer=ENGINEER)  # not this run's question

@@ -136,6 +136,7 @@ from eng_ui.gateway import (
     ProviderKind,
     ProviderRole,
     ProviderView,
+    ReconcileQuestion,
     RunDetail,
     RunServer,
     RunState,
@@ -343,6 +344,32 @@ _MODES = {
     "autonomous_logged": PermissionMode.PRODUCTION,
 }
 _INPUT_KINDS = ("block", "engine.")  # input request kinds; every other kind is an approval (eng_harness.answers)
+_IN_FLIGHT = "engine.in_flight"  # the engine's question whether an interrupted write reached the model
+
+
+def _counted(suggestion: object) -> bool:
+    """A suggestion that carries the provider's own token figures."""
+    return isinstance(suggestion, dict) and any(
+        isinstance(suggestion.get(key), int) for key in ("input_tokens", "output_tokens")
+    )
+
+
+def _usage_record(at: datetime, run_id: str, step_id: str, suggestion: Any) -> UsageRecord:
+    """A usage record from a suggestion: `by` is `model:<provider>/<model>@<version>` (tier 2, the decision model)
+    or `llm:...` (tier 3, the team leader)."""
+    by = str(suggestion.get("by", ""))
+    kind, _, named = by.partition(":")
+    provider, _, model = named.partition("/")
+    return UsageRecord(
+        at=at,
+        run_id=run_id,
+        step_id=step_id,
+        role="decision" if kind == "model" else "leader",
+        provider=provider,
+        model=model.rpartition("@")[0] or model,
+        input_tokens=int(suggestion.get("input_tokens") or 0),
+        output_tokens=int(suggestion.get("output_tokens") or 0),
+    )
 
 
 def _when(text: str) -> datetime:
@@ -1499,6 +1526,8 @@ class LinkedGateway(NotLinkedGateway):
         self._read_notices: set[str] = set()  # notice ids the engineer marked read in this session
         self._notify_prefs = NotifyPrefs()  # the interface's own prefs, kept in memory until they are stored
         self._offline = False  # the engineer's offline choice (lane 7): kept in memory on this gateway
+        # The last test of each server in this session: reading harness.toml tests nothing, so without this the
+        # result a test returned would be lost on the next read and the page would still say "not checked".
 
     def _config_path(self) -> Path | None:
         try:
@@ -1520,14 +1549,24 @@ class LinkedGateway(NotLinkedGateway):
 
     def capabilities(self) -> Capabilities:
         """The harness offers the enable switch (`enabled` in the section) but no check-all and no remote servers,
-        records no usage, and has no decision wire format yet (J-G1)."""
+        and records each model call's tokens (lane 22). The decision wire format is built for the OpenAI-compatible
+        style only, so it counts as built when the chosen decision provider speaks that style (none chosen, Anthropic
+        or TypeSafe: not built)."""
         return Capabilities(
             check_all_servers=False,
             enable_servers=True,
             remote_servers=False,
-            usage_recorded=False,
-            decision_wire_built=False,
+            usage_recorded=True,
+            decision_wire_built=self._decision_wire_built(),
         )
+
+    def _decision_wire_built(self) -> bool:
+        try:
+            chosen = self.decisions().decision_provider
+            kinds = {p.name: p.kind for p in self.providers()}
+        except GatewayError:
+            return False
+        return bool(chosen) and kinds.get(chosen) is ProviderKind.OPENAI_COMPATIBLE
 
     def connection(self) -> ConnectionView:
         """The gateway runs in this process, so the link is the connection: always connected."""
@@ -1584,10 +1623,40 @@ class LinkedGateway(NotLinkedGateway):
     # interface's own file in the workspace data folder (`about().data_folder` is the workspace root) ---------------
 
     def usage(self, since: datetime | None = None, run_id: str | None = None) -> Sequence[UsageRecord]:
-        """Empty, always: the harness records no model token counts (checked in its providers and journal: only a
-        configured output limit, never a counted usage). The screens say "not recorded" for this empty list via
-        `capabilities().usage_recorded`, never a counted zero."""
-        return ()
+        """One record per model call the journals hold with its tokens: each `decision_made` suggestion that carries
+        the provider's own usage figures (lane 22). A run whose journal cannot be read contributes nothing; a named run
+        that cannot be read is a refusal in the harness's own words. Nothing is estimated: a call without figures is
+        not counted."""
+        try:
+            workspace = runs.open_workspace(self._environ)
+            run_ids = [run_id] if run_id is not None else [item.run_id for item in runs.list_runs(workspace)]
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        records: list[UsageRecord] = []
+        for one_id in run_ids:
+            try:
+                with closing(runs.open_journal(workspace, one_id)) as journal:
+                    events = journal.events()
+            except (
+                runs.RunRefusedError,
+                JournalIntegrityError,
+                runs.ConfigError,
+                runs.ContractError,
+                sqlite3.Error,
+                OSError,
+            ) as exc:
+                if run_id is None:
+                    continue
+                raise GatewayError(str(exc)) from exc
+            for event in events:
+                if event.type is not EventType.DECISION_MADE:
+                    continue
+                at = _when(event.at)
+                if since is not None and at < since:
+                    continue
+                suggestions = getattr(event.payload, "suggestions", [])
+                records.extend(_usage_record(at, one_id, event.path or "", s) for s in suggestions if _counted(s))
+        return tuple(records)
 
     def _costs_path(self) -> Path:
         return Path(self.workspace()) / ".eng-ui" / "costs.json"
@@ -1781,20 +1850,37 @@ class LinkedGateway(NotLinkedGateway):
         project_folders.forget_project(self._environ, self.workspace(), project_id)
 
     def notices(self) -> Sequence[Notice]:
-        """One notice per open request of every readable run; a run that cannot be read is skipped."""
+        """One notice per open request of every readable run; a run that cannot be read is skipped.
+
+        The subject is what the request asks (its title), never its raw id: a notice is read in a pop-up and on
+        the notices page, where an id like ``ask_dd4a…`` says nothing."""
         found: list[Notice] = []
 
-        def add(kind: NoticeKind, notice_id: str, title: str, at: datetime, link: str) -> None:
+        def add(kind: NoticeKind, notice_id: str, subject: str, at: datetime, link: str) -> None:
             found.append(
                 Notice(
                     notice_id=notice_id,
                     kind=kind,
                     at=at,
-                    subject=f"{title}: {notice_id.split(':', 1)[-1]}",
+                    subject=subject,
                     link=link,
                     read=notice_id in self._read_notices,
                 )
             )
+
+        def approval_title(request_id: str, fallback: str) -> str:
+            try:
+                view = self.approval(request_id)
+            except GatewayError:
+                return fallback
+            return view.title if view is not None and view.title else fallback
+
+        def input_title(request_id: str, fallback: str) -> str:
+            try:
+                view = self.input_request(request_id)
+            except GatewayError:
+                return fallback
+            return view.title if view is not None and view.title else fallback
 
         for summary in self.runs():
             try:
@@ -1805,14 +1891,26 @@ class LinkedGateway(NotLinkedGateway):
                 continue
             title, at = detail.summary.title, detail.summary.started_at
             for request_id in detail.approvals:
-                add(NoticeKind.APPROVAL, f"approval:{request_id}", title, at, f"/approvals/{request_id}")
+                add(
+                    NoticeKind.APPROVAL,
+                    f"approval:{request_id}",
+                    approval_title(request_id, title),
+                    at,
+                    f"/approvals/{request_id}",
+                )
             for request_id in detail.inputs:
-                add(NoticeKind.INPUT, f"input:{request_id}", title, at, f"/inputs/{request_id}")
+                add(
+                    NoticeKind.INPUT,
+                    f"input:{request_id}",
+                    input_title(request_id, title),
+                    at,
+                    f"/inputs/{request_id}",
+                )
             if detail.awaiting_sign_off:
                 add(
                     NoticeKind.SIGN_OFF,
                     f"sign_off:{detail.summary.run_id}",
-                    title,
+                    approval_title(detail.sign_off_request, title) if detail.sign_off_request else title,
                     at,
                     f"/runs/{detail.summary.run_id}/sign-off",
                 )
@@ -1912,8 +2010,17 @@ class LinkedGateway(NotLinkedGateway):
             if r.kind == "sign_off" and getattr(resolution, "decision", None) == "approve":
                 by = str(getattr(resolution, "by", ""))
                 signed_by, signed_id = (by.split(":", 1)[1] if by.startswith("engineer:") else by), r.request_id
-        inputs = tuple(r.request_id for r in open_requests if r.kind.startswith(_INPUT_KINDS))
-        approvals = tuple(r.request_id for r in open_requests if not r.kind.startswith(_INPUT_KINDS))
+        # A write interrupted by a stop is asked on the run's reconcile card (applied or not), not as a plain question.
+        reconcile = tuple(
+            ReconcileQuestion(step_id=r.request_id, title=r.title, status="unknown")
+            for r in open_requests
+            if r.kind == _IN_FLIGHT
+        )
+        inputs = tuple(r.request_id for r in open_requests if r.kind.startswith(_INPUT_KINDS) and r.kind != _IN_FLIGHT)
+        # The sign-off is an open request too, but not also an approval: it has its own page and waiting card.
+        approvals = tuple(
+            r.request_id for r in open_requests if r.kind != "sign_off" and not r.kind.startswith(_INPUT_KINDS)
+        )
         summary = _summary(view)
         if (error := self._exchange.error_for(run_id)) is not None:
             summary = replace(summary, title=f"{summary.title}: {error}")
@@ -1947,6 +2054,7 @@ class LinkedGateway(NotLinkedGateway):
             harness_mode=view.mode,
             approvals=approvals,
             inputs=inputs,
+            reconcile=reconcile,
             awaiting_sign_off=any(r.kind == "sign_off" for r in open_requests),
             sign_off_request=presented[0] if presented is not None else "",
             sign_off_sha256=presented[1].shown_sha256 if presented is not None else "",
@@ -2146,7 +2254,10 @@ class LinkedGateway(NotLinkedGateway):
         )
 
     def servers(self) -> Sequence[ServerEntry]:
-        """The `[servers.*]` sections of `harness.toml`, read only; no file means no server is configured."""
+        """The `[servers.*]` sections of `harness.toml`, read only; no file means no server is configured.
+
+        A server tested in this session keeps that test's state, checked time and error: reading the file alone
+        tests nothing, so without the kept result every read would fall back to "not checked" again."""
         path = self._config_path()
         if path is None:
             return []
@@ -2266,6 +2377,7 @@ class LinkedGateway(NotLinkedGateway):
 
     def save_server(self, draft: ServerDraft, *, new: bool) -> None:
         """Change an existing stdio server section's command, args and env, or add a new one (`_save_new_server`)."""
+        self._tested.pop(draft.name.strip(), None)  # a changed section must be tested again to claim a state
         if draft.transport.remote or draft.headers:
             raise GatewayError("the harness runs stdio servers only (ADR-0038)")
         if new:
@@ -2396,6 +2508,7 @@ class LinkedGateway(NotLinkedGateway):
     def remove_server(self, name: str) -> None:
         """Remove the `[servers.<name>]` section through the harness's own writer."""
         current = self._read_settings()
+        self._tested.pop(name, None)
         try:
             settings.remove_server(current, name)
         except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
@@ -3128,12 +3241,23 @@ class LinkedGateway(NotLinkedGateway):
         self.request_stop(run_id, StopMode.PAUSE)
 
     def answer_reconcile(self, run_id: str, step_id: str, *, applied: bool, engineer: str) -> None:
-        """Refused in words: the harness asks whether an interrupted write reached the model as an input request, so
-        it is answered on its ask card, bound to the question as it was shown."""
-        raise GatewayError(
-            "answer whether the write reached the model on its question card: the harness asks it there, "
-            "bound to what you were shown"
-        )
+        """Answer the engine's question whether an interrupted write reached the model (lane 22): `step_id` is the
+        `engine.in_flight` request the reconcile card showed; the answer is the engineer's `applied` or `not_applied`,
+        bound to that request as presented, and the run takes it when it resumes."""
+        presented = self._exchange.presented_input(step_id)
+        if presented is None or presented[0] != run_id or presented[1].kind != _IN_FLIGHT:
+            raise GatewayError(
+                f"no open question about an interrupted write {step_id}: resume the run to show it again"
+            )
+        request = presented[1]
+        outcome = "applied" if applied else "not_applied"
+        try:
+            answer = answers.choice_answer(
+                request, shown_sha256=answers.answer_sha256(request), choices={"outcome": outcome}, by=engineer
+            )
+        except answers.AnswerRefusedError as exc:
+            raise GatewayError(str(exc)) from exc
+        self._exchange.store_answer(step_id, answer)
 
     def restore_revision(self, run_id: str, revision: int, engineer: str) -> None:
         """Refused in words for v1: putting a saved revision back writes the model file, and the harness has no

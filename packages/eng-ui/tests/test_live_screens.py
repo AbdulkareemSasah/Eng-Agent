@@ -317,9 +317,10 @@ async def test_drawing_preview_with_zoom(user: User, monkeypatch: pytest.MonkeyP
     user.find(marker="zoom-in").click()
     user.find(marker="zoom-fit").click()
     await _settle()
-    assert len(calls) == 2
-    assert calls[0].endswith(", 1.25)")
-    assert calls[1].endswith(", 0)")
+    zooms = [call for call in calls if call.startswith("engZoom")]  # the root also sets Quasar's lang direction
+    assert len(zooms) == 2
+    assert zooms[0].endswith(", 1.25)")
+    assert zooms[1].endswith(", 0)")
 
 
 async def test_pdf_and_model_previews(user: User) -> None:
@@ -332,33 +333,24 @@ async def test_pdf_and_model_previews(user: User) -> None:
     await user.should_see("This preview was not found")
 
 
-async def test_results_browser_filters(user: User) -> None:
+async def test_results_are_grouped_by_run_newest_first(user: User, gateway: DemoGateway) -> None:
     await user.open("/results")
-    await user.should_see("Drawings, models and step results from every run")
+    await user.should_see("What each run gave, newest first: report, calculation note, schedules and drawings")
     for preview_id in ("pv-demo-model", "pv-demo-plan", "pv-demo-schedule", "pv-demo-sheet"):
         await user.should_see(marker=f"preview-{preview_id}")
-    await user.should_see(marker="results-table")
-    _set(user, "results-kind", "model")
-    await _settle()
-    await user.should_see(marker="preview-pv-demo-model")
-    await user.should_not_see(marker="preview-pv-demo-plan")
-    _set(user, "results-kind", "")
-    _set(user, "results-run", "run-demo-2")
-    await _settle()
-    await user.should_see(marker="preview-pv-demo-schedule")
-    await user.should_not_see(marker="preview-pv-demo-sheet")
-    _set(user, "results-run", "")
+    with_previews = {p.run_id for p in gateway.previews()}
+    for run_id in with_previews:
+        await user.should_see(marker=f"results-run-{run_id}")  # each run with outputs is its own group
     _set(user, "results-search", "no such words")
     await _settle()
-    await user.should_see("No previews match")
-    await user.should_see("No results match")
+    await user.should_see("No run with results matches the search")
+    await user.should_not_see(marker="preview-pv-demo-sheet")
     _set(user, "results-search", "")
     await _settle()
     user.find(marker="preview-pv-demo-sheet").click()
     await user.should_see(marker="preview-image")
 
 
-# ---- notifications -------------------------------------------------------------------------------------------------
 async def test_bell_list_and_read_all(user: User, gateway: DemoGateway) -> None:
     await user.open("/")
     await user.should_see(marker="top-bell")

@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import io
 import json
+import time
 import tomllib
 import zipfile
 from collections.abc import Callable
@@ -13,10 +14,17 @@ from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from eng_harness import runs, server_probe, settings
+from eng_contract.canonical import payload_sha256
+from eng_contract.envelope import Provenance
+from eng_contract.ids import FixedClock, SeededIdSource
+from eng_contract.store import ResultStore, default_location_probe, resolve_workspace
+from eng_harness import __version__, runs, server_probe, settings
+from eng_harness._kinds import HARNESS_KINDS
+from eng_harness.journal import EventType, JournalWriter
 from eng_harness.providers import key_status
 from eng_harness.servers import ServersConfig, load_servers_config, servers_config
 from eng_harness.servers._buildcheck import CheckoutObserved
@@ -32,6 +40,7 @@ from eng_ui.demo_system import PERIOD_DAYS
 from eng_ui.engineering import Budget, BudgetPeriod, Price, TeamPreset
 from eng_ui.gateway import (
     Confirm,
+    ConnState,
     GatewayError,
     LinkState,
     PermissionMode,
@@ -582,6 +591,62 @@ def test_testing_an_unknown_server_is_refused(gw: LinkedGateway) -> None:
         gw.test_server("nope")
 
 
+GENERIC_TOML = f"""
+[servers.dxf_mcp]
+adapter = "generic-mcp"
+profile = "dxf_mcp"
+command = "/opt/dxf-mcp/dxf-mcp"
+args = ["serve"]
+client_grace_s = 5
+build = {{ server_commit = "{COMMIT}", uv_lock_sha256 = "{SHA}", version = "1.0" }}
+host_key = "dxf"
+
+[servers.dxf_mcp.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 10
+"""
+
+
+def test_a_tested_server_keeps_its_result_on_the_next_read(
+    tmp_path: Path, store: MemoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Found walking the server page in the browser (lane 7): Test answered at once and the page refreshed, but
+    # the refresh re-read harness.toml (which tests nothing), so the result was lost and the page still said
+    # "not checked" under a success message. The probe is replaced: no process is started here.
+    folder = tmp_path / "tws"
+    folder.mkdir()
+    (folder / "harness.toml").write_text(GENERIC_TOML, encoding="utf-8")
+    gw = LinkedGateway({"ENG_WORKSPACE": str(folder)}, credentials=store)
+    unchecked = gw.server("dxf_mcp")
+    assert unchecked is not None
+    assert unchecked.state is ConnState.UNCHECKED
+
+    def fake_probe(*_args: object, **_kwargs: object) -> SimpleNamespace:
+        return SimpleNamespace(roles=(SimpleNamespace(tools=("walk_tool",), drifted=True, detail="tools changed"),))
+
+    monkeypatch.setattr(server_probe, "probe_server", fake_probe)
+    tested = gw.test_server("dxf_mcp")
+    assert (tested.state, tested.error) == (ConnState.ERROR, "tools changed")
+    reread = gw.server("dxf_mcp")
+    assert reread is not None
+    assert (reread.state, reread.error, reread.checked_at) == (
+        ConnState.ERROR,
+        "tools changed",
+        tested.checked_at,
+    )
+    assert gw.servers()[0].state is ConnState.ERROR
+
+    def fake_connected(*_args: object, **_kwargs: object) -> SimpleNamespace:
+        return SimpleNamespace(roles=(SimpleNamespace(tools=("walk_tool",), drifted=False, detail=""),))
+
+    monkeypatch.setattr(server_probe, "probe_server", fake_connected)
+    assert gw.test_server("dxf_mcp").state is ConnState.CONNECTED
+    connected = gw.server("dxf_mcp")
+    assert connected is not None
+    assert connected.state is ConnState.CONNECTED
+    assert connected.error == ""
+
+
 # ---- providers and keys ----------------------------------------------------------------------------------------------
 
 
@@ -1081,21 +1146,24 @@ async def test_a_demo_server_editor_still_offers_the_remote_transports() -> None
 # ---- lane 7: usage, prices and budget, the team refusal, offline and the settings file ------------------------------
 
 
-def test_usage_is_empty_and_says_not_recorded(gw: LinkedGateway) -> None:
+def test_usage_is_recorded_and_empty_when_no_model_was_called(gw: LinkedGateway) -> None:
+    """Lane 22: the harness records each model call's tokens, so usage is recorded; with no call it is empty."""
     assert gw.usage() == ()
-    assert gw.usage(run_id="any-run") == ()
-    assert gw.capabilities().usage_recorded is False
+    with pytest.raises(GatewayError):
+        gw.usage(run_id="any-run")  # a named run that does not exist is refused in the harness's words
+    assert gw.capabilities().usage_recorded is True
     assert _capabilities(DemoGateway()).usage_recorded is True
 
 
-async def test_the_usage_screen_says_not_recorded_never_a_counted_zero(gw: LinkedGateway) -> None:
+async def test_the_usage_screen_counts_recorded_usage_against_the_budget(gw: LinkedGateway) -> None:
+    """Lane 22: usage is recorded, so the budget shows what was spent (nothing yet), never 'not recorded'."""
     gw.set_price(Price("model_a", "model-a", 1.0, 2.0, "USD"))
     gw.set_budget(Budget(100.0, BudgetPeriod.MONTH, 0.8, "USD"))
     async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
         await user.open("/usage")
-        await user.should_see("does not record model tokens")
-        await user.should_see(marker="budget-not-recorded")
-        await user.should_not_see(marker="budget-ok")
+        await user.should_not_see("does not record model tokens")
+        await user.should_not_see(marker="budget-not-recorded")
+        await user.should_see(marker="budget-ok")
 
 
 def test_prices_and_budget_round_trip_through_the_costs_file(gw: LinkedGateway, root: Path, store: MemoryStore) -> None:
@@ -1212,3 +1280,80 @@ def test_import_surfaces_a_refusal_in_words_not_a_crash(gw: LinkedGateway) -> No
     ]
     with pytest.raises(GatewayError, match=r"no provider nope"):
         gw.import_settings(data)
+
+
+# ---- lane 22 ----
+USAGE_SHA = "a" * 64
+
+
+def _suggestion(tier: int, by: str, tokens: tuple[int, int] | None) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "tier": tier, "by": by, "outcome": "shadow", "choice": "accept", "latency_ms": 5, "shadow": True,
+    }  # fmt: skip
+    if tokens is not None:
+        entry["input_tokens"], entry["output_tokens"] = tokens
+    return entry
+
+
+def _run_with_a_decision(root: Path) -> str:
+    """A run folder whose journal holds one decision with three suggestions, two with the provider's token figures."""
+    workspace = resolve_workspace({"ENG_WORKSPACE": str(root)}, default_location_probe())
+    clock = FixedClock(int(time.time() * 1000), 1)  # now: inside the usage page's current period
+    ids = SeededIdSource(b"usage", clock)
+    store = ResultStore(workspace, HARNESS_KINDS, ids, clock)
+    run_id = f"run_{ids.new_ulid()}"
+    run_dir = workspace.root / "runs" / run_id
+    run_dir.mkdir(parents=True)
+    producer = Provenance(tool="harness", tool_version="1", inputs={}, started_at="2026-01-01T00:00:00.000Z",
+                          duration_ms=0)  # fmt: skip
+    base = store.put("harness.journal_blob/1", {"value": 0}, producer).result_id
+    header: dict[str, Any] = {
+        "run_id": run_id, "workflow": "w", "block": {"name": "w", "version": "1", "code_sha256": USAGE_SHA},
+        "input_ref": base, "input_sha256": payload_sha256({}), "basis_ref": base, "mode": "work_on_copy",
+        "run_class": "trial", "engine_version": __version__, "contract_version": "eng-contract/1",
+        "settings_sha256": USAGE_SHA, "servers": [], "always_ask": [], "decision_runtime": {},
+    }  # fmt: skip
+    writer = JournalWriter(run_dir, store, clock, ids)
+    writer.append(EventType.RUN_STARTED, header)
+    writer.append(
+        EventType.DECISION_MADE,
+        {
+            "point": "footing_review", "options": ["accept", "reject"], "choice": "accept",
+            "decided_by": "engineer:Ada", "confidence": None, "latency_ms": 10, "state_sha256": USAGE_SHA,
+            "suggestions": [
+                _suggestion(2, "model:remote-decision/vendor/model-x@2026-12", (120, 30)),
+                _suggestion(3, "llm:team-llm/vendor/model-y@1", (900, 200)),
+                _suggestion(2, "model:silent/m@1", None),  # no figures: not counted, never estimated
+            ],
+        },
+    )  # fmt: skip
+    writer.close()
+    return run_id
+
+
+def test_each_model_call_with_figures_is_one_usage_record_per_role(tmp_path: Path) -> None:
+    root = tmp_path / "ws"
+    root.mkdir()
+    run_id = _run_with_a_decision(root)
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)})
+    records = sorted(gw.usage(run_id=run_id), key=lambda r: r.role)
+    assert [(r.role, r.provider, r.model, r.input_tokens, r.output_tokens, r.run_id) for r in records] == [
+        ("decision", "remote-decision", "vendor/model-x", 120, 30, run_id),
+        ("leader", "team-llm", "vendor/model-y", 900, 200, run_id),
+    ]
+    assert gw.usage() == tuple(gw.usage(run_id=run_id))  # every run of the workspace: this one
+    assert gw.capabilities().usage_recorded is True
+
+
+async def test_the_run_usage_tab_and_the_usage_page_show_the_recorded_tokens(tmp_path: Path) -> None:
+    root = tmp_path / "ws"
+    root.mkdir()
+    run_id = _run_with_a_decision(root)
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)})
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open(f"/runs/{run_id}")
+        await user.should_not_see("does not record model tokens")
+        await user.open("/usage")
+        await user.should_not_see("does not record model tokens")
+        await user.should_see("1,020")  # input tokens over the period: 120 + 900
+        await user.should_see("230")  # output tokens: 30 + 200
