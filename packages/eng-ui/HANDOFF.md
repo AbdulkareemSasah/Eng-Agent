@@ -316,6 +316,10 @@ the owner may reverse it.
 - Lane 15 (the launcher): `packages/eng-ui/eng-ui.cmd` (double-clicked on Windows) goes to the repository root, runs
   `uv sync --locked --all-packages --extra native` quietly (stopping with a plain message when uv is missing or the
   sync fails), then `uv run --locked --no-sync --package eng-ui --extra native eng-ui` with no gateway option.
+- Lane 15 (no pop-up in its own conversation): while the conversation `/c/<conversation_id>` is open, a request
+  from that conversation's run raises no pop-up and no desktop alert; it still counts as unread.
+- Lane 15 (no placeholder name): an empty profile name is asked once in the thread with one plain card and saved
+  to the profile on submit; it is never shown as a placeholder name.
 - Decided for v1, owner may change — Test all (lane 18 D5): "Test all" on `/connectors` tests one after
   another only the enabled servers whose test starts no host program (the same decision the card's test
   note reads); a launch-mode or attaching server and a switched-off server are never started.

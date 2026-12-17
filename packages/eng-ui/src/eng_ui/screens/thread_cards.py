@@ -20,7 +20,16 @@ from nicegui import ui
 from eng_ui.context import UiContext
 from eng_ui.engineering import CheckStatus, RunEngineering, Verdict
 from eng_ui.gateway import AgentReply, GatewayError, RunDetail, RunState, ServerEntry, StepState, StepView
-from eng_ui.screens._common import STEP_ICONS, button, clickable, go, mono, note
+from eng_ui.screens._common import (
+    STEP_ICONS,
+    answering_name,
+    button,
+    clickable,
+    engineer_name_card,
+    go,
+    mono,
+    note,
+)
 from eng_ui.screens.approval import approval_answer, sign_off_exceptions, sign_off_form
 from eng_ui.screens.ask import ask_inline
 from eng_ui.screens.previews import run_outputs
@@ -207,12 +216,17 @@ def _step_line(ctx: UiContext, run_id: str, st: StepView, programs: dict[str, st
 # ---- what waits on the engineer --------------------------------------------------------------------------------------
 def pending_cards(ctx: UiContext, run_id: str, on_done: Callable[[], object] | None = None) -> None:
     """What the run stopped for, each as a small card answered in place, after one sentence saying what is needed.
-    After an answer the cards draw again (the answered one is gone) and ``on_done`` runs."""
+    After an answer the cards draw again (the answered one is gone) and ``on_done`` runs. When an answer needs
+    the engineer's name and none is known, one plain name card asks for it first instead of any pending card."""
 
     @ui.refreshable
     def cards() -> None:
         detail = _detail(ctx, run_id)
         if detail is None:
+            return
+        waiting = bool(detail.approvals or detail.inputs or detail.reconcile or detail.awaiting_sign_off)
+        if waiting and not answering_name(ctx).strip():
+            engineer_name_card(ctx, answered)
             return
         for request_id in detail.approvals:
             _approval_card(ctx, request_id, answered)

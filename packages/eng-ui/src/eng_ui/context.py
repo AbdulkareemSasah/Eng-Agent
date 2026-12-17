@@ -69,5 +69,10 @@ class UiContext:
         """The name that answers: the last one typed in this session, else the profile's."""
         return self.engineer or self.gateway.profile().name
 
+    @property
+    def answering_name(self) -> str:
+        """The name an answer is signed with: the session's, else the profile's (see ``engineer_name``)."""
+        return self.engineer_name
+
     def tr(self, key: str, **values: object) -> str:
         return t(key, self.lang, **values)

@@ -460,6 +460,16 @@ def test_on_notice_page() -> None:
     ]
     for current, link, expected in cases:
         assert on_notice_page(current, link) is expected, (current, link)
+    # the conversation of the same run answers the notice in place; another run's conversation does not
+    assert on_notice_page("/c/conv-1", "/runs/run-1", "run-1") is True
+    assert on_notice_page("/c/conv-1", "/runs/run-1/sign-off", "run-1") is True
+    assert on_notice_page("/c/conv-1?meter=1", "/runs/run-1", "run-1") is True
+    assert on_notice_page("/c/conv-1", "/runs/run-1", "run-2") is False
+    assert on_notice_page("/c/conv-1", "/runs/run-2", "run-1") is False
+    assert on_notice_page("/c/conv-1", "/runs/run-1", "") is False
+    assert on_notice_page("/runs/run-1", "/approvals/apr-1", "run-1") is False
+    assert on_notice_page("/c/conv-1", "/approvals/apr-1", "run-1", notice_run_id="run-1") is True
+    assert on_notice_page("/c/conv-1", "/approvals/apr-1", "run-2", notice_run_id="run-1") is False
 
 
 async def test_provider_shows_the_request_its_style_sends(user: User) -> None:
