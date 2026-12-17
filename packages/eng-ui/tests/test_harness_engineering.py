@@ -66,7 +66,7 @@ from eng_harness.kinds.footing import FootingSchedule
 from eng_harness.testing import KIT_WORKFLOW, kit_services, write_kit_config
 
 from eng_ui import harness_link
-from eng_ui.engineering import Actor, ChangeKind, CheckStatus, GateKind, Severity, SourceKind
+from eng_ui.engineering import Actor, ChangeKind, CheckStatus, DriftRow, GateKind, LimitRow, Severity, SourceKind
 from eng_ui.gateway import GatewayError, PermissionMode, RunDetail, RunState
 from eng_ui.harness_link import LinkedGateway
 
@@ -705,6 +705,24 @@ def test_analysis_summary_governing_drifts_use_its_own_limit() -> None:
         assert row.limit == payload.limit_ratio
         assert row.limit_ref == payload.limit_ref
         assert row.ratio_before is None
+    # The status of a row is the harness's, never ratio against limit worked out here: X is in the harness's own
+    # exceeding list, so it fails; Y is not, and the summary is not PASS, so no status is given for it.
+    status = {row.direction: row.status for row in rows}
+    assert status == {"X": CheckStatus.FAILED, "Y": None}
+
+
+def test_a_drift_row_passes_only_when_the_harness_summary_says_pass() -> None:
+    payload = _analysis_summary().model_copy(update={"status": "PASS", "exceeding": []})
+    rows = _translation("_drifts_from_analysis_summary", "run_engineering")(payload)
+    assert {row.status for row in rows} == {CheckStatus.PASSED}
+
+
+def test_a_drift_or_limit_row_never_works_out_its_own_status() -> None:
+    # A record holds the status it was given; without one, a ratio far over its limit still has none.
+    assert DriftRow(story="S1", direction="X", ratio=1.0, limit=0.01, limit_ref="ref").status is None
+    assert (
+        LimitRow(quantity="settlement", location="F1", value=99.0, limit=1.0, unit="mm", limit_ref="ref").status is None
+    )
 
 
 def test_verdicts_are_copied_and_every_status_is_the_payloads_own() -> None:
