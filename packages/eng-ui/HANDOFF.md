@@ -150,7 +150,7 @@ filtered for IM006 only, and was wrong. Gate steps are reported from their full 
 
 ## The linked gateway, method by method
 
-46 served, 7 refused in words, 45 not linked (of 98); the item is docs/linking.md's.
+49 served, 7 refused in words, 42 not linked (of 98); the item is docs/linking.md's.
 
 | Method | Item | Linked | Note |
 |---|---|---|---|
@@ -160,7 +160,7 @@ filtered for IM006 only, and was wrong. Gate steps are reported from their full 
 | `run` | 2 | served |  |
 | `approval` | 2 | served |  |
 | `input_request` | 2, 9 | served |  |
-| `audit` | 24 | not linked |  |
+| `audit` | 24 | served | journal events, safe fields only |
 | `settings` | 4 | served |  |
 | `design_basis` | 3 | served |  |
 | `report_html` | 12, 13 | not linked |  |
@@ -216,7 +216,7 @@ filtered for IM006 only, and was wrong. Gate steps are reported from their full 
 | `set_point_policy` | 4 | not linked |  |
 | `release_point` | 4 | refused in words |  |
 | `return_to_shadow` | 4 | not linked |  |
-| `run_engineering` | 13 | not linked |  |
+| `run_engineering` | 13 | served | kinds with a payload model; absent kinds absent |
 | `restore_revision` | 14 | not linked |  |
 | `usage` | 15 | not linked |  |
 | `prices` | 15 | not linked |  |
@@ -225,7 +225,7 @@ filtered for IM006 only, and was wrong. Gate steps are reported from their full 
 | `budget` | 15 | not linked |  |
 | `set_budget` | 15 | not linked |  |
 | `period_start` | 15 | not linked |  |
-| `team` | 16 | not linked |  |
+| `team` | 16 | served |  |
 | `set_team` | 16 | not linked |  |
 | `skills` |  | not linked |  |
 | `skill` |  | not linked |  |
@@ -252,7 +252,6 @@ filtered for IM006 only, and was wrong. Gate steps are reported from their full 
 | `export_settings` | 23 | not linked |  |
 | `import_settings` | 23 | not linked |  |
 | `about` | 24 | served |  |
-
 
 ## Where things are
 
