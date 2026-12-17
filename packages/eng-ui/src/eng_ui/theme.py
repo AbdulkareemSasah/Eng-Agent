@@ -189,6 +189,10 @@ html, body, .q-layout, .q-page-container, .q-page { background: var(--eng-bg); c
 body { -webkit-font-smoothing: antialiased; }
 a { color: var(--eng-blue); text-decoration: none; }
 :focus-visible { outline: 2px solid var(--eng-blue) !important; outline-offset: 2px; }
+/* Quasar gives its buttons .no-outline (outline: 0 !important, in a layer that outranks ours), so a button's keyboard
+   focus is drawn as a 2px blue ring with box-shadow, which Quasar does not force */
+.q-btn:focus-visible, .no-outline:focus-visible {
+  box-shadow: 0 0 0 2px var(--eng-bg), 0 0 0 4px var(--eng-blue) !important; }
 .q-focus-helper { display: none !important; }
 ::selection { background: color-mix(in srgb, var(--eng-blue) 35%, transparent); }
 
@@ -230,7 +234,7 @@ a { color: var(--eng-blue); text-decoration: none; }
 .eng-composer { position: sticky; bottom: 0; padding: 8px 0 16px; background: var(--eng-bg); }
 .eng-composer-box { border: 1px solid var(--eng-border); border-radius: 18px; background: var(--eng-surface);
   padding: 10px 12px 8px; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
-.eng-composer-box:focus-within { border-color: var(--eng-coral); }
+.eng-composer-box:focus-within { border-color: var(--eng-coral); box-shadow: 0 0 0 1px var(--eng-coral); }
 .eng-composer-input .q-field__native { font-size: 15px; line-height: 1.6; padding: 0; }
 .q-btn.eng-send { background: var(--eng-coral) !important; color: var(--eng-on-accent) !important; width: 34px;
   height: 34px; min-height: 34px; min-width: 34px; padding: 0; border-radius: 50%; }
