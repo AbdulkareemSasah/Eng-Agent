@@ -117,6 +117,9 @@ class NotLinkedGateway:
     def converse(self, conversation_id: str, text: str) -> AgentReply:
         raise not_linked("converse")
 
+    def deliver(self, draft_name: str, target: str) -> str:
+        raise not_linked("deliver")
+
     def start_refusal(
         self,
         workflow_id: str,

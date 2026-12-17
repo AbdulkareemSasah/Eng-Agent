@@ -3222,6 +3222,18 @@ class LinkedGateway(NotLinkedGateway):
             read=tuple(turn.read),
         )
 
+    def deliver(self, draft_name: str, target: str) -> str:
+        """agent.deliver: the one write into the engineer's folder, on his action; a replace or a target outside the
+        folder or inside .eng is refused in words."""
+        project = self.active_project()
+        if project is None:
+            raise GatewayError("open a project folder first")
+        try:
+            written = agent.deliver(Path(project.folder), draft_name, target)
+        except agent.ReadRefusedError as exc:
+            raise GatewayError(str(exc)) from exc
+        return str(written)
+
     def last_run(self, workflow_id: str = "") -> LastRun | None:
         """This project's last run of `workflow_id` (any workflow when empty), read from its journal."""
         try:

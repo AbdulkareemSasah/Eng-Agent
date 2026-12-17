@@ -856,6 +856,9 @@ class DemoGateway(DemoSystem):
             model_note="demo data: no language model reads the message",
         )
 
+    def deliver(self, draft_name: str, target: str) -> str:
+        raise not_linked("deliver")  # the demo writes no drafts
+
     def converse(self, conversation_id: str, text: str) -> AgentReply:
         raise not_linked("converse")  # no agent reads the demo's messages: the fixed questions
 
