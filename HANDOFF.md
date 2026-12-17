@@ -142,6 +142,12 @@ Notes:
   owner's Q5 "no further exceptions"); the license exceptions of cffi (MIT-0) and regex (Apache-2.0 AND CNRI-Python)
   with their proposed ADR (B-440); `CheckMeta.version` (B-442); `SERVER_CHECK_FAILED` versus `HOST_NOT_CONNECTED` for a
   failed build check on a restart (S.T6b, recommendation: keep `HOST_NOT_CONNECTED` until S.T19).
+- dxf-mcp pin (decided by the coordinator under the owner's delegation of 2026-12-17; the owner may reverse it):
+  dxf-mcp #1 (`dxf_get_model_status` honours `drawing_id`) is merged into `feat/dxf-mcp-v1` at `c6d944db`; the owner's
+  kit stays pinned to `2811d765` and keeps working. To move, the owner checks out `c6d944db` in the dxf-mcp
+  checkout and changes one line of the owner's `harness.toml`, the dxf-mcp section's `build`:
+  `server_commit = "c6d944db4918293f1da83169eef7a232e31f9b73"`. `uv_lock_sha256` and `version` stay the same
+  (`uv.lock` and `pyproject.toml` are unchanged since `2811d765`), and the tool fingerprint is unchanged.
 - Not run in the build container, owner items: `uv audit --locked` (api.osv.dev is outside AGENTS.md section 9) and the
   Windows CI job; every live host step in LOCAL-TESTING.md.
 
