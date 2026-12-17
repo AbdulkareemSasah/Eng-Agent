@@ -193,7 +193,7 @@ async def test_the_runs_summary_from_the_gateway_is_the_replys_prose(
         needs=("demo-CA1-S3: التسليح الطولي",),
         next_step="راجع العمود demo-CA1-S3؟",
     )
-    monkeypatch.setattr(gateway, "run_summary", lambda _run_id: summary)
+    monkeypatch.setattr(gateway, "run_summary", lambda _run_id, _lang="": summary)
     ctx = UiContext(gateway=gateway, lang="ar")
     async with user_simulation(root=lambda: run_reply(ctx, run_id)) as user:
         await user.open("/")
@@ -220,7 +220,7 @@ async def test_a_refused_summary_says_why_and_keeps_the_fixed_sentences(
 ) -> None:
     run_id = _first(gateway, lambda r: bool(gateway.run_engineering(r).verdicts))
 
-    def refuse(_run_id: str) -> AgentReply:
+    def refuse(_run_id: str, _lang: str = "") -> AgentReply:
         raise GatewayError("the reply quoted a number the stored results do not hold")
 
     monkeypatch.setattr(gateway, "run_summary", refuse)
