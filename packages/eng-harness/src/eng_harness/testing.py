@@ -31,14 +31,13 @@ from pydantic import BaseModel, ConfigDict, JsonValue
 
 from eng_harness.basis import FieldSpec
 from eng_harness.block import Registry, WorkflowDef, workflow
-from eng_harness.cli._config import HarnessConfig, load_config
-from eng_harness.cli._runlayer import RefusalKind, RunRefusedError
-from eng_harness.cli._wiring import EngineFactory, default_engine_factory
+from eng_harness.cli import _wiring
 from eng_harness.ctx import ApprovalKind, Preview, PreviewItem
 from eng_harness.decisions.types import DecisionPolicy
-from eng_harness.engine._inputs import Question, build_request, choice_schema
+from eng_harness.engine import _inputs
 from eng_harness.ports import CalcInfo, DecisionPort, InputRequest, RunClass, ServerCheck
 from eng_harness.providers import DecisionRuntime, ProvidersConfig, load_providers_config
+from eng_harness.runs import HarnessConfig, RefusalKind, RunRefusedError, load_config
 
 KIT_WORKFLOW = "testing_kit"
 KIT_MARKER: Mapping[str, JsonValue] = {"test_kit": True}
@@ -79,7 +78,7 @@ class KitOutput(BaseModel):
 
 
 @workflow(name=KIT_WORKFLOW, version=1, description="Test kit workflow: a test run, never an engineering result.")
-async def testing_kit(ctx: Any, inp: KitInput) -> KitOutput:
+async def _testing_kit(ctx: Any, inp: KitInput) -> KitOutput:
     """Make the requests of `inp.steps` in order; no host call, no calc, no decision."""
     label: str | None = None
     for step in inp.steps:
@@ -99,7 +98,7 @@ async def testing_kit(ctx: Any, inp: KitInput) -> KitOutput:
 
 def kit_registry() -> Registry:
     """A registry with the test workflow only, built for the caller; the shipped registry never holds it."""
-    return Registry([testing_kit])
+    return Registry([_testing_kit])
 
 
 class _NoHostPorts:
@@ -203,7 +202,7 @@ class KitServices:
 
     clock: Clock = field(default_factory=SystemClock)
     ids: IdSource = field(default_factory=lambda: SystemIdSource(SystemClock()))
-    engine_factory: EngineFactory = default_engine_factory
+    engine_factory: _wiring.EngineFactory = _wiring.default_engine_factory
     workflow_registry: Registry | None = field(default_factory=kit_registry)
     port_builder: Any = _ports
     calc_port_factory: Any = _calc
@@ -249,8 +248,9 @@ def kit_choice_request(
     *, request_id: str = "kit_choice", options: tuple[str, ...] = ("yes", "no"),
 ) -> InputRequest:  # fmt: skip
     """A choice request of `kind` with one question (`answer`), as the engine builds it, for a choice screen's tests."""
-    question = Question(name="answer", prompt="Test kit question", options=options)
-    return build_request(kit_services().ids, request_id, kind, "Test kit choice", choice_schema([question]))
+    question = _inputs.Question(name="answer", prompt="Test kit question", options=options)
+    schema = _inputs.choice_schema([question])
+    return _inputs.build_request(kit_services().ids, request_id, kind, "Test kit choice", schema)
 
 
 __all__ = [

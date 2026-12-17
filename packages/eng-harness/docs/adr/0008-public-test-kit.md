@@ -24,6 +24,12 @@ Option (a): `eng_harness.testing`, kept small, holding only what the interface's
 - `kit_choice_request(kind)`: a choice request as the engine builds it, for choice screens. An `engine.in_flight` or
   `engine.host_state` choice arises only around a host write, which the kit has none of.
 
+`eng_harness.testing` is listed in `[tool.eng-gate] public_modules` of `packages/eng-harness/pyproject.toml`, so
+another package may import it. That listing is part of what the owner confirms with this decision: declining the kit
+removes the entry with the module. Only the names in its `__all__` are its surface. It reaches the engine's private
+helpers through private module names (`_inputs`, `_wiring`), and the run-layer names it uses come from
+`eng_harness.runs`, so listing it makes nothing private importable.
+
 Conditions, each pinned by `tests/workflow/test_testing_kit.py`:
 1. The test workflow is never returned by `eng_harness.block.discover()`, `runs.production_services()` or
    `runs.list_workflows` over the production services.
