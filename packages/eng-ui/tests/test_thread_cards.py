@@ -99,6 +99,46 @@ async def test_a_data_request_is_answered_in_place_in_its_compact_form(gateway: 
     assert "inp-demo-1" not in detail.inputs
 
 
+def test_the_name_question_in_arabic() -> None:
+    ctx = UiContext(gateway=DemoGateway(), lang="ar")
+    assert ctx.tr("answer.who") == "باسم من أجيب؟"
+
+
+async def test_an_empty_profile_name_is_asked_once_in_the_thread(gateway: DemoGateway) -> None:
+    assert gateway.profile().name == ""
+    ctx = UiContext(gateway=gateway, lang="en")
+    assert ctx.engineer == ""
+    answered: list[int] = []
+
+    def root() -> None:
+        pending_cards(ctx, "run-demo-1", on_done=lambda: answered.append(1))
+
+    async with user_simulation(root=root) as user:
+        await user.open("/")
+        await user.should_see(marker="answer-name-card")
+        await user.should_see("Who should I answer as?")
+        await user.should_not_see("Answering as")
+        await user.should_not_see(marker="thread-input-inp-demo-1")
+        name = user.find(marker="answer-name-input").elements.pop()
+        assert isinstance(name, ui.input)
+        name.value = "New Engineer"
+        user.find(marker="answer-name-submit").click()
+        await user.should_not_see(marker="answer-name-card")
+        await user.should_see(marker="thread-input-inp-demo-1")
+        await user.should_see("Answering as New Engineer")
+        number = user.find(marker="ask-inp-demo-1-demo_value").elements.pop()
+        assert isinstance(number, ui.input)
+        number.value = "3"
+        user.find(marker="ask-inp-demo-1-demo_choice-demo-option-b").click()
+        user.find(marker="ask-inp-demo-1-submit").click()
+        await user.should_not_see(marker="thread-input-inp-demo-1")
+    assert gateway.profile().name == "New Engineer"
+    assert ctx.engineer == "New Engineer"
+    detail = gateway.run("run-demo-1")
+    assert detail is not None
+    assert "inp-demo-1" not in detail.inputs
+
+
 async def test_reject_in_the_reply_asks_for_the_reason_first(gateway: DemoGateway) -> None:
     run_id = _first(gateway, lambda r: bool((d := gateway.run(r)) and d.approvals))
     detail = gateway.run(run_id)

@@ -384,12 +384,17 @@ def _sidebar(ctx: UiContext, current: str) -> None:
     ui.element("div").classes("eng-rule w-full")
     _nav_item(ctx, "nav.settings", "/settings", "settings", active=in_settings(current), marker="nav-settings")
     profile = linked_or_note(ctx, gw.profile)
-    shown_name = profile.name if profile is not None and profile.name else ctx.tr("profile.unset")
-    with ui.row().classes("w-full items-center no-wrap gap-2 q-px-sm q-mt-xs").mark("side-engineer"):
-        ui.icon("person").classes("eng-muted")
-        ui.label(shown_name).classes("eng-small eng-muted ellipsis col")
-        if ctx.demo:
-            badge(ctx.tr("demo.pill"), "waiting").tooltip(ctx.tr("demo.banner"))
+    shown_name = ((profile.name if profile is not None else "") or ctx.engineer).strip()
+    if shown_name or ctx.demo:
+        row = ui.row().classes("w-full items-center no-wrap gap-2 q-px-sm q-mt-xs")
+        if shown_name:
+            row.mark("side-engineer")
+        with row:
+            ui.icon("person").classes("eng-muted")
+            if shown_name:
+                ui.label(shown_name).classes("eng-small eng-muted ellipsis col")
+            if ctx.demo:
+                badge(ctx.tr("demo.pill"), "waiting").tooltip(ctx.tr("demo.banner"))
 
 
 def _project_switch(ctx: UiContext) -> None:

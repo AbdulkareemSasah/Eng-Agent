@@ -460,10 +460,59 @@ def badge_column(grid: ui.table, column: str) -> None:
     )
 
 
+def answering_name(ctx: UiContext) -> str:
+    """The name an answer is signed with: this session's, else the profile's; "" when neither is known (a gateway
+    that does not serve the profile yet leaves the session's name, never a placeholder)."""
+    if ctx.engineer.strip():
+        return ctx.engineer
+    try:
+        return ctx.gateway.profile().name
+    except GatewayError:
+        return ctx.engineer
+
+
+def engineer_name_card(ctx: UiContext, on_done: Callable[[], object]) -> None:
+    """The one plain card that asks for the engineer's name when an answer in the thread needs one and none is
+    known: one question, one name input and one primary button. Submitting saves the name to the profile when
+    the gateway serves it (keeping its current role), else keeps it in this session; then ``on_done`` runs, so
+    the pending answer goes on. Once a name exists the card is never drawn again (the thread checks first)."""
+    gw = ctx.gateway
+    with card().classes("gap-3").mark("answer-name-card"):
+        ui.label(ctx.tr("answer.who")).classes("eng-h2")
+        field = (
+            ui.input(ctx.tr("engineer"), value="")
+            .props("outlined")
+            .classes("w-full max-w-sm")
+            .mark("answer-name-input engineer")
+        )
+
+        def submit() -> None:
+            name = str(field.value or "").strip()
+            if not name:
+                notify_error(ctx.tr("answer.name_required"))
+                return
+            try:
+                role = gw.profile().role or ""
+            except GatewayError:
+                role = ""
+            try:
+                gw.save_profile(name, role)
+            except GatewayError as exc:
+                if not is_not_linked(exc):
+                    _log.warning("refused: %s", exc)
+                    notify_error(str(exc))
+                    return
+            ctx.engineer = name
+            notify_ok(ctx)
+            on_done()
+
+        button(ctx.tr("save"), kind="primary", icon="save", on_click=submit).mark("answer-name-submit")
+
+
 def engineer_field(ctx: UiContext) -> ui.input:
     """Who answers: shown as read-only attribution with a small 'change' link that opens the field; with no name
     known yet, the field itself."""
-    name = ctx.engineer_name
+    name = answering_name(ctx)
     attribution = ui.row().classes("items-center gap-2").mark("engineer-attribution")
     field = ui.input(ctx.tr("engineer"), value=name).props("outlined").classes("w-full max-w-sm").mark("engineer")
     if not name:
