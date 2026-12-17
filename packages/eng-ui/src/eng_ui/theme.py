@@ -156,6 +156,8 @@ _RULES = """.eng-viewer { position: relative; overflow: hidden; height: 62vh; bo
   background: var(--eng-surface); }
 .eng-reply-prompt { background: var(--eng-surface-2); border-radius: 12px; padding: 12px 14px; }
 .eng-reply .eng-option { padding: 6px 10px; border-radius: 10px; }
+.eng-prewrap { white-space: pre-line; }
+.eng-quiet-list { padding-inline-start: 2px; }
 .eng-reply-icon { font-size: 16px; color: var(--eng-text-muted); }
 .eng-reply-link { font-size: 13px; }
 .eng-reply-indent { padding-inline-start: 14px; }
