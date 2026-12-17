@@ -32,6 +32,7 @@ from eng_ui.gateway import (
     SetupQuestion,
     WorkflowOption,
 )
+from eng_ui.i18n_requests import shown
 from eng_ui.screens._common import button, go, is_not_linked, note, notify_error
 from eng_ui.screens.home import project_notes
 from eng_ui.screens.thread_cards import agent_reply, reply_from_parts, reply_parts, run_key, run_reply
@@ -275,7 +276,7 @@ def _summary(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh:
         for missing in _missing_values(ctx, conv, proposal):  # asked each run: typed by the engineer, never filled in
             with ui.row().classes("w-full items-center no-wrap gap-2"):
                 box = (
-                    ui.input(missing.label + (f" ({missing.unit})" if missing.unit else ""))
+                    ui.input(shown(missing.label, ctx.lang) + (f" ({missing.unit})" if missing.unit else ""))
                     .props("outlined dense")
                     .classes("col")
                     .mark(f"conv-value-{missing.name}")
@@ -292,7 +293,7 @@ def _summary(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh:
                 )
         refusal = _refusal(ctx, conv, proposal)
         if refusal:
-            note(refusal, kind="warn").mark("conv-refusal")
+            note(shown(refusal, ctx.lang), kind="warn").mark("conv-refusal")
         with ui.row().classes("items-center gap-3 q-mt-sm"):
             start = button(ctx.tr("conv.start"), kind="primary", icon="play_arrow").mark("conv-start")
             start.on_click(lambda: _start(ctx, conv, proposal, refresh))
