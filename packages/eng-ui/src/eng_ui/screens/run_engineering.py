@@ -92,16 +92,26 @@ def ratio_state(ratio: float | None) -> str:
     return "warn" if ratio >= NEAR_LIMIT else "ok"
 
 
+# The color of every status, named one by one: a status added later has no color until it is given one here (a test
+# fails when this mapping does not name every status), so nothing falls through to green.
+STATUS_BAND: dict[CheckStatus, str] = {
+    CheckStatus.PASSED: "ok",  # amber near the row's own limit, below
+    CheckStatus.FAILED: "error",
+    CheckStatus.ERROR: "error",
+    CheckStatus.NEEDS_ENGINEER: "warn",
+    CheckStatus.NOT_APPLICABLE: "idle",
+}
+
+
 def ratio_band(ratio: float | None, status: CheckStatus | None, ratio_limit: float | None) -> str:
-    """A ratio's color from the row's own status and limit: no status, no color; error only for a failed status;
-    otherwise amber from ``NEAR_LIMIT`` of the row's limit, and never red on a pass."""
+    """A ratio's color from the row's own status: green only for a pass, amber for a pass near the row's own limit
+    or a row that needs the engineer, red for a failure or an error, none without a status or for an unknown one."""
     if status is None:
         return "idle"
-    if status is CheckStatus.FAILED:
-        return "error"
-    if ratio is not None and ratio_limit is not None and ratio >= NEAR_LIMIT * ratio_limit:
+    band = STATUS_BAND.get(status, "idle")
+    if band == "ok" and ratio is not None and ratio_limit is not None and ratio >= NEAR_LIMIT * ratio_limit:
         return "warn"
-    return "ok"
+    return band
 
 
 def _ratio_cells(

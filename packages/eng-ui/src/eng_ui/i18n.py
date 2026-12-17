@@ -74,6 +74,16 @@ LABELS: dict[str, dict[Lang, str]] = {
     "settings.config": {"ar": "ملف الإعدادات", "en": "Config file"},
     "settings.engine": {"ar": "إصدار المحرك", "en": "Engine version"},
     "settings.mode": {"ar": "وضع الإذن الافتراضي", "en": "Default permission mode"},
+    "settings.mode.scope": {
+        "ar": (
+            "يغيّر هذا وضع الإذن الافتراضي للتشغيلات التي تبدأ دون وضع (من سطر الأوامر)، ولا يغيّر فئة التشغيل. "
+            "التشغيلات التي تبدأ من الواجهة تذكر دائمًا وضعها وفئتها معًا."
+        ),
+        "en": (
+            "This changes the default permission mode of runs started without one (from the command line), not their "
+            "run class. Runs started from the interface always state both their mode and their run class."
+        ),
+    },
     "settings.mode.autonomous_note": {
         "ar": "الوضع الافتراضي في harness.toml هو autonomous_logged، ولا يمكن اختياره من هنا؛ أي اختيار هنا يستبدله.",
         "en": (

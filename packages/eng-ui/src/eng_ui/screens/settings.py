@@ -72,6 +72,7 @@ def settings(ctx: UiContext) -> None:
             ).props("outlined").classes("w-full").mark("default-mode")
             if s.default_mode_raw:
                 note(ctx.tr("settings.mode.autonomous_note"), kind="warn").mark("default-mode-raw")
+            ui.label(ctx.tr("settings.mode.scope")).classes("eng-small eng-subtle").mark("default-mode-note")
             with ui.row().classes("items-center gap-4"):
                 ui.label(ctx.tr("settings.language")).classes("eng-label eng-muted")
 
