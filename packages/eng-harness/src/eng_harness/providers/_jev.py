@@ -130,6 +130,6 @@ def build_jev_provider(
     sensitive_values: Sequence[str] = (),
 ) -> JevProvider:
     """Select the format before allocating a client, so an unavailable backend performs no I/O."""
-    format_ = select_format(config.backend)
+    format_ = select_format(config.backend, model=config.model)
     client = ProviderClient(config, store, transport=transport)
     return JevProvider(config, client, format_, sensitive_values=sensitive_values)

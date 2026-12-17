@@ -314,6 +314,9 @@ class ServerConfig(_Model):
     mcp_mode: str = "legacy"  # spec section 11 Q3
     # spec 0002 section 4.2 rule 5; a non-boolean is a ConfigError; validated when absent too (the IDEA rule below)
     audit_log: bool = Field(default=True, strict=True, validate_default=True)
+    # The engineer's on/off switch: a section with `enabled = false` is left out of a run, the doctor and a
+    # server test as if absent (no start, no routing, no preflight); the key is absent whenever it is on.
+    enabled: bool = Field(default=True, strict=True, validate_default=True)
     route: str | None = None  # spec 0002 section 4.2 rule 5; the allowlist load checks it (AC41), IDEA's values here
     roles: Mapping[str, RoleConfig] = Field(min_length=1)
     service_url: str | None = None  # spec 0014 section 4.2: IDEA only, loopback, passed as --service-url
@@ -954,6 +957,8 @@ class ServersConfig(_Model):
         # product distinguishes them; every other adapter names one product, so its name alone decides.
         adapters: dict[tuple[str, str], str] = {}
         for name, server in self.servers.items():
+            if not server.enabled:
+                continue  # switched off: left out as if absent, so it cannot collide with a live section
             other = host_keys.setdefault(server.host_key, name)
             if other != name:
                 raise ConfigError(

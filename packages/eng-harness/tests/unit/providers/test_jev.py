@@ -150,15 +150,15 @@ def _unexpected_io(*args: object, **kwargs: object) -> NoReturn:
     pytest.fail("This operation must not create a client, read a key, or send a request")
 
 
-def test_formats_not_implemented_until_s07(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_typesafe_format_is_not_implemented_until_s07(monkeypatch: pytest.MonkeyPatch) -> None:
+    """openrouter has the OpenAI-compatible format (decided for v1, test_openai_decision_format.py); typesafe waits."""
     monkeypatch.setattr(_http, "build_http_client", _unexpected_io)
     monkeypatch.setattr(KeyringCredentialStore, "get", _unexpected_io)
     select_format = _feature(_FORMAT).select_format
-    for backend in ("openrouter", "typesafe"):
-        with pytest.raises(ProviderError, match="S-07") as exc:
-            select_format(backend)
-        assert exc.value.code is ProviderErrorCode.NOT_IMPLEMENTED
-        assert exc.value.gap == "J-G1"
+    with pytest.raises(ProviderError, match="S-07") as exc:
+        select_format("typesafe")
+    assert exc.value.code is ProviderErrorCode.NOT_IMPLEMENTED
+    assert exc.value.gap == "J-G1"
 
 
 def test_operations_go_through_the_format() -> None:

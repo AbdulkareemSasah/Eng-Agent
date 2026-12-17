@@ -2,6 +2,8 @@
 changes the harness does not support, refused with clear words. harness.toml read back by the harness is the oracle;
 no key ever reaches the file or the interface."""
 
+import asyncio
+import hashlib
 import io
 import json
 import tomllib
@@ -16,6 +18,7 @@ import pytest
 from eng_harness import runs, server_probe, settings
 from eng_harness.providers import key_status
 from eng_harness.servers import ServersConfig, load_servers_config, servers_config
+from eng_harness.servers._buildcheck import CheckoutObserved
 from nicegui.elements.mixins.value_element import ValueElement
 from nicegui.testing.user_simulation import user_simulation
 from pydantic import SecretStr
@@ -178,11 +181,110 @@ def test_editing_a_server_writes_its_command_args_and_env(gw: LinkedGateway, roo
     assert (root / "harness.toml.orig").is_file()  # the engineer's own file is kept whole
 
 
-def test_a_new_server_section_is_refused_with_what_it_needs(gw: LinkedGateway, root: Path) -> None:
-    draft = ServerDraft(name="other", transport=Transport.STDIO, command="/opt/x")
-    with pytest.raises(GatewayError, match=r"adapter, build pin, host key and roles"):
+_LOCK = b"# new server uv.lock fixture\n"
+_NEW_HEAD = "2" * 40  # test data: the checkout HEAD the harness's reader is stubbed to report
+
+
+def _checkout(base: Path, monkeypatch: pytest.MonkeyPatch, *, version: str = "0.3.0") -> tuple[Path, str, str]:
+    """A throwaway server checkout folder, with the harness's checkout reader stubbed at the gateway's boundary
+    to report this folder's HEAD and `uv.lock` hash (the reader itself is covered by eng-harness's own tests, and
+    no git process is started here); the `pyproject.toml` version is read for real."""
+    base.mkdir(parents=True)
+    (base / "uv.lock").write_bytes(_LOCK)
+    (base / "pyproject.toml").write_text(f'[project]\nname = "fixture"\nversion = "{version}"\n', encoding="utf-8")
+    lock = hashlib.sha256(_LOCK).hexdigest()
+
+    def observed(_path: Path) -> CheckoutObserved:
+        return CheckoutObserved(head=_NEW_HEAD, lock_sha256=lock, years=frozenset())
+
+    monkeypatch.setattr("eng_ui.harness_link.observe_checkout", observed)
+    return base, _NEW_HEAD, lock
+
+
+def test_a_new_etabs_server_section_is_written_and_read_back(
+    gw: LinkedGateway, root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout, head, lock = _checkout(tmp_path / "etabs-mcp", monkeypatch)
+    draft = ServerDraft(
+        name="etabs2",
+        transport=Transport.STDIO,
+        command=str(checkout / "uv.exe"),
+        args=(
+            "run",
+            "--project",
+            str(checkout),
+            "etabs-mcp",
+            "serve",
+            "--toolsets",
+            "core,read",
+            "--timeout-fast",
+            "10",
+            "--timeout-normal",
+            "60",
+            "--timeout-long",
+            "7200",
+        ),
+        env={"PLAIN": "1"},
+        program="ETABS",  # no adapter typed: it is filled from the program
+    )
+    gw.save_server(draft, new=True)
+    section = load_servers_config(root / "harness.toml").servers["etabs2"]  # the file still validates
+    assert (section.adapter, section.product, section.host_key) == ("etabs-mcp", "ETABS", "etabs")
+    assert (section.build.server_commit, section.build.uv_lock_sha256, section.build.version) == (head, lock, "0.3.0")
+    assert tuple(section.roles) == ("main",)
+    assert section.roles["main"].classes == ("session", "call", "long")
+    assert section.client_grace_s == 5
+    assert dict(section.env) == {"PLAIN": "1"}
+    assert [s.name for s in gw.servers()] == ["csi", "etabs2"]
+    entry = gw.server("etabs2")
+    assert entry is not None
+    assert (entry.adapter, entry.program) == ("etabs-mcp", "ETABS")
+    assert (root / "harness.toml.orig").is_file()  # the engineer's own file is kept whole, as for edits
+
+
+def test_a_new_generic_dxf_server_section_is_written_and_read_back(
+    gw: LinkedGateway, root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout, head, lock = _checkout(tmp_path / "dxf-mcp", monkeypatch)
+    draft = ServerDraft(
+        name="dxf2",
+        transport=Transport.STDIO,
+        command=str(checkout / "uv.exe"),
+        args=("run", "--project", str(checkout), "dxf-mcp", "serve"),
+        program="AutoCAD",
+    )
+    gw.save_server(draft, new=True)
+    section = load_servers_config(root / "harness.toml").servers["dxf2"]
+    assert (section.adapter, section.profile, section.product, section.host_key) == (
+        "generic-mcp",
+        "dxf_mcp",
+        "",
+        "dxf",
+    )
+    assert (section.build.server_commit, section.build.uv_lock_sha256, section.build.version) == (head, lock, "0.3.0")
+    entry = gw.server("dxf2")
+    assert entry is not None
+    assert entry.adapter == "generic-mcp"
+
+
+def test_a_new_remote_server_is_refused(gw: LinkedGateway, root: Path) -> None:
+    draft = ServerDraft(name="other", transport=Transport.HTTP, url="https://mcp.example.invalid")
+    with pytest.raises(GatewayError, match=r"stdio servers only"):
         gw.save_server(draft, new=True)
     assert set(_servers(root)) == {"csi"}
+
+
+def test_a_new_server_without_a_build_pin_is_refused_in_words(gw: LinkedGateway, root: Path) -> None:
+    draft = ServerDraft(
+        name="etabs2",
+        transport=Transport.STDIO,
+        command="/opt/uv",
+        args=("run", "etabs-mcp", "serve"),
+        program="ETABS",
+    )
+    with pytest.raises(GatewayError, match=r"needs its build pin"):
+        gw.save_server(draft, new=True)
+    assert set(_servers(root)) == {"csi"}  # nothing was written
 
 
 def test_remote_servers_are_refused(gw: LinkedGateway) -> None:
@@ -213,8 +315,7 @@ def test_a_change_to_the_file_since_it_was_read_is_refused(gw: LinkedGateway, ro
         (lambda gw: gw.set_server_secret("csi", "ALPHA", "value"), "server secrets are not supported yet"),
         (lambda gw: gw.declare_tool("csi", "tool", ToolEffect.READ, Confirm.NEVER), "reviewed edit to the profile"),
         (lambda gw: gw.pin_fingerprint("csi"), "reviewed edit to the profile"),
-        (lambda gw: gw.set_server_toolsets("csi", ("x",)), "reviewed edit to the profile"),
-        (lambda gw: gw.set_server_enabled("csi", False), "no switch"),
+        (lambda gw: gw.set_server_toolsets("csi", ("x",)), "has no toolsets setting"),
         (lambda gw: gw.request_stop("run_x", StopMode.CANCEL), "cannot cancel"),
         (lambda gw: gw.release_point("point", "record"), "no release exists in phase 1"),
     ],
@@ -224,6 +325,94 @@ def test_what_the_harness_does_not_support_is_refused_in_words(
 ) -> None:
     with pytest.raises(GatewayError, match=words):
         call(gw)
+
+
+def test_switching_a_server_off_writes_enabled_false_and_on_removes_the_key(gw: LinkedGateway, root: Path) -> None:
+    gw.set_server_enabled("csi", False)
+    assert tomllib.loads((root / "harness.toml").read_text(encoding="utf-8"))["servers"]["csi"]["enabled"] is False
+    [entry] = gw.servers()
+    assert entry.enabled is False
+    assert not entry.testable
+    assert (root / "harness.toml.bak").is_file()
+    gw.set_server_enabled("csi", True)
+    assert "enabled" not in tomllib.loads((root / "harness.toml").read_text(encoding="utf-8"))["servers"]["csi"]
+    [entry] = gw.servers()
+    assert entry.enabled is True
+    with pytest.raises(GatewayError, match="no server section"):
+        gw.set_server_enabled("nope", False)
+    gw.set_server_enabled("csi", False)
+    with pytest.raises(GatewayError, match="switched off"):
+        gw.test_server("csi")
+
+
+_ETABS_TOML = f"""
+[servers.etabs_mcp]
+adapter = "etabs-mcp"
+command = "/opt/etabs-mcp"
+args = ["serve", "--toolsets", "core,read", "--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"]
+audit_log = false
+client_grace_s = 15
+build = {{ server_commit = "{"0" * 40}", uv_lock_sha256 = "{"1" * 64}", version = "1.2" }}
+host_key = "etabs_mcp"
+
+[servers.etabs_mcp.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 30
+"""
+
+
+@pytest.fixture
+def etabs_root(tmp_path: Path) -> Path:
+    folder = tmp_path / "etabs-ws"
+    folder.mkdir()
+    (folder / "harness.toml").write_text(_ETABS_TOML, encoding="utf-8")
+    return folder
+
+
+def test_toolsets_are_written_into_the_etabs_args_and_plans_is_refused(etabs_root: Path, store: MemoryStore) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(etabs_root)}, credentials=store)
+    [entry] = gw.servers()
+    assert entry.toolsets == ("core", "read")  # read from `--toolsets`, not the (absent) field
+    assert {name for name, _ in entry.toolset_counts} >= {"core", "loads"}  # the catalog lists them
+    gw.set_server_toolsets("etabs_mcp", ("loads",))
+    section = load_servers_config(etabs_root / "harness.toml").servers["etabs_mcp"]
+    assert "core,loads" in section.args  # core stays on although the choice did not name it
+    [entry] = gw.servers()
+    assert entry.toolsets == ("core", "loads")
+    with pytest.raises(GatewayError, match="plans"):
+        gw.set_server_toolsets("etabs_mcp", ("core", "plans"))
+    section = load_servers_config(etabs_root / "harness.toml").servers["etabs_mcp"]
+    assert "core,loads" in section.args  # the refusal wrote nothing
+
+
+async def test_the_connectors_card_switches_a_server_off_and_picks_its_toolsets(
+    etabs_root: Path, store: MemoryStore
+) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(etabs_root)}, credentials=store)
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/connectors")
+        await user.should_see(marker="enable-etabs_mcp")
+        await user.should_see(marker="toolset-loads-etabs_mcp")
+        # core is shown checked and locked on the card's picker
+        core = user.find(marker="toolset-core-etabs_mcp").elements.pop()
+        assert isinstance(core, ValueElement)
+        assert core.value is True
+        switch = user.find(marker="toolset-loads-etabs_mcp").elements.pop()
+        assert isinstance(switch, ValueElement)
+        switch.value = True
+        user.find(marker="toolsets-save-etabs_mcp").click()
+        for _ in range(5):
+            await asyncio.sleep(0.01)
+        section = load_servers_config(etabs_root / "harness.toml").servers["etabs_mcp"]
+        assert "core,loads,read" in section.args  # read was already on; loads joined it, core first
+        enable = user.find(marker="enable-etabs_mcp").elements.pop()
+        assert isinstance(enable, ValueElement)
+        enable.value = False
+        for _ in range(5):
+            await asyncio.sleep(0.01)
+        [entry] = gw.servers()
+        assert entry.enabled is False
+        await user.should_see(LABELS["conn.disabled"]["en"])
 
 
 def test_testing_an_unknown_server_is_refused(gw: LinkedGateway) -> None:
@@ -597,23 +786,21 @@ def test_the_demo_gateways_capabilities_offer_every_server_control() -> None:
     assert _field(capabilities, "remote_servers") is True
 
 
-def test_the_linked_gateways_capabilities_offer_no_server_control(gw: LinkedGateway) -> None:
+def test_the_linked_gateways_capabilities_offer_the_enable_switch_only(gw: LinkedGateway) -> None:
     capabilities = _capabilities(gw)
     assert _field(capabilities, "check_all_servers") is False
-    assert _field(capabilities, "enable_servers") is False
+    assert _field(capabilities, "enable_servers") is True
     assert _field(capabilities, "remote_servers") is False
 
 
-async def test_a_linked_app_hides_the_server_controls_the_harness_does_not_offer(
-    root: Path, store: MemoryStore
-) -> None:
+async def test_a_linked_app_hides_check_all_but_shows_the_enable_switch(root: Path, store: MemoryStore) -> None:
     gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
     [entry] = gw.servers()
     async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
         await user.open("/connectors")
         await user.should_not_see(marker="top-check")
         await user.should_not_see(LABELS["test_all"]["en"])
-        await user.should_not_see(marker=f"enable-{entry.name}")
+        await user.should_see(marker=f"enable-{entry.name}")
 
 
 async def test_a_linked_server_editor_offers_only_the_stdio_transport(root: Path, store: MemoryStore) -> None:

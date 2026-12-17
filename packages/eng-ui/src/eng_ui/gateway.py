@@ -219,6 +219,8 @@ class StepView:
     checks: tuple[Check, ...] = ()
     thoughts: tuple[Thought, ...] = ()
     server: str = ""  # the [servers.<name>] section that served a tool step; "" for a step no server served
+    title_en: str = ""  # the workflow's readable title of the step, copied from the harness; "" when none is declared
+    title_ar: str = ""
 
 
 @dataclass(frozen=True)
@@ -339,6 +341,7 @@ class InputRequestView:
     step_id: str = ""
     asked_by: str = ""  # the decision point or step that asks
     shown_sha256: str = ""  # the hash of the request as shown; an answer must quote it
+    suggestions: tuple[str, ...] = ()  # what a decision model suggested in shadow, as recorded; never an answer
 
 
 @dataclass(frozen=True)
@@ -397,6 +400,19 @@ class ServerTool:
     destructive: bool = False  # deletes or overwrites what cannot be read back (the server's own annotation)
 
 
+# The stdio adapters a new section may name in v1, and the adapter each scanned program maps to. The linked
+# gateway fills every other section field for these (see LinkedGateway.save_server); the demo only carries the name.
+SERVER_ADAPTERS = ("etabs-mcp", "safe-mcp", "sap2000-mcp", "revit-mcp", "idea-statica-mcp", "generic-mcp")
+PROGRAM_ADAPTERS = {
+    "ETABS": "etabs-mcp",
+    "SAFE": "safe-mcp",
+    "SAP2000": "sap2000-mcp",
+    "Revit": "revit-mcp",
+    "IDEA StatiCa": "idea-statica-mcp",
+    "AutoCAD": "generic-mcp",
+}
+
+
 @dataclass(frozen=True)
 class ServerDraft:
     """What the engineer types to add or change a server. Secrets are not here: they go to ``set_server_secret``."""
@@ -410,6 +426,7 @@ class ServerDraft:
     headers: dict[str, str] = field(default_factory=dict)  # plain request headers of a remote server, never secrets
     toolsets: tuple[str, ...] = ()
     program: str = ""  # the host program it drives, if any
+    adapter: str = ""  # for a new section: the adapter to write; "" derives it from `program`
     keep_env: tuple[str, ...] = ()  # variables whose stored value is kept as it is (it was never shown)
     keep_args: bool = False  # the stored arguments are kept as they are (they were never revealed)
     args_shown: tuple[str, ...] = ()  # the arguments as revealed; an argument left as revealed keeps its stored value
@@ -729,6 +746,15 @@ class HarnessGateway(Protocol):
         basis: dict[str, str],
         confirmed: Sequence[str],
     ) -> str: ...
+    def start_refusal(
+        self,
+        workflow_id: str,
+        template_id: str,
+        model_file: str,
+        mode: PermissionMode,
+        basis: dict[str, str],
+        confirmed: Sequence[str],
+    ) -> str: ...  # "" when start_run would accept these, else its refusal in words; starts nothing
     def run_modes(self) -> tuple[PermissionMode, ...]: ...  # the run modes start_run accepts; setup offers only these
     def stop_modes(self) -> tuple[StopMode, ...]: ...  # what request_stop supports; the screen offers only these
     def request_stop(self, run_id: str, mode: StopMode) -> None: ...

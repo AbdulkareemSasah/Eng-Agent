@@ -33,7 +33,7 @@ import hashlib
 import os
 import tomllib
 import uuid
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -99,6 +99,97 @@ def save_server(
             "server secrets are not supported yet: the harness reads server variables from harness.toml only"
         )
     return _change(current, ("servers", name), dict(section))
+
+
+def save_server_enabled(current: SettingsFile, name: str, enabled: bool) -> SettingsFile:
+    """Switch `[servers.<name>]` on or off: `enabled = false` leaves the section out of runs, doctor and server
+    tests as if absent; switching it on removes the key (the default is on, so no `enabled = true` is written).
+
+    Raises:
+        SettingsRefusedError: there is no such section, or the result does not validate.
+        SettingsConflictError: the file changed since `current` was read.
+    """
+    servers = current.data.get("servers")
+    if not isinstance(servers, Mapping) or name not in servers:
+        raise SettingsRefusedError(f"there is no server section {name!r}")
+    if not isinstance(enabled, bool):
+        raise SettingsRefusedError("enabled: a true/false switch")
+    return _change(current, ("servers", name, "enabled"), None if enabled else False)
+
+
+_ARGS_TOOLSETS = ("etabs-mcp", "safe-mcp", "sap2000-mcp")  # their sections carry `--toolsets` in `args`
+_FIELD_TOOLSETS = ("revit-mcp", "idea-statica-mcp")  # their launchers build `--toolsets` from the `toolsets` key
+
+
+def save_server_toolsets(current: SettingsFile, name: str, toolsets: Collection[str]) -> SettingsFile:
+    """Write the toolsets `[servers.<name>]` serves, the way its adapter keeps them.
+
+    `core` always stays on: it is put first when the choice does not name it. An args adapter
+    (`etabs-mcp`, `safe-mcp`, `sap2000-mcp`, and a generic-mcp section carrying `--toolsets`) has its
+    `--toolsets` argument rewritten; a field adapter (`revit-mcp`, `idea-statica-mcp`) has its `toolsets`
+    key rewritten. The configuration's own validation still refuses what it refuses (for example `plans`
+    on etabs-mcp), and that refusal is this error's message.
+
+    Raises:
+        SettingsRefusedError: there is no such section, the adapter keeps no toolsets in `harness.toml`, or
+            the result does not validate.
+        SettingsConflictError: the file changed since `current` was read.
+    """
+    servers = current.data.get("servers")
+    section = servers.get(name) if isinstance(servers, Mapping) else None
+    if not isinstance(section, Mapping):
+        raise SettingsRefusedError(f"there is no server section {name!r}")
+    chosen = _chosen_toolsets(toolsets)
+    adapter = section.get("adapter")
+    args = section.get("args")
+    stored_args = [arg for arg in args if isinstance(arg, str)] if isinstance(args, list | tuple) else []
+    if adapter in _ARGS_TOOLSETS or (adapter == "generic-mcp" and _has_toolsets_flag(stored_args)):
+        return _change(current, ("servers", name, "args"), _args_with_toolsets(stored_args, chosen))
+    if adapter in _FIELD_TOOLSETS:
+        return _change(current, ("servers", name, "toolsets"), chosen)
+    raise SettingsRefusedError(
+        f"server {name!r} ({adapter}) has no toolsets setting: its tools are not chosen by toolsets in harness.toml"
+    )
+
+
+def _chosen_toolsets(toolsets: Collection[str]) -> list[str]:
+    """The choice as written: `core` first (it always stays on), then the rest once, in the order given."""
+    chosen = ["core"]
+    for item in toolsets:
+        if not isinstance(item, str):
+            raise SettingsRefusedError(f"toolset {item!r}: a name, not a {type(item).__name__}")
+        name = item.strip()
+        if name and name.lower() != "core" and name not in chosen:
+            chosen.append(name)
+    return chosen
+
+
+def _has_toolsets_flag(args: Sequence[str]) -> bool:
+    return any(arg == "--toolsets" or arg.startswith("--toolsets=") for arg in args)
+
+
+def _args_with_toolsets(args: Sequence[str], chosen: Sequence[str]) -> list[str]:
+    """`args` with its `--toolsets` value (either spelling) replaced by `chosen`; appended when absent."""
+    value = ",".join(chosen)
+    out: list[str] = []
+    found = False
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--toolsets":
+            out += ["--toolsets", value]
+            found = True
+            index += 2 if index + 1 < len(args) and not args[index + 1].startswith("--") else 1
+        elif arg.startswith("--toolsets="):
+            out.append(f"--toolsets={value}")
+            found = True
+            index += 1
+        else:
+            out.append(arg)
+            index += 1
+    if not found:
+        out += ["--toolsets", value]
+    return out
 
 
 def remove_server(current: SettingsFile, name: str) -> SettingsFile:
@@ -328,4 +419,6 @@ __all__ = [
     "save_model_servers",
     "save_provider",
     "save_server",
+    "save_server_enabled",
+    "save_server_toolsets",
 ]

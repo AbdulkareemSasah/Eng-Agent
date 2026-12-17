@@ -196,6 +196,18 @@ the owner may reverse it.
 
 ## Decided for v1, owner may change
 
+- Layout (owner's order of 2026-12-17, like the agent desktop apps): the side bar holds New run, Home, Projects,
+  Results, the runs (waiting ones first) and one Settings entry; everything that configures is a section of Settings
+  (`_SETTINGS` in `app.py`, a section the gateway refuses as not linked is not listed); anything about one run is
+  inside the run. The app opens on the run waiting on the engineer, else the latest run. A new screen follows the
+  same rule; the side bar grows only by the owner's choice.
+- Decision points in the first real runs: the engineer answers them. No model can answer a decision point yet (the
+  decision role's wire format is not built for any provider style, gap J-G1), and the app says so on the Decision
+  models page and at the decision point instead of showing a role that looks ready. Decided by the coordinator.
+- The decision role's wire format, next (lane 22, after step titles): over the OpenAI-compatible style, one JSON
+  answer with the choice and the reason, validated against the point's options and refused in words when malformed;
+  a model answering through it runs in shadow only until the owner releases the point. Decided by the coordinator.
+
 - Retry a failed step: the run resumes from its journal (`runs.resume_run`) and the engine decides what reruns; an
   ended run (completed or failed) is refused in words, since the harness reruns nothing there. Agreed with lane 22;
   the harness has no per-step retry call.
@@ -229,6 +241,11 @@ the owner may reverse it.
 - A step's server label is found by the step's journal `host_key`: the section with that `host_key` names it, and
   only tool steps carry one.
 - When no section, or several sections, claim a step's `host_key`, the label is the `host_key` itself.
+- Readiness before a run: the New run screen lists what the run needs as the gateway reports it (a provider in each
+  role, each server of the workflow and its last test in this session, the engineer's name, the workspace), each
+  missing item linking to its Settings page. Start is enabled only when `start_refusal` (the harness's own
+  `check_start` and the checks before it) returns nothing; its refusal is shown in words. A server test result is
+  kept for the session only.
 
 ## Trying the linked app
 
@@ -275,7 +292,7 @@ Before your first run, mind this:
 
 ## The linked gateway, method by method
 
-85 served, 10 refused in words, 3 not linked (of 98); the item is docs/linking.md's.
+87 served, 8 refused in words, 3 not linked (of 98); the item is docs/linking.md's.
 
 | Method | Item | Linked | Note |
 |---|---|---|---|
@@ -312,15 +329,15 @@ Before your first run, mind this:
 | `doctor` | 24 | served | eng_harness.doctor with no_servers |
 | `servers` | 21 | served | variable names only, no argument value |
 | `server` | 21 | served | variable names only, no argument value |
-| `save_server` | 4 | served | edits an existing stdio section; new, remote and headers refused in words |
+| `save_server` | 4 | served | edits an existing stdio section, or adds a new one (adapter and defaults filled, build pin read from its checkout); remote and headers refused in words |
 | `remove_server` | 4 | served |  |
 | `reveal_server_args` | 4 | served | on Show arguments only |
-| `set_server_enabled` | 4 | refused in words |  |
+| `set_server_enabled` | 4 | served | the `enabled` switch; off writes `enabled = false`, on removes the key |
 | `set_server_secret` | 5 | refused in words |  |
 | `delete_server_secret` | 5 | not linked |  |
 | `test_server` | 4 | served | on the button only; attach-mode servers refused before any process |
 | `declare_tool` | 4, 21 | refused in words |  |
-| `set_server_toolsets` | 21 | refused in words |  |
+| `set_server_toolsets` | 21 | served | written the way the adapter keeps them; `core` stays on; a server with no toolsets setting is refused in words |
 | `pin_fingerprint` | 4 | refused in words |  |
 | `check_servers` | 8, 21 | refused in words | each server is tested from its own page |
 | `programs` | 4 | served | eng_ui.hosts, this computer only |
@@ -382,6 +399,16 @@ Quantities, alternatives, Revit warnings, SAFE settlement and the tool-call oplo
 
 ## decided for v1, owner may change
 
+Lane 22 choices: the decision model's wire format and readable step titles.
+
+- Decision model wire format (harness, gap J-G1): the `openrouter` backend speaks OpenAI-compatible chat completions,
+  one request per decision point, and the model answers one JSON object with the choice (or yes or no), a confidence
+  and a reason. An answer that is not JSON, names no option of the point or has no reason is refused, and its text is
+  never repeated. Scores and batches are not offered, `typesafe` still waits for S-07, and every answer stays shadow
+  until the owner releases a point.
+- Step titles: each step's English and Arabic title is declared in `eng_harness/_step_titles.py`, keyed by step kind
+  and name, and copied to the run page. A step that has no title shows its identifier.
+
 Lane 7 choices (the simplest way that works); three lines each, the owner may reverse any of them.
 
 - Usage: `usage` always returns empty, because the harness records no model token counts (checked in its
@@ -397,6 +424,20 @@ Lane 7 choices (the simplest way that works); three lines each, the owner may re
 - Offline: `set_offline` only stores the flag in memory on the gateway; `connection()` and `reconnect()` report it.
   The one linked method that reaches a network provider, `test_provider`, refuses a non-local provider while
   offline in the demo's words; linked servers are local stdio processes, so nothing else is guarded in v1.
+- A new server's adapter map: ETABS to `etabs-mcp`, SAFE to `safe-mcp`, SAP2000 to `sap2000-mcp`, Revit to
+  `revit-mcp`, IDEA StatiCa to `idea-statica-mcp`, and AutoCAD (a drawing server) to `generic-mcp` with the
+  `dxf_mcp` profile; SAFE and SAP2000 use their own mcp adapters, not `sasaah-csi-mcp`. The add page's adapter
+  select is prefilled from the picked program and may be changed; the linked gateway derives it from `program` too.
+- A new server's defaults: copied from the known-good sections in eng-harness's `tests/unit/servers/test_config.py`
+  (`_etabs`, `_safe`, `_sap2000`, `_revit_mcp`, `_idea_statica`, `_generic`): `client_grace_s` 5, `audit_log` false
+  for the standalone adapters, one `main` role (session/call/long; `call_timeout_s` 10, revit-mcp 1200), revit-mcp's
+  toolsets (`core, read, structure_read`) and `checkout`, idea-statica-mcp's `legacy21` route and toolsets, and
+  generic-mcp's `dxf_mcp` profile with no product. The page's toolsets field is not used for a new section.
+- A new server's build pin: computed, never invented, from the checkout the command runs (`uv run --project` or
+  `--directory`, or its entry point in the checkout's `.venv`), read as the harness's build check reads it
+  (`observe_checkout`: git HEAD and the `uv.lock` SHA-256; `version` from the checkout's `pyproject.toml`
+  `[project] version`, else an existing section's pin at the same commit). A missing checkout, HEAD, `uv.lock`
+  or version refuses the save in words and writes nothing.
 - Settings file: `export_settings` is `settings_file.export(self)` and `import_settings` is
   `settings_file.apply(self, data)`, exactly as the demo. One guard was needed: `settings_file` treats a gateway
   whose `skills()` refuses as holding no skills, so an export round-trips instead of stopping at the unlinked
@@ -414,6 +455,13 @@ Lane 15 choices (projects and setup):
 - Projects are folders opened as `ENG_WORKSPACE`, with their name and file list in `eng-project.json` in the folder.
 - The list of known projects is `projects.json` in the app's own data folder (`ENG_UI_HOME`, else `LOCALAPPDATA\eng-ui` or the XDG state folder), never `harness.toml`.
 - `finish_setup` stores nothing in the linked app.
+- Server on/off switch: `enabled = false` in a `[servers.*]` section leaves that server out of runs, the doctor
+  and server tests as if absent (the doctor shows one skip row saying it is switched off); switching it on
+  removes the key, because on is the default, so no `enabled = true` is ever written.
+- Server toolsets are a harness setting, written the way the adapter keeps them (`--toolsets` in `args` for
+  etabs-mcp, safe-mcp and sap2000-mcp; the `toolsets` key for revit-mcp and idea-statica-mcp); `core` always
+  stays on, the configuration's own refusals still refuse (for example no `plans` on etabs-mcp), and a server
+  with no toolsets setting keeps its refusal in words.
 
 ## Where things are
 

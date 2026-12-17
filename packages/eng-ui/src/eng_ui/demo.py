@@ -117,6 +117,35 @@ _SAFE_SERVER = RunServer("safe", "safe-mcp", "safe")
 _STEP_TITLES = ("Read model", "Plan changes", "Dry run", "Approval", "Apply", "Read back", "Report")
 _DESIGN_TITLES = ("Read model", "Read forces", "Design", "Check", "Report")
 _FOOTING_TITLES = ("Read model", "Read reactions", "Size and check", "Fix", "Check again", "SAFE cross-check", "Report")
+# The demo steps' titles in both languages, as a workflow declares them for a linked run (decided for v1).
+_STEP_TITLES_AR = {
+    "Read model": "قراءة النموذج",
+    "Plan changes": "إعداد مجموعة التعديلات",
+    "Dry run": "تشغيل تجريبي",
+    "Approval": "اعتماد مجموعة التعديلات",
+    "Apply": "تطبيق مجموعة التعديلات",
+    "Read back": "القراءة الراجعة",
+    "Report": "التقرير",
+    "Read forces": "قراءة القوى",
+    "Design": "التصميم",
+    "Check": "الفحص",
+    "Read reactions": "قراءة ردود الأفعال",
+    "Size and check": "تحديد الأبعاد والفحص",
+    "Fix": "المعالجة",
+    "Check again": "إعادة الفحص",
+    "SAFE cross-check": "التحقق المقابل في SAFE",
+}
+
+
+def _titled(detail: RunDetail) -> RunDetail:
+    """The run with each step's English and Arabic title; a step not in the table keeps only its identifier."""
+    steps = tuple(
+        replace(step, title_en=step.title, title_ar=_STEP_TITLES_AR[step.title])
+        if step.title in _STEP_TITLES_AR
+        else step
+        for step in detail.steps
+    )
+    return replace(detail, steps=steps)
 
 
 def _sha(text: str) -> str:
@@ -619,9 +648,11 @@ class DemoGateway(DemoSystem):
         if moved is not None and time.monotonic() - moved >= LIVE_SECONDS:
             self.advance(run_id)
         d = self._details.get(run_id)
-        if d is None or not d.awaiting_sign_off:
-            return d
-        return replace(d, sign_off_sha256=_shown_hash(run_id, d.checks))
+        if d is None:
+            return None
+        if not d.awaiting_sign_off:
+            return _titled(d)
+        return _titled(replace(d, sign_off_sha256=_shown_hash(run_id, d.checks)))
 
     def previews(self, run_id: str | None = None) -> Sequence[PreviewSummary]:
         found = [p.summary for p in self._previews.values() if run_id is None or p.summary.run_id == run_id]
@@ -717,16 +748,8 @@ class DemoGateway(DemoSystem):
         basis: dict[str, str],
         confirmed: Sequence[str],
     ) -> str:
-        sections = self.design_basis(workflow_id, template_id)
+        sections = self._checked_start(workflow_id, template_id, model_file, basis, confirmed)
         workflow = next(w for w in _WORKFLOWS if w.workflow_id == workflow_id)
-        if not model_file.strip():
-            raise GatewayError("choose a model file")
-        for section in sections:
-            if section.section_id not in confirmed:
-                raise GatewayError(f"confirm the section: {section.title}")
-            for v in section.values:
-                raw = basis.get(v.name, v.value).strip()
-                _check_value(v.label, raw, choices=v.choices, minimum=v.minimum, maximum=v.maximum)
         run_id = f"run-demo-{next(self._ids)}"
         summary = RunSummary(
             run_id, workflow.workflow_id, f"{workflow.title} (demo)", RunState.RUNNING, self._now, model_file.strip()
@@ -742,6 +765,36 @@ class DemoGateway(DemoSystem):
         self._projects.assign(run_id)
         self._log(run_id, "journal", "event", f"run started, basis frozen ({len(sections)} sections confirmed)")
         return run_id
+
+    def _checked_start(
+        self, workflow_id: str, template_id: str, model_file: str, basis: dict[str, str], confirmed: Sequence[str]
+    ) -> Sequence[BasisSection]:
+        """The demo's refusals of a start, raised in words; the confirmed basis sections when it would start."""
+        sections = self.design_basis(workflow_id, template_id)
+        if not model_file.strip():
+            raise GatewayError("choose a model file")
+        for section in sections:
+            if section.section_id not in confirmed:
+                raise GatewayError(f"confirm the section: {section.title}")
+            for v in section.values:
+                raw = basis.get(v.name, v.value).strip()
+                _check_value(v.label, raw, choices=v.choices, minimum=v.minimum, maximum=v.maximum)
+        return sections
+
+    def start_refusal(
+        self,
+        workflow_id: str,
+        template_id: str,
+        model_file: str,
+        mode: PermissionMode,
+        basis: dict[str, str],
+        confirmed: Sequence[str],
+    ) -> str:
+        try:
+            self._checked_start(workflow_id, template_id, model_file, basis, confirmed)
+        except GatewayError as exc:
+            return str(exc)
+        return ""
 
     def advance(self, run_id: str) -> None:
         """Demo only: move a started run one step on. At the approval step it asks the engineer and waits."""
@@ -795,6 +848,9 @@ class DemoGateway(DemoSystem):
                     ),
                     step_id=nxt.step_id,
                     asked_by="demo decision point: edit_cycle_engineer_turn",
+                    suggestions=(
+                        "demo: both members at the joint (demo-option-a); confidence 0.74; by demo-openrouter",
+                    ),
                 )
                 inputs = (*inputs, request)
                 steps[current + 1] = replace(nxt, state=StepState.WAITING, tier=DecisionTier.ENGINEER)

@@ -16,9 +16,10 @@ import re
 import sqlite3
 import threading
 import time
+import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path, PureWindowsPath
@@ -53,13 +54,15 @@ from eng_harness.providers import (
     ProvidersConfig,
     key_status,
 )
-from eng_harness.runs import EngineerPorts
+from eng_harness.runs import EngineerPorts, StartRequest
 from eng_harness.servers import ConfigError, ServerConfig, load_servers_config
+from eng_harness.servers._buildcheck import observe_checkout, standalone_checkout
 from eng_harness.settings import SettingsFile
 from eng_harness.templates import TemplateInvalid
 from pydantic import BaseModel, JsonValue, SecretStr, ValidationError
 
 from eng_ui import project_folders, settings_file
+from eng_ui.catalog import catalog as _catalog
 from eng_ui.demo_skills import SkillStore
 from eng_ui.demo_system import PERIOD_DAYS, Scanner
 from eng_ui.engineering import (
@@ -92,6 +95,8 @@ from eng_ui.engineering import (
     Verdict,
 )
 from eng_ui.gateway import (
+    PROGRAM_ADAPTERS,
+    SERVER_ADAPTERS,
     AboutView,
     ApprovalView,
     AuditEntry,
@@ -309,7 +314,8 @@ def _unreadable(folder: Path, run_id: str, error: str) -> RunSummary:
     )
 
 
-def _step(step: StepView, server: str = "") -> ScreenStep:
+def _step(step: StepView, server: str = "", workflow: str = "") -> ScreenStep:
+    titled = runs.step_title(workflow, step.kind, step.name)  # copied from the workflow's declaration, never generated
     return ScreenStep(
         step_id=f"{step.path}#{step.attempt}" if step.attempt > 1 else step.path,
         title=step.name,
@@ -318,6 +324,8 @@ def _step(step: StepView, server: str = "") -> ScreenStep:
         detail=step.error.message if step.error is not None else "",
         result=step.result_ref or "",
         server=server,
+        title_en=titled.en if titled is not None else "",
+        title_ar=titled.ar if titled is not None else "",
     )
 
 
@@ -378,6 +386,119 @@ def _test_note(section: ServerConfig) -> str:
     return ""
 
 
+# Defaults for a new `[servers.<name>]` section (lane 7, v1; HANDOFF.md). Every value is copied from the
+# known-good sections of eng-harness's own test_config.py (tests/unit/servers): `_etabs`, `_safe`, `_sap2000`,
+# `_revit_mcp`, `_idea_statica` and `_generic` there — host_key, product, client_grace_s = 5, audit_log = false
+# for the standalone adapters, one `main` role (session/call/long, call_timeout_s = 10; revit-mcp 1200), and for
+# idea-statica-mcp its `legacy21` route and toolsets, for revit-mcp its toolsets, for generic-mcp the `dxf_mcp`
+# profile (the one packaged profile, adapters/generic_mcp/profiles/dxf_mcp.toml). The build pin is never copied:
+# it is computed from the checkout the command runs (see `_build_pin`).
+@dataclass(frozen=True)
+class _NewServerDefaults:
+    host_key: str
+    product: str = ""
+    audit_log: bool | None = None
+    profile: str = ""
+    route: str = ""
+    toolsets: tuple[str, ...] = ()
+    call_timeout_s: int = 10
+
+
+_NEW_SERVER_DEFAULTS: dict[str, _NewServerDefaults] = {
+    "etabs-mcp": _NewServerDefaults(host_key="etabs", product="ETABS", audit_log=False),
+    "safe-mcp": _NewServerDefaults(host_key="safe", product="SAFE", audit_log=False),
+    "sap2000-mcp": _NewServerDefaults(host_key="sap2000", product="SAP2000", audit_log=False),
+    "revit-mcp": _NewServerDefaults(
+        host_key="revit",
+        product="Revit",
+        audit_log=False,
+        toolsets=("core", "read", "structure_read"),
+        call_timeout_s=1200,
+    ),
+    "idea-statica-mcp": _NewServerDefaults(
+        host_key="idea",
+        product="IDEA",
+        audit_log=False,
+        route="legacy21",
+        toolsets=("core", "file", "read", "edit", "link", "analysis", "results", "define"),
+    ),
+    "generic-mcp": _NewServerDefaults(host_key="dxf", profile="dxf_mcp"),
+}
+
+
+def _flag_arg(args: Sequence[str], flag: str) -> str | None:
+    """The value of `--flag value` or `--flag=value` in `args`; `None` when absent or bare."""
+    for index, arg in enumerate(args):
+        if arg == flag and index + 1 < len(args) and not args[index + 1].startswith("--"):
+            return args[index + 1]
+        if arg.startswith(flag + "="):
+            return arg.partition("=")[2] or None
+    return None
+
+
+def _named_checkout(command: str, args: Sequence[str]) -> Path | None:
+    """The checkout a new section's command runs from: `--project`/`--directory`, else a `.venv` entry point."""
+    for flag in ("--project", "--directory"):
+        value = _flag_arg(args, flag)
+        if value:
+            return Path(value)
+    return standalone_checkout(command, tuple(args))
+
+
+def _checkout_version(checkout: Path, adapter: str, commit: str, current: SettingsFile) -> str | None:
+    """The pinned `version` of a checkout: its `pyproject.toml` `[project] version`, else the version an
+    existing section for the same adapter already pins at the same commit (never an invented one)."""
+    try:
+        data = tomllib.loads((checkout / "pyproject.toml").read_text(encoding="utf-8"))
+    except OSError, tomllib.TOMLDecodeError:
+        data = {}
+    project = data.get("project")
+    if isinstance(project, Mapping):
+        version = project.get("version")
+        if isinstance(version, str) and version:
+            return version
+    servers = current.data.get("servers")
+    if isinstance(servers, Mapping):
+        for section in servers.values():
+            if not isinstance(section, Mapping) or section.get("adapter") != adapter:
+                continue
+            build = section.get("build")
+            if isinstance(build, Mapping) and build.get("server_commit") == commit:
+                pinned = build.get("version")
+                if isinstance(pinned, str) and pinned:
+                    return pinned
+    return None
+
+
+def _build_pin(adapter: str, checkout: Path | None, current: SettingsFile) -> dict[str, str]:
+    """The owner build pin of the checkout a new section runs from, read as the harness's build check reads it
+    (`observe_checkout`: git HEAD and the `uv.lock` SHA-256). A missing piece refuses the save in words."""
+    if checkout is None:
+        raise GatewayError(
+            "a new server needs its build pin (server commit, uv.lock hash and version), which is read from"
+            " the checkout it runs: start it with uv run --project or --directory <checkout>, or name its"
+            " installed entry point inside the checkout's .venv; nothing was written"
+        )
+    observed = observe_checkout(checkout)
+    if observed.head is None:
+        raise GatewayError(
+            f"a new server needs its build pin, but the checkout {checkout} has no .git, so its HEAD cannot"
+            " be read; nothing was written"
+        )
+    if observed.lock_sha256 is None:
+        raise GatewayError(
+            f"a new server needs its build pin, but the checkout {checkout} has no uv.lock that can be read;"
+            " nothing was written"
+        )
+    version = _checkout_version(checkout, adapter, observed.head, current)
+    if version is None:
+        raise GatewayError(
+            f"a new server needs its build pin version, but it cannot be read from {checkout / 'pyproject.toml'}"
+            " (no [project] version, and no existing section pins this checkout); nothing was written"
+        )
+    return {"server_commit": observed.head, "uv_lock_sha256": observed.lock_sha256, "version": version}
+
+
 HIDDEN = "•••"  # what the screens show in place of a value that may be a credential
 # An argument whose flag names one of these words carries a value that may be a credential.
 _CREDENTIAL_FLAG = re.compile(r"key|token|secret|passw|auth|credential|bearer|cookie", re.IGNORECASE)
@@ -414,6 +535,84 @@ def _hidden_args(args: Sequence[str]) -> tuple[tuple[str, ...], bool]:
     return tuple(shown), hidden
 
 
+_ARGS_TOOLSETS = ("etabs-mcp", "safe-mcp", "sap2000-mcp")  # their sections carry `--toolsets` in `args`
+_FIELD_TOOLSETS = ("revit-mcp", "idea-statica-mcp")  # their launchers build `--toolsets` from the `toolsets` key
+
+
+def _flag_toolsets(args: Sequence[str]) -> tuple[str, ...] | None:
+    """The `--toolsets` value in `args` (either spelling) as names; `None` when the flag is absent."""
+    for index, arg in enumerate(args):
+        if arg == "--toolsets" and index + 1 < len(args) and not args[index + 1].startswith("--"):
+            return tuple(item.strip() for item in args[index + 1].split(",") if item.strip())
+        if arg.startswith("--toolsets="):
+            return tuple(item.strip() for item in arg.partition("=")[2].split(",") if item.strip())
+    return None
+
+
+def _effective_toolsets(section: ServerConfig) -> tuple[str, ...]:
+    """The toolsets the section serves: its `--toolsets` argument when it carries one, else its `toolsets` key."""
+    flagged = _flag_toolsets(section.args)
+    return flagged if flagged is not None else tuple(section.toolsets)
+
+
+def _toolset_counts(section: ServerConfig) -> tuple[tuple[str, int], ...]:
+    """Every toolset the adapter offers with its tool count, from the interface's catalog of the server's tools.
+
+    The catalog is keyed by adapter (or, for generic-mcp, by its profile's server); an adapter it does not
+    list offers the picker no known toolsets, so the counts stay empty and no picker is shown.
+    """
+    found = None
+    if section.adapter in _ARGS_TOOLSETS or section.adapter in _FIELD_TOOLSETS:
+        found = _catalog(section.adapter)
+    elif section.adapter == "generic-mcp" and section.profile:
+        found = _catalog(section.profile.replace("_", "-"))
+    return tuple((name, found.count(name)) for name in found.toolsets) if found is not None else ()
+
+
+def _chosen_toolsets(toolsets: Sequence[str]) -> tuple[str, ...]:
+    """A toolset choice as written: `core` first (it always stays on), then the rest once, in the order given."""
+    chosen = ["core"]
+    for item in toolsets:
+        name = item.strip()
+        if name and name.lower() != "core" and name not in chosen:
+            chosen.append(name)
+    return tuple(chosen)
+
+
+def _apply_toolsets(table: dict[str, Any], adapter: str, chosen: Sequence[str], name: str) -> None:
+    """Rewrite `table`'s toolsets the way `adapter` keeps them; a server with no toolsets setting is refused."""
+    args = table.get("args")
+    stored = [arg for arg in args if isinstance(arg, str)] if isinstance(args, list | tuple) else []
+    if adapter in _ARGS_TOOLSETS or (adapter == "generic-mcp" and _flag_toolsets(stored) is not None):
+        value = ",".join(chosen)
+        rewritten: list[str] = []
+        found = False
+        index = 0
+        while index < len(stored):
+            arg = stored[index]
+            if arg == "--toolsets":
+                rewritten += ["--toolsets", value]
+                found = True
+                index += 2 if index + 1 < len(stored) and not stored[index + 1].startswith("--") else 1
+            elif arg.startswith("--toolsets="):
+                rewritten.append(f"--toolsets={value}")
+                found = True
+                index += 1
+            else:
+                rewritten.append(arg)
+                index += 1
+        if not found:
+            rewritten += ["--toolsets", value]
+        table["args"] = rewritten
+        return
+    if adapter in _FIELD_TOOLSETS:
+        table["toolsets"] = list(chosen)
+        return
+    raise GatewayError(
+        f"server {name!r} ({adapter}) has no toolsets setting: its tools are not chosen by toolsets in harness.toml"
+    )
+
+
 def _server(name: str, section: ServerConfig) -> ServerEntry:
     """A `[servers.<name>]` section for the screens: no value of `env` and no argument is ever copied here (any of
     them may be a credential kept in harness.toml); the names of the set variables and the number of arguments are.
@@ -428,9 +627,11 @@ def _server(name: str, section: ServerConfig) -> ServerEntry:
         env_set=tuple(section.env),
         args_hidden=bool(section.args),
         arg_count=len(section.args),
-        testable=server_probe.attach_refusal(section) is None,
+        testable=section.enabled and server_probe.attach_refusal(section) is None,
         reviewed_edits_only=True,
-        toolsets=tuple(section.toolsets),
+        toolsets=_effective_toolsets(section),
+        toolset_counts=_toolset_counts(section),
+        enabled=section.enabled,
         program=section.product,
         third_party=section.adapter == "generic-mcp",
         state=ConnState.UNCHECKED,  # reading the file tests nothing
@@ -688,6 +889,21 @@ def _is_path(raw: Mapping[str, object]) -> bool:
     alternatives = raw.get("anyOf")
     return isinstance(alternatives, list) and any(
         isinstance(item, dict) and item.get("format") == "path" for item in alternatives
+    )
+
+
+def _shadow_suggestions(request: InputRequest) -> tuple[str, ...]:
+    """The texts of the shadow suggestions the engine put on a decision request as read-only evidence."""
+    properties = request.fields_schema.get("properties")
+    if not isinstance(properties, dict):
+        return ()
+    return tuple(
+        str(raw["default"])
+        for raw in properties.values()
+        if isinstance(raw, dict)
+        and raw.get("x-eng-evidence") is True
+        and raw.get("title") == runs.SHADOW_SUGGESTION_LABEL
+        and isinstance(raw.get("default"), str)
     )
 
 
@@ -1132,10 +1348,11 @@ class LinkedGateway(NotLinkedGateway):
     `start_run`, `resume`, `approval`, `input_request`, `answer_approval`, `answer_input` and `sign_off` (items 1 to
     2, the run layer over the exchange), `servers`, `server` and `providers` from `harness.toml` (items 21 and 4)
     with their writes through the harness's own writers: `save_server` (an existing stdio section's command, args
-    and env), `remove_server`, `test_server`, `save_provider` (an existing provider's table), `remove_provider`,
-    `set_key`, `delete_key`, `test_provider`, `assign_role` when the provider already holds the role, and
-    `set_local_only`; `set_server_enabled`, `set_server_secret`, `declare_tool`, `pin_fingerprint`,
-    `set_server_toolsets` and `release_point` refuse in words what the harness does not support, and
+    and env), `remove_server`, `test_server`, `set_server_enabled` (the section's `enabled` switch),
+    `set_server_toolsets` (written the way the adapter keeps them), `save_provider` (an existing provider's table),
+    `remove_provider`, `set_key`, `delete_key`, `test_provider`, `assign_role` when the provider already holds the
+    role, and `set_local_only`; `set_server_secret`, `declare_tool`, `pin_fingerprint` and `release_point` refuse
+    in words what the harness does not support, and
     `set_point_policy` stays not linked, and the shell reads: `profile`, `connection` and `reconnect`,
     `decisions` and `settings` from `harness.toml`, `notices` from the open
     requests of readable runs with its read marks and prefs kept in memory here, and `setup_state`; the projects
@@ -1175,6 +1392,7 @@ class LinkedGateway(NotLinkedGateway):
         self._exchange = _Exchange()
         self._attached: dict[tuple[str, str], Path] = {}
         self._skills_store: _WorkspaceSkills | None = None
+        self._tested: dict[str, ServerEntry] = {}  # server name -> its last test in this session
         self._skills_root: Path | None = None  # (request id, field) -> the file saved in the run folder
         self._read_notices: set[str] = set()  # notice ids the engineer marked read in this session
         self._notify_prefs = NotifyPrefs()  # the interface's own prefs, kept in memory until they are stored
@@ -1199,10 +1417,11 @@ class LinkedGateway(NotLinkedGateway):
         return Profile(name=self._harness_config().engine.engineer or "", role="")
 
     def capabilities(self) -> Capabilities:
-        """The harness offers no check-all, no enable switch and no remote servers yet, and records no usage."""
+        """The harness offers the enable switch (`enabled` in the section) but no check-all and no remote servers,
+        records no usage, and has no decision wire format yet (J-G1)."""
         return Capabilities(
             check_all_servers=False,
-            enable_servers=False,
+            enable_servers=True,
             remote_servers=False,
             usage_recorded=False,
             decision_wire_built=False,
@@ -1614,6 +1833,7 @@ class LinkedGateway(NotLinkedGateway):
                     server=_server_name_for_host_key(step_host_keys[(s.path, s.attempt)], sections)
                     if (s.path, s.attempt) in step_host_keys
                     else "",
+                    workflow=view.workflow,
                 )
                 for s in steps
                 if not s.inserted
@@ -1829,7 +2049,14 @@ class LinkedGateway(NotLinkedGateway):
             config = load_servers_config(path)
         except ConfigError as exc:
             raise GatewayError(str(exc)) from exc
-        return [_server(name, section) for name, section in config.servers.items()]
+        shown = []
+        for name, section in config.servers.items():
+            entry = _server(name, section)
+            last = self._tested.get(name)
+            if last is not None and replace(last, state=entry.state, checked_at=None, error="") == entry:
+                entry = last  # the last test this session, while the section is unchanged
+            shown.append(entry)
+        return shown
 
     def providers(self) -> Sequence[ProviderView]:
         """The `[providers.decision]` and `[providers.llm]` tables, read only; a key's value never reaches here."""
@@ -1878,24 +2105,87 @@ class LinkedGateway(NotLinkedGateway):
                 return role, section
         raise GatewayError(f"no provider {name}")
 
-    def save_server(self, draft: ServerDraft, *, new: bool) -> None:
-        """Change an existing stdio server section's command, args and env; a new or remote server is refused."""
-        if new:
+    def _save_new_server(self, draft: ServerDraft) -> None:
+        """Add a new stdio server section: name, command, args and plain env are the engineer's; the adapter
+        (from the draft or its program), the defaults of `_NEW_SERVER_DEFAULTS` and the build pin computed from
+        the checkout the command runs fill the rest. Toolsets are the defaults', never the draft's."""
+        name = draft.name.strip()
+        if not name:
+            raise GatewayError("give the new server a name")
+        command = draft.command.strip()
+        if not command:
+            raise GatewayError("give the new server its command (the full path of the server program)")
+        adapter = draft.adapter.strip() or PROGRAM_ADAPTERS.get(draft.program.strip(), "")
+        defaults = _NEW_SERVER_DEFAULTS.get(adapter)
+        if defaults is None:
+            known = ", ".join(SERVER_ADAPTERS)
             raise GatewayError(
-                "a new server section needs its adapter, build pin, host key and roles,"
-                " which this page does not ask: add it to harness.toml"
+                f"choose an adapter for the new server ({known}), or pick the program it serves so one is filled in"
             )
+        current = self._read_settings()
+        servers = current.data.get("servers")
+        if isinstance(servers, Mapping) and name in servers:
+            raise GatewayError(f"a server section {name!r} already exists: open it to change it")
+        checkout = _named_checkout(command, draft.args)
+        table: dict[str, object] = {
+            "adapter": adapter,
+            "command": command,
+            "args": list(draft.args),
+            "env": {key: value for key, value in draft.env.items() if key not in draft.keep_env},
+            "client_grace_s": 5,  # every fixture section of test_config.py above
+            "build": _build_pin(adapter, checkout, current),
+            "host_key": defaults.host_key,
+            "roles": {
+                "main": {
+                    "classes": ["session", "call", "long"],
+                    "call_timeout_s": defaults.call_timeout_s,
+                }
+            },
+        }
+        if defaults.profile:
+            table["profile"] = defaults.profile
+        if defaults.product:
+            table["product"] = defaults.product
+        if defaults.audit_log is not None:
+            table["audit_log"] = defaults.audit_log
+        if defaults.route:
+            table["route"] = defaults.route
+        if defaults.toolsets:
+            table["toolsets"] = list(defaults.toolsets)
+        if adapter == "revit-mcp":
+            table["checkout"] = str(checkout)  # not None: `_build_pin` refused above without a checkout
+        try:
+            settings.save_server(current, name, table)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def save_server(self, draft: ServerDraft, *, new: bool) -> None:
+        """Change an existing stdio server section's command, args and env, or add a new one (`_save_new_server`)."""
         if draft.transport.remote or draft.headers:
             raise GatewayError("the harness runs stdio servers only (ADR-0038)")
+        if new:
+            self._save_new_server(draft)
+            return
         current = self._read_settings()
         servers = current.data.get("servers")
         section = servers.get(draft.name) if isinstance(servers, Mapping) else None
         if not isinstance(section, Mapping):
             raise GatewayError(f"there is no server section {draft.name!r}")
         listed = section.get("toolsets", [])
-        existing = tuple(listed) if isinstance(listed, list | tuple) else (listed,)
-        if tuple(draft.toolsets) != existing:
-            raise GatewayError(_PROFILE_REFUSAL)
+        field_toolsets = (
+            tuple(item for item in listed if isinstance(item, str))
+            if isinstance(listed, list | tuple)
+            else (str(listed),)
+        )
+        stored_for_toolsets = section.get("args", [])
+        stored_flag = (
+            _flag_toolsets([a for a in stored_for_toolsets if isinstance(a, str)])
+            if isinstance(stored_for_toolsets, list | tuple)
+            else None
+        )
+        existing = stored_flag if stored_flag is not None else field_toolsets
+        chosen_toolsets = _chosen_toolsets(draft.toolsets)
+        toolsets_changed = chosen_toolsets != _chosen_toolsets(existing)
         table = dict(section)
         stored_env = section.get("env", {})
         stored_env = stored_env if isinstance(stored_env, Mapping) else {}
@@ -1923,6 +2213,10 @@ class LinkedGateway(NotLinkedGateway):
             table["command"] = draft.command
         table["args"] = args
         table["env"] = env
+        if toolsets_changed:
+            # The toolsets field is a harness setting, written the way the adapter keeps them; the writer's
+            # validation still refuses what the configuration refuses (for example `plans` on etabs-mcp).
+            _apply_toolsets(table, str(section.get("adapter", "")), chosen_toolsets, draft.name)
         try:
             settings.save_server(current, draft.name, table)
         except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
@@ -2003,8 +2297,12 @@ class LinkedGateway(NotLinkedGateway):
             raise GatewayError(str(exc)) from exc
 
     def set_server_enabled(self, name: str, enabled: bool) -> None:
-        """Refused: the harness has no switch to disable a server section; removing the section is the switch."""
-        raise GatewayError("the harness has no switch to disable a server section: remove it instead")
+        """Switch the section on or off through the harness's own writer (`enabled` key; on removes it)."""
+        current = self._read_settings()
+        try:
+            settings.save_server_enabled(current, name, enabled)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
 
     def set_server_secret(self, name: str, variable: str, value: str) -> None:
         """Refused: server secrets are not supported yet; the harness reads server variables from the file only."""
@@ -2017,8 +2315,13 @@ class LinkedGateway(NotLinkedGateway):
         raise GatewayError(_PROFILE_REFUSAL)
 
     def set_server_toolsets(self, name: str, toolsets: Sequence[str]) -> None:
-        """Refused: a server's toolsets live in its profile file, so changing them is a reviewed edit there."""
-        raise GatewayError(_PROFILE_REFUSAL)
+        """Write the section's toolsets through the harness's own writer, the way its adapter keeps them;
+        `core` always stays on, and a server with no toolsets setting is refused in words."""
+        current = self._read_settings()
+        try:
+            settings.save_server_toolsets(current, name, tuple(toolsets))
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
 
     def pin_fingerprint(self, name: str) -> None:
         """Refused: a new fingerprint pin is a reviewed edit to the profile file, never written from here."""
@@ -2036,6 +2339,8 @@ class LinkedGateway(NotLinkedGateway):
         section = config.servers.get(name)
         if section is None:
             raise GatewayError(f"there is no server section {name!r}")
+        if not section.enabled:
+            raise GatewayError(f"server {name!r} is switched off (enabled = false); switch it on to test it")
         if (refusal := server_probe.attach_refusal(section)) is not None:
             raise GatewayError(refusal)
         try:
@@ -2050,12 +2355,14 @@ class LinkedGateway(NotLinkedGateway):
             raise GatewayError(str(exc)) from exc
         connected = bool(probe.roles) and all(role.tools and not role.drifted for role in probe.roles)
         error = "" if connected else next((role.detail for role in probe.roles if role.detail), "")
-        return replace(
+        tested = replace(
             _server(name, section),
             state=ConnState.CONNECTED if connected else ConnState.ERROR,
             checked_at=datetime.now(UTC),
             error=error,
         )
+        self._tested[name] = tested  # shown by servers() for the rest of this session; a later edit resets it
+        return tested
 
     def set_key(self, provider: str, key: str) -> None:
         """Store a provider's key in the credential store under its `key_ref`; the key itself never reaches a screen."""
@@ -2355,6 +2662,38 @@ class LinkedGateway(NotLinkedGateway):
         itself then runs in the worker (an approval or a data request without an answer holds it there, a stop
         pauses it), and the screens answer it through the exchange.
         """
+        workspace, config, request = self._checked_start(workflow_id, template_id, model_file, mode, basis)
+        run_id = runs.new_run_id(self._services)
+        self._exchange.set_confirmed(run_id, tuple(confirmed))
+
+        def work(ports: EngineerPorts) -> None:
+            runs.start_run(
+                self._services, config, workspace, request, ports, run_id=run_id, wait=True, report=self._report
+            )
+
+        return self._started(run_id, workspace, config, work)
+
+    def start_refusal(
+        self,
+        workflow_id: str,
+        template_id: str,
+        model_file: str,
+        mode: PermissionMode,
+        basis: dict[str, str],
+        confirmed: Sequence[str],
+    ) -> str:
+        """The harness's own refusal of this start in words (`runs.check_start` and the checks before it), or ""
+        when it would accept it; nothing is created."""
+        try:
+            self._checked_start(workflow_id, template_id, model_file, mode, basis)
+        except GatewayError as exc:
+            return str(exc)
+        return ""
+
+    def _checked_start(
+        self, workflow_id: str, template_id: str, model_file: str, mode: PermissionMode, basis: dict[str, str]
+    ) -> tuple[Any, Any, StartRequest]:
+        """Every refusal a start can meet, raised as `GatewayError`: the workspace, config, request and its checks."""
         try:
             workspace = runs.open_workspace(self._environ)
             config = runs.load_config(runs.resolve_config_path(None, self._environ, workspace.root))
@@ -2377,14 +2716,10 @@ class LinkedGateway(NotLinkedGateway):
             runs.check_start(self._services, config, workspace, request)
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError, TemplateInvalid, BasisInvalid) as exc:
             raise GatewayError(str(exc)) from exc
-        run_id = runs.new_run_id(self._services)
-        self._exchange.set_confirmed(run_id, tuple(confirmed))
+        return workspace, config, request
 
-        def work(ports: EngineerPorts) -> None:
-            runs.start_run(
-                self._services, config, workspace, request, ports, run_id=run_id, wait=True, report=self._report
-            )
-
+    def _started(self, run_id: str, workspace: Any, config: Any, work: Callable[[EngineerPorts], object]) -> str:
+        """Launch `work` for `run_id` and return once its journal can be read, or raise the worker's error."""
         thread = self._launch(run_id, config.engine.engineer, work)
 
         def journal_exists() -> bool:
@@ -2482,6 +2817,7 @@ class LinkedGateway(NotLinkedGateway):
             step_id="",
             asked_by=request.kind,
             shown_sha256=answers.answer_sha256(request),  # what the ask card shows; an answer quotes it
+            suggestions=_shadow_suggestions(request),
         )
 
     def answer_approval(self, request_id: str, *, shown_sha256: str, approve: bool, reason: str, engineer: str) -> None:

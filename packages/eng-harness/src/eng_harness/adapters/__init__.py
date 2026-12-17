@@ -1539,6 +1539,18 @@ def build_ports(
         # The idea-statica-mcp section loads its route allowlist here; its ports wire below (spec 0020 T9a).
         "idea-statica-mcp": lambda route: idea_statica_mcp_allowlist(route),
     }
+    # A switched-off section (`enabled = false`) is left out as if absent: no allowlist or profile load, no
+    # routing, no manager. A run whose models route only to it is refused by `route_models` below (or in
+    # `_multi_ports`, over this filtered mapping) in the usual claimed-by-none words.
+    enabled_servers = {n: s for n, s in config.servers.items() if s.enabled}
+    if len(enabled_servers) != len(config.servers):
+        config = config.model_copy(update={"servers": enabled_servers})
+    if not enabled_servers:
+        if files:
+            route_models(files, {}, config.model_servers, {})  # raises the claimed-by-none refusal
+        raise ConfigError(
+            "servers", "no server section is enabled: every [servers.*] section is switched off (enabled = false)"
+        )
     loaded: dict[str, Allowlist] = {}
     generic_profiles: dict[str, GenericProfile] = {}
     for name, section in config.servers.items():

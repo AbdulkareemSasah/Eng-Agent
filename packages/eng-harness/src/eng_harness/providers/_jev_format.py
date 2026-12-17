@@ -1,5 +1,6 @@
 """The Jev wire-format boundary (spec 0009 section 4.6)."""
 
+import json
 from collections.abc import Mapping, Sequence
 from typing import Literal, Protocol
 from urllib.parse import urlsplit
@@ -56,8 +57,85 @@ class JevFormat(Protocol):
         """Decode entries in request order. Raise BAD_RESPONSE if the response shape cannot be decoded."""
 
 
-def select_format(backend: JevBackend) -> JevFormat:
-    """Both configured backends await the S-07 report (AC16)."""
+_SYSTEM = (
+    "You help a structural engineer decide one decision point of an engineering run. Read the point, its options and "
+    "its state, and answer with one JSON object only, no other text."
+)
+_ASK: dict[str, str] = {
+    "choose": (
+        'Answer {"choice": <one option value, exactly as given>, "confidence": <0 to 1>, "reason": <one sentence>}.'
+    ),
+    "yes_no": 'Answer {"answer": <true or false>, "confidence": <0 to 1>, "reason": <one sentence>}.',
+}
+
+
+class OpenAIChatFormat:
+    """The decision role over an OpenAI-compatible chat completions endpoint (decided for v1, owner may change; gap
+    J-G1). One request per point; the model answers one JSON object holding the choice (or yes or no), a confidence
+    and a reason. The reason is required, so an answer without one is refused, but it is not kept: the answer types
+    hold the choice and the confidence only. A malformed answer is refused (`INVALID_OUTPUT`), an unreadable envelope
+    is `BAD_RESPONSE`; neither error carries the remote text. Scores and batches are not offered (`NOT_IMPLEMENTED`).
+    What the model answers stays advisory: the cascade runs a point in shadow until the owner releases it."""
+
+    revision = 1
+    supports_batch = False
+
+    def __init__(self, model: str) -> None:
+        self._model = model
+
+    def build(self, op: Operation, requests: Sequence[ProviderRequest]) -> HttpCall:
+        if op not in _ASK or len(requests) != 1:
+            raise ProviderError(ProviderErrorCode.NOT_IMPLEMENTED, gap="J-G1")
+        (request,) = requests
+        point = {
+            "point": request.point,
+            "options": [{"value": option.value, "label": option.label} for option in request.options],
+            "state": dict(request.state),
+        }
+        prompt = "\n".join((_ASK[op], json.dumps(point, ensure_ascii=False, sort_keys=True)))
+        messages: list[JsonValue] = [{"role": "system", "content": _SYSTEM}, {"role": "user", "content": prompt}]
+        body: dict[str, JsonValue] = {
+            "model": self._model,
+            "messages": messages,
+            "response_format": {"type": "json_object"},
+        }
+        return HttpCall(method="POST", path="chat/completions", body=body)
+
+    def parse(self, op: Operation, requests: Sequence[ProviderRequest], body: JsonValue) -> list[ParsedAnswer]:
+        content = _content(body)
+        try:
+            answer = json.loads(content)
+        except ValueError:
+            raise ProviderError(ProviderErrorCode.INVALID_OUTPUT) from None
+        if not isinstance(answer, dict) or not isinstance(answer.get("reason"), str) or not answer["reason"].strip():
+            raise ProviderError(ProviderErrorCode.INVALID_OUTPUT)
+        confidence = answer.get("confidence")
+        try:
+            if op == "choose" and isinstance(answer.get("choice"), str):
+                return [ChoiceAnswer.model_validate({"choice": answer["choice"], "confidence": confidence})]
+            if op == "yes_no" and isinstance(answer.get("answer"), bool):
+                return [YesNoAnswer.model_validate({"answer": answer["answer"], "confidence": confidence})]
+        except ValueError:  # pydantic refuses a confidence that is not a number from 0 to 1
+            raise ProviderError(ProviderErrorCode.INVALID_OUTPUT) from None
+        raise ProviderError(ProviderErrorCode.INVALID_OUTPUT)
+
+
+def _content(body: JsonValue) -> str:
+    """The text of the first choice's message of a chat completions response; `BAD_RESPONSE` for any other shape."""
+    choices = body.get("choices") if isinstance(body, dict) else None
+    first = choices[0] if isinstance(choices, list) and choices else None
+    message = first.get("message") if isinstance(first, dict) else None
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, str):
+        raise ProviderError(ProviderErrorCode.BAD_RESPONSE)
+    return content
+
+
+def select_format(backend: JevBackend, *, model: str = "") -> JevFormat:
+    """The wire format of `backend`: `openrouter` is the OpenAI-compatible chat format (decided for v1, gap J-G1);
+    `typesafe` still awaits the S-07 report (AC16)."""
+    if backend == "openrouter":
+        return OpenAIChatFormat(model)
     error = ProviderError(ProviderErrorCode.NOT_IMPLEMENTED, gap="J-G1")
-    error.add_note("Jev wire formats await spike S-07.")
+    error.add_note("This Jev wire format awaits spike S-07.")
     raise error
