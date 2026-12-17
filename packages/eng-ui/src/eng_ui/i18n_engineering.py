@@ -27,7 +27,7 @@ ENGINEERING_LABELS: dict[str, dict[Lang, str]] = {
     "eng.tab.usage": _l("الاستهلاك", "Usage"),
     "eng.tab.deliverables": _l("المخرجات", "Deliverables"),
     "eng.tab.activity": _l("النشاط", "Activity"),
-    "eng.nothing": _l("لا شيء في {what} بعد", "Nothing in {what} yet"),
+    "eng.nothing": _l("لا شيء في {what} بعد", "{what}: nothing yet"),
     "eng.filter.all": _l("الكل", "All"),
     # ---- columns ------------------------------------------------------------------------------------------------
     "eng.col.member": _l("العنصر", "Member"),
