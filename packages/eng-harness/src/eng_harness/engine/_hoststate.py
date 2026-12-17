@@ -92,6 +92,19 @@ def _difference(rt: Resume, f: Fold, key: str, state: HostModelState) -> tuple[s
     found = (state.model_id, state.revision, state.fingerprint)
     if all(w in (None, n) for w, n in zip(want, found, strict=True)) and digest in (None, state.file_sha256):
         return None
+    # A fresh reopen/restore of the saved file restarts the host's revision count from the reopen, so a reading that
+    # agrees on identity, fingerprint and file hash but not on revision is the reopen's own reading, not a change
+    # (lane 7r (c)); identity, fingerprint and file-hash differences still stop the run above.
+    bound = f.bound.get(key)
+    if (
+        bound is not None
+        and bound.reason in ("restored", "reopened")
+        and f.bound_at[key] > seq
+        and want[0] in (None, state.model_id)
+        and want[2] in (None, state.fingerprint)
+        and digest in (None, state.file_sha256)
+    ):
+        return None
     return "model_differs", f"{key} is at revision {state.revision} ({state.fingerprint}), the journal has {want[1]}"
 
 

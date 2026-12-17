@@ -658,6 +658,39 @@ def test_a_later_content_free_open_keeps_the_earlier_write_as_the_comparison(tmp
     )  # fmt: skip
 
 
+@pytest.mark.parametrize(
+    ("reason", "update", "differs"),
+    [
+        ("restored", {"revision": 1}, False),  # the reopen's own revision count (lane 7r (c))
+        ("reopened", {"revision": 1}, False),
+        ("restored", {"revision": 1, "fingerprint": "fpX"}, True),  # a real later edit is still caught
+        ("restored", {"fingerprint": "fpX"}, True),
+        ("first_use", {"revision": 1}, True),  # no reopen to discount: the revision must agree
+    ],
+)
+def test_a_reopen_reading_a_new_revision_is_not_a_difference(
+    tmp_path: Path, reason: str, update: dict[str, Any], differs: bool
+) -> None:
+    """Engine 4.5.4 (lane 7r (c)): after a restore/reopen of the saved file the host's revision counts from the
+    reopen, so a state agreeing on identity and fingerprint at another revision is no `model_differs`; a changed
+    fingerprint, or the same revision move without a reopen/restore binding, still is."""
+    from types import SimpleNamespace
+
+    from eng_harness.engine._hoststate import _difference
+    from eng_harness.engine._inflight import Fold
+
+    rig, host = scripted_rig(tmp_path)
+    host.add_model("m1", INSTANCE)
+    steps = [bound("m1", INSTANCE), saved(rig, "m1")]
+    if reason != "first_use":
+        steps.append(bound("m1", REOPENED, reason))
+    f = Fold(rig.events(forge(rig, chain(ORIGINAL), *steps)))
+    at = host.models["m1"].model_copy(update=update)
+    rt: Any = SimpleNamespace(store=rig.store)
+    found = _difference(rt, f, "m1", at)
+    assert (found is not None and found[0] == "model_differs") is differs
+
+
 def test_a_pending_content_free_open_on_a_lost_model_still_needs_recovery(tmp_path: Path) -> None:
     """Engine 4.5.4 (B-562): a marked open that a lost binding keeps from being reconciled is no handoff."""
     rig, host = scripted_rig(tmp_path)
