@@ -234,7 +234,12 @@ def sign_off_exceptions(detail: RunDetail) -> list[Check]:
 
 
 def sign_off_form(
-    ctx: UiContext, detail: RunDetail, exceptions: Sequence[Check], on_done: Callable[[], object]
+    ctx: UiContext,
+    detail: RunDetail,
+    exceptions: Sequence[Check],
+    on_done: Callable[[], object],
+    *,
+    compact: bool = False,
 ) -> None:
     """The reasons for each exception, the engineer's name and Sign, bound to the hash of what was shown
     (``detail.sign_off_sha256``, never looked up at the click). Used by the sign-off page and the conversation."""
@@ -242,7 +247,12 @@ def sign_off_form(
     run_id = detail.summary.run_id
     shown = detail.sign_off_sha256
     reasons: dict[str, ui.textarea] = {}
-    with card(raised=True).classes("max-w-2xl q-mt-md").mark(f"sign-off-form-{run_id}"):
+    box = (
+        ui.column().classes("w-full gap-2 eng-reply-prompt")  # in a reply: one quiet prompt, like the approval's
+        if compact
+        else card(raised=True).classes("max-w-2xl q-mt-md")
+    )
+    with box.mark(f"sign-off-form-{run_id}"):
         if exceptions:
             note(ctx.tr("signoff.exceptions_note"), kind="warn")
         for c in exceptions:

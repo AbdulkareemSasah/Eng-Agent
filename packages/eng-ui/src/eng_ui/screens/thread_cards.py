@@ -416,7 +416,7 @@ def _sign_off_card(ctx: UiContext, detail: RunDetail, on_done: Callable[[], obje
             if view is not None and view.preview_error:  # what the hash binds could not be shown: no sign-off here
                 note(view.preview_error, kind="error")
                 return
-        sign_off_form(ctx, detail, exceptions, on_done)
+        sign_off_form(ctx, detail, exceptions, on_done, compact=True)
 
 
 # ---- the result ----------------------------------------------------------------------------------------------------
