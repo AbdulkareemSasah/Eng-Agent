@@ -43,7 +43,7 @@ def conversation_new(ctx: UiContext) -> None:
 
 
 def conversation_page(ctx: UiContext, conversation_id: str) -> None:
-    conv = ctx.conversations.get(conversation_id)
+    conv = ctx.sync_conversations().get(conversation_id)
     if conv is None:
         with ui.column().classes("eng-thread w-full"):
             note(ctx.tr("conv.not_found"), kind="info")
@@ -52,6 +52,7 @@ def conversation_page(ctx: UiContext, conversation_id: str) -> None:
 
 
 def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
+    ctx.sync_conversations()
     state: dict[str, str] = {"id": conv.conversation_id if conv is not None else ""}
 
     def changed() -> None:  # the thread and the side bar (what waits, the conversation's state) redraw together

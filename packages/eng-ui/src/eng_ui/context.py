@@ -7,8 +7,9 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 
 from eng_ui.conversations import ConversationStore
-from eng_ui.gateway import HarnessGateway
+from eng_ui.gateway import GatewayError, HarnessGateway
 from eng_ui.i18n import Lang, t
+from eng_ui.project_folders import conversations_path
 
 
 @dataclass
@@ -40,6 +41,23 @@ class UiContext:
     open_on_work: bool = False  # the app's first window opens on the waiting or latest run instead of Home
     side_refresh: Callable[[], object] | None = None  # the side bar redraws when a thread changes what it lists
     conversations: ConversationStore = field(default_factory=ConversationStore)  # in memory unless main() sets a file
+    # main() sets this: the conversations then live in the open project's <folder>/.eng/conversations.json
+    conversations_in_project: bool = False
+    conversations_folder: str = ""
+
+    def sync_conversations(self) -> ConversationStore:
+        """The open project's conversations: the store follows the project when they live in its .eng folder."""
+        if not self.conversations_in_project:
+            return self.conversations
+        try:
+            project = self.gateway.active_project()
+        except GatewayError:
+            return self.conversations
+        folder = project.folder if project is not None else ""
+        if folder and folder != self.conversations_folder:
+            self.conversations = ConversationStore(conversations_path(folder))
+            self.conversations_folder = folder
+        return self.conversations
 
     @property
     def effective_environ(self) -> Mapping[str, str]:

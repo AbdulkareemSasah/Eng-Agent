@@ -18,13 +18,11 @@ from nicegui import ui
 
 from eng_ui import applog, hosts, project_folders, theme
 from eng_ui.context import UiContext
-from eng_ui.conversations import ConversationStore
 from eng_ui.demo import DemoGateway
 from eng_ui.gateway import ConnState, HarnessGateway, LinkState, RunSummary
 from eng_ui.gateways import GATEWAYS, GatewayUnavailableError, select_gateway
 from eng_ui.i18n import LANGS, Lang, direction
 from eng_ui.launch import choose_start
-from eng_ui.project_folders import app_data_folder
 from eng_ui.screens._common import (
     act,
     act_busy,
@@ -367,7 +365,7 @@ def _sidebar(ctx: UiContext, current: str) -> None:
             _nav_item(ctx, key, path, icon, active=_active(path, current) and not in_settings(current))
 
     runs = {r.run_id: r for r in gw.runs()}
-    conversations = ctx.conversations.all()
+    conversations = ctx.sync_conversations().all()
     in_threads = {c.run_id for c in conversations if c.run_id}
     waiting = [r for r in runs.values() if r.pending and r.run_id not in in_threads]  # runs started elsewhere
     with ui.column().classes("w-full gap-1 col eng-side-runs"):
@@ -711,7 +709,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         environ=start_environ,
         start_pending=plan.gateway == "ask",
         open_on_work=plan.gateway != "ask",
-        conversations=ConversationStore(app_data_folder(os.environ) / "conversations.json"),
+        conversations_in_project=True,  # <project>/.eng/conversations.json, following the open project
     )
     token = new_token()
     nicegui_app.add_middleware(LaunchTokenMiddleware, token=token)
