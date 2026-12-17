@@ -278,3 +278,16 @@ def test_propose_run_and_last_run_come_from_the_harness(tmp_path: Path) -> None:
     assert (last.run_id, last.workflow_id, last.mode) == (run_id, KIT_WORKFLOW, PermissionMode.TRIAL)
     first = gw.propose_run("again", {}).questions[0].suggestions[0]
     assert (first.value, first.source) == (KIT_WORKFLOW, "last run")
+
+
+def test_a_finished_runs_summary_comes_from_the_harnesss_checked_reply(tmp_path: Path) -> None:
+    """Lane 22's agent.run_reply: without a language model the run's reply is the harness's fixed sentences, with the
+    note saying so; an unknown run is refused in words."""
+    gw, _ = _gateway(tmp_path, [])
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
+    reply = gw.run_summary(run_id)
+    assert reply.understood
+    assert reply.proposal is None
+    with pytest.raises(GatewayError):
+        gw.run_summary("run_does_not_exist")
