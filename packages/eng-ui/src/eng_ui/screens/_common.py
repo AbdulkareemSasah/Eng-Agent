@@ -1,8 +1,9 @@
 """Building blocks shared by the screens, each one styled by the identity rules in ``eng_ui.theme``.
 
-Buttons come in four kinds: ``primary`` (coral, the one action that moves the work on), ``secondary`` (neutral),
-``ghost`` (blue text, a link-like action) and ``danger`` (outlined, the action that rejects or stops). A state is
-always a dot or an icon plus its word, never color alone.
+Buttons come in five kinds: ``primary`` (coral, the one action that moves the work on), ``secondary`` (neutral),
+``ghost`` (blue text, a link-like action), ``danger`` (outlined, the action that rejects or stops) and
+``danger-outline`` (the same danger outline, for a rejection beside a primary action). A state is always a dot or
+an icon plus its word, never color alone.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from eng_ui.not_linked import NOT_LINKED
 
 _log = applog.logger("screens")
 
-ButtonKind = Literal["primary", "secondary", "ghost", "danger"]
+ButtonKind = Literal["primary", "secondary", "ghost", "danger", "danger-outline"]
 
 STEP_ICONS = {  # step state -> (icon, state class); the step's word stays beside the icon
     "done": ("check_circle", "is-done"),

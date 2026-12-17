@@ -29,6 +29,7 @@ from eng_ui.gateway import (
     TaskState,
     ThoughtKind,
 )
+from eng_ui.screens.notifications import on_notice_page
 from eng_ui.screens.previews import PREVIEW_URL, PreviewFiles, preview_response, serve_previews
 
 pytestmark = pytest.mark.anyio
@@ -401,6 +402,30 @@ async def test_a_new_notice_shows_a_toast(user: User, gateway: DemoGateway, star
     _until_waiting(gateway, run_id)
     await user.open("/audit")  # the notifier looks again on each page change
     await user.should_see("Input waiting: Model edit cycle (demo)")
+
+
+def test_on_notice_page() -> None:
+    cases = [
+        ("/approvals/apr-1", "/approvals/apr-1", True),  # the notice's own page
+        ("/approvals/apr-1?meter=1", "/approvals/apr-1", True),  # a query on the current path still matches
+        ("/inputs/inp-1", "/inputs/inp-1", True),
+        ("/usage", "/usage", True),
+        ("/runs/run-1", "/runs/run-1", True),
+        ("/runs/run-1/sign-off", "/runs/run-1", True),  # a tab of the same run
+        ("/runs/run-1", "/runs/run-1/sign-off", True),  # the run page for a notice under it
+        ("/runs/run-1/calc-note", "/runs/run-1/sign-off", True),
+        ("/runs/run-1/", "/runs/run-1", True),  # a trailing slash is the same page
+        ("/approvals/other", "/approvals/apr-1", False),
+        ("/runs/run-2", "/runs/run-1/sign-off", False),  # a different run
+        ("/runs/new", "/runs/run-1", False),
+        ("/", "/runs/run-1", False),
+        ("/runs/run-1", "/approvals/apr-1", False),  # the run page is not the approval page
+        ("/runs/run-1", "/inputs/inp-1", False),
+        ("", "/approvals/apr-1", False),
+        ("/", "", False),
+    ]
+    for current, link, expected in cases:
+        assert on_notice_page(current, link) is expected, (current, link)
 
 
 async def test_provider_shows_the_request_its_style_sends(user: User) -> None:

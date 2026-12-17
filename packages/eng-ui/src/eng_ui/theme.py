@@ -202,6 +202,8 @@ a { color: var(--eng-blue); text-decoration: none; }
 .eng-btn-ghost { background: transparent !important; color: var(--eng-blue) !important; padding: 0 10px; }
 .eng-btn-danger { background: transparent !important; color: var(--eng-danger) !important;
   border: 1px solid var(--eng-danger); }
+.eng-btn-danger-outline { background: transparent !important; color: var(--eng-danger) !important;
+  border: 1px solid var(--eng-danger); }
 .eng-btn-small { min-height: 32px; padding: 0 12px; }
 .eng-btn-small.eng-btn-ghost { padding: 0 6px; }
 
