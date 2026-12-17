@@ -34,7 +34,7 @@ class PackageConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    profile: Literal["contract", "server", "codes", "harness", "tool"]
+    profile: Literal["contract", "server", "codes", "harness", "tool", "product"]
     layer: StrictInt | Literal["tool", "product"]
     import_names: list[str] = Field(min_length=1)
     public_modules: list[str] = Field(default_factory=list)

@@ -233,15 +233,21 @@ class Approvals:
             raise errors.ApprovalVoid(f"model {key} changed since approval {rid} was shown", evidence=[rid])
 
     async def pre_save_matches(self, rid: str, key: str) -> bool:
-        """Whether model `key` is now as approval `rid` expects it: only then may the engine's own invariant-7
-        pre-analysis save become the expected state of the step it precedes (spec 4.9)."""
+        """Whether model `key` is now as approval `rid` expects it, with a non-empty fingerprint: only then may the
+        engine's own invariant-7 pre-analysis save become the expected state of the step it precedes (spec 4.9)."""
         grant = self._grants.get(rid)
-        return grant is not None and key in grant.binding and self._matches(grant, key, await self._state(key))
+        if grant is None or key not in grant.binding:
+            return False
+        state = await self._state(key)
+        return state is not None and bool(state.fingerprint) and self._matches(grant, key, state)
 
     def pre_saved(self, rid: str | None, key: str | None, saved: ev.ModelSaved) -> None:
         """The engine's pre-analysis save of `key` under approval `rid` produced `saved`: the next step under it
-        must find its revision, fingerprint and file hash, like after a tool save or a `p~post.save` (spec 4.9)."""
-        if rid is None or key is None or (grant := self._grants.get(rid)) is None or key not in grant.binding:
+        must find its revision, fingerprint and file hash, like after a tool save or a `p~post.save` (spec 4.9);
+        adopted only when `saved` carries a non-empty fingerprint."""
+        if rid is None or key is None or not saved.fingerprint or (grant := self._grants.get(rid)) is None:
+            return
+        if key not in grant.binding:
             return
         grant.next[key] = (saved.revision, saved.fingerprint, saved.file_sha256)
 

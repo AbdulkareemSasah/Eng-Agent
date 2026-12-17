@@ -31,6 +31,7 @@ from eng_harness.journal import JournalReader
 from eng_harness.journal import _events as ev
 from eng_harness.servers import servers_config
 from eng_harness.servers._platform import platform_inspector, platform_launcher
+from workflow._interpreters import second_interpreter
 from workflow.adapters._revit_edit_helpers import FAMILY, PIPE, length_param
 from workflow.adapters.test_etabs_state import _joint, _seed_kinds
 from workflow.adapters.test_multi_section_ports import FAKE_HOST_PID
@@ -206,11 +207,12 @@ def _revit_seed(bound: Path) -> dict[str, Any]:
 def _harness_toml(tmp_path: Path, etabs_control: Path, revit_control: Path, addin: Path) -> Path:
     """A real `harness.toml` with the etabs-mcp (attach) and sasaah-revit-mcp sections of this run.
 
-    The two sections run the same interpreter under two different commands (`python.exe` for Revit,
-    its sibling `pythonw.exe` for ETABS): the configuration allows one build pin per executable, and the
-    two adapters pin different builds, so one shared command path would be refused.
+    The two sections run the same interpreter under two different commands (`sys.executable` for Revit,
+    its differently named sibling from `second_interpreter` for ETABS): the configuration allows one
+    build pin per executable, and the two adapters pin different builds, so one shared command path
+    would be refused.
     """
-    pythonw = Path(sys.executable).with_name("pythonw.exe")
+    second = second_interpreter()
     exe_sha = hashlib.sha256(Path(sys.executable).read_bytes()).hexdigest()
     addin_sha = hashlib.sha256(addin.read_bytes()).hexdigest()
     revit_commit = revit_allowlist(role="write").sasaah_commit
@@ -244,7 +246,7 @@ def _harness_toml(tmp_path: Path, etabs_control: Path, revit_control: Path, addi
     text = f"""
 [servers.etabs_mcp]
 adapter = "etabs-mcp"
-command = {_q(str(pythonw))}
+command = {_q(str(second))}
 args = {etabs_args}
 env = {{ETABS_MCP_FAKE_CONTROL = {_q(str(etabs_control))}}}
 audit_log = false

@@ -62,3 +62,11 @@ change. Tests: `tests/workflow/adapters/test_etabs_session_ops.py` (locate tests
 If the ETABS instance itself died with the crash (an etabs-mcp-launched hidden instance ends with its server),
 nothing reopens the never-written original: the model still ends `lost` and the run still stops. This is an owner
 item.
+
+Whether a hidden ETABS that etabs-mcp launched ends with its server when the harness crashes is not settled. This
+item assumes it ends. Lane 7's J1 item in `HANDOFF.md` section 5 (#791) expects the opposite: there, a program
+started by the server kept running after a harness crash, in a stand-in test with the Windows job policy of the
+server. Neither was tested with a real ETABS. The owner's live check in `HANDOFF.md` section 5 (#791) settles it. If
+the instance survives, the fix above does not by itself reach it in launch mode: a fresh port there rebinds only
+through a slot it already holds, and never attaches. The same live check should show whether the resumed run finds
+the model.
