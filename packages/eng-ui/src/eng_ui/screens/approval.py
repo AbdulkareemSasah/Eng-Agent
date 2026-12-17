@@ -22,6 +22,7 @@ from eng_ui.screens._common import (
     notify_error,
     notify_ok,
     page_header,
+    remember_name,
     run_crumb,
     run_title,
     section,
@@ -176,7 +177,7 @@ def approval_answer(
             except GatewayError as exc:
                 notify_error(str(exc))
                 return
-            ctx.engineer = str(engineer.value or "")
+            remember_name(ctx, str(engineer.value or ""))
             notify_ok(ctx)
             on_done()
 
@@ -276,7 +277,7 @@ def sign_off_form(
             except GatewayError as exc:
                 notify_error(str(exc))
                 return
-            ctx.engineer = str(engineer.value or "").strip()
+            remember_name(ctx, str(engineer.value or ""))
             notify_ok(ctx)
             on_done()
 
