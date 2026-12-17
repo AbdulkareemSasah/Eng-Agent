@@ -31,7 +31,7 @@ from eng_ui.gateway import (
     WorkflowOption,
 )
 from eng_ui.screens._common import button, go, is_not_linked, note, notify_error
-from eng_ui.screens.thread_cards import run_reply
+from eng_ui.screens.thread_cards import agent_reply, reply_from_parts, reply_parts, run_reply
 
 LIVE = (RunState.RUNNING, RunState.WAITING)
 POLL_S = 3.0
@@ -113,7 +113,12 @@ def _messages(ctx: UiContext, conv: Conversation) -> None:
             with ui.row().classes("w-full justify-end"):
                 ui.label(m.text).classes("eng-bubble eng-body").mark(f"conv-msg-{n}")
         else:
-            ui.label(m.text).classes("eng-body eng-reply").mark(f"conv-msg-{n}")
+            reply = reply_from_parts(m.parts)
+            if reply is not None:  # the agent's reply, drawn part by part at the reply's density
+                with ui.column().classes("w-full").mark(f"conv-msg-{n}"):
+                    agent_reply(ctx, reply, conv.project)
+            else:
+                ui.label(m.text).classes("eng-body eng-reply").mark(f"conv-msg-{n}")
 
 
 def _setup_answers(conv: Conversation) -> dict[str, str]:
@@ -385,7 +390,7 @@ def _agent_turn(ctx: UiContext, conversation_id: str, text: str) -> None:
             ctx.conversations.add_message(conversation_id, "app", str(exc))
         ctx.conversations.set_setup(conversation_id)
         return
-    ctx.conversations.add_message(conversation_id, "app", reply_text(ctx, reply))
+    ctx.conversations.add_message(conversation_id, "app", reply_text(ctx, reply), reply_parts(reply))
     if reply.proposal is not None:
         ctx.conversations.set_setup(conversation_id)
 

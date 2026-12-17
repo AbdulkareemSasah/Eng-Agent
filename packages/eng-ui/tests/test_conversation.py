@@ -9,7 +9,7 @@ from nicegui.testing.user import User
 
 from eng_ui.context import UiContext
 from eng_ui.conversations import ConversationStore
-from eng_ui.gateway import SETUP_KEYS, AgentReply
+from eng_ui.gateway import SETUP_KEYS, AgentReply, GatewayError
 
 pytestmark = pytest.mark.anyio
 
@@ -128,3 +128,69 @@ def test_conversations_are_kept_in_their_file(tmp_path: object) -> None:
 
 def test_the_ui_module_imports() -> None:
     assert ui is not None
+
+
+_REPLY = AgentReply(
+    understood="فهمت: تريد قراءة ملف المخطط.",
+    result="عدد الأعمدة: 12",
+    sources=("plan.dxf, layer COLUMNS",),
+    read=("plan.dxf: full",),
+    needs=("سماكة البلاطة",),
+    wrote=(".eng/extracts/plan-columns.json",),
+    next_step="أقرأ ملف النموذج؟",
+)
+
+
+async def test_an_agent_reply_is_drawn_in_its_parts_at_reply_density(
+    user: User, ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 24: understood and result as prose, sources and what was read as a quiet list, needs as a list, what it
+    wrote as file chips, the next step as one line; the reply is kept with its message and drawn again."""
+    monkeypatch.setattr(ctx.gateway, "converse", lambda conversation_id, text: _REPLY)
+    await user.open("/")
+    await _say(user, "اقرأ المخطط")
+    for marker in ("agent-understood", "agent-result", "agent-sources", "agent-needs", "agent-draft-0", "agent-next"):
+        await user.should_see(marker=marker)
+    await user.should_see("plan-columns.json")
+    conv = ctx.conversations.all()[0]
+    assert conv.messages[-1].parts is not None  # kept, so the thread draws it again after a reload
+
+
+async def test_put_in_project_folder_names_the_target_and_shows_a_refusal_in_words(
+    user: User, ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[str, str]] = []
+
+    def deliver(draft_name: str, target: str) -> str:
+        calls.append((draft_name, target))
+        raise GatewayError("plan-columns.json exists in the project folder: it is not replaced")
+
+    monkeypatch.setattr(ctx.gateway, "converse", lambda conversation_id, text: _REPLY)
+    monkeypatch.setattr(ctx.gateway, "deliver", deliver)
+    await user.open("/")
+    await _say(user, "اقرأ المخطط")
+    user.find(marker="agent-deliver-0").click()
+    await user.should_see(marker="agent-deliver-target-0")  # the target is named before anything is written
+    assert calls == []
+    user.find(marker="agent-deliver-confirm-0").click()
+    await user.should_see("it is not replaced")
+    assert calls == [(".eng/extracts/plan-columns.json", "plan-columns.json")]
+
+
+async def test_put_in_project_folder_writes_on_confirm(
+    user: User, ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    written: list[str] = []
+
+    def deliver(draft_name: str, target: str) -> str:
+        written.append(target)
+        return f"C:/project/{target}"
+
+    monkeypatch.setattr(ctx.gateway, "converse", lambda conversation_id, text: _REPLY)
+    monkeypatch.setattr(ctx.gateway, "deliver", deliver)
+    await user.open("/")
+    await _say(user, "اقرأ المخطط")
+    user.find(marker="agent-deliver-0").click()
+    user.find(marker="agent-deliver-confirm-0").click()
+    await _settle()
+    assert written == ["plan-columns.json"]
