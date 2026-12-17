@@ -35,6 +35,7 @@ from eng_ui.gateway import (
     Profile,
     ProviderDraft,
     ProviderPreset,
+    ProviderRefusedError,
     ProviderRole,
     ProviderView,
     RunDetail,
@@ -119,13 +120,13 @@ class NotLinkedGateway:
     def last_run(self, workflow_id: str = "") -> LastRun | None:
         raise not_linked("last_run")
 
-    def converse(self, conversation_id: str, text: str) -> AgentReply:
+    def converse(self, conversation_id: str, text: str, open_models: Sequence[str] = ()) -> AgentReply:
         raise not_linked("converse")
 
     def deliver(self, draft_name: str, target: str) -> str:
         raise not_linked("deliver")
 
-    def run_summary(self, run_id: str) -> AgentReply:
+    def run_summary(self, run_id: str, lang: str = "") -> AgentReply:
         raise not_linked("run_summary")
 
     def start_refusal(
@@ -272,7 +273,7 @@ class NotLinkedGateway:
         raise not_linked("provider_presets")
 
     def list_provider_models(self, name: str, refresh: bool = False) -> Sequence[ModelOption]:
-        raise not_linked("list_provider_models")
+        raise ProviderRefusedError("not_implemented", f"list_provider_models: {NOT_LINKED}")
 
     def decisions(self) -> DecisionsView:
         raise not_linked("decisions")

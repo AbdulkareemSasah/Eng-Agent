@@ -169,7 +169,7 @@ async def test_audit_and_settings(user: User) -> None:
     await user.should_see("Audit log")
     assert any("apr-demo-1" in cell for cell in _table_cells(user))
     await user.open("/settings")
-    await user.should_see("Workspace")
+    await user.should_see("Project folder")
     await user.should_see(marker="nav-/connectors")  # Settings' own menu
 
 

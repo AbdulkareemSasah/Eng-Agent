@@ -8,21 +8,25 @@ Keys go to the system key store (Windows Credential Manager through keyring, spe
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 
-from nicegui import ui
+from nicegui import run, ui
 
 from eng_ui.context import UiContext
 from eng_ui.engineering import Price, grand_total
 from eng_ui.gateway import (
     TEST_REQUESTS,
     GatewayError,
+    HarnessGateway,
     ModelOption,
     ProviderDraft,
     ProviderKind,
     ProviderPreset,
+    ProviderRefusedError,
     ProviderView,
 )
+from eng_ui.i18n import LABELS
 from eng_ui.screens._common import (
     act,
     badge,
@@ -43,11 +47,38 @@ from eng_ui.screens._common import (
 from eng_ui.screens.run_engineering import money
 
 
+async def _test_once(gw: HarnessGateway, name: str) -> None:
+    """Test a provider right after it is saved, so its page opens checked; the outcome is the page's to show."""
+    with contextlib.suppress(GatewayError):  # else the page shows it unchecked; its Test button says why
+        await run.io_bound(gw.test_provider, name)
+
+
 def _int(value: object) -> int | None:
     try:
         return int(float(str(value)))
     except TypeError, ValueError:
         return None
+
+
+_PROVIDER_CODES = (
+    "no_key",
+    "credential_store",
+    "network",
+    "timeout",
+    "auth",
+    "rate_limited",
+    "http_status",
+    "bad_response",
+    "invalid_output",
+    "redaction_blocked",
+    "not_implemented",
+)
+
+
+def _refusal(ctx: UiContext, code: str) -> str:
+    """One provider refusal as the engineer sees it: what went wrong, then what to do (``perr`` then ``pfix``)."""
+    text = ctx.tr(f"perr.{code}")
+    return f"{text}؛ {ctx.tr(f'pfix.{code}')}" if code in _PROVIDER_CODES else text
 
 
 def _roles_of(ctx: UiContext, name: str) -> list[str]:
@@ -69,7 +100,7 @@ def _provider_row(ctx: UiContext, p: ProviderView, refresh: Callable[[], object]
                     badge(ctx.tr(f"role.{role}"), "ok")
             mono(f"{p.model} · {p.base_url}", muted=True).classes("ellipsis")
             if p.error:
-                ui.label(ctx.tr(f"perr.{p.error}")).classes("eng-small is-error")
+                ui.label(_refusal(ctx, p.error)).classes("eng-small is-error")
         if not p.local:
             badge(
                 ctx.tr("settings.key_stored" if p.key_stored else "settings.key_missing"),
@@ -140,7 +171,10 @@ def _form(ctx: UiContext, p: ProviderView | None) -> None:
                 .mark("provider-model")
             )
             version = (
-                ui.input(ctx.tr("provider.model_version"), value="" if p is None else p.model_version)
+                ui.input(
+                    ctx.tr("provider.model_version"),
+                    value="" if p is None or p.model_version == p.model else p.model_version,
+                )
                 .props("outlined")
                 .classes("col eng-mono-input")
                 .mark("provider-version")
@@ -184,13 +218,13 @@ def _form(ctx: UiContext, p: ProviderView | None) -> None:
         anthropic = note(ctx.tr("provider.anthropic_note"), kind="warn")
         anthropic.bind_visibility_from(kind, "value", value=ProviderKind.ANTHROPIC_COMPATIBLE.value)
 
-        def save() -> None:
+        async def save() -> None:
             draft = ProviderDraft(
                 name=str(name.value or ""),
                 kind=ProviderKind(str(kind.value)),
                 base_url=str(url.value or ""),
                 model=str(model.value or ""),
-                model_version=str(version.value or ""),
+                model_version=str(version.value or "").strip() or str(model.value or "").strip()[:40],
                 request_timeout_ms=_int(timeout.value),
                 max_output_tokens=_int(tokens.value),
                 local=bool(local.value),
@@ -199,9 +233,10 @@ def _form(ctx: UiContext, p: ProviderView | None) -> None:
             try:
                 gw.save_provider(draft, new=new)
             except GatewayError as exc:
-                notify_error(str(exc))
+                notify_error(_error_words(ctx, exc))
                 return
             notify_ok(ctx)
+            await _test_once(gw, draft.name.strip())
             ui.navigate.to(f"/providers/{draft.name.strip()}")
 
         with ui.row().classes("gap-2"):
@@ -282,7 +317,7 @@ def provider(ctx: UiContext, name: str) -> None:
                 "provider-test-request"
             )
         if p.error:
-            note(ctx.tr(f"perr.{p.error}"), kind="error")
+            note(_refusal(ctx, p.error), kind="error")
         elif p.state.value == "connected":
             note(ctx.tr("provider.ok"))
 
@@ -306,7 +341,7 @@ def provider(ctx: UiContext, name: str) -> None:
                     try:
                         gw.set_key(name, str(key.value or ""))
                     except GatewayError as exc:
-                        notify_error(str(exc))
+                        notify_error(_error_words(ctx, exc))
                         return
                     key.value = ""
                     notify_ok(ctx)
@@ -374,7 +409,7 @@ def _price_card(ctx: UiContext, p: ProviderView, refresh: Callable[[], object]) 
                         )
                     )
                 except GatewayError as exc:
-                    notify_error(str(exc))
+                    notify_error(_error_words(ctx, exc))
                     return
                 notify_ok(ctx)
                 refresh()
@@ -404,6 +439,18 @@ def _price_card(ctx: UiContext, p: ProviderView, refresh: Callable[[], object]) 
         button(ctx.tr("usage.title"), kind="ghost", small=True, icon="payments", on_click=go("/usage"))
 
 
+def _error_words(ctx: UiContext, exc: Exception) -> str:
+    """A provider error code from the harness (e.g. ``credential_store``) in the engineer's words; other text as is."""
+    text = str(exc).strip()
+    key = f"perr.{text}"
+    return ctx.tr(key) if key in LABELS else text
+
+
+PRESET_REPLY_TOKENS = 8192
+"""A ready-made provider is the conversation's language model, so it always names a reply limit: the model list's own,
+else this one (decided for v1); without one it would take the decision role, which the preset styles do not build."""
+
+
 def _preset_flow(
     ctx: UiContext, preset: ProviderPreset, state: dict[str, object], refresh: Callable[[], object]
 ) -> None:
@@ -428,12 +475,15 @@ def _preset_flow(
                     key.value = ""
                 view = gw.test_provider(preset.name)
                 if view.state.value != "connected":
-                    notify_error(ctx.tr(f"perr.{view.error}") if view.error else ctx.tr("preset.pick_model"))
+                    notify_error(_refusal(ctx, view.error) if view.error else ctx.tr("preset.pick_model"))
                     return
                 state["models"] = tuple(gw.list_provider_models(preset.name))
                 state["tested"] = True
+            except ProviderRefusedError as exc:
+                notify_error(_refusal(ctx, exc.code))
+                return
             except GatewayError as exc:
-                notify_error(str(exc))
+                notify_error(_error_words(ctx, exc))
                 return
             refresh()
 
@@ -441,8 +491,11 @@ def _preset_flow(
             try:
                 state["models"] = tuple(gw.list_provider_models(preset.name, refresh=True))
                 state["tested"] = True
+            except ProviderRefusedError as exc:
+                notify_error(_refusal(ctx, exc.code))
+                return
             except GatewayError as exc:
-                notify_error(str(exc))
+                notify_error(_error_words(ctx, exc))
                 return
             refresh()
 
@@ -501,7 +554,7 @@ def _preset_flow(
         tokens_input = (
             ui.number(
                 ctx.tr("provider.tokens"),
-                value=None if chosen is None else chosen.max_output_tokens,
+                value=None if chosen is None else (chosen.max_output_tokens or PRESET_REPLY_TOKENS),
                 min=1,
                 step=1,
                 format="%.0f",
@@ -511,7 +564,7 @@ def _preset_flow(
             .mark("preset-tokens")
         )
 
-        def save() -> None:
+        async def save() -> None:
             picked = next((m for m in models if m.id == str(model_select.value or "")), None)
             if picked is None:
                 notify_error(ctx.tr("preset.pick_model"))
@@ -522,17 +575,18 @@ def _preset_flow(
                 kind=kind,
                 base_url=preset.base_url,
                 model=picked.id,
-                model_version=(picked.created or picked.id)[:40],
+                model_version=picked.id[:40],  # the list gives no version apart from the id; never a date
                 request_timeout_ms=preset.request_timeout_ms,
-                max_output_tokens=_int(tokens_input.value) or picked.max_output_tokens,
+                max_output_tokens=_int(tokens_input.value) or picked.max_output_tokens or PRESET_REPLY_TOKENS,
                 reasoning_effort=str(level_select.value or "").strip() or None,
             )
             try:
                 gw.save_provider(draft, new=True)
             except GatewayError as exc:
-                notify_error(str(exc))
+                notify_error(_error_words(ctx, exc))
                 return
             notify_ok(ctx)
+            await _test_once(gw, preset.name)
             ui.navigate.to(f"/providers/{preset.name}")
 
         with ui.row().classes("gap-2"):

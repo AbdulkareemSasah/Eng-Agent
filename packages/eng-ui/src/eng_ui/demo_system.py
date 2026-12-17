@@ -49,6 +49,7 @@ from eng_ui.gateway import (
     ProviderDraft,
     ProviderKind,
     ProviderPreset,
+    ProviderRefusedError,
     ProviderRole,
     ProviderView,
     ServerDraft,
@@ -686,7 +687,7 @@ class DemoSystem:
         if preset is None:
             raise GatewayError(f"no ready-made provider {name}: open a saved provider to list its models")
         if name not in self._keys:
-            raise GatewayError(f"no key stored for {preset.display_name}: paste the key first")
+            raise ProviderRefusedError("no_key", f"no key stored for {preset.display_name}: paste the key first")
         return (
             ModelOption(
                 id=f"demo-{name}-model",

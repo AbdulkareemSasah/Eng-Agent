@@ -82,3 +82,10 @@ def test_a_confirmed_model_is_read_through_an_engine_run_on_a_working_copy(tmp_p
     shown = json.dumps(seen[1]["messages"][-1])  # the tool's answer the model read
     assert f"[source: model {MODEL} state]" in shown
     assert f"run {run_id} read {MODEL} through etabs-mcp on a working copy" in shown
+
+
+def test_the_model_read_is_internal_and_never_offered_to_the_engineer(tmp_path: Path) -> None:
+    _, services, _, _ = _setup(tmp_path)
+    listed = {f.name for f in runs.list_workflows(services)}
+    assert "read_model_state" not in listed
+    assert "column_design" in listed  # the shipped workflows stay listed

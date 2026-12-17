@@ -110,3 +110,13 @@ def test_an_unknown_run_is_refused(tmp_path: Path) -> None:
     _, services, workspace, folder = _setup(tmp_path)
     with pytest.raises(runs.RunRefusedError):
         agent.run_reply(services, CONFIG, workspace, folder, "run_01KDVDNA00HTPY1BA7D7KV5H7N", model=lambda: "none")
+
+
+def test_each_count_is_worded_by_its_kind_in_the_engineers_language() -> None:
+    from eng_harness.agent._count_words import COUNT_WORDS, count_line
+
+    assert count_line("verdicts", 13, arabic=True) == "الأحكام: 13"
+    assert count_line("verdicts", 13, arabic=False) == "verdicts: 13"
+    assert count_line("outcome_refs", 3, arabic=True) is None  # references are never shown
+    latin = [ar for _, ar in COUNT_WORDS.values() if any("a" <= c.lower() <= "z" for c in ar.replace("SAFE", ""))]
+    assert latin == []  # no payload key leaks into the Arabic words

@@ -16,7 +16,7 @@ from eng_ui.gateway import FieldKind, GatewayError, PermissionMode, RunDetail, R
 from eng_ui.harness_link import LinkedGateway
 
 ENGINEER = "Test Engineer"
-TIMEOUT_S = 30.0
+TIMEOUT_S = 120.0  # generous: the suites run in parallel tonight; a wait returns as soon as the state is reached
 
 
 def _input_hash(gw: Any, request_id: str) -> str:
@@ -170,6 +170,23 @@ def test_pause_then_resume(tmp_path: Path) -> None:
     gw.resume(run_id)
     detail = _until(gw, run_id, lambda d: bool(d.approvals) and runs.is_running(runs.open_workspace(environ), run_id))
     approval = gw.approval(detail.approvals[0])
+    assert approval is not None
+    gw.answer_approval(
+        approval.request_id, shown_sha256=approval.shown_sha256, approve=True, reason="", engineer=ENGINEER
+    )
+    _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
+
+
+def test_an_answer_given_right_after_resume_is_taken(tmp_path: Path) -> None:
+    """The engineer may answer the card again in the moment after Resume, before the engine shows it again: the same
+    request shown with the same hash keeps that answer (lane 22), so the run goes on instead of waiting forever."""
+    gw, environ = _gateway(tmp_path, ["approval"])
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    detail = _until(gw, run_id, lambda d: bool(d.approvals))
+    gw.request_stop(run_id, gw.stop_modes()[0])
+    _until(gw, run_id, lambda d: not runs.is_running(runs.open_workspace(environ), run_id))
+    gw.resume(run_id)
+    approval = gw.approval(detail.approvals[0])  # answered at once, from the card shown before the pause
     assert approval is not None
     gw.answer_approval(
         approval.request_id, shown_sha256=approval.shown_sha256, approve=True, reason="", engineer=ENGINEER

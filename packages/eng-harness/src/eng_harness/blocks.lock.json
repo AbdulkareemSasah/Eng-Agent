@@ -66,8 +66,8 @@
   },
   {
     "name": "read_model_state",
-    "version": 1,
-    "code_sha256": "f653a88188fc619f707f71e4563bcd8ef3c277bc3095e82e802198228ec8880e"
+    "version": 2,
+    "code_sha256": "b22672f032492d13e09ee42def702c2ab7407563a82b85b8c2a22559faf4bc52"
   },
   {
     "name": "read_state",

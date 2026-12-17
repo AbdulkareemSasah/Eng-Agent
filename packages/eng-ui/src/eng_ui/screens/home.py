@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from pathlib import Path
 
 from nicegui import ui
 
@@ -16,7 +17,9 @@ from eng_ui.screens._common import (
     badge_column,
     button,
     card,
+    details,
     go,
+    mono,
     note,
     open_rows,
     page_header,
@@ -100,7 +103,7 @@ def workspace_fallback(ctx: UiContext) -> None:
         note(ctx.tr("home.workspace_fallback", reason=reason), kind="warn").mark("home-workspace-fallback")
 
 
-def import_card(ctx: UiContext, active: ProjectView | None) -> None:
+def import_card(ctx: UiContext, active: ProjectView | None, *, quiet: bool = False) -> None:
     """The one-time offer to import an existing ``harness.toml`` into the app's own configuration.
 
     Shown only on the harness gateway with the app's data folder named in the environ, while that file holds
@@ -114,6 +117,9 @@ def import_card(ctx: UiContext, active: ProjectView | None) -> None:
     def import_card() -> None:
         source = project_folders.pending_import(environ, active.folder if active is not None else None)
         if source is None:
+            return
+        if quiet:  # in the conversation: one quiet line, the path behind Details
+            _import_line(ctx, environ, source, import_card.refresh)
             return
         with card(raised=True).classes("q-mb-md").mark("home-import-card"):
             ui.label(ctx.tr("home.import_title", folder=source.parent)).classes("eng-h2")
@@ -274,7 +280,28 @@ def _runs_strip(ctx: UiContext, runs: list[RunSummary]) -> None:
     open_rows(grid, "title", lambda row: ui.navigate.to(f"/runs/{row['run_id']}"))
 
 
-def project_notes(ctx: UiContext) -> None:
+def _import_line(ctx: UiContext, environ: Mapping[str, str], source: Path, refresh: Callable[[], object]) -> None:
+    with ui.column().classes("w-full gap-1 items-center").mark("home-import-card"):
+        with ui.row().classes("items-center gap-2 eng-small eng-muted no-wrap"):
+            ui.icon("input").classes("eng-muted")
+            ui.label(ctx.tr("home.import_quiet"))
+            button(
+                ctx.tr("home.import"),
+                kind="ghost",
+                small=True,
+                on_click=lambda: act(ctx, lambda: project_folders.import_harness_toml(environ, source), refresh),
+            ).mark("home-import")
+            button(
+                ctx.tr("home.import_not_now"),
+                kind="ghost",
+                small=True,
+                on_click=lambda: act(ctx, lambda: project_folders.dismiss_harness_import(environ, source), refresh),
+            ).mark("home-import-dismiss")
+        with details(ctx):
+            mono(str(source), muted=True).classes("eng-small")
+
+
+def project_notes(ctx: UiContext, *, quiet: bool = False) -> None:
     """The project's one-line workspace fallback and its one-time import offer, for the first surface (the
     conversation) as well as Home; a refused read draws nothing here, so the page below still draws."""
     try:
@@ -282,7 +309,7 @@ def project_notes(ctx: UiContext) -> None:
     except GatewayError:
         return
     workspace_fallback(ctx)
-    import_card(ctx, active)
+    import_card(ctx, active, quiet=quiet)
 
 
 def home(ctx: UiContext) -> None:
