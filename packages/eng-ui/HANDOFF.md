@@ -670,6 +670,14 @@ Lane 15 choices (projects and setup):
 - Lane 22, answer right after resume: a request shown again with the same hash keeps an answer already given to it
   (the engine still checks the hash), so an answer in the moment between Resume and the engine showing the card
   again is taken instead of waiting forever. The run tests wait up to 120 s.
+- Lane 22, Arabic-only pass: `test_every_arabic_screen_shows_no_latin_word_but_names` crawls every route, the
+  thread with the agent's reply and a run's reply, in Arabic over the kit; it allows names only (programs, providers,
+  formats, files, paths, ids, acronyms, package names, monospace identifiers) and fails on 'بيانات تجريبية'.
+- Lane 22, Arabic words added: decision-point titles (`eng_harness._point_titles`, via `runs.point_title`), journal
+  event kinds and its source, counts in the four Arabic forms (`i18n.counted`), the usage note without 'demo'. In
+  Arabic the activity shows a tool's own name, since the server catalogs describe tools in English only.
+- Lane 22, demo data stays English: it is behind the developer flag and never on a linked owner's screen; the crawl
+  covers the linked app only.
 
 Lane 15, Arabic terms (one Arabic term per concept across every screen; the owner may change any of them):
 

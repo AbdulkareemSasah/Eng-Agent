@@ -144,7 +144,7 @@ LABELS: dict[str, dict[Lang, str]] = {
         "en": "What to do, on which model, and how it may write",
     },
     "setup.model_hint": {"ar": "مسار ملف النموذج على هذا الجهاز", "en": "Path to the model file on this machine"},
-    "run.progress": {"ar": "{done} من {total} خطوات", "en": "{done} of {total} steps"},
+    "run.progress": {"ar": "{done} من {counted}", "en": "{done} of {counted}"},
     "ready.title": {"ar": "ما يحتاجه التشغيل", "en": "What the run needs"},
     "ready.decision": {"ar": "نموذج القرار", "en": "Decision model"},
     "ready.llm": {"ar": "النموذج اللغوي", "en": "Language model"},
@@ -205,7 +205,7 @@ LABELS: dict[str, dict[Lang, str]] = {
         "en": "Review the changes before they reach the model",
     },
     "approval.changes": {"ar": "التغييرات", "en": "Changes"},
-    "approval.total": {"ar": "{n} تغييرات", "en": "{n} changes"},
+    "approval.total": {"ar": "{counted}", "en": "{counted}"},
     "approval.shown": {"ar": "بصمة ما تراه", "en": "Fingerprint of what you see"},
     "approval.answer": {"ar": "قرارك", "en": "Your decision"},
     "signoff.subtitle": {"ar": "وقّع على نتيجة التشغيل باسمك", "en": "Sign the run's result in your name"},
@@ -257,11 +257,91 @@ LABELS.update(WORKSPACE_LABELS)
 LABELS.update(CONVERSATION_LABELS)
 
 
+# The journal's event kinds and its own source, as the audit rows show them (lane 22, Arabic-only pass).
+EVENT_LABELS: dict[str, dict[Lang, str]] = {
+    "event.run_started": {"ar": "بدأ التشغيل", "en": "Run started"},
+    "event.step_started": {"ar": "بدأت خطوة", "en": "Step started"},
+    "event.step_completed": {"ar": "اكتملت خطوة", "en": "Step completed"},
+    "event.step_failed": {"ar": "فشلت خطوة", "en": "Step failed"},
+    "event.step_reconciled": {"ar": "سُوّيت خطوة", "en": "Step reconciled"},
+    "event.step_rerun": {"ar": "أُعيدت خطوة", "en": "Step rerun"},
+    "event.decision_made": {"ar": "اتُّخذ قرار", "en": "Decision made"},
+    "event.input_requested": {"ar": "طُلبت بيانات", "en": "Data requested"},
+    "event.input_provided": {"ar": "أُعطيت بيانات", "en": "Data given"},
+    "event.approval_requested": {"ar": "طُلبت موافقة", "en": "Approval requested"},
+    "event.approval_resolved": {"ar": "أُجيب عن موافقة", "en": "Approval answered"},
+    "event.host_started": {"ar": "بدأ البرنامج", "en": "Program started"},
+    "event.model_bound": {"ar": "رُبط النموذج", "en": "Model bound"},
+    "event.check_enforced": {"ar": "طُبّق فحص", "en": "Check enforced"},
+    "event.model_saved": {"ar": "حُفظ النموذج", "en": "Model saved"},
+    "event.run_paused": {"ar": "توقف التشغيل مؤقتًا", "en": "Run paused"},
+    "event.run_resumed": {"ar": "استُؤنف التشغيل", "en": "Run resumed"},
+    "event.run_escalated": {"ar": "صُعّد التشغيل إليك", "en": "Run escalated"},
+    "event.run_completed": {"ar": "اكتمل التشغيل", "en": "Run completed"},
+    "event.run_failed": {"ar": "انتهى التشغيل دون إكمال", "en": "Run failed"},
+    "event.signed_off": {"ar": "وُقّع التشغيل", "en": "Signed off"},
+    "source.journal": {"ar": "السجل", "en": "Journal"},
+}
+LABELS.update(EVENT_LABELS)
+
+
+# Counted nouns (lane 22, Arabic-only pass): Arabic has four forms by count; English two.
+PLURALS: dict[str, tuple[tuple[str, str, str, str], tuple[str, str]]] = {
+    "row": (("صف واحد", "صفّان", "صفوف", "صفًا"), ("row", "rows")),
+    "step": (("خطوة واحدة", "خطوتان", "خطوات", "خطوة"), ("step", "steps")),
+    "check": (("فحص واحد", "فحصان", "فحوص", "فحصًا"), ("check", "checks")),
+    "request": (("طلب واحد", "طلبان", "طلبات", "طلبًا"), ("request", "requests")),
+    "change": (("تغيير واحد", "تغييران", "تغييرات", "تغييرًا"), ("change", "changes")),
+    "file": (("ملف واحد", "ملفان", "ملفات", "ملفًا"), ("file", "files")),
+}
+# The labels whose `{counted}` slot is the count named by their `n` (or `total`) value, and the noun it counts.
+PLURAL_KEYS: dict[str, str] = {
+    "run.progress": "step",
+    "approval.total": "change",
+    "eng.revisions.changes": "change",
+    "reply.steps": "step",
+    "reply.steps_of": "step",
+    "reply.rows": "row",
+    "results.schedule": "row",
+    "results.quantities": "row",
+    "settings.import_done": "change",
+}
+
+
+def counted(n: int, noun: str, lang: Lang) -> str:
+    """`n` of `noun` in words: Arabic 'صف واحد', 'صفّان', '3 صفوف' (3 to 10), '11 صفًا' (11 and more, and 100 and
+    more alike), '0 صفوف'; English '1 row', '2 rows'."""
+    arabic, english = PLURALS[noun]
+    if lang != "ar":
+        return f"{n} {english[0] if n == 1 else english[1]}"
+    one, two, few, many = arabic
+    if n == 1:
+        return one
+    if n == 2:  # the Arabic dual
+        return two
+    rest = n % 100
+    return f"{n} {few if n == 0 or 3 <= rest <= 10 else many}"  # Arabic number agreement
+
+
 def t(key: str, lang: Lang, **values: object) -> str:
-    """Return the label, with ``{name}`` slots filled; a missing key shows itself, never an empty space."""
+    """Return the label, with ``{name}`` slots filled; a missing key shows itself, never an empty space. A counted
+    label (`PLURAL_KEYS`) also gets `{counted}`: its `n` (or `total`) in words, in the Arabic form for that count."""
     entry = LABELS.get(key)
     text = entry[lang] if entry else key
+    if key in PLURAL_KEYS:
+        amount = values.get("n", values.get("total", 0))
+        values = {**values, "counted": counted(int(str(amount)), PLURAL_KEYS[key], lang)}
     return text.format(**values) if values else text
+
+
+def event_word(kind: str, lang: Lang) -> str:
+    """A journal event kind in words, or the kind itself when it has none (a server's own entry kind)."""
+    return t(f"event.{kind}", lang) if f"event.{kind}" in LABELS else kind
+
+
+def source_word(source: str, lang: Lang) -> str:
+    """An audit entry's source: the journal in words; a server keeps its name."""
+    return t("source.journal", lang) if source == "journal" else source
 
 
 def direction(lang: Lang) -> str:

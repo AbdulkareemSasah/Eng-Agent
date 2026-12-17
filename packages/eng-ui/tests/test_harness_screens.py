@@ -490,3 +490,137 @@ async def test_a_finished_kit_run_reads_as_the_harnesss_checked_reply(environ: d
         await user.should_see(summary.understood.splitlines()[0])
         await user.should_not_see(marker=f"reply-intro-{run_id}")
         await user.should_not_see(marker=f"reply-summary-refused-{run_id}")
+
+
+# The Arabic-only crawl (lane 22, night item 1): the Latin-letter words an Arabic screen may show.
+ALLOWED_LATIN = frozenset(
+    {
+        # programs and the platform
+        "ETABS",
+        "SAFE",
+        "SAP",
+        "Revit",
+        "AutoCAD",
+        "IDEA",
+        "StatiCa",
+        "Eng-Agent",
+        "Sasaah",
+        "Studio",
+        "Synapse",
+        # providers and models
+        "Anthropic",
+        "OpenAI",
+        "DeepSeek",
+        "Google",
+        "Gemini",
+        "Groq",
+        "Mistral",
+        "OpenRouter",
+        "xAI",
+        "Claude",
+        "Ollama",
+        "Jev",
+        "typesafe",
+        # formats, protocols, tools, keys, units and the language switch
+        "stdio",
+        "calcnote",
+        "uv",
+        "ms",
+        "Ctrl",
+        "Shift",
+        "Enter",
+        "Esc",
+        "Alt",
+        "Tab",
+        "English",
+        "kN",
+        "kPa",
+        "MPa",
+        "mm",
+        "cm",
+    }
+)
+KIT_TEXTS = ("Test kit", "testing_kit", "kit_change")  # the test kit's own strings: never on a linked owner's screen
+
+
+def _shown_texts(user: User) -> list[str]:
+    """Every text a visible element shows: labels, button text, placeholders, option labels; never an icon name,
+    what was typed into a field, or an identifier drawn in monospace (a name, like a file name)."""
+    from nicegui.elements.icon import Icon
+    from nicegui.elements.mixins.value_element import ValueElement as _Value
+
+    texts: list[str] = []
+    for element in user.current_layout.descendants():
+        if isinstance(element, Icon) or "eng-mono" in element.classes:
+            continue
+        if not all(e.visible for e in (element, *element.ancestors())):
+            continue
+        props = element.props
+        texts += [str(props[k]) for k in ("text", "label", "placeholder", "error-message", "hint") if props.get(k)]
+        text = getattr(element, "text", None)
+        if isinstance(text, str):
+            texts.append(text)
+        if isinstance(element, _Value):
+            texts += [str(o) for o in getattr(element, "_labels", None) or []]
+        content = props.get("content") or props.get("innerHTML")
+        if isinstance(content, str):
+            texts.append(content)
+    return texts
+
+
+def _latin_words(text: str) -> list[str]:
+    """The Latin-letter words of `text` that are not allowed: paths, addresses, file names, ids, tokens holding a
+    digit, package and server names (lower-case with hyphens) and acronyms are names, not words."""
+    import re
+
+    words: list[str] = []
+    for token in re.sub(r"Sasaah Studio for \w+", " ", text).split():
+        if re.search(r"\d|[\\/]|://|=", token) or token.startswith("."):
+            continue
+        if re.fullmatch(r"[\w-]+\.[A-Za-z]{1,6}[.,;:)»]*", token):
+            continue
+        for word in re.findall(r"[A-Za-z][A-Za-z_'-]*[A-Za-z]", token):
+            if word in ALLOWED_LATIN or word.isupper() or re.fullmatch(r"[a-z]+(-[a-z]+)+", word):
+                continue
+            words.append(word)
+    return words
+
+
+async def test_every_arabic_screen_shows_no_latin_word_but_names(
+    environ: dict[str, str], linked: LinkedGateway
+) -> None:
+    """Every route, the conversation thread with the agent's reply and a run's reply, in Arabic over the kit: no
+    English word reaches the owner, only names (programs, providers, formats, files, ids)."""
+    from eng_ui.conversations import ConversationStore
+    from eng_ui.screens.conversation import reply_text
+
+    run_id = linked.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    detail = await _until(linked, run_id, lambda d: bool(d.approvals))
+    approval = linked.approval(detail.approvals[0])
+    assert approval is not None
+    store = ConversationStore()
+    ctx = UiContext(gateway=linked, lang="ar", demo=False, conversations=store)
+    said = "صمم أعمدة النموذج"
+    conv = store.start(said, "")
+    store.add_message(conv.conversation_id, "app", reply_text(ctx, linked.converse(conv.conversation_id, said)))
+    store.set_run(conv.conversation_id, run_id)
+    filled = {"run_id": run_id, "request_id": approval.request_id, "name": "none", "project_id": "workspace"}
+    root = Path(environ["ENG_WORKSPACE"])
+    own = (str(root.parents[2]), str(root.parents[2]).replace("\\", "/"), "Test Engineer", root.name)  # his data
+    found: list[str] = []
+    async with user_simulation(root=build_root(ctx)) as user:
+        for route in [*ROUTES, f"/c/{conv.conversation_id}"]:
+            path = route
+            for key, value in filled.items():
+                path = path.replace("{" + key + "}", value)
+            await user.open(path.replace("{preview_id}", "none"))
+            await asyncio.sleep(0.1)
+            for text in _shown_texts(user):
+                if any(kit in text for kit in KIT_TEXTS):
+                    continue
+                for mine in own:
+                    text = text.replace(mine, " ")
+                found += [f"{route}: {word!r} in {text[:100]!r}" for word in _latin_words(text)]
+                if "بيانات تجريبية" in text:  # nothing 'demo' on a linked owner's screen
+                    found.append(f"{route}: demo wording in {text[:100]!r}")
+    assert found == [], chr(10).join(found)

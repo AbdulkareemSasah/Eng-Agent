@@ -20,6 +20,7 @@ from nicegui import events, ui
 from eng_ui import applog
 from eng_ui.context import UiContext
 from eng_ui.gateway import GatewayError, HarnessGateway
+from eng_ui.i18n import source_word
 from eng_ui.screens._common import (
     act,
     button,
@@ -87,7 +88,7 @@ def logs_page(ctx: UiContext) -> None:
                     "i": i,
                     "at": f"{e.at:%Y-%m-%d %H:%M:%S}",
                     "level": e.level,
-                    "source": e.source,
+                    "source": source_word(e.source, ctx.lang),
                     "message": e.message,
                 }
                 for i, e in enumerate(shown[:500])
