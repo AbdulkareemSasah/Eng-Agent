@@ -146,6 +146,7 @@ async def _start_kit_run(user: User, linked: LinkedGateway) -> str:
     await user.open("/runs/new")
     _set(user, "setup-workflow", KIT_WORKFLOW)
     _set(user, "setup-mode", "trial")
+    await user.should_see(marker="ready-accepts")  # the readiness card enables Start once the harness accepts
     user.find(marker="setup-start").click()
     await user.should_see(marker="run-tabs")
     [run_id] = [r.run_id for r in linked.runs()]
@@ -165,6 +166,7 @@ async def test_a_whole_run_through_the_screens(user: User, linked: LinkedGateway
     await user.open("/runs/new")
     _set(user, "setup-workflow", KIT_WORKFLOW)
     _set(user, "setup-mode", "trial")
+    await user.should_see(marker="ready-accepts")  # the readiness card enables Start once the harness accepts
     user.find(marker="setup-start").click()
     await user.should_see(marker="run-tabs")
     [run_id] = [r.run_id for r in linked.runs()]
@@ -195,8 +197,8 @@ async def test_a_whole_run_through_the_screens(user: User, linked: LinkedGateway
     await _until(linked, run_id, lambda d: d.summary.state is RunState.DONE)
     await user.open(f"/runs/{run_id}")
     await user.should_see(marker="run-tabs")  # a part not linked yet is left out or a neutral note, never broken
-    # The usage tab (linked by lane 7) says the harness records no tokens, in words, never a counted zero
-    await user.should_see("This harness does not record model tokens")
+    # The usage tab: the harness records each model call's tokens (lane 22); a kit run calls no model, so none
+    await user.should_not_see("This harness does not record model tokens")
     await user.should_not_see("previews: not linked")  # never the raw method name
     with closing(runs.open_journal(runs.open_workspace(environ), run_id)) as journal:
         assert journal.run().status == "COMPLETED"

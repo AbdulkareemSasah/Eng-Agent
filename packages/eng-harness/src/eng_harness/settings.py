@@ -22,8 +22,10 @@ Secrets never enter the file. Provider keys go to the system credential store th
 secrets are not supported yet: the harness launches servers with `env` from this file only, so a variable marked
 secret is refused, never written and never logged.
 
-Not here: the release of a decision point from shadow mode (`[decisions] shadow_released`). Spec 0005 makes creating a
-`ShadowRelease` a non-goal and says no release exists in phase 1, so a release record is not written by this module.
+For v1 this module also writes the release of a decision point from shadow mode (`[decisions.shadow_released.<point>]`,
+basis `owner`, with the engineer's written record) and a point's stricter-only policy override
+(`[decisions.point_policies.<point>]`): a release still has to pass the existing release verification at each run, and
+an override that loosens the workflow's policy is refused here and ignored with a warning when found in a file.
 
 Units: none. Errors: `SettingsRefusedError` (invalid result, unsupported value, a server secret, a missing section),
 `SettingsConflictError` (the file changed since it was read); file-system `OSError` is left alone.
@@ -33,7 +35,7 @@ import hashlib
 import os
 import tomllib
 import uuid
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -42,6 +44,7 @@ from eng_contract.errors import ContractError
 from pydantic import ValidationError
 
 from eng_harness import _toml
+from eng_harness.decisions._policy import DecisionPolicy, PointPolicyOverride, looser_fields
 from eng_harness.providers import load_providers_config
 from eng_harness.runs import HarnessConfig
 from eng_harness.servers import ConfigError, servers_config
@@ -101,6 +104,97 @@ def save_server(
     return _change(current, ("servers", name), dict(section))
 
 
+def save_server_enabled(current: SettingsFile, name: str, enabled: bool) -> SettingsFile:
+    """Switch `[servers.<name>]` on or off: `enabled = false` leaves the section out of runs, doctor and server
+    tests as if absent; switching it on removes the key (the default is on, so no `enabled = true` is written).
+
+    Raises:
+        SettingsRefusedError: there is no such section, or the result does not validate.
+        SettingsConflictError: the file changed since `current` was read.
+    """
+    servers = current.data.get("servers")
+    if not isinstance(servers, Mapping) or name not in servers:
+        raise SettingsRefusedError(f"there is no server section {name!r}")
+    if not isinstance(enabled, bool):
+        raise SettingsRefusedError("enabled: a true/false switch")
+    return _change(current, ("servers", name, "enabled"), None if enabled else False)
+
+
+_ARGS_TOOLSETS = ("etabs-mcp", "safe-mcp", "sap2000-mcp")  # their sections carry `--toolsets` in `args`
+_FIELD_TOOLSETS = ("revit-mcp", "idea-statica-mcp")  # their launchers build `--toolsets` from the `toolsets` key
+
+
+def save_server_toolsets(current: SettingsFile, name: str, toolsets: Collection[str]) -> SettingsFile:
+    """Write the toolsets `[servers.<name>]` serves, the way its adapter keeps them.
+
+    `core` always stays on: it is put first when the choice does not name it. An args adapter
+    (`etabs-mcp`, `safe-mcp`, `sap2000-mcp`, and a generic-mcp section carrying `--toolsets`) has its
+    `--toolsets` argument rewritten; a field adapter (`revit-mcp`, `idea-statica-mcp`) has its `toolsets`
+    key rewritten. The configuration's own validation still refuses what it refuses (for example `plans`
+    on etabs-mcp), and that refusal is this error's message.
+
+    Raises:
+        SettingsRefusedError: there is no such section, the adapter keeps no toolsets in `harness.toml`, or
+            the result does not validate.
+        SettingsConflictError: the file changed since `current` was read.
+    """
+    servers = current.data.get("servers")
+    section = servers.get(name) if isinstance(servers, Mapping) else None
+    if not isinstance(section, Mapping):
+        raise SettingsRefusedError(f"there is no server section {name!r}")
+    chosen = _chosen_toolsets(toolsets)
+    adapter = section.get("adapter")
+    args = section.get("args")
+    stored_args = [arg for arg in args if isinstance(arg, str)] if isinstance(args, list | tuple) else []
+    if adapter in _ARGS_TOOLSETS or (adapter == "generic-mcp" and _has_toolsets_flag(stored_args)):
+        return _change(current, ("servers", name, "args"), _args_with_toolsets(stored_args, chosen))
+    if adapter in _FIELD_TOOLSETS:
+        return _change(current, ("servers", name, "toolsets"), chosen)
+    raise SettingsRefusedError(
+        f"server {name!r} ({adapter}) has no toolsets setting: its tools are not chosen by toolsets in harness.toml"
+    )
+
+
+def _chosen_toolsets(toolsets: Collection[str]) -> list[str]:
+    """The choice as written: `core` first (it always stays on), then the rest once, in the order given."""
+    chosen = ["core"]
+    for item in toolsets:
+        if not isinstance(item, str):
+            raise SettingsRefusedError(f"toolset {item!r}: a name, not a {type(item).__name__}")
+        name = item.strip()
+        if name and name.lower() != "core" and name not in chosen:
+            chosen.append(name)
+    return chosen
+
+
+def _has_toolsets_flag(args: Sequence[str]) -> bool:
+    return any(arg == "--toolsets" or arg.startswith("--toolsets=") for arg in args)
+
+
+def _args_with_toolsets(args: Sequence[str], chosen: Sequence[str]) -> list[str]:
+    """`args` with its `--toolsets` value (either spelling) replaced by `chosen`; appended when absent."""
+    value = ",".join(chosen)
+    out: list[str] = []
+    found = False
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--toolsets":
+            out += ["--toolsets", value]
+            found = True
+            index += 2 if index + 1 < len(args) and not args[index + 1].startswith("--") else 1
+        elif arg.startswith("--toolsets="):
+            out.append(f"--toolsets={value}")
+            found = True
+            index += 1
+        else:
+            out.append(arg)
+            index += 1
+    if not found:
+        out += ["--toolsets", value]
+    return out
+
+
 def remove_server(current: SettingsFile, name: str) -> SettingsFile:
     """Remove `[servers.<name>]`.
 
@@ -153,6 +247,84 @@ def save_local_only(current: SettingsFile, local_only: bool) -> SettingsFile:
         SettingsConflictError: the file changed since `current` was read.
     """
     return _change(current, ("decisions", "local_only"), local_only)
+
+
+def save_shadow_release(current: SettingsFile, point: str, point_version: int, record: str) -> SettingsFile:
+    """Release `point` from shadow mode: write `[decisions.shadow_released.<point>]` with basis `owner`.
+
+    The record is the engineer's written reason and is kept with the release; a blank one is refused in words and
+    nothing is written. The release still has to pass the existing release verification at each run.
+
+    Raises:
+        SettingsRefusedError: a blank record, a bad point version or point name, or the result does not validate.
+        SettingsConflictError: the file changed since `current` was read.
+    """
+    if not isinstance(point, str) or not point.strip():
+        raise SettingsRefusedError("point: the name of a decision point")
+    if not isinstance(record, str) or not record.strip():
+        raise SettingsRefusedError("write why this point may leave shadow mode: the record is kept with the release")
+    if type(point_version) is not int or point_version < 1:
+        raise SettingsRefusedError(f"point_version: {point_version!r} is not a point version (1 or more)")
+    return _change(
+        current,
+        ("decisions", "shadow_released", point),
+        {"point_version": point_version, "basis": "owner", "record": record.strip()},
+    )
+
+
+def remove_shadow_release(current: SettingsFile, point: str) -> SettingsFile:
+    """Return `point` to shadow mode: remove its `[decisions.shadow_released.<point>]` entry.
+
+    Raises:
+        SettingsRefusedError: the point has no release, or the result does not validate.
+        SettingsConflictError: the file changed since `current` was read.
+    """
+    decisions = current.data.get("decisions")
+    released = decisions.get("shadow_released") if isinstance(decisions, Mapping) else None
+    if not isinstance(released, Mapping) or point not in released:
+        raise SettingsRefusedError(f"point {point!r} has no release to remove: it is already in shadow mode")
+    return _change(current, ("decisions", "shadow_released", point), None)
+
+
+def save_point_policy(
+    current: SettingsFile,
+    point: str,
+    override: Mapping[str, Any] | PointPolicyOverride,
+    base: DecisionPolicy,
+) -> SettingsFile:
+    """Write the stricter-only policy override `[decisions.point_policies.<point>]` over the workflow's `base`.
+
+    Only fields that make the point stricter (or keep it) are written: `require_engineer` may go false to true,
+    a tier (`model`, `llm`) may be turned off, `min_confidence` may only rise within [0.85, 1.0], and the timeouts
+    may change within their bounds. An override that loosens `base` is refused in words and nothing is written; an
+    empty override removes the point's entry.
+
+    Raises:
+        SettingsRefusedError: a looser field, a value out of bounds, or the result does not validate.
+        SettingsConflictError: the file changed since `current` was read.
+    """
+    if not isinstance(point, str) or not point.strip():
+        raise SettingsRefusedError("point: the name of a decision point")
+    if not isinstance(base, DecisionPolicy):
+        raise SettingsRefusedError("base: the workflow's policy for the point")
+    try:
+        chosen = (
+            override
+            if isinstance(override, PointPolicyOverride)
+            else PointPolicyOverride.model_validate(dict(override))
+        )
+    except (ValidationError, TypeError, ValueError) as error:
+        raise SettingsRefusedError(f"invalid point policy override: {error}") from error
+    if looser := looser_fields(base, chosen):
+        raise SettingsRefusedError(
+            f"point policy override of {point!r} loosens {', '.join(looser)}: "
+            "a policy override can only make the point stricter than the workflow's policy"
+        )
+    return _change(
+        current,
+        ("decisions", "point_policies", point),
+        chosen.model_dump(exclude_none=True) or None,
+    )
 
 
 def save_engineer(current: SettingsFile, engineer: str | None) -> SettingsFile:
@@ -224,11 +396,18 @@ def _prune(data: dict[str, Any], path: tuple[str, ...]) -> dict[str, Any]:
     """Drop the tables along `path` that the change left empty (an empty `[servers]` is not kept)."""
     for depth in range(len(path) - 1, 0, -1):
         parent = data
+        missing = False
         for part in path[: depth - 1]:
-            parent = parent[part]
+            child = parent.get(part)
+            if not isinstance(child, dict):
+                missing = True  # an earlier depth already dropped this table (an emptied `[decisions]`)
+                break
+            parent = child
+        if missing:
+            continue
         key = path[depth - 1]
         if isinstance(parent.get(key), Mapping) and not parent[key]:
-            parent.pop(key)
+            parent.pop(key)  # the tables here are the writer's own copies, never the caller's mappings
     return data
 
 
@@ -322,10 +501,15 @@ __all__ = [
     "read_settings",
     "remove_provider",
     "remove_server",
+    "remove_shadow_release",
     "save_default_mode",
     "save_engineer",
     "save_local_only",
     "save_model_servers",
+    "save_point_policy",
     "save_provider",
     "save_server",
+    "save_server_enabled",
+    "save_server_toolsets",
+    "save_shadow_release",
 ]

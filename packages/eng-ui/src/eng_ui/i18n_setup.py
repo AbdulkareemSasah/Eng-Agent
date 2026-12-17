@@ -210,11 +210,9 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "provider.timeout_hint": _l("مطلوبة، بلا قيمة افتراضية", "Required, with no default"),
     "provider.tokens": _l("أقصى رموز للرد (لنموذج اللغة)", "Max output tokens (for the LLM)"),
     "provider.anthropic_note": _l(
-        "نمط Anthropic يرسل حدًا أقصى للرد مع كل طلب، فهو مطلوب هنا. المزوّد يُضاف ويُختبر ويُعيَّن من هذه الشاشة؛ "
-        "المحرك يستدعيه بعد إضافة هذا النمط إلى مواصفة المزودين 0009 (بند في خطوات الربط)",
-        "The Anthropic style sends an output limit with every request, so it is required here. The provider is added, "
-        "tested and assigned from this screen; the harness calls it once this style is added to provider spec 0009 "
-        "(a linking step)",
+        "نمط Anthropic يرسل حدًا أقصى للرد مع كل طلب، فهو مطلوب هنا. المزوّد يُضاف ويُختبر ويُعيَّن من هذه الشاشة",
+        "The Anthropic style sends an output limit with every request, so it is required here. The provider is "
+        "added, tested and assigned from this screen",
     ),
     "provider.new_key": _l("مفتاح جديد", "New key"),
     "provider.ok": _l("متصل", "Connected"),
@@ -223,6 +221,15 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "kind.typesafe": _l("Jev (typesafe)", "Jev (typesafe)"),
     "role.decision": _l("نموذج القرار", "Decision model"),
     "role.llm": _l("نموذج اللغة", "LLM"),
+    "role.decision_shadow": _l(
+        "يجيب في وضع الظل عبر النمط المتوافق مع OpenAI، وإجابة المهندس هي المعتمدة. آخر فحص: {state}",
+        "Answers in shadow over the OpenAI-compatible style; the engineer's answer is the one that counts. "
+        "Last check: {state}",
+    ),
+    "role.decision_not_built": _l(
+        "لا يجيب بعد: صيغة نموذج القرار غير مبنية لأسلوب {kind}",
+        "Does not answer yet: the decision model's wire format is not built for the {kind} style",
+    ),
     "role.decision_hint": _l(
         "يختار بين خيارات معروفة عند نقاط القرار، بمهلة قصيرة", "Picks between known options at decision points, fast"
     ),
@@ -261,6 +268,14 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
         "Phase 1: the harness decides by rules and the engineer only. Decision models run in shadow: they are "
         "evaluated, and their answers are not used until you release the point with a record",
     ),
+    "decisions.wire_not_built": _l(
+        (
+            "صيغة إرسال نموذج القرار مبنية للنمط المتوافق مع OpenAI وحده، والمزوّد المختار لدور القرار ليس منه. "
+            "لذلك يجيب المهندس عن كل نقطة قرار في التشغيل."
+        ),
+        "The decision model's wire format is built for the OpenAI-compatible style only, and the chosen decision "
+        "provider does not speak it. The engineer answers each decision point in the run.",
+    ),
     "decisions.shadow": _l("في الظل", "In shadow"),
     "decisions.released": _l("مُطلقة", "Released"),
     "decisions.require_engineer": _l("المهندس يقرر دائمًا", "The engineer always decides"),
@@ -276,6 +291,16 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "decisions.release": _l("إطلاق", "Release"),
     "decisions.record_shown": _l("أُطلقت بالسجل: {record}", "Released by record: {record}"),
     "decisions.to_shadow": _l("إعادتها إلى الظل", "Return to shadow"),
+    "decisions.shadow_suggestion": _l(
+        "حتى تُطلق هذه النقطة، تُعرض إجابة النموذج اقتراحًا في الظل فقط ويقرر المهندس",
+        "Until this point is released, a model's answer is shown as a shadow suggestion only and the engineer decides",
+    ),
+    "decisions.stricter_hint": _l(
+        "لا يمكن لتغييرات السياسة إلا أن تجعل هذه النقطة أكثر تشددًا: يمكن إيقاف طبقة نموذج، ويمكن اشتراط المهندس، "
+        "ولا يمكن إلا رفع أدنى ثقة",
+        "Policy changes can only make this point stricter: a model tier can be turned off, the engineer can be "
+        "required, and the minimum confidence can only rise",
+    ),
     "reason.too_few_cases": _l("حالات أقل من 50", "Fewer than 50 cases"),
     "reason.low_agreement": _l("توافق أقل من 0.95", "Agreement below 0.95"),
     "reason.calibration_not_evaluated": _l("المعايرة لم تُقيَّم بعد", "Calibration not evaluated yet"),
@@ -355,7 +380,7 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "setup.browse": _l("استعراض", "Browse"),
     "setup.from_project": _l("من المشروع المفتوح", "From the open project"),
     "setup.freeze_note": _l(
-        "عند البدء يُجمَّد الأساس ولا يتغير أثناء التشغيل", "Starting freezes the basis for the whole run"
+        "عند البدء يُجمَّد أساس التصميم ولا يتغير أثناء التشغيل", "Starting freezes the basis for the whole run"
     ),
     "setup.mode_note.dry_run": _l(
         "لا يكتب شيئًا في النموذج: يقرأ ويحسب ويعرض ما كان سيفعله",
@@ -375,6 +400,7 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     # ---- run view, reconciliation, sign-off ---------------------------------------------------------------------
     "run.details": _l("التفاصيل", "Details"),
     "run.inputs": _l("المدخلات", "Inputs"),
+    "run.step_id": _l("معرّف الخطوة", "Step id"),
     "run.result": _l("النتيجة", "Result"),
     "run.draft": _l("مسودة: غير موقّعة", "Draft: not signed"),
     "run.signed": _l("موقّعة", "Signed"),
@@ -392,13 +418,13 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "col.verdict": _l("النتيجة", "Verdict"),
     "col.ratio": _l("النسبة", "Ratio"),
     "col.clause": _l("البند", "Clause"),
-    "verdict.pass": _l("ناجح", "Pass"),
-    "verdict.fail": _l("راسب", "Fail"),
+    "verdict.pass": _l("يحقق", "Pass"),
+    "verdict.fail": _l("لا يحقق", "Fail"),
     "verdict.needs_engineer": _l("يحتاج المهندس", "Needs the engineer"),
-    "signoff.summary": _l("{passed} من {total} فحوص ناجحة", "{passed} of {total} checks pass"),
-    "signoff.checks": _l("الفحوص", "Checks"),
+    "signoff.summary": _l("اجتاز {passed} من {total} تحققات", "{passed} of {total} checks pass"),
+    "signoff.checks": _l("التحققات", "Checks"),
     "signoff.exceptions_note": _l(
-        "كل فحص غير ناجح يحتاج سببًا مكتوبًا قبل التوقيع", "Every check that does not pass needs a written reason"
+        "كل تحقق لم ينجح يحتاج سببًا مكتوبًا قبل التوقيع", "Every check that does not pass needs a written reason"
     ),
     "signoff.reason": _l("سبب قبول «{title}»", "Reason to accept “{title}”"),
     "signoff.draft_note": _l(
@@ -442,15 +468,15 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
         "linking step",
     ),
     "notice.approval": _l("موافقة تنتظرك: {subject}", "Approval waiting: {subject}"),
-    "notice.input": _l("قيمة تنتظرك: {subject}", "Input waiting: {subject}"),
-    "notice.sign_off": _l("اعتماد ينتظرك: {subject}", "Sign-off waiting: {subject}"),
+    "notice.input": _l("طلب بيانات ينتظرك: {subject}", "Input waiting: {subject}"),
+    "notice.sign_off": _l("توقيع ينتظرك: {subject}", "Sign-off waiting: {subject}"),
     "notice.reconcile": _l("سؤال بعد توقف أثناء الكتابة: {subject}", "Question after a stop while writing: {subject}"),
     "notice.run_failed": _l("فشل التشغيل: {subject}", "Run failed: {subject}"),
     "notice.run_done": _l("اكتمل التشغيل: {subject}", "Run finished: {subject}"),
     "notice.server_error": _l("فشل اختبار الخادم: {subject}", "Server test failed: {subject}"),
     "notify.approval": _l("طلب موافقة", "An approval"),
-    "notify.input": _l("طلب قيمة", "An input request"),
-    "notify.sign_off": _l("انتظار الاعتماد", "A sign-off"),
+    "notify.input": _l("طلب بيانات", "An input request"),
+    "notify.sign_off": _l("طلب توقيع", "A sign-off"),
     "notify.reconcile": _l("سؤال بعد توقف", "A question after a stop"),
     "notify.run_failed": _l("فشل تشغيل", "A failed run"),
     "notify.run_done": _l("اكتمال تشغيل", "A finished run"),
@@ -458,6 +484,10 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     # ---- the ask card ------------------------------------------------------------------------------------------
     "ask.optional": _l("اختياري", "optional"),
     "ask.suggested": _l("اقتراح الوكيل", "Agent's suggestion"),
+    "ask.shadow_suggestion": _l(
+        "اقتراح نموذج القرار في وضع الظل (غير مستخدم، الاختيار لك)",
+        "Decision model suggestion, in shadow (not used; the choice is yours)",
+    ),
     "ask.number": _l("اكتب رقمًا", "Type a number"),
     "ask.text": _l("اكتب إجابتك", "Type your answer"),
     "ask.no_file": _l("لم يُرفق ملف", "No file attached"),

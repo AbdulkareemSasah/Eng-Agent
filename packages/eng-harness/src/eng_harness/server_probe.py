@@ -105,6 +105,8 @@ def probe_server(
     server = config.servers.get(name)
     if server is None:
         raise ServerProbeRefusedError(f"there is no server section {name!r}")
+    if not server.enabled:
+        raise ServerProbeRefusedError(f"server {name!r} is switched off (enabled = false); switch it on to test it")
     refusal = attach_refusal(server)
     if refusal is not None:
         raise ServerProbeRefusedError(refusal)

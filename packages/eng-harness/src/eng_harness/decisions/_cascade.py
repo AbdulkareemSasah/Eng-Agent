@@ -13,7 +13,9 @@ error; the engine's stops and cancellation pass through.
 
 import asyncio
 import hashlib
+import logging
 import math
+import warnings
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from datetime import datetime, timedelta
@@ -29,7 +31,7 @@ from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 from eng_harness.decisions._batch import batch_id, bounded, refusal, restored, stored
 from eng_harness.decisions._labels import LabeledExample, LabelStore, PendingRecord
 from eng_harness.decisions._points import PointRegistry, Refs, check_state_size
-from eng_harness.decisions._policy import DecisionSettings
+from eng_harness.decisions._policy import DecisionSettings, looser_fields, stricter_policy
 from eng_harness.decisions._record import (
     DecisionAnswer,
     DecisionCall,
@@ -57,6 +59,7 @@ from eng_harness.errors import BlockRuleViolation, DecisionInvalid
 
 __all__ = ["Cascade"]
 
+_LOGGER = logging.getLogger(__name__)
 _MILLISECOND = timedelta(milliseconds=1)
 _JSON: TypeAdapter[Any] = TypeAdapter(Any)
 _RATIONALE: TypeAdapter[str] = TypeAdapter(Rationale)
@@ -70,7 +73,7 @@ _Outcome = Literal[
     "skipped_local_only",
     "skipped_redaction",
 ]
-_Ask = Callable[[ProviderRequest], Awaitable[tuple[str, float | str]]]
+_Ask = Callable[[ProviderRequest], Awaitable[tuple[str, object]]]
 
 
 class _Tier(NamedTuple):
@@ -91,19 +94,26 @@ class _Outgoing(NamedTuple):
 
 async def _choose(
     model: DecisionProvider, yes_no: tuple[str, str] | None, request: ProviderRequest
-) -> tuple[str, float | str]:
-    """Ask tier 2: the choice and its confidence; a yes/no point is asked with ``yes_no`` and answers its yes or no."""
+) -> tuple[str, object]:
+    """Ask tier 2: the choice and the answer (its confidence and reason); a yes/no point is asked with ``yes_no`` and
+    answers its yes or no."""
     if yes_no is None:
         picked = await model.choose(request)
-        return picked.choice, picked.confidence
+        return picked.choice, picked
     said = await model.yes_no(request)
-    return (yes_no[0] if said.answer else yes_no[1]), said.confidence
+    return (yes_no[0] if said.answer else yes_no[1]), said
 
 
-async def _reason(llm: LLMProvider, request: ProviderRequest) -> tuple[str, float | str]:
-    """Ask tier 3: the choice and its rationale."""
+async def _reason(llm: LLMProvider, request: ProviderRequest) -> tuple[str, object]:
+    """Ask tier 3: the choice and the answer (its rationale and the tokens it used)."""
     said = await llm.decide(request)
-    return said.choice, said.rationale
+    return said.choice, said
+
+
+def _tokens(answer: object) -> dict[str, int]:
+    """The tokens a provider reported for its answer, as suggestion fields; none when it reported none."""
+    found = {name: getattr(answer, name, None) for name in ("input_tokens", "output_tokens")}
+    return {name: value for name, value in found.items() if isinstance(value, int) and value >= 0}
 
 
 def _suggestion(
@@ -147,31 +157,36 @@ def _reasoning(raw: object) -> str | None:
 def _model_entry(
     info: ProviderInfo,
     choice: str,
-    confidence: object,
+    answer: object,
     values: tuple[str, ...],
     shadow: bool,
     minimum: float,
     latency: int,
 ) -> Suggestion:
-    """Judge a tier 2 answer: an option and a finite confidence in [0, 1] (AC22); then the threshold decides (AC21)."""
+    """Judge a tier 2 answer: an option and a finite confidence in [0, 1] (AC22); then the threshold decides (AC21).
+    The model's reason, when it gave one, is kept on the entry as evidence (lane 22)."""
+    confidence = getattr(answer, "confidence", answer)
+    reason = getattr(answer, "reason", None)
+    said = ({"reason": reason} if isinstance(reason, str) and reason else {}) | _tokens(answer)
     if choice not in values or not (
         isinstance(confidence, float) and math.isfinite(confidence) and 0.0 <= confidence <= 1.0
     ):
-        return _suggestion(2, info, "invalid", shadow, latency_ms=latency)
+        return _suggestion(2, info, "invalid", shadow, latency_ms=latency, **_tokens(answer))
     outcome: _Outcome = "shadow" if shadow else ("accepted" if confidence >= minimum else "below_threshold")
-    return _suggestion(2, info, outcome, shadow, choice=choice, confidence=confidence, latency_ms=latency)
+    return _suggestion(2, info, outcome, shadow, choice=choice, confidence=confidence, latency_ms=latency, **said)
 
 
 def _llm_entry(
-    info: ProviderInfo, choice: str, rationale: object, values: tuple[str, ...], shadow: bool, latency: int
+    info: ProviderInfo, choice: str, answer: object, values: tuple[str, ...], shadow: bool, latency: int
 ) -> Suggestion:
-    """Judge a tier 3 answer: an option and a ``Rationale`` (AC23)."""
-    reasoning = _reasoning(rationale)
+    """Judge a tier 3 answer: an option and a ``Rationale`` (AC23); the tokens it used are kept (lane 22)."""
+    reasoning = _reasoning(getattr(answer, "rationale", answer))
     if choice not in values or reasoning is None:
-        return _suggestion(3, info, "invalid", shadow, latency_ms=latency)
+        return _suggestion(3, info, "invalid", shadow, latency_ms=latency, **_tokens(answer))
     return _suggestion(
-        3, info, "shadow" if shadow else "accepted", shadow, choice=choice, rationale=reasoning, latency_ms=latency
-    )
+        3, info, "shadow" if shadow else "accepted", shadow, choice=choice, rationale=reasoning, latency_ms=latency,
+        **_tokens(answer),
+    )  # fmt: skip
 
 
 def _sha(call: DecisionCall) -> str:
@@ -254,6 +269,7 @@ class Cascade:
             StoreWriteError: the label or pending write failed.
         """
         started = self._monotonic()
+        call = self._with_override(call)
         self._validate(call)
         values = _values(call)
         sha = _sha(call)
@@ -269,6 +285,26 @@ class Cascade:
             if (by_provider := self._by_provider(tried, values, sha, started)) is not None:
                 return by_provider
         return self._engineer(call, values, sha, pending, started, tried, sent)
+
+    def _with_override(self, call: DecisionCall) -> DecisionCall:
+        """The call with its effective policy: the workflow's merged with `[decisions.point_policies]` override.
+
+        Only the stricter direction of each override field is kept; a looser field found in the file is ignored
+        with a warning (the writer refuses it when it is written).
+        """
+        override = self._settings.point_policies.get(call.point.name)
+        if override is None:
+            return call
+        effective = stricter_policy(call.policy, override)
+        if looser := looser_fields(call.policy, override):
+            message = (
+                f"point policy override of {call.point.name!r} loosens {', '.join(looser)}: the looser field is ignored"
+            )
+            _LOGGER.warning(message)
+            warnings.warn(message, UserWarning, stacklevel=3)
+        if effective == call.policy:
+            return call
+        return call.model_copy(update={"policy": effective})
 
     def _outgoing(self, call: DecisionCall) -> _Outgoing:
         """The state that may leave the machine and the redaction findings over the settings' and the call's values."""
@@ -509,6 +545,7 @@ class Cascade:
             DecisionInvalid: a rule returned an invalid result or raised (AC15).
             StoreWriteError: the label or pending write failed.
         """
+        calls = [self._with_override(c) for c in calls]
         for call in calls:
             self._validate(call)
         rows = {c.request_id: row for c in calls if (row := self._labels.get_pending(c.request_id)) is not None}
@@ -638,6 +675,6 @@ class Cascade:
             else:
                 minimum, values = call.policy.min_confidence, _values(call)
                 entries[call.request_id] = _model_entry(
-                    model.info, answer.choice, answer.confidence, values, shadow, minimum, latency
+                    model.info, answer.choice, answer, values, shadow, minimum, latency
                 )
         return entries

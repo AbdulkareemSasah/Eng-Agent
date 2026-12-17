@@ -219,6 +219,8 @@ class StepView:
     checks: tuple[Check, ...] = ()
     thoughts: tuple[Thought, ...] = ()
     server: str = ""  # the [servers.<name>] section that served a tool step; "" for a step no server served
+    title_en: str = ""  # the workflow's readable title of the step, copied from the harness; "" when none is declared
+    title_ar: str = ""
 
 
 @dataclass(frozen=True)
@@ -339,6 +341,7 @@ class InputRequestView:
     step_id: str = ""
     asked_by: str = ""  # the decision point or step that asks
     shown_sha256: str = ""  # the hash of the request as shown; an answer must quote it
+    suggestions: tuple[str, ...] = ()  # what a decision model suggested in shadow, as recorded; never an answer
 
 
 @dataclass(frozen=True)
@@ -689,6 +692,7 @@ class Capabilities:
     enable_servers: bool
     remote_servers: bool
     usage_recorded: bool = True  # False when the gateway records no model token counts (the harness, lane 7)
+    decision_wire_built: bool = True  # linked: True only when the chosen decision provider is OpenAI-compatible
 
 
 @dataclass(frozen=True)
@@ -742,6 +746,15 @@ class HarnessGateway(Protocol):
         basis: dict[str, str],
         confirmed: Sequence[str],
     ) -> str: ...
+    def start_refusal(
+        self,
+        workflow_id: str,
+        template_id: str,
+        model_file: str,
+        mode: PermissionMode,
+        basis: dict[str, str],
+        confirmed: Sequence[str],
+    ) -> str: ...  # "" when start_run would accept these, else its refusal in words; starts nothing
     def run_modes(self) -> tuple[PermissionMode, ...]: ...  # the run modes start_run accepts; setup offers only these
     def stop_modes(self) -> tuple[StopMode, ...]: ...  # what request_stop supports; the screen offers only these
     def request_stop(self, run_id: str, mode: StopMode) -> None: ...

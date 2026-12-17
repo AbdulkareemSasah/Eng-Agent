@@ -2,20 +2,29 @@
 changes the harness does not support, refused with clear words. harness.toml read back by the harness is the oracle;
 no key ever reaches the file or the interface."""
 
+import asyncio
 import hashlib
 import io
 import json
+import time
 import tomllib
 import zipfile
 from collections.abc import Callable
 from contextlib import suppress
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from eng_harness import runs, server_probe, settings
+from eng_contract.canonical import payload_sha256
+from eng_contract.envelope import Provenance
+from eng_contract.ids import FixedClock, SeededIdSource
+from eng_contract.store import ResultStore, default_location_probe, resolve_workspace
+from eng_harness import __version__, runs, server_probe, settings
+from eng_harness._kinds import HARNESS_KINDS
+from eng_harness.journal import EventType, JournalWriter
 from eng_harness.providers import key_status
 from eng_harness.servers import ServersConfig, load_servers_config, servers_config
 from eng_harness.servers._buildcheck import CheckoutObserved
@@ -35,6 +44,7 @@ from eng_ui.gateway import (
     GatewayError,
     LinkState,
     PermissionMode,
+    PointPolicy,
     ProviderDraft,
     ProviderKind,
     ProviderRole,
@@ -316,10 +326,9 @@ def test_a_change_to_the_file_since_it_was_read_is_refused(gw: LinkedGateway, ro
         (lambda gw: gw.set_server_secret("csi", "ALPHA", "value"), "server secrets are not supported yet"),
         (lambda gw: gw.declare_tool("csi", "tool", ToolEffect.READ, Confirm.NEVER), "reviewed edit to the profile"),
         (lambda gw: gw.pin_fingerprint("csi"), "reviewed edit to the profile"),
-        (lambda gw: gw.set_server_toolsets("csi", ("x",)), "reviewed edit to the profile"),
-        (lambda gw: gw.set_server_enabled("csi", False), "no switch"),
+        (lambda gw: gw.set_server_toolsets("csi", ("x",)), "has no toolsets setting"),
         (lambda gw: gw.request_stop("run_x", StopMode.CANCEL), "cannot cancel"),
-        (lambda gw: gw.release_point("point", "record"), "no release exists in phase 1"),
+        (lambda gw: gw.release_point("point", "record"), "no decision point"),  # v1: a real point releases
     ],
 )
 def test_what_the_harness_does_not_support_is_refused_in_words(
@@ -327,6 +336,94 @@ def test_what_the_harness_does_not_support_is_refused_in_words(
 ) -> None:
     with pytest.raises(GatewayError, match=words):
         call(gw)
+
+
+def test_switching_a_server_off_writes_enabled_false_and_on_removes_the_key(gw: LinkedGateway, root: Path) -> None:
+    gw.set_server_enabled("csi", False)
+    assert tomllib.loads((root / "harness.toml").read_text(encoding="utf-8"))["servers"]["csi"]["enabled"] is False
+    [entry] = gw.servers()
+    assert entry.enabled is False
+    assert not entry.testable
+    assert (root / "harness.toml.bak").is_file()
+    gw.set_server_enabled("csi", True)
+    assert "enabled" not in tomllib.loads((root / "harness.toml").read_text(encoding="utf-8"))["servers"]["csi"]
+    [entry] = gw.servers()
+    assert entry.enabled is True
+    with pytest.raises(GatewayError, match="no server section"):
+        gw.set_server_enabled("nope", False)
+    gw.set_server_enabled("csi", False)
+    with pytest.raises(GatewayError, match="switched off"):
+        gw.test_server("csi")
+
+
+_ETABS_TOML = f"""
+[servers.etabs_mcp]
+adapter = "etabs-mcp"
+command = "/opt/etabs-mcp"
+args = ["serve", "--toolsets", "core,read", "--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"]
+audit_log = false
+client_grace_s = 15
+build = {{ server_commit = "{"0" * 40}", uv_lock_sha256 = "{"1" * 64}", version = "1.2" }}
+host_key = "etabs_mcp"
+
+[servers.etabs_mcp.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 30
+"""
+
+
+@pytest.fixture
+def etabs_root(tmp_path: Path) -> Path:
+    folder = tmp_path / "etabs-ws"
+    folder.mkdir()
+    (folder / "harness.toml").write_text(_ETABS_TOML, encoding="utf-8")
+    return folder
+
+
+def test_toolsets_are_written_into_the_etabs_args_and_plans_is_refused(etabs_root: Path, store: MemoryStore) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(etabs_root)}, credentials=store)
+    [entry] = gw.servers()
+    assert entry.toolsets == ("core", "read")  # read from `--toolsets`, not the (absent) field
+    assert {name for name, _ in entry.toolset_counts} >= {"core", "loads"}  # the catalog lists them
+    gw.set_server_toolsets("etabs_mcp", ("loads",))
+    section = load_servers_config(etabs_root / "harness.toml").servers["etabs_mcp"]
+    assert "core,loads" in section.args  # core stays on although the choice did not name it
+    [entry] = gw.servers()
+    assert entry.toolsets == ("core", "loads")
+    with pytest.raises(GatewayError, match="plans"):
+        gw.set_server_toolsets("etabs_mcp", ("core", "plans"))
+    section = load_servers_config(etabs_root / "harness.toml").servers["etabs_mcp"]
+    assert "core,loads" in section.args  # the refusal wrote nothing
+
+
+async def test_the_connectors_card_switches_a_server_off_and_picks_its_toolsets(
+    etabs_root: Path, store: MemoryStore
+) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(etabs_root)}, credentials=store)
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/connectors")
+        await user.should_see(marker="enable-etabs_mcp")
+        await user.should_see(marker="toolset-loads-etabs_mcp")
+        # core is shown checked and locked on the card's picker
+        core = user.find(marker="toolset-core-etabs_mcp").elements.pop()
+        assert isinstance(core, ValueElement)
+        assert core.value is True
+        switch = user.find(marker="toolset-loads-etabs_mcp").elements.pop()
+        assert isinstance(switch, ValueElement)
+        switch.value = True
+        user.find(marker="toolsets-save-etabs_mcp").click()
+        for _ in range(5):
+            await asyncio.sleep(0.01)
+        section = load_servers_config(etabs_root / "harness.toml").servers["etabs_mcp"]
+        assert "core,loads,read" in section.args  # read was already on; loads joined it, core first
+        enable = user.find(marker="enable-etabs_mcp").elements.pop()
+        assert isinstance(enable, ValueElement)
+        enable.value = False
+        for _ in range(5):
+            await asyncio.sleep(0.01)
+        [entry] = gw.servers()
+        assert entry.enabled is False
+        await user.should_see(LABELS["conn.disabled"]["en"])
 
 
 def test_testing_an_unknown_server_is_refused(gw: LinkedGateway) -> None:
@@ -424,7 +521,7 @@ def test_editing_a_provider(gw: LinkedGateway, root: Path) -> None:
     )
 
 
-def test_an_anthropic_style_provider_is_refused_until_the_spec_names_it(gw: LinkedGateway) -> None:
+def test_an_anthropic_style_provider_is_saved_with_its_style(gw: LinkedGateway, root: Path) -> None:
     draft = ProviderDraft(
         name="model_a",
         kind=ProviderKind.ANTHROPIC_COMPATIBLE,
@@ -434,8 +531,11 @@ def test_an_anthropic_style_provider_is_refused_until_the_spec_names_it(gw: Link
         request_timeout_ms=1000,
         max_output_tokens=10,
     )
-    with pytest.raises(GatewayError, match=r"OpenAI-compatible"):
-        gw.save_provider(draft, new=False)
+    gw.save_provider(draft, new=False)
+    config = runs.load_providers(runs.production_services(), runs.load_config(root / "harness.toml"))
+    assert config.llm is not None
+    assert config.llm.style == "anthropic"
+    assert [p.kind for p in gw.providers() if p.name == "model_a"] == [ProviderKind.ANTHROPIC_COMPATIBLE]
 
 
 def test_assigning_a_provider_to_the_language_model_role(gw: LinkedGateway, root: Path) -> None:
@@ -446,6 +546,101 @@ def test_assigning_a_provider_to_the_language_model_role(gw: LinkedGateway, root
 def test_local_only_is_written(gw: LinkedGateway, root: Path) -> None:
     gw.set_local_only(True)
     assert gw.decisions().local_only is True
+
+
+def _point(gw: LinkedGateway, name: str = "footing_fix_strategy") -> PointPolicy:
+    return next(p for p in gw.decisions().points if p.point == name)
+
+
+def test_decisions_list_the_shipped_points_with_their_workflow_policies(gw: LinkedGateway) -> None:
+    points = gw.decisions().points
+    assert {p.point for p in points} == {
+        "footing_fix_strategy",
+        "footing_review",
+        "edit_cycle_readback_result",
+        "edit_cycle_analysis_messages",
+        "edit_cycle_engineer_turn",
+        "column_design_member_action",
+        "column_design_engineer_turn",
+        "column_revit_map_result",
+        "column_revit_readback_result",
+    }
+    fix = _point(gw)  # the workflow's policy: decision model on, language model off, in shadow
+    assert (fix.model, fix.llm, fix.min_confidence, fix.require_engineer, fix.shadow) == (
+        True,
+        False,
+        0.85,
+        False,
+        True,
+    )
+    assert fix.workflow == "isolated_footing_design"
+    review = _point(gw, "footing_review")
+    assert review.require_engineer is True
+
+
+def test_a_point_is_released_with_a_written_record_and_returned(gw: LinkedGateway, root: Path) -> None:
+    with pytest.raises(GatewayError, match="write why this point may leave shadow mode"):
+        gw.release_point("footing_fix_strategy", "  ")
+    with pytest.raises(GatewayError, match="no decision point"):
+        gw.release_point("ghost", "owner review")
+    gw.release_point("footing_fix_strategy", "owner review 2026-12-17")
+    released = _point(gw)
+    assert not released.shadow
+    assert released.released == "owner review 2026-12-17"
+    # harness.toml read back by the harness is the oracle: basis owner at the point's current version (1)
+    decisions = runs.load_config(root / "harness.toml").decisions
+    release = decisions.shadow_released["footing_fix_strategy"]
+    assert (release.basis, release.point_version, release.record) == ("owner", 1, "owner review 2026-12-17")
+    gw.return_to_shadow("footing_fix_strategy")
+    assert _point(gw).shadow
+    assert "footing_fix_strategy" not in runs.load_config(root / "harness.toml").decisions.shadow_released
+    with pytest.raises(GatewayError, match="already in shadow"):
+        gw.return_to_shadow("footing_fix_strategy")
+
+
+def test_a_stricter_point_policy_is_written_and_shown_effective(gw: LinkedGateway, root: Path) -> None:
+    point = _point(gw)  # footing_fix_strategy: model on, llm off, confidence 0.85, engineer not required
+    gw.set_point_policy(replace(point, model=False, min_confidence=0.95, require_engineer=True, timeout_ms_llm=5000))
+    effective = _point(gw)
+    assert (effective.model, effective.llm, effective.min_confidence, effective.require_engineer) == (
+        False,
+        False,
+        0.95,
+        True,
+    )
+    assert effective.timeout_ms_llm == 5000
+    override = runs.load_config(root / "harness.toml").decisions.point_policies["footing_fix_strategy"]
+    assert (override.model, override.min_confidence, override.require_engineer, override.timeout_ms_llm) == (
+        False,
+        0.95,
+        True,
+        5000,
+    )
+
+
+def test_a_looser_point_policy_is_refused_in_words_and_writes_nothing(gw: LinkedGateway, root: Path) -> None:
+    point = _point(gw)
+    with pytest.raises(GatewayError, match="loosens llm"):
+        gw.set_point_policy(replace(point, llm=True))  # the workflow keeps the language model off
+    with pytest.raises(GatewayError, match=r"0\.85"):
+        gw.set_point_policy(replace(point, min_confidence=0.5))
+    with pytest.raises(GatewayError, match="no decision point"):
+        gw.set_point_policy(replace(point, point="ghost"))
+    assert "point_policies" not in runs.load_config(root / "harness.toml").decisions.model_dump(exclude_none=True) or (
+        "footing_fix_strategy" not in runs.load_config(root / "harness.toml").decisions.point_policies
+    )
+
+
+def test_a_looser_override_in_the_file_is_not_shown(gw: LinkedGateway, root: Path) -> None:
+    # A hand-written looser override is ignored in the effective policy the screen shows (the engine warns).
+    text = (root / "harness.toml").read_text(encoding="utf-8")
+    (root / "harness.toml").write_text(
+        text + "\n[decisions.point_policies.footing_fix_strategy]\nllm = true\nmin_confidence = 0.9\n",
+        encoding="utf-8",
+    )
+    point = _point(gw)
+    assert point.llm is False  # turning the tier on is looser: not applied
+    assert point.min_confidence == 0.9  # raising the threshold is stricter: applied
 
 
 def test_a_server_that_attaches_to_a_running_program_says_so_before_the_test(gw: LinkedGateway, root: Path) -> None:
@@ -753,23 +948,21 @@ def test_the_demo_gateways_capabilities_offer_every_server_control() -> None:
     assert _field(capabilities, "remote_servers") is True
 
 
-def test_the_linked_gateways_capabilities_offer_no_server_control(gw: LinkedGateway) -> None:
+def test_the_linked_gateways_capabilities_offer_the_enable_switch_only(gw: LinkedGateway) -> None:
     capabilities = _capabilities(gw)
     assert _field(capabilities, "check_all_servers") is False
-    assert _field(capabilities, "enable_servers") is False
+    assert _field(capabilities, "enable_servers") is True
     assert _field(capabilities, "remote_servers") is False
 
 
-async def test_a_linked_app_hides_the_server_controls_the_harness_does_not_offer(
-    root: Path, store: MemoryStore
-) -> None:
+async def test_a_linked_app_hides_check_all_but_shows_the_enable_switch(root: Path, store: MemoryStore) -> None:
     gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
     [entry] = gw.servers()
     async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
         await user.open("/connectors")
         await user.should_not_see(marker="top-check")
         await user.should_not_see(LABELS["test_all"]["en"])
-        await user.should_not_see(marker=f"enable-{entry.name}")
+        await user.should_see(marker=f"enable-{entry.name}")
 
 
 async def test_a_linked_server_editor_offers_only_the_stdio_transport(root: Path, store: MemoryStore) -> None:
@@ -793,21 +986,24 @@ async def test_a_demo_server_editor_still_offers_the_remote_transports() -> None
 # ---- lane 7: usage, prices and budget, the team refusal, offline and the settings file ------------------------------
 
 
-def test_usage_is_empty_and_says_not_recorded(gw: LinkedGateway) -> None:
+def test_usage_is_recorded_and_empty_when_no_model_was_called(gw: LinkedGateway) -> None:
+    """Lane 22: the harness records each model call's tokens, so usage is recorded; with no call it is empty."""
     assert gw.usage() == ()
-    assert gw.usage(run_id="any-run") == ()
-    assert gw.capabilities().usage_recorded is False
+    with pytest.raises(GatewayError):
+        gw.usage(run_id="any-run")  # a named run that does not exist is refused in the harness's words
+    assert gw.capabilities().usage_recorded is True
     assert _capabilities(DemoGateway()).usage_recorded is True
 
 
-async def test_the_usage_screen_says_not_recorded_never_a_counted_zero(gw: LinkedGateway) -> None:
+async def test_the_usage_screen_counts_recorded_usage_against_the_budget(gw: LinkedGateway) -> None:
+    """Lane 22: usage is recorded, so the budget shows what was spent (nothing yet), never 'not recorded'."""
     gw.set_price(Price("model_a", "model-a", 1.0, 2.0, "USD"))
     gw.set_budget(Budget(100.0, BudgetPeriod.MONTH, 0.8, "USD"))
     async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
         await user.open("/usage")
-        await user.should_see("does not record model tokens")
-        await user.should_see(marker="budget-not-recorded")
-        await user.should_not_see(marker="budget-ok")
+        await user.should_not_see("does not record model tokens")
+        await user.should_not_see(marker="budget-not-recorded")
+        await user.should_see(marker="budget-ok")
 
 
 def test_prices_and_budget_round_trip_through_the_costs_file(gw: LinkedGateway, root: Path, store: MemoryStore) -> None:
@@ -924,3 +1120,80 @@ def test_import_surfaces_a_refusal_in_words_not_a_crash(gw: LinkedGateway) -> No
     ]
     with pytest.raises(GatewayError, match=r"no provider nope"):
         gw.import_settings(data)
+
+
+# ---- lane 22 ----
+USAGE_SHA = "a" * 64
+
+
+def _suggestion(tier: int, by: str, tokens: tuple[int, int] | None) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "tier": tier, "by": by, "outcome": "shadow", "choice": "accept", "latency_ms": 5, "shadow": True,
+    }  # fmt: skip
+    if tokens is not None:
+        entry["input_tokens"], entry["output_tokens"] = tokens
+    return entry
+
+
+def _run_with_a_decision(root: Path) -> str:
+    """A run folder whose journal holds one decision with three suggestions, two with the provider's token figures."""
+    workspace = resolve_workspace({"ENG_WORKSPACE": str(root)}, default_location_probe())
+    clock = FixedClock(int(time.time() * 1000), 1)  # now: inside the usage page's current period
+    ids = SeededIdSource(b"usage", clock)
+    store = ResultStore(workspace, HARNESS_KINDS, ids, clock)
+    run_id = f"run_{ids.new_ulid()}"
+    run_dir = workspace.root / "runs" / run_id
+    run_dir.mkdir(parents=True)
+    producer = Provenance(tool="harness", tool_version="1", inputs={}, started_at="2026-01-01T00:00:00.000Z",
+                          duration_ms=0)  # fmt: skip
+    base = store.put("harness.journal_blob/1", {"value": 0}, producer).result_id
+    header: dict[str, Any] = {
+        "run_id": run_id, "workflow": "w", "block": {"name": "w", "version": "1", "code_sha256": USAGE_SHA},
+        "input_ref": base, "input_sha256": payload_sha256({}), "basis_ref": base, "mode": "work_on_copy",
+        "run_class": "trial", "engine_version": __version__, "contract_version": "eng-contract/1",
+        "settings_sha256": USAGE_SHA, "servers": [], "always_ask": [], "decision_runtime": {},
+    }  # fmt: skip
+    writer = JournalWriter(run_dir, store, clock, ids)
+    writer.append(EventType.RUN_STARTED, header)
+    writer.append(
+        EventType.DECISION_MADE,
+        {
+            "point": "footing_review", "options": ["accept", "reject"], "choice": "accept",
+            "decided_by": "engineer:Ada", "confidence": None, "latency_ms": 10, "state_sha256": USAGE_SHA,
+            "suggestions": [
+                _suggestion(2, "model:remote-decision/vendor/model-x@2026-12", (120, 30)),
+                _suggestion(3, "llm:team-llm/vendor/model-y@1", (900, 200)),
+                _suggestion(2, "model:silent/m@1", None),  # no figures: not counted, never estimated
+            ],
+        },
+    )  # fmt: skip
+    writer.close()
+    return run_id
+
+
+def test_each_model_call_with_figures_is_one_usage_record_per_role(tmp_path: Path) -> None:
+    root = tmp_path / "ws"
+    root.mkdir()
+    run_id = _run_with_a_decision(root)
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)})
+    records = sorted(gw.usage(run_id=run_id), key=lambda r: r.role)
+    assert [(r.role, r.provider, r.model, r.input_tokens, r.output_tokens, r.run_id) for r in records] == [
+        ("decision", "remote-decision", "vendor/model-x", 120, 30, run_id),
+        ("leader", "team-llm", "vendor/model-y", 900, 200, run_id),
+    ]
+    assert gw.usage() == tuple(gw.usage(run_id=run_id))  # every run of the workspace: this one
+    assert gw.capabilities().usage_recorded is True
+
+
+async def test_the_run_usage_tab_and_the_usage_page_show_the_recorded_tokens(tmp_path: Path) -> None:
+    root = tmp_path / "ws"
+    root.mkdir()
+    run_id = _run_with_a_decision(root)
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)})
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open(f"/runs/{run_id}")
+        await user.should_not_see("does not record model tokens")
+        await user.open("/usage")
+        await user.should_not_see("does not record model tokens")
+        await user.should_see("1,020")  # input tokens over the period: 120 + 900
+        await user.should_see("230")  # output tokens: 30 + 200

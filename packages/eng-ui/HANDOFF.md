@@ -201,12 +201,12 @@ the owner may reverse it.
   (`_SETTINGS` in `app.py`, a section the gateway refuses as not linked is not listed); anything about one run is
   inside the run. The app opens on the run waiting on the engineer, else the latest run. A new screen follows the
   same rule; the side bar grows only by the owner's choice.
-- Decision points in the first real runs: the engineer answers them. No model can answer a decision point yet (the
-  decision role's wire format is not built for any provider style, gap J-G1), and the app says so on the Decision
-  models page and at the decision point instead of showing a role that looks ready. Decided by the coordinator.
-- The decision role's wire format, next (lane 22, after step titles): over the OpenAI-compatible style, one JSON
-  answer with the choice and the reason, validated against the point's options and refused in words when malformed;
-  a model answering through it runs in shadow only until the owner releases the point. Decided by the coordinator.
+- Decision points in the first real runs: the engineer answers them. A decision model answers in shadow over the
+  OpenAI-compatible style (39386d62, d430b2be); the engineer decides; the Anthropic style does not answer yet. The app
+  says so on the Decision models page and shows the model's suggestion at the decision point. Decided by the coordinator.
+- Done (lane 22): the decision role's wire format over the OpenAI-compatible style, one JSON answer with the choice, a
+  confidence and the reason, validated against the point's options and refused in words when malformed; a model
+  answering through it runs in shadow only until the owner releases the point. Decided by the coordinator.
 
 - Retry a failed step: the run resumes from its journal (`runs.resume_run`) and the engine decides what reruns; an
   ended run (completed or failed) is refused in words, since the harness reruns nothing there. Agreed with lane 22;
@@ -241,6 +241,11 @@ the owner may reverse it.
 - A step's server label is found by the step's journal `host_key`: the section with that `host_key` names it, and
   only tool steps carry one.
 - When no section, or several sections, claim a step's `host_key`, the label is the `host_key` itself.
+- Readiness before a run: the New run screen lists what the run needs as the gateway reports it (a provider in each
+  role, each server of the workflow and its last test in this session, the engineer's name, the workspace), each
+  missing item linking to its Settings page. Start is enabled only when `start_refusal` (the harness's own
+  `check_start` and the checks before it) returns nothing; its refusal is shown in words. A server test result is
+  kept for the session only.
 
 ## Trying the linked app
 
@@ -287,7 +292,7 @@ Before your first run, mind this:
 
 ## The linked gateway, method by method
 
-85 served, 10 refused in words, 3 not linked (of 98); the item is docs/linking.md's.
+90 served, 7 refused in words, 1 not linked (of 98); the item is docs/linking.md's.
 
 | Method | Item | Linked | Note |
 |---|---|---|---|
@@ -327,12 +332,12 @@ Before your first run, mind this:
 | `save_server` | 4 | served | edits an existing stdio section, or adds a new one (adapter and defaults filled, build pin read from its checkout); remote and headers refused in words |
 | `remove_server` | 4 | served |  |
 | `reveal_server_args` | 4 | served | on Show arguments only |
-| `set_server_enabled` | 4 | refused in words |  |
+| `set_server_enabled` | 4 | served | the `enabled` switch; off writes `enabled = false`, on removes the key |
 | `set_server_secret` | 5 | refused in words |  |
 | `delete_server_secret` | 5 | not linked |  |
 | `test_server` | 4 | served | on the button only; attach-mode servers refused before any process |
 | `declare_tool` | 4, 21 | refused in words |  |
-| `set_server_toolsets` | 21 | refused in words |  |
+| `set_server_toolsets` | 21 | served | written the way the adapter keeps them; `core` stays on; a server with no toolsets setting is refused in words |
 | `pin_fingerprint` | 4 | refused in words |  |
 | `check_servers` | 8, 21 | refused in words | each server is tested from its own page |
 | `programs` | 4 | served | eng_ui.hosts, this computer only |
@@ -342,17 +347,17 @@ Before your first run, mind this:
 | `notify_prefs` | 8 | served |  |
 | `set_notify_prefs` | 8 | served |  |
 | `providers` | 4 | served | whether a key is set (key_status), never the key |
-| `save_provider` | 4, 5 | served | edits a provider, or adds one to a free role; the Anthropic style is refused with the way to reach it |
+| `save_provider` | 4, 5 | served | edits a provider, or adds one to a free role; an Anthropic-compatible provider writes `style = "anthropic"`, an OpenAI-compatible one writes `style` only when the table already has one |
 | `remove_provider` | 4 | served |  |
 | `set_key` | 4 | served |  |
 | `delete_key` | 4 | served |  |
-| `test_provider` | 4 | served |  |
-| `decisions` | 4 | served |  |
+| `test_provider` | 4 | served | the linked check (`check_providers`) for every kind, Anthropic-compatible included |
+| `decisions` | 4 | served | shows `decisions.wire_not_built` when linked (`decision_wire_built` is False) |
 | `assign_role` | 4 | served | moves a provider to a free role; a taken role, or a language model without a token limit, refused in words |
 | `set_local_only` | 4 | served |  |
-| `set_point_policy` | 4 | not linked | no field in harness.toml: policies live in the workflows |
-| `release_point` | 4 | refused in words |  |
-| `return_to_shadow` | 4 | not linked |  |
+| `set_point_policy` | 4 | served | a stricter-only override in `[decisions.point_policies]` over the workflow's policy; a looser one is refused in words |
+| `release_point` | 4 | served | basis `owner` with the engineer's written record at the point's current version; verified again at each run |
+| `return_to_shadow` | 4 | served | removes the point's release entry |
 | `run_engineering` | 13 | served | kinds with a payload model, copied; absent kinds absent; statuses as given |
 | `restore_revision` | 14 | refused in words | writes the model file; no public harness call |
 | `usage` | 15 | served | always empty; the harness records no model tokens, and the screens say "not recorded" |
@@ -394,6 +399,34 @@ Quantities, alternatives, Revit warnings, SAFE settlement and the tool-call oplo
 
 ## decided for v1, owner may change
 
+Lane 22 choices: the decision model's wire format and readable step titles.
+
+- Decision model wire format (harness, gap J-G1): the `openrouter` backend speaks OpenAI-compatible chat completions,
+  one request per decision point, and the model answers one JSON object with the choice (or yes or no), a confidence
+  and a reason. An answer that is not JSON, names no option of the point or has no reason is refused, and its text is
+  never repeated. Scores and batches are not offered, `typesafe` still waits for S-07, and every answer stays shadow
+  until the owner releases a point.
+- Step titles: each step's English and Arabic title is declared in `eng_harness/_step_titles.py`, keyed by step kind
+  and name, and copied to the run page. A step that has no title shows its identifier.
+- Decision model's reason: the reason a decision model gives is kept on its shadow suggestion in the decision record
+  (an optional `reason`, absent from older records and left out when there is none), cut to 500 characters, and shown
+  in the ask card's shadow box. It is evidence only and never answers for the engineer.
+
+Lane 18 (D3) choices (the decision points on `/decisions`); three lines each, the owner may reverse any of them.
+
+- Release basis: `release_point` writes `[decisions.shadow_released.<point>]` with basis `owner` and the point's
+  current version, through `eng_harness.settings.save_shadow_release`, and `return_to_shadow` removes the entry.
+- Written record: the engineer's reason is kept with the release, and a blank record is refused in words, in the
+  linked gateway, in the demo gateway and in the settings writer alike.
+- Verification still applies: the existing release verification runs at each run assembly, so a release that no
+  longer matches (a moved point version, a blanked record) is dropped and the point stays in shadow.
+- Stricter-only override: `[decisions.point_policies.<point>]` merges onto the workflow's policy in the stricter
+  direction only: `require_engineer` false to true, a tier (`model`, `llm`) off, `min_confidence` only up.
+- Looser is refused or ignored: the writer refuses a looser override in words when it is written; one found in a
+  hand-edited file is ignored with a warning when the engine asks the point, and the workflow's policy stands.
+- Bounds stay: `min_confidence` keeps its [0.85, 1.0] bounds and the timeouts may change only within theirs (1 ms
+  or more); the `/decisions` controls offer only the stricter choices, and the demo gateway refuses the same way.
+
 Lane 7 choices (the simplest way that works); three lines each, the owner may reverse any of them.
 
 - Usage: `usage` always returns empty, because the harness records no model token counts (checked in its
@@ -430,9 +463,48 @@ Lane 7 choices (the simplest way that works); three lines each, the owner may re
 
 Lane 15 choices (projects and setup):
 
+- Provider style: `[providers.*]` carries a `style` field (`openai` or `anthropic`), defaulting to `openai`
+  when absent, so every existing `harness.toml` reads as before.
+- Anthropic style, language-model role: an Anthropic-compatible provider is served end to end for the
+  language-model role (the harness's Anthropic model over the Messages API); `save_provider` writes it and
+  `test_provider` checks it like any other kind.
+- Anthropic style, decision role: accepted and validated, but the decision role's wire format is not built
+  for any style (gap J-G1, spike S-07); the linked `/decisions` screen says so (`decisions.wire_not_built`).
 - Projects are folders opened as `ENG_WORKSPACE`, with their name and file list in `eng-project.json` in the folder.
 - The list of known projects is `projects.json` in the app's own data folder (`ENG_UI_HOME`, else `LOCALAPPDATA\eng-ui` or the XDG state folder), never `harness.toml`.
 - `finish_setup` stores nothing in the linked app.
+- Server on/off switch: `enabled = false` in a `[servers.*]` section leaves that server out of runs, the doctor
+  and server tests as if absent (the doctor shows one skip row saying it is switched off); switching it on
+  removes the key, because on is the default, so no `enabled = true` is ever written.
+- Server toolsets are a harness setting, written the way the adapter keeps them (`--toolsets` in `args` for
+  etabs-mcp, safe-mcp and sap2000-mcp; the `toolsets` key for revit-mcp and idea-statica-mcp); `core` always
+  stays on, the configuration's own refusals still refuse (for example no `plans` on etabs-mcp), and a server
+  with no toolsets setting keeps its refusal in words.
+
+Lane 15, Arabic terms (one Arabic term per concept across every screen; the owner may change any of them):
+
+| Concept | Arabic | Not |
+|---|---|---|
+| run | تشغيل (تشغيلات) | عملية، جولة |
+| step | خطوة | مرحلة |
+| approval | موافقة | اعتماد |
+| sign-off | توقيع | اعتماد |
+| design check (a verdict on a member) | تحقق (تحققات) | فحص |
+| system, server or skill check | فحص | تحقق |
+| verdict pass / fail | يحقق / لا يحقق | ناجح / راسب |
+| design basis | أساس التصميم | الأساس وحده |
+| model file | ملف النموذج | الملف وحده |
+| structural model | النموذج | مودل |
+| language model | النموذج اللغوي | LLM |
+| server | خادم (خوادم) | سيرفر |
+| provider | مزوّد (مزوّدون) | مزود بلا شدة، موفّر |
+| API style | نمط | أسلوب |
+| input (data) request | طلب بيانات | طلب مدخل، طلب قيمة |
+| dry run | تشغيل دون كتابة | تجربة جافة |
+| the harness | المحرك | |
+
+Product names, file names, units and technical keys (ETABS, SAFE, Revit, MCP, stdio, HTTP, JSON, SKILL.md,
+harness.toml) stay in Latin letters inside Arabic labels.
 
 ## Where things are
 

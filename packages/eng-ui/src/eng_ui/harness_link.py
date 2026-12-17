@@ -39,6 +39,8 @@ from eng_harness.basis import (
     SetupSection,
 )
 from eng_harness.block import WorkflowDef, discover
+from eng_harness.decisions._points import DecisionPoint
+from eng_harness.decisions._policy import DecisionPolicy, DecisionSettings, PointPolicyOverride, stricter_policy
 from eng_harness.decisions.interfaces import ProviderError
 from eng_harness.errors import JournalIntegrityError
 from eng_harness.journal import Event, EventType, RunView, StepView
@@ -54,14 +56,21 @@ from eng_harness.providers import (
     ProvidersConfig,
     key_status,
 )
-from eng_harness.runs import EngineerPorts
+from eng_harness.runs import EngineerPorts, StartRequest
 from eng_harness.servers import ConfigError, ServerConfig, load_servers_config
 from eng_harness.servers._buildcheck import observe_checkout, standalone_checkout
 from eng_harness.settings import SettingsFile
 from eng_harness.templates import TemplateInvalid
+from eng_harness.workflows.column_design import _points as _column_points
+from eng_harness.workflows.column_design._points import COLUMN_POLICY
+from eng_harness.workflows.isolated_footing import _points as _footing_points
+from eng_harness.workflows.isolated_footing._points import FIX_STRATEGY_POLICY, REVIEW_POLICY
+from eng_harness.workflows.model_edit_cycle import _points as _edit_points
+from eng_harness.workflows.model_edit_cycle._points import ANALYSIS_POLICY, READBACK_POLICY, TURN_POLICY
 from pydantic import BaseModel, JsonValue, SecretStr, ValidationError
 
 from eng_ui import project_folders, settings_file
+from eng_ui.catalog import catalog as _catalog
 from eng_ui.demo_skills import SkillStore
 from eng_ui.demo_system import PERIOD_DAYS, Scanner
 from eng_ui.engineering import (
@@ -118,6 +127,7 @@ from eng_ui.gateway import (
     NoticeKind,
     NotifyPrefs,
     PermissionMode,
+    PointPolicy,
     Preview,
     PreviewSummary,
     Profile,
@@ -125,6 +135,7 @@ from eng_ui.gateway import (
     ProviderKind,
     ProviderRole,
     ProviderView,
+    ReconcileQuestion,
     RunDetail,
     RunServer,
     RunState,
@@ -154,6 +165,62 @@ def _version_of(distribution: str) -> str:
         return version(distribution)
     except PackageNotFoundError:
         return ""
+
+
+# The workflow policy of each shipped decision point (its `_points.py` constant) and the workflow that declares
+# it: the base policies `decisions()` merges `[decisions.point_policies]` onto and the writes check against.
+_POINT_POLICIES: dict[str, DecisionPolicy] = {
+    "footing_fix_strategy": FIX_STRATEGY_POLICY,
+    "footing_review": REVIEW_POLICY,
+    "edit_cycle_readback_result": READBACK_POLICY,
+    "edit_cycle_analysis_messages": ANALYSIS_POLICY,
+    "edit_cycle_engineer_turn": TURN_POLICY,
+    "column_design_member_action": COLUMN_POLICY,
+    "column_design_engineer_turn": COLUMN_POLICY,
+    "column_revit_map_result": COLUMN_POLICY,
+    "column_revit_readback_result": COLUMN_POLICY,
+}
+_POINT_MODULES: tuple[tuple[object, str], ...] = (
+    (_footing_points, "isolated_footing_design"),
+    (_edit_points, "model_edit_cycle"),
+    (_column_points, "column_design"),
+)
+
+
+def _point_catalog() -> tuple[tuple[DecisionPoint, DecisionPolicy, str], ...]:
+    """Every shipped decision point with its workflow policy and workflow id, sorted by point name."""
+    rows: list[tuple[DecisionPoint, DecisionPolicy, str]] = []
+    for module, workflow in _POINT_MODULES:
+        for value in vars(module).values():  # the points the module declares, as `discover()` collects them
+            if isinstance(value, DecisionPoint):
+                rows.append((value, _POINT_POLICIES.get(value.name, DecisionPolicy()), workflow))
+    return tuple(sorted(rows, key=lambda row: row[0].name))
+
+
+def _point_view(
+    point: DecisionPoint, base: DecisionPolicy, workflow: str, decisions_settings: DecisionSettings
+) -> PointPolicy:
+    """One point as the screen shows it: the effective (workflow merged with the stricter override) policy and,
+    when a release of the point's current version stands in `harness.toml`, its written record."""
+    effective = stricter_policy(base, decisions_settings.point_policies.get(point.name))
+    release = decisions_settings.shadow_released.get(point.name)
+    released = (
+        release.record
+        if release is not None and release.point_version == point.version and release.record.strip()
+        else ""
+    )
+    return PointPolicy(
+        point.name,
+        point.title,
+        workflow,
+        model=effective.model,
+        llm=effective.llm,
+        min_confidence=effective.min_confidence,
+        timeout_ms_model=effective.timeout_ms_model,
+        timeout_ms_llm=effective.timeout_ms_llm,
+        require_engineer=effective.require_engineer,
+        released=released,
+    )
 
 
 def _harness_version() -> str:
@@ -276,6 +343,32 @@ _MODES = {
     "autonomous_logged": PermissionMode.PRODUCTION,
 }
 _INPUT_KINDS = ("block", "engine.")  # input request kinds; every other kind is an approval (eng_harness.answers)
+_IN_FLIGHT = "engine.in_flight"  # the engine's question whether an interrupted write reached the model
+
+
+def _counted(suggestion: object) -> bool:
+    """A suggestion that carries the provider's own token figures."""
+    return isinstance(suggestion, dict) and any(
+        isinstance(suggestion.get(key), int) for key in ("input_tokens", "output_tokens")
+    )
+
+
+def _usage_record(at: datetime, run_id: str, step_id: str, suggestion: Any) -> UsageRecord:
+    """A usage record from a suggestion: `by` is `model:<provider>/<model>@<version>` (tier 2, the decision model)
+    or `llm:...` (tier 3, the team leader)."""
+    by = str(suggestion.get("by", ""))
+    kind, _, named = by.partition(":")
+    provider, _, model = named.partition("/")
+    return UsageRecord(
+        at=at,
+        run_id=run_id,
+        step_id=step_id,
+        role="decision" if kind == "model" else "leader",
+        provider=provider,
+        model=model.rpartition("@")[0] or model,
+        input_tokens=int(suggestion.get("input_tokens") or 0),
+        output_tokens=int(suggestion.get("output_tokens") or 0),
+    )
 
 
 def _when(text: str) -> datetime:
@@ -313,7 +406,8 @@ def _unreadable(folder: Path, run_id: str, error: str) -> RunSummary:
     )
 
 
-def _step(step: StepView, server: str = "") -> ScreenStep:
+def _step(step: StepView, server: str = "", workflow: str = "") -> ScreenStep:
+    titled = runs.step_title(workflow, step.kind, step.name)  # copied from the workflow's declaration, never generated
     return ScreenStep(
         step_id=f"{step.path}#{step.attempt}" if step.attempt > 1 else step.path,
         title=step.name,
@@ -322,6 +416,8 @@ def _step(step: StepView, server: str = "") -> ScreenStep:
         detail=step.error.message if step.error is not None else "",
         result=step.result_ref or "",
         server=server,
+        title_en=titled.en if titled is not None else "",
+        title_ar=titled.ar if titled is not None else "",
     )
 
 
@@ -531,6 +627,84 @@ def _hidden_args(args: Sequence[str]) -> tuple[tuple[str, ...], bool]:
     return tuple(shown), hidden
 
 
+_ARGS_TOOLSETS = ("etabs-mcp", "safe-mcp", "sap2000-mcp")  # their sections carry `--toolsets` in `args`
+_FIELD_TOOLSETS = ("revit-mcp", "idea-statica-mcp")  # their launchers build `--toolsets` from the `toolsets` key
+
+
+def _flag_toolsets(args: Sequence[str]) -> tuple[str, ...] | None:
+    """The `--toolsets` value in `args` (either spelling) as names; `None` when the flag is absent."""
+    for index, arg in enumerate(args):
+        if arg == "--toolsets" and index + 1 < len(args) and not args[index + 1].startswith("--"):
+            return tuple(item.strip() for item in args[index + 1].split(",") if item.strip())
+        if arg.startswith("--toolsets="):
+            return tuple(item.strip() for item in arg.partition("=")[2].split(",") if item.strip())
+    return None
+
+
+def _effective_toolsets(section: ServerConfig) -> tuple[str, ...]:
+    """The toolsets the section serves: its `--toolsets` argument when it carries one, else its `toolsets` key."""
+    flagged = _flag_toolsets(section.args)
+    return flagged if flagged is not None else tuple(section.toolsets)
+
+
+def _toolset_counts(section: ServerConfig) -> tuple[tuple[str, int], ...]:
+    """Every toolset the adapter offers with its tool count, from the interface's catalog of the server's tools.
+
+    The catalog is keyed by adapter (or, for generic-mcp, by its profile's server); an adapter it does not
+    list offers the picker no known toolsets, so the counts stay empty and no picker is shown.
+    """
+    found = None
+    if section.adapter in _ARGS_TOOLSETS or section.adapter in _FIELD_TOOLSETS:
+        found = _catalog(section.adapter)
+    elif section.adapter == "generic-mcp" and section.profile:
+        found = _catalog(section.profile.replace("_", "-"))
+    return tuple((name, found.count(name)) for name in found.toolsets) if found is not None else ()
+
+
+def _chosen_toolsets(toolsets: Sequence[str]) -> tuple[str, ...]:
+    """A toolset choice as written: `core` first (it always stays on), then the rest once, in the order given."""
+    chosen = ["core"]
+    for item in toolsets:
+        name = item.strip()
+        if name and name.lower() != "core" and name not in chosen:
+            chosen.append(name)
+    return tuple(chosen)
+
+
+def _apply_toolsets(table: dict[str, Any], adapter: str, chosen: Sequence[str], name: str) -> None:
+    """Rewrite `table`'s toolsets the way `adapter` keeps them; a server with no toolsets setting is refused."""
+    args = table.get("args")
+    stored = [arg for arg in args if isinstance(arg, str)] if isinstance(args, list | tuple) else []
+    if adapter in _ARGS_TOOLSETS or (adapter == "generic-mcp" and _flag_toolsets(stored) is not None):
+        value = ",".join(chosen)
+        rewritten: list[str] = []
+        found = False
+        index = 0
+        while index < len(stored):
+            arg = stored[index]
+            if arg == "--toolsets":
+                rewritten += ["--toolsets", value]
+                found = True
+                index += 2 if index + 1 < len(stored) and not stored[index + 1].startswith("--") else 1
+            elif arg.startswith("--toolsets="):
+                rewritten.append(f"--toolsets={value}")
+                found = True
+                index += 1
+            else:
+                rewritten.append(arg)
+                index += 1
+        if not found:
+            rewritten += ["--toolsets", value]
+        table["args"] = rewritten
+        return
+    if adapter in _FIELD_TOOLSETS:
+        table["toolsets"] = list(chosen)
+        return
+    raise GatewayError(
+        f"server {name!r} ({adapter}) has no toolsets setting: its tools are not chosen by toolsets in harness.toml"
+    )
+
+
 def _server(name: str, section: ServerConfig) -> ServerEntry:
     """A `[servers.<name>]` section for the screens: no value of `env` and no argument is ever copied here (any of
     them may be a credential kept in harness.toml); the names of the set variables and the number of arguments are.
@@ -545,9 +719,11 @@ def _server(name: str, section: ServerConfig) -> ServerEntry:
         env_set=tuple(section.env),
         args_hidden=bool(section.args),
         arg_count=len(section.args),
-        testable=server_probe.attach_refusal(section) is None,
+        testable=section.enabled and server_probe.attach_refusal(section) is None,
         reviewed_edits_only=True,
-        toolsets=tuple(section.toolsets),
+        toolsets=_effective_toolsets(section),
+        toolset_counts=_toolset_counts(section),
+        enabled=section.enabled,
         program=section.product,
         third_party=section.adapter == "generic-mcp",
         state=ConnState.UNCHECKED,  # reading the file tests nothing
@@ -562,10 +738,15 @@ def _provider(section: DecisionProviderConfig | LLMProviderConfig, store: Creden
     """One `[providers.*]` table; whether its key is set comes from `key_status`, which never returns the key."""
     status = key_status(store, section.key_ref) if section.key_ref is not None else "key absent"
     if isinstance(section, DecisionProviderConfig):
-        kind = ProviderKind.TYPESAFE if section.backend == "typesafe" else ProviderKind.OPENAI_COMPATIBLE
+        if section.backend == "typesafe":
+            kind = ProviderKind.TYPESAFE
+        elif section.style == "anthropic":
+            kind = ProviderKind.ANTHROPIC_COMPATIBLE
+        else:
+            kind = ProviderKind.OPENAI_COMPATIBLE
         max_output = None
     else:
-        kind = ProviderKind.OPENAI_COMPATIBLE  # spec 0009 names the OpenAI-compatible style only
+        kind = ProviderKind.ANTHROPIC_COMPATIBLE if section.style == "anthropic" else ProviderKind.OPENAI_COMPATIBLE
         max_output = section.max_output_tokens
     return ProviderView(
         name=section.name,
@@ -800,6 +981,21 @@ def _is_path(raw: Mapping[str, object]) -> bool:
     alternatives = raw.get("anyOf")
     return isinstance(alternatives, list) and any(
         isinstance(item, dict) and item.get("format") == "path" for item in alternatives
+    )
+
+
+def _shadow_suggestions(request: InputRequest) -> tuple[str, ...]:
+    """The texts of the shadow suggestions the engine put on a decision request as read-only evidence."""
+    properties = request.fields_schema.get("properties")
+    if not isinstance(properties, dict):
+        return ()
+    return tuple(
+        str(raw["default"])
+        for raw in properties.values()
+        if isinstance(raw, dict)
+        and raw.get("x-eng-evidence") is True
+        and raw.get("title") == runs.SHADOW_SUGGESTION_LABEL
+        and isinstance(raw.get("default"), str)
     )
 
 
@@ -1244,11 +1440,14 @@ class LinkedGateway(NotLinkedGateway):
     `start_run`, `resume`, `approval`, `input_request`, `answer_approval`, `answer_input` and `sign_off` (items 1 to
     2, the run layer over the exchange), `servers`, `server` and `providers` from `harness.toml` (items 21 and 4)
     with their writes through the harness's own writers: `save_server` (an existing stdio section's command, args
-    and env), `remove_server`, `test_server`, `save_provider` (an existing provider's table), `remove_provider`,
-    `set_key`, `delete_key`, `test_provider`, `assign_role` when the provider already holds the role, and
-    `set_local_only`; `set_server_enabled`, `set_server_secret`, `declare_tool`, `pin_fingerprint`,
-    `set_server_toolsets` and `release_point` refuse in words what the harness does not support, and
-    `set_point_policy` stays not linked, and the shell reads: `profile`, `connection` and `reconnect`,
+    and env), `remove_server`, `test_server`, `set_server_enabled` (the section's `enabled` switch),
+    `set_server_toolsets` (written the way the adapter keeps them), `save_provider` (an existing provider's table),
+    `remove_provider`, `set_key`, `delete_key`, `test_provider`, `assign_role` when the provider already holds the
+    role, and `set_local_only`, plus the decision points' writes (lane 18 D3): `release_point` and
+    `return_to_shadow` (the owner's release in `[decisions.shadow_released]`, verified again at each run) and
+    `set_point_policy` (a stricter-only override in `[decisions.point_policies]`); `set_server_secret`,
+    `declare_tool` and `pin_fingerprint` refuse in words what the harness does not support, and the shell
+    reads: `profile`, `connection` and `reconnect`,
     `decisions` and `settings` from `harness.toml`, `notices` from the open
     requests of readable runs with its read marks and prefs kept in memory here, and `setup_state`; the projects
     (item 20) as folders opened as the workspace, with each project's name and files in its `eng-project.json` and
@@ -1287,13 +1486,13 @@ class LinkedGateway(NotLinkedGateway):
         self._exchange = _Exchange()
         self._attached: dict[tuple[str, str], Path] = {}
         self._skills_store: _WorkspaceSkills | None = None
+        self._tested: dict[str, ServerEntry] = {}  # server name -> its last test in this session
         self._skills_root: Path | None = None  # (request id, field) -> the file saved in the run folder
         self._read_notices: set[str] = set()  # notice ids the engineer marked read in this session
         self._notify_prefs = NotifyPrefs()  # the interface's own prefs, kept in memory until they are stored
         self._offline = False  # the engineer's offline choice (lane 7): kept in memory on this gateway
         # The last test of each server in this session: reading harness.toml tests nothing, so without this the
         # result a test returned would be lost on the next read and the page would still say "not checked".
-        self._tested_servers: dict[str, ServerEntry] = {}
 
     def _config_path(self) -> Path | None:
         try:
@@ -1314,8 +1513,25 @@ class LinkedGateway(NotLinkedGateway):
         return Profile(name=self._harness_config().engine.engineer or "", role="")
 
     def capabilities(self) -> Capabilities:
-        """The harness offers no check-all, no enable switch and no remote servers yet, and records no usage."""
-        return Capabilities(check_all_servers=False, enable_servers=False, remote_servers=False, usage_recorded=False)
+        """The harness offers the enable switch (`enabled` in the section) but no check-all and no remote servers,
+        and records each model call's tokens (lane 22). The decision wire format is built for the OpenAI-compatible
+        style only, so it counts as built when the chosen decision provider speaks that style (none chosen, Anthropic
+        or TypeSafe: not built)."""
+        return Capabilities(
+            check_all_servers=False,
+            enable_servers=True,
+            remote_servers=False,
+            usage_recorded=True,
+            decision_wire_built=self._decision_wire_built(),
+        )
+
+    def _decision_wire_built(self) -> bool:
+        try:
+            chosen = self.decisions().decision_provider
+            kinds = {p.name: p.kind for p in self.providers()}
+        except GatewayError:
+            return False
+        return bool(chosen) and kinds.get(chosen) is ProviderKind.OPENAI_COMPATIBLE
 
     def connection(self) -> ConnectionView:
         """The gateway runs in this process, so the link is the connection: always connected."""
@@ -1330,19 +1546,22 @@ class LinkedGateway(NotLinkedGateway):
         self._offline = offline
 
     def decisions(self) -> DecisionsView:
-        """The provider roles and `local_only` from `harness.toml`; phase 1 runs no model tier (ADR-0025)."""
+        """The provider roles, `local_only` and every shipped point's effective policy from `harness.toml`:
+        the workflow's policy merged with its `[decisions.point_policies]` override (stricter fields only), and
+        its shadow release when one of the point's current version stands there. Phase 1 (ADR-0025)."""
         config = self._harness_config()
         try:
             providers = runs.load_providers(self._services, config)
         except (runs.ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
-        # The decision points' policies are not listed yet.
         return DecisionsView(
             decision_provider=providers.decision.name if providers.decision else "",
             llm_provider=providers.llm.name if providers.llm else "",
             local_only=config.decisions.local_only,
             phase=1,
-            points=(),
+            points=tuple(
+                _point_view(point, base, workflow, config.decisions) for point, base, workflow in _point_catalog()
+            ),
         )
 
     def team(self) -> TeamView:
@@ -1369,10 +1588,40 @@ class LinkedGateway(NotLinkedGateway):
     # interface's own file in the workspace data folder (`about().data_folder` is the workspace root) ---------------
 
     def usage(self, since: datetime | None = None, run_id: str | None = None) -> Sequence[UsageRecord]:
-        """Empty, always: the harness records no model token counts (checked in its providers and journal: only a
-        configured output limit, never a counted usage). The screens say "not recorded" for this empty list via
-        `capabilities().usage_recorded`, never a counted zero."""
-        return ()
+        """One record per model call the journals hold with its tokens: each `decision_made` suggestion that carries
+        the provider's own usage figures (lane 22). A run whose journal cannot be read contributes nothing; a named run
+        that cannot be read is a refusal in the harness's own words. Nothing is estimated: a call without figures is
+        not counted."""
+        try:
+            workspace = runs.open_workspace(self._environ)
+            run_ids = [run_id] if run_id is not None else [item.run_id for item in runs.list_runs(workspace)]
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        records: list[UsageRecord] = []
+        for one_id in run_ids:
+            try:
+                with closing(runs.open_journal(workspace, one_id)) as journal:
+                    events = journal.events()
+            except (
+                runs.RunRefusedError,
+                JournalIntegrityError,
+                runs.ConfigError,
+                runs.ContractError,
+                sqlite3.Error,
+                OSError,
+            ) as exc:
+                if run_id is None:
+                    continue
+                raise GatewayError(str(exc)) from exc
+            for event in events:
+                if event.type is not EventType.DECISION_MADE:
+                    continue
+                at = _when(event.at)
+                if since is not None and at < since:
+                    continue
+                suggestions = getattr(event.payload, "suggestions", [])
+                records.extend(_usage_record(at, one_id, event.path or "", s) for s in suggestions if _counted(s))
+        return tuple(records)
 
     def _costs_path(self) -> Path:
         return Path(self.workspace()) / ".eng-ui" / "costs.json"
@@ -1726,9 +1975,14 @@ class LinkedGateway(NotLinkedGateway):
             if r.kind == "sign_off" and getattr(resolution, "decision", None) == "approve":
                 by = str(getattr(resolution, "by", ""))
                 signed_by, signed_id = (by.split(":", 1)[1] if by.startswith("engineer:") else by), r.request_id
-        inputs = tuple(r.request_id for r in open_requests if r.kind.startswith(_INPUT_KINDS))
-        # The sign-off is an open request too, but it is not also an approval to open: it has its own page, its
-        # own waiting card and its own notice, reached through `awaiting_sign_off` and `sign_off_request`.
+        # A write interrupted by a stop is asked on the run's reconcile card (applied or not), not as a plain question.
+        reconcile = tuple(
+            ReconcileQuestion(step_id=r.request_id, title=r.title, status="unknown")
+            for r in open_requests
+            if r.kind == _IN_FLIGHT
+        )
+        inputs = tuple(r.request_id for r in open_requests if r.kind.startswith(_INPUT_KINDS) and r.kind != _IN_FLIGHT)
+        # The sign-off is an open request too, but not also an approval: it has its own page and waiting card.
         approvals = tuple(
             r.request_id for r in open_requests if r.kind != "sign_off" and not r.kind.startswith(_INPUT_KINDS)
         )
@@ -1756,6 +2010,7 @@ class LinkedGateway(NotLinkedGateway):
                     server=_server_name_for_host_key(step_host_keys[(s.path, s.attempt)], sections)
                     if (s.path, s.attempt) in step_host_keys
                     else "",
+                    workflow=view.workflow,
                 )
                 for s in steps
                 if not s.inserted
@@ -1764,6 +2019,7 @@ class LinkedGateway(NotLinkedGateway):
             harness_mode=view.mode,
             approvals=approvals,
             inputs=inputs,
+            reconcile=reconcile,
             awaiting_sign_off=any(r.kind == "sign_off" for r in open_requests),
             sign_off_request=presented[0] if presented is not None else "",
             sign_off_sha256=presented[1].shown_sha256 if presented is not None else "",
@@ -1974,14 +2230,14 @@ class LinkedGateway(NotLinkedGateway):
             config = load_servers_config(path)
         except ConfigError as exc:
             raise GatewayError(str(exc)) from exc
-        entries: list[ServerEntry] = []
+        shown = []
         for name, section in config.servers.items():
             entry = _server(name, section)
-            tested = self._tested_servers.get(name)
-            if tested is not None:
-                entry = replace(entry, state=tested.state, checked_at=tested.checked_at, error=tested.error)
-            entries.append(entry)
-        return entries
+            last = self._tested.get(name)
+            if last is not None and replace(last, state=entry.state, checked_at=None, error="") == entry:
+                entry = last  # the last test this session, while the section is unchanged
+            shown.append(entry)
+        return shown
 
     def providers(self) -> Sequence[ProviderView]:
         """The `[providers.decision]` and `[providers.llm]` tables, read only; a key's value never reaches here."""
@@ -2086,7 +2342,7 @@ class LinkedGateway(NotLinkedGateway):
 
     def save_server(self, draft: ServerDraft, *, new: bool) -> None:
         """Change an existing stdio server section's command, args and env, or add a new one (`_save_new_server`)."""
-        self._tested_servers.pop(draft.name.strip(), None)  # a changed section must be tested again to claim a state
+        self._tested.pop(draft.name.strip(), None)  # a changed section must be tested again to claim a state
         if draft.transport.remote or draft.headers:
             raise GatewayError("the harness runs stdio servers only (ADR-0038)")
         if new:
@@ -2098,9 +2354,20 @@ class LinkedGateway(NotLinkedGateway):
         if not isinstance(section, Mapping):
             raise GatewayError(f"there is no server section {draft.name!r}")
         listed = section.get("toolsets", [])
-        existing = tuple(listed) if isinstance(listed, list | tuple) else (listed,)
-        if tuple(draft.toolsets) != existing:
-            raise GatewayError(_PROFILE_REFUSAL)
+        field_toolsets = (
+            tuple(item for item in listed if isinstance(item, str))
+            if isinstance(listed, list | tuple)
+            else (str(listed),)
+        )
+        stored_for_toolsets = section.get("args", [])
+        stored_flag = (
+            _flag_toolsets([a for a in stored_for_toolsets if isinstance(a, str)])
+            if isinstance(stored_for_toolsets, list | tuple)
+            else None
+        )
+        existing = stored_flag if stored_flag is not None else field_toolsets
+        chosen_toolsets = _chosen_toolsets(draft.toolsets)
+        toolsets_changed = chosen_toolsets != _chosen_toolsets(existing)
         table = dict(section)
         stored_env = section.get("env", {})
         stored_env = stored_env if isinstance(stored_env, Mapping) else {}
@@ -2128,6 +2395,10 @@ class LinkedGateway(NotLinkedGateway):
             table["command"] = draft.command
         table["args"] = args
         table["env"] = env
+        if toolsets_changed:
+            # The toolsets field is a harness setting, written the way the adapter keeps them; the writer's
+            # validation still refuses what the configuration refuses (for example `plans` on etabs-mcp).
+            _apply_toolsets(table, str(section.get("adapter", "")), chosen_toolsets, draft.name)
         try:
             settings.save_server(current, draft.name, table)
         except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
@@ -2202,15 +2473,19 @@ class LinkedGateway(NotLinkedGateway):
     def remove_server(self, name: str) -> None:
         """Remove the `[servers.<name>]` section through the harness's own writer."""
         current = self._read_settings()
-        self._tested_servers.pop(name, None)
+        self._tested.pop(name, None)
         try:
             settings.remove_server(current, name)
         except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
 
     def set_server_enabled(self, name: str, enabled: bool) -> None:
-        """Refused: the harness has no switch to disable a server section; removing the section is the switch."""
-        raise GatewayError("the harness has no switch to disable a server section: remove it instead")
+        """Switch the section on or off through the harness's own writer (`enabled` key; on removes it)."""
+        current = self._read_settings()
+        try:
+            settings.save_server_enabled(current, name, enabled)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
 
     def set_server_secret(self, name: str, variable: str, value: str) -> None:
         """Refused: server secrets are not supported yet; the harness reads server variables from the file only."""
@@ -2223,8 +2498,13 @@ class LinkedGateway(NotLinkedGateway):
         raise GatewayError(_PROFILE_REFUSAL)
 
     def set_server_toolsets(self, name: str, toolsets: Sequence[str]) -> None:
-        """Refused: a server's toolsets live in its profile file, so changing them is a reviewed edit there."""
-        raise GatewayError(_PROFILE_REFUSAL)
+        """Write the section's toolsets through the harness's own writer, the way its adapter keeps them;
+        `core` always stays on, and a server with no toolsets setting is refused in words."""
+        current = self._read_settings()
+        try:
+            settings.save_server_toolsets(current, name, tuple(toolsets))
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
 
     def pin_fingerprint(self, name: str) -> None:
         """Refused: a new fingerprint pin is a reviewed edit to the profile file, never written from here."""
@@ -2242,6 +2522,8 @@ class LinkedGateway(NotLinkedGateway):
         section = config.servers.get(name)
         if section is None:
             raise GatewayError(f"there is no server section {name!r}")
+        if not section.enabled:
+            raise GatewayError(f"server {name!r} is switched off (enabled = false); switch it on to test it")
         if (refusal := server_probe.attach_refusal(section)) is not None:
             raise GatewayError(refusal)
         try:
@@ -2255,19 +2537,15 @@ class LinkedGateway(NotLinkedGateway):
         except (ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
         connected = bool(probe.roles) and all(role.tools and not role.drifted for role in probe.roles)
-        error = (
-            ""
-            if connected
-            else next((role.detail for role in probe.roles if role.detail), "") or "the server did not answer"
-        )
-        tested_entry = replace(
+        error = "" if connected else next((role.detail for role in probe.roles if role.detail), "")
+        tested = replace(
             _server(name, section),
             state=ConnState.CONNECTED if connected else ConnState.ERROR,
             checked_at=datetime.now(UTC),
             error=error,
         )
-        self._tested_servers[name] = tested_entry  # kept: servers() re-reads the file, which tests nothing
-        return tested_entry
+        self._tested[name] = tested  # shown by servers() for the rest of this session; a later edit resets it
+        return tested
 
     def set_key(self, provider: str, key: str) -> None:
         """Store a provider's key in the credential store under its `key_ref`; the key itself never reaches a screen."""
@@ -2296,11 +2574,6 @@ class LinkedGateway(NotLinkedGateway):
         (a TypeSafe provider is always the decision model); the harness holds one provider per role, so a taken role
         is refused in words. Its key is stored by `set_key` under a `key_ref` named after the provider.
         """
-        if draft.kind is ProviderKind.ANTHROPIC_COMPATIBLE:
-            raise GatewayError(
-                "the harness speaks the OpenAI-compatible style only: choose it, with the provider's OpenAI-compatible "
-                "address (Anthropic serves one at https://api.anthropic.com/v1/)"
-            )
         if new:
             self._add_provider(draft)
             return
@@ -2319,6 +2592,10 @@ class LinkedGateway(NotLinkedGateway):
         if role == "llm" and draft.max_output_tokens is not None:
             table["max_output_tokens"] = draft.max_output_tokens
         table["local"] = draft.local
+        if draft.kind is ProviderKind.ANTHROPIC_COMPATIBLE:
+            table["style"] = "anthropic"
+        elif draft.kind is ProviderKind.OPENAI_COMPATIBLE and "style" in table:
+            table["style"] = "openai"
         if role == "decision" and draft.kind is ProviderKind.TYPESAFE:
             table["backend"] = "typesafe"
         try:
@@ -2359,6 +2636,8 @@ class LinkedGateway(NotLinkedGateway):
             table["max_output_tokens"] = draft.max_output_tokens
         elif draft.kind is ProviderKind.TYPESAFE:
             table["backend"] = "typesafe"
+        if draft.kind is ProviderKind.ANTHROPIC_COMPATIBLE:
+            table["style"] = "anthropic"
         current = self._read_settings()
         try:
             settings.save_provider(current, role, table)
@@ -2464,9 +2743,55 @@ class LinkedGateway(NotLinkedGateway):
         except (settings.SettingsRefusedError, settings.SettingsConflictError) as exc:
             raise GatewayError(str(exc)) from exc
 
+    def _catalog_point(self, name: str) -> tuple[DecisionPoint, DecisionPolicy, str]:
+        """The shipped point called `name` with its workflow policy; unknown names are refused in words."""
+        for row in _point_catalog():
+            if row[0].name == name:
+                return row
+        raise GatewayError(f"no decision point {name}")
+
+    def set_point_policy(self, policy: PointPolicy) -> None:
+        """Write the point's stricter-only override through the harness's own writer: the screen's effective
+        policy over the workflow's base, refused in words when any field would loosen it."""
+        point, base, _workflow = self._catalog_point(policy.point)
+        if not 0.85 <= policy.min_confidence <= 1.0:
+            raise GatewayError("minimum confidence: from 0.85 to 1.0; it can be raised, never lowered (12 section 6)")
+        if policy.timeout_ms_model < 1 or policy.timeout_ms_llm < 1:
+            raise GatewayError("timeouts: 1 millisecond or more")
+        override = PointPolicyOverride(
+            model=policy.model,
+            llm=policy.llm,
+            min_confidence=policy.min_confidence,
+            timeout_ms_model=policy.timeout_ms_model,
+            timeout_ms_llm=policy.timeout_ms_llm,
+            require_engineer=policy.require_engineer,
+        )
+        current = self._read_settings()
+        try:
+            settings.save_point_policy(current, point.name, override, base)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
     def release_point(self, point: str, record: str) -> None:
-        """Refused: no release exists in phase 1 (spec 0005), so there is no release record to write."""
-        raise GatewayError("no release exists in phase 1 (spec 0005)")
+        """Release the point from shadow mode through the harness's own writer (basis `owner`, the engineer's
+        written record at the point's current version); a blank record is refused in words."""
+        found, _base, _workflow = self._catalog_point(point)
+        if not record.strip():
+            raise GatewayError("write why this point may leave shadow mode: the record is kept with the release")
+        current = self._read_settings()
+        try:
+            settings.save_shadow_release(current, found.name, found.version, record)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def return_to_shadow(self, point: str) -> None:
+        """Return the point to shadow mode through the harness's own writer: its release entry is removed."""
+        found, _base, _workflow = self._catalog_point(point)
+        current = self._read_settings()
+        try:
+            settings.remove_shadow_release(current, found.name)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
 
     def workspace(self) -> str:
         try:
@@ -2566,6 +2891,38 @@ class LinkedGateway(NotLinkedGateway):
         itself then runs in the worker (an approval or a data request without an answer holds it there, a stop
         pauses it), and the screens answer it through the exchange.
         """
+        workspace, config, request = self._checked_start(workflow_id, template_id, model_file, mode, basis)
+        run_id = runs.new_run_id(self._services)
+        self._exchange.set_confirmed(run_id, tuple(confirmed))
+
+        def work(ports: EngineerPorts) -> None:
+            runs.start_run(
+                self._services, config, workspace, request, ports, run_id=run_id, wait=True, report=self._report
+            )
+
+        return self._started(run_id, workspace, config, work)
+
+    def start_refusal(
+        self,
+        workflow_id: str,
+        template_id: str,
+        model_file: str,
+        mode: PermissionMode,
+        basis: dict[str, str],
+        confirmed: Sequence[str],
+    ) -> str:
+        """The harness's own refusal of this start in words (`runs.check_start` and the checks before it), or ""
+        when it would accept it; nothing is created."""
+        try:
+            self._checked_start(workflow_id, template_id, model_file, mode, basis)
+        except GatewayError as exc:
+            return str(exc)
+        return ""
+
+    def _checked_start(
+        self, workflow_id: str, template_id: str, model_file: str, mode: PermissionMode, basis: dict[str, str]
+    ) -> tuple[Any, Any, StartRequest]:
+        """Every refusal a start can meet, raised as `GatewayError`: the workspace, config, request and its checks."""
         try:
             workspace = runs.open_workspace(self._environ)
             config = runs.load_config(runs.resolve_config_path(None, self._environ, workspace.root))
@@ -2588,14 +2945,10 @@ class LinkedGateway(NotLinkedGateway):
             runs.check_start(self._services, config, workspace, request)
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError, TemplateInvalid, BasisInvalid) as exc:
             raise GatewayError(str(exc)) from exc
-        run_id = runs.new_run_id(self._services)
-        self._exchange.set_confirmed(run_id, tuple(confirmed))
+        return workspace, config, request
 
-        def work(ports: EngineerPorts) -> None:
-            runs.start_run(
-                self._services, config, workspace, request, ports, run_id=run_id, wait=True, report=self._report
-            )
-
+    def _started(self, run_id: str, workspace: Any, config: Any, work: Callable[[EngineerPorts], object]) -> str:
+        """Launch `work` for `run_id` and return once its journal can be read, or raise the worker's error."""
         thread = self._launch(run_id, config.engine.engineer, work)
 
         def journal_exists() -> bool:
@@ -2693,6 +3046,7 @@ class LinkedGateway(NotLinkedGateway):
             step_id="",
             asked_by=request.kind,
             shown_sha256=answers.answer_sha256(request),  # what the ask card shows; an answer quotes it
+            suggestions=_shadow_suggestions(request),
         )
 
     def answer_approval(self, request_id: str, *, shown_sha256: str, approve: bool, reason: str, engineer: str) -> None:
@@ -2770,12 +3124,23 @@ class LinkedGateway(NotLinkedGateway):
         self.request_stop(run_id, StopMode.PAUSE)
 
     def answer_reconcile(self, run_id: str, step_id: str, *, applied: bool, engineer: str) -> None:
-        """Refused in words: the harness asks whether an interrupted write reached the model as an input request, so
-        it is answered on its ask card, bound to the question as it was shown."""
-        raise GatewayError(
-            "answer whether the write reached the model on its question card: the harness asks it there, "
-            "bound to what you were shown"
-        )
+        """Answer the engine's question whether an interrupted write reached the model (lane 22): `step_id` is the
+        `engine.in_flight` request the reconcile card showed; the answer is the engineer's `applied` or `not_applied`,
+        bound to that request as presented, and the run takes it when it resumes."""
+        presented = self._exchange.presented_input(step_id)
+        if presented is None or presented[0] != run_id or presented[1].kind != _IN_FLIGHT:
+            raise GatewayError(
+                f"no open question about an interrupted write {step_id}: resume the run to show it again"
+            )
+        request = presented[1]
+        outcome = "applied" if applied else "not_applied"
+        try:
+            answer = answers.choice_answer(
+                request, shown_sha256=answers.answer_sha256(request), choices={"outcome": outcome}, by=engineer
+            )
+        except answers.AnswerRefusedError as exc:
+            raise GatewayError(str(exc)) from exc
+        self._exchange.store_answer(step_id, answer)
 
     def restore_revision(self, run_id: str, revision: int, engineer: str) -> None:
         """Refused in words for v1: putting a saved revision back writes the model file, and the harness has no

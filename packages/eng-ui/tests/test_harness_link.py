@@ -14,6 +14,7 @@ from eng_harness import doctor, runs
 from eng_harness.block import WorkflowDef, discover
 from eng_harness.decisions.interfaces import ProviderError, ProviderErrorCode
 from eng_harness.journal import EventType, JournalWriter
+from eng_harness.ports import InputRequest
 from eng_harness.providers import key_status
 from eng_harness.servers import load_servers_config
 from eng_harness.templates import TemplateRepository
@@ -31,7 +32,7 @@ from eng_ui.gateway import (
     Transport,
 )
 from eng_ui.gateways import select_gateway
-from eng_ui.harness_link import LinkedGateway
+from eng_ui.harness_link import LinkedGateway, _input_fields, _shadow_suggestions
 from eng_ui.hosts import Found
 
 
@@ -62,9 +63,9 @@ def test_workflows_come_from_the_shipped_registry() -> None:
 
 def test_what_is_not_linked_yet_says_so() -> None:
     gw = LinkedGateway()
-    assert gw.usage() == ()  # lane 7: empty, and the screens say "not recorded" (capabilities().usage_recorded)
-    # answer_reconcile is linked as a refusal in words (the harness asks it on the question card)
-    with pytest.raises(GatewayError, match=r"question card"):
+    assert gw.usage() == ()  # no run made a model call here; the harness records the tokens of each call (lane 22)
+    # answer_reconcile is linked (lane 22): with no open question about an interrupted write it is refused in words
+    with pytest.raises(GatewayError, match=r"interrupted write"):
         gw.answer_reconcile("run-1", "s1", applied=True, engineer="eng")
 
 
@@ -452,3 +453,34 @@ def test_doctor_is_the_harness_doctor_without_starting_servers(tmp_path: Path) -
 def test_checking_every_server_at_once_is_refused_in_words(tmp_path: Path) -> None:
     with pytest.raises(GatewayError, match=r"one at a time"):
         LinkedGateway(_workspace(tmp_path, SERVERS_TOML)).check_servers()
+
+
+# ---- lane 22 ----
+SHADOW = "accept (accept); confidence 0.82; by openrouter"
+
+
+def _request() -> InputRequest:
+    evidence = {"type": "string", "readOnly": True, "x-eng-evidence": True}
+    schema = {
+        "type": "object",
+        "x-eng-input": "choice",
+        "properties": {
+            "req": {"type": "string", "title": "Review the footing design", "enum": ["accept", "reject"]},
+            "req_0": {**evidence, "title": "Counts", "default": "PASSED 3", "maxLength": 8},
+            "req_shadow_0": {**evidence, "title": runs.SHADOW_SUGGESTION_LABEL, "default": SHADOW, "maxLength": 50},
+        },
+        "required": ["req"],
+    }
+    return InputRequest.model_validate(
+        {
+            "request_id": "dec_1", "kind": "engine.decision", "title": "Review", "fields_schema": schema,
+        }
+    )  # fmt: skip
+
+
+def test_only_the_shadow_suggestions_are_copied_and_they_are_never_a_field() -> None:
+    request = _request()
+    assert _shadow_suggestions(request) == (SHADOW,)
+    fields = _input_fields(request)
+    assert [f.name for f in fields] == ["req"]
+    assert fields[0].suggested == ""  # nothing is chosen for the engineer

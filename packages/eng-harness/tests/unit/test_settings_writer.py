@@ -18,6 +18,7 @@ import pytest
 from eng_harness import settings
 from eng_harness._toml import TomlValueError, dumps
 from eng_harness.cli._config import load_config
+from eng_harness.decisions._policy import DecisionPolicy, ShadowRelease
 
 ORIGINAL = """# The engineer's own file, with comments.
 [engine]
@@ -79,6 +80,89 @@ def test_a_server_is_written_validated_and_every_other_section_kept(tmp_path: Pa
     assert after.data == written
     assert load_config(path).servers["test"]["adapter"] == "generic-mcp"  # the harness reads its own result
     assert path.read_text(encoding="utf-8").startswith(settings.MARKER)
+
+
+def test_a_server_can_be_switched_off_and_on_by_removing_the_key(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    settings.save_server(settings.read_settings(path), "test", _server())
+    off = settings.save_server_enabled(settings.read_settings(path), "test", False)
+    assert _sections(path)["servers"]["test"]["enabled"] is False  # the switch is in the engineer's file
+    assert off.data["servers"]["test"]["enabled"] is False
+    assert load_config(path).servers["test"]["enabled"] is False  # the harness reads its own result
+    assert (path.with_name("harness.toml.bak")).is_file()  # kept as for every other setting
+    settings.save_server_enabled(settings.read_settings(path), "test", True)
+    assert "enabled" not in _sections(path)["servers"]["test"]  # on is the default: no `enabled = true` written
+    with pytest.raises(settings.SettingsRefusedError, match="no server section"):
+        settings.save_server_enabled(settings.read_settings(path), "nope", False)
+    with pytest.raises(settings.SettingsRefusedError, match="enabled"):
+        settings.save_server(settings.read_settings(path), "test", _server() | {"enabled": "false"})
+
+
+_ETABS_TOML = """
+[servers.etabs_mcp]
+adapter = "etabs-mcp"
+command = "/opt/etabs-mcp"
+args = ["serve", "--toolsets", "core,read", "--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"]
+audit_log = false
+client_grace_s = 15
+host_key = "etabs_mcp"
+
+[servers.etabs_mcp.build]
+server_commit = "0000000000000000000000000000000000000000"
+uv_lock_sha256 = "1111111111111111111111111111111111111111111111111111111111111111"
+version = "1.2"
+
+[servers.etabs_mcp.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 30
+"""
+
+_REVIT_MCP_TOML = """
+[servers.revit_mcp]
+adapter = "revit-mcp"
+command = "/opt/revit-mcp"
+args = ["--timeout-fast", "10", "--timeout-normal", "60", "--timeout-long", "7200"]
+toolsets = ["core", "read"]
+audit_log = false
+checkout = "/opt/revit-mcp-checkout"
+client_grace_s = 15
+host_key = "revit_mcp"
+
+[servers.revit_mcp.build]
+server_commit = "0000000000000000000000000000000000000000"
+uv_lock_sha256 = "1111111111111111111111111111111111111111111111111111111111111111"
+version = "1.2"
+
+[servers.revit_mcp.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 30
+"""
+
+
+def test_toolsets_are_written_into_the_etabs_args_and_core_always_stays(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws", _ETABS_TOML)
+    settings.save_server_toolsets(settings.read_settings(path), "etabs_mcp", ["loads", "read"])
+    args = load_config(path).servers["etabs_mcp"]["args"]
+    assert "core,loads,read" in args  # core first, although the choice did not name it
+    assert args[args.index("--toolsets") + 1] == "core,loads,read"
+    with pytest.raises(settings.SettingsRefusedError, match="plans"):
+        settings.save_server_toolsets(settings.read_settings(path), "etabs_mcp", ["core", "plans"])
+    assert load_config(path).servers["etabs_mcp"]["args"] == args  # the refusal wrote nothing
+
+
+def test_toolsets_are_written_into_the_toolsets_field_of_a_field_adapter(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws", _REVIT_MCP_TOML)
+    settings.save_server_toolsets(settings.read_settings(path), "revit_mcp", ["structure_read"])
+    assert load_config(path).servers["revit_mcp"]["toolsets"] == ["core", "structure_read"]
+
+
+def test_toolsets_of_a_server_without_them_are_refused_in_words(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    settings.save_server(settings.read_settings(path), "test", _server())  # generic-mcp, no --toolsets in args
+    with pytest.raises(settings.SettingsRefusedError, match="has no toolsets setting"):
+        settings.save_server_toolsets(settings.read_settings(path), "test", ["read"])
+    with pytest.raises(settings.SettingsRefusedError, match="no server section"):
+        settings.save_server_toolsets(settings.read_settings(path), "nope", ["read"])
 
 
 def test_the_engineers_file_is_kept_once_as_orig_and_each_previous_file_as_bak(tmp_path: Path) -> None:
@@ -157,6 +241,55 @@ def test_model_servers_round_trip_and_name_a_real_section(tmp_path: Path) -> Non
     settings.remove_server(current, "test")
     assert "servers" not in _sections(path)
     assert "model_servers" not in _sections(path)
+
+
+def test_a_shadow_release_is_written_read_back_and_removed(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    written = settings.save_shadow_release(settings.read_settings(path), "pick_action", 2, " owner review ")
+    release = load_config(path).decisions.shadow_released["pick_action"]  # the harness reads its own result
+    assert release == ShadowRelease(point_version=2, basis="owner", record="owner review")
+    assert written.data["decisions"]["shadow_released"] == {
+        "pick_action": {"point_version": 2, "basis": "owner", "record": "owner review"}
+    }
+    settings.remove_shadow_release(settings.read_settings(path), "pick_action")
+    assert _sections(path)["decisions"] == {"max_options": 16}  # return to shadow removes only the release
+    with pytest.raises(settings.SettingsRefusedError, match="already in shadow"):
+        settings.remove_shadow_release(settings.read_settings(path), "pick_action")
+
+
+def test_a_blank_release_record_is_refused_in_words_and_nothing_is_written(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    with pytest.raises(settings.SettingsRefusedError, match="write why this point may leave shadow mode"):
+        settings.save_shadow_release(settings.read_settings(path), "pick_action", 1, "  ")
+    assert path.read_text(encoding="utf-8") == ORIGINAL
+
+
+def test_a_stricter_point_policy_is_written_and_a_looser_one_refused(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    base = DecisionPolicy(model=True, llm=False, min_confidence=0.9, require_engineer=False)
+    current = settings.save_point_policy(
+        settings.read_settings(path),
+        "pick_action",
+        {"model": False, "min_confidence": 0.95, "require_engineer": True, "timeout_ms_llm": 5000},
+        base,
+    )
+    override = load_config(path).decisions.point_policies["pick_action"]  # read back by the harness
+    assert (override.model, override.llm, override.min_confidence, override.require_engineer) == (
+        False,
+        None,
+        0.95,
+        True,
+    )
+    assert (override.timeout_ms_model, override.timeout_ms_llm) == (None, 5000)
+    with pytest.raises(settings.SettingsRefusedError, match="loosens llm"):
+        settings.save_point_policy(current, "pick_action", {"llm": True}, base)
+    with pytest.raises(settings.SettingsRefusedError, match="loosens min_confidence"):
+        settings.save_point_policy(current, "pick_action", {"min_confidence": 0.85}, base)
+    with pytest.raises(settings.SettingsRefusedError, match="invalid point policy override"):
+        settings.save_point_policy(current, "pick_action", {"min_confidence": 0.5}, base)
+    assert load_config(path).decisions.point_policies["pick_action"].min_confidence == 0.95  # refusals wrote nothing
+    settings.save_point_policy(settings.read_settings(path), "pick_action", {}, base)
+    assert "point_policies" not in _sections(path)["decisions"]  # an empty override removes the entry
 
 
 def test_a_non_ascii_path_and_a_missing_file(tmp_path: Path) -> None:

@@ -42,6 +42,7 @@ says why; the engine's own refusals (`eng_harness.errors.RunRefused`, `RunLocked
 
 from eng_contract.errors import ContractError
 
+from eng_harness._step_titles import StepTitle, step_title
 from eng_harness.cli import CliDeps
 from eng_harness.cli._config import HarnessConfig, load_config, resolve_config_path
 from eng_harness.cli._control import StopOrigin, StopRequest
@@ -89,10 +90,12 @@ from eng_harness.cli._runlayer import (
 )
 from eng_harness.cli._wiring import RunIdCell, open_workspace
 from eng_harness.engine import PermissionMode, RunOutcome, RunStatus
+from eng_harness.engine._decide import SHADOW_LABEL as SHADOW_SUGGESTION_LABEL
 from eng_harness.ports import RunClass
 from eng_harness.servers import ConfigError
 
 __all__ = [
+    "SHADOW_SUGGESTION_LABEL",
     "ConfigError",
     "ContractError",
     "EngineerPorts",
@@ -112,6 +115,7 @@ __all__ = [
     "RunServices",
     "RunStatus",
     "StartRequest",
+    "StepTitle",
     "StopOrigin",
     "StopOutcome",
     "StopRequest",
@@ -145,6 +149,7 @@ __all__ = [
     "resume_run",
     "run_folder",
     "start_run",
+    "step_title",
     "wait_stopped",
     "workflow_for_start",
 ]

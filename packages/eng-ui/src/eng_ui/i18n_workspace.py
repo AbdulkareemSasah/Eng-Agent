@@ -141,7 +141,7 @@ WORKSPACE_LABELS: dict[str, dict[Lang, str]] = {
         "The engine this interface drives: workflows, decisions, the journal and approvals",
     ),
     "eco.part.structural-codes": _l(
-        "بنود الكود وقواعد الفحص التي تعتمد عليها سير العمل", "Code clauses and check rules the workflows rely on"
+        "بنود الكود وقواعد التحقق التي يعتمد عليها سير العمل", "Code clauses and check rules the workflows rely on"
     ),
     "eco.part.etabs-mcp": _l(
         "يقود ETABS: النموذج والأحمال والتحليل والنتائج", "Drives ETABS: model, loads, analysis, results"
@@ -154,7 +154,7 @@ WORKSPACE_LABELS: dict[str, dict[Lang, str]] = {
         "يقود Revit: العناصر الإنشائية والمخططات والجداول", "Drives Revit: structural elements, views and schedules"
     ),
     "eco.part.idea-statica-mcp": _l(
-        "يقود IDEA StatiCa: الوصلات وفحصها", "Drives IDEA StatiCa: connections and their checks"
+        "يقود IDEA StatiCa: الوصلات والتحقق منها", "Drives IDEA StatiCa: connections and their checks"
     ),
     "eco.part.dxf-mcp": _l(
         "يقرأ ملفات DXF ويكتبها: الطبقات والعناصر والمخططات", "Reads and writes DXF files: layers, entities and plans"
@@ -203,7 +203,7 @@ WORKSPACE_LABELS: dict[str, dict[Lang, str]] = {
     "palette.kind.tool": _l("أداة", "Tool"),
     "palette.kind.skill": _l("مهارة", "Skill"),
     "palette.kind.workflow": _l("سير عمل", "Workflow"),
-    "palette.kind.provider": _l("مزود", "Provider"),
+    "palette.kind.provider": _l("مزوّد", "Provider"),
     # logs and diagnostics
     "logs.title": _l("السجلات", "Logs"),
     "logs.subtitle": _l(
@@ -253,7 +253,7 @@ WORKSPACE_LABELS: dict[str, dict[Lang, str]] = {
     "settings.export": _l("احفظ الإعدادات في ملف", "Save settings to a file"),
     "settings.import": _l("حمّل الإعدادات من ملف JSON", "Load settings from a JSON file"),
     "settings.import_hint": _l(
-        "تُضاف الخوادم والمزودون غير الموجودين وتُحدَّث الموجودة. المفاتيح والقيم السرية تُدخلها بنفسك بعد ذلك",
+        "تُضاف الخوادم والمزوّدون غير الموجودين وتُحدَّث الموجودة. المفاتيح والقيم السرية تُدخلها بنفسك بعد ذلك",
         "Missing servers and providers are added and existing ones updated. You enter keys and secret values "
         "yourself afterwards",
     ),
@@ -262,7 +262,7 @@ WORKSPACE_LABELS: dict[str, dict[Lang, str]] = {
     "settings.offline": _l("العمل دون إنترنت", "Working offline"),
     "settings.offline_switch": _l("دون إنترنت", "Offline"),
     "settings.offline_hint": _l(
-        "تستعمل التشغيلات المزودين والخوادم المحلية فقط، ولا يُتصل بأي عنوان خارج الجهاز",
+        "تستعمل التشغيلات المزوّدين والخوادم المحلية فقط، ولا يُتصل بأي عنوان خارج الجهاز",
         "Runs use local providers and servers only, and nothing outside this computer is reached",
     ),
     # the link to the harness
@@ -271,7 +271,7 @@ WORKSPACE_LABELS: dict[str, dict[Lang, str]] = {
     "link.back": _l("عاد الاتصال بالمحرك", "The harness is reachable again"),
     "link.still_lost": _l("ما زال المحرك لا يصل", "The harness is still not reachable"),
     "link.offline": _l(
-        "تعمل دون إنترنت: المزودون والخوادم البعيدة متوقفة", "Working offline: remote providers and servers are off"
+        "تعمل دون إنترنت: المزوّدون والخوادم البعيدة متوقفة", "Working offline: remote providers and servers are off"
     ),
     "link.go_online": _l("عُد للاتصال", "Go online"),
     "link.simulate": _l("جرّب انقطاع المحرك", "Try a lost harness"),

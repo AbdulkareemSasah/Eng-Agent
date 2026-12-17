@@ -13,7 +13,7 @@ from nicegui import ui
 
 from eng_ui.context import UiContext
 from eng_ui.engineering import TeamPreset
-from eng_ui.gateway import ROLE_KINDS, GatewayError, PointPolicy, ProviderRole
+from eng_ui.gateway import ROLE_KINDS, GatewayError, PointPolicy, ProviderKind, ProviderRole, ProviderView
 from eng_ui.screens._common import (
     act,
     badge,
@@ -43,6 +43,20 @@ def _role_picker(ctx: UiContext, role: ProviderRole, current: str, refresh: Call
             value=current if current in options else "",
             on_change=lambda e: act(ctx, lambda: gw.assign_role(role, str(e.value or "")), refresh, revert=True),
         ).props("outlined dense").classes("w-full").mark(f"role-{role.value}")
+        if role is ProviderRole.DECISION and current:
+            _decision_status(ctx, next((p for p in gw.providers() if p.name == current), None))
+
+
+def _decision_status(ctx: UiContext, provider: ProviderView | None) -> None:
+    """How the chosen decision model answers: in shadow over the OpenAI-compatible style, with the last provider check;
+    for any other style the wire format is not built yet, so it does not answer."""
+    if provider is None:
+        return
+    if provider.kind is ProviderKind.OPENAI_COMPATIBLE:
+        text = ctx.tr("role.decision_shadow", state=ctx.tr(f"conn.{provider.state.value}"))
+    else:
+        text = ctx.tr("role.decision_not_built", kind=ctx.tr(f"kind.{provider.kind.value}"))
+    ui.label(text).classes("eng-small eng-muted").mark("role-decision-status")
 
 
 def _point_card(ctx: UiContext, point: PointPolicy, refresh: Callable[[], object]) -> None:
@@ -55,15 +69,30 @@ def _point_card(ctx: UiContext, point: PointPolicy, refresh: Callable[[], object
                 badge(ctx.tr("decisions.shadow"), "waiting")
             else:
                 badge(ctx.tr("decisions.released"), "ok")
+        # The controls only offer the stricter choices (lane 18 D3): a tier that is off cannot be turned on, the
+        # engineer once required cannot be un-required, and the confidence floor is the effective policy's own.
         with ui.row().classes("w-full items-center gap-4"):
             model = ui.switch(ctx.tr("tier.model"), value=point.model).mark(f"model-{point.point}")
+            if not point.model:
+                model.disable()
             llm = ui.switch(ctx.tr("tier.llm"), value=point.llm).mark(f"llm-{point.point}")
+            if not point.llm:
+                llm.disable()
             engineer = ui.switch(ctx.tr("decisions.require_engineer"), value=point.require_engineer).mark(
                 f"engineer-{point.point}"
             )
+            if point.require_engineer:
+                engineer.disable()
+        ui.label(ctx.tr("decisions.stricter_hint")).classes("eng-small eng-subtle w-full")
         with ui.row().classes("w-full gap-3 no-wrap"):
             confidence = (
-                ui.number(ctx.tr("decisions.min_confidence"), value=point.min_confidence, min=0.85, max=1.0, step=0.01)
+                ui.number(
+                    ctx.tr("decisions.min_confidence"),
+                    value=point.min_confidence,
+                    min=point.min_confidence,
+                    max=1.0,
+                    step=0.01,
+                )
                 .props("outlined dense")
                 .classes("col")
                 .mark(f"confidence-{point.point}")
@@ -132,6 +161,7 @@ def _point_card(ctx: UiContext, point: PointPolicy, refresh: Callable[[], object
                 for reason in ev.reasons:
                     badge(ctx.tr(f"reason.{reason}"), "idle")
         if point.shadow:
+            ui.label(ctx.tr("decisions.shadow_suggestion")).classes("eng-small eng-muted w-full")
             with ui.row().classes("w-full items-start gap-2 no-wrap"):
                 record = (
                     ui.input(ctx.tr("decisions.record"))

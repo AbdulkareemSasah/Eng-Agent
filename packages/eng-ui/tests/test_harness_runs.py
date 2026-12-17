@@ -231,3 +231,32 @@ def test_the_report_is_the_file_the_harness_wrote_and_its_absence_is_said(tmp_pa
     assert gw.report_html(run_id) == written
     with pytest.raises(GatewayError):
         gw.report_html("run_01ARZ3NDEKTSV4RRFFQ69G5FAV")
+
+
+def test_each_step_carries_the_workflow_title_in_both_languages_copied_from_the_harness(tmp_path: Path) -> None:
+    """A step the workflow titles shows its title (spec: copied from `runs.step_title`, never generated); the screen
+    shows the one for the interface's language, falls back to the other, then to the step identifier."""
+    from eng_ui.context import UiContext
+    from eng_ui.gateway import StepView
+    from eng_ui.screens.run_view import step_name
+
+    gw, _ = _gateway(tmp_path, ["approval"])
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    waiting = _until(gw, run_id, lambda d: bool(d.approvals))
+    approval = gw.approval(waiting.approvals[0])
+    assert approval is not None
+    gw.answer_approval(
+        approval.request_id, shown_sha256=approval.shown_sha256, approve=True, reason="", engineer=ENGINEER
+    )  # an approval step is journaled once it is answered
+    detail = _until(gw, run_id, lambda d: any(step.title == "change_set" for step in d.steps))
+    (approve,) = [step for step in detail.steps if step.title == "change_set"]
+    expected = runs.step_title(KIT_WORKFLOW, "approve", "change_set")
+    assert expected is not None
+    assert (approve.title_en, approve.title_ar) == (expected.en, expected.ar)
+    ar = UiContext(gateway=gw, lang="ar")
+    en = UiContext(gateway=gw, lang="en")
+    assert (step_name(ar, approve), step_name(en, approve)) == (expected.ar, expected.en)
+    english_only = StepView("s1", "change_set", approve.state, title_en="Approve")
+    assert step_name(ar, english_only) == "Approve"  # the other language before the identifier
+    untitled = StepView("s2", "some_tool", approve.state)
+    assert step_name(en, untitled) == "some_tool"

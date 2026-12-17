@@ -16,9 +16,11 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 from pydantic_ai.models import ModelRequestParameters
+from pydantic_ai.models.anthropic import AnthropicModel, AnthropicModelSettings
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
 from pydantic_ai.output import ToolOutput
 from pydantic_ai.profiles.openai import OpenAIModelProfile
+from pydantic_ai.providers.anthropic import AnthropicProvider
 from pydantic_ai.providers.openai_compatible import OpenAICompatibleProvider
 from pydantic_ai.settings import ModelSettings
 
@@ -68,6 +70,27 @@ class _ClientBoundChatModel(OpenAIChatModel):
         raise ProviderError(ProviderErrorCode.BAD_RESPONSE)
 
 
+class _ClientBoundAnthropicModel(AnthropicModel):
+    """Use the configured client without enabling PydanticAI's process-wide request switch."""
+
+    @override
+    async def request(
+        self,
+        messages: list[ModelMessage],
+        model_settings: ModelSettings | None,
+        model_request_parameters: ModelRequestParameters,
+    ) -> ModelResponse:
+        settings, parameters = self.prepare_request(model_settings, model_request_parameters)
+        anthropic_settings = cast(AnthropicModelSettings, settings or {})
+        try:
+            # The pinned AnthropicModel's non-streaming path, scoped to this private model instance.
+            response = await self._messages_create(messages, False, anthropic_settings, parameters)
+            return await self._finish_response(response, messages, anthropic_settings, parameters)
+        except AttributeError, IndexError, KeyError, OverflowError, TypeError, ValueError, UnexpectedModelBehavior:
+            pass  # A malformed SDK response can contain arbitrary remote text.
+        raise ProviderError(ProviderErrorCode.BAD_RESPONSE)
+
+
 def _tool_output(request: ProviderRequest) -> ToolOutput[BaseModel]:
     """The strict tool output PydanticAI uses for this request (spec section 4.7; AC23)."""
 
@@ -81,6 +104,21 @@ def _model_messages(messages: Sequence[PromptMessage]) -> list[ModelMessage]:
         SystemPromptPart(content=text) if role == "system" else UserPromptPart(content=text) for role, text in messages
     ]
     return [ModelRequest(parts=parts)]
+
+
+def _wrapped_code(error: BaseException) -> ProviderErrorCode | None:
+    """The code of a `ProviderError` an SDK wrapped as its own connection or API error, if any.
+
+    Only the code is taken; the wrapped error and its frames are dropped, as in the direct case above.
+    """
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, ProviderError):
+            return current.code
+        current = current.__cause__ or current.__context__
+    return None
 
 
 async def _check_response(response: httpx2.Response) -> None:
@@ -108,10 +146,31 @@ class LlmProvider:
             supports_batch=False,
         )
         self._requires_key = not config.local or config.key_ref is not None
+        self._style = config.style
         self._sensitive_values = tuple(sensitive_values)
         self._timeout_s = config.request_timeout_ms / _MS_PER_SECOND
         self._http = build_http_client(config, store, transport=transport)
         self._http.event_hooks = {"request": [self._check_request], "response": [_check_response]}
+        if config.style == "anthropic":
+            # The SDK key is a placeholder (as for OpenAI): the shared HTTP auth hook reads the real key from the
+            # store at send time and `_check_request` places it in the `x-api-key` header, so no client holds it.
+            # The Messages API path already carries `/v1`; the SDK appends it to the base URL it is given.
+            anthropic_base_url = config.base_url.removesuffix("/v1") or config.base_url
+            anthropic_provider = AnthropicProvider(
+                base_url=anthropic_base_url, api_key=_SDK_KEY, http_client=self._http
+            )
+            anthropic_provider.client.max_retries = _NO_RETRIES
+            self._model: OpenAIChatModel | AnthropicModel = _ClientBoundAnthropicModel(
+                config.model,
+                provider=anthropic_provider,
+                settings=AnthropicModelSettings(
+                    temperature=_TEMPERATURE,
+                    max_tokens=config.max_output_tokens,
+                    max_retries=_NO_RETRIES,
+                    extra_headers={"x-api-key": ""},  # Only the shared HTTP auth hook supplies the store key
+                ),
+            )
+            return
         provider = OpenAICompatibleProvider(
             config.name, base_url=config.base_url, api_key=_SDK_KEY, http_client=self._http
         )
@@ -132,7 +191,10 @@ class LlmProvider:
     async def _check_request(self, request: httpx2.Request) -> None:
         # HTTPX runs this after its auth hook and before it invokes the transport.
         authorization = request.headers.get("Authorization", "")
-        key = authorization.removeprefix("Bearer ")
+        bearer_key = authorization.removeprefix("Bearer ") if authorization else ""
+        sdk_key = request.headers.get("x-api-key", "")
+        # The SDK placeholder key is never the store key, whichever header it arrived in.
+        key = next((value for value in (bearer_key, sdk_key) if value and value != _SDK_KEY), "")
         if self._requires_key and not key:
             raise ProviderError(ProviderErrorCode.NO_KEY)
         body = await request.aread()
@@ -140,15 +202,20 @@ class LlmProvider:
         if place is not None:
             raise ProviderError(ProviderErrorCode.REDACTION_BLOCKED, where=place)
         # Discard SDK metadata and ambient custom headers. Keep only the request's wire headers and shared auth.
-        request.headers = httpx2.Headers(
-            {
-                "Host": request.url.netloc.decode("ascii"),
-                "Content-Length": str(len(body)),
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-            }
-        )
-        if key:
+        wire_headers = {
+            "Host": request.url.netloc.decode("ascii"),
+            "Content-Length": str(len(body)),
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        if self._style == "anthropic":
+            for name in ("anthropic-version", "anthropic-beta"):
+                if name in request.headers:
+                    wire_headers[name] = request.headers[name]
+        request.headers = httpx2.Headers(wire_headers)
+        if key and self._style == "anthropic":
+            request.headers["x-api-key"] = key
+        elif key:
             request.headers["Authorization"] = authorization
 
     async def _run(self, request: ProviderRequest) -> LLMAnswer | ProviderError:
@@ -159,15 +226,18 @@ class LlmProvider:
             agent.instrument = False
             async with asyncio.timeout(self._timeout_s):
                 result = await agent.run(message_history=_model_messages(render_messages(request)), infer_name=False)
-            return LLMAnswer.model_validate(result.output.model_dump())
+            used = result.usage()  # the provider's own usage figures for this call (lane 22: token counts)
+            given = used.input_tokens or used.output_tokens  # all zero: the provider gave no figures, none is recorded
+            tokens = {"input_tokens": used.input_tokens, "output_tokens": used.output_tokens} if given else {}
+            return LLMAnswer.model_validate(result.output.model_dump() | tokens)
         except ProviderError as error:
             return ProviderError(error.code, where=error.where)
-        except TimeoutError, httpx2.TimeoutException, ModelTimeoutError:
-            return ProviderError(ProviderErrorCode.TIMEOUT)
-        except OSError, httpx2.HTTPError, ModelConnectionError:
-            return ProviderError(ProviderErrorCode.NETWORK)
-        except ModelAPIError:
-            return ProviderError(ProviderErrorCode.BAD_RESPONSE)
+        except (TimeoutError, httpx2.TimeoutException, ModelTimeoutError) as error:
+            return ProviderError(_wrapped_code(error) or ProviderErrorCode.TIMEOUT)
+        except (OSError, httpx2.HTTPError, ModelConnectionError) as error:
+            return ProviderError(_wrapped_code(error) or ProviderErrorCode.NETWORK)
+        except ModelAPIError as error:
+            return ProviderError(_wrapped_code(error) or ProviderErrorCode.BAD_RESPONSE)
         except ValidationError, UnexpectedModelBehavior:
             return ProviderError(ProviderErrorCode.INVALID_OUTPUT)
 

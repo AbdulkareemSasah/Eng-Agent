@@ -141,3 +141,13 @@ def test_the_demo_binds_sign_off_and_input_answers_to_what_was_shown(gateway: De
         )
     with pytest.raises(GatewayError, match=r"another version"):
         gateway.sign_off("run-demo-2", "e", {"c2": "r", "c3": "r"}, shown_sha256="0" * 64)
+
+
+def test_every_demo_step_has_an_english_and_an_arabic_title() -> None:
+    """The demo app the owner opens without a workspace shows readable step names in both languages, never raw ids."""
+    from eng_ui.demo import DemoGateway
+
+    gw = DemoGateway()
+    steps = [step for run in gw.runs() if (detail := gw.run(run.run_id)) is not None for step in detail.steps]
+    assert steps
+    assert all(step.title_en and step.title_ar for step in steps), [s.title for s in steps if not s.title_ar]
