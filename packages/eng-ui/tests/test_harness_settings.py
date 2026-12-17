@@ -32,6 +32,7 @@ from eng_ui.gateway import (
     Transport,
 )
 from eng_ui.harness_link import LinkedGateway
+from eng_ui.screens._common import ltr
 from eng_ui.screens.maintenance import diagnostics
 
 pytestmark = pytest.mark.anyio
@@ -546,3 +547,11 @@ async def test_a_linked_server_page_offers_no_control_the_harness_always_refuses
         await user.should_see(marker="server-reviewed-note")
         for marker in ("server-pin", "secret-name", "secret-value"):
             await user.should_not_see(marker=marker)
+
+
+async def test_a_server_path_keeps_its_order_in_a_right_to_left_page(root: Path, store: MemoryStore) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+    [entry] = gw.servers()
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="ar"))) as user:
+        await user.open("/connectors/csi")
+        await user.should_see(ltr(entry.command))  # isolated left to right: the leading slash stays first
