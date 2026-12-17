@@ -15,7 +15,7 @@ from support.repo import Repo
 from support.scripted import EnvironmentRunner, environment_payload
 from support.toy import GATE_YML
 
-PROFILES = {1: "contract", 2: "server", 3: "codes", 4: "harness", "tool": "tool"}
+PROFILES = {1: "contract", 2: "server", 3: "codes", 4: "harness", "tool": "tool", "product": "product"}
 
 
 def _member(
@@ -85,6 +85,30 @@ def test_layers(repo: Repo) -> None:
     assert ("IM001", base.format("p-lib-a", "src/p_lib_a/a.py")) not in found
     assert ("IM001", base.format("p-lib-c", "src/p_lib_c/a.py")) in found  # IM001 needs the overlay declared
     assert ("IM003", base.format("p-lib-c", "src/p_lib_c/a.py")) in found
+
+
+def test_product_layer(repo: Repo) -> None:
+    """Spec 4.10/Q9: a product package may import lower layers; nothing may import a product package."""
+    root = _workspace(
+        repo,
+        _member(
+            "p-prod",
+            "product",
+            ["p-target4", "p-target1"],
+            sources={"src/p_prod/a.py": "import p_target4\n", "src/p_prod/b.py": "import p_target1\n"},
+        ),
+        _member("p-target4", 4),
+        _member("p-target1", 1),
+        _member("p-four", 4, ["p-prod"], sources={"src/p_four/a.py": "import p_prod\n"}),
+        _member("p-prod2", "product", ["p-prod"], sources={"src/p_prod2/a.py": "import p_prod\n"}),
+        _member("p-tool", "tool", ["p-prod"], sources={"src/p_tool/a.py": "import p_prod\n"}),
+    )
+    found = {(f.code, f.path) for f in check_workspace(root)}
+    assert ("IM001", "pkgs/p-prod/src/p_prod/a.py") not in found
+    assert ("IM001", "pkgs/p-prod/src/p_prod/b.py") not in found
+    assert ("IM001", "pkgs/p-four/src/p_four/a.py") in found
+    assert ("IM001", "pkgs/p-prod2/src/p_prod2/a.py") in found
+    assert ("IM001", "pkgs/p-tool/src/p_tool/a.py") in found
 
 
 def test_public_modules(repo: Repo) -> None:

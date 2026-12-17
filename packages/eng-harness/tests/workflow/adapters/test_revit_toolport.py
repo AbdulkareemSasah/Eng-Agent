@@ -616,3 +616,299 @@ def test_reconcile_lost_write_through_tool_port(tmp_path: Path, monkeypatch: pyt
             assert len(writes) == 1
 
     anyio.run(body)
+
+
+def test_structure_refs_stale_after_write_but_write_result_ref_still_ok(tmp_path: Path) -> None:
+    """Blocker 1 (spec 0011 §4.12/Q12/AC29): stale `_STRUCTURE` refs refuse; `_WRITE_RESULT` type refs pass."""
+
+    async def body() -> None:
+        rig = _Rig(tmp_path / "stale")
+        rig.freeze_basis()
+        port = rig.ports.tool_port
+        async with rig.ports:
+            model, _copy = await rig.working_copy()
+            binder = cast(ModelBinder, rig.ports.host_port)
+            descriptor = revit_allowlist().descriptor(_SET)
+            binding = await binder.binding("revit", model, descriptor)
+            assert binding.host is not None
+            tracked = rig._provenance().model_copy(update={"host": binding.host})
+            payload: dict[str, Any] = rig.store.payload(rig.put_structure())
+            structure = rig.store.put("harness.revit_structure/1", payload, tracked)
+            sid = structure.result_id
+            dup_args: dict[str, JsonValue] = {
+                "model": model,
+                "source_type_id": {"$ref": f"{sid}#/types/0/type_id"},
+                "new_type_name": _NEW_TYPE_NAME,
+            }
+            duplicated = await port.call(_DUPLICATE, dup_args, op_id="op-stale-dup", model=model)
+            assert isinstance(duplicated, SuccessEnvelope), duplicated
+            dup_payload = rig.payload(duplicated, _WRITE_RESULT)
+            new_type = dup_payload["targets"][0]["type_id"]
+            assert isinstance(new_type, int)
+            write_type_ref: dict[str, JsonValue] = {"$ref": f"{duplicated.result_id}#/targets/0/type_id"}
+            # The duplicate advanced the model revision: the pre-write structure type ref is stale.
+            stale_dup: dict[str, JsonValue] = {**dup_args, "new_type_name": "C999x999"}
+            failed = await port.call(_DUPLICATE, stale_dup, op_id="op-stale-dup-2", model=model)
+            assert isinstance(failed, FailureEnvelope)
+            assert failed.error.code is ErrorCode.REF_STALE
+            # A stale structure element ref refuses even with the write-result type ref.
+            stale_element: dict[str, JsonValue] = {
+                "model": model,
+                "element_ids": [{"$ref": f"{sid}#/elements/0"}],
+                "type_id": write_type_ref,
+            }
+            failed = await port.call(_CHANGE_TYPE, stale_element, op_id="op-stale-element", model=model)
+            assert isinstance(failed, FailureEnvelope)
+            assert failed.error.code is ErrorCode.REF_STALE
+            # A fresh structure read names the element, but the stale structure type ref still refuses.
+            fresh_binding = await binder.binding("revit", model, descriptor)
+            assert fresh_binding.host is not None
+            fresh = rig.store.put(
+                "harness.revit_structure/1",
+                payload,
+                tracked.model_copy(update={"host": fresh_binding.host}),
+            )
+            stale_type: dict[str, JsonValue] = {
+                "model": model,
+                "element_ids": [{"$ref": f"{fresh.result_id}#/elements/0"}],
+                "type_id": {"$ref": f"{sid}#/types/0/type_id"},
+            }
+            failed = await port.call(_CHANGE_TYPE, stale_type, op_id="op-stale-type", model=model)
+            assert isinstance(failed, FailureEnvelope)
+            assert failed.error.code is ErrorCode.REF_STALE
+            assert rig.calls(_DUPLICATE)
+            assert len(rig.calls(_DUPLICATE)) == 1
+            assert rig.calls(_CHANGE_TYPE) == []
+            # Fresh element ref plus the write-result type ref succeeds (Q12 stale-ok for write results).
+            change_ok: dict[str, JsonValue] = {
+                "model": model,
+                "element_ids": [{"$ref": f"{fresh.result_id}#/elements/0"}],
+                "type_id": write_type_ref,
+            }
+            assigned = await port.call(_CHANGE_TYPE, change_ok, op_id="op-stale-change-ok", model=model)
+            assert isinstance(assigned, SuccessEnvelope), assigned
+            # The write-result type ref stays usable after that write advanced the revision again.
+            sections = rig.put_sections()
+            type_args: dict[str, JsonValue] = {
+                "model": model,
+                "type_ids": [write_type_ref],
+                "expected_instances": [3001],
+                "parameter_name": "b",
+                "value_mm": {"$ref": f"{sections}#/frame_sections/0/shape/b_mm"},
+            }
+            typed = await port.call(_SET_TYPE, type_args, op_id="op-stale-set-type-ok", model=model)
+            assert isinstance(typed, SuccessEnvelope), typed
+
+    anyio.run(body)
+
+
+_OPEN = "revit_open_model"
+
+
+def test_open_model_call_preview_ledger_bindings_and_reconcile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Blocker 2 (§4.12/Q10): open ledgers pre-send, persists bindings, refuses bad paths, reconciles lost."""
+
+    async def body() -> None:
+        rig = _Rig(tmp_path / "open")
+        rig.freeze_basis()
+        port = rig.ports.tool_port
+        bound = rig.original.resolve()
+        bindings_path = rig.run / "adapter" / "revit-bindings.json"
+        async with rig.ports:
+            assert port.supports_reconcile(_OPEN) is True
+            assert not bindings_path.exists()
+            with pytest.raises(ContractError) as unbound:
+                await port.preview(_OPEN, {"model": "nope", "path": "nope"})
+            assert unbound.value.detail.code is ErrorCode.NOT_FOUND
+            with pytest.raises(ContractError) as mismatched:
+                await port.preview(_OPEN, {"model": "m", "path": r"C:\elsewhere\other.rvt"})
+            assert mismatched.value.detail.code is ErrorCode.INVALID_ARGUMENT
+            assert mismatched.value.detail.field == "path"
+            failed = await port.call(
+                _OPEN, {"model": "m", "path": r"C:\elsewhere\other.rvt"}, op_id="op-open-bad", model="m"
+            )
+            assert isinstance(failed, FailureEnvelope)
+            assert failed.error.code is ErrorCode.INVALID_ARGUMENT
+            assert rig.calls(_OPEN) == []
+            preview = await port.preview(_OPEN, {"model": "m", "path": "m"})
+            assert len(preview.items) == 1
+            assert rig.calls(_OPEN) == []
+            open_args: dict[str, JsonValue] = {"model": "m", "path": "m"}
+            writes = rig.observe_write(monkeypatch, _OPEN, "op-open", open_args, bound=bound)
+            opened = await port.call(_OPEN, open_args, op_id="op-open", model="m")
+            assert isinstance(opened, SuccessEnvelope), opened
+            opened_payload = rig.payload(opened, "harness.run_output/1")
+            assert opened_payload["value"]["path"] == str(bound)
+            assert opened_payload["value"]["is_workshared"] is False
+            assert len(writes) == 1
+            assert writes[0][1] == {"path": str(bound), "activate": True}
+            assert "allow_discard_unsaved_changes" not in writes[0][1]
+            entry = rig.ledger_entry("op-open")
+            assert entry["tool"] == _OPEN
+            assert bindings_path.exists()
+            bindings = json.loads(bindings_path.read_text(encoding="utf-8"))
+            assert "m" in bindings["models"]
+            assert rig.ports.host_port.model_files("m") == (bound,)
+
+        applied_rig = _Rig(
+            tmp_path / "open-lost",
+            faults=[{"fault": "retry_token_consumed", "tool": _OPEN, "seconds": 20.0}],
+            write_timeout_s=8,
+        )
+        applied_rig.freeze_basis()
+        async with applied_rig.ports:
+            args: dict[str, JsonValue] = {"model": "m", "path": "m"}
+            lost = await applied_rig.ports.tool_port.call(_OPEN, args, op_id="op-open-lost", model="m")
+            assert isinstance(lost, FailureEnvelope), lost
+            assert lost.error.code is ErrorCode.TIMEOUT_UNKNOWN_OUTCOME
+            assert applied_rig.ledger_entry("op-open-lost")["tool"] == _OPEN
+            decision = await applied_rig.ports.tool_port.reconcile(_OPEN, args, "op-open-lost")
+            assert decision.outcome == "applied"
+            applied_bindings_path = applied_rig.run / "adapter" / "revit-bindings.json"
+            assert applied_bindings_path.exists()
+            applied_bindings = json.loads(applied_bindings_path.read_text(encoding="utf-8"))
+            assert "m" in applied_bindings["models"]
+            assert applied_rig.ports.host_port.model_files("m") == (applied_rig.original.resolve(),)
+
+        not_rig = _Rig(
+            tmp_path / "open-not-applied",
+            faults=[{"fault": "lost_pipe", "tool": _OPEN, "seconds": 20.0}],
+            write_timeout_s=8,
+        )
+        not_rig.freeze_basis()
+        async with not_rig.ports:
+            not_args: dict[str, JsonValue] = {"model": "m", "path": "m"}
+            lost = await not_rig.ports.tool_port.call(_OPEN, not_args, op_id="op-open-not", model="m")
+            assert isinstance(lost, FailureEnvelope), lost
+            assert lost.error.code is ErrorCode.TIMEOUT_UNKNOWN_OUTCOME
+            decision = await not_rig.ports.tool_port.reconcile(_OPEN, not_args, "op-open-not")
+            assert decision.outcome == "not_applied"
+            assert not (not_rig.run / "adapter" / "revit-bindings.json").exists()
+
+    anyio.run(body)
+
+
+def test_host_parameter_name_resolved_strictly_by_target_family(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Blocker 3 (§4.8): `section_b` maps per target family; an unmapped family never borrows another's name."""
+    fam_a = helpers.FAMILY
+    fam_b = "Other-Column"
+    fam_c = "Unmapped-Column"
+    monkeypatch.setattr(
+        helpers,
+        "role_map",
+        lambda: {
+            fam_a: {"section_b": {"name": "b", "status": "candidate"}},
+            fam_b: {"section_b": {"name": "Width", "status": "candidate"}},
+        },
+    )
+
+    def element(eid: int, uid: str, family: str, tid: int, tname: str) -> dict[str, Any]:
+        return {
+            "element_id": eid,
+            "unique_id": uid,
+            "category": "OST_StructuralColumns",
+            "family": family,
+            "type_id": tid,
+            "type_name": tname,
+            "level_id": 100,
+            "level_name": "Level 1",
+            "location_kind": "curve",
+            "i": {"x": 0.0, "y": 0.0, "z": 0.0},
+            "j": {"x": 0.0, "y": 0.0, "z": 3000.0},
+            "parameters": [helpers.length_param("b", 1.0)],
+        }
+
+    def type_row(tid: int, family: str, name: str, param: str, eid: int) -> dict[str, Any]:
+        return {
+            "type_id": tid,
+            "family": family,
+            "name": name,
+            "family_id": 1001,
+            "category": "OST_StructuralColumns",
+            "parameters": [helpers.length_param(param, 1.0)],
+            "instance_ids": [eid],
+        }
+
+    seed = helpers.seed_model(
+        elements=[
+            element(3001, "col-a", fam_a, 2001, "A1"),
+            element(3002, "col-b", fam_b, 2002, "B1"),
+            element(3003, "col-c", fam_c, 2003, "C1"),
+        ],
+        types=[
+            type_row(2001, fam_a, "A1", "b", 3001),
+            type_row(2002, fam_b, "B1", "Width", 3002),
+            type_row(2003, fam_c, "C1", "b", 3003),
+        ],
+    )
+
+    async def body() -> None:
+        rig = _Rig(tmp_path / "families", seed=seed)
+        rig.freeze_basis()
+        port = rig.ports.tool_port
+        async with rig.ports:
+            model, _copy = await rig.working_copy()
+            role_values: dict[str, JsonValue] = {"section_b": {"value": 304.8, "unit": "mm"}}
+
+            def structure_row(uid: str, eid: int, family: str, tid: int, tname: str) -> dict[str, Any]:
+                return {
+                    "unique_id": uid,
+                    "element_id": eid,
+                    "category": "column",
+                    "family": family,
+                    "type_id": tid,
+                    "type_name": tname,
+                    "level_id": 100,
+                    "level_name": "Level 1",
+                    "location_kind": "curve",
+                    "i": {"x_mm": 0.0, "y_mm": 0.0, "z_mm": 0.0},
+                    "j": {"x_mm": 0.0, "y_mm": 0.0, "z_mm": 3000.0},
+                    "rotation_deg": None,
+                    "parameters": role_values,
+                }
+
+            structure_payload: dict[str, Any] = {
+                "elements": [
+                    structure_row("col-a", 3001, fam_a, 2001, "A1"),
+                    structure_row("col-b", 3002, fam_b, 2002, "B1"),
+                    structure_row("col-c", 3003, fam_c, 2003, "C1"),
+                ],
+                "types": [
+                    {"type_id": 2001, "family": fam_a, "name": "A1", "instance_ids": [3001], "parameters": role_values},
+                    {"type_id": 2002, "family": fam_b, "name": "B1", "instance_ids": [3002], "parameters": role_values},
+                    {"type_id": 2003, "family": fam_c, "name": "C1", "instance_ids": [3003], "parameters": role_values},
+                ],
+            }
+            sid = rig.store.put(
+                "harness.revit_structure/1", cast(dict[str, JsonValue], structure_payload), rig._provenance()
+            ).result_id
+            sections = rig.put_sections()
+            cases: list[tuple[int, str, list[JsonValue]]] = [(0, "b", [3001]), (1, "Width", [3002])]
+            for index, want_name, expected in cases:
+                args: dict[str, JsonValue] = {
+                    "model": model,
+                    "type_ids": [{"$ref": f"{sid}#/types/{index}/type_id"}],
+                    "expected_instances": expected,
+                    "parameter_name": "section_b",
+                    "value_mm": {"$ref": f"{sections}#/frame_sections/0/shape/b_mm"},
+                }
+                answered = await port.call(_SET_TYPE, args, op_id=f"op-fam-{index}", model=model)
+                assert isinstance(answered, SuccessEnvelope), answered
+                entry = rig.ledger_entry(f"op-fam-{index}")
+                sent_ref = entry["pre_image_ref"].removesuffix("/observed") + "/sent"
+                assert rig.ref_value(sent_ref)["parameterName"] == want_name
+            unmapped_args: dict[str, JsonValue] = {
+                "model": model,
+                "type_ids": [{"$ref": f"{sid}#/types/2/type_id"}],
+                "expected_instances": [3003],
+                "parameter_name": "section_b",
+                "value_mm": {"$ref": f"{sections}#/frame_sections/0/shape/b_mm"},
+            }
+            refused = await port.call(_SET_TYPE, unmapped_args, op_id="op-fam-c", model=model)
+            assert isinstance(refused, FailureEnvelope)
+            assert refused.error.code is ErrorCode.INVALID_ARGUMENT
+            assert len(rig.calls(_SET_TYPE)) == 2
+
+    anyio.run(body)

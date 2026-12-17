@@ -92,6 +92,18 @@ def test_fakes_conform() -> None:
     _check_sink_and_control()
 
 
+def test_fake_host_save_state_agrees_with_saved_model() -> None:
+    """Spec 0001 4.6: `model_state` right after `save` reports the saved revision, fingerprint and hash."""
+    host = _host()
+    asyncio.run(host.call("model/write", {}, op_id=OP, model="m"))  # rev 1: saved hash differs from the initial one
+    saved = asyncio.run(host.save("m", "revision"))
+    state = asyncio.run(host.model_state("m", "i1"))
+    assert state.loaded
+    assert state.revision == saved.revision
+    assert state.fingerprint == saved.fingerprint
+    assert state.file_sha256 == saved.file_sha256
+
+
 def _check_tool_port(port: ToolPort, host: FakeHost) -> None:
     assert asyncio.run(port.describe("model/read")).effect == "read"
     with pytest.raises(ContractError) as unknown:

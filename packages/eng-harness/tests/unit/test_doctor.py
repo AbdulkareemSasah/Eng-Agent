@@ -2872,3 +2872,269 @@ def test_idea_statica_no_servers(tmp_path: Path) -> None:
     assert allow.sasaah_commit in rows["idea-statica-mcp pinned build idea"][1]
     assert rows["idea-statica-mcp route idea"][0] == "ok"
     assert rows["idea-statica-mcp timeout idea"][1] != "not started (--no-servers)"
+
+
+def _write_two_sections(path: Path, command: str, sha: str, install: str) -> None:
+    """A two-section CSI configuration (ETABS and SAFE products) with a `[model_servers]` override."""
+
+    def section(name: str, product: str, host_key: str) -> list[str]:
+        return [
+            f"[servers.{name}]",
+            'adapter = "sasaah-csi-mcp"',
+            f"command = {json.dumps(command)}",
+            'args = ["--disable-script"]',
+            "client_grace_s = 5",
+            "shutdown_grace_s = 1",
+            f'build = {{ sasaah_commit = "{COMMIT}", exe_sha256 = "{sha}" }}',
+            f'host_key = "{host_key}"',
+            f'product = "{product}"',
+            "",
+            f"[servers.{name}.roles.main]",
+            'classes = ["session", "call"]',
+            "call_timeout_s = 30",
+            "",
+        ]
+
+    blocks = section("csi", "ETABS", "csi") + section("csi_safe", "SAFE", "csi_safe")
+    blocks += [
+        "[host_programs.etabs]",
+        'executables = ["ETABS.exe"]',
+        f"install_dirs = [{json.dumps(install)}]",
+        "",
+        "[model_servers]",
+        'tower = "csi"',
+        "",
+    ]
+    path.write_text("\n".join(blocks), encoding="utf-8")
+
+
+def _write_two_distinct_sections(
+    path: Path,
+    etabs_command: str,
+    safe_command: str,
+    etabs_commit: str,
+    safe_commit: str,
+    etabs_install: str,
+    safe_install: str,
+) -> None:
+    """A two-section configuration with distinct adapters (`etabs-mcp` + `safe-mcp`) and `[model_servers]`."""
+    blocks = [
+        "[servers.etabs_mcp]",
+        'adapter = "etabs-mcp"',
+        f"command = {json.dumps(etabs_command)}",
+        'args = ["serve", "--toolsets", "core,read", "--timeout-fast", "10", '
+        '"--timeout-normal", "60", "--timeout-long", "7200"]',
+        "client_grace_s = 5",
+        "max_restarts_per_run = 1",
+        "shutdown_grace_s = 5",
+        f'build = {{ server_commit = "{etabs_commit}", uv_lock_sha256 = "{"1" * 64}", version = "0.1.0" }}',
+        'host_key = "etabs"',
+        "audit_log = false",
+        "",
+        "[servers.etabs_mcp.roles.main]",
+        'classes = ["session", "call", "long"]',
+        "call_timeout_s = 30",
+        "",
+        "[servers.safe]",
+        'adapter = "safe-mcp"',
+        f"command = {json.dumps(safe_command)}",
+        'args = ["--host-mode", "launch", "--toolsets", '
+        '"core,read,file,define,edit,loads,analysis,results,tables", '
+        '"--timeout-fast", "5", "--timeout-normal", "30", "--timeout-long", "60", "--include-unverified"]',
+        "audit_log = false",
+        "client_grace_s = 5",
+        "shutdown_grace_s = 1",
+        f'build = {{ server_commit = "{safe_commit}", uv_lock_sha256 = "{"8" * 64}", version = "0.1.0" }}',
+        'host_key = "safe"',
+        "",
+        "[servers.safe.roles.main]",
+        'classes = ["session", "call", "long"]',
+        "call_timeout_s = 30",
+        "",
+        "[host_programs.etabs]",
+        'executables = ["ETABS.exe"]',
+        f"install_dirs = [{json.dumps(etabs_install)}]",
+        "",
+        "[host_programs.safe]",
+        'executables = ["SAFE.exe"]',
+        f"install_dirs = [{json.dumps(safe_install)}]",
+        "",
+        "[model_servers]",
+        'tower = "etabs_mcp"',
+        'vault = "safe"',
+        "",
+    ]
+    path.write_text("\n".join(blocks), encoding="utf-8")
+
+
+def test_doctor_multi_section_run_row(tmp_path: Path) -> None:
+    """Lane 18: distinct adapters keep their per-section rows and gain one row naming the multi-section run."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
+    from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
+
+    etabs_allow = etabs_mcp_allowlist()
+    safe_allow = safe_mcp_allowlist()
+    allows = {"etabs-mcp": etabs_allow, "safe-mcp": safe_allow}
+    exe = tmp_path / "etabs-mcp"
+    exe.write_bytes(b"server-bytes")
+    uv_command = str(tmp_path / "uv")
+    etabs_install = tmp_path / "ETABS"
+    etabs_install.mkdir()
+    safe_install = tmp_path / "SAFE"
+    safe_install.mkdir()
+    config = tmp_path / "harness.toml"
+    _write_two_distinct_sections(
+        config,
+        str(exe),
+        uv_command,
+        etabs_allow.sasaah_commit,
+        safe_allow.sasaah_commit,
+        str(etabs_install),
+        str(safe_install),
+    )
+    safe_schemas = {
+        tool["name"]: tool["input_schema"]
+        for tool in json.loads(
+            (Path(__file__).resolve().parents[1] / "fakes" / "safe_mcp" / "schemas.json").read_text(encoding="utf-8")
+        )["tools"]
+    }
+    facts = {
+        ("etabs_mcp", "main"): doctor.RoleFacts(_etabs_schemas(), _etabs_status(), None),
+        ("safe", "main"): doctor.RoleFacts(safe_schemas, _safe_status_envelope(), None),
+    }
+
+    def which(name: str) -> str | None:
+        return "/usr/bin/uv" if name in {"uv", uv_command} else None
+
+    deps = _deps(
+        doctor,
+        tmp_path / "home",
+        which=which,
+        programs=_Dirs({str(etabs_install), str(safe_install)}),
+        roles=_Roles(facts),
+        allowlist_for=lambda adapter: allows.get(adapter),
+        inspector=_Procs({}),
+    )
+    code, text = _run(doctor, config, deps, json_output=True, show_paths=False)
+    report = doctor.DoctorReport.model_validate_json(text)
+    by_name = {check.name: check for check in report.checks}
+    assert "server executable etabs_mcp" in by_name
+    assert "server executable safe" in by_name
+    assert "ETABS pinned build etabs_mcp" in by_name
+    assert "safe-mcp pinned build safe" in by_name
+    multi = by_name["multi-section run"]
+    assert multi.status == "ok"
+    assert "2 server sections" in multi.detail
+    assert "etabs_mcp (adapter etabs-mcp, host_key etabs)" in multi.detail
+    assert "safe (adapter safe-mcp, host_key safe)" in multi.detail
+    assert "[model_servers]" in multi.detail
+    assert "extension" in multi.detail
+    assert "tower -> etabs_mcp" in multi.detail
+    assert "vault -> safe" in multi.detail
+    # H3: with several sections the warning names the single-role sections (both here), in order.
+    assert by_name["timeouts"].detail.startswith(
+        "single-role topology on etabs_mcp, safe: on each of these servers a hung read waits as long as an analysis; "
+    )
+    assert by_name["timeouts"].status == "warn"
+    assert code == 0
+
+
+def test_doctor_multi_section_timeouts_names_single_role_servers(tmp_path: Path) -> None:
+    """H3: two single-role sections (`etabs-mcp` + `safe-mcp`) name both servers in the timeouts row."""
+    import eng_harness.doctor as doctor
+    from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
+    from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
+
+    etabs_allow = etabs_mcp_allowlist()
+    safe_allow = safe_mcp_allowlist()
+    allows = {"etabs-mcp": etabs_allow, "safe-mcp": safe_allow}
+    exe = tmp_path / "etabs-mcp"
+    exe.write_bytes(b"server-bytes")
+    uv_command = str(tmp_path / "uv")
+    etabs_install = tmp_path / "ETABS"
+    etabs_install.mkdir()
+    safe_install = tmp_path / "SAFE"
+    safe_install.mkdir()
+    config = tmp_path / "harness.toml"
+    _write_two_distinct_sections(
+        config,
+        str(exe),
+        uv_command,
+        etabs_allow.sasaah_commit,
+        safe_allow.sasaah_commit,
+        str(etabs_install),
+        str(safe_install),
+    )
+    safe_schemas = {
+        tool["name"]: tool["input_schema"]
+        for tool in json.loads(
+            (Path(__file__).resolve().parents[1] / "fakes" / "safe_mcp" / "schemas.json").read_text(encoding="utf-8")
+        )["tools"]
+    }
+    facts = {
+        ("etabs_mcp", "main"): doctor.RoleFacts(_etabs_schemas(), _etabs_status(), None),
+        ("safe", "main"): doctor.RoleFacts(safe_schemas, _safe_status_envelope(), None),
+    }
+
+    def which(name: str) -> str | None:
+        return "/usr/bin/uv" if name in {"uv", uv_command} else None
+
+    deps = _deps(
+        doctor,
+        tmp_path / "home",
+        which=which,
+        programs=_Dirs({str(etabs_install), str(safe_install)}),
+        roles=_Roles(facts),
+        allowlist_for=lambda adapter: allows.get(adapter),
+        inspector=_Procs({}),
+    )
+    code, text = _run(doctor, config, deps, json_output=True, show_paths=False)
+    report = doctor.DoctorReport.model_validate_json(text)
+    timeouts = next(check for check in report.checks if check.name == "timeouts")
+    assert timeouts.status == "warn"
+    assert timeouts.detail.startswith(
+        "single-role topology on etabs_mcp, safe: on each of these servers a hung read waits as long as an analysis; "
+    )
+    assert "etabs_mcp" in timeouts.detail
+    assert "safe" in timeouts.detail
+    assert "other sections keep their own timeouts" not in timeouts.detail
+    assert "etabs_mcp/main call_timeout_s=30" in timeouts.detail
+    assert "safe/main call_timeout_s=30" in timeouts.detail
+    assert "Sasaah default 120 s" in timeouts.detail
+    assert code == 0
+
+
+def test_doctor_multi_section_duplicate_csi_adapter_fails(tmp_path: Path) -> None:
+    """Two `sasaah-csi-mcp` sections share overlapping tool names and are refused by `build_ports`."""
+    import eng_harness.doctor as doctor
+
+    exe = tmp_path / "sasaah-csi-mcp"
+    exe.write_bytes(b"server-bytes")
+    install = tmp_path / "ETABS"
+    install.mkdir()
+    config = tmp_path / "harness.toml"
+    _write_two_sections(config, str(exe), _sha(exe), str(install))
+    deps = _deps(
+        doctor,
+        tmp_path / "home",
+        programs=_Dirs({str(install)}),
+        roles=_Roles({}),
+        allowlist_for=lambda _adapter: _allowlist([_tool("csi_status")], {"csi_status": SCHEMA}),
+        inspector=_Procs({}),
+    )
+    code, text = _run(doctor, config, deps, json_output=True, show_paths=False)
+    report = doctor.DoctorReport.model_validate_json(text)
+    by_name = {check.name: check for check in report.checks}
+    assert "server executable csi" in by_name
+    assert "server executable csi_safe" in by_name
+    multi = by_name["multi-section run"]
+    assert multi.status == "fail"
+    assert "sasaah-csi-mcp" in multi.detail
+    assert "csi" in multi.detail
+    assert "csi_safe" in multi.detail
+    assert "overlapping" in multi.detail
+    assert "build_ports" in multi.detail
+    assert "etabs-mcp" in multi.detail
+    assert "safe-mcp" in multi.detail
+    assert code == 1

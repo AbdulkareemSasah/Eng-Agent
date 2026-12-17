@@ -142,6 +142,21 @@ Notes:
   owner's Q5 "no further exceptions"); the license exceptions of cffi (MIT-0) and regex (Apache-2.0 AND CNRI-Python)
   with their proposed ADR (B-440); `CheckMeta.version` (B-442); `SERVER_CHECK_FAILED` versus `HOST_NOT_CONNECTED` for a
   failed build check on a restart (S.T6b, recommendation: keep `HOST_NOT_CONNECTED` until S.T19).
+- dxf-mcp pin (decided by the coordinator under the owner's delegation of 2026-12-17; the owner may reverse it):
+  dxf-mcp #1 (`dxf_get_model_status` honours `drawing_id`) is merged into `feat/dxf-mcp-v1` at `c6d944db`; the owner's
+  kit stays pinned to `2811d765` and keeps working. To move, the owner checks out `c6d944db` in the dxf-mcp
+  checkout and changes one line of the owner's `harness.toml`, the dxf-mcp section's `build`:
+  `server_commit = "c6d944db4918293f1da83169eef7a232e31f9b73"`. `uv_lock_sha256` and `version` stay the same
+  (`uv.lock` and `pyproject.toml` are unchanged since `2811d765`), and the tool fingerprint is unchanged.
+- Windows job policy J1 live check (decided by the coordinator under the owner's delegation of 2026-12-17; the owner
+  may reverse it): servers keep the SERVER job policy (ADR-0030 decision 8), so an ETABS started by the server survives
+  a harness crash. On the owner's machine, kill the harness mid-run with a server-launched ETABS open, resume, and
+  record whether the new server attaches to it, starts a second ETABS, or finds the working copy locked; also whether
+  reopening a restored `.EDB` alone (without its side files) gives a consistent model (R2 option A, lane 7m). This item
+  and lane 18's `docs/build/open-items/etabs-mcp-resume-original-not-reopened.md` (draft #793) state opposite
+  expectations: this one, from a stand-in test only, says a program started by a SERVER-policy server keeps running
+  after a harness crash; lane 18's says a server-launched hidden ETABS instance ends with its server. Neither was
+  tested with a real ETABS. The owner live check settles it; correct whichever of the two it contradicts.
 - Not run in the build container, owner items: `uv audit --locked` (api.osv.dev is outside AGENTS.md section 9) and the
   Windows CI job; every live host step in LOCAL-TESTING.md.
 

@@ -30,7 +30,7 @@ from eng_contract.store import ResultStore
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
 from eng_harness.adapters._allowlist import Allowlist
-from eng_harness.adapters._args import validate_call
+from eng_harness.adapters._args import HostTarget, validate_call
 from eng_harness.adapters._descriptors import ToolDescriptor
 from eng_harness.adapters._envelope import make_envelope, parse_reply
 from eng_harness.adapters._errors import WEDGING_CODES, HostHealth, parse_error_reply
@@ -301,12 +301,12 @@ def _element_row(ref: str, store: ResultStore, current_revision: _Revision) -> t
 
 def _type_id(ref: str, store: ResultStore, current_revision: _Revision, *, field: str) -> int:
     """One type-id entry: `#/types/<i>/type_id` of structure or `#/targets/<i>/type_id` of a write result (§4.8)."""
-    # Amendment B-629 (Q12): a write result names a type this run created; an ElementId survives later edits.
+    # Amendment B-629 (Q12): only a write result's type_id is stale-ok; a structure type_id is checked.
     rule = RefRule(kinds=frozenset({_STRUCTURE, _WRITE_RESULT}), field=field, stale_ok=True)
     resolved = resolve_ref(ref, rule, store, current_revision)
     _, tokens = parse_ref(ref, field=field)
     if resolved.record_kind == _STRUCTURE:
-        resolve_ref(ref, rule.model_copy(update={"stale_ok": False}), store, current_revision)
+        resolved = resolve_ref(ref, rule.model_copy(update={"stale_ok": False}), store, current_revision)
         if len(tokens) != len(("types", "0", "type_id")) or tokens[0] != "types" or tokens[2] != "type_id":
             raise ContractError(ErrorCode.INVALID_ARGUMENT, "type ref must select a structure type_id", field=field)
     elif len(tokens) != len(("targets", "0", "type_id")) or tokens[0] != "targets" or tokens[2] != "type_id":
@@ -315,6 +315,11 @@ def _type_id(ref: str, store: ResultStore, current_revision: _Revision, *, field
     if isinstance(value, bool) or not isinstance(value, int):
         raise ContractError(ErrorCode.INVALID_ARGUMENT, "type ref must resolve to an integer type_id", field=field)
     return int(value)
+
+
+def _without_model(args: _Obj) -> dict[str, JsonValue]:
+    """The call arguments without the engine's `model` selector, which no Revit argument model declares."""
+    return {key: value for key, value in args.items() if key != "model"}
 
 
 def _model_key(args: _Obj, model: str | None) -> str:
@@ -326,6 +331,15 @@ def _model_key(args: _Obj, model: str | None) -> str:
     if resolved is None:
         raise ContractError(ErrorCode.INVALID_ARGUMENT, "missing model key", field="model")
     return resolved
+
+
+def _validate_open_path(validated_path: str, model_key: str, bound: Path) -> None:
+    """Fail closed unless the caller's path names the model key or resolves to the bound file."""
+    if validated_path == model_key or Path(validated_path).resolve() == bound.resolve():
+        return
+    raise ContractError(
+        ErrorCode.INVALID_ARGUMENT, "open path must name the bound model file", field="path", received=validated_path
+    )
 
 
 class RevitToolPort(AdapterToolPort):
@@ -544,8 +558,25 @@ class RevitToolPort(AdapterToolPort):
                     if isinstance(row, Mapping) and isinstance(row.get("id"), int):
                         listed = row.get("parameters")
                         by_id[int(row["id"])] = list(listed) if isinstance(listed, list) else []
+            details = await self._read(
+                "revit_get_element_details", {"elementIds": list(resolved.eids)}, CallEffect.READ
+            )
+            family_by_id: dict[int, str] = {}
+            detail_items = details.get("items")
+            if isinstance(detail_items, list):
+                for row in detail_items:
+                    if not isinstance(row, Mapping):
+                        continue
+                    raw_id = row.get("element_id", row.get("elementId"))
+                    row_family = row.get("family")
+                    if isinstance(raw_id, int) and not isinstance(raw_id, bool) and isinstance(row_family, str):
+                        family_by_id[int(raw_id)] = row_family
             elements = {
-                eid: {"unique_id": resolved.unique_ids.get(eid, ""), "parameters": by_id.get(eid, [])}
+                eid: {
+                    "unique_id": resolved.unique_ids.get(eid, ""),
+                    "parameters": by_id.get(eid, []),
+                    **({"family": family_by_id[eid]} if eid in family_by_id else {}),
+                }
                 for eid in resolved.eids
             }
             return {"elements": elements, "types": {}}
@@ -560,10 +591,23 @@ class RevitToolPort(AdapterToolPort):
                         raw = row.get("parameters")
                         type_params = list(raw) if isinstance(raw, list) else []
                         break
-            return {
-                "types": {tid: {"instance_ids": await self._instances_of(tid), "parameters": type_params}},
-                "elements": {},
+            family_body = await self._read("revit_list_family_types_in_family", {}, CallEffect.READ)
+            if family_body.get("truncated") is True:
+                raise ContractError(ErrorCode.LIMIT_EXCEEDED, "family type list truncated")
+            type_family: str | None = None
+            family_rows = family_body.get("items")
+            if isinstance(family_rows, list):
+                for row in family_rows:
+                    if isinstance(row, Mapping) and row.get("type_id") == tid and isinstance(row.get("family"), str):
+                        type_family = str(row["family"])
+                        break
+            type_row: dict[str, Any] = {
+                "instance_ids": await self._instances_of(tid),
+                "parameters": type_params,
             }
+            if type_family:
+                type_row["family"] = type_family
+            return {"types": {tid: type_row}, "elements": {}}
         if tool == _DUPLICATE:
             body = await self._read("revit_list_family_types_in_family", {}, CallEffect.READ)
             if body.get("truncated") is True:
@@ -585,6 +629,48 @@ class RevitToolPort(AdapterToolPort):
             families = {family: names} if family else {}
             return {"types": types, "family_type_names": families, "elements": {}}
         return {"elements": {}, "types": {}}
+
+    def _target_family(self, tool: str, prior: Mapping[str, Any], resolved: _Resolved) -> str | None:
+        """The single target family in `prior`, or `None` when targets span families or none is known."""
+        if tool == _SET and resolved.eids:
+            elements = prior.get("elements") if isinstance(prior.get("elements"), Mapping) else {}
+            families: set[Any] = set()
+            for eid in resolved.eids:
+                row = elements.get(eid) if isinstance(elements, Mapping) else None
+                families.add(row.get("family") if isinstance(row, Mapping) else None)
+            if len(families) != 1:
+                return None
+            family = next(iter(families))
+            return family if isinstance(family, str) and family else None
+        if tool == _SET_TYPE and resolved.tids:
+            types = prior.get("types") if isinstance(prior.get("types"), Mapping) else {}
+            row = types.get(resolved.tids[0]) if isinstance(types, Mapping) else None
+            family = row.get("family") if isinstance(row, Mapping) else None
+            return family if isinstance(family, str) and family else None
+        return None
+
+    def _host_parameter_name(self, parameter_name: str, params: list[Mapping[str, Any]], *, family: str | None) -> str:
+        """The host parameter name for a caller role name, resolved strictly by the target family.
+
+        A literal host name present on the target passes through. Otherwise only the target family's
+        own role mapping may rewrite the name; an unknown or unmapped family fails closed unchanged.
+        """
+        if any(row.get("name") == parameter_name for row in params):
+            return parameter_name
+        if not family:
+            return parameter_name
+        from eng_harness.servers._config import ConfigError
+
+        section = self._config.servers[self._server]
+        try:
+            roles = load_role_map(section.parameters)
+        except ConfigError:
+            return parameter_name
+        family_roles = roles.get(family)
+        if family_roles is None or parameter_name not in family_roles:
+            return parameter_name
+        mapped = family_roles[parameter_name].name
+        return mapped if any(row.get("name") == mapped for row in params) else parameter_name
 
     def _require_value_choice(
         self, tool: str, prior: Mapping[str, Any], resolved: _Resolved, parameter_name: str
@@ -613,7 +699,15 @@ class RevitToolPort(AdapterToolPort):
             row = prior.get("types", {}).get(resolved.tids[0], {}) if isinstance(prior.get("types"), Mapping) else {}
             raw = row.get("parameters") if isinstance(row, Mapping) else None
             params = [item for item in raw if isinstance(item, Mapping)] if isinstance(raw, list) else []
-        match = next((row for row in params if row.get("name") == parameter_name), None)
+        match = next(
+            (
+                row
+                for row in params
+                if row.get("name")
+                == self._host_parameter_name(parameter_name, params, family=self._target_family(tool, prior, resolved))
+            ),
+            None,
+        )
         if match is None:
             return
         storage = str(match.get("storageType") or "")
@@ -636,9 +730,17 @@ class RevitToolPort(AdapterToolPort):
         """Host request via the merged builders; `expected_instances` and overrides never go on the wire."""
         model = validated.model
         if tool == _SET:
+            element_prior = prior.get("elements", {}).get(resolved.eids[0], {}) if resolved.eids else {}
+            element_params = (
+                [row for row in element_prior.get("parameters", []) if isinstance(row, Mapping)]
+                if isinstance(element_prior, Mapping)
+                else []
+            )
             kwargs: dict[str, Any] = {
                 "element_ids": list(resolved.eids),
-                "parameter_name": str(model.parameter_name),
+                "parameter_name": self._host_parameter_name(
+                    str(model.parameter_name), element_params, family=self._target_family(tool, prior, resolved)
+                ),
                 "prior": prior,
             }
             if resolved.value_mm is not None:
@@ -650,9 +752,17 @@ class RevitToolPort(AdapterToolPort):
             return sent
         if tool == _SET_TYPE:
             expected = list(model.expected_instances)
+            type_prior = prior.get("types", {}).get(resolved.tids[0], {}) if resolved.tids else {}
+            type_params = (
+                [row for row in type_prior.get("parameters", []) if isinstance(row, Mapping)]
+                if isinstance(type_prior, Mapping)
+                else []
+            )
             kwargs = {
                 "type_id": resolved.tids[0],
-                "parameter_name": str(model.parameter_name),
+                "parameter_name": self._host_parameter_name(
+                    str(model.parameter_name), type_params, family=self._target_family(tool, prior, resolved)
+                ),
                 "expected_instances": expected,
                 "prior": prior,
             }
@@ -773,10 +883,36 @@ class RevitToolPort(AdapterToolPort):
     async def preview(self, tool: str, args: _Obj) -> Preview:
         """Canonical arguments and the observed pre-image, without sending a write (§4.12)."""
         descriptor = self._find(tool)
+        if descriptor.action == "open":
+            validated = validate_call(
+                self._models[descriptor.args_model],
+                _without_model(args),
+                source=self._store,
+                current_revision=self._host.revision,
+            )
+            open_key = _model_key(args, None)
+            bound = self._bound_path(open_key)
+            _validate_open_path(cast(_host_tools.OpenModelArgs, validated.model).path, open_key, bound)
+            stored = self._store_result(
+                tool,
+                _RUN_OUTPUT,
+                {"value": validated.model.model_dump(mode="json", exclude_none=True)},
+                None,
+                dict(validated.inputs),
+                self._timing(),
+            )
+            return Preview(
+                items=(PreviewItem(id=tool, label=tool, refs=(Ref.model_validate({"$ref": stored.result_id}),)),),
+                models=(),
+                diff_ref=None,
+            )
         if tool not in _CUSTOM_WRITES:
             return await self._preview_read(descriptor, args)
         validated = validate_call(
-            self._models[descriptor.args_model], args, source=self._store, current_revision=self._host.revision
+            self._models[descriptor.args_model],
+            args,
+            source=self._store,
+            current_revision=self._host.revision,
         )
         key = args.get("model")
         model_key = key if isinstance(key, str) else None
@@ -814,7 +950,10 @@ class RevitToolPort(AdapterToolPort):
 
     async def _preview_read(self, descriptor: ToolDescriptor, args: _Obj) -> Preview:
         validated = validate_call(
-            self._models[descriptor.args_model], dict(args), source=self._store, current_revision=self._host.revision
+            self._models[descriptor.args_model],
+            _without_model(args),
+            source=self._store,
+            current_revision=self._host.revision,
         )
         key = args.get("model")
         model_key = key if isinstance(key, str) else None
@@ -941,6 +1080,8 @@ class RevitToolPort(AdapterToolPort):
         self._health.check(host_key)
         epoch = self._host.session_epoch(host_key)
         try:
+            if descriptor.action == "open":
+                return await self._open_call(descriptor, args, op_id, model)
             if descriptor.name in _CUSTOM_WRITES:
                 return await self._attended(descriptor, args, op_id, model)
             if descriptor.effect == "read":
@@ -960,7 +1101,10 @@ class RevitToolPort(AdapterToolPort):
         role = next(name for name, item in server.roles.items() if descriptor.timeout_class in item.classes)
         started, began = self._clock.now(), self._clock.now_ms()
         validated = validate_call(
-            self._models[descriptor.args_model], dict(args), source=self._store, current_revision=self._host.revision
+            self._models[descriptor.args_model],
+            _without_model(args),
+            source=self._store,
+            current_revision=self._host.revision,
         )
         key = _model_key(dict(args), model) if "model" in args or model is not None else None
         binding = await self._host.binding(server.host_key, key, descriptor)
@@ -991,12 +1135,72 @@ class RevitToolPort(AdapterToolPort):
             duration_ms=self._clock.now_ms() - began,
         )
 
+    async def _open_call(self, descriptor: ToolDescriptor, args: _Obj, op_id: str, model: str | None) -> Envelope:
+        """`revit_open_model`: ledger, open the bound file, and bind it through the host port (§4.12, Q10)."""
+        tool = descriptor.name
+        timing = self._timing()
+        validated = validate_call(
+            self._models[descriptor.args_model],
+            _without_model(args),
+            source=self._store,
+            current_revision=self._host.revision,
+        )
+        model_key = _model_key(args, model)
+        bound = self._bound_path(model_key)
+        open_model = cast(_host_tools.OpenModelArgs, validated.model)
+        _validate_open_path(open_model.path, model_key, bound)
+        sent: dict[str, JsonValue] = {"path": str(bound), "activate": bool(open_model.activate)}
+        try:
+            pre_inner: JsonValue = await self._read("revit_get_model_metadata", {}, CallEffect.READ)
+        except ContractError, ToolFailed:
+            pre_inner = None
+        evidence = self._store_result(
+            tool, _RUN_OUTPUT, {"value": {"observed": pre_inner, "sent": sent}}, None, {}, timing
+        )
+        entry = _RevitLedgerEntry(
+            op_id=op_id,
+            tool=tool,
+            args_sha256=payload_sha256(dict(args)),
+            target=_RevitTarget(pipe_name=self._pipe(), document=str(bound)),
+            pre_image_ref=f"{evidence.result_id}{_OBSERVED_SUFFIX}",
+            sent_at=self._clock.now(),
+        )
+        try:
+            self._revit_ledger.append(entry)
+        except OSError as error:
+            raise ContractError(
+                ErrorCode.INTERNAL, f"{tool} not sent, ledger: {error}", incident_id=self._ids.new_ulid()
+            ) from error
+        server = self._config.servers[self._server]
+        role = next(name for name, item in server.roles.items() if descriptor.timeout_class in item.classes)
+        result = await self._caller.call(self._server, role, tool, dict(sent), CallEffect.WRITE)
+        dumped = result.model_dump(by_alias=True, mode="json")
+        if (failure := parse_error_reply(dumped)) is not None:
+            mapper = self._errors
+            if mapper is None:
+                raise ContractError(ErrorCode.INTERNAL, "no Revit error mapping", incident_id=self._ids.new_ulid())
+            detail = mapper.map(failure, effect=CallEffect.WRITE, tool=tool, op_id=op_id)
+            raise ToolFailed(detail)
+        body = parse_revit_reply(dumped).body
+        host = self._host.confirm_open(model_key, bound, body)
+        return self._store_result(
+            descriptor.name,
+            _RUN_OUTPUT,
+            {"value": dict(body)},
+            host,
+            dict(validated.inputs),
+            timing,
+        )
+
     async def _attended(self, descriptor: ToolDescriptor, args: _Obj, op_id: str, model: str | None) -> Envelope:
         """Validated attended write: AC13 and AC12, pre-send evidence, ledger, send, settlement (§4.12)."""
         tool = descriptor.name
         timing = self._timing()
         validated = validate_call(
-            self._models[descriptor.args_model], args, source=self._store, current_revision=self._host.revision
+            self._models[descriptor.args_model],
+            args,
+            source=self._store,
+            current_revision=self._host.revision,
         )
         model_key = _model_key(args, model)
         binding = await self._host.binding(self._config.servers[self._server].host_key, model_key, descriptor)
@@ -1132,12 +1336,59 @@ class RevitToolPort(AdapterToolPort):
         timing = self._timing()
         decision = Decision(outcome="unknown", evidence={"reason": "no valid Revit write evidence"})
         host: HostInfo | None = None
-        found = self._lost_request(tool, args, op_id) if tool in _CUSTOM_WRITES else None
-        if found is not None:
+        found = self._lost_request(tool, args, op_id) if tool in _CUSTOM_WRITES or descriptor.action == "open" else None
+        if found is not None and descriptor.action == "open":
+            sent, pre_image, bound = found
+            try:
+                host_model = _host_tools.OpenModelArgs.model_validate(sent)
+                reconciler = RevitReconciler(tolerance_ratio=self._tolerance_value(), bound_path=bound)
+                live_pid = self._host._live_mcp_pid() if callable(getattr(self._host, "_live_mcp_pid", None)) else None
+                pid = (
+                    live_pid
+                    if isinstance(live_pid, int) and not isinstance(live_pid, bool) and live_pid >= 1
+                    else os.getpid()
+                )
+                lost = LostWrite(
+                    descriptor, host_model, Binding(target=HostTarget(product="revit", pid=pid)), True, pre_image
+                )
+                try:
+                    decision = await reconciler.decide(lost, self._read)
+                except ContractError as error:
+                    if error.detail.code not in {ErrorCode.TIMEOUT_NO_EFFECT, ErrorCode.TIMEOUT_UNKNOWN_OUTCOME}:
+                        raise
+                    decision = Decision(outcome="unknown", evidence={"read_failed": error.detail.code.value})
+                if decision.outcome == "applied":
+                    host = self._host.bind_reconciled_open(_model_key(args, None), bound)
+                evidence = self._store_result(tool, _RUN_OUTPUT, {"value": dict(decision.evidence)}, host, {}, timing)
+                self._health.reconciled(op_id)
+                return Reconciliation(
+                    outcome=decision.outcome,
+                    missing=decision.missing,
+                    evidence=(Ref.model_validate({"$ref": evidence.result_id}),),
+                )
+            except ContractError as error:
+                if error.detail.code not in {
+                    ErrorCode.TIMEOUT_NO_EFFECT,
+                    ErrorCode.TIMEOUT_UNKNOWN_OUTCOME,
+                    ErrorCode.PRECONDITION_FAILED,
+                    ErrorCode.INVALID_ARGUMENT,
+                    ErrorCode.REF_NOT_FOUND,
+                    ErrorCode.REF_KIND_MISMATCH,
+                    ErrorCode.REF_POINTER_INVALID,
+                    ErrorCode.REF_STALE,
+                }:
+                    raise
+                decision = Decision(outcome="unknown", evidence={"reason": "no valid Revit write evidence"})
+            except KeyError, TypeError, ValueError:
+                decision = Decision(outcome="unknown", evidence={"reason": "malformed Revit write evidence"})
+        elif found is not None:
             sent, pre_image, bound = found
             try:
                 validated = validate_call(
-                    self._models[descriptor.args_model], args, source=self._store, current_revision=_untracked
+                    self._models[descriptor.args_model],
+                    args,
+                    source=self._store,
+                    current_revision=_untracked,
                 )
                 resolved, provenance = self._resolve(tool, validated, args, _untracked)
                 model_key = _model_key(args, None)

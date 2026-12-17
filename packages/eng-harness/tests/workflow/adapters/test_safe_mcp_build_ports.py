@@ -505,3 +505,97 @@ def test_preflight_write_and_save_through_build_ports(
             assert isinstance(saved, SuccessEnvelope), saved
 
     anyio.run(body)
+
+
+def test_safe_write_result_carries_host_model_revision(
+    tmp_path: Path,
+    control: Path,
+    store: ResultStore,
+    run_dir: Path,
+    clock: FixedClock,
+    ids: SeededIdSource,
+) -> None:
+    """Lane 18 H1: a write on a bound model stamps `producer.host` from the host port's `model_state`.
+
+    Through `build_ports` over the synthetic safe-mcp fake (`--include-unverified` in
+    `make_safe_config`): `safe_assign_joint_loads` on `model@copy` stores a result whose
+    `producer.host.model_id`/`model_revision` equal the `model_state` the host port reports
+    for that model, instead of `producer.host is None`.
+    """
+    from eng_harness.adapters import SafeRunHostPort
+
+    async def body() -> None:
+        original = tmp_path / "model.FDB"
+        original.write_bytes(b"synthetic safe model")
+        ports = _ports(tmp_path, control, store, run_dir, clock, ids, files={"model": original})
+        host = ports.host_port
+        assert isinstance(host, SafeRunHostPort)
+        async with ports:
+            copy_key = await host.working_copy("model", tmp_path / "copies")
+            located = await host.locate(copy_key)
+            assert located is not None
+            state = await host.model_state(copy_key, located.instance_id)
+            assert state.model_id is not None
+            assert state.revision is not None
+
+            answer = await ports.tool_port.call(
+                "safe_assign_joint_loads",
+                {
+                    "model": copy_key,
+                    "loads": [
+                        {
+                            "joint": "P1",
+                            "pattern": "Dead",
+                            "FX_kN": 10.0,
+                            "FY_kN": 20.0,
+                            "FZ_kN": -150.0,
+                            "MX_kNm": 1.0,
+                            "MY_kNm": 2.0,
+                            "MZ_kNm": 3.0,
+                        }
+                    ],
+                },
+                op_id=ids.new_ulid(),
+                model=copy_key,
+            )
+            assert isinstance(answer, SuccessEnvelope), answer
+            producer_host = store.get(answer.result_id).producer.host
+            assert producer_host is not None
+            assert producer_host.model_id == state.model_id
+            assert producer_host.model_revision == state.revision
+            assert producer_host.program == "safe"
+
+    anyio.run(body)
+
+
+def test_safe_check_model_envelope_summary_is_payload_summary(
+    tmp_path: Path,
+    control: Path,
+    store: ResultStore,
+    run_dir: Path,
+    clock: FixedClock,
+    ids: SeededIdSource,
+) -> None:
+    """H3: the `issues.model_check/1` envelope summary is the payload's `CheckModelSummary`."""
+    from eng_contract.issues import CheckModelSummary
+
+    from eng_harness.adapters import SafeRunHostPort
+
+    async def body() -> None:
+        original = tmp_path / "model.FDB"
+        original.write_bytes(b"synthetic safe model")
+        ports = _ports(tmp_path, control, store, run_dir, clock, ids, files={"model": original})
+        host = ports.host_port
+        assert isinstance(host, SafeRunHostPort)
+        async with ports:
+            copy_key = await host.working_copy("model", tmp_path / "copies")
+            envelope = await host.check_model(copy_key)
+        assert isinstance(envelope, SuccessEnvelope), envelope
+        assert envelope.kind == "issues.model_check/1"
+        payload = store.get(envelope.result_id).payload
+        assert isinstance(payload, dict)
+        assert CheckModelSummary.model_validate(envelope.summary) == CheckModelSummary.model_validate(
+            payload["summary"]
+        )
+
+    anyio.run(body)

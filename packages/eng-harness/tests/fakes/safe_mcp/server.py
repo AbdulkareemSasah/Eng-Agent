@@ -847,12 +847,16 @@ class State:
             "disk_mtime_ns": self.disk_mtime_ns,
             "id_counter": self._id_counter,
             "journal": self.journal,
+            "model": copy.deepcopy(self.model),
         }
 
     def _load_snapshot(self, saved: dict[str, Any]) -> None:
         """Restore the model and journal from a persisted snapshot."""
         for key, value in saved.items():
-            if key == "id_counter":
+            if key == "model":
+                if isinstance(value, dict):
+                    self.model = copy.deepcopy(value)
+            elif key == "id_counter":
                 self._id_counter = int(value)
             elif hasattr(self, key):
                 setattr(self, key, value)
@@ -2686,6 +2690,7 @@ def _call(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 hint=f"Call safe_reconcile_operation(op_id={op_id!r}).",
             )
         _leave_units_changed(STATE.pop_fault(name, {"units_left_changed"}))
+        STATE.persist_state()
         return env
     env = _dispatch(name, args)
     _leave_units_changed(STATE.pop_fault(name, {"units_left_changed"}))
