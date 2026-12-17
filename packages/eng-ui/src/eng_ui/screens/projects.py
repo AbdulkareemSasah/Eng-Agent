@@ -217,6 +217,11 @@ def project_page(ctx: UiContext, project_id: str) -> None:
             ui.label(project.folder).classes("eng-mono eng-small eng-muted ellipsis")
         if project.description:
             ui.label(project.description).classes("eng-body eng-muted q-mb-md")
+        fallback_reason = gw.workspace_fallback_reason() if project.active else ""
+        if fallback_reason:
+            note(ctx.tr("home.workspace_fallback", reason=fallback_reason), kind="warn").mark(
+                "project-workspace-fallback"
+            )
 
         section(ctx.tr("projects.files"), ctx.tr("projects.files_hint"))
         with card().classes("gap-0 q-py-sm").mark("project-files"):
@@ -244,13 +249,14 @@ def project_page(ctx: UiContext, project_id: str) -> None:
                 button(ctx.tr("projects.link"), kind="secondary", icon="link", on_click=link).mark("project-link")
 
             async def received(event: events.UploadEventArguments) -> None:
-                try:
-                    gw.add_project_file(project_id, event.file.name, await event.file.read())
-                except GatewayError as exc:
-                    notify_error(str(exc))
-                    return
-                notify_ok(ctx)
-                body.refresh()
+                # The one write into the engineer's folder, named before it happens.
+                name, data = event.file.name, await event.file.read()
+                confirm(
+                    ctx,
+                    ctx.tr("projects.copy_into", name=name, folder=project.folder),
+                    lambda: gw.add_project_file(project_id, name, data),
+                    body.refresh,
+                )
 
             drop = (
                 ui.upload(on_upload=received, auto_upload=True, multiple=True)
