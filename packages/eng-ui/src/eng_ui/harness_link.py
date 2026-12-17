@@ -2939,9 +2939,10 @@ class LinkedGateway(NotLinkedGateway):
     def workflows(self) -> Sequence[WorkflowOption]:
         """The shipped workflows of the harness registry, each offered with every shipped template.
 
-        The harness names a workflow and describes it; it holds no separate title, so the name is the title. Which
-        template fits which workflow is not recorded in the harness, so every shipped template is offered, the first
-        one first; the harness checks the template against the workflow when the run starts.
+        Each title and one-line purpose is copied as the harness declares it, in English and in Arabic; a workflow the
+        harness gives no title is shown by its name and its registry description. Which template fits which workflow
+        is not recorded in the harness, so every shipped template is offered, the first one first; the harness checks
+        the template against the workflow when the run starts.
         """
         templates = _shipped_templates()
         try:
@@ -2956,10 +2957,12 @@ class LinkedGateway(NotLinkedGateway):
             WorkflowOption(
                 workflow_id=flow.name,
                 template_id=templates[0] if templates else "",
-                title=flow.name,
+                title=flow.title_en or flow.name,
                 server=", ".join(sorted(servers.get(flow.name, {}))),
                 templates=templates,
-                description=flow.description,
+                description=flow.purpose_en or flow.description,
+                title_ar=flow.title_ar,
+                description_ar=flow.purpose_ar,
             )
             for flow in flows
         ]

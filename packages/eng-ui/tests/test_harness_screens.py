@@ -386,3 +386,13 @@ async def test_results_says_how_results_appear_when_no_run_gave_any(user: User, 
     await _start_kit_run(user, linked)  # a kit run writes no report, calc note, schedule or drawing
     await user.open("/results")
     await user.should_see("Results appear here when a run gives them")
+
+
+async def test_new_run_shows_the_workflow_in_arabic_as_the_harness_gives_it(linked: LinkedGateway) -> None:
+    [kit] = [flow for flow in runs.list_workflows(kit_services()) if flow.name == KIT_WORKFLOW]
+    assert kit.title_ar  # the kit declares its title and purpose in Arabic; the screen copies them
+    async with user_simulation(root=build_root(UiContext(gateway=linked, lang="ar"))) as arabic:
+        await arabic.open("/runs/new")
+        await arabic.should_see(kit.title_ar)
+        await arabic.should_see(kit.purpose_ar)
+        await arabic.should_see(marker="setup-dry-run-unavailable")  # the harness has no dry run
