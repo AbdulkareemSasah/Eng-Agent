@@ -15,6 +15,7 @@ from pathlib import Path
 
 from nicegui import app as nicegui_app
 from nicegui import ui
+from nicegui.translations import translations as _nicegui_words
 
 from eng_ui import applog, hosts, project_folders, theme
 from eng_ui.context import UiContext
@@ -734,6 +735,16 @@ def main(argv: Sequence[str] | None = None) -> None:
         nicegui_app.native.window_args["url"] = f"http://127.0.0.1:{port}{launch}"
         ctx.pick_file = native_file_picker
         ctx.pick_folder = native_folder_picker
+    # NiceGUI has no Arabic words for its own "connection lost" box and falls back to English.
+    _nicegui_words.setdefault(
+        "ar",
+        {
+            "connection_lost": "انقطع الاتصال بالتطبيق.",
+            "trying_to_reconnect": "نحاول الاتصال من جديد...",
+            "message_too_long": "الرسالة طويلة جدًا",
+            "message_too_long_body": "الرسالة أكبر من أن تُرسل دفعة واحدة.",
+        },
+    )
     ui.run(
         build_root(ctx),
         host="127.0.0.1",
