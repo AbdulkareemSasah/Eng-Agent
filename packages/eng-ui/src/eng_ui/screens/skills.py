@@ -23,6 +23,7 @@ from eng_ui.screens._common import (
     card,
     confirm,
     conn_badge,
+    details,
     empty,
     go,
     linked_or_note,
@@ -113,13 +114,14 @@ def _row(ctx: UiContext, skill: SkillView, servers: dict[str, ServerEntry], refr
         with ui.column().classes("gap-1 col"):
             with ui.row().classes("items-center gap-2"):
                 ui.label(skill.name).classes("eng-mono text-weight-bold")
-                mono(skill.version, muted=True)
                 badge(ctx.tr(f"skillsrc.{skill.source_kind.value}"), "info")
                 badge(category_label(ctx, skill.category), "idle")
             ui.label(skill.description).classes("eng-small eng-muted ellipsis-2-lines")
             with ui.row().classes("items-center gap-2"):
                 ui.label(_roles_text(ctx, skill)).classes("eng-small eng-subtle")
                 _server_badges(skill, servers)
+            with details(ctx).mark(f"details-skill-{skill.name}"):
+                mono(skill.version, muted=True)
         with ui.column().classes("items-end gap-1"):
             state_badges(ctx, skill)
         ui.switch(
@@ -298,10 +300,8 @@ def _summary(ctx: UiContext, skill: SkillView) -> None:
     with card().mark("skill-summary"):
         with ui.row().classes("w-full gap-6 no-wrap"):
             _fact(ctx.tr("skills.source"), ctx.tr(f"skillsrc.{skill.source_kind.value}"))
-            _fact(ctx.tr("skills.version"), skill.version, mono_value=True, marker="skill-version")
             _fact(ctx.tr("skills.category"), category_label(ctx, skill.category))
             _fact(ctx.tr("skills.added"), stamp(skill.added_at))
-        mono(skill.source, muted=True).classes("ellipsis").mark("skill-source")
         with ui.row().classes("w-full gap-6 no-wrap"):
             _fact(ctx.tr("skills.files"), str(len(skill.files)))
             _fact(ctx.tr("skills.size"), size_text(skill.size))
@@ -314,6 +314,9 @@ def _summary(ctx: UiContext, skill: SkillView) -> None:
             with ui.row().classes("gap-2").mark("skill-triggers"):
                 for trigger in skill.doc.triggers:
                     badge(trigger, "info")
+        with details(ctx), ui.column().classes("w-full gap-1"):
+            _fact(ctx.tr("skills.version"), skill.version, mono_value=True, marker="skill-version")
+            mono(skill.source, muted=True).classes("ellipsis").mark("skill-source")
 
 
 def _server_adder(ctx: UiContext, server: str) -> Callable[[], None]:

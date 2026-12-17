@@ -19,6 +19,7 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "open": _l("فتح", "Open"),
     "save": _l("حفظ", "Save"),
     "cancel": _l("إلغاء", "Cancel"),
+    "details": _l("التفاصيل", "Details"),
     "confirm": _l("تأكيد", "Confirm"),
     "delete": _l("حذف", "Delete"),
     "remove": _l("إزالة", "Remove"),
