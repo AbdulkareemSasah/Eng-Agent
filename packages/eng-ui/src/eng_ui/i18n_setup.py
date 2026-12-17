@@ -560,7 +560,9 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "reply.intro": _l("أشغّل «{title}» على {model}.", "I am running “{title}” on {model}."),
     "reply.intro_no_model": _l("أشغّل «{title}».", "I am running “{title}”."),
     "reply.steps": _l("{n} خطوات", "{n} steps"),
+    "reply.step": _l("{n} خطوة", "{n} step"),
     "reply.steps_of": _l("{done} من {n} خطوات", "{done} of {n} steps"),
+    "reply.step_of": _l("{done} من {n} خطوة", "{done} of {n} step"),
     "reply.now.running": _l("الآن: {step}", "Now: {step}"),
     "reply.now.waiting": _l("متوقف عند: {step}، بانتظارك", "Stopped at {step}, waiting for you"),
     "reply.needs_approval": _l(
@@ -575,6 +577,7 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
         "انتهت التحققات؛ وقّع لتصبح النتائج نهائية:", "The checks are done; sign off to make the results final:"
     ),
     "reply.checks": _l("{n} تحققًا كما عدّها المحرك: {parts}.", "{n} checks, as the harness counted them: {parts}."),
+    "reply.check_one": _l("{n} تحققًا كما عدّها المحرك: {parts}.", "{n} check, as the harness counted them: {parts}."),
     "reply.attention": _l("ما يحتاج نظرك أولًا:", "What needs your attention first:"),
     "reply.failed_at": _l("توقف التشغيل عند «{step}».", "The run stopped at “{step}”."),
     "reply.failed": _l("توقف التشغيل قبل أن يكمل.", "The run stopped before it finished."),

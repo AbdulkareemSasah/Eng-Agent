@@ -212,9 +212,10 @@ def run_progress(ctx: UiContext, run_id: str) -> None:
     programs = _programs(ctx)
     done = sum(1 for st in steps if st.state in _FINISHED)
     titles = _sep(ctx).join(_iso(step_name(ctx, st)) for st in steps)
-    count = (
-        ctx.tr("reply.steps", n=len(steps)) if done == len(steps) else ctx.tr("reply.steps_of", done=done, n=len(steps))
-    )
+    if done == len(steps):
+        count = ctx.tr("reply.step" if len(steps) == 1 else "reply.steps", n=len(steps))
+    else:
+        count = ctx.tr("reply.step_of" if len(steps) == 1 else "reply.steps_of", done=done, n=len(steps))
     opened = {"value": False}
     with ui.column().classes("w-full gap-0 eng-reply").mark(f"thread-progress-{run_id}"):
         line = ui.row().classes("eng-activity items-center no-wrap gap-2 cursor-pointer")
@@ -488,7 +489,9 @@ def _checks_counts(ctx: UiContext, run_id: str, e: RunEngineering) -> None:
             for status in (*_ATTENTION, CheckStatus.PASSED, CheckStatus.NOT_APPLICABLE)
             if (n := c.of(status))
         ]
-        _say(ctx.tr("reply.checks", n=c.total, parts=sep.join(parts))).mark(f"thread-checks-{run_id}-{i}")
+        _say(ctx.tr("reply.check_one" if c.total == 1 else "reply.checks", n=c.total, parts=sep.join(parts))).mark(
+            f"thread-checks-{run_id}-{i}"
+        )
     if not e.check_counts:
         _say(ctx.tr("eng.checks.no_counts"), muted=True).mark(f"thread-checks-{run_id}-none")
 

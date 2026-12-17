@@ -129,6 +129,7 @@ ENGINEERING_LABELS: dict[str, dict[Lang, str]] = {
     "eng.messages_hint": _l("تحذيرات وأخطاء ETABS وSAFE وRevit", "Warnings and errors of ETABS, SAFE and Revit"),
     # ---- checks and calculations --------------------------------------------------------------------------------
     "eng.checks.summary": _l("{n} تحققًا كما عدّها المحرك:", "{n} checks, as the harness counted them:"),
+    "eng.checks.summary_one": _l("{n} تحققًا كما عدّها المحرك:", "{n} check, as the harness counted them:"),
     "eng.checks.no_counts": _l(
         "لم يعطِ المحرك عدد التحققات لهذا التشغيل", "The harness gave no count of the checks for this run"
     ),

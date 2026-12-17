@@ -530,7 +530,9 @@ def checks_summary(ctx: UiContext, e: RunEngineering) -> None:
         failing = c.of(CheckStatus.FAILED) + c.of(CheckStatus.ERROR)
         kind = "error" if failing else ("warn" if c.of(CheckStatus.NEEDS_ENGINEER) else "info")
         with ui.row().classes(f"eng-inset w-full items-center gap-3 eng-note-{kind}").mark(f"checks-summary-{i}"):
-            ui.label(ctx.tr("eng.checks.summary", n=c.total)).classes("eng-body text-weight-medium")
+            ui.label(ctx.tr("eng.checks.summary_one" if c.total == 1 else "eng.checks.summary", n=c.total)).classes(
+                "eng-body text-weight-medium"
+            )
             for status in (CheckStatus.FAILED, CheckStatus.ERROR, CheckStatus.NEEDS_ENGINEER, CheckStatus.PASSED,
                            CheckStatus.NOT_APPLICABLE):  # fmt: skip
                 n = c.of(status)
