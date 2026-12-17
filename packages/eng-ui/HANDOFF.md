@@ -150,6 +150,46 @@ filtered for IM006 only, and was wrong. Gate steps are reported from their full 
 - Server secrets, profile and tool-declaration edits, re-pinning, dry run, retry and take-over stay refused when
   linked, as lane 22's gap list records.
 
+## Trying the linked app
+
+On your Windows machine, from a clone of this repository with the branch checked out
+(`git fetch origin feat/eng-ui-harness-gateway` then `git switch feat/eng-ui-harness-gateway`), in PowerShell:
+
+```powershell
+uv sync --all-packages
+$env:ENG_WORKSPACE = "D:\path\to\your\workspace"   # the folder that holds your harness.toml
+uv run --package eng-ui --extra harness eng-ui --gateway harness --browser
+```
+
+Leave out `--browser` for the native window. To go back to demo data, start it without the gateway option:
+`uv run --package eng-ui eng-ui --browser` (the demo needs no workspace and touches nothing).
+
+What works when linked:
+- **Runs:** the run list and each run's steps, gates and timeline. Starting a run, and its approvals, data requests
+  and sign-off, are answered on the screens, each answer bound to what the screen showed. Pause and resume work.
+- **A run's engineering:** the changes, verdicts with their calculation traces, drifts, design basis, design summary,
+  model check and footing schedule, as the harness stored them.
+- **Records:** the audit log and the report the harness wrote.
+- **Setup:** servers and providers from your `harness.toml`. Server variable values are not shown; arguments only on
+  "Show arguments". Editing an existing server's command, arguments and variables, providers and their keys (stored in
+  the Windows credential store, never in the file), your name, the default permission mode and local-only all write
+  through the harness's own writer, which keeps `harness.toml.bak` and your original file as `harness.toml.orig`.
+- **Checks:** the harness doctor (without starting servers), the installed-programs scan, and about.
+
+What says "not linked" (or is refused in words): usage and cost, the agent team, skills, previews, quantities,
+creating or opening other projects, restore, retry and take-over, cancel (the harness only pauses), dry run (every
+permission mode of the harness writes), server secrets, tool declarations and fingerprint pinning (reviewed edits),
+and testing all servers at once. The table below lists every method.
+
+Before your first run, mind this:
+- A run started here is a real harness run in your own session: it drives your real servers and, through them, your
+  host programs. Make the first try a trial run (it writes to a working copy) on a copy of a model.
+- "Test" on a server starts that server once to list its tools. For etabs-mcp in `--host-mode launch` (and revit-mcp
+  in launch mode) that starts the host program itself, a hidden ETABS for each test. A server that attaches to a
+  running program cannot be tested from here at all, so a run cannot bind the same instance.
+- The interface writes only `work_on_copy` or `approve_each_write` as the default mode. An `autonomous_logged`
+  default already in your file is shown by name and left as it is until you choose another.
+
 ## The linked gateway, method by method
 
 52 served, 7 refused in words, 39 not linked (of 98); the item is docs/linking.md's.
