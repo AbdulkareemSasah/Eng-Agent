@@ -371,8 +371,8 @@ async def test_one_step_and_one_check_are_said_in_the_singular(
     assert en_count == "1 step"
     assert en_checks.startswith("1 check,")
     ar_count, ar_checks = await shown("ar")
-    assert ar_count == "1 خطوة"
-    assert ar_checks.startswith("1 تحققًا")
+    assert ar_count == "خطوة واحدة"  # the shared plural helper (i18n.counted)
+    assert ar_checks.startswith("فحص واحد")
     monkeypatch.setattr(gateway, "run", lambda r: running if r == run_id else orig_run(r))
     en_of, _ = await shown("en")
     assert en_of == "0 of 1 step"
