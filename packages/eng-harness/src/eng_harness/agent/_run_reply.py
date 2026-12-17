@@ -25,6 +25,7 @@ from eng_contract.store import StoreIntegrityError, Workspace
 
 from eng_harness import runs
 from eng_harness._workflow_titles import workflow_title
+from eng_harness.agent._count_words import count_line
 from eng_harness.agent._memory import load_memory
 from eng_harness.agent._readers import ENG_DIR
 from eng_harness.agent._turn import (
@@ -174,7 +175,13 @@ def _facts(
         if sum(len(v) for v in facts.values()) + len(text) > FACT_CHARS:
             break
         facts[key] = f"step: {name}\ncounts: {'; '.join(counts) or 'none'}\nstored: {text}"
-        counted += [f"{_step(view.workflow, step.kind, step.name, arabic=arabic)}: {c}" for c in counts]
+        title = _step(view.workflow, step.kind, step.name, arabic=arabic)
+        worded = (
+            count_line(k, len(v), arabic=arabic) for k, v in sorted(payload.items()) if isinstance(v, list | dict)
+        )
+        counted += [
+            f"{title}: {line}" for line in worded if line is not None
+        ]  # each count by its kind, in his language
     status_en, status_ar = _STATUS.get(view.status, (view.status, view.status))
     result = ""  # a run with no steps yet says nothing of steps: never "0 of 0"
     if latest and arabic:

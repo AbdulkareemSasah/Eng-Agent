@@ -661,6 +661,15 @@ Lane 15 choices (projects and setup):
   screen keeps one button worded as that stop, not a second one doing the same. A terminal cancel is not built.
 - Lane 22, checklist C2 (dry run): stays refused, in both languages, pointing to Trial on a copy. Building it needs a
   permission mode that writes nothing, which the night's rule leaves out.
+- Lane 22, internal workflows: `read_model_state` is the conversation's model-read tool, marked `internal=True` on
+  the workflow; `runs.list_workflows` (the run setup, propose_run, the model's list of shipped workflows) leaves it
+  out, while the agent still starts it by name. Any future harness-only workflow takes the same flag.
+- Lane 22, run reply counts: each count of a stored result is worded by its kind in the engineer's language
+  (`agent/_count_words.py`, for example 'الأحكام: 13'); references and ids are not shown, and a key with no word
+  is left to the model's facts rather than shown raw.
+- Lane 22, answer right after resume: a request shown again with the same hash keeps an answer already given to it
+  (the engine still checks the hash), so an answer in the moment between Resume and the engine showing the card
+  again is taken instead of waiting forever. The run tests wait up to 120 s.
 
 Lane 15, Arabic terms (one Arabic term per concept across every screen; the owner may change any of them):
 
