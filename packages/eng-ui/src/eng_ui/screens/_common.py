@@ -56,7 +56,7 @@ def page_header(
         parent, path = crumb
         with ui.row().classes("items-center gap-1 q-mb-sm eng-small").mark("breadcrumb"):
             ui.link(parent, path).classes("eng-muted")
-            ui.icon("chevron_right").classes("eng-subtle")
+            ui.icon("chevron_right").classes("eng-subtle eng-flip")  # points the reading way in right-to-left
             ui.label(title).classes("eng-muted")
     elif back is not None:
         label, path = back

@@ -267,6 +267,9 @@ a { color: var(--eng-blue); text-decoration: none; }
 .q-table th, .q-table td { text-align: start !important; }
 .q-table td { unicode-bidi: plaintext; }
 [dir=rtl] .q-table td { text-align: right !important; }
+[dir=rtl] .q-table th { text-align: right !important; }
+.eng-audit td:first-child { white-space: nowrap; }
+.eng-audit td:last-child { overflow-wrap: anywhere; }
 .q-table td.eng-wrap { white-space: normal; min-width: 220px; }
 .eng-data { unicode-bidi: plaintext; }
 .eng-topbar .q-btn__content { flex-wrap: nowrap; white-space: nowrap; }
