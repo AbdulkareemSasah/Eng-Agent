@@ -382,7 +382,9 @@ def _when(text: str) -> datetime:
 
 
 def _state(view: RunView) -> RunState:
-    if view.pending or (view.status == "COMPLETED" and view.draft):
+    # A completed run whose calcs are draft is DONE, not waiting: the sign-off it waited on is a step
+    # inside the workflow, so by RUN_COMPLETED nothing is pending; the Draft/Signed badge says the rest.
+    if view.pending:
         return RunState.WAITING
     return _RUN_STATES.get(view.status, RunState.FAILED)
 
@@ -850,10 +852,12 @@ class _Exchange:
     def present_approval(self, run_id: str, request: ApprovalRequest) -> None:
         with self.lock:
             self.approvals[request.request_id] = (run_id, request)
+            self.answers.pop(request.request_id, None)  # a fresh showing takes no stale answer
 
     def present_input(self, run_id: str, request: InputRequest) -> None:
         with self.lock:
             self.inputs[request.request_id] = (run_id, request)
+            self.answers.pop(request.request_id, None)  # a fresh showing takes no stale answer
 
     def present_setup(self, view: BasisSetupView) -> None:
         with self.lock:
@@ -923,7 +927,9 @@ async def _wait_for_answer(
     while True:
         given = exchange.take_answer(request_id)
         if given is not None:
-            exchange.drop(request_id)
+            # The presented request stays in the exchange: the engine may refuse the answer and keep the
+            # request open, and then the card must show again. The run page only draws it while the journal
+            # still lists the request open, and a fresh presentation clears any stale stored answer.
             return given
         try:
             stopped = runs.read_stop_request(workspace, run_id) is not None
@@ -1107,7 +1113,9 @@ def _input_fields(request: InputRequest) -> tuple[InputField, ...]:
 
 
 def _converted_values(request: InputRequest, values: Mapping[str, str]) -> dict[str, JsonValue]:
-    """A data answer's texts converted by each property's JSON type: a number, an integer, a boolean, else text."""
+    """A data answer's texts converted by each property's JSON type: a number, an integer, a boolean, an object
+    or array parsed from the JSON text the engineer typed, else text. An object or array that is not valid JSON
+    (or not of that kind) is refused here, so the ask card stays and can be corrected."""
     properties = request.fields_schema.get("properties")
     converted: dict[str, JsonValue] = {}
     for name, text in values.items():
@@ -1120,6 +1128,22 @@ def _converted_values(request: InputRequest, values: Mapping[str, str]) -> dict[
                 converted[name] = int(text)
             elif kind == "boolean":
                 converted[name] = text.strip().lower() == "true"
+            elif kind in ("object", "array"):
+                parsed = json.loads(text)
+                if kind == "object" and not isinstance(parsed, dict):
+                    raise GatewayError(f"the answer to {name} is refused: expected a JSON object")
+                if kind == "array" and not isinstance(parsed, list):
+                    raise GatewayError(f"the answer to {name} is refused: expected a JSON array")
+                converted[name] = parsed
+            elif kind is None:
+                # A nested model property carries a $ref (or a union), not a type: the typed JSON text is the
+                # value when it parses to an object or array, else the text itself (the engine validates).
+                try:
+                    parsed = json.loads(text)
+                except ValueError:
+                    converted[name] = text
+                else:
+                    converted[name] = parsed if isinstance(parsed, (dict, list)) else text
             else:
                 converted[name] = text
         except ValueError as exc:
