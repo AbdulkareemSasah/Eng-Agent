@@ -3,6 +3,7 @@ harness.toml (never the owner's file), read back as ANTHROPIC_COMPATIBLE, and th
 /decisions shown only with the linked gateway. The harness reading the file back is the oracle."""
 
 import tomllib
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,6 @@ from pydantic import SecretStr
 
 from eng_ui.app import build_root
 from eng_ui.context import UiContext
-from eng_ui.demo import DemoGateway
 from eng_ui.gateway import ProviderDraft, ProviderKind
 from eng_ui.harness_link import LinkedGateway
 
@@ -116,16 +116,28 @@ def test_openai_edit_rewrites_an_existing_style(gw: LinkedGateway, root: Path) -
     assert [p.kind for p in gw.providers() if p.name == "model_a"] == [ProviderKind.OPENAI_COMPATIBLE]
 
 
-async def test_decisions_screen_drops_the_wire_note_now_the_format_is_built(gw: LinkedGateway) -> None:
-    """Lane 22 built the OpenAI-compatible wire format (39386d62): the page-wide note is gone; each role says how it
-    answers (in shadow for the OpenAI-compatible style, not yet for the Anthropic style)."""
+def test_the_decision_wire_follows_the_chosen_provider_style(gw: LinkedGateway) -> None:
+    """Built for the OpenAI-compatible style only: none chosen, or an Anthropic decision provider, is not built."""
+    assert gw.decisions().decision_provider == ""
+    assert gw.capabilities().decision_wire_built is False
+    draft = ProviderDraft(
+        name="decider",
+        kind=ProviderKind.OPENAI_COMPATIBLE,
+        base_url="https://dec.example.invalid/v1",
+        model="model-d",
+        model_version="1",
+        request_timeout_ms=20000,
+    )
+    gw.save_provider(draft, new=True)
+    assert gw.decisions().decision_provider == "decider"
+    assert gw.capabilities().decision_wire_built is True
+    gw.save_provider(replace(draft, kind=ProviderKind.ANTHROPIC_COMPATIBLE), new=False)
+    assert gw.capabilities().decision_wire_built is False
+
+
+async def test_decisions_screen_has_one_decision_status_line(gw: LinkedGateway) -> None:
+    """The page says how the decision model answers in lane 22's one status line, not in a second note."""
     async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en", demo=False))) as user:
         await user.open("/decisions")
-        await user.should_not_see("whatever the provider style")
-
-
-async def test_decisions_screen_hides_the_wire_note_in_the_demo() -> None:
-    ctx = UiContext(gateway=DemoGateway(), lang="en")
-    async with user_simulation(root=build_root(ctx)) as user:
-        await user.open("/decisions")
+        await user.should_not_see("the chosen decision provider does not speak it")
         await user.should_not_see("whatever the provider style")

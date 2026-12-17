@@ -170,6 +170,34 @@ async def test_audit_and_settings(user: User) -> None:
     await user.should_see(marker="nav-/connectors")  # Settings' own menu
 
 
+async def test_decisions_release_and_return_to_shadow(user: User, gateway: DemoGateway) -> None:
+    await user.open("/decisions")
+    await user.should_see("Until this point is released, a model's answer is shown as a shadow suggestion only")
+    await user.should_see("Policy changes can only make this point stricter")
+    point = gateway.decisions().points[0].point
+    user.find(marker=f"release-{point}").click()  # a blank record is refused in words
+    await user.should_see(marker=f"release-{point}")
+    assert gateway.decisions().points[0].shadow
+    user.find(marker=f"record-{point}").type("owner review 2026-12-17")
+    user.find(marker=f"release-{point}").click()
+    await user.should_see(marker=f"shadow-{point}")  # released: the badge flips and Return appears
+    assert not gateway.decisions().points[0].shadow
+    user.find(marker=f"shadow-{point}").click()
+    await user.should_see(marker=f"release-{point}")
+    assert gateway.decisions().points[0].shadow
+
+
+async def test_decisions_policy_controls_only_offer_stricter_choices(user: User, gateway: DemoGateway) -> None:
+    await user.open("/decisions")
+    point = gateway.decisions().points[0].point
+    llm = user.find(marker=f"llm-{point}").elements.pop()  # off in the demo policy: it cannot be turned on
+    assert "disable" in llm.props
+    set_value(user, f"confidence-{point}", 0.9)  # raising the threshold is the stricter choice offered
+    user.find(marker=f"save-{point}").click()
+    await _settle()
+    assert gateway.decisions().points[0].min_confidence == 0.9
+
+
 async def test_run_setup_starts_a_run(user: User, gateway: DemoGateway) -> None:
     await user.open("/runs/new")
     user.find(marker="setup-model").type("demo-model.EDB")
@@ -319,7 +347,9 @@ async def test_audit_filter_and_csv_export(user: User) -> None:
     await user.open("/audit")
     user.find(kind=ui.button, content="Isolated footing design (demo)").click()
     await _settle()  # a refresh runs on the event loop after the click
-    assert {row["run"] for table in user.find(ui.table).elements for row in table.rows} == {"run-demo-3"}
+    rows = [row for table in user.find(ui.table).elements for row in table.rows]
+    assert {row["run_id"] for row in rows} == {"run-demo-3"}
+    assert {row["run"] for row in rows} == {"Isolated footing design (demo)"}  # the run's title, not its id
     assert "is-active" in {
         c for e in user.find(kind=ui.button, content="Isolated footing design (demo)").elements for c in e.classes
     }

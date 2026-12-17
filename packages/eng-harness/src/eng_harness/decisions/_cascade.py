@@ -13,7 +13,9 @@ error; the engine's stops and cancellation pass through.
 
 import asyncio
 import hashlib
+import logging
 import math
+import warnings
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from datetime import datetime, timedelta
@@ -29,7 +31,7 @@ from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 from eng_harness.decisions._batch import batch_id, bounded, refusal, restored, stored
 from eng_harness.decisions._labels import LabeledExample, LabelStore, PendingRecord
 from eng_harness.decisions._points import PointRegistry, Refs, check_state_size
-from eng_harness.decisions._policy import DecisionSettings
+from eng_harness.decisions._policy import DecisionSettings, looser_fields, stricter_policy
 from eng_harness.decisions._record import (
     DecisionAnswer,
     DecisionCall,
@@ -57,6 +59,7 @@ from eng_harness.errors import BlockRuleViolation, DecisionInvalid
 
 __all__ = ["Cascade"]
 
+_LOGGER = logging.getLogger(__name__)
 _MILLISECOND = timedelta(milliseconds=1)
 _JSON: TypeAdapter[Any] = TypeAdapter(Any)
 _RATIONALE: TypeAdapter[str] = TypeAdapter(Rationale)
@@ -266,6 +269,7 @@ class Cascade:
             StoreWriteError: the label or pending write failed.
         """
         started = self._monotonic()
+        call = self._with_override(call)
         self._validate(call)
         values = _values(call)
         sha = _sha(call)
@@ -281,6 +285,26 @@ class Cascade:
             if (by_provider := self._by_provider(tried, values, sha, started)) is not None:
                 return by_provider
         return self._engineer(call, values, sha, pending, started, tried, sent)
+
+    def _with_override(self, call: DecisionCall) -> DecisionCall:
+        """The call with its effective policy: the workflow's merged with `[decisions.point_policies]` override.
+
+        Only the stricter direction of each override field is kept; a looser field found in the file is ignored
+        with a warning (the writer refuses it when it is written).
+        """
+        override = self._settings.point_policies.get(call.point.name)
+        if override is None:
+            return call
+        effective = stricter_policy(call.policy, override)
+        if looser := looser_fields(call.policy, override):
+            message = (
+                f"point policy override of {call.point.name!r} loosens {', '.join(looser)}: the looser field is ignored"
+            )
+            _LOGGER.warning(message)
+            warnings.warn(message, UserWarning, stacklevel=3)
+        if effective == call.policy:
+            return call
+        return call.model_copy(update={"policy": effective})
 
     def _outgoing(self, call: DecisionCall) -> _Outgoing:
         """The state that may leave the machine and the redaction findings over the settings' and the call's values."""
@@ -521,6 +545,7 @@ class Cascade:
             DecisionInvalid: a rule returned an invalid result or raised (AC15).
             StoreWriteError: the label or pending write failed.
         """
+        calls = [self._with_override(c) for c in calls]
         for call in calls:
             self._validate(call)
         rows = {c.request_id: row for c in calls if (row := self._labels.get_pending(c.request_id)) is not None}

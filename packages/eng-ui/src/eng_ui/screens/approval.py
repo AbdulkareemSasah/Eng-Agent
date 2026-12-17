@@ -108,8 +108,9 @@ def approval(ctx: UiContext, request_id: str) -> None:
     _summary(ctx, view)  # what changes comes first, in the harness's words; a count only when it gave one
 
     with card():
-        with ui.row().classes("w-full gap-10"):
-            field_pair(ctx.tr("approval.host"), view.host_model, mono_value=True)
+        if view.host_model:  # only the model the request binds, when it names one
+            with ui.row().classes("w-full gap-10"):
+                field_pair(ctx.tr("approval.host"), view.host_model, mono_value=True)
         with (
             ui.expansion(ctx.tr("details")).props("dense").classes("w-full eng-details").mark("approval-details"),
             ui.row().classes("w-full gap-10"),
@@ -125,7 +126,7 @@ def approval(ctx: UiContext, request_id: str) -> None:
                     for kind, count in view.counts.items():
                         key = f"approval.count.{kind}"  # a count the interface names has its label; else as given
                         shown = ctx.tr(key, n=count) if key in LABELS else f"{kind}: {count}"
-                        ui.label(shown).classes("eng-mono")
+                        ui.label(shown).classes("eng-body")  # words, not code: no mono font for an Arabic label
             if view.sheets:
                 with ui.column().classes("gap-1"):
                     ui.label(ctx.tr("approval.sheets")).classes("eng-label eng-muted")

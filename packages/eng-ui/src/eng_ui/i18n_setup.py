@@ -269,10 +269,10 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
         "evaluated, and their answers are not used until you release the point with a record",
     ),
     "decisions.wire_not_built": _l(
-        "لم تُبنَ بعد صيغة إرسال نموذج القرار (الثغرة J-G1، التجربة S-07)، أيًّا كان نمط المزوّد. "
-        "وحتى تُبنى، يجيب المهندس عن كل نقطة قرار في التشغيل.",
-        "The decision model's wire format is not built yet (gap J-G1, spike S-07), whatever the provider style. "
-        "Until it is, the engineer answers each decision point in the run.",
+        "صيغة إرسال نموذج القرار مبنية لنمط OpenAI المتوافق وحده، والمزوّد المختار لدور القرار ليس منه. "
+        "لذلك يجيب المهندس عن كل نقطة قرار في التشغيل.",
+        "The decision model's wire format is built for the OpenAI-compatible style only, and the chosen decision "
+        "provider does not speak it. The engineer answers each decision point in the run.",
     ),
     "decisions.shadow": _l("في الظل", "In shadow"),
     "decisions.released": _l("مُطلقة", "Released"),
@@ -289,6 +289,16 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "decisions.release": _l("إطلاق", "Release"),
     "decisions.record_shown": _l("أُطلقت بالسجل: {record}", "Released by record: {record}"),
     "decisions.to_shadow": _l("إعادتها إلى الظل", "Return to shadow"),
+    "decisions.shadow_suggestion": _l(
+        "حتى تُطلق هذه النقطة، تُعرض إجابة النموذج اقتراحًا في الظل فقط ويقرر المهندس",
+        "Until this point is released, a model's answer is shown as a shadow suggestion only and the engineer decides",
+    ),
+    "decisions.stricter_hint": _l(
+        "لا يمكن لتغييرات السياسة إلا أن تجعل هذه النقطة أكثر تشددًا: يمكن إيقاف طبقة نموذج، ويمكن اشتراط المهندس، "
+        "ولا يمكن إلا رفع أدنى ثقة",
+        "Policy changes can only make this point stricter: a model tier can be turned off, the engineer can be "
+        "required, and the minimum confidence can only rise",
+    ),
     "reason.too_few_cases": _l("حالات أقل من 50", "Fewer than 50 cases"),
     "reason.low_agreement": _l("توافق أقل من 0.95", "Agreement below 0.95"),
     "reason.calibration_not_evaluated": _l("المعايرة لم تُقيَّم بعد", "Calibration not evaluated yet"),

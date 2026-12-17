@@ -24,6 +24,61 @@ class DecisionPolicy(BaseModel):
     require_engineer: bool = False  # no provider is consulted when no rule matches
 
 
+class PointPolicyOverride(BaseModel):
+    """A stricter-only override of one point's workflow policy, from `[decisions.point_policies.<point>]`.
+
+    Every field is optional; an unset field keeps the workflow's value. The merge with the workflow's policy
+    (`stricter_policy`) applies a field only in the stricter direction: `require_engineer` and `shadow` may go
+    false to true, never back; a tier (`model`, `llm`) may be turned off, never on; `min_confidence` may only
+    rise; the timeouts may change within their bounds. A looser field is refused when the override is written
+    (`eng_harness.settings.save_point_policy`) and ignored with a warning when it is found in a file.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    model: bool | None = None
+    llm: bool | None = None
+    min_confidence: float | None = Field(default=None, ge=0.85, le=1.0)
+    shadow: bool | None = None
+    timeout_ms_model: int | None = Field(default=None, ge=1)
+    timeout_ms_llm: int | None = Field(default=None, ge=1)
+    require_engineer: bool | None = None
+
+
+def looser_fields(base: DecisionPolicy, override: PointPolicyOverride) -> tuple[str, ...]:
+    """The override fields that would loosen `base`, in field order; the timeouts are never looser."""
+    looser: list[str] = []
+    if override.model is True and not base.model:
+        looser.append("model")
+    if override.llm is True and not base.llm:
+        looser.append("llm")
+    if override.min_confidence is not None and override.min_confidence < base.min_confidence:
+        looser.append("min_confidence")
+    if override.shadow is False and base.shadow:
+        looser.append("shadow")
+    if override.require_engineer is False and base.require_engineer:
+        looser.append("require_engineer")
+    return tuple(looser)
+
+
+def stricter_policy(base: DecisionPolicy, override: PointPolicyOverride | None) -> DecisionPolicy:
+    """`base` merged with `override`, keeping only the stricter direction of each field.
+
+    A looser field is ignored here (the caller warns); the timeouts are taken as given, within their bounds.
+    """
+    if override is None:
+        return base
+    looser = set(looser_fields(base, override))
+    values: dict[str, object] = base.model_dump()
+    for field in ("model", "llm", "shadow", "timeout_ms_model", "timeout_ms_llm", "require_engineer"):
+        value = getattr(override, field)
+        if value is not None and field not in looser:
+            values[field] = value
+    if override.min_confidence is not None and "min_confidence" not in looser:
+        values["min_confidence"] = override.min_confidence
+    return DecisionPolicy.model_validate(values)
+
+
 class ShadowRelease(BaseModel):
     """The release of one point version from shadow mode (spec 4.3); ``record`` names the evaluation or decision."""
 
@@ -45,4 +100,5 @@ class DecisionSettings(BaseModel):
     sensitive_values: tuple[str, ...] = ()  # strings that must never leave the machine
     extra_denied_tokens: tuple[str, ...] = ()  # extends the deny list of spec 4.10
     shadow_released: Mapping[str, ShadowRelease] = Field(default_factory=dict)  # keyed by point name
+    point_policies: Mapping[str, PointPolicyOverride] = Field(default_factory=dict)  # keyed by point name
     export_enabled: bool = False

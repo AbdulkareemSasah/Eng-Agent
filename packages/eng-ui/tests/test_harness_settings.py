@@ -11,6 +11,7 @@ import tomllib
 import zipfile
 from collections.abc import Callable
 from contextlib import suppress
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -41,6 +42,7 @@ from eng_ui.gateway import (
     GatewayError,
     LinkState,
     PermissionMode,
+    PointPolicy,
     ProviderDraft,
     ProviderKind,
     ProviderRole,
@@ -324,7 +326,7 @@ def test_a_change_to_the_file_since_it_was_read_is_refused(gw: LinkedGateway, ro
         (lambda gw: gw.pin_fingerprint("csi"), "reviewed edit to the profile"),
         (lambda gw: gw.set_server_toolsets("csi", ("x",)), "has no toolsets setting"),
         (lambda gw: gw.request_stop("run_x", StopMode.CANCEL), "cannot cancel"),
-        (lambda gw: gw.release_point("point", "record"), "no release exists in phase 1"),
+        (lambda gw: gw.release_point("point", "record"), "no decision point"),  # v1: a real point releases
     ],
 )
 def test_what_the_harness_does_not_support_is_refused_in_words(
@@ -486,6 +488,101 @@ def test_assigning_a_provider_to_the_language_model_role(gw: LinkedGateway, root
 def test_local_only_is_written(gw: LinkedGateway, root: Path) -> None:
     gw.set_local_only(True)
     assert gw.decisions().local_only is True
+
+
+def _point(gw: LinkedGateway, name: str = "footing_fix_strategy") -> PointPolicy:
+    return next(p for p in gw.decisions().points if p.point == name)
+
+
+def test_decisions_list_the_shipped_points_with_their_workflow_policies(gw: LinkedGateway) -> None:
+    points = gw.decisions().points
+    assert {p.point for p in points} == {
+        "footing_fix_strategy",
+        "footing_review",
+        "edit_cycle_readback_result",
+        "edit_cycle_analysis_messages",
+        "edit_cycle_engineer_turn",
+        "column_design_member_action",
+        "column_design_engineer_turn",
+        "column_revit_map_result",
+        "column_revit_readback_result",
+    }
+    fix = _point(gw)  # the workflow's policy: decision model on, language model off, in shadow
+    assert (fix.model, fix.llm, fix.min_confidence, fix.require_engineer, fix.shadow) == (
+        True,
+        False,
+        0.85,
+        False,
+        True,
+    )
+    assert fix.workflow == "isolated_footing_design"
+    review = _point(gw, "footing_review")
+    assert review.require_engineer is True
+
+
+def test_a_point_is_released_with_a_written_record_and_returned(gw: LinkedGateway, root: Path) -> None:
+    with pytest.raises(GatewayError, match="write why this point may leave shadow mode"):
+        gw.release_point("footing_fix_strategy", "  ")
+    with pytest.raises(GatewayError, match="no decision point"):
+        gw.release_point("ghost", "owner review")
+    gw.release_point("footing_fix_strategy", "owner review 2026-12-17")
+    released = _point(gw)
+    assert not released.shadow
+    assert released.released == "owner review 2026-12-17"
+    # harness.toml read back by the harness is the oracle: basis owner at the point's current version (1)
+    decisions = runs.load_config(root / "harness.toml").decisions
+    release = decisions.shadow_released["footing_fix_strategy"]
+    assert (release.basis, release.point_version, release.record) == ("owner", 1, "owner review 2026-12-17")
+    gw.return_to_shadow("footing_fix_strategy")
+    assert _point(gw).shadow
+    assert "footing_fix_strategy" not in runs.load_config(root / "harness.toml").decisions.shadow_released
+    with pytest.raises(GatewayError, match="already in shadow"):
+        gw.return_to_shadow("footing_fix_strategy")
+
+
+def test_a_stricter_point_policy_is_written_and_shown_effective(gw: LinkedGateway, root: Path) -> None:
+    point = _point(gw)  # footing_fix_strategy: model on, llm off, confidence 0.85, engineer not required
+    gw.set_point_policy(replace(point, model=False, min_confidence=0.95, require_engineer=True, timeout_ms_llm=5000))
+    effective = _point(gw)
+    assert (effective.model, effective.llm, effective.min_confidence, effective.require_engineer) == (
+        False,
+        False,
+        0.95,
+        True,
+    )
+    assert effective.timeout_ms_llm == 5000
+    override = runs.load_config(root / "harness.toml").decisions.point_policies["footing_fix_strategy"]
+    assert (override.model, override.min_confidence, override.require_engineer, override.timeout_ms_llm) == (
+        False,
+        0.95,
+        True,
+        5000,
+    )
+
+
+def test_a_looser_point_policy_is_refused_in_words_and_writes_nothing(gw: LinkedGateway, root: Path) -> None:
+    point = _point(gw)
+    with pytest.raises(GatewayError, match="loosens llm"):
+        gw.set_point_policy(replace(point, llm=True))  # the workflow keeps the language model off
+    with pytest.raises(GatewayError, match=r"0\.85"):
+        gw.set_point_policy(replace(point, min_confidence=0.5))
+    with pytest.raises(GatewayError, match="no decision point"):
+        gw.set_point_policy(replace(point, point="ghost"))
+    assert "point_policies" not in runs.load_config(root / "harness.toml").decisions.model_dump(exclude_none=True) or (
+        "footing_fix_strategy" not in runs.load_config(root / "harness.toml").decisions.point_policies
+    )
+
+
+def test_a_looser_override_in_the_file_is_not_shown(gw: LinkedGateway, root: Path) -> None:
+    # A hand-written looser override is ignored in the effective policy the screen shows (the engine warns).
+    text = (root / "harness.toml").read_text(encoding="utf-8")
+    (root / "harness.toml").write_text(
+        text + "\n[decisions.point_policies.footing_fix_strategy]\nllm = true\nmin_confidence = 0.9\n",
+        encoding="utf-8",
+    )
+    point = _point(gw)
+    assert point.llm is False  # turning the tier on is looser: not applied
+    assert point.min_confidence == 0.9  # raising the threshold is stricter: applied
 
 
 def test_a_server_that_attaches_to_a_running_program_says_so_before_the_test(gw: LinkedGateway, root: Path) -> None:
