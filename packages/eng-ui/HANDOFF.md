@@ -246,11 +246,62 @@ the owner may reverse it.
   missing item linking to its Settings page. Start is enabled only when `start_refusal` (the harness's own
   `check_start` and the checks before it) returns nothing; its refusal is shown in words. A server test result is
   kept for the session only.
+- Server secrets (lane 18 D4): a secret value lives only in the system credential store, under
+  `server/<section>/<variable>`; `harness.toml` records the variable's name alone in the section's `secret_env`.
+  At launch the harness reads each stored value into the server's environment, and a missing one refuses the
+  launch naming the variable, never a value. On the `/connectors` card the names show as stored or missing, the
+  value is typed into a password field that clears on store, and is never shown again.
+- The fingerprint pin (lane 18 D4): "Pin current tools" on the `/connectors` card starts the server once as a
+  test does and writes the fingerprint of the tools it serves as the section's `tool_fingerprint_pin`.
+  That pin replaces the packaged allowlist fingerprint in the build check and in doctor's tool-list rows, and
+  doctor says the pin is in use. The card's Details expander shows the pin beside the packaged fingerprint and
+  whether the two match; a switched-off server is refused in the same words as for testing.
+- Lane 15 (automatic gateway choice): `--gateway` has no fixed default (None = automatic; `eng_ui.launch.choose_start`).
+  Explicit `--gateway demo` or `--gateway harness` still wins. Automatic uses `ENG_WORKSPACE` when set, else the most
+  recently opened known project whose folder still exists; that folder holding `harness.toml` starts the harness,
+  and no workspace or a workspace without `harness.toml` asks instead. `--gateway harness` with no workspace asks too.
+- Lane 15 (the first folder screen): route `/start` is shown first when the plan is "ask" (the demo gateway behind it,
+  `ctx.demo` True until the engineer chooses). The engineer types or browses to the workspace folder (مجلد العمل);
+  a folder without `harness.toml` is refused in words on that screen (the app never creates or writes it), and
+  "Open demo data" (البيانات التجريبية) goes Home on the demo. An opened folder is remembered in `projects.json`
+  in the app's own data folder (`ENG_UI_HOME`, else `LOCALAPPDATA\eng-ui` or the XDG state folder), via
+  `project_folders.open_workspace_folder`, and is passed to the LinkedGateway as `ENG_WORKSPACE` in its environ.
+- Lane 15 (the launcher): `packages/eng-ui/eng-ui.cmd` (double-clicked on Windows) goes to the repository root, runs
+  `uv sync --locked --all-packages --extra native` quietly (stopping with a plain message when uv is missing or the
+  sync fails), then `uv run --locked --no-sync --package eng-ui --extra native eng-ui` with no gateway option.
+- Decided for v1, owner may change — Test all (lane 18 D5): "Test all" on `/connectors` tests one after
+  another only the enabled servers whose test starts no host program (the same decision the card's test
+  note reads); a launch-mode or attaching server and a switched-off server are never started.
+- Decided for v1, owner may change — Test all: each server that is tested goes through `test_server`
+  itself, so its result is kept for the session as a single test's is; a refusal while testing one server
+  becomes that server's error status instead of stopping the others.
+- Decided for v1, owner may change — Test all: every server gets one status on its card; the untested
+  ones show their one plain reason (which program their test would start, the attach refusal, or that
+  they are switched off) with a pointer to that card's own Test button, whose test may still start the
+  host program on the engineer's own request.
+- Decided for v1, owner may change — Declare a tool (lane 18 D5): only a generic-mcp section takes a
+  declaration, written in `harness.toml` as `[servers.<name>.declared_tools.<tool>]` through the
+  harness's settings writer; the packaged profile file is never edited, and every other adapter keeps
+  the refusal in words (its allowlist is packaged and reviewed).
+- Decided for v1, owner may change — Declare a tool: a declared tool merges onto the profile only in the
+  safer direction: `read` may become `write`, never the reverse, and `confirm` may only rise
+  (`never` < `owned` < `approved` < `host_dialog`); a looser declaration is refused when written and
+  ignored with a warning when found in a file, and a tool the profile does not know is served as declared.
+- Decided for v1, owner may change — Declare a tool: declared tools join the fingerprint check's tool
+  set (the build check, doctor and the probe filter the live list by the merged profile), so a section
+  that declares a new tool matches only its `tool_fingerprint_pin` until one is pinned from the live
+  list; on `/connectors` only a generic server's card shows the declared tools and the declaration form.
 
 ## Trying the linked app
 
 On your Windows machine, from a clone of this repository with the branch checked out
-(`git fetch origin lane/23-desktop-interface` then `git switch lane/23-desktop-interface`), in PowerShell:
+(`git fetch origin lane/23-desktop-interface` then `git switch lane/23-desktop-interface`), the short way is to
+double-click `packages\eng-ui\eng-ui.cmd`. It syncs the locked environment and starts the app in a native window
+with no gateway option and no environment variables. The first time, choose the folder that holds your
+`harness.toml` on the first screen; it is remembered (in `projects.json` in the app's own data folder), so later
+starts open there on their own. On that first screen you can also open the demo data instead.
+
+The long way, by hand, in PowerShell:
 
 ```powershell
 uv sync --all-packages
@@ -258,8 +309,10 @@ $env:ENG_WORKSPACE = "D:\path\to\your\workspace"   # the folder that holds your 
 uv run --package eng-ui eng-ui --gateway harness --browser
 ```
 
-Leave out `--browser` for the native window. To go back to demo data, start it without the gateway option:
-`uv run --package eng-ui eng-ui --browser` (the demo needs no workspace and touches nothing).
+Leave out `--browser` for the native window. To go back to demo data, add `--gateway demo` explicitly:
+`uv run --package eng-ui eng-ui --gateway demo --browser` (the demo needs no workspace and touches nothing), or
+choose "Open demo data" on the first screen. Leaving the gateway option out chooses automatically: the workspace
+folder above when it holds `harness.toml`, else the first screen asks.
 
 What works when linked:
 - **Runs:** the run list and each run's steps, gates and timeline. Starting a run, and its approvals, data requests
@@ -278,8 +331,7 @@ answer (saved in the run folder), and previews (none yet, since the harness expo
 
 What says "not linked" (or is refused in words): team presets beyond single, quantities,
 restoring a revision, cancel (the harness only pauses), dry run (every
-permission mode of the harness writes), server secrets, tool declarations and fingerprint pinning (reviewed edits),
-and testing all servers at once. The table below lists every method.
+permission mode of the harness writes). The table below lists every method.
 
 Before your first run, mind this:
 - A run started here is a real harness run in your own session: it drives your real servers and, through them, your
@@ -292,7 +344,7 @@ Before your first run, mind this:
 
 ## The linked gateway, method by method
 
-90 served, 7 refused in words, 1 not linked (of 98); the item is docs/linking.md's.
+95 served, 3 refused in words, 0 not linked (of 98); the item is docs/linking.md's.
 
 | Method | Item | Linked | Note |
 |---|---|---|---|
@@ -333,13 +385,13 @@ Before your first run, mind this:
 | `remove_server` | 4 | served |  |
 | `reveal_server_args` | 4 | served | on Show arguments only |
 | `set_server_enabled` | 4 | served | the `enabled` switch; off writes `enabled = false`, on removes the key |
-| `set_server_secret` | 5 | refused in words |  |
-| `delete_server_secret` | 5 | not linked |  |
+| `set_server_secret` | 5 | served | value in the credential store (`server/<section>/<variable>`), name only in `secret_env`; a name already in `env` is refused |
+| `delete_server_secret` | 5 | served | deletes the stored value and removes the name from `secret_env` |
 | `test_server` | 4 | served | on the button only; attach-mode servers refused before any process |
-| `declare_tool` | 4, 21 | refused in words |  |
+| `declare_tool` | 4, 21 | served | generic-mcp sections only, written in `harness.toml` (`declared_tools`); other adapters refused in words |
 | `set_server_toolsets` | 21 | served | written the way the adapter keeps them; `core` stays on; a server with no toolsets setting is refused in words |
-| `pin_fingerprint` | 4 | refused in words |  |
-| `check_servers` | 8, 21 | refused in words | each server is tested from its own page |
+| `pin_fingerprint` | 4 | served | starts the server once as `test_server` does, writes its live tool-list fingerprint as `tool_fingerprint_pin`; a switched-off server is refused as for testing |
+| `check_servers` | 8, 21 | served | tests only servers whose test starts no host program; the others carry their reason |
 | `programs` | 4 | served | eng_ui.hosts, this computer only |
 | `scan_programs` | 4 | served | eng_ui.hosts, this computer only |
 | `notices` | 8 | served | open requests of readable runs |

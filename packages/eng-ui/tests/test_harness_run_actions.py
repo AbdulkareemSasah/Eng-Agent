@@ -175,3 +175,15 @@ def test_the_reconcile_card_answers_the_engines_question_about_an_interrupted_wr
     assert (answer.choices, answer.shown_sha256) == ({"outcome": "not_applied"}, request.fields_schema_sha256)
     with pytest.raises(GatewayError, match="interrupted write"):
         gw.answer_reconcile("another_run", "inf_1", applied=True, engineer=ENGINEER)  # not this run's question
+
+
+def test_a_notice_names_its_run_and_its_title(tmp_path: Path) -> None:
+    """Lane 24: the notifications page groups notices by run, with the run's title as the harness gives it."""
+    gw, _ = _gateway(tmp_path, ["approval"])
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    detail = _until(gw, run_id, lambda d: bool(d.approvals))
+    [notice] = [n for n in gw.notices() if n.run_id == run_id]
+    assert notice.run_title == detail.summary.title
+    assert notice.link == f"/approvals/{detail.approvals[0]}"
+    _approve_open(gw, run_id)
+    _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)

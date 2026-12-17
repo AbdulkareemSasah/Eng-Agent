@@ -33,6 +33,7 @@ from eng_ui.screens._common import (
     stamp,
     table,
 )
+from eng_ui.screens.previews import result_group, run_outputs
 
 FILE_ICONS = {
     FileKind.MODEL: "view_in_ar",
@@ -82,6 +83,12 @@ def _project_card(ctx: UiContext, project: ProjectView) -> None:
             ctx.tr("projects.counts", files=models, runs=len(project.run_ids), outputs=len(project.outputs))
         ).classes("eng-small eng-muted")
         ui.label(ctx.tr("projects.opened", at=stamp(project.opened_at))).classes("eng-small eng-subtle")
+        mine = [r for r in ctx.gateway.runs() if r.run_id in project.run_ids]
+        if mine:
+            last = max(mine, key=lambda r: r.started_at)
+            with ui.row().classes("items-center gap-2").mark(f"project-last-run-{project.project_id}"):
+                ui.label(ctx.tr("projects.last_run", title=last.title)).classes("eng-small")
+                badge(ctx.tr(f"state.{last.state.value}"), last.state.value)
         if not project.active:
             button(
                 ctx.tr("projects.open"),
@@ -179,13 +186,10 @@ def project_page(ctx: UiContext, project_id: str) -> None:
         with page_header(project.name, "", back=(ctx.tr("back"), "/projects")), ui.row().classes("gap-2"):
             if project.active:
                 badge(ctx.tr("projects.open_now"), "ok").mark("project-active")
-                button(ctx.tr("nav.new_run"), kind="primary", icon="add", on_click=go("/runs/new")).mark(
-                    "project-new-run"
-                )
             else:
                 button(
                     ctx.tr("projects.open"),
-                    kind="primary",
+                    kind="secondary",
                     icon="folder_open",
                     on_click=lambda: act(ctx, lambda: gw.open_project(project_id), body.refresh),
                 ).mark("project-activate")
@@ -200,6 +204,13 @@ def project_page(ctx: UiContext, project_id: str) -> None:
                         go("/projects"),
                     ),
                 ).mark("project-forget")
+            # the one primary action: the run setup opens with this project (its models offered first)
+            button(
+                ctx.tr("projects.new_run"),
+                kind="primary",
+                icon="add",
+                on_click=open_and_go(ctx, project_id, "/runs/new"),
+            ).mark("project-new-run")
         with details(ctx).mark(f"details-project-{project_id}"):
             ui.label(project.folder).classes("eng-mono eng-small eng-muted ellipsis")
         if project.description:
@@ -249,7 +260,8 @@ def project_page(ctx: UiContext, project_id: str) -> None:
             ui.label(ctx.tr("projects.drop_hint")).classes("eng-small eng-subtle")
 
         section(ctx.tr("home.runs"))
-        runs = [r for r in gw.runs() if r.run_id in project.run_ids]
+        runs = sorted((r for r in gw.runs() if r.run_id in project.run_ids), key=lambda r: r.started_at, reverse=True)
+        details_of = {r.run_id: gw.run(r.run_id) for r in runs}
         if not runs:
             empty(ctx.tr("projects.no_runs"), "play_circle")
         else:
@@ -257,6 +269,7 @@ def project_page(ctx: UiContext, project_id: str) -> None:
                 [
                     ("title", ctx.tr("col.run")),
                     ("state", ctx.tr("col.state")),
+                    ("signed", ctx.tr("run.signed")),
                     ("started", ctx.tr("col.started")),
                     ("model", ctx.tr("col.model")),
                 ],
@@ -266,6 +279,12 @@ def project_page(ctx: UiContext, project_id: str) -> None:
                         "title": r.title,
                         "state": ctx.tr(f"state.{r.state.value}"),
                         "state_key": r.state.value,
+                        "signed": (
+                            ctx.tr("run.draft")
+                            if (d := details_of.get(r.run_id)) is None or d.draft
+                            else ctx.tr("run.signed")
+                        ),
+                        "signed_key": "waiting" if (d := details_of.get(r.run_id)) is None or d.draft else "ok",
                         "started": stamp(r.started_at),
                         "model": r.model_file,
                     }
@@ -276,7 +295,15 @@ def project_page(ctx: UiContext, project_id: str) -> None:
                 clickable=True,
             ).mark("project-runs")
             badge_column(grid, "state")
+            badge_column(grid, "signed")
             open_rows(grid, "title", lambda row: ui.navigate.to(f"/runs/{row['run_id']}"))
+
+        section(ctx.tr("projects.results"))
+        groups = [g for g in (run_outputs(ctx, r.run_id) for r in runs) if g is not None]
+        if not groups:
+            empty(ctx.tr("projects.no_results"), "inventory_2")
+        for group in groups:  # the Results page's cards, only this project's runs
+            result_group(ctx, group)
 
         section(ctx.tr("projects.outputs"), ctx.tr("projects.outputs_hint"))
         if not project.outputs:

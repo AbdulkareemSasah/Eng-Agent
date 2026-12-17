@@ -54,7 +54,10 @@ WORKSPACE_LABELS: dict[str, dict[Lang, str]] = {
         "النماذج والرسومات وملفات الوصلات والمستندات التي يعمل عليها الوكيل",
         "Models, drawings, connection files and documents the agent works on",
     ),
-    "projects.no_files": _l("لا ملفات مربوطة بعد", "No files linked yet"),
+    "projects.no_files": _l(
+        "لا ملفات مربوطة بعد. اربط ملف نموذج من مكانه أو أفلته هنا لنسخه إلى مجلد المشروع",
+        "No files linked yet. Link a model file where it is, or drop one here to copy it into the project folder",
+    ),
     "projects.missing": _l("غير موجود", "Missing"),
     "projects.missing_note": _l(
         "{n} ملف مربوط لم يعد في مكانه. أعد ربطه من مكانه الجديد أو افصله",
@@ -72,7 +75,17 @@ WORKSPACE_LABELS: dict[str, dict[Lang, str]] = {
         "الملف المسحوب يُنسخ إلى مجلد المشروع. النماذج الكبيرة اربطها بمسارها بدل نسخها",
         "A dropped file is copied into the project folder. Link large models by path instead of copying them",
     ),
-    "projects.no_runs": _l("لا تشغيلات في هذا المشروع بعد", "No runs in this project yet"),
+    "projects.no_runs": _l(
+        "لا تشغيلات في هذا المشروع بعد. ابدأ تشغيلاً جديداً على أحد نماذجه ليظهر هنا",
+        "No runs in this project yet. Start a new run on one of its models and it appears here",
+    ),
+    "projects.last_run": _l("آخر تشغيل: {title}", "Last run: {title}"),
+    "projects.new_run": _l("تشغيل جديد في هذا المشروع", "New run in this project"),
+    "projects.results": _l("النتائج", "Results"),
+    "projects.no_results": _l(
+        "تظهر هنا نتائج تشغيلات هذا المشروع حين تعطيها: التقرير ومذكرة الحساب والجداول والرسومات.",
+        "This project's run results appear here when the runs give them: report, calc note, schedules and drawings.",
+    ),
     "projects.outputs": _l("المخرجات", "Outputs"),
     "projects.outputs_hint": _l(
         "مذكرات الحساب والتقارير والمعاينات وما يُنتَج في المجلد",
@@ -307,6 +320,43 @@ WORKSPACE_LABELS: dict[str, dict[Lang, str]] = {
     "tool.destructive_note": _l(
         "هذه الأداة تحذف من النموذج؛ كل استدعاء لها يحتاج موافقتك",
         "This tool deletes from the model; every call needs your approval",
+    ),
+    # the first screen (route /start, lane 15): choose the workspace folder or the demo data
+    "start.title": _l("افتح مجلد العمل", "Open the workspace folder"),
+    "start.subtitle": _l(
+        "مجلد العمل هو المجلد الذي يحمل harness.toml",
+        "The workspace folder is the folder that holds harness.toml",
+    ),
+    "start.folder": _l("مجلد العمل", "Workspace folder"),
+    "start.browse": _l("استعراض", "Browse"),
+    "start.open": _l("افتح", "Open"),
+    "start.demo": _l("افتح البيانات التجريبية", "Open demo data"),
+    "start.demo_note": _l(
+        "جرّب الواجهة ببيانات تجريبية؛ لا شيء يُقرأ من مجلد عمل ولا يُكتب فيه",
+        "Try the interface on demo data; nothing is read from or written to a workspace folder",
+    ),
+    "start.no_folder": _l(
+        "أدخل مسار مجلد العمل أولاً، أو افتح البيانات التجريبية",
+        "Enter the workspace folder path first, or open the demo data",
+    ),
+    "start.missing": _l(
+        "المجلد «{folder}» غير موجود. اختر مجلد عمل موجودًا يحمل harness.toml، أو افتح البيانات التجريبية",
+        "The folder “{folder}” does not exist. Choose an existing workspace folder that holds harness.toml, "
+        "or open the demo data",
+    ),
+    "start.no_harness": _l(
+        "المجلد «{folder}» لا يحمل harness.toml. اختر مجلد العمل الذي يحمله، أو افتح البيانات التجريبية. "
+        "لا ينشئ هذا التطبيق harness.toml أبدًا ولا يكتب فيه",
+        "The folder “{folder}” holds no harness.toml. Choose the workspace folder that holds it, or open the demo "
+        "data. This app never creates or writes harness.toml",
+    ),
+    "start.harness_unavailable": _l(
+        "المحرك غير متاح هنا: {detail} يمكنك فتح البيانات التجريبية بدلاً من ذلك",
+        "The harness is not available here: {detail} You can open the demo data instead",
+    ),
+    "start.failed": _l(
+        "تعذر فتح «{folder}»: {detail} اختر مجلدًا آخر، أو افتح البيانات التجريبية",
+        "“{folder}” could not be opened: {detail} Choose another folder, or open the demo data",
     ),
     # the error card
     "error.action": _l("تعذر تنفيذ الأمر. التفاصيل في السجلات", "The action failed. The details are in the logs"),

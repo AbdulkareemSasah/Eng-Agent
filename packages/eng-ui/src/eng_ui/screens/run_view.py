@@ -453,12 +453,13 @@ def run_view(ctx: UiContext, run_id: str) -> None:
                     if is_served["engineering"]:
                         panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
                         if panel_eng is not None:
+                            # the checks first, with their summary line; then the model changes, the results
+                            with _marked_section(ctx, "checks"):
+                                checks_panel(ctx, run_id, panel_eng)
                             with _marked_section(ctx, "changes"):
                                 changes_panel(ctx, run_id, panel_eng)
                             with _marked_section(ctx, "results"):
                                 results_panel(ctx, panel_eng)
-                            with _marked_section(ctx, "checks"):
-                                checks_panel(ctx, run_id, panel_eng)
                             with _marked_section(ctx, "quantities"):
                                 quantities_panel(ctx, panel_eng)
                     if is_served["previews"]:

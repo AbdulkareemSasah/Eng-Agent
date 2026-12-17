@@ -15,6 +15,7 @@ from nicegui.testing.user import User
 from eng_ui import applog, settings_file
 from eng_ui.app import ROUTES
 from eng_ui.catalog import catalog, catalogs, tool_count
+from eng_ui.context import UiContext
 from eng_ui.demo import DemoGateway
 from eng_ui.ecosystem import PARTS, Link
 from eng_ui.gateway import ConnState, GatewayError, LinkState, PermissionMode, RunState
@@ -22,6 +23,7 @@ from eng_ui.i18n import LABELS
 from eng_ui.palette import ACTIONS, SCREENS, search
 from eng_ui.projects import FileKind, file_kind, size_text
 from eng_ui.screens.maintenance import diagnostics
+from eng_ui.screens.previews import run_outputs
 
 pytestmark = pytest.mark.anyio
 
@@ -264,6 +266,41 @@ async def test_project_page_files_link_and_outputs(user: User, gateway: DemoGate
     await user.should_see("full path")
     await user.open("/projects/nope")
     await user.should_see("No such project")
+
+
+async def test_project_card_shows_its_last_run_and_state(user: User, gateway: DemoGateway) -> None:
+    await user.open("/projects")
+    for project in gateway.projects():
+        mine = [r for r in gateway.runs() if r.run_id in project.run_ids]
+        if mine:
+            last = max(mine, key=lambda r: r.started_at)
+            await user.should_see(marker=f"project-last-run-{project.project_id}")
+            await user.should_see(f"Last run: {last.title}")
+
+
+async def test_new_run_in_a_project_opens_it_and_goes_to_run_setup(user: User, gateway: DemoGateway) -> None:
+    other = next(p for p in gateway.projects() if not p.active)
+    await user.open(f"/projects/{other.project_id}")
+    await user.should_see(marker="project-new-run")  # the one primary action, also when the project is not open
+    user.find(marker="project-new-run").click()
+    await user.should_see(marker="setup-start")
+    active = gateway.active_project()
+    assert active is not None
+    assert active.project_id == other.project_id
+
+
+async def test_project_page_lists_its_results_or_says_how_they_appear(user: User, gateway: DemoGateway) -> None:
+    reader = UiContext(gateway=gateway, lang="en")
+    for project in gateway.projects():
+        given = [run_id for run_id in project.run_ids if run_outputs(reader, run_id) is not None]
+        others = [r.run_id for r in gateway.runs() if r.run_id not in project.run_ids]
+        await user.open(f"/projects/{project.project_id}")
+        for run_id in given:
+            await user.should_see(marker=f"results-run-{run_id}")
+        for run_id in others:
+            await user.should_not_see(marker=f"results-run-{run_id}")  # only this project's runs
+        if not given:
+            await user.should_see("appear here when the runs give them")
 
 
 async def test_top_bar_project_switcher_and_search(user: User) -> None:

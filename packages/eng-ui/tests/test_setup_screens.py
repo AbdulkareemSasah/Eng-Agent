@@ -384,9 +384,8 @@ async def test_workflows_catalog_starts_a_run_setup(user: User, ctx: UiContext) 
     await user.should_see("The SAFE stage needs two servers in one run")
     user.find(marker="start-column_design").click()
     await user.should_see(marker="setup-start")
-    select = user.find(marker="setup-workflow").elements.pop()
-    assert isinstance(select, ValueElement)
-    assert select.value == "column_design"
+    chosen = user.find(marker="setup-workflow-column_design").elements.pop()
+    assert chosen.props["aria-checked"] == "true"
 
 
 async def test_settings_workspace_mode_and_tiles(user: User, gateway: DemoGateway) -> None:
@@ -434,7 +433,7 @@ async def test_run_setup_refuses_until_every_section_is_confirmed(user: User, ga
     await user.should_see("confirm the section")
     _set(user, "setup-mode", "production")
     await user.should_see("Writes to the file itself after you approve each change")
-    _set(user, "setup-workflow", "isolated_footing_design")
+    user.find(marker="setup-workflow-isolated_footing_design").click()
     await _settle()
     assert len(gateway.runs()) == 6
 
@@ -543,3 +542,17 @@ async def test_arabic_pages_have_no_missing_labels(user: User, ctx: UiContext) -
         texts += [str(e.props.get("label", "")) for e in user.find(kind=ui.element).elements]
         leaked = [t for t in texts if t.count(".") == 1 and t.replace(".", "").replace("_", "").isalpha()]
         assert leaked == [], (path, leaked)
+
+
+async def test_settings_general_reads_as_an_engineer_reads_it(user: User, gateway: DemoGateway) -> None:
+    s = gateway.settings()
+    await user.open("/settings")
+    await user.should_see(marker="workspace-name")
+    await user.should_see(marker="details-workspace")  # the folder and harness.toml are behind Details
+    await user.should_see(marker="settings-name")
+    await user.should_see(marker="settings-name-change")
+    await user.should_see("Trial on a copy of the file")
+    details = user.find(marker="details-workspace").elements.pop()
+    assert isinstance(details, ui.expansion)
+    assert details.value is False  # closed until the engineer opens it
+    assert s.config_path

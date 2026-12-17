@@ -48,14 +48,18 @@ def test_selecting_the_harness_gives_the_linked_gateway() -> None:
 
 def test_workflows_come_from_the_shipped_registry() -> None:
     defs = {b.name: b for b in discover().blocks if isinstance(b, WorkflowDef)}
-    options = {o.workflow_id: o for o in LinkedGateway().workflows()}
+    gw = LinkedGateway()
+    options = {o.workflow_id: o for o in gw.workflows()}
+    listings = {flow.name: flow for flow in runs.list_workflows(gw._services)}
     assert set(options) == set(defs)
     templates = _shipped_templates()
     assert templates
     for name, option in options.items():
-        wf = defs[name]
-        assert option.title == name  # the harness names a workflow; it holds no separate title
-        assert option.description == wf.description
+        wf, listing = defs[name], listings[name]
+        # copied as the harness declares them; a workflow it gives no title is shown by its name and description
+        assert option.title == (listing.title_en or name)
+        assert option.description == (listing.purpose_en or wf.description)
+        assert (option.title_ar, option.description_ar) == (listing.title_ar, listing.purpose_ar)
         assert option.server == ", ".join(sorted(wf.min_server_builds))
         assert option.templates == templates
         assert option.template_id == templates[0]
@@ -450,9 +454,12 @@ def test_doctor_is_the_harness_doctor_without_starting_servers(tmp_path: Path) -
     assert [r.state for r in rows] == [states.get(c["status"], "idle") for c in checks]
 
 
-def test_checking_every_server_at_once_is_refused_in_words(tmp_path: Path) -> None:
-    with pytest.raises(GatewayError, match=r"one at a time"):
-        LinkedGateway(_workspace(tmp_path, SERVERS_TOML)).check_servers()
+def test_checking_every_server_at_once_never_starts_an_attaching_server(tmp_path: Path) -> None:
+    # The csi section attaches to a running program: the safe check-all leaves it untested, with the reason.
+    [status] = LinkedGateway(_workspace(tmp_path, SERVERS_TOML)).check_servers()
+    assert status.name == "csi"
+    assert status.reachable is None
+    assert "attaches to a running program" in status.detail
 
 
 # ---- lane 22 ----
@@ -571,3 +578,11 @@ def test_a_completed_draft_run_is_done_not_waiting() -> None:
     assert _state(view("COMPLETED", True, ())) is RunState.DONE
     assert _state(view("COMPLETED", True, ("apr_1",))) is RunState.WAITING
     assert _state(view("PAUSED", None, ("ask_1",))) is RunState.WAITING
+
+
+def test_shipped_workflows_carry_their_titles_in_both_languages() -> None:
+    options = {o.workflow_id: o for o in LinkedGateway().workflows()}
+    edit = options["model_edit_cycle"]
+    assert edit.title == "Edit a model"
+    assert edit.title_ar == "تعديل النموذج"
+    assert edit.description_ar.startswith("تعديل نموذج ETABS")

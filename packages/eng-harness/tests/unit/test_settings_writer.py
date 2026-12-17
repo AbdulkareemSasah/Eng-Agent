@@ -212,9 +212,53 @@ def test_server_secrets_are_refused_never_written_and_not_named(tmp_path: Path) 
     path = _file(tmp_path / "ws")
     with pytest.raises(settings.SettingsRefusedError) as refused:
         settings.save_server(settings.read_settings(path), "test", _server(), secret_env=("API_TOKEN_VALUE_NAME",))
-    assert "server secrets are not supported yet" in str(refused.value)
+    assert "save_server_secret_name" in str(refused.value)
     assert "API_TOKEN_VALUE_NAME" not in str(refused.value)
     assert path.read_text(encoding="utf-8") == ORIGINAL
+
+
+def test_a_secret_name_is_recorded_and_removed_without_any_value(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    current = settings.save_server(settings.read_settings(path), "test", _server())
+    current = settings.save_server_secret_name(current, "test", "LICENSE_TOKEN")
+    section = _sections(path)["servers"]["test"]
+    assert section["secret_env"] == ["LICENSE_TOKEN"]  # the name only: the value lives in the credential store
+    assert SENTINEL not in path.read_text(encoding="utf-8")
+    current = settings.save_server_secret_name(current, "test", "LICENSE_TOKEN")  # naming it again changes nothing
+    assert _sections(path)["servers"]["test"]["secret_env"] == ["LICENSE_TOKEN"]
+    current = settings.save_server_secret_name(current, "test", "OTHER_TOKEN")
+    assert _sections(path)["servers"]["test"]["secret_env"] == ["LICENSE_TOKEN", "OTHER_TOKEN"]
+    settings.remove_server_secret_name(current, "test", "LICENSE_TOKEN")
+    assert _sections(path)["servers"]["test"]["secret_env"] == ["OTHER_TOKEN"]
+    settings.remove_server_secret_name(settings.read_settings(path), "test", "OTHER_TOKEN")
+    assert "secret_env" not in _sections(path)["servers"]["test"]  # the last removal drops the key
+    with pytest.raises(settings.SettingsRefusedError, match="not a secret variable"):
+        settings.remove_server_secret_name(settings.read_settings(path), "test", "OTHER_TOKEN")
+    with pytest.raises(settings.SettingsRefusedError, match="no server section"):
+        settings.save_server_secret_name(settings.read_settings(path), "nope", "LICENSE_TOKEN")
+
+
+def test_a_secret_name_that_is_already_plain_env_is_refused(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    settings.save_server(settings.read_settings(path), "test", _server())  # env carries MODE
+    with pytest.raises(settings.SettingsRefusedError, match="either plain or secret"):
+        settings.save_server_secret_name(settings.read_settings(path), "test", "MODE")
+    with pytest.raises(settings.SettingsRefusedError, match="not a valid variable name"):
+        settings.save_server_secret_name(settings.read_settings(path), "test", "bad name")
+    assert "secret_env" not in _sections(path)["servers"]["test"]
+
+
+def test_a_fingerprint_pin_is_written_and_validated(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    current = settings.save_server(settings.read_settings(path), "test", _server())
+    pin = "f" * 64
+    settings.save_server_fingerprint_pin(current, "test", pin)
+    assert _sections(path)["servers"]["test"]["tool_fingerprint_pin"] == pin
+    assert load_config(path).servers["test"]["tool_fingerprint_pin"] == pin  # the harness reads its own result
+    with pytest.raises(settings.SettingsRefusedError, match="SHA-256 hex digest"):
+        settings.save_server_fingerprint_pin(settings.read_settings(path), "test", "not-a-fingerprint")
+    with pytest.raises(settings.SettingsRefusedError, match="no server section"):
+        settings.save_server_fingerprint_pin(settings.read_settings(path), "nope", pin)
 
 
 def test_providers_are_written_and_removed_with_their_key_ref_only(tmp_path: Path) -> None:
@@ -419,3 +463,52 @@ def test_a_kept_copy_is_made_where_hard_links_are_not_supported(
     assert path.with_name("harness.toml.orig").read_text(encoding="utf-8") == "an earlier copy"
     assert path.with_name("harness.toml.orig.2").read_text(encoding="utf-8") == ORIGINAL
     assert not [p.name for p in path.parent.iterdir() if p.name.endswith(".tmp")]
+
+
+def _dxf_server() -> dict[str, Any]:
+    section = _server()
+    section["profile"] = "dxf_mcp"
+    section["build"] = {"version": "0.1.0"}
+    return section
+
+
+def test_a_new_tool_can_be_declared_on_a_generic_section(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    settings.save_server(settings.read_settings(path), "test", _dxf_server())
+    settings.save_server_declared_tool(settings.read_settings(path), "test", "dxf_own_read", "read", "never")
+    written = _sections(path)
+    assert written["servers"]["test"]["declared_tools"] == {"dxf_own_read": {"effect": "read", "confirm": "never"}}
+
+
+def test_a_stricter_declaration_of_a_profiled_tool_is_written(tmp_path: Path) -> None:
+    # dxf_get_server_info is profiled read (confirm never); write/approved only tightens it.
+    path = _file(tmp_path / "ws")
+    settings.save_server(settings.read_settings(path), "test", _dxf_server())
+    settings.save_server_declared_tool(settings.read_settings(path), "test", "dxf_get_server_info", "write", "approved")
+    assert _sections(path)["servers"]["test"]["declared_tools"] == {
+        "dxf_get_server_info": {"effect": "write", "confirm": "approved"}
+    }
+
+
+def test_a_looser_declaration_is_refused_and_nothing_is_written(tmp_path: Path) -> None:
+    # dxf_delete_entities is profiled write/approved; read/never loosens it on both axes.
+    path = _file(tmp_path / "ws")
+    settings.save_server(settings.read_settings(path), "test", _dxf_server())
+    before = path.read_text(encoding="utf-8")
+    with pytest.raises(settings.SettingsRefusedError, match="only make it stricter"):
+        settings.save_server_declared_tool(settings.read_settings(path), "test", "dxf_delete_entities", "read", "never")
+    assert path.read_text(encoding="utf-8") == before
+
+
+def test_a_declaration_on_a_non_generic_section_is_refused(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    section = _server()
+    section["adapter"] = "etabs-mcp"
+    section["product"] = "ETABS"
+    section.pop("profile")
+    section["audit_log"] = False
+    section["args"] = ["--toolsets", "core", "--timeout-fast", "1", "--timeout-normal", "1", "--timeout-long", "1"]
+    section["build"] = {"version": "0.1.0", "server_commit": "0" * 40, "uv_lock_sha256": "1" * 64}
+    settings.save_server(settings.read_settings(path), "test", section)
+    with pytest.raises(settings.SettingsRefusedError, match="packaged and reviewed"):
+        settings.save_server_declared_tool(settings.read_settings(path), "test", "etabs_own", "read", "never")

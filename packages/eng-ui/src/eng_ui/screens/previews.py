@@ -84,12 +84,32 @@ def preview_response(gateway: HarnessGateway, preview_id: str) -> Served:
     return Served(200, found.summary.media, found.data)
 
 
+# Where the byte route gets its gateway at request time: a fixed gateway, the context itself (whose gateway the
+# /start screen can switch from demo to harness mid-session), or a callable returning the current one.
+GatewaySource = HarnessGateway | UiContext | Callable[[], HarnessGateway]
+
+
+def _resolve_gateway(source: GatewaySource) -> HarnessGateway:
+    """The gateway `source` names right now (a context's gateway can change while the app runs)."""
+    if isinstance(source, UiContext):
+        return source.gateway
+    if callable(source):
+        return source()
+    return source
+
+
 class PreviewFiles:
     """A plain ASGI app under ``/eng-preview``: GET or HEAD ``/<preview id>``. The launch-token middleware in front of
-    it still applies, so only this window's session reads a drawing."""
+    it still applies, so only this window's session reads a drawing. The gateway is resolved on every request, so
+    a context switched on the first screen (demo to harness) serves its previews from the new gateway."""
 
-    def __init__(self, gateway: HarnessGateway) -> None:
-        self.gateway = gateway
+    def __init__(self, gateway: GatewaySource) -> None:
+        self._source = gateway
+
+    @property
+    def gateway(self) -> HarnessGateway:
+        """The gateway serving now (resolved per request, never the one captured when this was mounted)."""
+        return _resolve_gateway(self._source)
 
     async def __call__(
         self, scope: Message, receive: Callable[[], Awaitable[Message]], send: Callable[[Message], Awaitable[None]]
@@ -107,10 +127,15 @@ class PreviewFiles:
         await send({"type": "http.response.body", "body": b"" if method == "HEAD" else served.body})
 
 
-def serve_previews(gateway: HarnessGateway) -> None:
-    """Mount the drawing route once per process."""
-    if any(getattr(r, "path", "") == PREVIEW_URL for r in nicegui_app.routes):
-        return
+def serve_previews(gateway: GatewaySource) -> None:
+    """Mount the drawing route once per process, resolving its gateway per request (see `PreviewFiles`); a later
+    call with a newer source (a fresh page root) repoints the mounted route at it."""
+    for route in nicegui_app.routes:
+        if getattr(route, "path", "") == PREVIEW_URL:
+            mounted = getattr(route, "app", None)
+            if isinstance(mounted, PreviewFiles):
+                mounted._source = gateway
+            return
     nicegui_app.mount(PREVIEW_URL, PreviewFiles(gateway))
 
 
@@ -265,7 +290,7 @@ def results(ctx: UiContext) -> None:
         .mark("results-search")
     )
     summaries = sorted(gw.runs(), key=lambda r: r.started_at, reverse=True)
-    groups = [g for g in (_run_outputs(ctx, s.run_id) for s in summaries) if g is not None]
+    groups = [g for g in (run_outputs(ctx, s.run_id) for s in summaries) if g is not None]
 
     @ui.refreshable
     def body() -> None:
@@ -278,14 +303,14 @@ def results(ctx: UiContext) -> None:
             empty(ctx.tr("results.none_match"), "search_off")
             return
         for group in shown:
-            _result_group(ctx, group)
+            result_group(ctx, group)
 
     search.on_value_change(lambda _e: body.refresh())
     body()
 
 
 @dataclass(frozen=True)
-class _Outputs:
+class RunOutputs:
     detail: RunDetail
     report: str  # the report as the harness wrote it, "" when it wrote none
     calc_note: bool
@@ -295,7 +320,7 @@ class _Outputs:
     words: str  # what the search looks in: the run's title and its outputs' titles
 
 
-def _run_outputs(ctx: UiContext, run_id: str) -> _Outputs | None:
+def run_outputs(ctx: UiContext, run_id: str) -> RunOutputs | None:
     """What the harness gave one run, each read on its own (a part it does not serve counts as nothing)."""
     gw = ctx.gateway
     detail = gw.run(run_id)
@@ -317,10 +342,10 @@ def _run_outputs(ctx: UiContext, run_id: str) -> _Outputs | None:
     if not (report or calc_note or schedule or quantities or previews):
         return None
     words = " ".join((detail.summary.title, *(p.title for p in previews))).lower()
-    return _Outputs(detail, report, calc_note, schedule, quantities, previews, words)
+    return RunOutputs(detail, report, calc_note, schedule, quantities, previews, words)
 
 
-def _result_group(ctx: UiContext, group: _Outputs) -> None:
+def result_group(ctx: UiContext, group: RunOutputs) -> None:
     s = group.detail.summary
     with card().classes("w-full gap-3 q-mb-md").mark(f"results-run-{s.run_id}"):
         with ui.row().classes("w-full items-center no-wrap gap-2"):

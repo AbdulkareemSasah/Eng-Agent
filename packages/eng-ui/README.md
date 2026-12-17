@@ -63,10 +63,19 @@ record exists (ADR-0019). Linking to the harness is a separate step, listed in
 
 ## Run it
 
+The short way (Windows): double-click `packages\eng-ui\eng-ui.cmd`. It syncs the locked environment and starts
+the app in a native window with no gateway option. The first time, the app asks for the workspace folder — the
+folder that holds `harness.toml` — and remembers it (`projects.json` in the app's own data folder), so later starts
+open there on their own. On that first screen you can also open the demo data instead.
+
+The long way, by hand:
+
 | Purpose | Command |
 |---|---|
-| Native window (needs the `native` extra) | `uv run --package eng-ui --extra native eng-ui` |
+| Native window (needs the `native` extra) | `uv run --locked --no-sync --package eng-ui --extra native eng-ui` |
 | In the browser on 127.0.0.1 | `uv run --package eng-ui eng-ui --browser` |
+| Demo data explicitly | add `--gateway demo` |
+| Harness explicitly | add `--gateway harness` (with no workspace folder it asks on the first screen) |
 | English labels | add `--lang en` (Arabic is the default and lays out right to left) |
 | Light mode | add `--theme light` (dark is the default; the switch in the sidebar changes it while running) |
 | Fixed port | add `--port 8765` (a free port is picked otherwise) |

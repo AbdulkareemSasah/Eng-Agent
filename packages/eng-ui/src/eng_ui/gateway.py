@@ -71,7 +71,9 @@ class WorkflowOption:
     server: str
     note: str = ""
     templates: tuple[str, ...] = ()  # every template that fits this workflow
-    description: str = ""
+    description: str = ""  # the workflow's one-line purpose as the harness gives it
+    title_ar: str = ""  # the title and purpose in Arabic when the harness gives them; "" means none was given
+    description_ar: str = ""
 
 
 @dataclass(frozen=True)
@@ -458,6 +460,8 @@ class ServerEntry:
     tools: tuple[ServerTool, ...] = ()
     fingerprint: str = ""  # of the tool list the last test read
     pinned_fingerprint: str = ""  # what the profile pins; a run refuses a server whose fingerprint differs
+    packaged_fingerprint: str = ""  # the packaged allowlist/profile fingerprint, for the Details comparison
+    secrets_stored: tuple[str, ...] = ()  # secret_env names whose value is in the credential store (never the value)
     # every toolset the server offers with its tool count, enabled or not (empty when the server does not group tools)
     toolset_counts: tuple[tuple[str, int], ...] = ()
     catalog_commit: str = ""  # the server repository commit the toolset catalog comes from (demo data)
@@ -471,6 +475,9 @@ class ServerEntry:
     # Secrets, tool declarations and the pinned fingerprint are reviewed edits to the server's profile, not settings:
     # the page offers no control for them (the linked gateway; the demo keeps its own).
     reviewed_edits_only: bool = False
+    # The engineer's own tool declarations in harness.toml (a generic-mcp section only, lane 18 D5):
+    # shown on the card with their effect and confirm; empty for every other adapter.
+    declared_tools: tuple[ServerTool, ...] = ()
 
     @property
     def drifted(self) -> bool:
@@ -482,7 +489,8 @@ class ServerStatus:
     name: str
     version: str
     pinned: bool
-    reachable: bool | None  # None until doctor runs
+    reachable: bool | None  # None when the server was not tested (see `detail`)
+    detail: str = ""  # why it was not tested, or the failure seen; "" when the test answered
 
 
 @dataclass(frozen=True)
@@ -646,6 +654,8 @@ class Notice:
     subject: str
     link: str
     read: bool = False
+    run_id: str = ""  # the run the notice belongs to, "" for a server or the spending
+    run_title: str = ""  # that run's title as the gateway gives it
 
 
 @dataclass(frozen=True)

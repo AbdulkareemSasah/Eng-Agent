@@ -128,10 +128,17 @@ ENGINEERING_LABELS: dict[str, dict[Lang, str]] = {
     "eng.messages": _l("رسائل البرامج", "Program messages"),
     "eng.messages_hint": _l("تحذيرات وأخطاء ETABS وSAFE وRevit", "Warnings and errors of ETABS, SAFE and Revit"),
     # ---- checks and calculations --------------------------------------------------------------------------------
-    "eng.checks.needs_engineer": _l(
-        "{n} تحقق ينتظر حكم المهندس: بند الكود السعودي غير مؤكد في الحزمة.",
-        "{n} checks wait on the engineer: the SBC clause is not confirmed in the pack.",
+    "eng.checks.summary": _l("{n} تحققًا كما عدّها المحرك:", "{n} checks, as the harness counted them:"),
+    "eng.checks.no_counts": _l(
+        "لم يعطِ المحرك عدد التحققات لهذا التشغيل", "The harness gave no count of the checks for this run"
     ),
+    "eng.calc.no_trace": _l("لم يعطِ المحرك حسابًا لهذا التحقق", "The harness gave no calculation for this check"),
+    "eng.calc.basis": _l("أساس التصميم المستعمل", "The design basis it used"),
+    "eng.calc.basis_field": _l("البند", "Item"),
+    "eng.calc.summary": _l("نتائج التحققات", "The checks"),
+    "eng.calc.demo": _l("بيانات تجريبية: ليست حسابًا حقيقيًا", "Demo data: not a real calculation"),
+    "eng.calc.signed_by": _l("وقّعها {name}", "Signed off by {name}"),
+    "eng.calc.print": _l("طباعة", "Print"),
     "eng.calc.title": _l("الحساب خطوة بخطوة", "The calculation, step by step"),
     "eng.calc.hint": _l(
         "كل خطوة بمعادلتها والأرقام المعوضة ونتيجتها وبندها", "Each step with its formula, numbers, result and clause"

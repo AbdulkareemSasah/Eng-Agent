@@ -24,6 +24,8 @@ from eng_ui.demo_system import DemoSystem, Scanner
 from eng_ui.ecosystem import PARTS
 from eng_ui.engineering import (
     Actor,
+    CheckCounts,
+    CheckStatus,
     Handoff,
     HandoffKind,
     ModelRevision,
@@ -122,17 +124,17 @@ _STEP_TITLES_AR = {
     "Read model": "قراءة النموذج",
     "Plan changes": "إعداد مجموعة التعديلات",
     "Dry run": "تشغيل تجريبي",
-    "Approval": "اعتماد مجموعة التعديلات",
+    "Approval": "الموافقة على مجموعة التعديلات",
     "Apply": "تطبيق مجموعة التعديلات",
     "Read back": "القراءة الراجعة",
     "Report": "التقرير",
     "Read forces": "قراءة القوى",
     "Design": "التصميم",
-    "Check": "الفحص",
+    "Check": "التحقق",
     "Read reactions": "قراءة ردود الأفعال",
-    "Size and check": "تحديد الأبعاد والفحص",
+    "Size and check": "تحديد الأبعاد والتحقق",
     "Fix": "المعالجة",
-    "Check again": "إعادة الفحص",
+    "Check again": "إعادة التحقق",
     "SAFE cross-check": "التحقق المقابل في SAFE",
 }
 
@@ -678,23 +680,25 @@ class DemoGateway(DemoSystem):
         for d in self._details.values():
             s = d.summary
             link = f"/runs/{s.run_id}"
-            found += [
+            of_run: list[Notice] = []
+            of_run += [
                 Notice(f"approval:{r}", NoticeKind.APPROVAL, s.started_at, s.title, f"/approvals/{r}")
                 for r in d.approvals
             ]
-            found += [Notice(f"input:{r}", NoticeKind.INPUT, s.started_at, s.title, f"/inputs/{r}") for r in d.inputs]
-            found += [
+            of_run += [Notice(f"input:{r}", NoticeKind.INPUT, s.started_at, s.title, f"/inputs/{r}") for r in d.inputs]
+            of_run += [
                 Notice(f"reconcile:{s.run_id}:{q.step_id}", NoticeKind.RECONCILE, s.started_at, s.title, link)
                 for q in d.reconcile
             ]
             if d.awaiting_sign_off:
-                found.append(
+                of_run.append(
                     Notice(f"sign_off:{s.run_id}", NoticeKind.SIGN_OFF, s.started_at, s.title, f"{link}/sign-off")
                 )
             if s.state is RunState.FAILED:
-                found.append(Notice(f"failed:{s.run_id}", NoticeKind.RUN_FAILED, s.started_at, s.title, link))
+                of_run.append(Notice(f"failed:{s.run_id}", NoticeKind.RUN_FAILED, s.started_at, s.title, link))
             if s.state is RunState.DONE:
-                found.append(Notice(f"done:{s.run_id}", NoticeKind.RUN_DONE, s.started_at, s.title, link))
+                of_run.append(Notice(f"done:{s.run_id}", NoticeKind.RUN_DONE, s.started_at, s.title, link))
+            found += [replace(n, run_id=s.run_id, run_title=s.title) for n in of_run]
         found.sort(key=lambda n: (n.at, n.notice_id), reverse=True)
         return tuple(replace(n, read=n.notice_id in self._read) for n in found)
 
@@ -907,7 +911,11 @@ class DemoGateway(DemoSystem):
     # ---- engineering of a run ---------------------------------------------------------------------------------------
     def run_engineering(self, run_id: str) -> RunEngineering:
         self._detail(run_id)
-        return self._eng.get(run_id, RunEngineering(run_id))
+        e = self._eng.get(run_id, RunEngineering(run_id))
+        if e.verdicts and not e.check_counts:  # the demo stands in for the harness, which gives its counts with them
+            tally = tuple((s, sum(1 for v in e.verdicts if v.status is s)) for s in CheckStatus)
+            e = replace(e, check_counts=(CheckCounts(tally),))
+        return e
 
     def restore_revision(self, run_id: str, revision: int, engineer: str) -> None:
         """D-2: the engineer chooses to restore a saved revision. The run must not be writing."""

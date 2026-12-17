@@ -22,9 +22,11 @@ from nicegui.testing.user_simulation import user_simulation
 
 from eng_ui.app import ROUTES, build_root
 from eng_ui.context import UiContext
+from eng_ui.demo import DemoGateway
 from eng_ui.gateway import PermissionMode, RunDetail, RunState
 from eng_ui.harness_link import LinkedGateway
 from eng_ui.i18n import Lang
+from eng_ui.project_folders import load_known_projects
 
 pytestmark = pytest.mark.anyio
 
@@ -144,7 +146,7 @@ def _results_links(user: User) -> list[Any]:
 async def _start_kit_run(user: User, linked: LinkedGateway) -> str:
     """A kit run started on the setup screen, as the whole-run test starts it."""
     await user.open("/runs/new")
-    _set(user, "setup-workflow", KIT_WORKFLOW)
+    user.find(marker=f"setup-workflow-{KIT_WORKFLOW}").click()
     _set(user, "setup-mode", "trial")
     await user.should_see(marker="ready-accepts")  # the readiness card enables Start once the harness accepts
     user.find(marker="setup-start").click()
@@ -164,7 +166,7 @@ async def _until(gw: LinkedGateway, run_id: str, ready: Callable[[RunDetail], bo
 
 async def test_a_whole_run_through_the_screens(user: User, linked: LinkedGateway, environ: dict[str, str]) -> None:
     await user.open("/runs/new")
-    _set(user, "setup-workflow", KIT_WORKFLOW)
+    user.find(marker=f"setup-workflow-{KIT_WORKFLOW}").click()
     _set(user, "setup-mode", "trial")
     await user.should_see(marker="ready-accepts")  # the readiness card enables Start once the harness accepts
     user.find(marker="setup-start").click()
@@ -386,3 +388,42 @@ async def test_results_says_how_results_appear_when_no_run_gave_any(user: User, 
     await _start_kit_run(user, linked)  # a kit run writes no report, calc note, schedule or drawing
     await user.open("/results")
     await user.should_see("Results appear here when a run gives them")
+
+
+async def test_new_run_shows_the_workflow_in_arabic_as_the_harness_gives_it(linked: LinkedGateway) -> None:
+    [kit] = [flow for flow in runs.list_workflows(kit_services()) if flow.name == KIT_WORKFLOW]
+    assert kit.title_ar  # the kit declares its title and purpose in Arabic; the screen copies them
+    async with user_simulation(root=build_root(UiContext(gateway=linked, lang="ar"))) as arabic:
+        await arabic.open("/runs/new")
+        await arabic.should_see(kit.title_ar)
+        await arabic.should_see(kit.purpose_ar)
+        await arabic.should_see(marker="setup-dry-run-unavailable")  # the harness has no dry run
+
+
+async def test_the_start_screen_opens_a_workspace_folder_on_the_harness(
+    tmp_path: Path, environ: dict[str, str]
+) -> None:
+    # Lane 15: behind the first screen the demo gateway waits; opening the kit workspace (it holds harness.toml)
+    # switches this same context to the real gateway, remembers the folder under ENG_UI_HOME, and goes Home.
+    folder = environ["ENG_WORKSPACE"]
+    ui_environ = {"ENG_UI_HOME": str(tmp_path / "ui-home")}
+    ctx = UiContext(gateway=DemoGateway(), lang="en", demo=True, environ=ui_environ, start_pending=True)
+    async with user_simulation(root=build_root(ctx)) as opening:
+        await opening.open("/start")
+        await opening.should_see(marker="start-screen")
+        _set(opening, "start-folder", folder)
+        opening.find(marker="start-open").click()
+        for _ in range(50):
+            if not ctx.start_pending:
+                break
+            await asyncio.sleep(0.02)
+        await opening.should_see(marker="top-bar")
+        await opening.open("/")
+        await opening.should_see(marker="home-new-run")
+        await opening.should_not_see(marker="start-screen")
+        await opening.should_not_see("Demo data: not linked to the harness yet")
+    assert isinstance(ctx.gateway, LinkedGateway)
+    assert ctx.demo is False
+    assert ctx.start_pending is False
+    known = load_known_projects(ui_environ)
+    assert [Path(entry.folder).resolve() for entry in known] == [Path(folder).resolve()]

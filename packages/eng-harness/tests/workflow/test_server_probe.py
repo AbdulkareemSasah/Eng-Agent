@@ -15,6 +15,7 @@ from eng_contract.canonical import payload_sha256
 from eng_contract.envelope import Provenance
 from eng_contract.ids import FixedClock, SeededIdSource
 from eng_contract.store import ResultStore, Workspace, default_location_probe, resolve_workspace
+from pydantic import SecretStr
 
 from eng_harness import __version__
 from eng_harness._kinds import HARNESS_KINDS
@@ -23,7 +24,8 @@ from eng_harness.adapters.generic_mcp import GenericProfile, load_profile
 from eng_harness.journal import EventType, JournalWriter
 from eng_harness.server_probe import ServerProbe, ServerProbeRefusedError, attach_refusal, probe_server
 from eng_harness.servers import ServerConfig, ServersConfig
-from eng_harness.servers._platform import platform_inspector
+from eng_harness.servers._launcher import LaunchSpec
+from eng_harness.servers._platform import platform_inspector, platform_launcher
 from eng_harness.servers._session import ServerManager
 
 _FAKE = Path(__file__).resolve().parents[1] / "fakes" / "generic_mcp"
@@ -71,6 +73,97 @@ def test_the_probe_lists_the_tools_calls_none_and_matches_the_pin(tmp_path: Path
     assert role.fingerprint is not None
     assert (role.drifted, role.detail) == (False, "matches the profile")
     assert json.loads(control.read_text(encoding="utf-8")).get("calls", []) == []  # no tool was called
+
+
+class _Store:
+    """A credential store in memory, keyed by the name the harness derives for a server secret."""
+
+    def __init__(self, values: dict[str, str] | None = None) -> None:
+        self.values = dict(values or {})
+
+    def get(self, key_ref: str) -> SecretStr | None:
+        return SecretStr(self.values[key_ref]) if key_ref in self.values else None
+
+    def set(self, key_ref: str, secret: SecretStr) -> None:
+        self.values[key_ref] = secret.get_secret_value()
+
+    def delete(self, key_ref: str) -> bool:
+        return self.values.pop(key_ref, None) is not None
+
+
+class _Capturing:
+    """The platform launcher, recording each spec so a test can read the child's environment."""
+
+    def __init__(self) -> None:
+        self.specs: list[LaunchSpec] = []
+        self._real = platform_launcher(platform_inspector())
+
+    def start(self, spec: LaunchSpec) -> Any:
+        self.specs.append(spec)
+        return self._real.start(spec)
+
+
+_SENTINEL = "-".join(("probe", "secret", "value"))
+
+
+def _with_secret(config: ServersConfig) -> ServersConfig:
+    section = config.servers["test"].model_copy(update={"secret_env": ("LICENSE_TOKEN",)})
+    return config.model_copy(update={"servers": {"test": section}})
+
+
+def test_a_stored_secret_reaches_the_launched_childs_environment(tmp_path: Path) -> None:
+    """Lane 18 D4: `secret_env` values come from the credential store at launch, under the section's key name."""
+    config, _ = _fake(tmp_path)
+    store = _Store({"server/test/LICENSE_TOKEN": _SENTINEL})
+    capturing = _Capturing()
+    result = probe_server(
+        _workspace(tmp_path),
+        _with_secret(config),
+        "test",
+        timeout_s=60,
+        launcher=capturing,
+        credentials=store,
+        profile_for=lambda _: _profile(),
+    )
+    assert result.roles[0].drifted is False  # the fake server still started and listed its tools
+    assert capturing.specs[0].env["LICENSE_TOKEN"] == _SENTINEL
+
+
+def test_a_missing_secret_refuses_the_launch_naming_the_variable(tmp_path: Path) -> None:
+    config, control = _fake(tmp_path)
+    capturing = _Capturing()
+    result = probe_server(
+        _workspace(tmp_path),
+        _with_secret(config),
+        "test",
+        timeout_s=60,
+        launcher=capturing,
+        credentials=_Store(),
+        profile_for=lambda _: _profile(),
+    )
+    [role] = result.roles
+    assert "LICENSE_TOKEN" in role.detail
+    assert "missing from the credential store" in role.detail
+    assert _SENTINEL not in role.detail  # nothing secret is named or shown on the refusal path
+    assert capturing.specs == []  # no process was started
+    assert json.loads(control.read_text(encoding="utf-8")).get("calls", []) == []
+
+
+def test_a_fingerprint_pin_replaces_the_profile_fingerprint(tmp_path: Path) -> None:
+    """Lane 18 D4: with `tool_fingerprint_pin` set, the probe compares against the pin, not the profile's."""
+    config, _ = _fake(tmp_path)
+    workspace = _workspace(tmp_path)
+    profile = _profile()
+    wrong = profile.model_copy(update={"fingerprint": "0" * 64})
+    # the fingerprint the fake actually serves, read through a first probe of the unpinned section
+    served = probe_server(workspace, config, "test", timeout_s=60, profile_for=lambda _: profile)
+    fingerprint = served.roles[0].fingerprint
+    assert fingerprint is not None
+    pinned_section = config.servers["test"].model_copy(update={"tool_fingerprint_pin": fingerprint})
+    pinned_config = config.model_copy(update={"servers": {"test": pinned_section}})
+    result = probe_server(workspace, pinned_config, "test", timeout_s=60, profile_for=lambda _: wrong)
+    assert result.roles[0].drifted is False  # against the pin it matches, although the profile's differs
+    assert "tool_fingerprint_pin in use" in result.roles[0].detail
 
 
 def test_the_probe_reports_drift_and_never_re_pins(tmp_path: Path) -> None:

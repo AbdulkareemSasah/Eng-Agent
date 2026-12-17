@@ -388,6 +388,22 @@ class TaskLogEntry:
 
 
 @dataclass(frozen=True)
+class CheckCounts:
+    """How many checks of one verdict set ended in each status, as the harness counted them (its own ``counts``)."""
+
+    counts: tuple[tuple[CheckStatus, int], ...]  # one entry per status, in the harness's order
+    source: str = ""  # which result the counts belong to, when a run holds more than one
+
+    @property
+    def total(self) -> int:
+        """The sum of the harness's own counts; the verdicts themselves are never counted again."""
+        return sum(n for _, n in self.counts)
+
+    def of(self, status: CheckStatus) -> int:
+        return next((n for s, n in self.counts if s is status), 0)
+
+
+@dataclass(frozen=True)
 class RunEngineering:
     """Everything engineering about one run. Empty parts are shown as "nothing yet", never filled in."""
 
@@ -410,6 +426,7 @@ class RunEngineering:
     schedule: tuple[ScheduleRow, ...] = ()
     alternatives: tuple[Alternatives, ...] = ()
     task_log: tuple[TaskLogEntry, ...] = ()
+    check_counts: tuple[CheckCounts, ...] = ()  # the harness's counts per verdict set; empty when none were given
     active: Actor | None = None  # who is working now
     integrity: str = ""  # the journal's last chain hash, shortened
     model_id: str = ""

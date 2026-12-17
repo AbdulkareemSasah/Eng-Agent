@@ -323,9 +323,7 @@ def test_a_change_to_the_file_since_it_was_read_is_refused(gw: LinkedGateway, ro
 @pytest.mark.parametrize(
     ("call", "words"),
     [
-        (lambda gw: gw.set_server_secret("csi", "ALPHA", "value"), "server secrets are not supported yet"),
-        (lambda gw: gw.declare_tool("csi", "tool", ToolEffect.READ, Confirm.NEVER), "reviewed edit to the profile"),
-        (lambda gw: gw.pin_fingerprint("csi"), "reviewed edit to the profile"),
+        (lambda gw: gw.declare_tool("csi", "tool", ToolEffect.READ, Confirm.NEVER), "packaged and reviewed"),
         (lambda gw: gw.set_server_toolsets("csi", ("x",)), "has no toolsets setting"),
         (lambda gw: gw.request_stop("run_x", StopMode.CANCEL), "cannot cancel"),
         (lambda gw: gw.release_point("point", "record"), "no decision point"),  # v1: a real point releases
@@ -354,6 +352,295 @@ def test_switching_a_server_off_writes_enabled_false_and_on_removes_the_key(gw: 
     gw.set_server_enabled("csi", False)
     with pytest.raises(GatewayError, match="switched off"):
         gw.test_server("csi")
+
+
+_SECRET_VALUE = "-".join(("screen", "secret", "value"))  # built from parts, as the file's other test values are
+
+
+def test_a_server_secret_goes_to_the_store_and_only_its_name_to_the_file(
+    gw: LinkedGateway, root: Path, store: MemoryStore
+) -> None:
+    gw.set_server_secret("csi", "LICENSE_TOKEN", _SECRET_VALUE)
+    assert store.keys == {"server/csi/LICENSE_TOKEN": _SECRET_VALUE}  # the value, in the credential store only
+    text = (root / "harness.toml").read_text(encoding="utf-8")
+    assert "LICENSE_TOKEN" in text  # the name, in the file
+    assert _SECRET_VALUE not in text
+    entry = gw.server("csi")
+    assert entry is not None
+    assert (entry.secret_env, entry.secrets_stored) == (("LICENSE_TOKEN",), ("LICENSE_TOKEN",))
+    gw.delete_server_secret("csi", "LICENSE_TOKEN")
+    assert store.keys == {}
+    entry = gw.server("csi")
+    assert entry is not None
+    assert entry.secret_env == ()
+    assert "secret_env" not in (root / "harness.toml").read_text(encoding="utf-8")
+
+
+def test_a_secret_name_already_in_env_is_refused_and_nothing_is_stored(
+    gw: LinkedGateway, root: Path, store: MemoryStore
+) -> None:
+    draft = ServerDraft(
+        name="csi",
+        transport=Transport.STDIO,
+        command="/opt/other/csi",
+        args=("--disable-script",),
+        env={"MODE": "1"},
+    )
+    gw.save_server(draft, new=False)
+    with pytest.raises(GatewayError, match="either plain or secret"):
+        gw.set_server_secret("csi", "MODE", _SECRET_VALUE)
+    with pytest.raises(GatewayError, match="not a valid variable name"):
+        gw.set_server_secret("csi", "bad name", _SECRET_VALUE)
+    with pytest.raises(GatewayError, match="enter the value"):
+        gw.set_server_secret("csi", "OTHER_TOKEN", "  ")
+    with pytest.raises(GatewayError, match="no server section"):
+        gw.set_server_secret("nope", "OTHER_TOKEN", _SECRET_VALUE)
+    assert store.keys == {}  # every refusal stored nothing
+    assert _SECRET_VALUE not in (root / "harness.toml").read_text(encoding="utf-8")
+
+
+_GENERIC_TOML = """
+[servers.gen]
+adapter = "generic-mcp"
+command = "/opt/gen"
+client_grace_s = 5
+build = { version = "0.1.0" }
+host_key = "gen"
+profile = "test_fake"
+
+[servers.gen.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 30
+"""
+
+
+def _generic_root(tmp_path: Path) -> Path:
+    folder = tmp_path / "gen-ws"
+    folder.mkdir()
+    (folder / "harness.toml").write_text(_GENERIC_TOML, encoding="utf-8")
+    return folder
+
+
+def _stub_probe(monkeypatch: pytest.MonkeyPatch, fingerprint: str = "f" * 64) -> list[str]:
+    """The server probe stubbed at the gateway's boundary: it lists one tool and starts nothing."""
+    from eng_harness.server_probe import RoleProbe, ServerProbe
+
+    started: list[str] = []
+
+    def probe(
+        workspace: object, config: object, name: str, *, timeout_s: float, credentials: object = None
+    ) -> ServerProbe:
+        started.append(name)
+        return ServerProbe(name, "generic-mcp", (RoleProbe("main", ("tool_a",), fingerprint, None, "matches"),))
+
+    monkeypatch.setattr("eng_ui.harness_link.server_probe.probe_server", probe)
+    return started
+
+
+def test_pinning_writes_the_live_fingerprint_and_a_switched_off_server_is_refused(
+    tmp_path: Path, store: MemoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _generic_root(tmp_path)
+    started = _stub_probe(monkeypatch)
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+    gw.pin_fingerprint("gen")
+    assert started == ["gen"]  # the server was started once, as test_server starts it
+    text = (root / "harness.toml").read_text(encoding="utf-8")
+    assert f'tool_fingerprint_pin = "{"f" * 64}"' in text
+    entry = gw.server("gen")
+    assert entry is not None
+    assert entry.pinned_fingerprint == "f" * 64
+    gw.set_server_enabled("gen", False)
+    with pytest.raises(GatewayError, match="switched off"):
+        gw.pin_fingerprint("gen")
+    assert started == ["gen"]  # the refusal started nothing
+
+
+_CHECK_ALL_TOML = f"""
+[servers.gen]
+adapter = "generic-mcp"
+command = "/opt/gen"
+client_grace_s = 5
+build = {{ version = "0.1.0" }}
+host_key = "gen"
+profile = "dxf_mcp"
+
+[servers.gen.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 30
+
+[servers.etabs]
+adapter = "etabs-mcp"
+command = "/opt/etabs-mcp"
+args = [
+  "--toolsets", "core", "--host-mode", "launch",
+  "--timeout-fast", "1", "--timeout-normal", "1", "--timeout-long", "1",
+]
+audit_log = false
+client_grace_s = 5
+build = {{ server_commit = "{COMMIT}", uv_lock_sha256 = "{SHA}", version = "1" }}
+host_key = "etabs"
+
+[servers.etabs.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 30
+
+[servers.off]
+adapter = "generic-mcp"
+command = "/opt/off"
+client_grace_s = 5
+build = {{ version = "0.1.0" }}
+host_key = "off"
+profile = "dxf_mcp"
+enabled = false
+
+[servers.off.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 30
+"""
+
+
+def _check_all_root(tmp_path: Path) -> Path:
+    folder = tmp_path / "check-ws"
+    folder.mkdir()
+    (folder / "harness.toml").write_text(_CHECK_ALL_TOML, encoding="utf-8")
+    return folder
+
+
+def test_check_servers_tests_only_the_server_that_starts_no_host_program(
+    tmp_path: Path, store: MemoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _check_all_root(tmp_path)
+    started = _stub_probe(monkeypatch)
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+    statuses = {s.name: s for s in gw.check_servers()}
+    assert started == ["gen"]  # only the generic server was started, as test_server starts it
+    assert statuses["gen"].reachable is True
+    assert statuses["etabs"].reachable is None  # launch mode: testing it would start ETABS
+    assert "ETABS" in statuses["etabs"].detail
+    assert statuses["off"].reachable is None  # switched off: never started
+    assert "switched off" in statuses["off"].detail
+
+
+def test_declare_tool_on_a_generic_server_writes_the_declaration(tmp_path: Path, store: MemoryStore) -> None:
+    root = _check_all_root(tmp_path)
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+    gw.declare_tool("gen", "dxf_own_read", ToolEffect.READ, Confirm.NEVER)
+    # dxf_get_server_info is profiled read/never; write/approved only tightens it.
+    gw.declare_tool("gen", "dxf_get_server_info", ToolEffect.WRITE, Confirm.APPROVED)
+    written = tomllib.loads((root / "harness.toml").read_text(encoding="utf-8"))["servers"]["gen"]["declared_tools"]
+    assert written == {
+        "dxf_own_read": {"effect": "read", "confirm": "never"},
+        "dxf_get_server_info": {"effect": "write", "confirm": "approved"},
+    }
+    entry = gw.server("gen")
+    assert entry is not None
+    assert [(t.name, t.effect, t.confirm) for t in entry.declared_tools] == [
+        ("dxf_get_server_info", ToolEffect.WRITE, Confirm.APPROVED),
+        ("dxf_own_read", ToolEffect.READ, Confirm.NEVER),
+    ]
+    assert entry.reviewed_edits_only is False
+    # dxf_delete_entities is profiled write/approved; read/never loosens it and is refused in words.
+    with pytest.raises(GatewayError, match="only make it stricter"):
+        gw.declare_tool("gen", "dxf_delete_entities", ToolEffect.READ, Confirm.NEVER)
+    # A non-generic section keeps today's refusal: its allowlist is packaged and reviewed.
+    with pytest.raises(GatewayError, match="packaged and reviewed"):
+        gw.declare_tool("etabs", "etabs_own", ToolEffect.READ, Confirm.NEVER)
+
+
+def _set_field(user: Any, marker: str, value: str) -> None:
+    element = user.find(marker=marker).elements.pop()
+    assert isinstance(element, ValueElement)
+    element.value = value
+
+
+async def _settle() -> None:
+    for _ in range(5):
+        await asyncio.sleep(0.01)
+
+
+async def test_the_connectors_card_stores_and_deletes_a_secret_without_showing_it(
+    root: Path, store: MemoryStore
+) -> None:
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/connectors")
+        await user.should_see(marker="secrets-csi")
+        _set_field(user, "secret-name-csi", "LICENSE_TOKEN")
+        _set_field(user, "secret-value-csi", _SECRET_VALUE)
+        user.find(marker="secret-store-csi").click()
+        await _settle()
+        assert store.keys == {"server/csi/LICENSE_TOKEN": _SECRET_VALUE}
+        assert _SECRET_VALUE not in (root / "harness.toml").read_text(encoding="utf-8")
+        await user.should_not_see(_SECRET_VALUE)  # the value is never rendered
+        cleared = user.find(marker="secret-value-csi").elements.pop()
+        assert isinstance(cleared, ValueElement)
+        assert cleared.value == ""  # the field cleared as soon as the value was stored
+        entry = gw.server("csi")
+        assert entry is not None
+        assert (entry.secret_env, entry.secrets_stored) == (("LICENSE_TOKEN",), ("LICENSE_TOKEN",))
+        await user.should_see(marker="secret-csi-LICENSE_TOKEN")
+        user.find(marker="secret-delete-csi-LICENSE_TOKEN").click()
+        await _settle()
+        assert store.keys == {}
+        entry = gw.server("csi")
+        assert entry is not None
+        assert entry.secret_env == ()
+
+
+async def test_the_connectors_card_pins_the_current_tools_behind_a_confirm(
+    tmp_path: Path, store: MemoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _generic_root(tmp_path)
+    _stub_probe(monkeypatch)
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/connectors")
+        assert len(user.find(LABELS["server.pin_none"]["en"]).elements) >= 1  # behind Details, before any pin
+        user.find(marker="pin-gen").click()
+        await user.should_see("Pin the fingerprint of the tools gen serves now")
+        user.find(marker="confirm-yes").click()
+        await _settle()
+        assert f'tool_fingerprint_pin = "{"f" * 64}"' in (root / "harness.toml").read_text(encoding="utf-8")
+        entry = gw.server("gen")
+        assert entry is not None
+        assert entry.pinned_fingerprint == "f" * 64
+        assert len(user.find("f" * 64).elements) >= 1  # the pin, behind Details, never in a headline
+
+
+async def test_test_all_shows_each_servers_result_on_its_card(
+    tmp_path: Path, store: MemoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _check_all_root(tmp_path)
+    started = _stub_probe(monkeypatch)
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/connectors")
+        user.find(marker="test-all-servers").click()
+        await _settle()
+        assert started == ["gen"]
+        await user.should_see(marker="check-gen")
+        await user.should_see(marker="check-etabs")  # not tested, with the reason on its card
+        await user.should_see("ETABS")
+        await user.should_see(marker="check-off")
+        await user.should_see("switched off")
+
+
+async def test_a_generic_card_declares_a_tool_and_a_dedicated_card_shows_no_form(
+    tmp_path: Path, store: MemoryStore
+) -> None:
+    root = _check_all_root(tmp_path)
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/connectors")
+        await user.should_see(marker="declared-gen")
+        await user.should_not_see(marker="declared-etabs")
+        _set_field(user, "declare-tool-gen", "dxf_own_read")
+        user.find(marker="declare-new-gen").click()
+        await _settle()
+        written = tomllib.loads((root / "harness.toml").read_text(encoding="utf-8"))["servers"]["gen"]["declared_tools"]
+        assert written == {"dxf_own_read": {"effect": "write", "confirm": "approved"}}
+        await user.should_see(marker="declared-tool-gen-dxf_own_read")
 
 
 _ETABS_TOML = f"""
@@ -922,7 +1209,7 @@ async def test_a_linked_server_page_offers_no_control_the_harness_always_refuses
 ) -> None:
     gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
     [entry] = gw.servers()
-    assert entry.reviewed_edits_only is True  # secrets, declarations and pins are reviewed edits, not settings
+    assert entry.reviewed_edits_only is True  # tool declarations are reviewed edits, not settings
     async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
         await user.open("/connectors/csi")
         await user.should_see(marker="server-reviewed-note")
@@ -950,7 +1237,7 @@ def test_the_demo_gateways_capabilities_offer_every_server_control() -> None:
 
 def test_the_linked_gateways_capabilities_offer_the_enable_switch_only(gw: LinkedGateway) -> None:
     capabilities = _capabilities(gw)
-    assert _field(capabilities, "check_all_servers") is False
+    assert _field(capabilities, "check_all_servers") is True  # lane 18 D5: the safe check-all
     assert _field(capabilities, "enable_servers") is True
     assert _field(capabilities, "remote_servers") is False
 
@@ -960,8 +1247,8 @@ async def test_a_linked_app_hides_check_all_but_shows_the_enable_switch(root: Pa
     [entry] = gw.servers()
     async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
         await user.open("/connectors")
-        await user.should_not_see(marker="top-check")
-        await user.should_not_see(LABELS["test_all"]["en"])
+        await user.should_see(marker="top-check")
+        await user.should_see(LABELS["test_all"]["en"])
         await user.should_see(marker=f"enable-{entry.name}")
 
 

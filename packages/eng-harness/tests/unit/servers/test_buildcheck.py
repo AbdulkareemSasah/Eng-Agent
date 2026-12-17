@@ -1304,3 +1304,35 @@ def test_generic_third_party_profile_ignores_the_checkout() -> None:
     stale = CheckoutObserved(head=OTHER_COMMIT, lock_sha256="0" * 64, years=frozenset())
     assert check_generic_build("dxf_mcp", want, seen, stale, fail_closed=True).ok is True
     assert check_generic_build("dxf_mcp", want, seen, None, fail_closed=True).ok is True
+
+
+def test_a_sections_fingerprint_pin_replaces_the_packaged_one_in_the_build_check(tmp_path: Path) -> None:
+    """Lane 18 D4: with `tool_fingerprint_pin` set, the manager's expectation carries the pin, so the
+    same build-check comparison runs against it and passes where the packaged fingerprint would fail."""
+    import sys
+
+    from eng_harness.servers import ServersConfig
+    from eng_harness.servers._session import ServerManager
+
+    pin = tool_list_fingerprint(SCHEMAS)
+    packaged = replace(EXPECTED, tool_fingerprint="0" * 64)
+    assert check_build("csi", PIN, packaged, _observed(), product="ETABS").ok is False
+    config = ServersConfig.model_validate(
+        {
+            "servers": {
+                "csi": {
+                    "adapter": "sasaah-csi-mcp", "command": sys.executable, "args": ["--disable-script"],
+                    "client_grace_s": 5, "build": {"sasaah_commit": COMMIT, "exe_sha256": EXE},
+                    "host_key": "csi", "product": "ETABS", "tool_fingerprint_pin": pin,
+                    "roles": {"main": {"classes": ["session", "call"], "call_timeout_s": 30}},
+                }
+            }
+        }
+    )  # fmt: skip
+    manager = ServerManager(config, tmp_path, check={"csi": packaged})
+    expectation = manager._expectation(manager._roles["csi", "main"])  # the build check's own lookup
+    assert expectation is not None
+    assert expectation.tool_fingerprint == pin
+    checked = check_build("csi", PIN, expectation, _observed(), product="ETABS")
+    assert checked.ok is True
+    assert checked.expected_fingerprint == pin

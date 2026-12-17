@@ -25,14 +25,16 @@ from eng_harness.adapters import Allowlist
 from eng_harness.adapters._allowlist import load_allowlist
 from eng_harness.adapters.csi import csi_allowlist
 from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
-from eng_harness.adapters.generic_mcp._profile import GenericProfile, load_profile
+from eng_harness.adapters.generic_mcp._profile import GenericProfile, load_profile, merge_declared_tools
 from eng_harness.adapters.idea import idea_allowlist
 from eng_harness.adapters.idea._replies import parse_status as parse_idea_status
 from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist
 from eng_harness.adapters.idea_statica_mcp._server_info import ServerInfo, parse_server_info_reply
 from eng_harness.adapters.safe_mcp import safe_mcp_allowlist
 from eng_harness.adapters.sap2000_mcp import sap2000_mcp_allowlist
+from eng_harness.decisions.interfaces import ProviderError
 from eng_harness.errors import ToolFailed
+from eng_harness.providers._credentials import CredentialStore, KeyringCredentialStore, server_secret_key_ref
 from eng_harness.servers import CallEffect, ServerManager, ServersConfig, load_servers_config
 from eng_harness.servers._buildcheck import (
     CHECKOUT_NOT_FOUND_REASON,
@@ -255,6 +257,7 @@ class DoctorDeps:
     tokens: Any | None
     home: Path
     windows: bool
+    credentials: CredentialStore | None = None
 
 
 class LiveRoles:
@@ -288,7 +291,7 @@ def default_deps() -> DoctorDeps:
         roles=LiveRoles(inspector),
         allowlist_for=_doctor_allowlist,
         inspector=inspector, tokens=WindowsTokens() if os.name == "nt" else None,
-        home=Path.home(), windows=os.name == "nt",
+        home=Path.home(), windows=os.name == "nt", credentials=KeyringCredentialStore(),
     )  # fmt: skip
 
 
@@ -401,6 +404,8 @@ def _collect(
             digest, pin = hashlib.sha256(path.read_bytes()).hexdigest(), server.build.exe_sha256
             state = "matches" if digest == pin else "differs from"
             rows.append(_row(title, "ok" if digest == pin else "fail", f"{shown} SHA-256 {digest} {state} {pin}"))
+        if server.secret_env:
+            rows.append(_secret_row(name, server, deps.credentials))
         if server.adapter == _REVIT_ADAPTER:
             # AC32: Revit checks are a CheckProvider; CSI fingerprint/flags do not apply.
             revit_providers.append(RevitChecks(name, server, facts, show, no_servers))
@@ -454,13 +459,16 @@ def _collect(
             # and from the packaged profiles in production.
             role_name = next(iter(server.roles))
             profile = looked_up if isinstance(looked_up, GenericProfile) else _doctor_profile(server.profile)
+            if profile is not None:
+                # Lane 18 D5: the section's declared tools join the fingerprint check's tool set.
+                profile = merge_declared_tools(profile, server.declared_tools)
             rows.extend(
                 _generic_checks(name, role_name, server, facts.get((name, role_name)) or missed, profile, no_servers)
             )
             continue
         for role in server.roles:
             hit = facts.get((name, role)) or missed
-            rows.append(_fingerprint(name, role, hit, allow, no_servers))
+            rows.append(_fingerprint(name, role, hit, allow, no_servers, pin=server.tool_fingerprint_pin))
             if hit.status is not None:
                 statuses.append(hit.status)
     if len(active.servers) > 1:
@@ -551,8 +559,31 @@ def _collect(
     return DoctorReport(checks=tuple(rows))
 
 
+def _secret_row(name: str, server: ServerConfig, credentials: CredentialStore | None) -> Check:
+    """One row per section with `secret_env`: each name present or missing in the credential store, never a value."""
+    store = credentials or KeyringCredentialStore()
+    parts: list[str] = []
+    complete = True
+    for variable in server.secret_env:
+        try:
+            secret = store.get(server_secret_key_ref(name, variable))
+        except ProviderError, ValueError:
+            parts.append(f"{variable} cannot be read from the credential store")
+            complete = False
+            continue
+        present = secret is not None and bool(secret.get_secret_value())
+        complete = complete and present
+        parts.append(f"{variable} {'present' if present else 'missing'} in the credential store")
+    return _row(f"server secrets {name}", "ok" if complete else "fail", "; ".join(parts))
+
+
 def _fingerprint(
-    server: str, role: str, facts: RoleFacts, allowlist: Allowlist | None, no_servers: bool = False
+    server: str,
+    role: str,
+    facts: RoleFacts,
+    allowlist: Allowlist | None,
+    no_servers: bool = False,
+    pin: str | None = None,
 ) -> Check:
     name, status = f"tool-list fingerprint {server}/{role}", facts.status
     if no_servers:
@@ -569,11 +600,16 @@ def _fingerprint(
     bad = [flag for flag in _FLAGS if status.get(flag) is not False]
     if missing:
         return _row(name, "fail", f"allowlisted tool {', '.join(missing)} is not listed; {body}")
-    if tool_list_fingerprint(seen) != allowlist.tool_fingerprint:
-        return _row(name, "fail", f"differs from the allowlist; {body}")
+    expected = pin or allowlist.tool_fingerprint
+    if tool_list_fingerprint(seen) != expected:
+        what = (
+            "differs from the pinned fingerprint (tool_fingerprint_pin in use)" if pin else "differs from the allowlist"
+        )
+        return _row(name, "fail", f"{what}; {body}")
     if bad:
         return _row(name, "fail", f"{' and '.join(bad)} is not false; {body}")
-    return _row(name, "ok", f"matches the allowlist; {body}")
+    what = "matches the pinned fingerprint (tool_fingerprint_pin in use)" if pin else "matches the allowlist"
+    return _row(name, "ok", f"{what}; {body}")
 
 
 def _idea_checks(
@@ -617,7 +653,15 @@ def _idea_checks(
             _row(f"tool-list fingerprint {name}/main", "fail", "idea_run_script is listed, check --disable-script")
         )
     else:
-        rows.append(_fingerprint(name, "main", replace(facts, status=status.model_dump(mode="json")), allowlist))
+        rows.append(
+            _fingerprint(
+                name,
+                "main",
+                replace(facts, status=status.model_dump(mode="json")),
+                allowlist,
+                pin=server.tool_fingerprint_pin,
+            )
+        )
     if server.route == "native":
         ready = any(version.hidden_calculator for version in status.installed)
         requirement = "an installed hidden calculator and a .ideaCon working copy"
@@ -662,7 +706,7 @@ def _idea_statica_checks(
     rows = [_row(f"idea-statica-mcp pinned build {name}", pinned_status, build)]
     status_row, info = _idea_statica_status(name, server, facts, no_servers)
     rows.append(status_row)
-    rows.append(_standalone_fingerprint(name, role, facts, allowlist, no_servers))
+    rows.append(_standalone_fingerprint(name, role, facts, allowlist, no_servers, pin=server.tool_fingerprint_pin))
     rows.append(_idea_statica_route(name, server, info))
     rows.append(_idea_statica_timeout(name, role, server))
     return rows
@@ -810,9 +854,14 @@ def _etabs_checks(
             ),
         ]
     seen = {tool: schema for tool, schema in facts.tools.items() if tool in allowlist.tool_names}
-    if tool_list_fingerprint(seen) != allowlist.tool_fingerprint:
-        return [*rows, _row(f"tool-list fingerprint {name}/{role}", "fail", "differs from the allowlist")]
-    return [*rows, _row(f"tool-list fingerprint {name}/{role}", "ok", "matches the allowlist")]
+    pin = server.tool_fingerprint_pin
+    if tool_list_fingerprint(seen) != (pin or allowlist.tool_fingerprint):
+        what = (
+            "differs from the pinned fingerprint (tool_fingerprint_pin in use)" if pin else "differs from the allowlist"
+        )
+        return [*rows, _row(f"tool-list fingerprint {name}/{role}", "fail", what)]
+    what = "matches the pinned fingerprint (tool_fingerprint_pin in use)" if pin else "matches the allowlist"
+    return [*rows, _row(f"tool-list fingerprint {name}/{role}", "ok", what)]
 
 
 def _sap2000_checks(
@@ -850,7 +899,7 @@ def _sap2000_checks(
             )
     rows = [_row(f"sap2000-mcp pinned build {name}", "ok" if pinned_ok else "fail", build)]
     rows.append(_sap2000_status(name, server, facts, no_servers))
-    rows.append(_sap2000_fingerprint(name, role, facts, allowlist, no_servers))
+    rows.append(_sap2000_fingerprint(name, role, facts, allowlist, no_servers, pin=server.tool_fingerprint_pin))
     return rows
 
 
@@ -923,7 +972,7 @@ def _safe_checks(
             )
     rows = [_row(f"safe-mcp pinned build {name}", "ok" if pinned_ok else "fail", build)]
     rows.append(_safe_status(name, server, facts, no_servers))
-    rows.append(_standalone_fingerprint(name, role, facts, allowlist, no_servers))
+    rows.append(_standalone_fingerprint(name, role, facts, allowlist, no_servers, pin=server.tool_fingerprint_pin))
     return rows
 
 
@@ -975,7 +1024,7 @@ def _revit_mcp_checks(
         _revit_mcp_checkout(name, server, show),
         _revit_mcp_pinned(name, server, allowlist, observed),
         _revit_mcp_status(name, server, facts, no_servers),
-        _standalone_fingerprint(name, role, facts, allowlist, no_servers),
+        _standalone_fingerprint(name, role, facts, allowlist, no_servers, pin=server.tool_fingerprint_pin),
         _revit_mcp_instance(name, server, facts, observed, no_servers),
         _row(f"approval mode {name}", "ok", "not reported by the server; it lives in the add-in settings in Revit"),
         _revit_mcp_allowed_dirs(name, server, show),
@@ -1154,14 +1203,24 @@ def _revit_mcp_timeout(name: str, server: ServerConfig) -> Check:
 
 
 def _sap2000_fingerprint(
-    name: str, role: str, facts: RoleFacts, allowlist: Allowlist | None, no_servers: bool = False
+    name: str,
+    role: str,
+    facts: RoleFacts,
+    allowlist: Allowlist | None,
+    no_servers: bool = False,
+    pin: str | None = None,
 ) -> Check:
     """The live `tools/list` fingerprint against the allowlist (no read_only flags on this server)."""
-    return _standalone_fingerprint(name, role, facts, allowlist, no_servers)
+    return _standalone_fingerprint(name, role, facts, allowlist, no_servers, pin=pin)
 
 
 def _standalone_fingerprint(
-    name: str, role: str, facts: RoleFacts, allowlist: Allowlist | None, no_servers: bool = False
+    name: str,
+    role: str,
+    facts: RoleFacts,
+    allowlist: Allowlist | None,
+    no_servers: bool = False,
+    pin: str | None = None,
 ) -> Check:
     """The live `tools/list` fingerprint against the allowlist (no read_only flags on these servers)."""
     title = f"tool-list fingerprint {name}/{role}"
@@ -1175,9 +1234,13 @@ def _standalone_fingerprint(
     if missing:
         return _row(title, "fail", f"allowlisted tool {', '.join(missing)} is not listed")
     seen = {tool: schema for tool, schema in facts.tools.items() if tool in allowlist.tool_names}
-    if tool_list_fingerprint(seen) != allowlist.tool_fingerprint:
-        return _row(title, "fail", "differs from the allowlist")
-    return _row(title, "ok", "matches the allowlist")
+    if tool_list_fingerprint(seen) != (pin or allowlist.tool_fingerprint):
+        what = (
+            "differs from the pinned fingerprint (tool_fingerprint_pin in use)" if pin else "differs from the allowlist"
+        )
+        return _row(title, "fail", what)
+    what = "matches the pinned fingerprint (tool_fingerprint_pin in use)" if pin else "matches the allowlist"
+    return _row(title, "ok", what)
 
 
 def _doctor_profile(name: str | None) -> GenericProfile | None:
@@ -1265,7 +1328,7 @@ def _generic_checks(
         pinned_status = "ok"
     rows = [_row(f"generic-mcp pinned build {name}", pinned_status, detail)]
     rows.append(_generic_status_row(name, facts, profile, no_servers))
-    rows.append(_generic_fingerprint_row(name, role, facts, profile, no_servers))
+    rows.append(_generic_fingerprint_row(name, role, facts, profile, no_servers, pin=server.tool_fingerprint_pin))
     rows.append(_generic_converters(name, facts.status, no_servers))
     return rows
 
@@ -1291,7 +1354,12 @@ def _generic_status_row(name: str, facts: RoleFacts, profile: GenericProfile, no
 
 
 def _generic_fingerprint_row(
-    name: str, role: str, facts: RoleFacts, profile: GenericProfile, no_servers: bool = False
+    name: str,
+    role: str,
+    facts: RoleFacts,
+    profile: GenericProfile,
+    no_servers: bool = False,
+    pin: str | None = None,
 ) -> Check:
     """The live `tools/list` fingerprint against the profile (no read_only flags on this path)."""
     title = f"tool-list fingerprint {name}/{role}"
@@ -1304,9 +1372,13 @@ def _generic_fingerprint_row(
     if missing:
         return _row(title, "fail", f"profiled tool {', '.join(missing)} is not listed")
     seen = {tool: schema for tool, schema in facts.tools.items() if tool in names}
-    if tool_list_fingerprint(seen) != profile.fingerprint:
-        return _row(title, "fail", "differs from the profile")
-    return _row(title, "ok", "matches the profile")
+    if tool_list_fingerprint(seen) != (pin or profile.fingerprint):
+        what = (
+            "differs from the pinned fingerprint (tool_fingerprint_pin in use)" if pin else "differs from the profile"
+        )
+        return _row(title, "fail", what)
+    what = "matches the pinned fingerprint (tool_fingerprint_pin in use)" if pin else "matches the profile"
+    return _row(title, "ok", what)
 
 
 def _generic_converters(name: str, status: Mapping[str, Any] | None, no_servers: bool = False) -> Check:
@@ -1445,10 +1517,15 @@ async def _gather(config: ServersConfig, run_dir: Path, launcher: ProcessLaunche
         for role in server.roles
     ]
     generic = [
-        (name, role, _doctor_profile(server.profile))
+        (
+            name,
+            role,
+            merge_declared_tools(profile, server.declared_tools) if profile is not None else None,
+        )
         for name, server in config.servers.items()
         if server.adapter == _GENERIC_ADAPTER
         for role in server.roles
+        for profile in [_doctor_profile(server.profile)]
     ]
     async with ServerManager(config, run_dir, launcher=launcher) as manager:
         found = {

@@ -87,14 +87,16 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "server.command": _l("الأمر (مسار مطلق)", "Command (absolute path)"),
     "server.args": _l("الوسائط، واحدة في كل سطر", "Arguments, one per line"),
     "server.reviewed_edits": _l(
-        "القيم السرية للخادم وتصريحات أدواته وبصمته المثبّتة تعديلات مراجَعة على ملف تعريف الخادم، لا إعدادات؛ "
-        "لا تغيّرها هذه الصفحة. القيم السرية للخوادم غير مدعومة بعد في المحرك.",
-        "A server's secret values, tool declarations and pinned fingerprint are reviewed edits to its profile file, "
-        "not settings; this page does not change them. Server secrets are not supported by the harness yet.",
+        "إعلانات أدوات الخادم تعديلات مراجَعة على ملف تعريف الخادم، لا إعدادات؛ لا تغيّرها هذه الصفحة. "
+        "القيم السرية وتثبيت البصمة يُغيَّران من بطاقة الخادم في صفحة الخوادم.",
+        "A server's tool declarations are reviewed edits to its profile file, not settings; this page does not "
+        "change them. Secret values and the fingerprint pin are changed from the server's card on the servers page.",
     ),
     "server.reviewed_hint": _l(
-        "لا تكتب مفتاحًا أو كلمة مرور هنا: القيم السرية للخوادم غير مدعومة بعد.",
-        "Do not write a key or password here: server secrets are not supported yet.",
+        "لا تكتب مفتاحًا أو كلمة سر هنا: أضف القيمة السرية تحت «القيم السرية» "
+        "في بطاقة هذا الخادم، حيث تذهب إلى مخزن المفاتيح.",
+        "Do not write a key or password here: add a secret value under Secret values on this server's card, "
+        "where it goes to the credential store.",
     ),
     "server.env_hidden": _l(
         "قيم المتغيرات لا تُعرض: المتغير المذكور باسمه فقط يحتفظ بقيمته المحفوظة، واكتب NAME=value لتغييرها",
@@ -148,6 +150,29 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "server.fingerprint": _l("بصمة الأدوات", "Tool fingerprint"),
     "server.pinned": _l("المثبّتة", "Pinned"),
     "server.pin": _l("تثبيت البصمة الحالية", "Pin the current fingerprint"),
+    "server.pin_current": _l("تثبيت الأدوات الحالية", "Pin current tools"),
+    "server.pin_q": _l(
+        "تثبيت بصمة الأدوات التي يقدّمها {name} الآن في harness.toml؟ سيستعملها فحص البناء وفحص النظام "
+        "بدل البصمة المعبّأة.",
+        "Pin the fingerprint of the tools {name} serves now in harness.toml? The build check and doctor "
+        "will use it instead of the packaged fingerprint.",
+    ),
+    "server.packaged": _l("المعبّأة", "Packaged"),
+    "server.pin_none": _l("لا تثبيت مضبوط؛ تُستعمل البصمة المعبّأة", "No pin is set; the packaged fingerprint is used"),
+    "server.pin_matches": _l("التثبيت يطابق البصمة المعبّأة", "The pin matches the packaged fingerprint"),
+    "server.pin_differs": _l("التثبيت يختلف عن البصمة المعبّأة", "The pin differs from the packaged fingerprint"),
+    "server.pin_no_packaged": _l(
+        "تعذّرت قراءة البصمة المعبّأة لهذا المحوّل", "No packaged fingerprint could be read for this adapter"
+    ),
+    "server.secret_missing": _l("غير محفوظة", "Not stored"),
+    "server.not_tested": _l("لم يُختبر", "Not tested"),
+    "server.check_ok": _l("فُحص: متصل", "Checked: connected"),
+    "server.check_use_test": _l(
+        "استخدم زر الاختبار في هذه البطاقة لاختباره.", "Use this card's Test button to test it."
+    ),
+    "server.declared_title": _l("الأدوات المعلنة", "Declared tools"),
+    "server.declared_none": _l("لا أدوات معلنة بعد", "No tools declared yet"),
+    "server.declare_tool": _l("اسم الأداة", "Tool name"),
     "server.drifted": _l("تغيّرت الأدوات منذ التثبيت", "Tools changed since pinning"),
     "tool.declare": _l("إعلان", "Declare"),
     "tool.refused": _l("مرفوضة: تنفيذ حر", "Refused: free execution"),
@@ -360,13 +385,42 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "workflows.template": _l("القالب: {t}", "Template: {t}"),
     # ---- settings additions -------------------------------------------------------------------------------------
     "settings.open": _l("فتح", "Open"),
+    "settings.workspace_hint": _l(
+        "المجلد الذي تحفظ فيه التشغيلات والمشاريع", "The folder that keeps your runs and projects"
+    ),
+    "settings.workspace_is": _l("مساحة العمل المفتوحة", "The open workspace"),
+    "settings.no_workspace": _l("لا مساحة عمل مفتوحة", "No workspace open"),
+    "settings.folder": _l("المجلد", "Folder"),
+    "settings.open_another": _l("افتح مساحة عمل أخرى", "Open another workspace"),
+    "settings.your_name": _l("اسمك", "Your name"),
+    "settings.name_missing": _l("لم يُحدَّد بعد", "Not set yet"),
+    "settings.your_name_hint": _l(
+        "يظهر اسمك على كل موافقة وكل توقيع", "Your name goes on every approval and every sign-off"
+    ),
     "settings.open_path": _l("مسار مساحة عمل أخرى", "Another workspace's path"),
     "settings.recent": _l("المفتوحة مؤخرًا", "Recent"),
     "settings.setup": _l("التجهيز", "Setup"),
     # ---- run setup ----------------------------------------------------------------------------------------------
-    "setup.step_workflow": _l("1. سير العمل", "1. Workflow"),
-    "setup.step_basis": _l("2. أساس التصميم", "2. Design basis"),
-    "setup.step_model": _l("3. الملف ووضع الإذن", "3. File and permission mode"),
+    "setup.step_what": _l("1. ما العمل", "1. What to do"),
+    "setup.step_what_hint": _l("سير العمل كما يعرّفه المحرك", "The workflows as the harness declares them"),
+    "setup.step_model": _l("2. على أي نموذج", "2. On which model"),
+    "setup.step_basis": _l("3. أساس التصميم", "3. The design basis"),
+    "setup.step_write": _l("4. كيف يكتب", "4. How it may write"),
+    "setup.step_start": _l("5. جاهز للبدء", "5. Ready to start"),
+    "setup.needs": _l("يحتاج", "Needs"),
+    "setup.needs_none": _l("لم يسمِّ المحرك برنامجًا", "The harness names no program"),
+    "setup.no_workflows": _l("لا يقدّم المحرك أي سير عمل", "The harness offers no workflow"),
+    "setup.no_basis": _l("لا يأخذ سير العمل هذا أساس تصميم", "This workflow takes no design basis"),
+    "setup.mode_plain.dry_run": _l("تشغيل دون كتابة", "Dry run, writes nothing"),
+    "setup.mode_plain.trial": _l("تجربة على نسخة من الملف", "Trial on a copy of the file"),
+    "setup.mode_plain.production": _l(
+        "إنتاج: يكتب في الملف بعد موافقتك على كل كتابة", "Production: writes to the file after you approve each write"
+    ),
+    "setup.not_available": _l("غير متاح", "Not available"),
+    "setup.dry_run_why": _l(
+        "التشغيل دون كتابة غير متاح: كل أوضاع المحرك تكتب، على نسخة أو في الملف بعد موافقتك",
+        "Dry run is not available: every mode of the harness writes, to a copy or to the file after your approval",
+    ),
     "setup.template": _l("القالب", "Template"),
     "setup.template_hint": _l("آخر قالب استعملته يأتي أولًا", "The template you used last comes first"),
     "setup.basis_hint": _l(
@@ -440,6 +494,10 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
         "What waits on you, runs that failed or finished, and servers whose test failed",
     ),
     "notices.empty": _l("لا إشعارات", "No notifications"),
+    "notices.new": _l("جديد", "New"),
+    "notices.run": _l("تشغيل", "Run"),
+    "notices.other": _l("الخوادم والإنفاق", "Servers and spending"),
+    "notices.all": _l("كل الإشعارات", "All notifications"),
     "notices.unread": _l("{n} غير مقروء", "{n} unread"),
     "notices.read_all": _l("تعليم الكل كمقروء", "Mark all read"),
     "notices.prefs": _l("التنبيهات", "Alerts"),

@@ -166,6 +166,25 @@ async def test_the_byte_route(gateway: DemoGateway) -> None:
     await app({"type": "lifespan"}, receive=_never, send=_never)  # anything but http is left alone
 
 
+async def test_the_byte_route_follows_a_gateway_switch(gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Lane 15: the route is mounted with the context behind /start (demo gateway), and the engineer then switches
+    # that same context to another gateway; the bytes must come from the new gateway, per request, not the old one.
+    ctx = UiContext(gateway=gateway, lang="en")
+    app = PreviewFiles(ctx)
+    status, _, _body = await _call(app, "GET", "/eng-preview/pv-demo-sheet")
+    assert status == 200
+    other = DemoGateway()
+
+    def no_preview(_preview_id: str) -> None:
+        return None
+
+    monkeypatch.setattr(other, "preview", no_preview)
+    ctx.gateway = other
+    assert app.gateway is other
+    status, _, _body = await _call(app, "GET", "/eng-preview/pv-demo-sheet")
+    assert status == 404
+
+
 async def _never(*_args: object) -> Any:
     raise AssertionError("not called")
 
@@ -356,12 +375,33 @@ async def test_bell_list_and_read_all(user: User, gateway: DemoGateway) -> None:
     await user.should_see(marker="top-bell")
     await user.should_see(marker="top-unread")
     user.find(marker="top-bell").click()
+    await user.should_see(marker="bell-menu")
+    await user.should_see(marker="bell-input:inp-demo-1")  # the newest notices, in words, in the bell's menu
+    user.find(marker="bell-all").click()
     await user.should_see("Notifications")
     await user.should_see(marker="notice-input:inp-demo-1")
     user.find(marker="notices-read-all").click()
     await _settle()
     assert all(n.read for n in gateway.notices())
     await user.should_not_see(marker="top-unread")
+
+
+async def test_notices_are_grouped_by_run_newest_first(user: User, gateway: DemoGateway) -> None:
+    notices = gateway.notices()
+    waiting = next(n for n in notices if n.notice_id == "input:inp-demo-1")
+    assert waiting.run_id
+    assert waiting.run_title
+    await user.open("/notifications")
+    await user.should_see(marker=f"notices-group-{waiting.run_id}")
+    await user.should_see(marker=f"notices-run-{waiting.run_id}")
+    await user.should_see(marker=f"notice-unread-{waiting.notice_id}")
+    row = user.find(marker=f"notice-{waiting.notice_id}").elements.pop()
+    words = [e.text for e in row.descendants() if isinstance(e, ui.label)]
+    assert words
+    assert not any("inp-demo-1" in w for w in words)  # the row says it in words; the id is in the group's Details
+    await user.should_see(marker=f"details-notices-{waiting.run_id}")
+    stamps = [n.at for n in notices]
+    assert stamps == sorted(stamps, reverse=True)
 
 
 async def test_opening_a_notice_marks_it_read(user: User, gateway: DemoGateway) -> None:

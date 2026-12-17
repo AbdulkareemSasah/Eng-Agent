@@ -24,8 +24,9 @@ from eng_contract.store import Workspace
 
 from eng_harness import doctor as _doctor
 from eng_harness.adapters.etabs_mcp import _session_ops
-from eng_harness.adapters.generic_mcp import GenericProfile
+from eng_harness.adapters.generic_mcp import GenericProfile, merge_declared_tools
 from eng_harness.errors import ToolFailed
+from eng_harness.providers._credentials import CredentialStore
 from eng_harness.runs import list_runs, open_journal
 from eng_harness.servers import ServerConfig, ServerManager, ServersConfig, _buildcheck, _launcher
 
@@ -93,6 +94,7 @@ def probe_server(
     workspace: Workspace, config: ServersConfig, name: str, *, timeout_s: float,
     launcher: _launcher.ProcessLauncher | None = None,
     profile_for: Callable[[str | None], GenericProfile | None] = _doctor._doctor_profile,
+    credentials: CredentialStore | None = None,
 ) -> ServerProbe:  # fmt: skip
     """Start `[servers.<name>]` once, list each role's tools and compare their fingerprint with the pin.
 
@@ -113,11 +115,16 @@ def probe_server(
     _refuse_in_use(workspace, name)
     alone = config.model_copy(update={"servers": {name: server}, "model_servers": {}})  # this section only
     with tempfile.TemporaryDirectory(prefix="eng-server-test-") as folder:
-        facts = anyio.run(_list, alone, name, Path(folder), workspace.root, launcher, timeout_s)
+        facts = anyio.run(_list, alone, name, Path(folder), workspace.root, launcher, timeout_s, credentials)
     profile = profile_for(server.profile) if server.adapter == _GENERIC else None
+    if profile is not None:
+        # Lane 18 D5: declared tools join the fingerprint check's tool set, as in doctor and the build check.
+        profile = merge_declared_tools(profile, server.declared_tools)
     allowlist = None if server.adapter == _GENERIC else _doctor._doctor_allowlist(server.adapter)
     return ServerProbe(
-        name, server.adapter, tuple(_role(name, role, facts[role], profile, allowlist) for role in facts)
+        name,
+        server.adapter,
+        tuple(_role(name, role, facts[role], profile, allowlist, pin=server.tool_fingerprint_pin) for role in facts),
     )
 
 
@@ -134,11 +141,18 @@ def _refuse_in_use(workspace: Workspace, name: str) -> None:
 
 
 async def _list(
-    config: ServersConfig, name: str, run_dir: Path, workspace: Path, launcher: _launcher.ProcessLauncher | None,
+    config: ServersConfig,
+    name: str,
+    run_dir: Path,
+    workspace: Path,
+    launcher: _launcher.ProcessLauncher | None,
     timeout_s: float,
-) -> dict[str, _doctor.RoleFacts]:  # fmt: skip
+    credentials: CredentialStore | None = None,
+) -> dict[str, _doctor.RoleFacts]:
     found: dict[str, _doctor.RoleFacts] = {}
-    async with ServerManager(config, run_dir, launcher=launcher, workspace=workspace) as manager:
+    async with ServerManager(
+        config, run_dir, launcher=launcher, workspace=workspace, credentials=credentials
+    ) as manager:
         for role in config.servers[name].roles:
             try:
                 with anyio.fail_after(timeout_s):
@@ -152,15 +166,30 @@ async def _list(
     return found  # leaving the manager ends every process it started
 
 
-def _role(name: str, role: str, facts: _doctor.RoleFacts, profile: GenericProfile | None, allowlist: Any) -> RoleProbe:
+def _role(
+    name: str,
+    role: str,
+    facts: _doctor.RoleFacts,
+    profile: GenericProfile | None,
+    allowlist: Any,
+    pin: str | None = None,
+) -> RoleProbe:
     tools: Mapping[str, Any] = facts.tools
     fingerprint = _buildcheck.tool_list_fingerprint(tools) if tools else None
     if facts.error and not tools:
         return RoleProbe(role, (), None, None, facts.error)
     if profile is not None:
-        row = _doctor._generic_fingerprint_row(name, role, facts, profile)
+        row = _doctor._generic_fingerprint_row(name, role, facts, profile, pin=pin)
     elif allowlist is not None:
-        row = _doctor._standalone_fingerprint(name, role, facts, allowlist)
+        row = _doctor._standalone_fingerprint(name, role, facts, allowlist, pin=pin)
+    elif pin is not None:
+        drifted = fingerprint != pin
+        detail = (
+            "differs from the pinned fingerprint (tool_fingerprint_pin in use)"
+            if drifted
+            else "matches the pinned fingerprint (tool_fingerprint_pin in use)"
+        )
+        return RoleProbe(role, tuple(tools), fingerprint, drifted, detail)
     else:
         return RoleProbe(role, tuple(tools), fingerprint, None, "no pinned fingerprint is packaged for this server")
     return RoleProbe(role, tuple(tools), fingerprint, row.status != "ok", row.detail)

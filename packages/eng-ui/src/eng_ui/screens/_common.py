@@ -54,7 +54,7 @@ def page_header(
     draws a breadcrumb 'parent > title' in place of a Back button, for the pages inside one run."""
     if crumb is not None:
         parent, path = crumb
-        with ui.row().classes("items-center gap-1 q-mb-sm eng-small").mark("breadcrumb"):
+        with ui.row().classes("items-center gap-1 q-mb-sm eng-small eng-no-print").mark("breadcrumb"):
             ui.link(parent, path).classes("eng-muted")
             ui.icon("chevron_right").classes("eng-subtle eng-flip")  # points the reading way in right-to-left
             ui.label(title).classes("eng-muted")
@@ -147,7 +147,8 @@ def button(
     icon: str | None = None,
     small: bool = False,
 ) -> ui.button:
-    b = ui.button(text, on_click=on_click, icon=icon).props("unelevated no-caps")
+    # color=None: no Quasar colour class, whose `bg-primary` would paint every kind as the primary button
+    b = ui.button(text, on_click=on_click, icon=icon, color=None).props("unelevated no-caps")
     b.classes(f"eng-btn-{kind}" + (" eng-btn-small" if small else ""))
     return b
 
@@ -372,7 +373,10 @@ def table(
     mono_columns: tuple[str, ...] = (),
     wrap_columns: tuple[str, ...] = (),
     clickable: bool = False,
+    pin_first: bool = False,
 ) -> ui.table:
+    """A plain table. ``pin_first`` keeps the first column in view at the start side (the right in Arabic) while a
+    table wider than its card scrolls inside it, and lets the headers wrap; no column is dropped."""
     cols = []
     for key, label in columns:
         classes = " ".join(
@@ -388,7 +392,8 @@ def table(
             }
         )
     grid = ui.table(columns=cols, rows=rows, row_key=row_key, pagination=0)
-    grid.classes("w-full" + (" eng-clickable" if clickable else "")).props("flat dense hide-bottom")
+    grid.classes("w-full" + (" eng-clickable" if clickable else "") + (" eng-pin-first" if pin_first else ""))
+    grid.props("flat dense hide-bottom")
     return grid
 
 
