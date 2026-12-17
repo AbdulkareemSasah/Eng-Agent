@@ -9,7 +9,7 @@ import json
 import logging
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 from types import TracebackType
@@ -21,8 +21,10 @@ from eng_contract.errors import RETRY_RULES, ErrorCode, ErrorDetail, RetryRule
 from mcp import Client, MCPError, types
 from mcp.client.stdio import get_default_environment
 
+from eng_harness.decisions.interfaces import ProviderError
 from eng_harness.errors import ToolFailed
 from eng_harness.ports import ServerCheck
+from eng_harness.providers._credentials import CredentialStore, KeyringCredentialStore, server_secret_key_ref
 from eng_harness.servers._buildcheck import (
     BuildExpectation,
     Observed,
@@ -182,6 +184,7 @@ class ServerManager:
         check: Mapping[str, BuildExpectation] | None = None,
         helpers: HelperTracker | None = None,
         workspace: Path | None = None,
+        credentials: CredentialStore | None = None,
     ) -> None:
         """Prepare roles from `config`, run in `run_dir`; `check` maps a server to what its allowlist pins.
 
@@ -190,6 +193,7 @@ class ServerManager:
         root, passed to a dxf-mcp section's `--allow-dir` confinement (B-990) when known.
         """
         self._config, self._check, self._helpers = config, dict(check or {}), helpers
+        self._credentials = credentials
         self._min_builds: dict[str, str] = {}
         self._run_dir = run_dir
         self._workspace = workspace
@@ -261,8 +265,15 @@ class ServerManager:
         return await self._request(self._roles[server, role], CallEffect.READ, "tools/list", read)
 
     def _expectation(self, role: _Role) -> BuildExpectation | None:
-        """Lookup keyed by `server/role` (Revit read/write) or by server alone (CSI, IDEA)."""
-        return self._check.get(f"{role.server}/{role.name}") or self._check.get(role.server)
+        """Lookup keyed by `server/role` (Revit read/write) or by server alone (CSI, IDEA).
+
+        A section's `tool_fingerprint_pin`, when set, replaces the packaged fingerprint: the same
+        build-check comparison then runs against the engineer's pin (lane 18 D4).
+        """
+        expected = self._check.get(f"{role.server}/{role.name}") or self._check.get(role.server)
+        if expected is not None and role.config.tool_fingerprint_pin:
+            return replace(expected, tool_fingerprint=role.config.tool_fingerprint_pin)
+        return expected
 
     async def preflight(self, min_builds: Mapping[str, str]) -> list[ServerCheck]:
         """Check each server's build (spec 4.3.4); Revit checks every role (spec 0011 section 4.3)."""
@@ -482,8 +493,31 @@ class ServerManager:
         if role.config.adapter == _REVIT_ADAPTER:
             argv = self._revit_argv(argv, role)
         env = {**get_default_environment(), **role.config.env}
+        for variable in role.config.secret_env:
+            env[variable] = self._secret_value(role, variable)
         stderr = servers / f"{role.server}-{role.name}.stderr.log"
         return LaunchSpec(argv=argv, env=env, cwd=self._run_dir, stderr_path=stderr, job=JobPolicy.SERVER)
+
+    def _secret_value(self, role: _Role, variable: str) -> str:
+        """One `secret_env` value from the credential store; a missing one refuses the launch, naming the variable.
+
+        The value itself is never written to a file, log or message; the refusal names only the variable.
+        """
+        store = self._credentials or KeyringCredentialStore()
+        try:
+            secret = store.get(server_secret_key_ref(role.server, variable))
+        except ProviderError:
+            raise ValueError(
+                f"server {role.server!r} secret {variable} cannot be read from the credential store: "
+                "store it before starting the server"
+            ) from None
+        value = secret.get_secret_value() if secret is not None else ""
+        if not value:
+            raise ValueError(
+                f"server {role.server!r} secret {variable} is missing from the credential store: "
+                "store it before starting the server"
+            )
+        return value
 
     @staticmethod
     def _revit_argv(argv: list[str], role: _Role) -> list[str]:

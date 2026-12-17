@@ -3158,3 +3158,76 @@ def test_doctor_multi_section_duplicate_csi_adapter_fails(tmp_path: Path) -> Non
     assert "etabs-mcp" in multi.detail
     assert "safe-mcp" in multi.detail
     assert code == 1
+
+
+class _Store:
+    """A credential store in memory: `get`/`set`/`delete` by name, values never shown by doctor."""
+
+    def __init__(self, values: dict[str, str]) -> None:
+        self.values = dict(values)
+
+    def get(self, key_ref: str) -> Any:
+        from pydantic import SecretStr
+
+        return SecretStr(self.values[key_ref]) if key_ref in self.values else None
+
+    def set(self, key_ref: str, secret: Any) -> None:
+        self.values[key_ref] = secret.get_secret_value()
+
+    def delete(self, key_ref: str) -> bool:
+        return self.values.pop(key_ref, None) is not None
+
+
+def test_the_secret_row_and_the_fingerprint_pin(tmp_path: Path) -> None:
+    """Lane 18 D4: one secret row per section (present/missing, never a value), and the pin replaces
+    the allowlist fingerprint in the tool-list row, which says the pin is in use."""
+    import eng_harness.doctor as doctor
+
+    exe = tmp_path / "sasaah-csi-mcp"
+    exe.write_bytes(b"server-bytes")
+    install = tmp_path / "ETABS"
+    install.mkdir()
+    live_schemas = {"csi_status": {"type": "object", "properties": {"x": {"type": "integer"}}}}
+    packaged_schemas = {"csi_status": SCHEMA}
+    allowlist = _allowlist([_tool("csi_status")], packaged_schemas)
+    pin = tool_list_fingerprint(live_schemas)
+    assert pin != allowlist.tool_fingerprint  # the pin, not the packaged fingerprint, is what must match
+    status = {"read_only": False, "script_enabled": False}
+    facts = {("csi", "main"): doctor.RoleFacts(live_schemas, status, None)}
+    config = tmp_path / "harness.toml"
+    _write(config, str(exe), _sha(exe), str(install), [("main", '"session", "call"', 30)])
+    text = config.read_text(encoding="utf-8").replace(
+        'product = "ETABS"',
+        'product = "ETABS"\nsecret_env = ["LICENSE_TOKEN", "OTHER_TOKEN"]\ntool_fingerprint_pin = "' + pin + '"',
+    )
+    config.write_text(text, encoding="utf-8")
+    sentinel = "-".join(("doctor", "secret", "value"))
+    store = _Store({"server/csi/LICENSE_TOKEN": sentinel})
+    deps = _deps(
+        doctor,
+        tmp_path / "home",
+        programs=_Dirs({str(install)}),
+        roles=_Roles(facts),
+        allowlist_for=lambda _adapter: allowlist,
+        credentials=store,
+    )
+    code, table = _run(doctor, config, deps, json_output=True, show_paths=False)
+    assert code == 1  # the missing secret fails the report
+    report = doctor.DoctorReport.model_validate_json(table)
+    by_name = {check.name: check for check in report.checks}
+    secrets = by_name["server secrets csi"]
+    assert secrets.status == "fail"  # OTHER_TOKEN is not stored yet
+    assert secrets.detail == (
+        "LICENSE_TOKEN present in the credential store; OTHER_TOKEN missing in the credential store"
+    )
+    fingerprint = by_name["tool-list fingerprint csi/main"]
+    assert fingerprint.status == "ok"  # against the pin, although it differs from the packaged fingerprint
+    assert "matches the pinned fingerprint (tool_fingerprint_pin in use)" in fingerprint.detail
+    assert sentinel not in table  # the value is never shown
+    store.set("server/csi/OTHER_TOKEN", store.get("server/csi/LICENSE_TOKEN"))
+    code, table = _run(doctor, config, deps, json_output=True, show_paths=False)
+    assert code == 0
+    report = doctor.DoctorReport.model_validate_json(table)
+    by_name = {check.name: check for check in report.checks}
+    assert by_name["server secrets csi"].status == "ok"
+    assert sentinel not in table

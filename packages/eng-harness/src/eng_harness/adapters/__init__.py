@@ -7,7 +7,7 @@ import importlib.resources
 import json
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Self
 
@@ -1256,10 +1256,12 @@ class _GenericRunHostPort:
         ids: IdSource,
         pin: BuildPin,
         args: tuple[str, ...] = (),
+        fingerprint_pin: str | None = None,
     ) -> None:
         self._profile, self._server, self._role = profile, server, role
         self._servers, self._command, self._ids = servers, command, ids
         self._pin, self._args = pin, args
+        self._fingerprint_pin = fingerprint_pin
 
     async def preflight(self, min_builds: Mapping[str, str]) -> list[ServerCheck]:
         """The generic build check against the profile pin, over the live tool list and server info."""
@@ -1294,6 +1296,8 @@ class _GenericRunHostPort:
         # fail closed when the section must name one but named none; a third-party profile
         # pins no commit and is unaffected, and an interpreter section keeps today's check.
         expectation = self._profile.build_expectation()
+        if self._fingerprint_pin:
+            expectation = replace(expectation, tool_fingerprint=self._fingerprint_pin)
         checkout = None
         fail_closed = False
         if expectation.server_commit is not None and expectation.uv_lock_sha256 is not None:
@@ -1960,6 +1964,7 @@ def build_ports(
             ids=ids,
             pin=section.build,
             args=section.args,
+            fingerprint_pin=section.tool_fingerprint_pin,
         )
         if generic_profile.session is None:
             generic_host: HostPort = gap_host

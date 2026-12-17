@@ -8,7 +8,12 @@ from eng_harness.providers._config import (
     ProvidersConfig,
     load_providers_config,
 )
-from eng_harness.providers._credentials import CredentialStore, KeyringCredentialStore, key_status
+from eng_harness.providers._credentials import (
+    CredentialStore,
+    KeyringCredentialStore,
+    key_status,
+    server_secret_key_ref,
+)
 from eng_harness.providers._factory import ProviderBuild, build_providers
 from eng_harness.providers._runtime import DecisionRuntime, assemble_decision_runtime
 
@@ -28,4 +33,5 @@ __all__ = [
     "check_providers",
     "key_status",
     "load_providers_config",
+    "server_secret_key_ref",
 ]
