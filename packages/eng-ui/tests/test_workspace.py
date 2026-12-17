@@ -410,7 +410,7 @@ async def test_a_failing_screen_shows_an_error_card(
 
 
 async def test_home_offers_recovery_of_an_interrupted_run(user: User, gateway: DemoGateway) -> None:
-    await user.open("/")
+    await user.open("/home")
     user.find(marker="home-interrupted")
     user.find(marker="recover-run-demo-5").click()
     await _settle()

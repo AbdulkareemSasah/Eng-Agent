@@ -313,12 +313,12 @@ async def test_point_policy_refusal(user: User) -> None:
 
 # ---- guide, profile, system check, workflows, settings -------------------------------------------------------------
 async def test_home_offers_the_guide_until_it_is_done(user: User, gateway: DemoGateway) -> None:
-    await user.open("/")
+    await user.open("/home")
     await user.should_see(marker="home-guide")
     user.find(marker="open-guide").click()
     await user.should_see(marker="welcome-step-1")
     gateway.finish_setup()
-    await user.open("/")
+    await user.open("/home")
     await user.should_not_see(marker="home-guide")
 
 
@@ -352,7 +352,7 @@ async def test_welcome_three_steps(user: User, gateway: DemoGateway, ctx: UiCont
 async def test_welcome_skip(user: User, gateway: DemoGateway) -> None:
     await user.open("/welcome")
     user.find(marker="welcome-skip").click()
-    await user.should_see("Runs")
+    await user.should_see(marker="conv-hello")
     assert gateway.setup_state().done
 
 

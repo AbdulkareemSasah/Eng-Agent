@@ -322,7 +322,7 @@ async def test_the_view_redraws_only_on_change(user: User, gateway: DemoGateway)
 
 
 async def test_home_lists_the_open_asks(user: User) -> None:
-    await user.open("/")
+    await user.open("/home")
     await user.should_see(marker="home-ask-inp-demo-1")
 
 

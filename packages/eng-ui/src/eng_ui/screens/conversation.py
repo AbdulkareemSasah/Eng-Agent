@@ -30,7 +30,7 @@ from eng_ui.gateway import (
     WorkflowOption,
 )
 from eng_ui.screens._common import button, go, is_not_linked, note, notify_error
-from eng_ui.screens.thread_cards import pending_cards, result_messages, run_progress
+from eng_ui.screens.thread_cards import run_reply
 
 LIVE = (RunState.RUNNING, RunState.WAITING)
 POLL_S = 3.0
@@ -297,9 +297,8 @@ def _start(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh: C
 
 
 def _run(ctx: UiContext, conv: Conversation, refresh: Callable[[], object]) -> None:
-    run_progress(ctx, conv.run_id)
-    pending_cards(ctx, conv.run_id, on_done=refresh)
-    result_messages(ctx, conv.run_id)
+    """The run as the app's reply (lane 24's run_reply): a sentence, the activity line, what waits, the results."""
+    run_reply(ctx, conv.run_id, on_done=refresh)
 
 
 def _composer(ctx: UiContext, state: dict[str, str], refresh: Callable[[], object]) -> None:
