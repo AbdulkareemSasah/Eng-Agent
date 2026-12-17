@@ -5,6 +5,7 @@ Only the synthetic generic-mcp fake and a script that never answers are started;
 
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -93,9 +94,23 @@ def test_a_server_that_never_answers_times_out_and_its_process_is_ended(tmp_path
     [role] = result.roles
     assert (role.tools, role.fingerprint, role.drifted) == ((), None, None)
     assert role.detail == "no tool list within 3 s"
-    pid = int(pid_file.read_text(encoding="utf-8"))
-    identity = platform_inspector().identity(pid)
-    assert identity is None or not platform_inspector().alive(identity)
+    assert _ended(int(pid_file.read_text(encoding="utf-8")))
+
+
+def _ended(pid: int, within_s: float = 10.0) -> bool:
+    """True once no process runs with `pid`. Windows refuses to read the image name of a process it is still tearing
+    down (WinError 5), so that refusal counts as still exiting until `within_s` has passed."""
+    deadline = time.monotonic() + within_s
+    while True:
+        try:
+            identity = platform_inspector().identity(pid)
+            if identity is None or not platform_inspector().alive(identity):
+                return True
+        except PermissionError:
+            pass
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.1)
 
 
 def test_the_probe_refuses_an_unknown_section(tmp_path: Path) -> None:
