@@ -599,3 +599,45 @@ def test_safe_check_model_envelope_summary_is_payload_summary(
         )
 
     anyio.run(body)
+
+
+def test_locate_opens_original_once_and_never_reopens_a_dead_instance(
+    tmp_path: Path,
+    control: Path,
+    store: ResultStore,
+    run_dir: Path,
+    clock: FixedClock,
+    ids: SeededIdSource,
+) -> None:
+    """Spec 0017 AC6: the first bind of a known, never-bound file opens the original once on the launched
+    instance; a bound key whose instance died stays unlocated instead of being reopened implicitly."""
+    from eng_harness.adapters import SafeRunHostPort
+    from eng_harness.servers._procinfo import ProcessIdentity
+
+    async def body() -> None:
+        original = tmp_path / "model.FDB"
+        original.write_bytes(b"synthetic safe model")
+        ports = _ports(tmp_path, control, store, run_dir, clock, ids, files={"model": original})
+        host = ports.host_port
+        assert isinstance(host, SafeRunHostPort)
+        async with ports:
+            located = await host.locate("model")
+            assert located is not None
+            assert located.program == "SAFE"
+            opens = [call for call in safe_calls(control) if call["tool"] == "safe_open_model"]
+            assert len(opens) == 1
+            assert opens[0]["path"] == str(original.resolve())
+
+            again = await host.locate("model")
+            assert again is not None
+            assert again.instance_id == located.instance_id
+            assert len([call for call in safe_calls(control) if call["tool"] == "safe_open_model"]) == 1
+
+            inspector = host._session._inspector
+            assert isinstance(inspector, SafeLaunchInspector)
+            assert located.pid is not None
+            inspector.running[located.pid] = ProcessIdentity(located.pid, "died", "SAFE.exe")
+            assert await host.locate("model") is None
+            assert len([call for call in safe_calls(control) if call["tool"] == "safe_open_model"]) == 1
+
+    anyio.run(body)
