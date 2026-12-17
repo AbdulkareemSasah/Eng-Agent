@@ -1,8 +1,10 @@
-"""Project folders for the linked gateway: a project is a folder opened as the harness workspace.
+"""Project folders for the linked gateway: any folder the engineer picks is a project folder.
 
-A project's own data (its name and linked files) lives in ``eng-project.json`` in its folder. The list of known
-projects lives in ``projects.json`` in this app's own data folder, never in ``harness.toml``. Opening a project
-makes its folder the workspace (``ENG_WORKSPACE``); nothing here writes harness configuration.
+The engineer's folder is read only: everything the system writes for a project goes under its ``.eng`` working
+folder (``<folder>/.eng/eng-project.json``, conversations, and the harness workspace). The one write into the
+main folder is a file the engineer drops in (`add_project_file`). The list of known projects lives in
+``projects.json`` in this app's own data folder, as does the app's one ``harness.toml``; nothing here writes
+harness configuration into a project folder.
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ import json
 import os
 import re
 import tempfile
+import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -22,6 +25,9 @@ from eng_ui.projects import MAX_UPLOAD_BYTES, ProjectFile, ProjectView, file_kin
 
 PROJECT_FILENAME = "eng-project.json"
 KNOWN_FILENAME = "projects.json"
+WORKING_DIRNAME = ".eng"
+APP_CONFIG_FILENAME = "harness.toml"
+IMPORT_STATE_FILENAME = "harness-imports.json"
 _NAME_LIMIT = 80
 _BAD_FILE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
@@ -102,6 +108,21 @@ def app_data_folder(environ: Mapping[str, str]) -> Path:
     return Path.home() / ".local" / "state" / "eng-ui"
 
 
+def working_folder(folder: str) -> Path:
+    """A project's working folder: ``<folder>/.eng``, where everything the system writes for it goes."""
+    return Path(folder) / WORKING_DIRNAME
+
+
+def conversations_path(folder: str) -> Path:
+    """A project's conversations file: ``<folder>/.eng/conversations.json`` (created only when written)."""
+    return working_folder(folder) / "conversations.json"
+
+
+def app_harness_toml(environ: Mapping[str, str]) -> Path:
+    """The app's own configuration file: ``<app data folder>/harness.toml``, the one config the app owns."""
+    return app_data_folder(environ) / APP_CONFIG_FILENAME
+
+
 def _write_json_atomic(path: Path, payload: dict[str, object]) -> None:
     """Write `payload` as UTF-8 JSON to `path` through a temp file in the same folder, then replace."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -155,7 +176,95 @@ def save_known_projects(environ: Mapping[str, str], entries: Sequence[KnownProje
     _write_json_atomic(app_data_folder(environ) / KNOWN_FILENAME, payload)
 
 
+def _import_answers(environ: Mapping[str, str]) -> dict[str, str]:
+    """The remembered import answers in the app data folder: source path -> ``imported`` or ``dismissed``."""
+    try:
+        raw = json.loads((app_data_folder(environ) / IMPORT_STATE_FILENAME).read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {str(key): str(value) for key, value in raw.items() if isinstance(value, str)}
+
+
+def _remember_import_answer(environ: Mapping[str, str], source: Path, answer: str) -> None:
+    answers = _import_answers(environ)
+    answers[str(source.resolve())] = answer
+    _write_json_atomic(app_data_folder(environ) / IMPORT_STATE_FILENAME, dict(sorted(answers.items())))
+
+
+def _app_config_holds_servers_or_providers(environ: Mapping[str, str]) -> bool:
+    """Whether the app's own ``harness.toml`` already holds a server or a provider.
+
+    A missing file counts as holding neither (it is created with defaults); a file that cannot be read as TOML
+    counts as holding something, so it is never offered over without a word.
+    """
+    path = app_harness_toml(environ)
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return False
+    except OSError, UnicodeDecodeError, tomllib.TOMLDecodeError:
+        return True
+    servers = data.get("servers")
+    providers = data.get("providers")
+    return bool(servers or providers)
+
+
+def pending_import(environ: Mapping[str, str], folder: str | None) -> Path | None:
+    """The ``harness.toml`` to offer importing once, or None.
+
+    The chosen project folder's file first, then the most recently remembered workspace's; offered only while
+    the app's own file holds no servers and no providers, and never again for a source already answered.
+    """
+    if _app_config_holds_servers_or_providers(environ):
+        return None
+    answers = _import_answers(environ)
+    app_config = app_harness_toml(environ)
+    candidates: list[str] = []
+    if folder:
+        candidates.append(folder)
+    known = sorted(load_known_projects(environ), key=lambda entry: entry.opened_at, reverse=True)
+    candidates.extend(entry.folder for entry in known)
+    seen: set[str] = set()
+    for candidate_folder in candidates:
+        key = os.path.normcase(os.path.abspath(candidate_folder))
+        if key in seen:
+            continue
+        seen.add(key)
+        source = Path(candidate_folder) / APP_CONFIG_FILENAME
+        if not source.is_file() or same_folder(str(source), str(app_config)):
+            continue
+        if str(source.resolve()) in answers:
+            continue
+        return source
+    return None
+
+
+def import_harness_toml(environ: Mapping[str, str], source: Path) -> None:
+    """Copy `source` over the app's own ``harness.toml`` (its previous content kept as ``harness.toml.bak``).
+
+    The source file is only read, never written. The answer is remembered for that source file.
+    """
+    target = app_harness_toml(environ)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.is_file():
+        (target.parent / (APP_CONFIG_FILENAME + ".bak")).write_bytes(target.read_bytes())
+    target.write_bytes(source.read_bytes())
+    _remember_import_answer(environ, source, "imported")
+
+
+def dismiss_harness_import(environ: Mapping[str, str], source: Path) -> None:
+    """Remember that the import of `source` was declined, so it is not offered again."""
+    _remember_import_answer(environ, source, "dismissed")
+
+
 def _project_path(folder: str) -> Path:
+    return working_folder(folder) / PROJECT_FILENAME
+
+
+def _legacy_project_path(folder: str) -> Path:
+    """The pre-``.eng`` place of a project's file: ``<folder>/eng-project.json`` (read once, then left alone)."""
     return Path(folder) / PROJECT_FILENAME
 
 
@@ -172,11 +281,26 @@ def _folder_name(folder: str) -> str:
 
 
 def read_project_data(folder: str) -> ProjectData | None:
-    """A folder's ``eng-project.json``; None when it is missing or cannot be read as one."""
+    """A folder's ``eng-project.json`` in its ``.eng`` working folder; None when missing or unreadable as one.
+
+    An old ``<folder>/eng-project.json`` (before the working folder) is read and its content copied to the new
+    place; the old file itself is left untouched where it is.
+    """
+    project_path = _project_path(folder)
+    legacy = _legacy_project_path(folder)
+    if not project_path.is_file() and legacy.is_file():
+        try:
+            project_path.parent.mkdir(parents=True, exist_ok=True)
+            project_path.write_bytes(legacy.read_bytes())
+        except OSError:
+            pass  # the legacy file below still reads as it did
     try:
-        raw = json.loads(_project_path(folder).read_text(encoding="utf-8"))
+        raw = json.loads(project_path.read_text(encoding="utf-8"))
     except OSError, ValueError:
-        return None
+        try:
+            raw = json.loads(legacy.read_text(encoding="utf-8"))
+        except OSError, ValueError:
+            return None
     if not isinstance(raw, dict):
         return None
     name = raw.get("name")
@@ -222,8 +346,9 @@ def _data_or_new(folder: str) -> ProjectData:
 
 
 def ensure_project_data(folder: str, name: str) -> None:
-    """Write ``eng-project.json`` with `name` when the folder has none; an existing one's files stay as they are."""
-    if _project_path(folder).exists():
+    """Write ``.eng/eng-project.json`` with `name` when the folder has none (new or legacy); an existing
+    one's files stay as they are."""
+    if _project_path(folder).exists() or _legacy_project_path(folder).exists():
         return
     write_project_data(folder, ProjectData(name.strip() or _folder_name(folder), None, "", ()))
 

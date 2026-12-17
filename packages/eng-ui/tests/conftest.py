@@ -24,6 +24,7 @@ HARNESS_TESTS = frozenset(
         "test_harness_providers_v1.py",
         "test_harness_providers_anthropic.py",
         "test_harness_projects.py",
+        "test_harness_desktop_start.py",
     }
 )
 Starter = Callable[..., str]

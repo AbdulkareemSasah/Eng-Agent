@@ -63,6 +63,9 @@ class NotLinkedGateway:
     def workspace(self) -> str:
         raise not_linked("workspace")
 
+    def workspace_fallback_reason(self) -> str:
+        return ""
+
     def workflows(self) -> Sequence[WorkflowOption]:
         raise not_linked("workflows")
 

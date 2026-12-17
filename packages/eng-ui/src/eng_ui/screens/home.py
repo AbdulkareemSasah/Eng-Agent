@@ -6,15 +6,18 @@ from collections.abc import Callable
 
 from nicegui import ui
 
+from eng_ui import project_folders
 from eng_ui.context import UiContext
 from eng_ui.gateway import RunSummary
 from eng_ui.projects import FileKind, ProjectView
 from eng_ui.screens._common import (
     ButtonKind,
+    act,
     badge_column,
     button,
     card,
     go,
+    note,
     open_rows,
     page_header,
     section,
@@ -80,6 +83,54 @@ def _new_run_card(ctx: UiContext, active: ProjectView | None) -> None:
         button(ctx.tr("home.continue"), kind="primary", icon="arrow_forward", on_click=continue_setup).classes(
             "eng-flip"
         ).mark("home-continue")
+
+
+def _workspace_fallback(ctx: UiContext) -> None:
+    """One plain line when this project's runs are kept in the app's data folder (the harness refused its
+    ``.eng`` folder as a workspace), naming the harness's reason."""
+    reason = ctx.gateway.workspace_fallback_reason()
+    if reason:
+        note(ctx.tr("home.workspace_fallback", reason=reason), kind="warn").mark("home-workspace-fallback")
+
+
+def _import_card(ctx: UiContext, active: ProjectView | None) -> None:
+    """The one-time offer to import an existing ``harness.toml`` into the app's own configuration.
+
+    Shown only on the harness gateway with the app's data folder named in the environ, while that file holds
+    no servers and no providers and the source has not been answered before (see `project_folders`).
+    """
+    if ctx.demo or "ENG_UI_HOME" not in ctx.effective_environ:
+        return
+    environ = ctx.effective_environ
+
+    @ui.refreshable
+    def import_card() -> None:
+        source = project_folders.pending_import(environ, active.folder if active is not None else None)
+        if source is None:
+            return
+        with card(raised=True).classes("q-mb-md").mark("home-import-card"):
+            ui.label(ctx.tr("home.import_title", folder=source.parent)).classes("eng-h2")
+            ui.label(ctx.tr("home.import_body", source=source)).classes("eng-small eng-muted")
+            with ui.row().classes("gap-2"):
+                button(
+                    ctx.tr("home.import"),
+                    kind="primary",
+                    icon="input",
+                    on_click=lambda: act(
+                        ctx, lambda: project_folders.import_harness_toml(environ, source), import_card.refresh
+                    ),
+                ).mark("home-import")
+                button(
+                    ctx.tr("home.import_not_now"),
+                    kind="secondary",
+                    on_click=lambda: act(
+                        ctx,
+                        lambda: project_folders.dismiss_harness_import(environ, source),
+                        import_card.refresh,
+                    ),
+                ).mark("home-import-dismiss")
+
+    import_card()
 
 
 def _guide(ctx: UiContext) -> None:
@@ -226,6 +277,8 @@ def home(ctx: UiContext) -> None:
 
     active = gw.active_project()
     _project_banner(ctx, active)
+    _workspace_fallback(ctx)
+    _import_card(ctx, active)
 
     waiting = [r for r in runs if r.pending]
     stopped = [r for r in runs if (d := gw.run(r.run_id)) is not None and d.reconcile]

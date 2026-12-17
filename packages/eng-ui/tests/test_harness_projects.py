@@ -1,6 +1,7 @@
-"""The linked gateway's projects (item 20): folders opened as the workspace, `eng-project.json` in each folder
-and `projects.json` in this app's own data folder. Every folder here is a tmp_path; `ENG_UI_HOME` always points
-at one too, so the real app data folder is never touched and no `harness.toml` is ever written."""
+"""The linked gateway's projects (item 20): any folder opened as a project, `eng-project.json` in its `.eng`
+working folder and `projects.json` in this app's own data folder. Every folder here is a tmp_path; `ENG_UI_HOME`
+always points at one too, so the real app data folder is never touched and no `harness.toml` is ever written
+into a project folder (the app's own lives in the app data folder)."""
 
 import json
 from pathlib import Path
@@ -61,7 +62,8 @@ def test_the_current_workspace_is_listed_as_the_workspace_project(gateway: Linke
     active = gateway.active_project()
     assert active is not None
     assert active.project_id == "workspace"
-    assert active.folder == gateway.workspace()
+    assert active.folder == str(workspace)
+    assert Path(gateway.workspace()).resolve() == (workspace / ".eng").resolve()
     assert active.name == workspace.name
     assert active.active
     by_id = gateway.project("workspace")
@@ -94,8 +96,8 @@ def test_create_project_opens_the_folder_and_writes_eng_project_json_not_harness
     assert active is not None
     assert active.project_id == project_id
     assert active.name == "Clinic"
-    assert Path(gateway.workspace()).resolve() == folder.resolve()
-    data = json.loads((folder / "eng-project.json").read_text(encoding="utf-8"))
+    assert Path(gateway.workspace()).resolve() == (folder / ".eng").resolve()
+    data = json.loads((folder / ".eng" / "eng-project.json").read_text(encoding="utf-8"))
     assert data["name"] == "Clinic"
     assert data["description"] == ""
     assert data["files"] == []
@@ -118,11 +120,15 @@ def test_create_project_keeps_an_existing_eng_project_json(gateway: LinkedGatewa
         ),
         encoding="utf-8",
     )
+    legacy_bytes = (folder / "eng-project.json").read_bytes()
     project_id = gateway.create_project("New name", str(folder))
     view = gateway.project(project_id)
     assert view is not None
     assert view.name == "Old name"
     assert [file.path for file in view.files] == [kept_file]
+    # The old file is read and copied to the working folder, and left untouched where it is.
+    assert (folder / ".eng" / "eng-project.json").read_bytes() == legacy_bytes
+    assert (folder / "eng-project.json").read_bytes() == legacy_bytes
 
 
 def test_link_add_and_unlink_project_files(gateway: LinkedGateway, tmp_path: Path) -> None:
@@ -170,7 +176,7 @@ def test_forget_is_refused_for_the_open_project_and_keeps_the_folder(gateway: Li
     gateway.create_project("Other", str(tmp_path / "other"))  # opening another first
     gateway.forget_project(project_id)
     assert gateway.project(project_id) is None
-    assert (folder / "eng-project.json").is_file()
+    assert (folder / ".eng" / "eng-project.json").is_file()
 
 
 def test_open_project_refuses_an_unknown_id(gateway: LinkedGateway) -> None:
@@ -208,7 +214,7 @@ def test_open_workspace_refuses_a_relative_or_missing_path_and_opens_an_existing
     folder = tmp_path / "opened"
     folder.mkdir()
     gateway.open_workspace(str(folder))
-    assert Path(gateway.workspace()).resolve() == folder.resolve()
+    assert Path(gateway.workspace()).resolve() == (folder / ".eng").resolve()
     active = gateway.active_project()
     assert active is not None
     assert active.folder == str(folder) or Path(active.folder).resolve() == folder.resolve()
@@ -218,7 +224,7 @@ def test_open_workspace_refuses_a_relative_or_missing_path_and_opens_an_existing
 def test_finish_setup_returns_none(gateway: LinkedGateway, home: Path, workspace: Path) -> None:
     gateway.finish_setup()  # returns None (a -> None call's value cannot be asserted under mypy strict)
     assert not (home / "projects.json").exists()  # and finishing setup stores nothing
-    assert not (workspace / "eng-project.json").exists()
+    assert not (workspace / ".eng" / "eng-project.json").exists()
 
 
 def test_add_never_overwrites_a_file_already_in_the_folder(gateway: LinkedGateway, tmp_path: Path) -> None:

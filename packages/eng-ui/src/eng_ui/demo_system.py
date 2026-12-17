@@ -293,6 +293,9 @@ class DemoSystem:
     def workspace(self) -> str:
         return self._workspace
 
+    def workspace_fallback_reason(self) -> str:
+        return ""
+
     def settings(self) -> SettingsView:
         return SettingsView(
             workspace=self._workspace,

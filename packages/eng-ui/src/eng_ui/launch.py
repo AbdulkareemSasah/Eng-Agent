@@ -1,11 +1,14 @@
 """Choosing how the app starts, without starting anything: pure, so it is tested with folders on disk only.
 
-Automatic (`--gateway` left out, None): the workspace is ``ENG_WORKSPACE`` when set, else the most recently opened
-known project whose folder still exists. When that folder holds ``harness.toml`` the real gateway starts there;
-with no workspace, or a workspace without ``harness.toml``, the plan is ``ask`` and the first screen asks the
-engineer to choose a folder or the demo data. An explicit ``--gateway demo`` always starts the demo; an explicit
-``--gateway harness`` with no usable workspace also asks, rather than failing. This module never reads the owner's
-real app data folder by itself: callers pass the environ mapping (tests pass ``ENG_UI_HOME`` under ``tmp_path``).
+Any folder is a valid project folder; nothing is needed in it beforehand and the app never requires or creates
+``harness.toml`` there (its one configuration lives in the app's own data folder). Automatic (``--gateway`` left
+out, None): ``ENG_WORKSPACE`` when set, else the most recently opened known project whose folder still exists —
+either way the harness starts on that folder. With neither, the plan is ``ask`` and the first screen is the
+folder picker. An explicit ``--gateway demo`` (the developer flag) always starts the demo; an explicit
+``--gateway harness`` with no usable workspace also asks, rather than failing. No case leads to the demo by
+itself. This module never reads the owner's real app data folder by itself: callers pass the environ mapping
+(tests pass ``ENG_UI_HOME`` under ``tmp_path``); automatic workspace selection ignores ``ENG_UI_HOME`` itself,
+which only locates ``projects.json``.
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ GatewayChoice = Literal["demo", "harness", "ask"]
 
 @dataclass(frozen=True)
 class StartPlan:
-    """How `main` starts: which gateway, in which workspace folder (None when none is chosen yet), and why."""
+    """How `main` starts: which gateway, in which project folder (None when none is chosen yet), and why."""
 
     gateway: GatewayChoice
     workspace: str | None = None
@@ -37,12 +40,12 @@ class StartPlan:
 
     @property
     def workspace_folder(self) -> str | None:
-        """The same workspace folder, under the other natural name."""
+        """The same project folder, under the other natural name."""
         return self.workspace
 
 
 def has_harness_toml(folder: str) -> bool:
-    """True when `folder` holds a ``harness.toml`` file (the workspace folder the first screen asks for)."""
+    """True when `folder` holds a ``harness.toml`` file (kept for the import offer's source check)."""
     return folder.strip() != "" and (Path(folder.strip()) / HARNESS_FILE).is_file()
 
 
@@ -58,7 +61,10 @@ def _automatic_workspace(environ: Mapping[str, str]) -> str | None:
 
 
 def choose_start(gateway_arg: str | None, environ: Mapping[str, str]) -> StartPlan:
-    """The start plan for `--gateway <gateway_arg>` in `environ` (None means automatic, the double-click way)."""
+    """The start plan for `--gateway <gateway_arg>` in `environ` (None means automatic, the double-click way).
+
+    The workspace in the plan is the project folder; the gateway turns it into its ``.eng`` working folder.
+    """
     if gateway_arg == "demo":
         return StartPlan("demo", None, "explicit --gateway demo")
     if gateway_arg not in (None, "harness"):
@@ -66,16 +72,14 @@ def choose_start(gateway_arg: str | None, environ: Mapping[str, str]) -> StartPl
     workspace = _automatic_workspace(environ)
     if workspace is None:
         why = (
-            "explicit --gateway harness but no workspace folder is set or remembered"
+            "explicit --gateway harness but no project folder is set or remembered"
             if gateway_arg == "harness"
-            else "no workspace folder is set or remembered"
+            else "no project folder is set or remembered"
         )
         return StartPlan("ask", None, why)
-    if has_harness_toml(workspace):
-        why = (
-            "explicit --gateway harness in a workspace folder that holds harness.toml"
-            if gateway_arg == "harness"
-            else "the workspace folder holds harness.toml"
-        )
-        return StartPlan("harness", workspace, why)
-    return StartPlan("ask", workspace, "the workspace folder holds no harness.toml")
+    why = (
+        "explicit --gateway harness on the project folder"
+        if gateway_arg == "harness"
+        else "the project folder is set or remembered"
+    )
+    return StartPlan("harness", workspace, why)

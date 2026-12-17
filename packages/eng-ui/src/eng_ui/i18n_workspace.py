@@ -24,8 +24,8 @@ WORKSPACE_LABELS: dict[str, dict[Lang, str]] = {
     ),
     "projects.new": _l("مشروع جديد", "New project"),
     "projects.new_subtitle": _l(
-        "اختر اسماً ومجلداً؛ يُنشأ فيه ملف الإعداد harness.toml ومجلد السجلات",
-        "Pick a name and a folder; harness.toml and the logs folder are made there",
+        "اختر اسماً ومجلداً؛ تُحفظ بيانات المشروع في مجلد العمل .eng داخله",
+        "Pick a name and a folder; the project's data is kept in its .eng working folder",
     ),
     "projects.name": _l("اسم المشروع", "Project name"),
     "projects.folder": _l("مجلد المشروع", "Project folder"),
@@ -71,6 +71,7 @@ WORKSPACE_LABELS: dict[str, dict[Lang, str]] = {
     "projects.link_path": _l("مسار ملف لربطه في مكانه", "Path of a file to link where it is"),
     "projects.link": _l("اربط", "Link"),
     "projects.drop": _l("اسحب الملفات هنا أو اضغط لاختيارها", "Drop files here or click to choose them"),
+    "projects.copy_into": _l("{name} سيُنسخ إلى {folder}", "{name} will be copied into {folder}"),
     "projects.drop_hint": _l(
         "الملف المسحوب يُنسخ إلى مجلد المشروع. النماذج الكبيرة اربطها بمسارها بدل نسخها",
         "A dropped file is copied into the project folder. Link large models by path instead of copying them",
@@ -125,6 +126,19 @@ WORKSPACE_LABELS: dict[str, dict[Lang, str]] = {
     ),
     "home.recover": _l("راجع واستأنف", "Review and resume"),
     "home.continue": _l("متابعة", "Continue"),
+    "home.workspace_fallback": _l(
+        "تُحفظ تشغيلات هذا المشروع في مجلد بيانات التطبيق لأن المحرك لا يقبل هذا المجلد: {reason}",
+        "Runs of this project are kept in the app's data folder because the harness does not accept "
+        "that folder: {reason}",
+    ),
+    "home.import_title": _l("ملف إعدادات موجود في {folder}", "A configuration file exists in {folder}"),
+    "home.import_body": _l(
+        "استورد {source} إلى إعدادات التطبيق؟ يبقى ملفك كما هو، ويُحفظ نسخة من ملف التطبيق الحالي.",
+        "Import {source} into the app's settings? Your file stays as it is, and a copy of the app's "
+        "current file is kept first.",
+    ),
+    "home.import": _l("استيراد", "Import"),
+    "home.import_not_now": _l("ليس الآن", "Not now"),
     # the platform page
     "eco.title": _l("المنظومة", "Platform"),
     "eco.subtitle": _l(
@@ -321,42 +335,30 @@ WORKSPACE_LABELS: dict[str, dict[Lang, str]] = {
         "هذه الأداة تحذف من النموذج؛ كل استدعاء لها يحتاج موافقتك",
         "This tool deletes from the model; every call needs your approval",
     ),
-    # the first screen (route /start, lane 15): choose the workspace folder or the demo data
-    "start.title": _l("افتح مجلد العمل", "Open the workspace folder"),
+    # the first screen (route /start, lane 15): choose any folder as the project folder
+    "start.title": _l("افتح مجلد المشروع", "Open the project folder"),
     "start.subtitle": _l(
-        "مجلد العمل هو المجلد الذي يحمل harness.toml",
-        "The workspace folder is the folder that holds harness.toml",
+        "أي مجلد يصلح مجلد مشروع؛ لا يحتاج شيئاً قبله",
+        "Any folder can be a project folder; nothing is needed in it beforehand",
     ),
-    "start.folder": _l("مجلد العمل", "Workspace folder"),
+    "start.folder": _l("مجلد المشروع", "Project folder"),
     "start.browse": _l("استعراض", "Browse"),
     "start.open": _l("افتح", "Open"),
-    "start.demo": _l("افتح البيانات التجريبية", "Open demo data"),
-    "start.demo_note": _l(
-        "جرّب الواجهة ببيانات تجريبية؛ لا شيء يُقرأ من مجلد عمل ولا يُكتب فيه",
-        "Try the interface on demo data; nothing is read from or written to a workspace folder",
-    ),
     "start.no_folder": _l(
-        "أدخل مسار مجلد العمل أولاً، أو افتح البيانات التجريبية",
-        "Enter the workspace folder path first, or open the demo data",
+        "أدخل مسار مجلد المشروع أولاً",
+        "Enter the project folder path first",
     ),
     "start.missing": _l(
-        "المجلد «{folder}» غير موجود. اختر مجلد عمل موجودًا يحمل harness.toml، أو افتح البيانات التجريبية",
-        "The folder “{folder}” does not exist. Choose an existing workspace folder that holds harness.toml, "
-        "or open the demo data",
-    ),
-    "start.no_harness": _l(
-        "المجلد «{folder}» لا يحمل harness.toml. اختر مجلد العمل الذي يحمله، أو افتح البيانات التجريبية. "
-        "لا ينشئ هذا التطبيق harness.toml أبدًا ولا يكتب فيه",
-        "The folder “{folder}” holds no harness.toml. Choose the workspace folder that holds it, or open the demo "
-        "data. This app never creates or writes harness.toml",
+        "المجلد «{folder}» غير موجود. اختر مجلد مشروع موجوداً",
+        "The folder “{folder}” does not exist. Choose an existing project folder",
     ),
     "start.harness_unavailable": _l(
-        "المحرك غير متاح هنا: {detail} يمكنك فتح البيانات التجريبية بدلاً من ذلك",
-        "The harness is not available here: {detail} You can open the demo data instead",
+        "المحرك غير متاح هنا: {detail}",
+        "The harness is not available here: {detail}",
     ),
     "start.failed": _l(
-        "تعذر فتح «{folder}»: {detail} اختر مجلدًا آخر، أو افتح البيانات التجريبية",
-        "“{folder}” could not be opened: {detail} Choose another folder, or open the demo data",
+        "تعذر فتح «{folder}»: {detail} اختر مجلدًا آخر",
+        "“{folder}” could not be opened: {detail} Choose another folder",
     ),
     # the error card
     "error.action": _l("تعذر تنفيذ الأمر. التفاصيل في السجلات", "The action failed. The details are in the logs"),

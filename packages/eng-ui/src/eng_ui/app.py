@@ -133,7 +133,7 @@ def guarded(builder: Callable[..., None], route: str = "") -> Callable[..., None
 
 def home_or_start(ctx: UiContext) -> None:
     """Home, unless the start plan is still ``ask``: then the first screen (``/start``) comes first, until the
-    engineer chooses a workspace folder or the demo data there."""
+    engineer chooses a project folder there."""
     if ctx.start_pending:
         ui.navigate.to("/start")
         return
@@ -626,8 +626,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--gateway",
         choices=GATEWAYS,
         default=None,
-        help="demo (in memory) or harness (the real one, over eng-harness); left out, the choice is automatic "
-        "(the workspace folder's harness.toml, else the first screen asks)",
+        help="demo (the developer flag, in memory) or harness (the real one, over eng-harness); left out, the "
+        "choice is automatic (the set or remembered project folder, else the first screen asks for a folder)",
     )
     return parser.parse_args(argv)
 
@@ -637,14 +637,22 @@ def main(argv: Sequence[str] | None = None) -> None:
     lang: Lang = args.lang
     registry = hosts.system_registry()
     environ = dict(os.environ)
+    # The app's own data folder made explicit, so every gateway the app builds finds its one configuration
+    # there (`harness.toml` in it, named by ENG_HARNESS_CONFIG) and its known-projects list.
+    environ.setdefault("ENG_UI_HOME", str(project_folders.app_data_folder(environ)))
     plan = choose_start(args.gateway, environ)  # automatic when --gateway is left out (the double-click way)
     _log.info("start plan: %s (%s)", plan.gateway, plan.reason)
     start_environ = environ
     try:  # the program scan is real for the demo; it only reads
         if plan.gateway == "harness" and plan.workspace is not None:
-            # The workspace is named in the environ the gateway is built with, not in the user's shell, and the
-            # folder is remembered so the next start opens there too.
-            start_environ = {**environ, "ENG_WORKSPACE": plan.workspace}
+            # The project folder is named in the environ the gateway is built with, not in the user's shell, and
+            # the folder is remembered so the next start opens there too. The gateway turns the folder into its
+            # `.eng` working folder and reads its configuration from the app's own file.
+            start_environ = {
+                **environ,
+                "ENG_WORKSPACE": plan.workspace,
+                "ENG_HARNESS_CONFIG": str(project_folders.app_harness_toml(environ)),
+            }
             gateway = select_gateway("harness", scanner=lambda: hosts.scan(registry), environ=start_environ)
             try:
                 project_folders.open_workspace_folder(environ, plan.workspace)
