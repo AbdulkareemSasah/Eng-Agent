@@ -83,6 +83,31 @@ def test_update_by_reference(tmp_path: Path) -> None:
     assert plan["no_change"] == [{"unique_id": "col-3003", "type_id": "2003"}]
 
 
+def test_sign_off_shows_the_outputs_the_outcome_and_zero_verdict_counts(tmp_path: Path) -> None:
+    """Lane 22, decision 9 (spec 0006 4.4.6): the plan and the read-back as outputs, the outcome from the read-back and
+    the elements written, and the verdict counts, zero because this stage stores no verdict result."""
+    stand = build_stand(tmp_path / "signoff")
+    outcome = stand.play()
+    assert outcome.status is RunStatus.COMPLETED, outcome
+    assert outcome.output is not None
+    assert outcome.output.plan is not None
+    assert outcome.output.readback is not None
+    (request,) = {a.request_id: a for a in stand.approvals.presented if a.kind == "sign_off"}.values()
+    preview = stand.store.payload(request.preview_ref)
+    items = [(item["id"], item["label"], item["refs"]) for item in preview["items"]]
+    assert items == [
+        ("out_0", "Revit column update plan", [{"$ref": outcome.output.plan.ref}]),
+        ("out_1", "Revit column read-back", [{"$ref": outcome.output.readback.ref}]),
+        (
+            "outcome",
+            "Read-back PASS; 2 changes written; the Revit model is not saved",
+            [{"$ref": outcome.output.readback.ref}],
+        ),
+        ("verdict_counts", "Verdicts by status: PASS 0, FAIL 0, NOT_APPLICABLE 0, NEEDS_ENGINEER 0, ERROR 0", []),
+    ]
+    assert len(preview["models"]) == 2  # the ETABS and the Revit model, as before
+
+
 def test_readback_before_is_initial_pre_write_snapshot(tmp_path: Path) -> None:
     """The read-back `"before"` is the first (pre-write) Revit structure, not a refresh snapshot."""
     stand = build_stand(tmp_path / "readback-before")
