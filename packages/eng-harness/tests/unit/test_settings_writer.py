@@ -212,9 +212,53 @@ def test_server_secrets_are_refused_never_written_and_not_named(tmp_path: Path) 
     path = _file(tmp_path / "ws")
     with pytest.raises(settings.SettingsRefusedError) as refused:
         settings.save_server(settings.read_settings(path), "test", _server(), secret_env=("API_TOKEN_VALUE_NAME",))
-    assert "server secrets are not supported yet" in str(refused.value)
+    assert "save_server_secret_name" in str(refused.value)
     assert "API_TOKEN_VALUE_NAME" not in str(refused.value)
     assert path.read_text(encoding="utf-8") == ORIGINAL
+
+
+def test_a_secret_name_is_recorded_and_removed_without_any_value(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    current = settings.save_server(settings.read_settings(path), "test", _server())
+    current = settings.save_server_secret_name(current, "test", "LICENSE_TOKEN")
+    section = _sections(path)["servers"]["test"]
+    assert section["secret_env"] == ["LICENSE_TOKEN"]  # the name only: the value lives in the credential store
+    assert SENTINEL not in path.read_text(encoding="utf-8")
+    current = settings.save_server_secret_name(current, "test", "LICENSE_TOKEN")  # naming it again changes nothing
+    assert _sections(path)["servers"]["test"]["secret_env"] == ["LICENSE_TOKEN"]
+    current = settings.save_server_secret_name(current, "test", "OTHER_TOKEN")
+    assert _sections(path)["servers"]["test"]["secret_env"] == ["LICENSE_TOKEN", "OTHER_TOKEN"]
+    settings.remove_server_secret_name(current, "test", "LICENSE_TOKEN")
+    assert _sections(path)["servers"]["test"]["secret_env"] == ["OTHER_TOKEN"]
+    settings.remove_server_secret_name(settings.read_settings(path), "test", "OTHER_TOKEN")
+    assert "secret_env" not in _sections(path)["servers"]["test"]  # the last removal drops the key
+    with pytest.raises(settings.SettingsRefusedError, match="not a secret variable"):
+        settings.remove_server_secret_name(settings.read_settings(path), "test", "OTHER_TOKEN")
+    with pytest.raises(settings.SettingsRefusedError, match="no server section"):
+        settings.save_server_secret_name(settings.read_settings(path), "nope", "LICENSE_TOKEN")
+
+
+def test_a_secret_name_that_is_already_plain_env_is_refused(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    settings.save_server(settings.read_settings(path), "test", _server())  # env carries MODE
+    with pytest.raises(settings.SettingsRefusedError, match="either plain or secret"):
+        settings.save_server_secret_name(settings.read_settings(path), "test", "MODE")
+    with pytest.raises(settings.SettingsRefusedError, match="not a valid variable name"):
+        settings.save_server_secret_name(settings.read_settings(path), "test", "bad name")
+    assert "secret_env" not in _sections(path)["servers"]["test"]
+
+
+def test_a_fingerprint_pin_is_written_and_validated(tmp_path: Path) -> None:
+    path = _file(tmp_path / "ws")
+    current = settings.save_server(settings.read_settings(path), "test", _server())
+    pin = "f" * 64
+    settings.save_server_fingerprint_pin(current, "test", pin)
+    assert _sections(path)["servers"]["test"]["tool_fingerprint_pin"] == pin
+    assert load_config(path).servers["test"]["tool_fingerprint_pin"] == pin  # the harness reads its own result
+    with pytest.raises(settings.SettingsRefusedError, match="SHA-256 hex digest"):
+        settings.save_server_fingerprint_pin(settings.read_settings(path), "test", "not-a-fingerprint")
+    with pytest.raises(settings.SettingsRefusedError, match="no server section"):
+        settings.save_server_fingerprint_pin(settings.read_settings(path), "nope", pin)
 
 
 def test_providers_are_written_and_removed_with_their_key_ref_only(tmp_path: Path) -> None:
