@@ -20,7 +20,7 @@ from nicegui import ui
 from eng_ui.context import UiContext
 from eng_ui.engineering import CheckStatus, RunEngineering, Verdict
 from eng_ui.gateway import GatewayError, RunDetail, RunState, ServerEntry, StepState, StepView
-from eng_ui.screens._common import STEP_ICONS, clickable, go, mono, note
+from eng_ui.screens._common import STEP_ICONS, clickable, go, mono, note, run_title
 from eng_ui.screens.approval import approval_answer, sign_off_exceptions, sign_off_form
 from eng_ui.screens.ask import ask_inline
 from eng_ui.screens.previews import run_outputs
@@ -56,6 +56,22 @@ def _say(text: str, *, muted: bool = False) -> ui.label:
 
 
 # ---- the whole reply -----------------------------------------------------------------------------------------------
+def run_key(detail: RunDetail) -> object:
+    """What a redraw of the reply would change: the run's state, its steps' states, what waits on the engineer
+    and whether it was signed. A poll comparing this refreshes only when the run moved, so a tick while the
+    engineer is typing (or has picked a choice) into a pending card leaves that card — and its half-typed
+    answer — alone."""
+    return (
+        detail.summary.state,
+        tuple(st.state for st in detail.steps),
+        detail.approvals,
+        detail.inputs,
+        detail.awaiting_sign_off,
+        tuple(q.step_id for q in detail.reconcile),
+        detail.signed_by,
+    )
+
+
 def run_reply(ctx: UiContext, run_id: str, on_done: Callable[[], object] | None = None) -> None:
     """The run as one reply: what it does, the activity, what it stopped for, the result and the files. While the
     run is live the reply draws again when its steps or open requests change."""
@@ -63,10 +79,7 @@ def run_reply(ctx: UiContext, run_id: str, on_done: Callable[[], object] | None 
 
     def key() -> object:
         d = _detail(ctx, run_id)
-        if d is None:
-            return None
-        return (d.summary.state, tuple(st.state for st in d.steps), d.approvals, d.inputs, d.awaiting_sign_off,
-                tuple(q.step_id for q in d.reconcile), d.signed_by)  # fmt: skip
+        return None if d is None else run_key(d)
 
     @ui.refreshable
     def reply() -> None:
@@ -98,7 +111,7 @@ def run_reply(ctx: UiContext, run_id: str, on_done: Callable[[], object] | None 
 def _intro(ctx: UiContext, detail: RunDetail) -> str:
     s = detail.summary
     model = s.model_file.replace("\\", "/").rsplit("/", 1)[-1]
-    title = _iso(s.title)
+    title = _iso(run_title(ctx, s))
     return (
         ctx.tr("reply.intro", title=title, model=_iso(model)) if model else ctx.tr("reply.intro_no_model", title=title)
     )

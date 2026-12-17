@@ -69,6 +69,20 @@ async def test_the_whole_reply_says_what_it_runs_first(gateway: DemoGateway) -> 
         await user.should_see(marker=f"thread-checks-{run_id}-0")
 
 
+async def test_the_intro_names_the_workflow_in_the_interfaces_language(gateway: DemoGateway) -> None:
+    detail = gateway.run("run-demo-1")
+    assert detail is not None
+    assert detail.summary.title_ar
+    assert detail.summary.title_en
+    ctx = UiContext(gateway=gateway, lang="ar")
+    async with user_simulation(root=lambda: run_reply(ctx, "run-demo-1")) as user:
+        await user.open("/")
+        intro = user.find(marker="reply-intro-run-demo-1").elements.pop()
+        assert isinstance(intro, ui.label)
+        assert detail.summary.title_ar in intro.text
+        assert detail.summary.title_en not in intro.text
+
+
 async def test_an_approval_is_answered_in_place_bound_to_the_shown_hash(gateway: DemoGateway) -> None:
     run_id = _first(gateway, lambda r: bool((d := gateway.run(r)) and d.approvals))
     detail = gateway.run(run_id)

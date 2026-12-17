@@ -113,6 +113,20 @@ async def test_an_agent_reply_is_shown_in_its_fixed_order(
     assert positions == sorted(positions)
 
 
+async def test_a_typed_answer_in_the_thread_survives_the_poll(user: User, ctx: UiContext) -> None:
+    """While the run waits, the conversation polls it; a poll tick must not rebuild the pending card and wipe
+    what the engineer has already typed (or picked) into it."""
+    conv = ctx.conversations.start("عدّل النموذج وحلّل", "")
+    ctx.conversations.set_run(conv.conversation_id, "run-demo-1")  # a waiting run with a data request
+    await user.open(f"/c/{conv.conversation_id}")
+    await user.should_see(marker="thread-input-inp-demo-1")
+    user.find(marker="ask-inp-demo-1-demo_value").type("3")
+    await asyncio.sleep(3.4)  # past the conversation poll interval (POLL_S = 3s)
+    box = user.find(marker="ask-inp-demo-1-demo_value").elements.pop()
+    assert isinstance(box, ui.input)
+    assert box.value == "3"
+
+
 def test_conversations_are_kept_in_their_file(tmp_path: object) -> None:
     from pathlib import Path
 

@@ -25,14 +25,12 @@ from eng_ui.gateway import (
     GatewayError,
     PermissionMode,
     RunProposal,
-    RunState,
     SetupQuestion,
     WorkflowOption,
 )
 from eng_ui.screens._common import button, go, is_not_linked, note, notify_error
-from eng_ui.screens.thread_cards import run_reply
+from eng_ui.screens.thread_cards import run_key, run_reply
 
-LIVE = (RunState.RUNNING, RunState.WAITING)
 POLL_S = 3.0
 
 
@@ -69,12 +67,22 @@ def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
         thread()
         _composer(ctx, state, thread.refresh)
 
+    last: dict[str, object] = {"key": None}
+    if conv is not None and conv.run_id:
+        built = _safe(lambda: ctx.gateway.run(conv.run_id))
+        if built is not None:
+            last["key"] = run_key(built)
+
     def poll() -> None:
         current = ctx.conversations.get(state["id"]) if state["id"] else None
         if current is None or not current.run_id:
             return
         detail = _safe(lambda: ctx.gateway.run(current.run_id))
-        if detail is not None and detail.summary.state in LIVE:
+        if detail is None:
+            return
+        key = run_key(detail)
+        if key != last["key"]:  # the run moved: redraw once. Unchanged, the pending cards keep the
+            last["key"] = key  # engineer's half-typed answer and picked choice (walk3, lane 7)
             thread.refresh()
 
     ui.timer(POLL_S, poll)
