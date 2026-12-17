@@ -127,6 +127,15 @@ _RULES = """.eng-viewer { position: relative; overflow: hidden; height: 62vh; bo
 .eng-viewer-stage img { max-width: 100%; max-height: 100%; user-select: none; -webkit-user-drag: none; }
 .eng-pdf { width: 100%; height: 72vh; border: 1px solid var(--eng-border); border-radius: 12px;
   background: var(--eng-surface); }
+.eng-ltr { direction: ltr; unicode-bidi: isolate; text-align: start; }
+.eng-verdict .q-item { padding: 6px 8px; }
+@media print {
+  .q-header, .q-drawer, .q-footer, .eng-no-print, .q-btn { display: none !important; }
+  .q-page-container { padding: 0 !important; }
+  body, .q-page, .eng-card { background: #fff !important; }
+  .eng-print-page { border: none !important; box-shadow: none !important; }
+  .eng-print-keep { break-inside: avoid; }
+}
 .eng-option { border: 1px solid var(--eng-border); border-radius: 12px; padding: 10px 14px; }
 .eng-choice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
 .eng-option.is-active { border-color: var(--eng-coral); background: var(--eng-surface-2); }

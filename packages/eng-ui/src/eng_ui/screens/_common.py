@@ -54,7 +54,7 @@ def page_header(
     draws a breadcrumb 'parent > title' in place of a Back button, for the pages inside one run."""
     if crumb is not None:
         parent, path = crumb
-        with ui.row().classes("items-center gap-1 q-mb-sm eng-small").mark("breadcrumb"):
+        with ui.row().classes("items-center gap-1 q-mb-sm eng-small eng-no-print").mark("breadcrumb"):
             ui.link(parent, path).classes("eng-muted")
             ui.icon("chevron_right").classes("eng-subtle eng-flip")  # points the reading way in right-to-left
             ui.label(title).classes("eng-muted")

@@ -393,16 +393,32 @@ def messages_table(ctx: UiContext, e: RunEngineering) -> None:
 
 
 # ---- checks and calculations ----------------------------------------------------------------------------------------
+# The order an engineer reads them in: what failed or errored, what needs the engineer, then what passed. This only
+# orders the rows; every status is the harness's own.
+ATTENTION_ORDER: dict[CheckStatus, int] = {
+    CheckStatus.FAILED: 0,
+    CheckStatus.ERROR: 1,
+    CheckStatus.NEEDS_ENGINEER: 2,
+    CheckStatus.PASSED: 3,
+    CheckStatus.NOT_APPLICABLE: 4,
+}
+
+
+def attention_first(verdicts: Sequence[Verdict]) -> list[Verdict]:
+    """The verdicts with failures and those that need the engineer first, each group in the harness's order."""
+    return sorted(verdicts, key=lambda v: ATTENTION_ORDER.get(v.status, len(ATTENTION_ORDER)))
+
+
 def _verdict_rows(ctx: UiContext, verdicts: Sequence[Verdict]) -> list[dict[str, object]]:
     return [
         {
             "id": f"{v.check_id}:{v.subject}",
             "check": v.check_id,
             "title": v.title,
-            "code": f"{v.code} {v.clause}",
+            "code": f"{v.code} {v.clause}".strip(),
             "subject": v.subject,
-            "demand": f"{v.demand:g} {v.unit}" if v.demand is not None else "",
-            "capacity": f"{v.capacity:g} {v.unit}" if v.capacity is not None else "",
+            "demand": f"{v.demand:g} {v.unit}".strip() if v.demand is not None else "",
+            "capacity": f"{v.capacity:g} {v.unit}".strip() if v.capacity is not None else "",
             **_ratio_cells(v.ratio, v.status, v.ratio_limit),
             **_status_cells(ctx, v.status),
             "source": ctx.tr(f"eng.vsource.{v.source}"),
@@ -413,26 +429,32 @@ def _verdict_rows(ctx: UiContext, verdicts: Sequence[Verdict]) -> list[dict[str,
 
 
 def check_line(trace: CalcTrace, code: str) -> str:
-    """The calculation note's check line: demand against capacity, the clause, and the outcome."""
-    sign = "≤" if trace.status is CheckStatus.PASSED else ">"
-    if trace.status is None:
-        outcome = "not given by the harness"
-    else:
-        outcome = {CheckStatus.PASSED: "OK", CheckStatus.FAILED: "NOT OK"}.get(trace.status, trace.status.value)
-    return f"{trace.demand} {sign} {trace.capacity} ({code} {trace.clause}) → {outcome}"
+    """The calculation note's check line: demand against capacity, the clause, and the outcome, each as given. The
+    sign follows the harness's own status (at most for a pass, over for a failure); a part not given is left out."""
+    outcome = "not given by the harness" if trace.status is None else _OUTCOME.get(trace.status, trace.status.value)
+    parts: list[str] = []
+    if trace.demand or trace.capacity:
+        sign = {CheckStatus.PASSED: "≤", CheckStatus.FAILED: ">"}.get(trace.status) if trace.status else None
+        parts.append(f"{trace.demand} {sign or 'vs'} {trace.capacity}".strip())
+    cited = f"{code} {trace.clause}".strip()
+    if cited:
+        parts.append(f"({cited})")
+    return " ".join([*parts, f"→ {outcome}"])
 
 
-def trace_view(ctx: UiContext, trace: CalcTrace, code: str) -> None:
+_OUTCOME = {CheckStatus.PASSED: "OK", CheckStatus.FAILED: "NOT OK"}
+
+
+def _ltr(element: ui.element) -> ui.element:
+    """Formulas, numbers and symbols read left to right on an Arabic page too."""
+    return element.props('dir="ltr"').classes("eng-ltr")
+
+
+def trace_body(ctx: UiContext, trace: CalcTrace, code: str) -> None:
     """One check of one member, step by step: inputs, cited constants, each step with its formula, the numbers put in,
     the result and its clause, then the check line, the assumptions and what the check does not cover."""
     state = STATUS_STATE[trace.status] if trace.status is not None else "idle"
-    title = f"{trace.title} · {trace.subject} · {trace.ratio if trace.ratio is not None else ''}"
-    with (
-        ui.expansion(title, icon="functions").classes("w-full eng-expansion").mark(f"trace-{trace.trace_id}"),
-        ui.column().classes("w-full gap-3"),
-    ):
-        with ui.row().classes("items-center gap-2"):
-            badge(ctx.tr("cstatus.absent") if trace.status is None else ctx.tr(f"cstatus.{trace.status.value}"), state)
+    with ui.column().classes("w-full gap-3"):
         for key, values in (("eng.calc.inputs", trace.inputs), ("eng.calc.constants", trace.constants)):
             if not values:
                 continue
@@ -451,51 +473,127 @@ def trace_view(ctx: UiContext, trace: CalcTrace, code: str) -> None:
                 row_key="id",
                 mono_columns=("symbol", "value", "unit"),
             )
-        ui.label(ctx.tr("eng.calc.steps")).classes("eng-label eng-muted")
+        if trace.steps:
+            ui.label(ctx.tr("eng.calc.steps")).classes("eng-label eng-muted")
         with ui.column().classes("w-full gap-1 eng-calc").mark(f"steps-{trace.trace_id}"):
             for step in trace.steps:
-                with ui.row().classes("eng-calc-row w-full items-baseline no-wrap gap-3"):
+                with _ltr(ui.row().classes("eng-calc-row w-full items-baseline no-wrap gap-3")):
                     ui.label(step.symbol).classes("eng-mono text-weight-bold eng-calc-symbol")
                     with ui.column().classes("gap-0 col"):
                         ui.label(f"= {step.formula}").classes("eng-mono eng-small eng-muted")
-                        ui.label(f"= {step.substituted}").classes("eng-mono eng-small")
+                        if step.substituted:
+                            ui.label(f"= {step.substituted}").classes("eng-mono eng-small")
                         ui.label(f"= {step.value} {step.unit}".rstrip()).classes("eng-mono text-weight-bold")
                     if step.source:
                         mono(step.source, muted=True).classes("eng-small")
         with ui.row().classes(f"eng-inset w-full items-center gap-2 is-{state}").mark(f"line-{trace.trace_id}"):
             ui.icon("rule").classes("text-lg")
-            ui.label(check_line(trace, code)).classes("eng-mono")
-        if trace.assumptions:
-            ui.label(ctx.tr("eng.calc.assumptions")).classes("eng-label eng-muted")
-            for a in trace.assumptions:
-                ui.label(f"· {a}").classes("eng-small")
-        if trace.gaps:
-            ui.label(ctx.tr("eng.calc.gaps")).classes("eng-label eng-muted")
-            for g in trace.gaps:
-                ui.label(f"· {g}").classes("eng-small is-warn")
-        if trace.messages:
-            ui.label(ctx.tr("eng.calc.messages")).classes("eng-label eng-muted")
-            for m in trace.messages:
-                ui.label(f"· {m}").classes("eng-small eng-mono")
+            _ltr(ui.label(check_line(trace, code)).classes("eng-mono"))
+        for key, lines, css in (
+            ("eng.calc.assumptions", trace.assumptions, "eng-small"),
+            ("eng.calc.gaps", trace.gaps, "eng-small is-warn"),
+            ("eng.calc.messages", trace.messages, "eng-small eng-mono"),
+        ):
+            if lines:
+                ui.label(ctx.tr(key)).classes("eng-label eng-muted")
+                for line in lines:
+                    ui.label(f"· {line}").classes(css)
         with details(ctx).mark(f"details-trace-{trace.trace_id}"):
             mono(trace.check_id, muted=True)
+            mono(trace.trace_id, muted=True)
+
+
+def trace_view(ctx: UiContext, trace: CalcTrace, code: str) -> None:
+    """A trace no verdict cites, behind its own expander."""
+    title = " · ".join(p for p in (trace.title or trace.check_id, trace.subject) if p)
+    with ui.expansion(title, icon="functions").classes("w-full eng-expansion").mark(f"trace-{trace.trace_id}"):
+        with ui.row().classes("items-center gap-2"):
+            state = STATUS_STATE[trace.status] if trace.status is not None else "idle"
+            badge(ctx.tr("cstatus.absent") if trace.status is None else ctx.tr(f"cstatus.{trace.status.value}"), state)
+        trace_body(ctx, trace, code)
+
+
+def checks_summary(ctx: UiContext, e: RunEngineering) -> None:
+    """One line per verdict set: how many checks, and how many pass, fail or need the engineer, as the harness
+    counted them. Without the harness's counts the line says so; the verdicts are not counted here."""
+    if not e.check_counts:
+        note(ctx.tr("eng.checks.no_counts"), kind="warn").mark("checks-summary-none")
+        return
+    for i, c in enumerate(e.check_counts):
+        failing = c.of(CheckStatus.FAILED) + c.of(CheckStatus.ERROR)
+        kind = "error" if failing else ("warn" if c.of(CheckStatus.NEEDS_ENGINEER) else "info")
+        with ui.row().classes(f"eng-inset w-full items-center gap-3 eng-note-{kind}").mark(f"checks-summary-{i}"):
+            ui.label(ctx.tr("eng.checks.summary", n=c.total)).classes("eng-body text-weight-medium")
+            for status in (CheckStatus.FAILED, CheckStatus.ERROR, CheckStatus.NEEDS_ENGINEER, CheckStatus.PASSED,
+                           CheckStatus.NOT_APPLICABLE):  # fmt: skip
+                n = c.of(status)
+                if n or status in (CheckStatus.FAILED, CheckStatus.NEEDS_ENGINEER, CheckStatus.PASSED):
+                    badge(f"{n} {ctx.tr(f'cstatus.{status.value}')}", STATUS_STATE[status] if n else "idle").mark(
+                        f"checks-{status.value}"
+                    )
+            if c.source and len(e.check_counts) > 1:
+                mono(c.source, muted=True).classes("eng-small")
+
+
+def _verdict_header(ctx: UiContext, v: Verdict) -> None:
+    state = STATUS_STATE[v.status]
+    with ui.row().classes("w-full items-center no-wrap gap-3"):
+        badge(ctx.tr(f"cstatus.{v.status.value}"), state).classes("eng-ready-state")
+        with ui.column().classes("gap-0 col"):
+            with ui.row().classes("items-baseline gap-2"):
+                mono(v.subject)
+                ui.label(v.title or v.check_id).classes("eng-body")
+                if v.code or v.clause:
+                    ui.label(f"{v.code} {v.clause}".strip()).classes("eng-small eng-muted")
+            figures = [
+                f"{ctx.tr('eng.col.demand')} {v.demand:g} {v.unit}".strip() if v.demand is not None else "",
+                f"{ctx.tr('eng.col.capacity')} {v.capacity:g} {v.unit}".strip() if v.capacity is not None else "",
+                f"{ctx.tr('eng.col.limit')} {v.ratio_limit:g}" if v.ratio_limit is not None else "",
+            ]
+            shown = [f for f in figures if f]
+            if shown:
+                _ltr(ui.label(" · ".join(shown)).classes("eng-small eng-mono eng-muted"))
+        if v.ratio is not None:
+            ui.label(f"{v.ratio:.2f}").classes(
+                f"eng-mono text-weight-bold is-{ratio_band(v.ratio, v.status, v.ratio_limit)}"
+            )
+
+
+def _verdict_item(ctx: UiContext, v: Verdict, trace: CalcTrace | None) -> None:
+    """One verdict: its status, governing values and ratio as given; its calculation and its refs behind a click."""
+    with ui.expansion().classes("w-full eng-expansion eng-verdict").mark(f"verdict-{v.check_id}-{v.subject}") as item:
+        with item.add_slot("header"):
+            _verdict_header(ctx, v)
+        body = ui.column().classes("w-full gap-2")
+
+    filled = {"done": False}
+
+    def fill() -> None:  # the calculation is drawn when the engineer opens the verdict, once
+        if filled["done"] or not item.value:
+            return
+        filled["done"] = True
+        with body:
+            if v.note:
+                note(v.note, kind="warn" if v.status is not CheckStatus.PASSED else "info")
+            if trace is not None:
+                trace_body(ctx, trace, v.code)
+            else:
+                ui.label(ctx.tr("eng.calc.no_trace")).classes("eng-small eng-subtle")
+            with details(ctx).mark(f"details-verdict-{v.check_id}-{v.subject}"):
+                for ref in (v.check_id, v.trace_id, v.combo, ctx.tr(f"eng.vsource.{v.source}")):
+                    if ref:
+                        mono(ref, muted=True)
+
+    item.on_value_change(lambda _e: fill())
 
 
 def checks_panel(ctx: UiContext, run_id: str, e: RunEngineering) -> None:
     if not e.verdicts:
         _empty(ctx, "eng.tab.checks")
         return
-    counts = {s: sum(1 for v in e.verdicts if v.status is s) for s in CheckStatus}
-    with ui.row().classes("w-full items-end justify-between gap-4 q-mb-md"):
-        with ui.row().classes("gap-6"):
-            for status in (CheckStatus.PASSED, CheckStatus.FAILED, CheckStatus.NEEDS_ENGINEER):
-                _figure(
-                    ctx,
-                    ctx.tr(f"cstatus.{status.value}"),
-                    str(counts[status]),
-                    STATUS_STATE[status],
-                    f"checks-{status.value}",
-                )
+    with ui.row().classes("w-full items-start justify-between no-wrap gap-4 q-mb-sm"):
+        with ui.column().classes("col gap-2"):
+            checks_summary(ctx, e)
         button(
             ctx.tr("eng.calc.note"),
             kind="secondary",
@@ -503,36 +601,18 @@ def checks_panel(ctx: UiContext, run_id: str, e: RunEngineering) -> None:
             small=True,
             on_click=go(f"/runs/{run_id}/calc-note"),
         ).mark("calc-note-open")
-    if counts[CheckStatus.NEEDS_ENGINEER]:
-        note(ctx.tr("eng.checks.needs_engineer", n=counts[CheckStatus.NEEDS_ENGINEER]), kind="warn")
+    present = [s for s in ATTENTION_ORDER if any(v.status is s for v in e.verdicts)]
     shown = {"status": "all"}
+    traces = {t.trace_id: t for t in e.traces}
 
     @ui.refreshable
     def listing() -> None:
-        picked = [v for v in e.verdicts if shown["status"] in ("all", v.status.value)]
-        grid = table(
-            [
-                ("subject", ctx.tr("eng.col.member")),
-                ("title", ctx.tr("col.check")),
-                ("code", ctx.tr("col.clause")),
-                ("demand", ctx.tr("eng.col.demand")),
-                ("capacity", ctx.tr("eng.col.capacity")),
-                ("ratio", ctx.tr("eng.col.dc")),
-                ("status", ctx.tr("eng.col.status")),
-                ("source", ctx.tr("eng.col.source")),
-                ("note", ctx.tr("eng.col.note")),
-            ],
-            _verdict_rows(ctx, picked),
-            row_key="id",
-            mono_columns=("subject", "code", "demand", "capacity"),
-            wrap_columns=("note",),
-        ).mark("checks-table")
-        ratio_column(grid)
-        badge_column(grid, "status")
+        picked = [v for v in attention_first(e.verdicts) if shown["status"] in ("all", v.status.value)]
+        with ui.column().classes("w-full gap-1").mark("checks-list"):
+            for v in picked:
+                _verdict_item(ctx, v, traces.get(v.trace_id))
 
-    options = {"all": ctx.tr("eng.filter.all")} | {
-        s.value: ctx.tr(f"cstatus.{s.value}") for s in CheckStatus if counts[s]
-    }
+    options = {"all": ctx.tr("eng.filter.all")} | {s.value: ctx.tr(f"cstatus.{s.value}") for s in present}
 
     def pick(value: object) -> None:
         shown["status"] = str(value)
@@ -542,71 +622,115 @@ def checks_panel(ctx: UiContext, run_id: str, e: RunEngineering) -> None:
         "eng-seg q-mb-sm"
     ).mark("checks-filter")
     listing()
-    if e.traces:
+    cited = {v.trace_id for v in e.verdicts if v.trace_id}
+    loose = [t for t in e.traces if t.trace_id not in cited]
+    if loose:
         section(ctx.tr("eng.calc.title"), ctx.tr("eng.calc.hint"))
-        codes = {v.trace_id: v.code for v in e.verdicts if v.trace_id}
         with card().classes("gap-1"):
-            for trace in e.traces:
-                trace_view(ctx, trace, codes.get(trace.trace_id, "ACI 318-14"))
+            for trace in loose:
+                trace_view(ctx, trace, "")
 
 
-def calc_note_html(detail: RunDetail, e: RunEngineering) -> str:
-    """The calculation note as one HTML file: every trace step by step, with the check line and the verdict table.
-    A draft until the run is signed; the signed note comes from sasaah-calc-note when linked."""
+def _note_labels(ctx: UiContext) -> dict[str, str]:
+    keys = ("eng.calc.note", "eng.calc.basis", "eng.calc.summary", "eng.calc.inputs", "eng.calc.constants",
+            "eng.calc.steps", "eng.calc.assumptions", "eng.calc.gaps", "eng.calc.messages", "eng.col.member",
+            "col.check", "col.clause", "eng.col.dc", "eng.col.status", "eng.col.value", "eng.col.source",
+            "eng.calc.demo", "run.draft")  # fmt: skip
+    return {k: ctx.tr(k) for k in keys}
+
+
+def calc_note_html(ctx: UiContext, detail: RunDetail, e: RunEngineering) -> str:
+    """The calculation note as one HTML file in the interface's language and direction: the design basis it used, the
+    verdicts with failures first, then every trace in order, step by step, the harness's own text kept as given. A
+    draft until the run is signed; the signed note comes from sasaah-calc-note when linked."""
     esc = html.escape
+    t = _note_labels(ctx)
     s = detail.summary
+    rtl = ctx.lang == "ar"
     signed = (
-        f"Signed off by {esc(detail.signed_by)} at {detail.signed_at:%Y-%m-%d %H:%M}"
+        f"{esc(ctx.tr('eng.calc.signed_by', name=detail.signed_by))} {detail.signed_at:%Y-%m-%d %H:%M}"
         if detail.signed_by and detail.signed_at
-        else "DRAFT: not signed off"
+        else esc(t["run.draft"])
     )
     codes = {v.trace_id: v.code for v in e.verdicts if v.trace_id}
     parts = [
-        "<!DOCTYPE html><html><head><meta charset='utf-8'>",
-        f"<title>Calculation note: {esc(s.title)}</title>",
-        "<style>body{font-family:sans-serif;max-width:900px;margin:auto}td,th{border:1px solid #ccc;padding:4px 8px}"
-        "table{border-collapse:collapse}.m{font-family:monospace}.ok{color:#15803d}.bad{color:#b91c1c}</style>",
-        "</head><body><p><strong>DEMO DATA: not a real calculation.</strong></p>",
-        f"<h1>Calculation note: {esc(s.title)}</h1>",
-        f"<p>{esc(s.run_id)} · {esc(s.model_file)} · {esc(detail.template_id)}</p><p>{signed}</p>",
-        "<h2>Summary</h2><table><tr><th>Member</th><th>Check</th><th>Clause</th><th>Ratio</th><th>Status</th></tr>",
+        f"<!DOCTYPE html><html lang='{ctx.lang}' dir='{'rtl' if rtl else 'ltr'}'><head><meta charset='utf-8'>",
+        f"<title>{esc(t['eng.calc.note'])}: {esc(s.title)}</title>",
+        "<style>body{font-family:sans-serif;max-width:900px;margin:auto;line-height:1.5}"
+        "td,th{border:1px solid #ccc;padding:4px 8px;text-align:start}table{border-collapse:collapse;margin:6px 0}"
+        ".m{font-family:monospace;direction:ltr;unicode-bidi:isolate}.ok{color:#15803d}.bad{color:#b91c1c}"
+        "section{break-inside:avoid}@media print{body{max-width:none}}</style>",
+        "</head><body>",
     ]
-    for v in e.verdicts:
-        ratio = f"{v.ratio:.3f}" if v.ratio is not None else ""
+    if ctx.demo:
+        parts.append(f"<p><strong>{esc(t['eng.calc.demo'])}</strong></p>")
+    parts += [
+        f"<h1>{esc(t['eng.calc.note'])}: {esc(s.title)}</h1>",
+        f"<p class='m'>{esc(s.run_id)} · {esc(s.model_file)} · {esc(detail.template_id)}</p><p>{signed}</p>",
+    ]
+    if e.assumptions:
+        parts.append(f"<h2>{esc(t['eng.calc.basis'])}</h2><table>")
+        parts += [
+            f"<tr><td class='m'>{esc(a.name)}</td><td class='m'>{esc(a.value)} {esc(a.unit)}</td>"
+            f"<td>{esc(a.detail)}</td></tr>"
+            for a in e.assumptions
+        ]
+        parts.append("</table>")
+    if e.verdicts:
         parts.append(
-            f"<tr><td class='m'>{esc(v.subject)}</td><td>{esc(v.title)}</td><td>{esc(v.code)} {esc(v.clause)}</td>"
-            f"<td class='m'>{ratio}</td><td>{esc(v.status.value)}</td></tr>"
+            f"<h2>{esc(t['eng.calc.summary'])}</h2><table><tr><th>{esc(t['eng.col.member'])}</th>"
+            f"<th>{esc(t['col.check'])}</th><th>{esc(t['col.clause'])}</th><th>{esc(t['eng.col.dc'])}</th>"
+            f"<th>{esc(t['eng.col.status'])}</th></tr>"
         )
-    parts.append("</table>")
+        for v in attention_first(e.verdicts):
+            ratio = f"{v.ratio:.3f}" if v.ratio is not None else ""
+            parts.append(
+                f"<tr><td class='m'>{esc(v.subject)}</td><td>{esc(v.title or v.check_id)}</td>"
+                f"<td>{esc(v.code)} {esc(v.clause)}</td><td class='m'>{ratio}</td>"
+                f"<td>{esc(ctx.tr(f'cstatus.{v.status.value}'))}</td></tr>"
+            )
+        parts.append("</table>")
     for trace in e.traces:
-        code = codes.get(trace.trace_id, "ACI 318-14")
-        parts.append(f"<h2>{esc(trace.title)}: {esc(trace.subject)}</h2><p class='m'>{esc(trace.check_id)}</p>")
-        for label, values in (("Inputs", trace.inputs), ("Constants", trace.constants)):
-            parts.append(f"<h3>{label}</h3><table>")
+        heading = " · ".join(p for p in (trace.title or trace.check_id, trace.subject) if p)
+        parts.append(f"<section><h2>{esc(heading)}</h2>")
+        for key, values in (("eng.calc.inputs", trace.inputs), ("eng.calc.constants", trace.constants)):
+            if not values:
+                continue
+            parts.append(f"<h3>{esc(t[key])}</h3><table>")
             parts += [
                 f"<tr><td class='m'>{esc(v.symbol)}</td><td class='m'>{esc(v.value)} {esc(v.unit)}</td>"
                 f"<td>{esc(v.source)}</td></tr>"
                 for v in values
             ]
             parts.append("</table>")
-        parts.append("<h3>Steps</h3><table>")
-        parts += [
-            f"<tr><td class='m'>{esc(st.symbol)}</td><td class='m'>= {esc(st.formula)}<br>= {esc(st.substituted)}"
-            f"<br><b>= {esc(st.value)} {esc(st.unit)}</b></td><td>{esc(st.source)}</td></tr>"
-            for st in trace.steps
-        ]
+        if trace.steps:
+            parts.append(f"<h3>{esc(t['eng.calc.steps'])}</h3><table>")
+            for st in trace.steps:
+                lines = [f"= {esc(st.formula)}"] + ([f"= {esc(st.substituted)}"] if st.substituted else [])
+                lines.append(f"<b>= {esc(st.value)} {esc(st.unit)}</b>")
+                parts.append(
+                    f"<tr><td class='m'>{esc(st.symbol)}</td><td class='m'>{'<br>'.join(lines)}</td>"
+                    f"<td>{esc(st.source)}</td></tr>"
+                )
+            parts.append("</table>")
         css = "ok" if trace.status is CheckStatus.PASSED else ("bad" if trace.status is not None else "")
-        parts.append(f"</table><p class='m {css}'>{esc(check_line(trace, code))}</p>")
-        if trace.assumptions:
-            parts.append("<p>Assumptions: " + esc("; ".join(trace.assumptions)) + "</p>")
-        if trace.gaps:
-            parts.append("<p>Not covered: " + esc("; ".join(trace.gaps)) + "</p>")
+        parts.append(f"<p class='m {css}'>{esc(check_line(trace, codes.get(trace.trace_id, '')))}</p>")
+        for key, said in (
+            ("eng.calc.assumptions", trace.assumptions),
+            ("eng.calc.gaps", trace.gaps),
+            ("eng.calc.messages", trace.messages),
+        ):
+            if said:
+                parts.append(f"<p>{esc(t[key])}: " + esc("; ".join(said)) + "</p>")
+        parts.append("</section>")
     parts.append("</body></html>")
     return "".join(parts)
 
 
 def calc_note_page(ctx: UiContext, run_id: str) -> None:
-    """The calculation note as the engineer will read it, with a download of the same note as one HTML file."""
+    """The calculation note as a page the engineer reads and prints: the design basis it used, the verdicts with
+    failures first, then every trace in order, step by step, each text as the harness gave it. A print stylesheet
+    leaves only the note on paper; the same note downloads as one HTML file."""
     from eng_ui.screens._common import page_header  # the header is the page's own, the panels do not use it
 
     gw = ctx.gateway
@@ -620,34 +744,75 @@ def calc_note_page(ctx: UiContext, run_id: str) -> None:
         return
 
     def download() -> None:
-        ui.download.content(calc_note_html(detail, e), f"{run_id}-calc-note.html", media_type="text/html")
+        ui.download.content(calc_note_html(ctx, detail, e), f"{run_id}-calc-note.html", media_type="text/html")
 
     with (
         page_header(ctx.tr("eng.calc.note"), crumb=(detail.summary.title, f"/runs/{run_id}")),
-        ui.row().classes("items-center gap-2"),
+        ui.row().classes("items-center gap-2 eng-no-print"),
     ):
         badge(ctx.tr("run.draft") if detail.draft else ctx.tr("run.signed"), "waiting" if detail.draft else "ok")
-        button(ctx.tr("eng.calc.download"), kind="primary", icon="download", small=True, on_click=download).mark(
+        button(
+            ctx.tr("eng.calc.print"), kind="primary", icon="print", small=True,
+            on_click=lambda: ui.run_javascript("window.print()"),
+        ).mark("calc-note-print")  # fmt: skip
+        button(ctx.tr("eng.calc.download"), kind="secondary", icon="download", small=True, on_click=download).mark(
             "calc-note-download"
         )
-    if not e.traces:
+    if not (e.traces or e.verdicts or e.assumptions):
         _empty(ctx, "eng.calc.title")
         return
     codes = {v.trace_id: v.code for v in e.verdicts if v.trace_id}
-    with card().classes("gap-4").mark("calc-note"):
-        for trace in e.traces:
-            with ui.column().classes("w-full gap-2"):
-                ui.label(f"{trace.title}: {trace.subject}").classes("eng-h2")
-                for step in trace.steps:
-                    with ui.row().classes("items-baseline no-wrap gap-3"):
-                        ui.label(step.symbol).classes("eng-mono text-weight-bold eng-calc-symbol")
-                        ui.label(f"= {step.formula} = {step.substituted} = {step.value} {step.unit}".rstrip()).classes(
-                            "eng-mono eng-small"
-                        )
-                ui.label(check_line(trace, codes.get(trace.trace_id, "ACI 318-14"))).classes(
-                    f"eng-mono is-{STATUS_STATE[trace.status] if trace.status is not None else 'idle'}"
+    with card().classes("gap-4 eng-print-page").mark("calc-note"):
+        with ui.column().classes("w-full gap-0"):
+            ui.label(f"{ctx.tr('eng.calc.note')}: {detail.summary.title}").classes("eng-h1")
+            ui.label(
+                ctx.tr("eng.calc.signed_by", name=detail.signed_by) if detail.signed_by else ctx.tr("run.draft")
+            ).classes("eng-small eng-muted")
+            if ctx.demo:
+                ui.label(ctx.tr("eng.calc.demo")).classes("eng-small is-warn")
+        if e.assumptions:
+            with ui.column().classes("w-full gap-2 eng-print-keep").mark("calc-note-basis"):
+                ui.label(ctx.tr("eng.calc.basis")).classes("eng-h2")
+                table(
+                    [
+                        ("name", ctx.tr("eng.calc.basis_field")),
+                        ("value", ctx.tr("eng.col.value")),
+                        ("source", ctx.tr("eng.col.source")),
+                    ],
+                    [
+                        {"id": a.name, "name": a.name, "value": f"{a.value} {a.unit}".strip(), "source": a.detail}
+                        for a in e.assumptions
+                    ],
+                    row_key="id",
+                    mono_columns=("name", "value"),
+                    wrap_columns=("source",),
                 )
-            ui.element("div").classes("eng-rule w-full")
+        if e.verdicts:
+            with ui.column().classes("w-full gap-2 eng-print-keep").mark("calc-note-summary"):
+                ui.label(ctx.tr("eng.calc.summary")).classes("eng-h2")
+                checks_summary(ctx, e)
+                grid = table(
+                    [
+                        ("subject", ctx.tr("eng.col.member")),
+                        ("title", ctx.tr("col.check")),
+                        ("code", ctx.tr("col.clause")),
+                        ("demand", ctx.tr("eng.col.demand")),
+                        ("capacity", ctx.tr("eng.col.capacity")),
+                        ("ratio", ctx.tr("eng.col.dc")),
+                        ("status", ctx.tr("eng.col.status")),
+                    ],
+                    _verdict_rows(ctx, attention_first(e.verdicts)),
+                    row_key="id",
+                    mono_columns=("subject", "code", "demand", "capacity"),
+                ).mark("calc-note-verdicts")
+                ratio_column(grid)
+                badge_column(grid, "status")
+        for trace in e.traces:
+            heading = " · ".join(p for p in (trace.title or trace.check_id, trace.subject) if p)
+            with ui.column().classes("w-full gap-2 eng-print-keep").mark(f"calc-note-trace-{trace.trace_id}"):
+                ui.element("div").classes("eng-rule w-full")
+                ui.label(heading).classes("eng-h2")
+                trace_body(ctx, trace, codes.get(trace.trace_id, ""))
 
 
 # ---- programs and revisions -----------------------------------------------------------------------------------------

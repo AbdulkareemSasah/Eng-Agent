@@ -83,6 +83,7 @@ from eng_ui.engineering import (
     CalcTrace,
     CalcValue,
     ChangeKind,
+    CheckCounts,
     CheckStatus,
     DriftRow,
     GateEvent,
@@ -1176,6 +1177,13 @@ def _verdicts(payload: VerdictSet | HostDesignVerdicts) -> tuple[Verdict, ...]:
     return tuple(rows)
 
 
+def _check_counts(payload: VerdictSet | HostDesignVerdicts, kind: str) -> CheckCounts:
+    """The payload's own count of verdicts per status, copied; the screens never count the verdicts again."""
+    return CheckCounts(
+        counts=tuple((CheckStatus(status.value.lower()), n) for status, n in payload.counts.items()), source=kind
+    )
+
+
 def _traces(payload: VerdictSet | HostDesignVerdicts) -> tuple[CalcTrace, ...]:
     """The traces as the screens show them: the payload's inputs, cited constants and steps copied, the fields it does
     not carry (clause, title, demand, capacity, a substituted text) empty, and a trace with no status listed with
@@ -2196,6 +2204,7 @@ class LinkedGateway(NotLinkedGateway):
         messages: list[HostMessage] = []
         assumptions: list[Assumption] = []
         schedule: list[ScheduleRow] = []
+        counts: list[CheckCounts] = []
         seen: set[str] = set()
 
         def visit(root_id: str) -> None:
@@ -2225,6 +2234,7 @@ class LinkedGateway(NotLinkedGateway):
                 elif isinstance(payload, (VerdictSet, HostDesignVerdicts)):
                     verdicts.extend(_verdicts(payload))
                     traces.extend(_traces(payload))
+                    counts.append(_check_counts(payload, record.kind))
                 elif isinstance(payload, DesignBasis):
                     assumptions.extend(_assumptions_from_design_basis(payload))
                 elif isinstance(payload, DesignSummary):
@@ -2250,6 +2260,7 @@ class LinkedGateway(NotLinkedGateway):
             gates=tuple(gates),
             timeline=timeline,
             schedule=tuple(schedule),
+            check_counts=tuple(counts),
             model_id=saved_models[-1].saved.model_id if saved_models else "",
         )
 
