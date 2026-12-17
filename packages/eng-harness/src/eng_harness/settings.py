@@ -1,4 +1,4 @@
-"""Writers of `harness.toml` for the desktop interface's setup pages (eng-ui linking item 4; ADR-0009, Proposed).
+"""Writers of `harness.toml` for the desktop interface's setup pages (eng-ui linking item 4; ADR-0009).
 
 Purpose: change one section of `harness.toml` at a time (a `[servers.<name>]` section, `[providers.decision]` or
 `[providers.llm]`, `[decisions] local_only`, `[model_servers]`) and nothing else, safely:
