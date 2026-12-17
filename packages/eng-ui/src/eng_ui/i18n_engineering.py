@@ -279,6 +279,10 @@ ENGINEERING_LABELS: dict[str, dict[Lang, str]] = {
     "usage.period.all": _l("الكل", "All"),
     "usage.total": _l("الإجمالي", "Total"),
     "usage.none": _l("لا استهلاك في هذه الفترة", "No usage in this period"),
+    "usage.not_recorded": _l(
+        "هذا المحرك لا يسجّل رموز النماذج: لا توجد أرقام استهلاك لعرضها، وليست صفرًا محسوبًا.",
+        "This harness does not record model tokens: there are no usage figures to show, and none is a counted zero.",
+    ),
     "usage.by_provider": _l("حسب المزود", "By provider"),
     "usage.by_provider_hint": _l("الأسعار تُضبط في صفحة كل مزود", "Prices are set on each provider's page"),
     "usage.by_model": _l("حسب النموذج", "By model"),
