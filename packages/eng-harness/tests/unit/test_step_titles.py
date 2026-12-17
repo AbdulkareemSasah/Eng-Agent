@@ -1,6 +1,7 @@
 """Readable step titles (eng-ui step names; decided for v1, owner may change): declared beside the steps, copied out by
 `runs.step_title`, in English and Arabic, for every step the shipped workflows' recorded runs and the test kit take."""
 
+import shutil
 from pathlib import Path
 
 from eng_harness import runs
@@ -11,9 +12,12 @@ JOURNALS = Path(__file__).resolve().parents[1] / "data" / "journals"
 KIT_STEPS = (("approve", "change_set"), ("ask", "KitValues"), ("approve", "sign_off"))
 
 
-def _recorded_steps() -> set[tuple[str, str, str]]:
+def _recorded_steps(scratch: Path) -> set[tuple[str, str, str]]:
+    """Read copies of the recorded journals, so the fixture folders get no SQLite sidecar files."""
     seen: set[tuple[str, str, str]] = set()
-    for run_dir in JOURNALS.glob("*/workspace/runs/run_*"):
+    for n, recorded in enumerate(sorted(JOURNALS.glob("*/workspace/runs/run_*"))):
+        run_dir = scratch / str(n) / recorded.name
+        shutil.copytree(recorded, run_dir)
         reader = JournalReader(run_dir)
         try:
             workflow = reader.run().workflow
@@ -23,8 +27,8 @@ def _recorded_steps() -> set[tuple[str, str, str]]:
     return seen
 
 
-def test_every_step_of_the_recorded_shipped_runs_has_a_title_in_both_languages() -> None:
-    steps = _recorded_steps()
+def test_every_step_of_the_recorded_shipped_runs_has_a_title_in_both_languages(tmp_path: Path) -> None:
+    steps = _recorded_steps(tmp_path)
     assert {workflow for workflow, _, _ in steps} == {"model_edit_cycle", "isolated_footing_design"}
     missing = sorted((w, k, n) for w, k, n in steps if runs.step_title(w, k, n) is None)
     assert missing == []
