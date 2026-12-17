@@ -19,6 +19,7 @@ from eng_ui.screens._common import (
     badge,
     button,
     card,
+    details,
     go,
     mono,
     note,
@@ -50,9 +51,6 @@ def _point_card(ctx: UiContext, point: PointPolicy, refresh: Callable[[], object
         with ui.row().classes("w-full items-start justify-between no-wrap"):
             with ui.column().classes("gap-1"):
                 ui.label(point.title).classes("eng-body text-weight-bold")
-                with ui.row().classes("items-center gap-2"):
-                    mono(point.point)
-                    mono(point.workflow, muted=True)
             if point.shadow:
                 badge(ctx.tr("decisions.shadow"), "waiting")
             else:
@@ -157,6 +155,9 @@ def _point_card(ctx: UiContext, point: PointPolicy, refresh: Callable[[], object
                     small=True,
                     on_click=lambda: act(ctx, lambda: gw.return_to_shadow(point.point), refresh),
                 ).mark(f"shadow-{point.point}")
+        with details(ctx).mark(f"details-point-{point.point}"), ui.column().classes("w-full gap-1"):
+            mono(point.point)
+            mono(point.workflow, muted=True)
 
 
 def _team_card(ctx: UiContext, llm_provider: str, refresh: Callable[[], object]) -> None:

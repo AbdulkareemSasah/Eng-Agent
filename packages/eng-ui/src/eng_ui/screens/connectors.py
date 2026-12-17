@@ -22,6 +22,7 @@ from eng_ui.screens._common import (
     card,
     confirm,
     conn_badge,
+    details,
     empty,
     go,
     header_pairs,
@@ -56,7 +57,11 @@ def _server_row(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object
                     badge(ctx.tr("server.third_party"), "warn")
                 if entry.program:
                     badge(entry.program, "info")
-            mono(ltr(_where(entry)), muted=True).classes("ellipsis")
+            if entry.transport.remote:
+                mono(ltr(_where(entry)), muted=True).classes("ellipsis")
+            else:
+                with details(ctx).mark(f"details-server-{entry.name}"):
+                    mono(ltr(entry.command), muted=True).classes("ellipsis")
             if entry.error:
                 ui.label(entry.error).classes("eng-small is-error")
             if entry.drifted:
@@ -382,14 +387,15 @@ def _toolsets(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object])
                     switch.disable()
                 switches[name] = switch
         ui.label(ctx.tr("server.toolsets_note")).classes("eng-small eng-muted")
-        if entry.catalog_commit:
-            ui.label(ctx.tr("server.catalog_source", commit=entry.catalog_commit)).classes("eng-small eng-subtle")
 
         def save() -> None:
             chosen = [n for n, sw in switches.items() if sw.value and n != "core"]
             act(ctx, lambda: ctx.gateway.set_server_toolsets(entry.name, chosen), refresh)
 
         button(ctx.tr("save"), kind="secondary", icon="save", small=True, on_click=save).mark("toolsets-save")
+        if entry.catalog_commit:
+            with details(ctx).mark(f"details-toolsets-{entry.name}"):
+                ui.label(ctx.tr("server.catalog_source", commit=entry.catalog_commit)).classes("eng-small eng-subtle")
 
 
 _EFFECT_FILTERS = ("all", "read", "write", "destructive", "attention")
@@ -563,7 +569,11 @@ def connector(ctx: UiContext, name: str) -> None:
             empty(ctx.tr("connectors.not_found"), "search_off")
             return
         with (
-            page_header(entry.name, ltr(_where(entry)), back=(ctx.tr("back"), "/connectors")),
+            page_header(
+                entry.name,
+                ltr(_where(entry)) if entry.transport.remote else "",
+                back=(ctx.tr("back"), "/connectors"),
+            ),
             ui.row().classes("items-center gap-2"),
         ):
             conn_badge(ctx, entry.state.value)
@@ -583,6 +593,9 @@ def connector(ctx: UiContext, name: str) -> None:
                     ctx, ctx.tr("connectors.remove_q", name=name), lambda: gw.remove_server(name), go("/connectors")
                 ),
             ).mark("server-remove")
+        if not entry.transport.remote:
+            with details(ctx).mark(f"details-connector-{entry.name}"):
+                mono(ltr(entry.command), muted=True).classes("ellipsis")
         if entry.test_note:
             note(entry.test_note, kind="error" if not entry.testable else "warn")
         if entry.error:
@@ -596,12 +609,6 @@ def connector(ctx: UiContext, name: str) -> None:
         _tools(ctx, entry, body.refresh)
         with card().classes("q-mt-md"):
             with ui.row().classes("w-full items-center gap-6"):
-                with ui.column().classes("gap-1 col"):
-                    ui.label(ctx.tr("server.fingerprint")).classes("eng-label eng-muted")
-                    mono(entry.fingerprint[:16] or "-")
-                with ui.column().classes("gap-1 col"):
-                    ui.label(ctx.tr("server.pinned")).classes("eng-label eng-muted")
-                    mono(entry.pinned_fingerprint[:16] or "-")
                 if not entry.reviewed_edits_only:
                     button(
                         ctx.tr("server.pin"),
@@ -611,6 +618,13 @@ def connector(ctx: UiContext, name: str) -> None:
                     ).mark("server-pin")
             if entry.drifted:
                 note(ctx.tr("server.drifted"), kind="error")
+            with details(ctx).mark(f"details-fingerprint-{entry.name}"), ui.row().classes("w-full items-center gap-6"):
+                with ui.column().classes("gap-1 col"):
+                    ui.label(ctx.tr("server.fingerprint")).classes("eng-label eng-muted")
+                    mono(entry.fingerprint[:16] or "-")
+                with ui.column().classes("gap-1 col"):
+                    ui.label(ctx.tr("server.pinned")).classes("eng-label eng-muted")
+                    mono(entry.pinned_fingerprint[:16] or "-")
 
         if entry.reviewed_edits_only:
             note(ctx.tr("server.reviewed_edits"), kind="info").mark("server-reviewed-note")
