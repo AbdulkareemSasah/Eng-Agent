@@ -214,7 +214,7 @@ def test_journal_counter_catches_a_duplicated_write(tmp_path: Path) -> None:
     """The journal comparison is a multiset: one write applied twice (a second entry with the same tool, status
     and inputs under another op_id) must differ from one application, and a repeated session call must not."""
     root = tmp_path / "case"
-    write = {
+    write: dict[str, Any] = {
         "tool": "etabs_assign_frame_sections",
         "status": "applied",
         "inputs": {"items": [{"name": "C1", "section": "60x60"}], "op_id": "op-1"},

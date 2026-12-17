@@ -82,7 +82,11 @@ async def _observed_b(ports: Any, store: ResultStore, model_key: str, value_ref:
     assert isinstance(value, dict)
     targets = value["targets"]
     assert isinstance(targets, dict)
-    return targets["type-col-400"]["parameters"]["name:b"]
+    type_entry = targets["type-col-400"]
+    assert isinstance(type_entry, dict)
+    parameters = type_entry["parameters"]
+    assert isinstance(parameters, dict)
+    return parameters["name:b"]
 
 
 def test_build_ports_dispatches_revit_mcp(
@@ -171,7 +175,11 @@ def test_reconcile_lost_write_through_tool_port(
             result_id, _path = parse_ref(evidence_ref.ref)
             evidence = store.get(result_id).payload
             assert isinstance(evidence, dict)
-            assert evidence["value"]["server"]["status"] == "applied"
+            evidence_value = evidence["value"]
+            assert isinstance(evidence_value, dict)
+            evidence_server = evidence_value["server"]
+            assert isinstance(evidence_server, dict)
+            assert evidence_server["status"] == "applied"
             assert await _observed_b(ports, store, copy_key, value_ref) == 450.0
             after = await host.model_state(copy_key, held.instance_id)
             # Applied exactly once on the server: one revision bump, no resend, no save settlement.
