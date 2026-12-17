@@ -38,6 +38,8 @@ def _budget_card(ctx: UiContext, refresh: Callable[[], object]) -> None:
     with card().mark("budget"):
         if budget.limit is None:
             ui.label(ctx.tr("usage.no_limit")).classes("eng-body eng-muted").mark("budget-none")
+        elif not gw.capabilities().usage_recorded:
+            ui.label(ctx.tr("usage.not_recorded")).classes("eng-body eng-muted").mark("budget-not-recorded")
         else:
             share = spent / budget.limit
             state = "error" if share >= 1 else ("warn" if share >= budget.warn_ratio else "ok")
@@ -126,7 +128,10 @@ def usage_page(ctx: UiContext) -> None:
         section(ctx.tr("usage.budget"), ctx.tr("usage.budget_hint"))
         _budget_card(ctx, body.refresh)
         if not records:
-            empty(ctx.tr("usage.none"), "payments")
+            if not gw.capabilities().usage_recorded:
+                empty(ctx.tr("usage.not_recorded"), "payments")
+            else:
+                empty(ctx.tr("usage.none"), "payments")
             return
         section(ctx.tr("usage.total"))
         usage_figures(ctx, records, prices, "usage-total")
