@@ -165,6 +165,14 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
         "تعذّرت قراءة البصمة المعبّأة لهذا المحوّل", "No packaged fingerprint could be read for this adapter"
     ),
     "server.secret_missing": _l("غير محفوظة", "Not stored"),
+    "server.not_tested": _l("لم يُختبر", "Not tested"),
+    "server.check_ok": _l("فُحص: متصل", "Checked: connected"),
+    "server.check_use_test": _l(
+        "استخدم زر الاختبار في هذه البطاقة لاختباره.", "Use this card's Test button to test it."
+    ),
+    "server.declared_title": _l("الأدوات المعلنة", "Declared tools"),
+    "server.declared_none": _l("لا أدوات معلنة بعد", "No tools declared yet"),
+    "server.declare_tool": _l("اسم الأداة", "Tool name"),
     "server.drifted": _l("تغيّرت الأدوات منذ التثبيت", "Tools changed since pinning"),
     "tool.declare": _l("إعلان", "Declare"),
     "tool.refused": _l("مرفوضة: تنفيذ حر", "Refused: free execution"),

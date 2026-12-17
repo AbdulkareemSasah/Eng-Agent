@@ -145,6 +145,7 @@ from eng_ui.gateway import (
     ServerDraft,
     ServerEntry,
     ServerStatus,
+    ServerTool,
     SettingsView,
     SetupState,
     ShownItem,
@@ -438,10 +439,12 @@ def _run_servers(sections: Sequence[RunServer], seen_host_keys: set[str]) -> tup
 
 
 _PROFILE_REFUSAL = (
-    "this is a reviewed edit to the profile file of the server, not a setting: propose it as a change for review"
+    "only a generic-mcp server declares tools in harness.toml: this adapter's allowlist is packaged and "
+    "reviewed, so a tool declaration is a reviewed edit to the profile file, not a setting"
 )
 _HOST_TEST_NOTE = "testing starts this server, which starts its host program (a hidden program per test)"
 _LAUNCH_ADAPTERS = ("safe-mcp", "sap2000-mcp", "etabs-mcp")
+_LAUNCH_PROGRAMS = {"etabs-mcp": "ETABS", "safe-mcp": "SAFE", "sap2000-mcp": "SAP2000", "revit-mcp": "Revit"}
 
 
 def _without_running_loop[Result](work: Callable[[], Result]) -> Result:
@@ -468,14 +471,35 @@ def _without_running_loop[Result](work: Callable[[], Result]) -> Result:
     return cast(Result, value)
 
 
+def _launches_host(section: ServerConfig) -> bool:
+    """Whether starting `section`'s server starts its host program (the decision `test_server`'s note reads)."""
+    args = tuple(section.args)
+    launches = any(arg == "--host-mode" and following == "launch" for arg, following in itertools.pairwise(args))
+    return launches or section.adapter in _LAUNCH_ADAPTERS
+
+
+def _test_blocked_reason(section: ServerConfig) -> str:
+    """Why a test started from here must not start `section`; "" when its test starts no host program.
+
+    This is the one decision both the card's test note and `check_servers` read: an attaching server is
+    refused by the harness (`server_probe.attach_refusal`), and a server whose start launches its host
+    program names that program. A server with no reason here may be tested from here.
+    """
+    refusal = server_probe.attach_refusal(section)
+    if refusal is not None:
+        return refusal
+    if _launches_host(section):
+        program = section.product or _LAUNCH_PROGRAMS.get(section.adapter, section.adapter)
+        return f"testing this server would start {program} (a hidden program per test)"
+    return ""
+
+
 def _test_note(section: ServerConfig) -> str:
     """Why testing `section` needs care: the harness's attach refusal, else that a test launches its host program."""
     refusal = server_probe.attach_refusal(section)
     if refusal is not None:
         return refusal
-    args = tuple(section.args)
-    launches = any(arg == "--host-mode" and following == "launch" for arg, following in itertools.pairwise(args))
-    if launches or section.adapter in _LAUNCH_ADAPTERS:
+    if _launches_host(section):
         return _HOST_TEST_NOTE
     return ""
 
@@ -754,7 +778,16 @@ def _server(name: str, section: ServerConfig, credentials: CredentialStore | Non
         args_hidden=bool(section.args),
         arg_count=len(section.args),
         testable=section.enabled and server_probe.attach_refusal(section) is None,
-        reviewed_edits_only=True,
+        reviewed_edits_only=section.adapter != "generic-mcp",
+        declared_tools=tuple(
+            ServerTool(
+                name=tool_name,
+                effect=ToolEffect(declaration.effect),
+                confirm=Confirm(declaration.confirm or ("never" if declaration.effect == "read" else "approved")),
+                declared=True,
+            )
+            for tool_name, declaration in sorted(section.declared_tools.items())
+        ),
         toolsets=_effective_toolsets(section),
         toolset_counts=_toolset_counts(section),
         enabled=section.enabled,
@@ -1488,8 +1521,10 @@ class LinkedGateway(NotLinkedGateway):
     `return_to_shadow` (the owner's release in `[decisions.shadow_released]`, verified again at each run) and
     `set_point_policy` (a stricter-only override in `[decisions.point_policies]`); `set_server_secret`,
     `delete_server_secret` (the value in the credential store, its name in the section's `secret_env`) and
-    `pin_fingerprint` (the live tool list's fingerprint written as the section's pin), while `declare_tool`
-    still refuses in words what the harness does not support, and the shell
+    `pin_fingerprint` (the live tool list's fingerprint written as the section's pin), `check_servers` (the
+    safe check-all: only servers whose test starts no host program are started, lane 18 D5) and
+    `declare_tool` for a generic-mcp section (written in `harness.toml`; every other adapter still refuses
+    in words), and the shell
     reads: `profile`, `connection` and `reconnect`,
     `decisions` and `settings` from `harness.toml`, `notices` from the open
     requests of readable runs with its read marks and prefs kept in memory here, and `setup_state`; the projects
@@ -1556,12 +1591,13 @@ class LinkedGateway(NotLinkedGateway):
         return Profile(name=self._harness_config().engine.engineer or "", role="")
 
     def capabilities(self) -> Capabilities:
-        """The harness offers the enable switch (`enabled` in the section) but no check-all and no remote servers,
-        and records each model call's tokens (lane 22). The decision wire format is built for the OpenAI-compatible
+        """The harness offers the enable switch (`enabled` in the section) and the safe check-all (lane 18 D5:
+        only servers whose test starts no host program are started), but no remote servers, and records each
+        model call's tokens (lane 22). The decision wire format is built for the OpenAI-compatible
         style only, so it counts as built when the chosen decision provider speaks that style (none chosen, Anthropic
         or TypeSafe: not built)."""
         return Capabilities(
-            check_all_servers=False,
+            check_all_servers=True,
             enable_servers=True,
             remote_servers=False,
             usage_recorded=True,
@@ -2473,10 +2509,42 @@ class LinkedGateway(NotLinkedGateway):
         return self.programs()
 
     def check_servers(self) -> Sequence[ServerStatus]:
-        """Refused: testing a server may start its host program, so each is tested on request from its own page."""
-        raise GatewayError(
-            "servers are tested one at a time from their own page, as testing one may start its host program"
-        )
+        """Test every server whose test starts no host program, one after another; never start the others.
+
+        The decision is `_test_blocked_reason`'s, the same one `test_server`'s card note reads: a server
+        that attaches to a running program or whose start launches its host program is not started and
+        carries that reason, and a switched-off server is not started either. Each tested server goes
+        through `test_server` itself, so its result is kept for the session as a single test's is.
+        """
+        path = self._config_path()
+        if path is None:
+            return ()
+        try:
+            config = load_servers_config(path)
+        except ConfigError as exc:
+            raise GatewayError(str(exc)) from exc
+        statuses: list[ServerStatus] = []
+        for name, section in config.servers.items():
+            entry = _server(name, section, self._credentials)
+            pinned = bool(entry.pinned_fingerprint)
+            if not section.enabled:
+                statuses.append(
+                    ServerStatus(name, entry.version, pinned, None, "not tested: this server is switched off")
+                )
+                continue
+            blocked = _test_blocked_reason(section)
+            if blocked:
+                statuses.append(ServerStatus(name, entry.version, pinned, None, f"not tested: {blocked}"))
+                continue
+            try:
+                tested = self.test_server(name)
+            except GatewayError as exc:
+                statuses.append(ServerStatus(name, entry.version, pinned, False, str(exc)))
+                continue
+            statuses.append(
+                ServerStatus(name, tested.version, pinned, tested.state is ConnState.CONNECTED, tested.error)
+            )
+        return tuple(statuses)
 
     def doctor(self) -> Sequence[DoctorRow]:
         """The harness's doctor over harness.toml, without starting any server (`no_servers`); read only."""
@@ -2615,8 +2683,20 @@ class LinkedGateway(NotLinkedGateway):
         self._tested.pop(name, None)
 
     def declare_tool(self, name: str, tool: str, effect: ToolEffect, confirm: Confirm) -> None:
-        """Refused: a tool declaration is a reviewed edit to the server's profile file, not a setting."""
-        raise GatewayError(_PROFILE_REFUSAL)
+        """Declare one tool of a generic-mcp server in `harness.toml` through the harness's writer (lane 18 D5).
+
+        Only generic-mcp sections take a declaration here; every other adapter keeps today's refusal in
+        words (its allowlist is packaged and reviewed). The writer refuses a declaration looser than the
+        packaged profile's and never edits the profile file.
+        """
+        _, section = self._section_named(name)
+        if section.adapter != "generic-mcp":
+            raise GatewayError(_PROFILE_REFUSAL)
+        try:
+            settings.save_server_declared_tool(self._read_settings(), name, tool.strip(), effect.value, confirm.value)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        self._tested.pop(name, None)
 
     def set_server_toolsets(self, name: str, toolsets: Sequence[str]) -> None:
         """Write the section's toolsets through the harness's own writer, the way its adapter keeps them;
