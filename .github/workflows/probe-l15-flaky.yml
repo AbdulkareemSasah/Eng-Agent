@@ -1,4 +1,4 @@
-# Lane 15 CI probe (do not merge): fail rate of tests seen failing in some Linux runs and not others.
+# Lane 15 CI probe (do not merge): crash-matrix interference and repeat runs on Linux.
 name: probe-l15-flaky
 
 on:
@@ -9,67 +9,59 @@ permissions:
   contents: read
 
 jobs:
-  repeat:
+  every-step-locks:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        test:
-          - tests/replay/test_etabs_resume.py::test_resume_after_working_copy_before_copy_binding
-          - tests/replay/test_footing_replay.py::test_safe_stage_cuts_180_and_193_resume
+        mode: [shared-locks, own-locks]
+        sample: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Code under test is build/v1 6c684b29; keep the probe script
+        shell: bash
+        run: |
+          cp .github/probe-l15/every_step_diag.py /tmp/every_step_diag.py
+          git checkout --quiet 6c684b29268f4ff16ea566f0560a0260be2d8c7a && git log -1 --oneline
       - uses: ./tools/eng-dev-gate/actions/setup
-      - name: Run the test alone 20 times
+      - name: Crash matrix 4 at a time, ${{ matrix.mode }} (sample ${{ matrix.sample }})
         shell: bash
         working-directory: packages/eng-harness
         run: |
           set +e
-          fails=0
-          for i in $(seq 1 20); do
-            timeout 900 uv run pytest -c pyproject.toml -p no:cacheprovider -q -rfE "${{ matrix.test }}" > "/tmp/run-$i.txt" 2>&1
-            rc=$?
-            echo "run $i exit $rc: $(tail -1 /tmp/run-$i.txt)"
-            if [ $rc -ne 0 ]; then
-              fails=$((fails + 1))
-              if [ ! -f /tmp/first-failure.txt ]; then cp "/tmp/run-$i.txt" /tmp/first-failure.txt; fi
-            fi
-          done
-          echo "FAIL RATE: $fails of 20 for ${{ matrix.test }}"
-          if [ -f /tmp/first-failure.txt ]; then
-            echo "===== first failure output ====="
-            tail -150 /tmp/first-failure.txt
-          fi
+          uv run python /tmp/every_step_diag.py "${{ matrix.mode }}" "$(mktemp -d)" > /tmp/diag.txt 2>&1
+          echo "diag exit $?"
+          grep -E "^(CASE FAIL|SUMMARY|mode|base worker)|^    " /tmp/diag.txt | head -200
           exit 0
 
-  every-step-diag:
+  revit-matrix:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
+        ref: [6c684b29268f4ff16ea566f0560a0260be2d8c7a, 2c135fcde9af0f3632ff5637a99ad861176a1260]
         sample: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Use build/v1 e0ca2667 for the code under test, keep the probe script
+      - name: Check out the ref under test
         shell: bash
-        run: |
-          cp .github/probe-l15/every_step_diag.py /tmp/every_step_diag.py
-          git checkout --quiet e0ca2667f9d4abdd9ade5bd54a9a60512e820870
-          git log -1 --oneline
+        run: git checkout --quiet "${{ matrix.ref }}" && git log -1 --oneline
       - uses: ./tools/eng-dev-gate/actions/setup
-      - name: Crash matrix case by case (sample ${{ matrix.sample }})
+      - name: test_crash_matrix_revit (sample ${{ matrix.sample }})
         shell: bash
         working-directory: packages/eng-harness
         run: |
           set +e
-          uv run python /tmp/every_step_diag.py "$(mktemp -d)" > /tmp/diag.txt 2>&1
-          echo "diag exit $?"
-          grep -E "^(CASE FAIL|SUMMARY|cases|base worker)|^    " /tmp/diag.txt
+          uv run pytest -c pyproject.toml -p no:cacheprovider -q -rfE tests/replay/column_design/test_resume.py::test_crash_matrix_revit > /tmp/t.txt 2>&1
+          echo "pytest exit $?"
+          grep -E "^(FAILED|ERROR) " /tmp/t.txt
+          tail -2 /tmp/t.txt
           exit 0
