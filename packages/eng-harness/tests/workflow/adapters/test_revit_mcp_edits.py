@@ -181,7 +181,11 @@ def _send(
     "kind",
     ["create_family_type", "set_family_type_parameters", "set_element_type", "set_element_parameters"],
 )
-def test_edit_mapping(kind: Literal[str], rpc: Rpc, tmp_path: Path) -> None:
+def test_edit_mapping(
+    kind: Literal["create_family_type", "set_family_type_parameters", "set_element_type", "set_element_parameters"],
+    rpc: Rpc,
+    tmp_path: Path,
+) -> None:
     """AC13: sent arguments equal the §4.8 mapping; fresh journaled op_id; no confirm on these tools."""
     ledger = WriteLedger(tmp_path / "run")
     prior = _prior()
@@ -884,7 +888,9 @@ def test_prior_rows_mapping_and_junk_forms() -> None:
 
 def _param_entry(prior: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
     _, args = build_edit_args("set_element_parameters", prior=prior, element_ids=[2000001], **kwargs)
-    return args["items"][0]["parameters"][0]
+    entry = args["items"][0]["parameters"][0]
+    assert isinstance(entry, dict)
+    return {str(key): value for key, value in entry.items()}
 
 
 def test_parameter_value_passthrough_branches() -> None:
@@ -939,7 +945,7 @@ def test_parameter_matched_record_unmapped_unit_is_gap() -> None:
 
 def test_parameter_spec_errors_exact() -> None:
     prior = _prior()
-    cases = [
+    cases: list[tuple[dict[str, Any], str, str]] = [
         ({"value": 1.0}, "a parameter write needs a typed parameter ref or a parameter_name", "parameter"),
         (
             {"parameter_name": "", "value": 1.0},
@@ -969,7 +975,8 @@ def test_parameter_spec_errors_exact() -> None:
 
 def test_parameter_entries_empty_and_multiple() -> None:
     prior = _prior()
-    for kwargs in ({"parameters": []}, {"parameters": "b"}, {}):
+    empty_cases: list[dict[str, Any]] = [{"parameters": []}, {"parameters": "b"}, {}]
+    for kwargs in empty_cases:
         with pytest.raises(ContractError) as caught:
             build_edit_args("set_element_parameters", prior=prior, element_ids=[2000001], **kwargs)
         assert caught.value.detail.message == "a parameter write needs at least one parameter"

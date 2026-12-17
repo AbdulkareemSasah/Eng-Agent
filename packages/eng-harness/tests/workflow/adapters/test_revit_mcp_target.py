@@ -22,7 +22,7 @@ from eng_harness.adapters.revit import revit_mcp_allowlist
 from eng_harness.adapters.revit._replies_mcp import parse_revit_mcp_reply
 from eng_harness.servers import CallEffect
 from eng_harness.servers._platform import platform_inspector, platform_launcher
-from eng_harness.servers._procinfo import ProcessIdentity
+from eng_harness.servers._procinfo import ProcessIdentity, ProcessInspector
 from workflow.adapters._revit_mcp_case import make_revit_mcp_config
 
 _PINNED_PID = 424242
@@ -31,8 +31,9 @@ _PINNED_PID = 424242
 class _PinnedInspector:
     """The platform inspector, plus a fixed identity for the fake's pinned Revit pid."""
 
-    def __init__(self, inner: Any, pid: int) -> None:
-        self._inner, self._pid = inner, pid
+    def __init__(self, inner: ProcessInspector, pid: int) -> None:
+        self._inner: ProcessInspector = inner
+        self._pid = pid
 
     def identity(self, pid: int) -> ProcessIdentity | None:
         if pid == self._pid:
