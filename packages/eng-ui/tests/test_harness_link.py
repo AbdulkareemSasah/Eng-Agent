@@ -61,7 +61,8 @@ def test_what_is_not_linked_yet_says_so() -> None:
     gw = LinkedGateway()
     with pytest.raises(GatewayError, match=r"usage: not linked to the harness yet"):
         gw.usage()
-    with pytest.raises(GatewayError, match=r"answer_reconcile: not linked to the harness yet"):
+    # answer_reconcile is linked as a refusal in words (the harness asks it on the question card)
+    with pytest.raises(GatewayError, match=r"question card"):
         gw.answer_reconcile("run-1", "s1", applied=True, engineer="eng")
 
 

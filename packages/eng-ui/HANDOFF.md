@@ -191,8 +191,25 @@ the owner may reverse it.
 - The demo's refusal messages stay in English, as harness text is not translated by design.
 - Server values: a linked server entry carries variable names only and no argument value; arguments are revealed per
   server on request, held only by the open editor, and a save keeps every value left unchanged byte-identical.
-- Server secrets, profile and tool-declaration edits, re-pinning, dry run, retry and take-over stay refused when
-  linked, as lane 22's gap list records.
+- Server secrets, profile and tool-declaration edits, re-pinning and dry run stay refused when linked, as lane 22's
+  gap list records. Retry and take-over are linked (see "Decided for v1" below).
+
+## Decided for v1, owner may change
+
+- Retry a failed step: the run resumes from its journal (`runs.resume_run`) and the engine decides what reruns; an
+  ended run (completed or failed) is refused in words, since the harness reruns nothing there. Agreed with lane 22;
+  the harness has no per-step retry call.
+- Take over a step: the run is asked to pause at its next safe point (`runs.request_stop`, origin `interface`); the
+  engineer then works by hand on the working copy and resumes the run when done. Agreed with lane 22; no new call.
+- Restore a model revision: refused in words. Putting a saved revision back writes the model file, and the harness
+  does it only itself, when it resumes a run whose program stopped. Agreed with lane 22.
+- A file for an answer: a data request's path field (`format: path`, a workflow's `PurePath`) is shown as a file
+  field; the upload is saved under `runs/<run>/attachments/<request>/` with only its own name, and the answer names
+  that saved file. The engineer's original file is never touched.
+- "Did the write reach the model?": the harness asks it as a question on the ask card, bound to the question's hash,
+  so the separate reconcile button refuses in words and points there.
+- Previews: the harness exports no drawing or model view as a result yet, so the list is empty, not "not linked";
+  the previews tab shows no previews.
 
 ## Trying the linked app
 
@@ -220,8 +237,11 @@ What works when linked:
   through the harness's own writer, which keeps `harness.toml.bak` and your original file as `harness.toml.orig`.
 - **Checks:** the harness doctor (without starting servers), the installed-programs scan, and about.
 
-What says "not linked" (or is refused in words): usage and cost, the agent team, skills, previews, quantities,
-creating or opening other projects, restore, retry and take-over, cancel (the harness only pauses), dry run (every
+Also linked: retry of a failed step (the run resumes), take-over (the run pauses at a safe point), a file for a path
+answer (saved in the run folder), and previews (none yet, since the harness exports none).
+
+What says "not linked" (or is refused in words): usage and cost, the agent team, skills, quantities,
+creating or opening other projects, restoring a revision, cancel (the harness only pauses), dry run (every
 permission mode of the harness writes), server secrets, tool declarations and fingerprint pinning (reviewed edits),
 and testing all servers at once. The table below lists every method.
 
@@ -236,7 +256,7 @@ Before your first run, mind this:
 
 ## The linked gateway, method by method
 
-52 served, 7 refused in words, 39 not linked (of 98); the item is docs/linking.md's.
+57 served, 9 refused in words, 32 not linked (of 98); the item is docs/linking.md's.
 
 | Method | Item | Linked | Note |
 |---|---|---|---|
@@ -250,19 +270,19 @@ Before your first run, mind this:
 | `settings` | 4 | served |  |
 | `design_basis` | 3 | served |  |
 | `report_html` | 12, 13 | served | the report the harness wrote, or why there is none |
-| `previews` | 12 | not linked | the harness has no export result kind yet (item 12) |
-| `preview` | 12 | not linked | the harness has no export result kind yet (item 12) |
+| `previews` | 12 | served | the empty list: the harness exports no drawing or model view yet |
+| `preview` | 12 | served | none, as `previews` |
 | `start_run` | 1 | served |  |
 | `run_modes` | 1 | served | dry run hidden (ADR-0007) |
 | `stop_modes` | 1 | served |  |
 | `request_stop` | 1 | served | pause only; cancel refused in words |
 | `resume` | 1 | served |  |
-| `retry_step` | 14 | not linked |  |
-| `take_over` | 14 | not linked |  |
+| `retry_step` | 14 | served | resumes the run (`runs.resume_run`); an ended run is refused, nothing reruns |
+| `take_over` | 14 | served | pauses the run at its next safe point (`runs.request_stop`) |
 | `answer_approval` | 2 | served | bound to the hash shown |
 | `answer_input` | 2, 9 | served | bound to the hash shown |
-| `attach_file` | 9 | not linked |  |
-| `answer_reconcile` | 9 | not linked |  |
+| `attach_file` | 9 | served | a path field's file, saved in the run folder; the answer names it |
+| `answer_reconcile` | 9 | refused in words | asked by the harness on the question card, bound to its hash |
 | `sign_off` | 2 | served | bound to the hash shown; exceptions refused in words |
 | `set_default_mode` | 4 | served | work_on_copy or approve_each_write only (ADR-0007) |
 | `open_workspace` | 20 | not linked |  |
@@ -303,7 +323,7 @@ Before your first run, mind this:
 | `release_point` | 4 | refused in words |  |
 | `return_to_shadow` | 4 | not linked |  |
 | `run_engineering` | 13 | served | kinds with a payload model, copied; absent kinds absent; statuses as given |
-| `restore_revision` | 14 | not linked |  |
+| `restore_revision` | 14 | refused in words | writes the model file; no public harness call |
 | `usage` | 15 | not linked |  |
 | `prices` | 15 | not linked |  |
 | `set_price` | 15 | not linked |  |

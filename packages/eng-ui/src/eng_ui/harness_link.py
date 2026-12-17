@@ -21,7 +21,7 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, ClassVar, Literal, cast
 
 from eng_contract.canonical import payload_sha256
@@ -108,6 +108,8 @@ from eng_ui.gateway import (
     NoticeKind,
     NotifyPrefs,
     PermissionMode,
+    Preview,
+    PreviewSummary,
     Profile,
     ProviderDraft,
     ProviderKind,
@@ -651,6 +653,16 @@ def _bound(value: JsonValue | None) -> float | None:
     return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
 
 
+def _is_path(raw: Mapping[str, object]) -> bool:
+    """Whether a JSON-schema property names a file path (`format: path`, alone or in an `anyOf` with null)."""
+    if raw.get("format") == "path":
+        return True
+    alternatives = raw.get("anyOf")
+    return isinstance(alternatives, list) and any(
+        isinstance(item, dict) and item.get("format") == "path" for item in alternatives
+    )
+
+
 def _input_fields(request: InputRequest) -> tuple[InputField, ...]:
     """The fields of an input request from its JSON schema: the model's properties for data, the questions (each
     with its options) for a choice; read-only evidence properties and the schema's marker keys are not fields."""
@@ -677,7 +689,13 @@ def _input_fields(request: InputRequest) -> tuple[InputField, ...]:
                 minimum=_bound(raw.get("minimum")),
                 maximum=_bound(raw.get("maximum")),
                 required=name in required,
-                kind=FieldKind.TEXT if raw.get("type") == "string" and not choices else None,
+                kind=(
+                    FieldKind.FILE
+                    if _is_path(raw)
+                    else FieldKind.TEXT
+                    if raw.get("type") == "string" and not choices
+                    else None
+                ),
             )
         )
     return tuple(fields)
@@ -988,6 +1006,7 @@ class LinkedGateway(NotLinkedGateway):
         self._run_input = run_input or _default_run_input(self._services)
         self._report = report
         self._exchange = _Exchange()
+        self._attached: dict[tuple[str, str], Path] = {}  # (request id, field) -> the file saved in the run folder
         self._read_notices: set[str] = set()  # notice ids the engineer marked read in this session
         self._notify_prefs = NotifyPrefs()  # the interface's own prefs, kept in memory until they are stored
 
@@ -2035,8 +2054,12 @@ class LinkedGateway(NotLinkedGateway):
         shown = shown_sha256  # the hash the ask card drew; a stale one is refused
         try:
             if request.kind == "block":
+                given = dict(values)
+                for (attached_to, field), path in self._attached.items():
+                    if attached_to == request_id and field in given:
+                        given[field] = str(path)  # the file as saved in the run folder, not the name typed
                 answer = answers.data_answer(
-                    request, shown_sha256=shown, values=_converted_values(request, values), by=engineer
+                    request, shown_sha256=shown, values=_converted_values(request, given), by=engineer
                 )
             else:
                 answer = answers.choice_answer(request, shown_sha256=shown, choices=values, by=engineer)
@@ -2057,3 +2080,82 @@ class LinkedGateway(NotLinkedGateway):
         except answers.AnswerRefusedError as exc:
             raise GatewayError(str(exc)) from exc
         self._exchange.store_answer(request_id, answer)
+
+    # ---- the run's own actions (linking items 9, 12 and 14; decided for v1 with lane 22, see HANDOFF.md) ----------
+
+    def _run_status(self, run_id: str) -> str:
+        """The run's status as its journal folds it (RUNNING, PAUSED, NEEDS_ENGINEER, COMPLETED, FAILED, ...)."""
+        try:
+            with closing(runs.open_journal(runs.open_workspace(self._environ), run_id)) as journal:
+                return journal.run().status
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError, JournalIntegrityError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def retry_step(self, run_id: str, step_id: str) -> None:
+        """Run again what the engine left unfinished: the run resumes from its journal (`runs.resume_run`).
+
+        The engine decides what reruns; an ended run (completed or failed) reruns nothing, so it is refused in words.
+        """
+        status = self._run_status(run_id)
+        if status in ("COMPLETED", "FAILED"):
+            raise GatewayError(f"the run has ended ({status.lower()}); the harness reruns nothing in an ended run")
+        self.resume(run_id)
+
+    def take_over(self, run_id: str, step_id: str) -> None:
+        """Pause the run at its next safe point so the engineer can work by hand (`runs.request_stop`)."""
+        self.request_stop(run_id, StopMode.PAUSE)
+
+    def answer_reconcile(self, run_id: str, step_id: str, *, applied: bool, engineer: str) -> None:
+        """Refused in words: the harness asks whether an interrupted write reached the model as an input request, so
+        it is answered on its ask card, bound to the question as it was shown."""
+        raise GatewayError(
+            "answer whether the write reached the model on its question card: the harness asks it there, "
+            "bound to what you were shown"
+        )
+
+    def restore_revision(self, run_id: str, revision: int, engineer: str) -> None:
+        """Refused in words for v1: putting a saved revision back writes the model file, and the harness has no
+        public call for it outside its own resume of a run whose host died."""
+        raise GatewayError(
+            "restoring a saved revision is not offered yet: it writes the model file, and the harness does it only "
+            "itself, when it resumes a run whose program stopped"
+        )
+
+    def previews(self, run_id: str | None = None) -> Sequence[PreviewSummary]:
+        """None: the harness exports no drawing or model view as a result yet, so there is nothing to list."""
+        return ()
+
+    def preview(self, preview_id: str) -> Preview | None:
+        """None: the harness exports no preview yet (see `previews`)."""
+        return None
+
+    def attach_file(self, request_id: str, field: str, name: str, data: bytes) -> None:
+        """Save a file the engineer gives for a path field of a data request into the run folder; the answer then
+        names that saved file (`answer_input`). Only the file's own name is kept, never a folder from it."""
+        presented = self._exchange.presented_input(request_id)
+        if presented is None:
+            raise GatewayError(f"no open input {request_id} in this session: resume the run to show it again")
+        run_id, request = presented
+        properties = request.fields_schema.get("properties")
+        raw = properties.get(field) if isinstance(properties, dict) else None
+        if request.kind != "block" or not isinstance(raw, dict) or not _is_path(raw):
+            raise GatewayError(f"{field}: this answer takes no file")
+        base = PureWindowsPath(name).name  # no folder from the browser's name, on either separator
+        if not base or base in (".", ".."):
+            raise GatewayError(f"{field}: the file has no name")
+        if not data:
+            raise GatewayError(f"{field}: the file is empty")
+        try:
+            folder = runs.run_folder(runs.open_workspace(self._environ), run_id) / "attachments" / request_id
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        target = folder / base
+        temporary = folder / f".{base}.{os.getpid()}.tmp"
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            temporary.write_bytes(data)
+            os.replace(temporary, target)
+        except OSError as exc:
+            temporary.unlink(missing_ok=True)
+            raise GatewayError(f"{field}: the file could not be saved in the run folder: {exc}") from exc
+        self._attached[(request_id, field)] = target

@@ -1,0 +1,154 @@
+"""The run's own actions through the real gateway, over the harness's test kit (eng_harness.testing): take over and
+retry a run, attach a file to a path answer, and the actions the harness does not offer, refused in words. No host
+program, no network; every state is read back from the harness's journal or the run folder."""
+
+import time
+from collections.abc import Callable
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+from eng_harness import runs
+from eng_harness.ports import InputAnswer, InputRequest
+from eng_harness.testing import KIT_WORKFLOW, kit_services, write_kit_config
+
+from eng_ui.gateway import FieldKind, GatewayError, PermissionMode, RunDetail, RunState
+from eng_ui.harness_link import LinkedGateway
+from eng_ui.not_linked import NOT_LINKED
+
+ENGINEER = "Test Engineer"
+TIMEOUT_S = 30.0
+
+
+def _gateway(tmp_path: Path, steps: list[str]) -> tuple[LinkedGateway, dict[str, str]]:
+    root = tmp_path / "ws"
+    root.mkdir()
+    write_kit_config(root)
+    environ = {"ENG_WORKSPACE": str(root)}
+    gw = LinkedGateway(environ, services=kit_services(), run_input=lambda _flow, _model: {"steps": steps}, report=False)
+    return gw, environ
+
+
+def _until(gw: LinkedGateway, run_id: str, ready: Callable[[RunDetail], bool]) -> RunDetail:
+    deadline = time.monotonic() + TIMEOUT_S
+    while time.monotonic() < deadline:
+        detail = gw.run(run_id)
+        if detail is not None and ready(detail):
+            return detail
+        time.sleep(0.05)
+    raise AssertionError(f"run {run_id} did not reach the state in {TIMEOUT_S} s: {gw.run(run_id)}")
+
+
+def _running(environ: dict[str, str], run_id: str) -> bool:
+    return runs.is_running(runs.open_workspace(environ), run_id)
+
+
+def _status(environ: dict[str, str], run_id: str) -> str:
+    with closing(runs.open_journal(runs.open_workspace(environ), run_id)) as journal:
+        return journal.run().status
+
+
+def _approve_open(gw: LinkedGateway, run_id: str) -> None:
+    detail = _until(gw, run_id, lambda d: bool(d.approvals))
+    approval = gw.approval(detail.approvals[0])
+    assert approval is not None
+    gw.answer_approval(
+        approval.request_id, shown_sha256=approval.shown_sha256, approve=True, reason="", engineer=ENGINEER
+    )
+
+
+def test_previews_are_an_empty_list_not_a_refusal(tmp_path: Path) -> None:
+    gw, _ = _gateway(tmp_path, [])
+    assert tuple(gw.previews()) == ()
+    assert tuple(gw.previews("run_any")) == ()
+    assert gw.preview("any") is None
+
+
+def test_reconcile_and_restore_are_refused_in_words(tmp_path: Path) -> None:
+    gw, _ = _gateway(tmp_path, [])
+    with pytest.raises(GatewayError, match="question card") as reconcile:
+        gw.answer_reconcile("run_any", "1", applied=True, engineer=ENGINEER)
+    with pytest.raises(GatewayError, match="model file") as restore:
+        gw.restore_revision("run_any", 1, ENGINEER)
+    assert NOT_LINKED not in str(reconcile.value)
+    assert NOT_LINKED not in str(restore.value)
+
+
+def test_take_over_pauses_the_run_and_retry_resumes_it(tmp_path: Path) -> None:
+    gw, environ = _gateway(tmp_path, ["approval"])
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    _until(gw, run_id, lambda d: bool(d.approvals))
+
+    gw.take_over(run_id, "1")
+    _until(
+        gw,
+        run_id,
+        lambda d: d.summary.state in (RunState.PAUSED, RunState.WAITING) and not _running(environ, run_id),
+    )
+    with pytest.raises(GatewayError, match="not running"):
+        gw.take_over(run_id, "1")
+
+    gw.retry_step(run_id, "1")
+    _until(gw, run_id, lambda d: bool(d.approvals) and _running(environ, run_id))
+    _approve_open(gw, run_id)
+    _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
+    assert _status(environ, run_id) == "COMPLETED"
+
+
+def test_retry_of_an_ended_run_is_refused_and_reruns_nothing(tmp_path: Path) -> None:
+    gw, environ = _gateway(tmp_path, [])
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
+    with pytest.raises(GatewayError, match="ended"):
+        gw.retry_step(run_id, "1")
+    assert _status(environ, run_id) == "COMPLETED"
+    assert not _running(environ, run_id)
+
+
+def _path_request(request_id: str) -> InputRequest:
+    """A data request with one path field, shaped as the engine shapes a `PurePath` field of a workflow's model."""
+    return InputRequest(
+        request_id=request_id,
+        kind="block",
+        title="Which model?",
+        fields_schema={
+            "x-eng-input": "data",
+            "type": "object",
+            "properties": {
+                "model": {"type": "string", "format": "path", "title": "Model"},
+                "note": {"type": "string", "title": "Note"},
+            },
+            "required": ["model"],
+        },
+    )
+
+
+def test_a_path_answer_takes_a_file_saved_in_the_run_folder(tmp_path: Path) -> None:
+    gw, environ = _gateway(tmp_path, ["approval"])
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    _until(gw, run_id, lambda d: bool(d.approvals))
+    request = _path_request("inp_path_test")
+    gw._exchange.present_input(run_id, request)  # as the engine's input port presents it
+
+    view = gw.input_request(request.request_id)
+    assert view is not None
+    kinds = {f.name: f.field_kind for f in view.fields}
+    assert kinds == {"model": FieldKind.FILE, "note": FieldKind.TEXT}
+
+    with pytest.raises(GatewayError, match="takes no file"):
+        gw.attach_file(request.request_id, "note", "m.EDB", b"bytes")
+    with pytest.raises(GatewayError, match="empty"):
+        gw.attach_file(request.request_id, "model", "m.EDB", b"")
+    gw.attach_file(request.request_id, "model", "..\\..\\outside\\m.EDB", b"model bytes")
+
+    saved = runs.run_folder(runs.open_workspace(environ), run_id) / "attachments" / request.request_id / "m.EDB"
+    assert saved.read_bytes() == b"model bytes"  # only the file's own name is kept, inside the run folder
+    assert not (tmp_path / "outside").exists()
+
+    gw.answer_input(request.request_id, {"model": "m.EDB"}, ENGINEER, shown_sha256=view.shown_sha256)
+    answer = gw._exchange.take_answer(request.request_id)
+    assert isinstance(answer, InputAnswer)
+    assert answer.values == {"model": str(saved)}
+
+    _approve_open(gw, run_id)
+    _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
