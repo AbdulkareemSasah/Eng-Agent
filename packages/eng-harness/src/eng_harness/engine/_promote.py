@@ -19,13 +19,18 @@ from eng_contract.errors import ContractError, ErrorCode
 
 class FileOps(Protocol):
     """The file operations of a promotion (`sha256` of the bytes of paths in order; `copy` creates the target folder;
-    `replace` moves over the target); a fake stands in for the file system in tests."""
+    `replace` moves over the target; `unlink` removes, missing is fine; `entries` lists a folder's files, empty when
+    it is absent); a fake stands in for the file system in tests."""
 
     def sha256(self, paths: Sequence[Path]) -> str: ...
 
     def copy(self, source: Path, target: Path) -> None: ...
 
     def replace(self, source: Path, target: Path) -> None: ...
+
+    def unlink(self, path: Path) -> None: ...
+
+    def entries(self, folder: Path) -> Sequence[Path]: ...
 
 
 class LocalFileOps:
@@ -43,6 +48,14 @@ class LocalFileOps:
     def replace(self, source: Path, target: Path) -> None:
         """Move `source` over `target`."""
         os.replace(source, target)
+
+    def unlink(self, path: Path) -> None:
+        """Remove `path`; its absence is no error."""
+        path.unlink(missing_ok=True)
+
+    def entries(self, folder: Path) -> Sequence[Path]:
+        """The files directly in `folder`, in name order; none when the folder is absent."""
+        return sorted(folder.iterdir()) if folder.is_dir() else []
 
 
 def _verified(files: FileOps, source: Path, target: Path) -> None:

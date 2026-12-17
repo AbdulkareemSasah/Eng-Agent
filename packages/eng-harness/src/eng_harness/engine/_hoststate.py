@@ -12,6 +12,7 @@ from typing import cast
 from eng_contract.canonical import payload_sha256
 from pydantic import JsonValue
 
+from eng_harness.engine import _prior
 from eng_harness.engine._inflight import Fold, Resume, Step
 from eng_harness.engine._inputs import Question
 from eng_harness.engine._invariants import path_key
@@ -187,6 +188,7 @@ def _repair_pre_save(rt: Resume, f: Fold, key: str, state: HostModelState) -> bo
     body = {"model_key": key, "role": "pre_analysis", **saved.model_dump(mode="json")}
     rt.writer.append(EventType.MODEL_SAVED, body, path=last.path)
     rt.writer.append(EventType.CHECK_ENFORCED, {"invariant": 7, "model_key": key, "outcome": "pass"}, path=last.path)
+    _prior.drop(rt.files, rt.run_dir, key)
     return True
 
 
@@ -239,6 +241,7 @@ async def _revision(rt: Resume, f: Fold, key: str, state: HostModelState) -> Non
     body = {"model_key": key, "model_id": host.model_id, "revision": host.model_revision, "role": "revision"}
     body |= state.model_dump(include={"fingerprint", "file_sha256"}) | {"file_name": rt.host.model_files(key)[0].name}
     rt.writer.append(EventType.MODEL_SAVED, body, path=last.path)
+    _prior.drop(rt.files, rt.run_dir, key)
 
 
 async def _resolve(rt: Resume, f: Fold, key: str, reason: str, detail: str) -> None:
@@ -256,6 +259,7 @@ async def _resolve(rt: Resume, f: Fold, key: str, reason: str, detail: str) -> N
     if (await rt.ask(rid, title, question, detail, "engine.host_state"))[0] == "accept":
         saved = await rt.host.save(key, "baseline")  # the engineer's changes become the baseline
         rt.writer.append(EventType.MODEL_SAVED, {"model_key": key, **saved.model_dump(mode="json"), "role": "baseline"})
+        _prior.drop(rt.files, rt.run_dir, key)
         return
     await _restore(rt, f, key, seq)
 
@@ -268,6 +272,7 @@ async def _restore(rt: Resume, f: Fold, key: str, seq: int) -> None:
     """
     was, old = f.saved[key][1], f.bound.get(key)
     kept = was.model_dump(include={"model_id", "revision", "fingerprint", "file_sha256", "file_name"})
+    _prior.put_back(rt.files, rt.run_dir, key, rt.host.model_files(key), was.file_sha256)
     instance = await rt.host.restore(key, SavedModel.model_validate(kept))
     # a second `run_resumed` with this resume's number cuts the steps after the save (the first came before the check)
     cut = {"resume_no": rt.number, "code_hash_changed": False, "servers": [], "restored_to_seq": seq}
