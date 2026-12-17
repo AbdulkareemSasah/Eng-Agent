@@ -300,6 +300,17 @@ def is_not_linked(exc: BaseException) -> bool:
     return isinstance(exc, GatewayError) and str(exc).endswith(NOT_LINKED)
 
 
+def serves(call: Callable[[], object]) -> bool:
+    """False only when the gateway answers that this part is not linked to the harness yet. A menu entry or a tab
+    that would open on nothing but that note is left out; any other answer, an error included, keeps it, so a real
+    fault still shows on its own screen."""
+    try:
+        call()
+    except Exception as exc:  # only the not-linked refusal hides a part; the screen shows any other failure
+        return not is_not_linked(exc)
+    return True
+
+
 def failure(ctx: UiContext, exc: BaseException, retry: Callable[[], object] | None = None, *, what: str = "") -> None:
     """What a screen shows when it could not be built: what happened, a retry, and where the details are.
 

@@ -397,11 +397,11 @@ async def test_settings_workspace_mode_and_tiles(user: User, gateway: DemoGatewa
     user.find(marker="workspace-open").click()
     await _settle()
     assert gateway.workspace() == r"C:\demo\other"
-    await user.should_see(marker="top-workspace")
+    await user.should_see(marker="top-project")  # the folder itself is in the project menu, not the bar
     _set(user, "default-mode", "dry_run")
     await _settle()
     assert gateway.settings().default_mode is PermissionMode.DRY_RUN
-    user.find(marker="tile-/programs").click()
+    user.find(marker="nav-/programs").click()
     await user.should_see("Installed programs")
 
 
