@@ -645,8 +645,12 @@ def test_every_shipped_request_text_has_its_arabic() -> None:
                 missing += [str(o.value) for o in value if str(o.value) not in WORDS]
             if isinstance(value, type) and issubclass(value, BaseModel) and value.__name__.endswith("State"):
                 missing += [name for name in value.model_fields if name not in WORDS]
+    from eng_harness.workflows import SHIPPED
+
+    missing += [f.label for w in SHIPPED for f in getattr(w, "basis_fields", ()) or () if f.label not in TEXTS]
     assert missing == [], missing
     assert PATTERNS
+    assert shown("missing required basis fields: compare.length_mm", "ar").startswith("حقول أساس التصميم")
     assert shown("Dimensions for footing F3", "ar") == "أبعاد القاعدة F3"
     assert shown("counts.0", "ar") == "الأعداد / 0"
     assert shown("Column scope", "en") == "Column scope"  # English screens unchanged
