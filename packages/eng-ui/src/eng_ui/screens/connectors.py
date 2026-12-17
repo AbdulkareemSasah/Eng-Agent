@@ -179,6 +179,9 @@ def _form(ctx: UiContext, entry: ServerEntry | None) -> None:
             .classes("eng-seg")
             .mark("server-transport")
         )
+        if len(transport_options) == 1:  # stdio alone: its name as text, not a one-option toggle (an empty box)
+            transport.set_visibility(False)
+            ui.label(ctx.tr("server.stdio")).classes("eng-small eng-muted").mark("server-transport-only")
         command = (
             ui.input(ctx.tr("server.command"), value="" if entry is None else entry.command)
             .props("outlined")
