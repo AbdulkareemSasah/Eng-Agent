@@ -507,7 +507,9 @@ def test_an_unmakeable_copy_fails_the_save_step_and_leaves_the_model(
     assert outcome.status is RunStatus.NEEDS_ENGINEER, outcome
     assert host.files["m1.copy"].read_bytes() == b"original"
     assert saved_tool not in [e.tool for e in host.ledger]
-    (failed,) = [e.payload for e in rig.events(outcome.run_id) if e.type is T.STEP_FAILED and e.path == failed_path]
+    (failed,) = [
+        e.payload for e in rig.events(outcome.run_id) if isinstance(e.payload, ev.StepFailed) and e.path == failed_path
+    ]
     assert failed.retryable is False
     assert isinstance(failed.error, ev.HarnessError)
     assert failed.error.harness_code is errors.HarnessCode.MODEL_INTEGRITY
