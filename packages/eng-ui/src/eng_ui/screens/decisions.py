@@ -69,15 +69,30 @@ def _point_card(ctx: UiContext, point: PointPolicy, refresh: Callable[[], object
                 badge(ctx.tr("decisions.shadow"), "waiting")
             else:
                 badge(ctx.tr("decisions.released"), "ok")
+        # The controls only offer the stricter choices (lane 18 D3): a tier that is off cannot be turned on, the
+        # engineer once required cannot be un-required, and the confidence floor is the effective policy's own.
         with ui.row().classes("w-full items-center gap-4"):
             model = ui.switch(ctx.tr("tier.model"), value=point.model).mark(f"model-{point.point}")
+            if not point.model:
+                model.disable()
             llm = ui.switch(ctx.tr("tier.llm"), value=point.llm).mark(f"llm-{point.point}")
+            if not point.llm:
+                llm.disable()
             engineer = ui.switch(ctx.tr("decisions.require_engineer"), value=point.require_engineer).mark(
                 f"engineer-{point.point}"
             )
+            if point.require_engineer:
+                engineer.disable()
+        ui.label(ctx.tr("decisions.stricter_hint")).classes("eng-small eng-subtle w-full")
         with ui.row().classes("w-full gap-3 no-wrap"):
             confidence = (
-                ui.number(ctx.tr("decisions.min_confidence"), value=point.min_confidence, min=0.85, max=1.0, step=0.01)
+                ui.number(
+                    ctx.tr("decisions.min_confidence"),
+                    value=point.min_confidence,
+                    min=point.min_confidence,
+                    max=1.0,
+                    step=0.01,
+                )
                 .props("outlined dense")
                 .classes("col")
                 .mark(f"confidence-{point.point}")
@@ -146,6 +161,7 @@ def _point_card(ctx: UiContext, point: PointPolicy, refresh: Callable[[], object
                 for reason in ev.reasons:
                     badge(ctx.tr(f"reason.{reason}"), "idle")
         if point.shadow:
+            ui.label(ctx.tr("decisions.shadow_suggestion")).classes("eng-small eng-muted w-full")
             with ui.row().classes("w-full items-start gap-2 no-wrap"):
                 record = (
                     ui.input(ctx.tr("decisions.record"))

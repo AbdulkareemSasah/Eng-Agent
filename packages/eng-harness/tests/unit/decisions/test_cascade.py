@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict
 from eng_harness.ctx import BasisView
 from eng_harness.decisions import Cascade, LabelStore, StoreWriteError
 from eng_harness.decisions._points import DecisionPoint, Label, PointRegistry, Refs, decision_point
-from eng_harness.decisions._policy import DecisionPolicy, DecisionSettings, ShadowRelease
+from eng_harness.decisions._policy import DecisionPolicy, DecisionSettings, PointPolicyOverride, ShadowRelease
 from eng_harness.decisions._record import DecisionScreen, ScreenField, ScreenItem, SuggestionCode
 from eng_harness.decisions.interfaces import (
     ChoiceAnswer,
@@ -868,6 +868,89 @@ def test_shadow_needs_release(tmp_path: Path) -> None:
             assert (answer.choice, answer.decided_by, answer.confidence) == ("enlarge", MODEL_BY, 0.95), n
             assert [x.shadow for x in answer.suggestions] == [False], n
             assert labels.get_pending(REQUEST) is None, n
+
+
+def test_release_written_then_returned_takes_the_point_out_of_shadow_and_back(tmp_path: Path) -> None:
+    """v1: the owner's written release (settings writer, read back) lets tier 2 decide; returning undoes it."""
+    from eng_harness import settings
+    from eng_harness.cli._config import load_config
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    config_path = folder / "harness.toml"
+    config_path.write_text("[decisions]\n", encoding="utf-8")
+
+    def run(number: int, given: DecisionSettings) -> tuple[DecisionAnswer | PendingAnswer, FakeDecisionProvider]:
+        model = FakeDecisionProvider(choices=[ChoiceAnswer(choice="enlarge", confidence=0.95)])
+        cascade, _labels = _setup(tmp_path / f"run{number}", settings=given, model=model)
+        return _decide(cascade, _call(policy=LIVE, request_id=_rid(number))), model
+
+    before, _model = run(1, load_config(config_path).decisions)
+    [item] = _pending(before).screen.items  # not released: the model's answer only suggests
+    assert [_core(x) for x in item.suggestions] == [(2, MODEL_BY, "shadow", "enlarge", 0.95, None, True, None)]
+    settings.save_shadow_release(
+        settings.read_settings(config_path), "pick_action", ACTION.version, "owner review 2026-12-17"
+    )
+    released = load_config(config_path).decisions
+    assert released.shadow_released["pick_action"] == ShadowRelease(
+        point_version=1, basis="owner", record="owner review 2026-12-17"
+    )
+    after, _model = run(2, released)
+    answer = _decided(after)  # released: the same answer is accepted
+    assert (answer.choice, answer.decided_by, answer.confidence) == ("enlarge", MODEL_BY, 0.95)
+    settings.remove_shadow_release(settings.read_settings(config_path), "pick_action")
+    returned, _model = run(3, load_config(config_path).decisions)
+    [item] = _pending(returned).screen.items  # back in shadow: only a suggestion again
+    assert [_core(x) for x in item.suggestions] == [(2, MODEL_BY, "shadow", "enlarge", 0.95, None, True, None)]
+
+
+def test_stricter_override_applies_in_the_engine(tmp_path: Path) -> None:
+    """v1: `[decisions.point_policies]` merges onto the workflow policy: engineer-only and a raised threshold."""
+    model = FakeDecisionProvider(choices=[ChoiceAnswer(choice="enlarge", confidence=0.95)])
+    engineer_only = DecisionSettings(
+        shadow_released={"pick_action": RELEASE},
+        point_policies={"pick_action": PointPolicyOverride(require_engineer=True)},
+    )
+    cascade, _labels = _setup(tmp_path / "engineer", settings=engineer_only, model=model)
+    result = _decide(cascade, _call(policy=LIVE, request_id=_rid(11)))
+    assert model.requests == []  # the override asks the engineer, no provider is consulted
+    [item] = _pending(result).screen.items
+    assert item.suggestions == ()
+    raised = DecisionSettings(
+        shadow_released={"pick_action": RELEASE},
+        point_policies={"pick_action": PointPolicyOverride(min_confidence=0.99)},
+    )
+    cascade, _labels = _setup(tmp_path / "raised", settings=raised, model=model)
+    result = _decide(cascade, _call(policy=LIVE, request_id=_rid(12)))
+    [item] = _pending(result).screen.items  # 0.95 is below the raised threshold, so the engineer decides
+    assert [_core(x) for x in item.suggestions] == [
+        (2, MODEL_BY, "below_threshold", "enlarge", 0.95, None, False, None)
+    ]
+    off = DecisionSettings(
+        shadow_released={"pick_action": RELEASE},
+        point_policies={"pick_action": PointPolicyOverride(model=False)},
+    )
+    cascade, _labels = _setup(tmp_path / "off", settings=off, model=model)
+    before = len(model.requests)
+    result = _decide(cascade, _call(policy=LIVE, request_id=_rid(13)))
+    assert len(model.requests) == before  # the tier is turned off by the override
+    [item] = _pending(result).screen.items
+    assert item.suggestions == ()
+
+
+def test_looser_override_found_in_a_file_is_ignored_with_a_warning(tmp_path: Path) -> None:
+    """v1: turning a tier on over the workflow's off is looser: ignored, with a warning, never applied."""
+    model = FakeDecisionProvider(choices=[ChoiceAnswer(choice="enlarge", confidence=0.95)])
+    settings = DecisionSettings(
+        shadow_released={"pick_action": RELEASE},
+        point_policies={"pick_action": PointPolicyOverride(model=True)},
+    )
+    cascade, _labels = _setup(tmp_path, settings=settings, model=model)
+    with pytest.warns(UserWarning, match="loosens model"):
+        result = _decide(cascade, _call(policy=DecisionPolicy(shadow=False, model=False)))
+    assert model.requests == []  # the workflow's policy stands: the tier stays off
+    [item] = _pending(result).screen.items
+    assert item.suggestions == ()
 
 
 def test_tier2_threshold(tmp_path: Path) -> None:
