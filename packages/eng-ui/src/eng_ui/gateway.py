@@ -1,0 +1,837 @@
+"""The port between the interface and the harness, and the view models the screens show.
+
+The screens read and act only through ``HarnessGateway``. Until the harness work is merged, ``DemoGateway``
+(``eng_ui.demo``) implements it with clearly marked demo data. Linking means writing a second implementation over the
+harness (journal, result store, run lock, ``stop.json``, the approval and input ports) and changes no screen.
+
+Rules the port keeps from the harness design:
+- An approval answer names the ``shown_sha256`` of what the engineer saw; the harness refuses a stale one (ADR-0027).
+- The interface holds no engineering value of its own: every value on a screen comes from the gateway (P1).
+- Approvals come from the interface only, never from a model.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import StrEnum
+from typing import Protocol
+
+from eng_ui.engineering import Budget, BudgetPeriod, Price, RunEngineering, TeamPreset, TeamView, UsageRecord
+from eng_ui.projects import ProjectFile, ProjectView
+from eng_ui.skills import SkillLoad, SkillRole, SkillSourceKind, SkillView
+
+
+class RunState(StrEnum):
+    RUNNING = "running"
+    WAITING = "waiting"  # waits on the engineer: an approval, an input or a sign-off
+    PAUSED = "paused"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    DONE = "done"
+
+
+class StepState(StrEnum):
+    PENDING = "pending"
+    RUNNING = "running"
+    WAITING = "waiting"
+    DONE = "done"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+
+
+class DecisionTier(StrEnum):
+    """Where a decision was taken in the cascade (P10). Phase 1 uses rules and the engineer only (ADR-0025)."""
+
+    RULE = "rule"
+    MODEL = "model"
+    LLM = "llm"
+    ENGINEER = "engineer"
+
+
+class StopMode(StrEnum):
+    """What the stop request asks for; the harness reads it from ``stop.json`` in the run folder."""
+
+    PAUSE = "pause"  # stop at the next safe point, resumable
+    CANCEL = "cancel"
+
+
+class PermissionMode(StrEnum):
+    DRY_RUN = "dry_run"
+    TRIAL = "trial"
+    PRODUCTION = "production"
+
+
+@dataclass(frozen=True)
+class WorkflowOption:
+    workflow_id: str
+    template_id: str  # the template used last for this project, offered first
+    title: str
+    server: str
+    note: str = ""
+    templates: tuple[str, ...] = ()  # every template that fits this workflow
+    description: str = ""
+
+
+@dataclass(frozen=True)
+class BasisValue:
+    """One value of the design basis the workflow will use, with where it comes from (doc 13 section 4)."""
+
+    name: str
+    label: str
+    value: str  # empty when the value is asked each run
+    source: str  # "template", "project", "detected" or "asked each run"
+    unit: str = ""
+    choices: tuple[str, ...] = ()
+    minimum: float | None = None
+    maximum: float | None = None
+
+
+@dataclass(frozen=True)
+class BasisSection:
+    section_id: str
+    title: str
+    values: tuple[BasisValue, ...]
+
+
+@dataclass(frozen=True)
+class RunSummary:
+    run_id: str
+    workflow_id: str
+    title: str
+    state: RunState
+    started_at: datetime
+    model_file: str
+    pending: int = 0  # approvals, inputs and sign-offs waiting on the engineer
+    project_id: str = ""  # the project (workspace) the run belongs to
+
+
+class Verdict(StrEnum):
+    PASSED = "pass"
+    FAILED = "fail"
+    NEEDS_ENGINEER = "needs_engineer"
+
+
+@dataclass(frozen=True)
+class Check:
+    """One row of a step's verdict table. Every value comes from the harness's calculation trace."""
+
+    check_id: str
+    title: str
+    verdict: Verdict
+    ratio: str = ""
+    clause: str = ""
+
+
+@dataclass(frozen=True)
+class ReconcileQuestion:
+    """A write that started before a stop and was not confirmed: the engineer says whether it reached the model."""
+
+    step_id: str
+    title: str
+    status: str  # "partial" or "unknown", as the harness's reconciliation reports it
+    detail: str = ""
+
+
+class ThoughtKind(StrEnum):
+    """One line of what the agent did inside a step, in the order it happened."""
+
+    RULE = "rule"  # a rule of the workflow decided
+    THOUGHT = "thought"  # the model's own reasoning text, when the provider returns it
+    TOOL_CALL = "tool_call"
+    TOOL_RESULT = "tool_result"
+    DECISION = "decision"  # what was decided and by which tier
+
+
+@dataclass(frozen=True)
+class Thought:
+    kind: ThoughtKind
+    text: str
+    tool: str = ""  # the server tool, for a call or its result
+    ms: int | None = None  # time since the step started
+
+
+class TaskState(StrEnum):
+    DONE = "done"
+    RUNNING = "running"
+    NEXT = "next"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class RunTask:
+    """One task of the run's plan, as the agent tracks it toward the goal."""
+
+    title: str
+    state: TaskState
+    step_id: str = ""  # the step that does it, when one does
+
+
+class PreviewKind(StrEnum):
+    DRAWING = "drawing"  # a sheet or plan: SVG, PNG, JPEG or PDF exported by a server
+    MODEL = "model"  # the analysis model as frame lines
+
+
+@dataclass(frozen=True)
+class Segment:
+    """One frame member of a model preview, in model units."""
+
+    start: tuple[float, float, float]
+    end: tuple[float, float, float]
+    role: str  # "column", "beam" or "brace"
+    label: str = ""
+    changed: bool = False  # touched by this run's change set
+    ratio: float | None = None  # the member's governing design ratio, when it was designed
+
+
+@dataclass(frozen=True)
+class PreviewSummary:
+    preview_id: str
+    run_id: str
+    step_id: str
+    title: str
+    kind: PreviewKind
+    media: str  # image/svg+xml, image/png, image/jpeg, application/pdf, or model/frames
+    source: str  # the server that exported it
+    file_name: str = ""
+    at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class Preview:
+    summary: PreviewSummary
+    data: bytes = b""  # the exported file for a drawing; shown as an image or a PDF, never run as a page
+    frames: tuple[Segment, ...] = ()  # for a model
+
+
+@dataclass(frozen=True)
+class StepView:
+    step_id: str
+    title: str
+    state: StepState
+    tier: DecisionTier | None = None
+    seconds: float | None = None
+    detail: str = ""
+    warnings: tuple[str, ...] = ()
+    inputs: tuple[str, ...] = ()  # result references (res_...) the step read
+    result: str = ""  # summary of what the step produced
+    checks: tuple[Check, ...] = ()
+    thoughts: tuple[Thought, ...] = ()
+
+
+@dataclass(frozen=True)
+class RunDetail:
+    summary: RunSummary
+    steps: tuple[StepView, ...]
+    mode: PermissionMode
+    approvals: tuple[str, ...] = ()  # request ids of open approvals
+    inputs: tuple[str, ...] = ()  # request ids of open input requests
+    awaiting_sign_off: bool = False
+    reconcile: tuple[ReconcileQuestion, ...] = ()
+    template_id: str = ""
+    signed_by: str = ""
+    signed_at: datetime | None = None
+    goal: str = ""  # what the run is for, in the engineer's terms
+    sign_off_sha256: str = ""  # the hash of what the sign-off page shows; a sign-off must quote it
+    sign_off_request: str = ""  # the open sign-off approval's request id; "" when none is open
+    tasks: tuple[RunTask, ...] = ()
+    harness_mode: str = ""  # the harness's own permission mode for the run, as its journal names it; "" when none
+
+    @property
+    def checks(self) -> tuple[Check, ...]:
+        return tuple(c for step in self.steps for c in step.checks)
+
+    @property
+    def draft(self) -> bool:
+        """Outputs stay DRAFT until the engineer signs off (doc 14 section 6)."""
+        return not self.signed_by
+
+
+@dataclass(frozen=True)
+class ChangeRow:
+    element: str
+    kind: str
+    field: str
+    before: str
+    after: str
+
+
+@dataclass(frozen=True)
+class ShownItem:
+    """One item of the stored preview an approval's hash covers, as the page shows it."""
+
+    id: str
+    label: str
+    refs: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ApprovalView:
+    request_id: str
+    run_id: str
+    title: str
+    shown_sha256: str
+    host_model: str
+    changes: tuple[ChangeRow, ...]
+    counts: dict[str, int] = field(default_factory=dict)
+    sheets: tuple[str, ...] = ()
+    shown_items: tuple[ShownItem, ...] = ()
+    shown_models: tuple[str, ...] = ()
+    shown_diff: str = ""
+    changes_given: bool = True  # False when the change list is not given (linked: item 13); then no count is shown
+    preview_error: str = ""  # why the bound preview is not shown; the page then draws no answer button
+
+
+class FieldKind(StrEnum):
+    TEXT = "text"
+    NUMBER = "number"
+    CHOICE = "choice"
+    FILE = "file"
+
+
+@dataclass(frozen=True)
+class InputField:
+    """One answer the agent asks for. The kind follows the schema: choices make a choice, a unit or a limit a number."""
+
+    name: str
+    label: str
+    unit: str = ""
+    choices: tuple[str, ...] = ()
+    minimum: float | None = None
+    maximum: float | None = None
+    required: bool = True
+    kind: FieldKind | None = None  # set for a file or a long text; otherwise read from the fields above
+    help: str = ""
+    choice_notes: tuple[str, ...] = ()  # one line per choice: what picking it does
+    suggested: str = ""  # the choice the agent would take; shown as a suggestion, never preselected
+    accept: tuple[str, ...] = ()  # file extensions for a file field
+
+    @property
+    def field_kind(self) -> FieldKind:
+        if self.kind is not None:
+            return self.kind
+        if self.choices:
+            return FieldKind.CHOICE
+        if self.unit or self.minimum is not None or self.maximum is not None:
+            return FieldKind.NUMBER
+        return FieldKind.TEXT
+
+
+@dataclass(frozen=True)
+class InputRequestView:
+    request_id: str
+    run_id: str
+    title: str
+    reason: str
+    fields: tuple[InputField, ...]
+    step_id: str = ""
+    asked_by: str = ""  # the decision point or step that asks
+    shown_sha256: str = ""  # the hash of the request as shown; an answer must quote it
+
+
+@dataclass(frozen=True)
+class AuditEntry:
+    at: datetime
+    run_id: str
+    source: str  # "journal" or a server name
+    kind: str
+    text: str
+
+
+class ConnState(StrEnum):
+    """Health of a server or a provider as the last check found it."""
+
+    UNCHECKED = "unchecked"
+    CONNECTED = "connected"
+    ERROR = "error"
+    DISABLED = "disabled"
+
+
+class Transport(StrEnum):
+    STDIO = "stdio"  # a process the harness launches (the only transport the harness speaks today)
+    HTTP = "http"  # a remote MCP server over streamable HTTP; the harness has no HTTP transport yet (docs/linking.md)
+    SSE = "sse"  # a remote MCP server over the older HTTP with server-sent events; same gap
+
+    @property
+    def remote(self) -> bool:
+        return self is not Transport.STDIO
+
+
+class ToolEffect(StrEnum):
+    READ = "read"
+    WRITE = "write"
+
+
+class Confirm(StrEnum):
+    """When a tool call needs the engineer's approval (the ``ToolDescriptor.confirm`` values of ADR-0038)."""
+
+    NEVER = "never"
+    APPROVED = "approved"
+    OWNED = "owned"
+    HOST_DIALOG = "host_dialog"
+
+
+@dataclass(frozen=True)
+class ServerTool:
+    """One tool a server lists, with the declaration the profile gives it (ADR-0038 item 3)."""
+
+    name: str
+    description: str = ""
+    effect: ToolEffect = ToolEffect.WRITE  # an undeclared tool is treated as a write (ADR-0038 item 6)
+    confirm: Confirm = Confirm.APPROVED
+    declared: bool = False
+    refused: bool = False  # an escape hatch: never allowlisted, whatever the declaration says
+    toolset: str = ""  # the group the server lists it under; empty when the server does not group its tools
+    destructive: bool = False  # deletes or overwrites what cannot be read back (the server's own annotation)
+
+
+@dataclass(frozen=True)
+class ServerDraft:
+    """What the engineer types to add or change a server. Secrets are not here: they go to ``set_server_secret``."""
+
+    name: str
+    transport: Transport
+    command: str = ""
+    args: tuple[str, ...] = ()
+    env: dict[str, str] = field(default_factory=dict)
+    url: str = ""
+    headers: dict[str, str] = field(default_factory=dict)  # plain request headers of a remote server, never secrets
+    toolsets: tuple[str, ...] = ()
+    program: str = ""  # the host program it drives, if any
+    keep_env: tuple[str, ...] = ()  # variables whose stored value is kept as it is (it was never shown)
+    keep_args: bool = False  # the stored arguments are kept as they are (they were never revealed)
+    args_shown: tuple[str, ...] = ()  # the arguments as revealed; an argument left as revealed keeps its stored value
+
+
+@dataclass(frozen=True)
+class ServerEntry:
+    """A ``[servers.<name>]`` section as the interface shows it."""
+
+    name: str
+    transport: Transport
+    adapter: str  # a dedicated CSI adapter, or "generic-mcp" for every other server (ADR-0038)
+    command: str = ""
+    args: tuple[str, ...] = ()
+    env: dict[str, str] = field(default_factory=dict)
+    # names of values kept in the credential store, never their values: variables of a stdio server, request headers
+    # (such as Authorization) of a remote one
+    secret_env: tuple[str, ...] = ()
+    url: str = ""
+    headers: dict[str, str] = field(default_factory=dict)
+    toolsets: tuple[str, ...] = ()
+    program: str = ""
+    enabled: bool = True
+    third_party: bool = False
+    state: ConnState = ConnState.UNCHECKED
+    version: str = ""
+    checked_at: datetime | None = None
+    error: str = ""
+    tools: tuple[ServerTool, ...] = ()
+    fingerprint: str = ""  # of the tool list the last test read
+    pinned_fingerprint: str = ""  # what the profile pins; a run refuses a server whose fingerprint differs
+    # every toolset the server offers with its tool count, enabled or not (empty when the server does not group tools)
+    toolset_counts: tuple[tuple[str, int], ...] = ()
+    catalog_commit: str = ""  # the server repository commit the toolset catalog comes from (demo data)
+    test_note: str = ""  # why testing this server needs care, shown by its test button; "" when nothing is special
+    # Names of variables that hold a value the interface does not show (it may be a credential), and whether some
+    # arguments are hidden for the same reason; testable is false when the harness refuses to test the server.
+    env_set: tuple[str, ...] = ()
+    args_hidden: bool = False
+    arg_count: int = 0  # how many arguments the section holds, when their values are not carried here
+    testable: bool = True
+    # Secrets, tool declarations and the pinned fingerprint are reviewed edits to the server's profile, not settings:
+    # the page offers no control for them (the linked gateway; the demo keeps its own).
+    reviewed_edits_only: bool = False
+
+    @property
+    def drifted(self) -> bool:
+        return bool(self.fingerprint and self.pinned_fingerprint and self.fingerprint != self.pinned_fingerprint)
+
+
+@dataclass(frozen=True)
+class ServerStatus:
+    name: str
+    version: str
+    pinned: bool
+    reachable: bool | None  # None until doctor runs
+
+
+@dataclass(frozen=True)
+class InstalledProgram:
+    """An engineering program found on this computer."""
+
+    program: str  # ETABS, SAFE, SAP2000, Revit, AutoCAD, IDEA StatiCa
+    version: str
+    path: str
+    source: str  # "this computer" (read from the system) or "demo"
+    server: str = ""  # the MCP server that drives it, "" when none does
+    server_state: ConnState = ConnState.UNCHECKED
+    tested_live: bool = False  # ADR-0019: a version is supported only with a live acceptance record
+
+
+class ProviderKind(StrEnum):
+    """The API style a provider speaks. The provider itself is free: any base address, key and model."""
+
+    OPENAI_COMPATIBLE = "openai-compatible"  # chat completions: OpenAI, OpenRouter, a local server, any such endpoint
+    ANTHROPIC_COMPATIBLE = "anthropic-compatible"  # the Messages API style: Anthropic or any endpoint that speaks it
+    TYPESAFE = "typesafe"  # the Jev decision model through the TypeSafe API
+
+
+class ProviderRole(StrEnum):
+    """The two provider interfaces of ADR-0012: the decision model (tier 2) and the language model (tier 3)."""
+
+    DECISION = "decision"
+    LLM = "llm"
+
+
+ROLE_KINDS: dict[ProviderRole, tuple[ProviderKind, ...]] = {
+    ProviderRole.DECISION: (ProviderKind.OPENAI_COMPATIBLE, ProviderKind.ANTHROPIC_COMPATIBLE, ProviderKind.TYPESAFE),
+    ProviderRole.LLM: (ProviderKind.OPENAI_COMPATIBLE, ProviderKind.ANTHROPIC_COMPATIBLE),
+}
+
+# The one synthetic request a provider test sends, in the provider's API style (spec 0009 AC47 for the first)
+TEST_REQUESTS: dict[ProviderKind, str] = {
+    ProviderKind.OPENAI_COMPATIBLE: "POST {base}/chat/completions",
+    ProviderKind.ANTHROPIC_COMPATIBLE: "POST {base}/messages",
+    ProviderKind.TYPESAFE: "the TypeSafe decision call",
+}
+
+
+@dataclass(frozen=True)
+class ProviderDraft:
+    """A provider as typed by the engineer. Software settings only; the key goes to ``set_key``."""
+
+    name: str
+    kind: ProviderKind
+    base_url: str
+    model: str
+    model_version: str
+    request_timeout_ms: int | None = None  # spec 0009 section 4.2: required, no default
+    max_output_tokens: int | None = None  # required for a language model, no default
+    local: bool = False
+
+
+@dataclass(frozen=True)
+class ProviderView:
+    name: str
+    base_url: str
+    model: str
+    key_stored: bool
+    kind: ProviderKind = ProviderKind.OPENAI_COMPATIBLE
+    model_version: str = ""
+    request_timeout_ms: int | None = None
+    max_output_tokens: int | None = None
+    local: bool = False
+    state: ConnState = ConnState.UNCHECKED
+    error: str = ""  # a ProviderErrorCode value (spec 0009 section 4.3), never a remote text
+    latency_ms: int | None = None
+    checked_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class Evaluation:
+    """Latest evaluation of a decision point (12 section 6)."""
+
+    cases: int
+    agreement: float | None
+    eligible: bool
+    reasons: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class PointPolicy:
+    """The ``DecisionPolicy`` of one decision point (spec 0005 section 4.3) and its shadow release."""
+
+    point: str
+    title: str
+    workflow: str
+    model: bool = True
+    llm: bool = False
+    min_confidence: float = 0.85  # spec 0005 AC6, 12 section 3; bounds [0.85, 1.0]
+    timeout_ms_model: int = 1500  # 12 section 3
+    timeout_ms_llm: int = 20000  # 12 section 3
+    require_engineer: bool = False
+    released: str = ""  # the owner's written record when the point left shadow mode; "" while in shadow
+    evaluation: Evaluation | None = None
+
+    @property
+    def shadow(self) -> bool:
+        return not self.released
+
+
+@dataclass(frozen=True)
+class DecisionsView:
+    decision_provider: str  # the provider serving tier 2, "" when none
+    llm_provider: str  # the provider serving tier 3, "" when none
+    local_only: bool
+    phase: int  # 1: rules and the engineer decide, tiers 2 and 3 are not run (ADR-0025)
+    points: tuple[PointPolicy, ...]
+
+
+@dataclass(frozen=True)
+class Profile:
+    """The engineer who answers on this computer; the name signs approvals, inputs and sign-offs."""
+
+    name: str = ""
+    role: str = ""
+
+
+@dataclass(frozen=True)
+class SetupState:
+    """What the first-run guide checks: a provider that passed its test, a program found, a server connected."""
+
+    provider_ok: bool
+    programs_found: bool
+    server_ok: bool
+    done: bool  # the engineer finished or skipped the guide
+
+
+@dataclass(frozen=True)
+class DoctorRow:
+    area: str  # "workspace", "server", "provider", "program", "decisions", "skills"
+    name: str
+    state: str  # ok, warn, error, idle
+    detail: str = ""
+
+
+class NoticeKind(StrEnum):
+    """What a notification is about. Each kind can be turned off for desktop alerts; the list keeps them all."""
+
+    APPROVAL = "approval"
+    INPUT = "input"
+    SIGN_OFF = "sign_off"
+    RECONCILE = "reconcile"
+    RUN_FAILED = "run_failed"
+    RUN_DONE = "run_done"
+    SERVER_ERROR = "server_error"
+    BUDGET = "budget"  # model spend in the budget period reached the warning share of the limit
+
+
+@dataclass(frozen=True)
+class Notice:
+    """One notification: what happened, to which run or server (``subject``), and the page that answers it."""
+
+    notice_id: str
+    kind: NoticeKind
+    at: datetime
+    subject: str
+    link: str
+    read: bool = False
+
+
+@dataclass(frozen=True)
+class NotifyPrefs:
+    """Whether new notifications also show as desktop alerts, and for which kinds."""
+
+    desktop: bool = False
+    kinds: frozenset[NoticeKind] = frozenset(NoticeKind)
+
+
+@dataclass(frozen=True)
+class SettingsView:
+    workspace: str
+    config_path: str
+    engine_version: str
+    default_mode: PermissionMode
+    language: str
+    servers: tuple[ServerStatus, ...]
+    providers: tuple[ProviderView, ...]
+    recent_workspaces: tuple[str, ...] = ()
+    default_mode_raw: str = ""  # the harness default name the interface cannot offer; "" when it can show the default
+
+
+class LinkState(StrEnum):
+    """Whether the interface can reach the harness process."""
+
+    CONNECTED = "connected"
+    DISCONNECTED = "disconnected"
+
+
+@dataclass(frozen=True)
+class ConnectionView:
+    state: LinkState
+    since: datetime | None = None  # when the state last changed
+    detail: str = ""  # why it is disconnected, in the harness's words
+    offline: bool = False  # the engineer chose to work without the internet: only local providers and servers
+
+
+@dataclass(frozen=True)
+class Capabilities:
+    """Which server controls the gateway can honour; the screens offer only these."""
+
+    check_all_servers: bool
+    enable_servers: bool
+    remote_servers: bool
+
+
+@dataclass(frozen=True)
+class Component:
+    """One part of the platform with the version this interface knows of."""
+
+    name: str
+    version: str
+    commit: str = ""
+
+
+@dataclass(frozen=True)
+class AboutView:
+    app_version: str
+    engine_version: str
+    config_path: str
+    data_folder: str  # where runs, logs and the journal live
+    log_folder: str
+    components: tuple[Component, ...] = ()
+    update_note: str = ""  # how this copy gets updates; no automatic check (doc 14: no network unless asked)
+
+
+class GatewayError(Exception):
+    """A refused action, with a message the screen can show as is."""
+
+
+class HarnessGateway(Protocol):
+    """Everything the screens need from the harness. Implementations must not block the event loop for long."""
+
+    # reads
+    def workspace(self) -> str: ...
+    def workflows(self) -> Sequence[WorkflowOption]: ...
+    def runs(self) -> Sequence[RunSummary]: ...
+    def run(self, run_id: str) -> RunDetail | None: ...
+    def approval(self, request_id: str) -> ApprovalView | None: ...
+    def input_request(self, request_id: str) -> InputRequestView | None: ...
+    def audit(self, run_id: str | None = None) -> Sequence[AuditEntry]: ...
+    def settings(self) -> SettingsView: ...
+    def design_basis(self, workflow_id: str, template_id: str) -> Sequence[BasisSection]: ...
+    def report_html(self, run_id: str) -> str: ...
+    def previews(self, run_id: str | None = None) -> Sequence[PreviewSummary]: ...
+    def preview(self, preview_id: str) -> Preview | None: ...
+
+    # run setup and control (doc 14 section 4)
+    def start_run(
+        self,
+        workflow_id: str,
+        template_id: str,
+        model_file: str,
+        mode: PermissionMode,
+        basis: dict[str, str],
+        confirmed: Sequence[str],
+    ) -> str: ...
+    def run_modes(self) -> tuple[PermissionMode, ...]: ...  # the run modes start_run accepts; setup offers only these
+    def stop_modes(self) -> tuple[StopMode, ...]: ...  # what request_stop supports; the screen offers only these
+    def request_stop(self, run_id: str, mode: StopMode) -> None: ...
+    def resume(self, run_id: str) -> None: ...
+    def retry_step(self, run_id: str, step_id: str) -> None: ...
+    def take_over(self, run_id: str, step_id: str) -> None: ...
+
+    # answers from the engineer
+    def answer_approval(
+        self, request_id: str, *, shown_sha256: str, approve: bool, reason: str, engineer: str
+    ) -> None: ...
+    def answer_input(
+        self, request_id: str, values: dict[str, str], engineer: str, *, shown_sha256: str
+    ) -> None: ...  # shown_sha256: the hash of the request as the ask card showed it
+    def attach_file(self, request_id: str, field: str, name: str, data: bytes) -> None: ...  # into the run folder
+    def answer_reconcile(self, run_id: str, step_id: str, *, applied: bool, engineer: str) -> None: ...
+    def sign_off(
+        self, run_id: str, engineer: str, exceptions: dict[str, str], *, shown_sha256: str
+    ) -> None: ...  # shown_sha256: RunDetail.sign_off_sha256 as the sign-off page showed it
+
+    # settings
+    def set_default_mode(self, mode: PermissionMode) -> None: ...
+    def open_workspace(self, path: str) -> None: ...
+    def profile(self) -> Profile: ...
+    def save_profile(self, name: str, role: str) -> None: ...
+    def setup_state(self) -> SetupState: ...
+    def finish_setup(self) -> None: ...
+    def doctor(self) -> Sequence[DoctorRow]: ...
+
+    # MCP servers (connectors)
+    def servers(self) -> Sequence[ServerEntry]: ...
+    def server(self, name: str) -> ServerEntry | None: ...
+    def save_server(self, draft: ServerDraft, *, new: bool) -> None: ...
+    def remove_server(self, name: str) -> None: ...
+    def reveal_server_args(self, name: str) -> tuple[str, ...]: ...  # on request only; held by the open editor
+    def set_server_enabled(self, name: str, enabled: bool) -> None: ...
+    def set_server_secret(self, name: str, variable: str, value: str) -> None: ...
+    def delete_server_secret(self, name: str, variable: str) -> None: ...
+    def test_server(self, name: str) -> ServerEntry: ...
+    def declare_tool(self, name: str, tool: str, effect: ToolEffect, confirm: Confirm) -> None: ...
+    def set_server_toolsets(self, name: str, toolsets: Sequence[str]) -> None: ...  # core stays on
+    def pin_fingerprint(self, name: str) -> None: ...
+    def check_servers(self) -> Sequence[ServerStatus]: ...
+
+    # engineering programs on this computer
+    def programs(self) -> Sequence[InstalledProgram]: ...
+    def scan_programs(self) -> Sequence[InstalledProgram]: ...
+
+    # notifications
+    def notices(self) -> Sequence[Notice]: ...
+    def mark_read(self, notice_id: str | None = None) -> None: ...  # None marks every notification read
+    def notify_prefs(self) -> NotifyPrefs: ...
+    def set_notify_prefs(self, prefs: NotifyPrefs) -> None: ...
+
+    # model providers
+    def providers(self) -> Sequence[ProviderView]: ...
+    def save_provider(self, draft: ProviderDraft, *, new: bool) -> None: ...
+    def remove_provider(self, name: str) -> None: ...
+    def set_key(self, provider: str, key: str) -> None: ...
+    def delete_key(self, provider: str) -> None: ...
+    def test_provider(self, name: str) -> ProviderView: ...
+
+    # decision models (ADR-0012, spec 0005, spec 0009)
+    def decisions(self) -> DecisionsView: ...
+    def assign_role(self, role: ProviderRole, provider: str) -> None: ...
+    def set_local_only(self, local_only: bool) -> None: ...
+    def set_point_policy(self, policy: PointPolicy) -> None: ...
+    def release_point(self, point: str, record: str) -> None: ...
+    def return_to_shadow(self, point: str) -> None: ...
+
+    # engineering of a run: changes, results, checks and their calculations, programs, revisions, the agent's work
+    def run_engineering(self, run_id: str) -> RunEngineering: ...
+    def restore_revision(self, run_id: str, revision: int, engineer: str) -> None: ...  # D-2: the engineer's decision
+
+    # model usage and cost: tokens per call, priced by the engineer's own prices
+    def usage(self, since: datetime | None = None, run_id: str | None = None) -> Sequence[UsageRecord]: ...
+    def prices(self) -> Sequence[Price]: ...
+    def set_price(self, price: Price) -> None: ...
+    def clear_price(self, provider: str) -> None: ...
+    def budget(self) -> Budget: ...
+    def set_budget(self, budget: Budget) -> None: ...
+    def period_start(self, period: BudgetPeriod) -> datetime: ...  # the window ending now, by the gateway's clock
+
+    # the agent team: the leader is the language model role's provider; executors do the sub-tasks
+    def team(self) -> TeamView: ...
+    def set_team(self, preset: TeamPreset, executors: Sequence[str], *, review: bool) -> None: ...
+
+    # skills (docs/linking.md item 19): read in place, never installed by the interface
+    def skills(self) -> Sequence[SkillView]: ...
+    def skill(self, name: str) -> SkillView | None: ...
+    def skill_file(self, name: str, path: str) -> str: ...
+    def add_skill(self, kind: SkillSourceKind, location: str, data: bytes | None = None) -> Sequence[SkillView]: ...
+    def set_skill_enabled(self, name: str, enabled: bool) -> None: ...
+    def set_skill_links(self, name: str, workflows: Sequence[str], roles: Sequence[SkillRole]) -> None: ...
+    def remove_skill(self, name: str) -> None: ...
+    def validate_skill(self, name: str) -> SkillView: ...
+    def validate_skills(self) -> Sequence[SkillView]: ...
+    def skill_loads(self, run_id: str | None = None, skill: str | None = None) -> Sequence[SkillLoad]: ...
+
+    # ---- projects (doc 14 section 2: the active workspace) -----------------------------------------------------------
+    def projects(self) -> Sequence[ProjectView]: ...  # recently opened first
+    def project(self, project_id: str) -> ProjectView | None: ...
+    def active_project(self) -> ProjectView | None: ...
+    def create_project(self, name: str, folder: str) -> str: ...  # opens it
+    def open_project(self, project_id: str) -> None: ...
+    def link_project_file(self, project_id: str, path: str) -> None: ...  # the file stays where it is
+    def add_project_file(self, project_id: str, name: str, data: bytes) -> ProjectFile: ...  # copied into the folder
+    def unlink_project_file(self, project_id: str, path: str) -> None: ...  # the file stays on disk
+    def forget_project(self, project_id: str) -> None: ...  # off the list; the folder stays
+
+    def capabilities(self) -> Capabilities: ...
+
+    # ---- the link to the harness, settings files and this copy -------------------------------------------------------
+    def connection(self) -> ConnectionView: ...
+    def reconnect(self) -> ConnectionView: ...
+    def set_offline(self, offline: bool) -> None: ...
+    def export_settings(self) -> dict[str, object]: ...  # never a secret value or a key
+    def import_settings(self, data: dict[str, object]) -> Sequence[str]: ...  # what it changed, one line each
+    def about(self) -> AboutView: ...
