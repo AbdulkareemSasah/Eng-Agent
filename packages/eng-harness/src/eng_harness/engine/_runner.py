@@ -28,7 +28,7 @@ from eng_harness import __version__, errors
 from eng_harness._runlock import RunLock
 from eng_harness.block import Registry, WorkflowDef
 from eng_harness.ctx import BasisView
-from eng_harness.engine import _decide, _hostsafety, _hoststate, _inflight, _resources
+from eng_harness.engine import _decide, _hostsafety, _hoststate, _inflight, _promote, _resources
 from eng_harness.engine._ctx_impl import AttemptsExhausted, Ctx
 from eng_harness.engine._guard import block_code, engine_section
 from eng_harness.engine._steps import root_scope
@@ -342,7 +342,7 @@ class Engine:
         ports = self._ports
         rt = _inflight.Resume(
             self._runs / run_id, run_id, ports.tool, ports.inputs, self._store, self._clock, self._ids, self._producer,
-            writer, number, ports.host,
+            writer, number, ports.host, _promote.LocalFileOps(),
         )  # fmt: skip
         return rt, _hostsafety.Leases(rt)
 
