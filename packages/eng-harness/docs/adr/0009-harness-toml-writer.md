@@ -5,7 +5,9 @@ dependency, reversible)
 
 ## Context
 The desktop interface's setup pages change `harness.toml`: `[servers.<name>]`, `[providers.decision]`,
-`[providers.llm]`, `[decisions] local_only` and lane 18's `[model_servers]` (eng-ui `docs/linking.md` item 4). The
+`[providers.llm]`, `[decisions] local_only`, `[engine] engineer` and `default_mode`, and lane 18's `[model_servers]`
+(eng-ui `docs/linking.md` item 4). Writing `default_mode` grants nothing by itself: the command line takes it only
+when `--mode` is not given, the engine enforces the run's mode, and interface runs take their mode from ADR-0007. The
 harness reads the file with `tomllib`, which cannot write. Nothing in `uv.lock` writes TOML, and a runtime dependency
 needs an ADR and the owner (AGENTS.md A10).
 
