@@ -31,7 +31,7 @@ from eng_ui.engineering import (
     grand_total,
     totals,
 )
-from eng_ui.gateway import GatewayError, RunDetail
+from eng_ui.gateway import AuditEntry, GatewayError, RunDetail
 from eng_ui.screens._common import (
     badge,
     badge_column,
@@ -81,7 +81,7 @@ HANDOFF_ICONS = {
     HandoffKind.RESULT: "task_alt",
     HandoffKind.REVIEW: "fact_check",
 }
-TABS = ("overview", "changes", "results", "checks", "programs", "agent", "skills", "quantities", "usage")
+TABS = ("overview", "deliverables", "activity", "usage")
 
 
 def ratio_state(ratio: float | None) -> str:
@@ -1132,3 +1132,35 @@ def usage_panel(ctx: UiContext, run_id: str) -> None:
     section(ctx.tr("eng.usage.by_model"))
     usage_table(ctx, records, prices, "provider", ctx.tr("eng.col.provider"), "usage-by-provider")
     button(ctx.tr("eng.usage.all"), kind="ghost", icon="payments", small=True, on_click=go("/usage")).mark("usage-open")
+
+
+# ---- the run's audit entries ---------------------------------------------------------------------------------------
+def audit_panel(ctx: UiContext, entries: Sequence[AuditEntry]) -> None:
+    """This run's audit entries, as the gateway serves them (the audit screen's rows without its filters)."""
+    if not entries:
+        _empty(ctx, "audit.title")
+        return
+    rows: list[dict[str, object]] = [
+        {
+            "id": i,
+            "at": stamp(e.at),
+            "source": e.source,
+            "source_key": "idle" if e.source == "journal" else "info",
+            "kind": e.kind,
+            "text": e.text,
+        }
+        for i, e in enumerate(entries)
+    ]
+    grid = table(
+        [
+            ("at", ctx.tr("col.at")),
+            ("source", ctx.tr("col.source")),
+            ("kind", ctx.tr("col.kind_event")),
+            ("text", ctx.tr("col.text")),
+        ],
+        rows,
+        row_key="id",
+        mono_columns=("at", "kind"),
+        wrap_columns=("text",),
+    ).mark("run-audit")
+    badge_column(grid, "source")

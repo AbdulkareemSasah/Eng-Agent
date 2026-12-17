@@ -77,8 +77,10 @@ def test_sign_off_and_draft(stand: Stand) -> None:
 
 def test_sign_off_exception_items(stand: Stand) -> None:
     """AC22 (amendment B-544, B-670): design verdicts that are neither PASS nor NOT_APPLICABLE in two cycles give the
-    SIGN_OFF preview, after the outputs, one item `exc_<n>` per exception in stored order across the cycles, with the
-    page's label text `<subject.kind> <subject.id> <check_id> <status>` and no refs; the run is then signed."""
+    SIGN_OFF preview, after the outputs, the outcome and the verdict counts, one item `exc_<n>` per exception in
+    stored order across the cycles, with the page's label text `<subject.kind> <subject.id> <check_id> <status>`; each
+    exception carries the ref of its verdict (spec 0006 4.4.6 as amended by lane 22, decision 9: it had no refs); the
+    run is then signed."""
     seed_clean(stand)
     seed_results(stand, design={"steel": [{**CLEAN_STEEL[0], "ratio": 1.5}]})
 
@@ -93,6 +95,20 @@ def test_sign_off_exception_items(stand: Stand) -> None:
     assert outcome.status is RunStatus.COMPLETED, outcome
     results = stand.results("harness.host_design_verdicts")
     assert len(results) == 2
+    result_ids = [
+        e.payload.result.ref
+        for e in stand.events()
+        if isinstance(e.payload, ev.StepCompleted)
+        and e.payload.calc
+        and e.payload.calc.id == "harness.host_design_verdicts"
+        and e.payload.result is not None
+    ]
+    places = [
+        f"{rid}#/verdicts/{i}"
+        for rid, result in zip(result_ids, results, strict=True)
+        for i, v in enumerate(result["verdicts"])
+        if v["status"] not in ("PASS", "NOT_APPLICABLE")
+    ]
     exceptions = [
         f"{v['subject']['kind']} {v['subject']['id']} {v['check_id']} {v['status']}"
         for result in results
@@ -106,9 +122,15 @@ def test_sign_off_exception_items(stand: Stand) -> None:
     assert [i for i, _, _ in items] == list(request.items)
     outputs = [i for i in items if i[0].startswith("out_")]
     assert items[: len(outputs)] == outputs
-    assert [(i, label) for i, label, _ in items[len(outputs) :]] == [
-        (f"exc_{n}", text) for n, text in enumerate(exceptions, 1)
-    ]
-    assert all(not refs for _, _, refs in items[len(outputs) :])
+    stated, counts, *rest = items[len(outputs) :]
+    assert stated[0] == "outcome"
+    assert stated[1] == "Accepted after edit cycles: 2; the accepted revision is promoted over the original"
+    statuses = [v["status"] for result in results for v in result["verdicts"]]
+    expected = ", ".join(
+        f"{s} {statuses.count(s)}" for s in ("PASS", "FAIL", "NOT_APPLICABLE", "NEEDS_ENGINEER", "ERROR")
+    )
+    assert counts == ("verdict_counts", f"Verdicts by status: {expected}", [{"$ref": rid} for rid in result_ids])
+    assert [(i, label) for i, label, _ in rest] == [(f"exc_{n}", text) for n, text in enumerate(exceptions, 1)]
+    assert [refs for _, _, refs in rest] == [[{"$ref": place}] for place in places]  # host verdicts have no trace
     assert outcome.output is not None
     assert outcome.output.signed is True
