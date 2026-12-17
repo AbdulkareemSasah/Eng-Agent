@@ -644,6 +644,11 @@ Lane 15 choices (projects and setup):
   purpose) each turn and told to answer a request none covers in one plain sentence naming the nearest one; a
   proposal naming a workflow that is not shipped is dropped to an empty choice. Earlier facts come from the project
   memory and count as 'engineer, turn N' sources after compaction too. Instructions version agent-3.
+- Lane 22, checklist C3 (cancel): a cancel is the harness's one stop, at the run's next safe point: the running step
+  finishes, nothing is undone, and the run can be resumed or left. `request_stop(CANCEL)` no longer refuses; the run
+  screen keeps one button worded as that stop, not a second one doing the same. A terminal cancel is not built.
+- Lane 22, checklist C2 (dry run): stays refused, in both languages, pointing to Trial on a copy. Building it needs a
+  permission mode that writes nothing, which the night's rule leaves out.
 
 Lane 15, Arabic terms (one Arabic term per concept across every screen; the owner may change any of them):
 

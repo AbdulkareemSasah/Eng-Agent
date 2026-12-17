@@ -49,7 +49,6 @@ from eng_ui.gateway import (
     ProviderKind,
     ProviderRole,
     ServerDraft,
-    StopMode,
     ToolEffect,
     Transport,
 )
@@ -325,7 +324,6 @@ def test_a_change_to_the_file_since_it_was_read_is_refused(gw: LinkedGateway, ro
     [
         (lambda gw: gw.declare_tool("csi", "tool", ToolEffect.READ, Confirm.NEVER), "packaged and reviewed"),
         (lambda gw: gw.set_server_toolsets("csi", ("x",)), "has no toolsets setting"),
-        (lambda gw: gw.request_stop("run_x", StopMode.CANCEL), "cannot cancel"),
         (lambda gw: gw.release_point("point", "record"), "no decision point"),  # v1: a real point releases
     ],
 )
