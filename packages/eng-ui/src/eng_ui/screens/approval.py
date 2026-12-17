@@ -196,7 +196,8 @@ def sign_off(ctx: UiContext, run_id: str) -> None:
         return
     page_header(ctx.tr("run.sign_off"), ctx.tr("signoff.subtitle"), crumb=(detail.summary.title, f"/runs/{run_id}"))
     checks = detail.checks
-    exceptions = [c for c in checks if c.verdict is not Verdict.PASSED]
+    # the harness lists the sign-off's own exceptions (its exc_<n> items); a gateway without them uses its checks
+    exceptions = list(detail.sign_off_exceptions) or [c for c in checks if c.verdict is not Verdict.PASSED]
     with card():
         with ui.row().classes("w-full gap-10"):
             field_pair(ctx.tr("col.run"), detail.summary.title)

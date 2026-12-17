@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 import pytest
 from eng_harness import runs
@@ -187,3 +188,58 @@ def test_a_notice_names_its_run_and_its_title(tmp_path: Path) -> None:
     assert notice.link == f"/approvals/{detail.approvals[0]}"
     _approve_open(gw, run_id)
     _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
+
+
+def _sign_off_with_exceptions(gw: LinkedGateway, environ: dict[str, str]) -> Any:
+    """A sign-off request whose stored preview holds one output and two exceptions, as decision 9 builds it."""
+    from eng_contract.canonical import payload_sha256
+    from eng_contract.envelope import Provenance
+    from eng_harness.ports import ApprovalRequest
+    from pydantic import JsonValue
+
+    preview: dict[str, JsonValue] = {
+        "items": [
+            {"id": "out_0", "label": "Footing schedule", "refs": []},
+            {"id": "outcome", "label": "Review accepted", "refs": []},
+            {"id": "exc_1", "label": "footing F1 aci318_14.bearing FAIL", "refs": []},
+            {"id": "exc_2", "label": "footing F2 aci318_14.shear NEEDS_ENGINEER", "refs": []},
+        ],
+        "diff_ref": None,
+        "models": [],
+    }
+    store = runs.open_store(kit_services(), runs.open_workspace(environ))
+    producer = Provenance(tool="test/sign-off", tool_version="1", inputs={}, started_at="2026-01-01T00:00:00.000Z",
+                          duration_ms=0)  # fmt: skip
+    ref = store.put("harness.approval_preview/1", preview, producer).result_id
+    request = ApprovalRequest(
+        request_id="apr_sign", run_id="run_x", kind="sign_off", title="Sign off the footing design", preview_ref=ref,
+        shown_sha256=payload_sha256(preview), binding=(), items=("out_0", "outcome", "exc_1", "exc_2"),
+    )  # fmt: skip
+    gw._exchange.present_approval("run_x", request)
+    return request
+
+
+def test_a_sign_off_with_exceptions_needs_a_reason_for_each_and_keeps_the_verdicts(tmp_path: Path) -> None:
+    """Lane 22 (B1): the sign-off page lists the sign-off's own exceptions (its exc_<n> items, from the run's
+    results), each needs a written reason, and the answer accepts them with those reasons, bound to the shown hash."""
+    from eng_harness.ports import ApprovalAnswer
+
+    gw, environ = _gateway(tmp_path, [])
+    request = _sign_off_with_exceptions(gw, environ)
+    listed = gw._sign_off_exceptions(request)
+    assert [(c.check_id, c.title, c.verdict.value) for c in listed] == [
+        ("exc_1", "footing F1 aci318_14.bearing FAIL", "fail"),
+        ("exc_2", "footing F2 aci318_14.shear NEEDS_ENGINEER", "needs_engineer"),
+    ]
+    with pytest.raises(GatewayError, match="exc_2"):  # one reason missing: not signed
+        gw.sign_off("run_x", ENGINEER, {"exc_1": "checked by hand", "exc_2": "  "}, shown_sha256=request.shown_sha256)
+    with pytest.raises(GatewayError, match="not an exception"):
+        gw.sign_off("run_x", ENGINEER, {"out_0": "x", "exc_1": "a", "exc_2": "b"}, shown_sha256=request.shown_sha256)
+    assert "apr_sign" not in gw._exchange.answers
+    with pytest.raises(GatewayError):  # another hash than the one shown: refused
+        gw.sign_off("run_x", ENGINEER, {"exc_1": "a", "exc_2": "b"}, shown_sha256="0" * 64)
+    reasons = {"exc_1": "checked by hand", "exc_2": "temporary support, removed later"}
+    gw.sign_off("run_x", ENGINEER, reasons, shown_sha256=request.shown_sha256)
+    answer = gw._exchange.answers["apr_sign"]
+    assert isinstance(answer, ApprovalAnswer)
+    assert (answer.decision, answer.rejected_items, dict(answer.item_reasons)) == ("approve", (), reasons)

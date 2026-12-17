@@ -47,10 +47,13 @@ def answer_sha256(request: ApprovalRequest | InputRequest) -> str:
 def approval_answer(
     request: ApprovalRequest, *, shown_sha256: str, approve: bool, by: str, reason: str | None = None,
     rejected_items: Mapping[str, str] | None = None, acknowledged_unreleased: bool = False,
+    item_reasons: Mapping[str, str] | None = None,
 ) -> ApprovalAnswer:  # fmt: skip
     """The engineer's answer to an approval, checked as the page checks a posted form.
 
     `rejected_items` maps each item the engineer rejects to its own reason (an approval with some items rejected);
+    `item_reasons` maps an item the engineer accepts to their written reason, as a sign-off accepts each exception
+    (`exc_<n>`) with its own reason (spec 0006 4.4.6, Q24); the item stays accepted and nothing about it changes.
     a rejection of the whole request (`approve` false) needs `reason`. `by` is the engineer's name (trimmed, 1 to 100
     characters, no control character).
 
@@ -65,6 +68,8 @@ def approval_answer(
         "decision": "approve" if approve else "reject",
         "reason": reason or "",
     }
+    for item, text in (item_reasons or {}).items():
+        form[_answers.REASON + item] = text
     for item, text in (rejected_items or {}).items():
         form[_answers.REJECT + item], form[_answers.REASON + item] = "on", text
     if acknowledged_unreleased:
