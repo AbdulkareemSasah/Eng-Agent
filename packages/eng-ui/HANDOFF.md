@@ -625,6 +625,12 @@ Lane 15 choices (projects and setup):
   journal), with the first configured server among etabs-mcp/sasaah-csi-mcp (.edb) or safe-mcp (.fdb). It opens a
   model only when it is in `converse(..., open_models=...)`; otherwise the reply lists it in `to_open` and says it is
   listed but not opened. The thread shows one "Open" click per `to_open` entry and resends the turn with it confirmed.
+- Lane 22, the run's reply: `agent.run_reply(services, config, workspace, project_folder, run_id)` gives an
+  `AgentTurn` (turn id `run:<id>`) from the run's journal and stored results only: status, steps done and failed, the
+  harness's item counts of each stored result, each open request by title (Approve / Give data), the escalation.
+  With a model the model words it and the harness checks it as in `converse`; refused or no model gives fixed
+  sentences, with the reason in `note`. The language follows the engineer's last message (or `arabic=`). A worded
+  reply is kept per run state in `.eng/run_replies/<id>.json`, so a redraw does not call the model again.
 
 Lane 15, Arabic terms (one Arabic term per concept across every screen; the owner may change any of them):
 
