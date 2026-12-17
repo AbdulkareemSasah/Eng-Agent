@@ -52,6 +52,13 @@ async def user(linked: LinkedGateway) -> AsyncIterator[User]:
         yield simulated
 
 
+async def _answer_as(user: User, name: str) -> None:
+    """The page names who answers (the configured engineer); 'change' opens the field, as the engineer would."""
+    await user.should_see(f"Answering as {name}")
+    user.find(marker="engineer-change").click()
+    _set(user, "engineer", name)
+
+
 def _set(user: User, marker: str, value: object) -> None:
     element = user.find(marker=marker).elements.pop()
     assert isinstance(element, ValueElement)
@@ -165,8 +172,11 @@ async def test_a_whole_run_through_the_screens(user: User, linked: LinkedGateway
     detail = await _until(linked, run_id, lambda d: bool(d.approvals))
     await user.open(f"/runs/{run_id}")
     await user.should_see("Open approval")
+    await user.should_not_see(marker="step-seconds")  # the kit's steps take 0 ms: no '0 s' on a step row
     await user.open(f"/approvals/{detail.approvals[0]}")
-    _set(user, "engineer", ENGINEER)
+    await user.should_see(marker="approval-summary")  # what changes comes first
+    await user.should_see(marker="breadcrumb")
+    await _answer_as(user, ENGINEER)
     user.find("Approve").click()
     await user.should_see(marker="run-tabs")
 
@@ -179,11 +189,12 @@ async def test_a_whole_run_through_the_screens(user: User, linked: LinkedGateway
 
     await _until(linked, run_id, lambda d: d.awaiting_sign_off)
     await user.open(f"/runs/{run_id}/sign-off")
-    _set(user, "engineer", ENGINEER)
+    await _answer_as(user, ENGINEER)
     user.find(marker="sign").click()
 
     await _until(linked, run_id, lambda d: d.summary.state is RunState.DONE)
     await user.open(f"/runs/{run_id}")
+    await user.should_see(marker="run-tabs")  # a part not linked yet is left out or a neutral note, never broken
     # The usage tab (linked by lane 7) says the harness records no tokens, in words, never a counted zero
     await user.should_see("This harness does not record model tokens")
     await user.should_not_see("previews: not linked")  # never the raw method name

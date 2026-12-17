@@ -17,7 +17,7 @@ from nicegui import ui
 from eng_ui import applog, hosts, theme
 from eng_ui.context import UiContext
 from eng_ui.demo import DemoGateway
-from eng_ui.gateway import LinkState
+from eng_ui.gateway import ConnState, HarnessGateway, LinkState, RunSummary
 from eng_ui.gateways import DEFAULT_GATEWAY, GATEWAYS, GatewayUnavailableError, select_gateway
 from eng_ui.i18n import LANGS, Lang, direction
 from eng_ui.screens._common import (
@@ -30,6 +30,7 @@ from eng_ui.screens._common import (
     go,
     linked_or_note,
     note,
+    serves,
 )
 from eng_ui.screens.approval import approval, sign_off
 from eng_ui.screens.audit import audit
@@ -161,40 +162,113 @@ SCREENS: dict[str, Callable[..., None]] = {
     "/logs": logs_page,
     "/about": about_page,
 }
-ROUTES: dict[str, Callable[..., None]] = {path: guarded(builder, path) for path, builder in SCREENS.items()}
+_NAV = (  # level 1: what an engineer uses daily (label, path, icon); everything that configures is under Settings
+    ("nav.home", "/", "home"),
+    ("projects.title", "/projects", "folder_special"),
+    ("results.title", "/results", "photo_library"),
+)
+RECENT_RUNS = 8  # runs listed under the waiting ones in the side bar
 
-_NAV = (  # (group label, items)
+Probe = Callable[[HarnessGateway], object]
+# Settings: one entry at level 1, with its own inner menu (group label, ((label, path, icon, probe), ...)). A section
+# whose probe the gateway refuses as not linked yet is not listed; None means always listed.
+_SETTINGS: tuple[tuple[str, tuple[tuple[str, str, str, Probe | None], ...]], ...] = (
     (
-        "nav.work",
+        "settings.group.app",
         (
-            ("nav.home", "/", "home"),
-            ("projects.title", "/projects", "folder_special"),
-            ("results.title", "/results", "photo_library"),
-            ("workflows.title", "/workflows", "account_tree"),
-            ("nav.audit", "/audit", "history"),
-            ("usage.title", "/usage", "payments"),
+            ("settings.general", "/settings", "tune", None),
+            ("profile.title", "/profile", "badge", lambda gw: gw.profile()),
         ),
     ),
     (
-        "nav.setup",
+        "settings.group.connect",
         (
-            ("connectors.title", "/connectors", "dns"),
-            ("programs.title", "/programs", "apps"),
-            ("providers.title", "/providers", "hub"),
-            ("decisions.title", "/decisions", "alt_route"),
-            ("skills.title", "/skills", "school"),
-            ("nav.settings", "/settings", "tune"),
+            ("providers.title", "/providers", "hub", lambda gw: gw.providers()),
+            ("decisions.title", "/decisions", "alt_route", lambda gw: gw.decisions()),
+            ("connectors.title", "/connectors", "dns", lambda gw: gw.servers()),
+            ("programs.title", "/programs", "apps", lambda gw: gw.programs()),
         ),
     ),
     (
-        "nav.system",
+        "settings.group.work",
         (
-            ("eco.title", "/ecosystem", "lan"),
-            ("logs.title", "/logs", "receipt_long"),
-            ("about.title", "/about", "info"),
+            ("workflows.title", "/workflows", "account_tree", lambda gw: gw.workflows()),
+            ("skills.title", "/skills", "school", lambda gw: gw.skills()),
+        ),
+    ),
+    (
+        "settings.group.records",
+        (
+            ("usage.title", "/usage", "payments", lambda gw: gw.usage()),
+            ("nav.audit", "/audit", "history", lambda gw: gw.audit()),
+            ("logs.title", "/logs", "receipt_long", None),
+        ),
+    ),
+    (
+        "settings.group.care",
+        (
+            ("doctor.title", "/doctor", "health_and_safety", None),
+            ("eco.title", "/ecosystem", "lan", None),
+            ("about.title", "/about", "info", None),
         ),
     ),
 )
+SETTINGS_PATHS = tuple(path for _, items in _SETTINGS for _, path, _, _ in items)
+
+
+def _listed(ctx: UiContext, path: str, probe: Probe | None) -> bool:
+    if path not in ctx.served:
+        gw = ctx.gateway
+        ctx.served[path] = probe is None or serves(lambda: probe(gw))
+    return ctx.served[path]
+
+
+def in_settings(route: str) -> bool:
+    """True for a route that belongs to Settings (its own path, or a page under it such as `/connectors/{name}`)."""
+    path = route.split("?", 1)[0]
+    return any(path == p or path.startswith(p + "/") for p in SETTINGS_PATHS)
+
+
+def _settings_menu(ctx: UiContext, route: str) -> None:
+    """Settings' inner menu, at the start side of every Settings page."""
+    with ui.column().classes("eng-settings-nav gap-1").mark("settings-nav"):
+        ui.label(ctx.tr("nav.settings")).classes("eng-h2 q-mb-sm")
+        for group, items in _SETTINGS:
+            shown = [(k, p, i) for k, p, i, probe in items if _listed(ctx, p, probe)]
+            if not shown:
+                continue
+            ui.label(ctx.tr(group)).classes("eng-label eng-section")
+            for key, path, icon in shown:
+                active = route == path or route.startswith(path + "/")
+                with clickable(
+                    ui.element("div").classes("eng-nav" + (" is-active" if active else "")).mark(f"nav-{path}"),
+                    go(path),
+                ):
+                    ui.icon(icon)
+                    ui.label(ctx.tr(key)).classes("eng-body")
+
+
+def settings_page(builder: Callable[..., None], route: str) -> Callable[..., None]:
+    """A Settings section drawn beside Settings' inner menu."""
+
+    @functools.wraps(builder)
+    def page(**kwargs: object) -> None:
+        ctx = kwargs.get("ctx")
+        if not isinstance(ctx, UiContext):
+            builder(**kwargs)
+            return
+        with ui.row().classes("w-full no-wrap items-start gap-6"):
+            _settings_menu(ctx, route)
+            with ui.column().classes("col gap-0 eng-settings-body"):
+                builder(**kwargs)
+
+    return page
+
+
+ROUTES: dict[str, Callable[..., None]] = {
+    path: guarded(settings_page(builder, path) if in_settings(path) else builder, path)
+    for path, builder in SCREENS.items()
+}
 STATIC_URL = "/eng-static"
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -204,8 +278,37 @@ def _active(path: str, current: str) -> bool:
     return current == "/" if path == "/" else current.startswith(path)
 
 
-def _sidebar(ctx: UiContext, current: str, dark: ui.dark_mode) -> None:
-    """Start-side bar: brand, the one primary action, navigation, what waits on the engineer, servers, footer."""
+def _nav_item(ctx: UiContext, key: str, path: str, icon: str, *, active: bool, marker: str = "") -> None:
+    with clickable(
+        ui.element("div").classes("eng-nav" + (" is-active" if active else "")).mark(marker or f"nav-{path}"),
+        go(path),
+    ):
+        ui.icon(icon)
+        ui.label(ctx.tr(key)).classes("eng-body")
+
+
+def _run_item(ctx: UiContext, run: RunSummary, current: str) -> None:
+    """One run in the side bar: its title, and what waits on the engineer or its state."""
+    path = f"/runs/{run.run_id}"
+    with clickable(
+        ui.column()
+        .classes("eng-session w-full gap-1" + (" is-active" if _active(path, current) else ""))
+        .mark(f"session-{run.run_id}"),
+        go(path),
+    ):
+        ui.label(run.title).classes("eng-body ellipsis")
+        with ui.row().classes("items-center gap-2 no-wrap"):
+            if run.pending:
+                ui.element("span").classes("eng-dot is-waiting")
+                ui.label(ctx.tr("home.pending_count", n=run.pending)).classes("eng-small eng-muted")
+            else:
+                ui.element("span").classes(f"eng-dot is-{run.state.value}")
+                ui.label(ctx.tr(f"state.{run.state.value}")).classes("eng-small eng-muted")
+
+
+def _sidebar(ctx: UiContext, current: str) -> None:
+    """Start-side bar, as in the desktop agent apps: the one primary action, the few daily places, the runs (those
+    waiting on the engineer first), and one Settings entry at the foot. Everything that configures is in Settings."""
     gw = ctx.gateway
     with ui.row().classes("items-center no-wrap gap-2 q-mb-md"):
         ui.label("E").classes("eng-brand-mark eng-h2")
@@ -213,58 +316,31 @@ def _sidebar(ctx: UiContext, current: str, dark: ui.dark_mode) -> None:
             ui.label(ctx.tr("app.brand")).classes("eng-h2")
             ui.label(ctx.tr("app.title")).classes("eng-small eng-muted")
     button(ctx.tr("nav.new_run"), kind="primary", icon="add", on_click=go("/runs/new")).classes("w-full eng-new-run")
-    for group, items in _NAV:
-        ui.label(ctx.tr(group)).classes("eng-label eng-section")
-        with ui.column().classes("w-full gap-1"):
-            for key, path, icon in items:
-                with clickable(
-                    ui.element("div")
-                    .classes("eng-nav" + (" is-active" if _active(path, current) else ""))
-                    .mark(f"nav-{path}"),
-                    go(path),
-                ):
-                    ui.icon(icon)
-                    ui.label(ctx.tr(key)).classes("eng-body")
+    with ui.column().classes("w-full gap-1 q-mt-md"):
+        for key, path, icon in _NAV:
+            _nav_item(ctx, key, path, icon, active=_active(path, current) and not in_settings(current))
 
-    ui.label(ctx.tr("home.pending")).classes("eng-label eng-section")
-    waiting = [r for r in gw.runs() if r.pending]
-    if not waiting:
-        ui.label(ctx.tr("side.none_waiting")).classes("eng-small eng-subtle q-px-sm")
-    for r in waiting:
-        path = f"/runs/{r.run_id}"
-        with clickable(
-            ui.column()
-            .classes("eng-session w-full gap-1" + (" is-active" if _active(path, current) else ""))
-            .mark(f"session-{r.run_id}"),
-            go(path),
-        ):
-            ui.label(r.title).classes("eng-body ellipsis")
-            with ui.row().classes("items-center gap-2"):
-                ui.element("span").classes("eng-dot is-waiting")
-                ui.label(ctx.tr("home.pending_count", n=r.pending)).classes("eng-small eng-muted")
+    runs = list(gw.runs())
+    waiting = [r for r in runs if r.pending]
+    recent = [r for r in runs if not r.pending][:RECENT_RUNS]
+    with ui.column().classes("w-full gap-1 col eng-side-runs"):
+        if waiting:
+            ui.label(ctx.tr("home.pending")).classes("eng-label eng-section")
+            for r in waiting:
+                _run_item(ctx, r, current)
+        ui.label(ctx.tr("nav.recent")).classes("eng-label eng-section")
+        if not recent and not waiting:
+            ui.label(ctx.tr("nav.no_runs")).classes("eng-small eng-subtle q-px-sm")
+        for r in recent:
+            _run_item(ctx, r, current)
 
-    ui.space()
     ui.element("div").classes("eng-rule w-full")
-    with ui.row().classes("w-full items-center justify-between no-wrap"):
-        ui.switch(ctx.tr("settings.dark")).bind_value(dark, "value").bind_value(ctx, "dark").props("dense")
-
-        def switch_lang(value: object) -> None:
-            ctx.lang = value if value in LANGS else ctx.lang
-            ui.navigate.reload()
-
-        ui.toggle({"ar": "ع", "en": "EN"}, value=ctx.lang, on_change=lambda e: switch_lang(e.value)).props(
-            "dense no-caps unelevated toggle-color=none"
-        ).classes("eng-seg")
+    _nav_item(ctx, "nav.settings", "/settings", "settings", active=in_settings(current), marker="nav-settings")
     profile = linked_or_note(ctx, gw.profile)
     shown_name = profile.name if profile is not None and profile.name else ctx.tr("profile.unset")
-    with clickable(
-        ui.row()
-        .classes("eng-nav w-full items-center no-wrap q-mt-sm" + (" is-active" if _active("/profile", current) else ""))
-        .mark("nav-/profile"),
-        go("/profile"),
-    ):
-        ui.icon("badge")
-        ui.label(shown_name).classes("eng-body ellipsis col")
+    with ui.row().classes("w-full items-center no-wrap gap-2 q-px-sm q-mt-xs").mark("side-engineer"):
+        ui.icon("person").classes("eng-muted")
+        ui.label(shown_name).classes("eng-small eng-muted ellipsis col")
         if ctx.demo:
             badge(ctx.tr("demo.pill"), "waiting").tooltip(ctx.tr("demo.banner"))
 
@@ -279,9 +355,10 @@ def _project_switch(ctx: UiContext) -> None:
     switch.props["aria-label"] = ctx.tr("top.project", name=active.name) if active else ctx.tr("projects.none_open")
     with switch:
         ui.label(active.name if active else ctx.tr("projects.none_open")).classes("eng-body ellipsis q-mx-xs")
-        if active is not None:
-            ui.label(active.folder).classes("eng-mono eng-small eng-subtle ellipsis gt-sm").mark("top-workspace")
         with ui.menu().classes("eng-menu"):
+            if active is not None:  # the folder is detail: in the menu, not in the bar
+                ui.label(active.folder).classes("eng-mono eng-small eng-subtle q-px-md q-py-xs").mark("top-workspace")
+                ui.separator()
             for p in gw.projects()[:8]:
 
                 def pick(project_id: str = p.project_id) -> None:
@@ -293,10 +370,19 @@ def _project_switch(ctx: UiContext) -> None:
             ui.menu_item(ctx.tr("projects.all"), on_click=go("/projects")).mark("top-projects")
 
 
-def _top_bar(ctx: UiContext, refresh: Callable[[], object], unread: int, palette: Palette | None) -> None:
-    """The open project, search, and the state of every program's server and of the model roles (doc 14 section 2)."""
-    gw = ctx.gateway
+def _top_bar(
+    ctx: UiContext,
+    refresh: Callable[[], object],
+    unread: int,
+    palette: Palette | None,
+    toggle_side: Callable[[], object] | None = None,
+) -> None:
+    """The open project, search, one chip for the servers and model roles (doc 14 section 2), and the bell."""
     with ui.row().classes("eng-topbar w-full items-center wrap gap-3 q-mb-lg").mark("top-bar"):
+        if toggle_side is not None:
+            side = ui.button(icon="menu", on_click=toggle_side).props("flat round dense").classes("eng-muted")
+            side.props["aria-label"] = ctx.tr("top.side")
+            side.mark("top-side")
         _project_switch(ctx)
         if palette is not None:
             search_button = (
@@ -310,19 +396,7 @@ def _top_bar(ctx: UiContext, refresh: Callable[[], object], unread: int, palette
                 ui.label(ctx.tr("palette.open")).classes("eng-small q-mx-xs gt-sm")
                 ui.label("Ctrl+K").classes("eng-mono eng-kbd gt-sm")
         ui.space()
-        for entry in gw.servers():
-            if not entry.enabled:
-                continue
-            state = {"connected": "ok", "error": "error"}.get(entry.state.value, "idle")
-            with clickable(
-                ui.element("span").classes(f"eng-badge is-{state} cursor-pointer").mark(f"top-server-{entry.name}"),
-                go(f"/connectors/{entry.name}"),
-            ):
-                ui.element("span").classes("eng-dot")
-                ui.label(entry.program or entry.name).classes("eng-label")
-        roles = gw.decisions()
-        assigned = sum(1 for p in (roles.decision_provider, roles.llm_provider) if p)
-        badge(ctx.tr("top.roles", n=assigned), "info" if assigned else "idle").mark("top-roles")
+        _status_chip(ctx, refresh)
         bell = (
             ui.button(icon="notifications" if unread else "notifications_none", on_click=go("/notifications"))
             .props("flat round dense")
@@ -334,15 +408,58 @@ def _top_bar(ctx: UiContext, refresh: Callable[[], object], unread: int, palette
         with bell:
             if unread:
                 ui.badge(str(unread), color="negative").props("floating").mark("top-unread")
-
-        if gw.capabilities().check_all_servers:
-            check = button(ctx.tr("top.check"), kind="ghost", icon="network_check", small=True).mark("top-check")
-
-            async def run_check() -> None:
-                await act_busy(ctx, check, gw.check_servers, refresh)
-
-            check.on_click(run_check)
     _link_banner(ctx, refresh)
+
+
+def work_to_open(ctx: UiContext) -> str:
+    """Where the app opens, as the agent desktop apps do: the run waiting on the engineer, else the latest run, else
+    Home (an empty string)."""
+    runs = list(ctx.gateway.runs())
+    waiting = [r for r in runs if r.pending]
+    pick = waiting[0] if waiting else (runs[0] if runs else None)
+    return f"/runs/{pick.run_id}" if pick is not None else ""
+
+
+def _status_chip(ctx: UiContext, refresh: Callable[[], object]) -> None:
+    """One chip for the servers and the model roles; its menu lists each server, the roles and the check."""
+    gw = ctx.gateway
+    servers = [e for e in gw.servers() if e.enabled]
+    attention = sum(1 for e in servers if e.state is ConnState.ERROR)  # an unchecked server is not a fault
+    if not servers:
+        state, text = "idle", ctx.tr("top.status_none")
+    elif attention:
+        state, text = "warn", ctx.tr("top.status_attention", n=attention)
+    elif all(e.state is ConnState.CONNECTED for e in servers):
+        state, text = "ok", ctx.tr("top.status_ok")
+    else:
+        state, text = "idle", ctx.tr("top.status")
+    chip = ui.button().props("flat no-caps dense").classes("eng-status-chip").mark("top-status")
+    chip.props["aria-label"] = f"{ctx.tr('top.status')}: {text}"
+    with chip:
+        with ui.element("span").classes(f"eng-badge is-{state}"):
+            ui.element("span").classes("eng-dot")
+            ui.label(text).classes("eng-label")
+        with ui.menu().classes("eng-menu q-pa-sm"), ui.column().classes("gap-2 q-pa-xs"):
+            ui.label(ctx.tr("top.status")).classes("eng-label eng-muted")
+            for entry in servers:
+                dot = {"connected": "ok", "error": "error"}.get(entry.state.value, "idle")
+                with clickable(
+                    ui.element("span").classes(f"eng-badge is-{dot} cursor-pointer").mark(f"top-server-{entry.name}"),
+                    go(f"/connectors/{entry.name}"),
+                ):
+                    ui.element("span").classes("eng-dot")
+                    ui.label(entry.program or entry.name).classes("eng-label")
+            roles = gw.decisions()
+            assigned = sum(1 for p in (roles.decision_provider, roles.llm_provider) if p)
+            with clickable(ui.element("span").classes("cursor-pointer"), go("/decisions")):
+                badge(ctx.tr("top.roles", n=assigned), "info" if assigned else "idle").mark("top-roles")
+            if gw.capabilities().check_all_servers:
+                check = button(ctx.tr("top.check"), kind="ghost", icon="network_check", small=True).mark("top-check")
+
+                async def run_check() -> None:
+                    await act_busy(ctx, check, gw.check_servers, refresh)
+
+                check.on_click(run_check)
 
 
 def _link_banner(ctx: UiContext, refresh: Callable[[], object]) -> None:
@@ -384,19 +501,20 @@ def build_root(ctx: UiContext) -> Callable[[], None]:
         ui.add_head_html(VIEWER_SCRIPT)
         ui.add_css(theme.css())
         ui.colors(**theme.brand_colors())
-        dark = ui.dark_mode(ctx.dark)
+        ui.dark_mode(ctx.dark)
         ui.query("body").props(f"dir={direction(ctx.lang)}")
         router = ui.context.client.sub_pages_router
+        ctx.current_path = router.current_path
 
         @ui.refreshable
         def sidebar() -> None:
             with ui.column().classes("w-full h-full no-wrap gap-0 q-pa-md"):
-                _sidebar(ctx, router.current_path, dark)
+                _sidebar(ctx, router.current_path)
 
         with (
             ui.left_drawer(value=True, fixed=True, bordered=False)
-            .props(("side=right " if ctx.lang == "ar" else "") + "width=272 behavior=desktop")
-            .classes("eng-side q-pa-none")
+            .props("width=272 behavior=desktop")  # the start side: Quasar mirrors it to the right in Arabic
+            .classes("eng-side q-pa-none") as drawer
         ):
             sidebar()
 
@@ -410,9 +528,10 @@ def build_root(ctx: UiContext) -> Callable[[], None]:
 
         @ui.refreshable
         def top() -> None:
-            _top_bar(ctx, top.refresh, notifier.unread, palette)
+            _top_bar(ctx, top.refresh, notifier.unread, palette, drawer.toggle)
 
-        def follow_top(_path: str) -> None:
+        def follow_top(path: str) -> None:
+            ctx.current_path = path
             notifier.poll()  # a new notification shows on the next page, not only on the next timer tick
             top.refresh()
 
@@ -425,6 +544,11 @@ def build_root(ctx: UiContext) -> Callable[[], None]:
                     ui.icon("science").classes("text-base")
                     ui.label(ctx.tr("demo.banner")).classes("eng-label")
             ui.sub_pages(ROUTES, data={"ctx": ctx}).classes("w-full")
+        if ctx.open_on_work and router.current_path.split("?", 1)[0] == "/":
+            ctx.open_on_work = False  # only the first window opens on the work; Home stays reachable
+            target = work_to_open(ctx)
+            if target:
+                ui.navigate.to(target)
 
     return root
 
@@ -471,7 +595,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     except GatewayUnavailableError as exc:
         sys.stderr.write(f"eng-ui: {exc}\n")
         raise SystemExit(2) from None
-    ctx = UiContext(gateway=gateway, lang=lang, demo=isinstance(gateway, DemoGateway), dark=args.theme == "dark")
+    ctx = UiContext(
+        gateway=gateway, lang=lang, demo=isinstance(gateway, DemoGateway), dark=args.theme == "dark", open_on_work=True
+    )
     token = new_token()
     nicegui_app.add_middleware(LaunchTokenMiddleware, token=token)
     native = not args.browser and importlib.util.find_spec("webview") is not None

@@ -103,9 +103,7 @@ def _budget_card(ctx: UiContext, refresh: Callable[[], object]) -> None:
                 notify_ok(ctx)
                 refresh()
 
-            ui.button(ctx.tr("save"), on_click=save).props("unelevated no-caps").classes("eng-btn-primary").mark(
-                "budget-save"
-            )
+            button(ctx.tr("save"), kind="primary", icon="save", on_click=save).mark("budget-save")
         ui.label(ctx.tr("usage.limit_hint")).classes("eng-small eng-subtle")
 
 

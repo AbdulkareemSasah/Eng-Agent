@@ -5,7 +5,8 @@ into an ask card or an open panel is kept."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 
 from nicegui import ui
 
@@ -41,6 +42,7 @@ from eng_ui.screens._common import (
     notify_ok,
     page_header,
     section,
+    serves,
     stamp,
     state_badge,
     table,
@@ -51,6 +53,7 @@ from eng_ui.screens.run_engineering import (
     ACTOR_ICONS,
     TABS,
     agent_panel,
+    audit_panel,
     changes_panel,
     checks_panel,
     programs_panel,
@@ -157,6 +160,55 @@ def _requests(ctx: UiContext, detail: RunDetail) -> None:
         )
 
 
+def _waiting_cards(ctx: UiContext, detail: RunDetail, refresh: Callable[[], object]) -> None:
+    """What waits on the engineer, at the top of Overview: a data request keeps its own form here; an approval or
+    the sign-off shows its essentials and a secondary button to its page (the routes stay; the header's first
+    request button is the screen's one primary action)."""
+    gw = ctx.gateway
+    for request_id in detail.approvals:
+        try:
+            view = gw.approval(request_id)
+        except GatewayError:
+            view = None
+        with card(raised=True).classes("q-mb-md").mark(f"waiting-approval-{request_id}"):
+            ui.label(view.title if view is not None else ctx.tr("approval.title")).classes("eng-h2")
+            if view is not None and view.host_model:
+                mono(view.host_model, muted=True).classes("eng-small")
+            button(
+                ctx.tr("run.open_approval"),
+                kind="secondary",
+                icon="how_to_reg",
+                small=True,
+                on_click=go(f"/approvals/{request_id}"),
+            )
+    for request_id in detail.inputs:
+        with ui.column().classes("w-full gap-3 q-mb-md").mark(f"waiting-input-{request_id}"):
+            input_view = gw.input_request(request_id)
+            if input_view is not None:
+                ask_card(ctx, input_view, refresh, compact=True)
+    if detail.awaiting_sign_off:
+        passed = sum(1 for c in detail.checks if c.verdict is Verdict.PASSED)
+        with card(raised=True).classes("q-mb-md").mark("waiting-signoff"):
+            ui.label(ctx.tr("run.sign_off")).classes("eng-h2")
+            if detail.checks:
+                ui.label(ctx.tr("signoff.summary", passed=passed, total=len(detail.checks))).classes("eng-body")
+            button(
+                ctx.tr("run.sign_off"),
+                kind="secondary",
+                icon="draw",
+                small=True,
+                on_click=go(f"/runs/{detail.summary.run_id}/sign-off"),
+            )
+
+
+@contextmanager
+def _marked_section(ctx: UiContext, name: str, label_key: str = "") -> Iterator[None]:
+    """One stacked section of a consolidated tab, under its heading and its old ``tab-<name>`` marker."""
+    with ui.column().classes("w-full gap-3").mark(f"tab-{name}"):
+        section(ctx.tr(label_key or f"eng.tab.{name}"))
+        yield
+
+
 def _step_row(ctx: UiContext, run_id: str, live: bool, step: StepView, refresh: Callable[[], object]) -> None:
     gw = ctx.gateway
     icon, state_class = STEP_ICONS[step.state.value]
@@ -184,8 +236,8 @@ def _step_row(ctx: UiContext, run_id: str, live: bool, step: StepView, refresh: 
         with ui.row().classes("items-center gap-3 no-wrap"):
             if step.tier is not None:
                 badge(ctx.tr(f"tier.{step.tier.value}"), "idle")
-            if step.seconds is not None:
-                ui.label(f"{step.seconds:g} s").classes("eng-mono eng-muted")
+            if step.seconds:  # only a duration the harness gave; an instant step shows none
+                ui.label(ltr(f"{step.seconds:g} s")).classes("eng-mono eng-muted").mark("step-seconds")
             if step.state is StepState.FAILED:
                 button(
                     ctx.tr("run.retry"),
@@ -335,9 +387,11 @@ def run_view(ctx: UiContext, run_id: str) -> None:
         with card():
             with ui.row().classes("w-full items-center justify-between"):
                 ui.label(s.model_file).classes("eng-mono")
-                ui.label(ctx.tr("run.progress", done=done, total=total)).classes("eng-small eng-muted")
-            with ui.element("div").classes("eng-progress w-full"):
-                ui.element("div").style(f"width: {100 * done / total if total else 0:.0f}%")
+                if total:  # never '0 of 0 steps'
+                    ui.label(ctx.tr("run.progress", done=done, total=total)).classes("eng-small eng-muted")
+            if total:
+                with ui.element("div").classes("eng-progress w-full"):
+                    ui.element("div").style(f"width: {100 * done / total:.0f}%")
 
             if s.state is RunState.WAITING:
                 key = "run.waiting_note" if detail.approvals or detail.inputs else "run.sign_off_note"
@@ -362,6 +416,25 @@ def run_view(ctx: UiContext, run_id: str) -> None:
                         mono(team.provider_of(eng.active), muted=True).classes("eng-small")
 
         made: dict[str, ui.tab] = {}
+        # A tab shows only when the gateway serves something in it; a section whose part is not served is left out.
+        tab_probes: dict[str, Callable[[], object]] = {
+            "engineering": lambda: gw.run_engineering(run_id),
+            "skills": lambda: gw.skill_loads(run_id=run_id),
+            "usage": lambda: gw.usage(run_id=run_id),
+            "audit": lambda: gw.audit(run_id),
+            "previews": lambda: gw.previews(run_id),
+        }
+        for name, probe in tab_probes.items():
+            if f"tab:{name}" not in ctx.served:
+                ctx.served[f"tab:{name}"] = serves(probe)
+        is_served = {name: ctx.served[f"tab:{name}"] for name in tab_probes}
+        tab_visible = {
+            "overview": True,
+            "deliverables": is_served["engineering"] or is_served["previews"],
+            "activity": is_served["engineering"] or is_served["skills"] or is_served["audit"],
+            "usage": is_served["usage"],
+        }
+        hidden = {name for name, shown_tab in tab_visible.items() if not shown_tab}
 
         def keep(event: object) -> None:
             value = getattr(event, "value", None)  # a name from the page, the tab element when set from here
@@ -376,48 +449,58 @@ def run_view(ctx: UiContext, run_id: str) -> None:
             .mark("run-tabs") as tabs
         ):
             for name in TABS:
+                if name in hidden:
+                    continue
                 made[name] = ui.tab(name, label=ctx.tr(f"eng.tab.{name}")).mark(f"tab-{name}")
         opened = made.get(str(shown["tab"]), made["overview"])
         tabs.value = opened
         with ui.tab_panels(tabs, value=opened).classes("w-full eng-tab-panels"):
             with ui.tab_panel("overview").classes("q-px-none"):
                 _overview(ctx, run_id, detail, live, body.refresh)
-            with ui.tab_panel("changes").classes("q-px-none"):
-                panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
-                if panel_eng is not None:
-                    changes_panel(ctx, run_id, panel_eng)
-            with ui.tab_panel("results").classes("q-px-none"):
-                panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
-                if panel_eng is not None:
-                    results_panel(ctx, panel_eng)
-            with ui.tab_panel("checks").classes("q-px-none"):
-                panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
-                if panel_eng is not None:
-                    checks_panel(ctx, run_id, panel_eng)
-            with ui.tab_panel("programs").classes("q-px-none"):
-                panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
-                if panel_eng is not None:
-                    programs_panel(ctx, run_id, panel_eng, body.refresh)
-            with ui.tab_panel("agent").classes("q-px-none"):
-                panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
-                if panel_eng is not None:
-                    agent_panel(ctx, panel_eng)
-            with ui.tab_panel("skills").classes("q-px-none"):
-                run_skills_panel(ctx, run_id)
-            with ui.tab_panel("quantities").classes("q-px-none"):
-                panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
-                if panel_eng is not None:
-                    quantities_panel(ctx, panel_eng)
-            with ui.tab_panel("usage").classes("q-px-none"):
-                usage_panel(ctx, run_id)
+            if "deliverables" not in hidden:
+                with ui.tab_panel("deliverables").classes("q-px-none"):
+                    if is_served["engineering"]:
+                        panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
+                        if panel_eng is not None:
+                            with _marked_section(ctx, "changes"):
+                                changes_panel(ctx, run_id, panel_eng)
+                            with _marked_section(ctx, "results"):
+                                results_panel(ctx, panel_eng)
+                            with _marked_section(ctx, "checks"):
+                                checks_panel(ctx, run_id, panel_eng)
+                            with _marked_section(ctx, "quantities"):
+                                quantities_panel(ctx, panel_eng)
+                    if is_served["previews"]:
+                        previews = linked_or_note(ctx, lambda: gw.previews(run_id)) or ()
+                        if previews:
+                            with ui.column().classes("w-full gap-3").mark("tab-previews"):
+                                section(ctx.tr("run.previews"), ctx.tr("results.count", n=len(previews)))
+                                preview_cards(ctx, previews)
+            if "activity" not in hidden:
+                with ui.tab_panel("activity").classes("q-px-none"):
+                    if is_served["engineering"]:
+                        panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
+                        if panel_eng is not None:
+                            with _marked_section(ctx, "programs"):
+                                programs_panel(ctx, run_id, panel_eng, body.refresh)
+                            with _marked_section(ctx, "agent"):
+                                agent_panel(ctx, panel_eng)
+                    if is_served["skills"]:
+                        with _marked_section(ctx, "skills"):
+                            run_skills_panel(ctx, run_id)
+                    if is_served["audit"]:
+                        entries = linked_or_note(ctx, lambda: gw.audit(run_id))
+                        if entries is not None:
+                            with _marked_section(ctx, "audit", "audit.title"):
+                                audit_panel(ctx, entries)
+            if "usage" not in hidden:
+                with ui.tab_panel("usage").classes("q-px-none"):
+                    usage_panel(ctx, run_id)
 
     def _overview(ctx: UiContext, run_id: str, detail: RunDetail, live: bool, refresh: Callable[[], object]) -> None:
         s = detail.summary
+        _waiting_cards(ctx, detail, refresh)
         _goal(ctx, detail)
-        for request_id in detail.inputs:
-            view = gw.input_request(request_id)
-            if view is not None:
-                ask_card(ctx, view, refresh, compact=True)
         for question in detail.reconcile:
             _reconcile(ctx, run_id, question, refresh)
 
@@ -427,15 +510,13 @@ def run_view(ctx: UiContext, run_id: str) -> None:
                 for server in detail.servers:
                     badge(f"{server.name} · {server.adapter}", "info").mark(f"run-server-{server.name}")
 
-        section(ctx.tr("col.step"))
-        with card().classes("gap-0 q-py-sm"):
-            for step in detail.steps:
-                _step_row(ctx, run_id, live, step, refresh)
-
-        previews = linked_or_note(ctx, lambda: gw.previews(run_id))
-        if previews:
-            section(ctx.tr("run.previews"), ctx.tr("results.count", n=len(previews)))
-            preview_cards(ctx, previews)
+        if detail.steps:
+            section(ctx.tr("col.step"))
+            with card().classes("gap-0 q-py-sm"):
+                for step in detail.steps:
+                    _step_row(ctx, run_id, live, step, refresh)
+        else:  # no empty Step box: one line says what the run is doing
+            ui.label(ctx.tr(f"run.doing.{s.state.value}")).classes("eng-body eng-muted q-mt-md").mark("run-no-steps")
 
         if live or s.state is RunState.PAUSED:
             section(ctx.tr("run.controls"))
@@ -459,7 +540,7 @@ def run_view(ctx: UiContext, run_id: str) -> None:
                 else:
                     button(
                         ctx.tr("run.resume"),
-                        kind="primary",
+                        kind="secondary" if detail.reconcile else "primary",
                         icon="play_arrow",
                         on_click=lambda: act(ctx, lambda: gw.resume(run_id), refresh),
                     )

@@ -62,6 +62,8 @@ def run_setup(ctx: UiContext) -> None:
     flows = {w.workflow_id: w for w in gw.workflows()}
     first = ctx.next_workflow if ctx.next_workflow in flows else next(iter(flows), "")
     ctx.next_workflow = ""
+    first_model = ctx.next_model
+    ctx.next_model = ""
     values: dict[str, ValueElement[Any]] = {}
     confirmed: dict[str, ui.checkbox] = {}
 
@@ -125,7 +127,12 @@ def run_setup(ctx: UiContext) -> None:
     section(ctx.tr("setup.step_model"))
     with card().classes("max-w-3xl gap-4"):
         with ui.row().classes("w-full items-start no-wrap gap-2"):
-            model = ui.input(ctx.tr("setup.model")).props("outlined").classes("col eng-mono-input").mark("setup-model")
+            model = (
+                ui.input(ctx.tr("setup.model"), value=first_model)
+                .props("outlined")
+                .classes("col eng-mono-input")
+                .mark("setup-model")
+            )
             if ctx.pick_file is not None:
                 button(ctx.tr("setup.browse"), kind="secondary", icon="folder_open", on_click=_browse(ctx, model)).mark(
                     "setup-browse"

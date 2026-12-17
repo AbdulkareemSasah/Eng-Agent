@@ -167,7 +167,7 @@ async def test_audit_and_settings(user: User) -> None:
     assert any("apr-demo-1" in cell for cell in _table_cells(user))
     await user.open("/settings")
     await user.should_see("Workspace")
-    await user.should_see(marker="tile-/connectors")
+    await user.should_see(marker="nav-/connectors")  # Settings' own menu
 
 
 async def test_run_setup_starts_a_run(user: User, gateway: DemoGateway) -> None:
@@ -248,7 +248,7 @@ async def test_unknown_approval_and_input(user: User) -> None:
     await user.should_see("No open input request with this id")
 
 
-async def test_home_with_nothing_pending(user: User, gateway: DemoGateway) -> None:
+def _clear_pending(gateway: DemoGateway) -> None:
     view = gateway.approval("apr-demo-1")
     assert view is not None
     gateway.answer_approval("apr-demo-1", shown_sha256=view.shown_sha256, approve=False, reason="demo", engineer="e")
@@ -265,13 +265,52 @@ async def test_home_with_nothing_pending(user: User, gateway: DemoGateway) -> No
         shown_sha256=_sign_off_hash(gateway, "run-demo-2"),
     )
     gateway.answer_reconcile("run-demo-5", "s5", applied=True, engineer="e")
+
+
+async def test_home_with_nothing_pending(user: User, gateway: DemoGateway) -> None:
+    _clear_pending(gateway)
     await user.open("/")
     await user.should_see("Nothing waits on you")
 
 
-async def test_switch_to_arabic(user: User, ctx: UiContext) -> None:
+async def test_home_shows_the_new_run_card_when_nothing_waits(user: User, gateway: DemoGateway) -> None:
+    _clear_pending(gateway)
     await user.open("/")
-    user.find(ui.toggle).elements.pop().value = "ar"
+    await user.should_see(marker="home-new-run")
+    await user.should_see(marker="home-workflow")
+    await user.should_see(marker="home-model")
+    await user.should_see(marker="home-continue")
+    await user.should_not_see(marker="home-ask-inp-demo-1")  # no waiting card
+    await user.should_see(marker="home-runs")  # recent runs still show below
+
+
+async def test_home_new_run_carries_workflow_and_model_into_setup(
+    user: User, gateway: DemoGateway, ctx: UiContext
+) -> None:
+    _clear_pending(gateway)
+    active = gateway.active_project()
+    assert active is not None
+    expected_model = next(f.path for f in active.files if f.name == "demo-model.EDB")
+    await user.open("/")
+    set_value(user, "home-workflow", "column_design")
+    user.find(marker="home-model-file-demo-model.EDB").click()
+    await _settle()
+    user.find(marker="home-continue").click()
+    await _settle()
+    await user.should_see(marker="setup-workflow")
+    workflow = user.find(marker="setup-workflow").elements.pop()
+    model = user.find(marker="setup-model").elements.pop()
+    assert isinstance(workflow, ValueElement)
+    assert isinstance(model, ValueElement)
+    assert workflow.value == "column_design"
+    assert model.value == expected_model
+    assert ctx.next_workflow == ""  # read and cleared by run setup
+    assert ctx.next_model == ""
+
+
+async def test_switch_to_arabic(user: User, ctx: UiContext) -> None:
+    await user.open("/settings")  # language is a setting now, not in the side bar
+    user.find(kind=ui.toggle, marker="settings-lang").elements.pop().value = "ar"
     assert ctx.lang == "ar"
 
 
@@ -324,19 +363,32 @@ async def test_paused_run_says_so(user: User, gateway: DemoGateway, start: Calla
 async def test_sidebar_waiting_list_active_item_and_servers(user: User) -> None:
     await user.open("/audit")
     await user.should_see("Open requests: 2")  # the waiting run, in the sidebar
-    await user.should_see(marker="top-server-etabs-mcp")
-    assert "is-active" in _classes(user, marker="nav-/audit")
+    await user.should_see(marker="top-status")  # one chip for the servers and the model roles
+    assert "is-active" in _classes(user, marker="nav-/audit")  # Settings' own menu
+    assert "is-active" in _classes(user, marker="nav-settings")  # the side bar's one Settings entry
     assert "is-active" not in _classes(user, marker="nav-/")
     user.find(marker="session-run-demo-1").click()
     await user.should_see("The run waits on your decision to go on")
     assert "is-active" in _classes(user, marker="session-run-demo-1")
-    assert "is-active" not in _classes(user, marker="nav-/audit")
+    assert "is-active" not in _classes(user, marker="nav-settings")
+
+
+async def test_settings_hold_what_configures_and_the_side_bar_only_daily_places(user: User) -> None:
+    await user.open("/")
+    for path in ("/connectors", "/providers", "/decisions", "/programs", "/skills", "/usage", "/audit", "/about"):
+        await user.should_not_see(marker=f"nav-{path}")
+    for marker in ("nav-/", "nav-/projects", "nav-/results", "nav-settings"):
+        await user.should_see(marker=marker)
+    await user.open("/connectors")
+    await user.should_see(marker="settings-nav")
+    assert "is-active" in _classes(user, marker="nav-/connectors")
 
 
 async def test_theme_switch_changes_the_mode(user: User, ctx: UiContext) -> None:
     await user.open("/")
     assert ctx.dark
-    user.find(kind=ui.switch, content="Dark mode").elements.pop().value = False
+    await user.open("/settings")  # the theme is a setting now, not in the side bar
+    user.find(kind=ui.switch, marker="settings-dark").elements.pop().value = False
     assert not ctx.dark
 
 

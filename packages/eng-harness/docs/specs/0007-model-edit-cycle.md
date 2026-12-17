@@ -593,7 +593,7 @@ paths are stable (engine §4.3.1). Checks marked "engine" are enforced whatever 
 | 14 | `ctx.calc("harness.analysis_summary", ...)`, then D-3; per kind of `design.run`, steel before concrete: `ctx.calc("harness.host_design_verdicts", {"results", "kind", "basis"})`, then `ctx.calc("harness.design_summary", {"verdicts": <that kind's>, "frames": F.frames, "previous": <that kind's summary of cycle k-1>, "basis"})` (amendment B-544) | Invariant 3 |
 | 15 | `ctx.decide("edit_cycle_engineer_turn", EngineerTurn, TurnState(...), rules=(), policy=require_engineer)` | Invariant 4; the choice is on the page only (spec 0006 AC46) |
 | 16 | `ctx.approve(..., kind=PROMOTION)`, `ctx.promote(m, Promotion.FILE_COPY, approval)` | Always ask; binding with file hashes; original unchanged (`CONFLICT`) (engine §4.7) |
-| 17 | `ctx.approve(..., kind=SIGN_OFF)` with the outputs as preview items, then one item `exc_<n>` per exception (amendment B-544, below) | Always ask; `signed_off`; the page refuses exceptions without a reason (spec 0006 AC42) |
+| 17 | `ctx.approve(..., kind=SIGN_OFF)` with the outputs as preview items, then one item `exc_<n>` per exception (amendment B-544, below); the preview is built by `workflows._sign_off` with the outcome, the verdict counts and a ref per exception (spec 0006 §4.4.6, amendment lane 22) | Always ask; `signed_off`; the page refuses exceptions without a reason (spec 0006 AC42) |
 
 `X.frames` is the `model.frame_placements/1` reference of read `X` (likewise per read-set field). Each calc's basis
 paths (the spec 0003 §4.4 rows whose "Used by" names the calc's section: §4.7 for `harness.model_diff`, §4.8 for
@@ -617,8 +617,8 @@ spec 0003 §4.9 S5 (`FAIL`, `ERROR`, `NEEDS_ENGINEER`, `PASS`, `NOT_APPLICABLE`)
 **Step 17 exceptions.** An exception is a verdict whose status is neither `PASS` nor `NOT_APPLICABLE`, taken from the
 `harness.host_design_verdicts/1` results of every cycle of the run in the order the journal holds their steps, each
 result's verdicts in stored order, numbered `exc_1`, `exc_2`, ...: the rule of the sign-off page (spec 0006 §4.4.6),
-since no other result of this workflow is a verdict kind. Each item has no refs, so `signed_off.outputs` is unchanged
-(spec 0006 Q24). Decision: the block numbers them from the results it produced, in call order, which is the journal's
+since no other result of this workflow is a verdict kind. Each item carries the ref of its verdict's trace (amendment
+lane 22, spec 0006 §4.4.6; it was "no refs" under Q24). Decision: the block numbers them from the results it produced, in call order, which is the journal's
 order, because a block cannot read the journal. **[amended: B-670]** The verdict results reach the sign-off through the workflow body:
 `run_and_summarize` returns the refs of the `harness.host_design_verdicts/1` results it produced (only a cycle whose D-3
 continued has them), the workflow collects them across cycles in call order and passes them to `sign_off_run`, which

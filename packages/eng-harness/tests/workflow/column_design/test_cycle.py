@@ -296,6 +296,44 @@ def test_design_record(column_stand: ColumnStand) -> None:
     assert record_at < signoff_at
 
 
+def test_sign_off_shows_the_outcome_and_the_verdict_counts(column_stand: ColumnStand) -> None:
+    """Lane 22, decision 9 (spec 0006 4.4.6): the ETABS stage signs off through the edit cycle's `finish`, so its
+    preview holds the outputs, the outcome and the counts of the run's stored design verdicts."""
+    outcome = run_design(
+        column_stand,
+        DesignScript(
+            frames=[FAILING],
+            layouts=[LAYOUT, LAYOUT_BIG],
+            turns=["revise", "accept"],
+            proposals=[[rect_proposal(FAILING, 650.0)]],
+            member_choices=[["change_section"]],
+        ),
+    )
+    assert outcome.status is RunStatus.COMPLETED, outcome
+    (requested,) = [
+        event.payload
+        for event in column_stand.events()
+        if isinstance(event.payload, ev.ApprovalRequested) and event.payload.kind == "sign_off"
+    ]
+    preview: dict[str, Any] = dict(column_stand.store.payload(requested.preview_ref))
+    items = {item["id"]: item for item in preview["items"]}
+    assert [key for key in items if key.startswith("out_")] == ["out_0", "out_1", "out_2"]
+    assert (
+        items["outcome"]["label"]
+        == "Accepted after edit cycles: 2; the accepted revision is promoted over the original"
+    )
+    verdicts = calc_results(column_stand, "harness.host_design_verdicts")
+    assert items["verdict_counts"]["refs"] == [{"$ref": result.ref} for result in verdicts]
+    statuses = [v["status"] for result in verdicts for v in column_stand.store.payload(result.ref)["verdicts"]]
+    counted = ", ".join(
+        f"{s} {statuses.count(s)}" for s in ("PASS", "FAIL", "NOT_APPLICABLE", "NEEDS_ENGINEER", "ERROR")
+    )
+    assert items["verdict_counts"]["label"] == f"Verdicts by status: {counted}"
+    exceptions = [key for key in items if key.startswith("exc_")]
+    assert len(exceptions) == sum(status not in ("PASS", "NOT_APPLICABLE") for status in statuses)
+    assert all(len(items[key]["refs"]) == 1 for key in exceptions)
+
+
 def _snapshot_name(stand: ColumnStand) -> str:
     """The saved_file name of the last snapshot save in the journal (the acceptance snapshot)."""
     paths = {

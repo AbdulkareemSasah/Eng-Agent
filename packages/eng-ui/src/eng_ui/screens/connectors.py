@@ -632,7 +632,7 @@ def connector(ctx: UiContext, name: str) -> None:
                 if not entry.reviewed_edits_only:
                     button(
                         ctx.tr("server.pin"),
-                        kind="primary",
+                        kind="secondary",
                         icon="push_pin",
                         on_click=lambda: act(ctx, lambda: gw.pin_fingerprint(name), body.refresh),
                     ).mark("server-pin")

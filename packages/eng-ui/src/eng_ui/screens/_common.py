@@ -1,8 +1,9 @@
 """Building blocks shared by the screens, each one styled by the identity rules in ``eng_ui.theme``.
 
-Buttons come in four kinds: ``primary`` (coral, the one action that moves the work on), ``secondary`` (neutral),
-``ghost`` (blue text, a link-like action) and ``danger`` (outlined, the action that rejects or stops). A state is
-always a dot or an icon plus its word, never color alone.
+Buttons come in five kinds: ``primary`` (coral, the one action that moves the work on), ``secondary`` (neutral),
+``ghost`` (blue text, a link-like action), ``danger`` (outlined, the action that rejects or stops) and
+``danger-outline`` (the same danger outline, for a rejection beside a primary action). A state is always a dot or
+an icon plus its word, never color alone.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from eng_ui.not_linked import NOT_LINKED
 
 _log = applog.logger("screens")
 
-ButtonKind = Literal["primary", "secondary", "ghost", "danger"]
+ButtonKind = Literal["primary", "secondary", "ghost", "danger", "danger-outline"]
 
 STEP_ICONS = {  # step state -> (icon, state class); the step's word stays beside the icon
     "done": ("check_circle", "is-done"),
@@ -42,9 +43,22 @@ def go(path: str) -> Callable[[], None]:
     return open_path
 
 
-def page_header(title: str, subtitle: str = "", *, back: tuple[str, str] | None = None) -> ui.row:
-    """Title row of a screen; the returned row's end holds the screen's actions."""
-    if back is not None:
+def page_header(
+    title: str,
+    subtitle: str = "",
+    *,
+    back: tuple[str, str] | None = None,
+    crumb: tuple[str, str] | None = None,
+) -> ui.row:
+    """Title row of a screen; the returned row's end holds the screen's actions. `crumb` (a parent's title and path)
+    draws a breadcrumb 'parent > title' in place of a Back button, for the pages inside one run."""
+    if crumb is not None:
+        parent, path = crumb
+        with ui.row().classes("items-center gap-1 q-mb-sm eng-small").mark("breadcrumb"):
+            ui.link(parent, path).classes("eng-muted")
+            ui.icon("chevron_right").classes("eng-subtle")
+            ui.label(title).classes("eng-muted")
+    elif back is not None:
         label, path = back
         button(label, kind="ghost", icon="arrow_back", small=True, on_click=go(path)).classes("eng-back q-mb-sm")
     row = ui.row().classes("w-full items-start justify-between no-wrap gap-4 q-mb-lg")
@@ -53,6 +67,16 @@ def page_header(title: str, subtitle: str = "", *, back: tuple[str, str] | None 
         if subtitle:
             ui.label(subtitle).classes("eng-body eng-muted")
     return row
+
+
+def run_crumb(ctx: UiContext, run_id: str) -> tuple[str, str]:
+    """The run's title and page, for the breadcrumb of a page inside it (the run's own words, else 'Run')."""
+    try:
+        detail = ctx.gateway.run(run_id)
+    except GatewayError:
+        detail = None
+    title = detail.summary.title if detail is not None and detail.summary.title else ctx.tr("run.title")
+    return title, f"/runs/{run_id}"
 
 
 def section(title: str, hint: str = "") -> None:
@@ -298,6 +322,17 @@ async def act_busy(
 def is_not_linked(exc: BaseException) -> bool:
     """True when a whole-screen failure is only a part the harness does not serve yet."""
     return isinstance(exc, GatewayError) and str(exc).endswith(NOT_LINKED)
+
+
+def serves(call: Callable[[], object]) -> bool:
+    """False only when the gateway answers that this part is not linked to the harness yet. A menu entry or a tab
+    that would open on nothing but that note is left out; any other answer, an error included, keeps it, so a real
+    fault still shows on its own screen."""
+    try:
+        call()
+    except Exception as exc:  # only the not-linked refusal hides a part; the screen shows any other failure
+        return not is_not_linked(exc)
+    return True
 
 
 def failure(ctx: UiContext, exc: BaseException, retry: Callable[[], object] | None = None, *, what: str = "") -> None:
