@@ -43,6 +43,7 @@ from eng_ui.screens._common import (
     notify_ok,
     page_header,
     reconcile_title,
+    remember_name,
     run_title,
     section,
     serves,
@@ -340,7 +341,7 @@ def reconcile_card(ctx: UiContext, run_id: str, q: ReconcileQuestion, refresh: C
             except GatewayError as exc:
                 notify_error(str(exc))
                 return
-            ctx.engineer = str(engineer.value or "").strip()
+            remember_name(ctx, str(engineer.value or ""))
             notify_ok(ctx)
             refresh()
 

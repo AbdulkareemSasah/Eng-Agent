@@ -247,6 +247,11 @@ class ServerManager:
         live = self._roles[server, role].live
         return None if live is None else live.client.server_info
 
+    def role_started_at(self, server: str, role: str) -> str | None:
+        """Return the start time of the role's server process, or None when it is not running."""
+        live = self._roles[server, role].live
+        return None if live is None else live.launched.started_at
+
     async def list_tools(self, server: str, role: str) -> list[types.Tool]:
         """Read the complete tool list, every page, never from a cache."""
 

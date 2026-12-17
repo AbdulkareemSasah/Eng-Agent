@@ -197,6 +197,15 @@ the owner may reverse it.
 
 ## Decided for v1, owner may change
 
+- SAFE first bind (lane 18, night item 2): a run's SAFE host port opens the run's known `.FDB` on the instance it
+  launched the first time the model is located (spec 0017 AC6: runs open files only on instances they launched); a
+  bound instance that died is never reopened implicitly. Found by the footing walk over the fake server processes.
+- SAFE launch adoption (lane 18): when the server already started its SAFE before the run's first launch, the run
+  adopts the instance the server names only if it started at or after that server process; an instance the engineer
+  opened by hand before is refused as before (CONFLICT). Unproven on a real SAFE: only the owner's machine shows it.
+- Footing walk (lane 18): `packages/eng-harness/tests/fakes/footing_walk.py` writes the walk's harness.toml with
+  `[servers.etabs_mcp]`/`[servers.safe_mcp]` sections for the synthetic fakes (wiring agreed with lane 22); synthetic
+  test inputs only, never a project's values; `tests/fakes/README-footing-walk.md` says how to open it in the app.
 - Layout (owner's order of 2026-12-17, like the agent desktop apps): the side bar holds New run, Home, Projects,
   Results, the runs (waiting ones first) and one Settings entry; everything that configures is a section of Settings
   (`_SETTINGS` in `app.py`, a section the gateway refuses as not linked is not listed); anything about one run is
@@ -532,6 +541,9 @@ Quantities, alternatives, Revit warnings, SAFE settlement and the tool-call oplo
 
 Lane 24, the reply in the thread (`screens/thread_cards.py`):
 
+- A name changed through "change" on a card signs that answer and is saved to the profile (`save_profile`, keeping
+  the profile's role), so the side bar and the next card show the same name. A gateway without a profile keeps it
+  for the session only; a refused save is logged, and the answer already given stands.
 - A long conversation says so: each turn carries `compacted`, the number of earlier turns the project memory holds as
   one line each (the harness's own count, `AgentTurn.compacted`), and the reply shows one quiet line saying the
   stated facts and decisions are kept exactly. No line while nothing is shortened.

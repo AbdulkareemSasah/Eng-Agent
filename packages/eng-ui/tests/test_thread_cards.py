@@ -304,3 +304,20 @@ async def test_one_string_given_as_title_reason_and_label_is_said_once(gateway: 
         texts = [e.text for e in card.descendants() if isinstance(e, ui.label)]
         assert texts.count(said) == 1
         await user.should_see(marker="ask-inp-turn-turn-accept")  # the choice itself is still offered
+
+
+async def test_a_name_changed_on_a_card_is_saved_to_the_profile(gateway: DemoGateway) -> None:
+    """The name typed through 'change' on a card signs the answer and becomes the profile's, so the side bar and the
+    next card agree."""
+    run_id = _first(gateway, lambda r: bool((d := gateway.run(r)) and d.approvals))
+    detail = gateway.run(run_id)
+    assert detail is not None
+    request_id = detail.approvals[0]
+    async for user in _thread(gateway, run_id):
+        user.find(marker="engineer-change").click()
+        field = user.find(marker="engineer").elements.pop()
+        assert isinstance(field, ui.input)
+        field.value = "م. عبدالكريم"
+        user.find(marker=f"approve-{request_id}").click()
+        await user.should_not_see(marker=f"thread-approval-{request_id}")
+    assert gateway.profile().name == "م. عبدالكريم"

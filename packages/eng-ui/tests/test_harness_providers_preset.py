@@ -9,8 +9,7 @@ from types import SimpleNamespace
 
 import httpx2
 import pytest
-from eng_harness import providers as eng_providers
-from eng_harness import runs
+from eng_harness import providers, runs
 from eng_harness.providers._llm import build_llm_provider
 from eng_harness.testing import write_kit_config
 from nicegui.testing.user import User
@@ -228,7 +227,7 @@ async def test_providers_new_preset_flow_on_screen(tmp_path: Path, monkeypatch: 
         checked.append("llm")
         return [SimpleNamespace(tier="llm", passed=True, status="ok")]
 
-    monkeypatch.setattr(eng_providers, "check_providers", check_providers)
+    monkeypatch.setattr(providers, "check_providers", check_providers)  # the module harness_link calls
     services = runs.production_services()
     async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en", demo=False))) as user:
         await user.open("/providers/new")
