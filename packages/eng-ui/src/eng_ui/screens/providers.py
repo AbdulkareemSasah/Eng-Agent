@@ -23,6 +23,7 @@ from eng_ui.gateway import (
     ProviderPreset,
     ProviderView,
 )
+from eng_ui.i18n import LABELS
 from eng_ui.screens._common import (
     act,
     badge,
@@ -199,7 +200,7 @@ def _form(ctx: UiContext, p: ProviderView | None) -> None:
             try:
                 gw.save_provider(draft, new=new)
             except GatewayError as exc:
-                notify_error(str(exc))
+                notify_error(_error_words(ctx, exc))
                 return
             notify_ok(ctx)
             ui.navigate.to(f"/providers/{draft.name.strip()}")
@@ -306,7 +307,7 @@ def provider(ctx: UiContext, name: str) -> None:
                     try:
                         gw.set_key(name, str(key.value or ""))
                     except GatewayError as exc:
-                        notify_error(str(exc))
+                        notify_error(_error_words(ctx, exc))
                         return
                     key.value = ""
                     notify_ok(ctx)
@@ -374,7 +375,7 @@ def _price_card(ctx: UiContext, p: ProviderView, refresh: Callable[[], object]) 
                         )
                     )
                 except GatewayError as exc:
-                    notify_error(str(exc))
+                    notify_error(_error_words(ctx, exc))
                     return
                 notify_ok(ctx)
                 refresh()
@@ -402,6 +403,18 @@ def _price_card(ctx: UiContext, p: ProviderView, refresh: Callable[[], object]) 
                 )
             ).classes("eng-small eng-muted").mark("price-used")
         button(ctx.tr("usage.title"), kind="ghost", small=True, icon="payments", on_click=go("/usage"))
+
+
+def _error_words(ctx: UiContext, exc: Exception) -> str:
+    """A provider error code from the harness (e.g. ``credential_store``) in the engineer's words; other text as is."""
+    text = str(exc).strip()
+    key = f"perr.{text}"
+    return ctx.tr(key) if key in LABELS else text
+
+
+PRESET_REPLY_TOKENS = 8192
+"""A ready-made provider is the conversation's language model, so it always names a reply limit: the model list's own,
+else this one (decided for v1); without one it would take the decision role, which the preset styles do not build."""
 
 
 def _preset_flow(
@@ -433,7 +446,7 @@ def _preset_flow(
                 state["models"] = tuple(gw.list_provider_models(preset.name))
                 state["tested"] = True
             except GatewayError as exc:
-                notify_error(str(exc))
+                notify_error(_error_words(ctx, exc))
                 return
             refresh()
 
@@ -442,7 +455,7 @@ def _preset_flow(
                 state["models"] = tuple(gw.list_provider_models(preset.name, refresh=True))
                 state["tested"] = True
             except GatewayError as exc:
-                notify_error(str(exc))
+                notify_error(_error_words(ctx, exc))
                 return
             refresh()
 
@@ -501,7 +514,7 @@ def _preset_flow(
         tokens_input = (
             ui.number(
                 ctx.tr("provider.tokens"),
-                value=None if chosen is None else chosen.max_output_tokens,
+                value=None if chosen is None else (chosen.max_output_tokens or PRESET_REPLY_TOKENS),
                 min=1,
                 step=1,
                 format="%.0f",
@@ -524,13 +537,13 @@ def _preset_flow(
                 model=picked.id,
                 model_version=(picked.created or picked.id)[:40],
                 request_timeout_ms=preset.request_timeout_ms,
-                max_output_tokens=_int(tokens_input.value) or picked.max_output_tokens,
+                max_output_tokens=_int(tokens_input.value) or picked.max_output_tokens or PRESET_REPLY_TOKENS,
                 reasoning_effort=str(level_select.value or "").strip() or None,
             )
             try:
                 gw.save_provider(draft, new=True)
             except GatewayError as exc:
-                notify_error(str(exc))
+                notify_error(_error_words(ctx, exc))
                 return
             notify_ok(ctx)
             ui.navigate.to(f"/providers/{preset.name}")
