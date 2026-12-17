@@ -215,7 +215,7 @@ def _step_row(ctx: UiContext, run_id: str, live: bool, step: StepView, refresh: 
         ui.icon(icon).classes(f"{state_class} text-xl q-mt-xs")
         with ui.column().classes("gap-1 col"):
             with ui.row().classes("items-center gap-2"):
-                ui.label(step.title).classes("eng-body text-weight-bold").mark("step-title")
+                ui.label(step_name(ctx, step)).classes("eng-body text-weight-bold").mark("step-title")
                 ui.label(ctx.tr(f"state.{step.state.value}")).classes(f"eng-small {state_class}")
                 if step.server:
                     ui.label(step.server).classes("eng-small eng-muted").mark("step-server")
@@ -227,7 +227,7 @@ def _step_row(ctx: UiContext, run_id: str, live: bool, step: StepView, refresh: 
                     ui.label(warning).classes("eng-small")
             if step.thoughts:
                 _thoughts(ctx, step)
-            if step.inputs or step.result or step.checks:
+            if step.inputs or step.result or step.checks or step_name(ctx, step) != step.title:
                 with (
                     ui.expansion(ctx.tr("run.details")).classes("w-full eng-expansion").mark(f"details-{step.step_id}")
                 ):
@@ -257,8 +257,18 @@ def _step_row(ctx: UiContext, run_id: str, live: bool, step: StepView, refresh: 
 VERDICT_STATE = {Verdict.PASSED: "ok", Verdict.FAILED: "error", Verdict.NEEDS_ENGINEER: "waiting"}
 
 
+def step_name(ctx: UiContext, step: StepView) -> str:
+    """The workflow's title of the step in the interface's language, else in the other one, else its identifier."""
+    first, second = (step.title_ar, step.title_en) if ctx.lang == "ar" else (step.title_en, step.title_ar)
+    return first or second or step.title
+
+
 def _step_detail(ctx: UiContext, step: StepView) -> None:
-    """What the step read (result references), what it produced, and its verdict table."""
+    """The step's identifier when a title is shown, what it read (result references), produced, and its checks."""
+    if step_name(ctx, step) != step.title:
+        with ui.row().classes("items-center gap-2"):
+            ui.label(ctx.tr("run.step_id")).classes("eng-label eng-muted")
+            mono(step.title).classes("eng-ref").mark("step-id")
     if step.inputs:
         with ui.row().classes("items-center gap-2"):
             ui.label(ctx.tr("run.inputs")).classes("eng-label eng-muted")
