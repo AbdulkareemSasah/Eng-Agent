@@ -41,6 +41,7 @@ from eng_ui.screens._common import (
     notify_ok,
     page_header,
     section,
+    serves,
     stamp,
     state_badge,
     table,
@@ -166,6 +167,8 @@ def _step_row(ctx: UiContext, run_id: str, live: bool, step: StepView, refresh: 
             with ui.row().classes("items-center gap-2"):
                 ui.label(step.title).classes("eng-body text-weight-bold").mark("step-title")
                 ui.label(ctx.tr(f"state.{step.state.value}")).classes(f"eng-small {state_class}")
+                if step.server:
+                    ui.label(step.server).classes("eng-small eng-muted").mark("step-server")
             if step.detail:
                 ui.label(step.detail).classes("eng-small eng-muted")
             for warning in step.warnings:
@@ -360,6 +363,14 @@ def run_view(ctx: UiContext, run_id: str) -> None:
                         mono(team.provider_of(eng.active), muted=True).classes("eng-small")
 
         made: dict[str, ui.tab] = {}
+        tab_probes: dict[str, Callable[[], object]] = {  # a tab that would hold only "not linked" is left out
+            "skills": lambda: gw.skill_loads(run_id=run_id),
+            "usage": lambda: gw.usage(run_id=run_id),
+        }
+        for name, probe in tab_probes.items():
+            if f"tab:{name}" not in ctx.served:
+                ctx.served[f"tab:{name}"] = serves(probe)
+        hidden = {name for name in tab_probes if not ctx.served[f"tab:{name}"]}
 
         def keep(event: object) -> None:
             value = getattr(event, "value", None)  # a name from the page, the tab element when set from here
@@ -374,6 +385,8 @@ def run_view(ctx: UiContext, run_id: str) -> None:
             .mark("run-tabs") as tabs
         ):
             for name in TABS:
+                if name in hidden:
+                    continue
                 made[name] = ui.tab(name, label=ctx.tr(f"eng.tab.{name}")).mark(f"tab-{name}")
         opened = made.get(str(shown["tab"]), made["overview"])
         tabs.value = opened
@@ -400,14 +413,16 @@ def run_view(ctx: UiContext, run_id: str) -> None:
                 panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
                 if panel_eng is not None:
                     agent_panel(ctx, panel_eng)
-            with ui.tab_panel("skills").classes("q-px-none"):
-                run_skills_panel(ctx, run_id)
+            if "skills" not in hidden:
+                with ui.tab_panel("skills").classes("q-px-none"):
+                    run_skills_panel(ctx, run_id)
             with ui.tab_panel("quantities").classes("q-px-none"):
                 panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
                 if panel_eng is not None:
                     quantities_panel(ctx, panel_eng)
-            with ui.tab_panel("usage").classes("q-px-none"):
-                usage_panel(ctx, run_id)
+            if "usage" not in hidden:
+                with ui.tab_panel("usage").classes("q-px-none"):
+                    usage_panel(ctx, run_id)
 
     def _overview(ctx: UiContext, run_id: str, detail: RunDetail, live: bool, refresh: Callable[[], object]) -> None:
         s = detail.summary
@@ -418,6 +433,12 @@ def run_view(ctx: UiContext, run_id: str) -> None:
                 ask_card(ctx, view, refresh, compact=True)
         for question in detail.reconcile:
             _reconcile(ctx, run_id, question, refresh)
+
+        if detail.servers:
+            with ui.row().classes("w-full items-center gap-2").mark("run-servers"):
+                ui.label(ctx.tr("run.servers")).classes("eng-label eng-muted")
+                for server in detail.servers:
+                    badge(f"{server.name} · {server.adapter}", "info").mark(f"run-server-{server.name}")
 
         section(ctx.tr("col.step"))
         with card().classes("gap-0 q-py-sm"):

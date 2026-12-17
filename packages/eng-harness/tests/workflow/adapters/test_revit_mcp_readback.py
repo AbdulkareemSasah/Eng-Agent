@@ -12,7 +12,7 @@ import copy
 import functools
 import json
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -143,7 +143,9 @@ def _prior() -> dict[str, Any]:
     }
 
 
-def _host_call(rpc: Rpc, wrap: Any = None) -> Any:
+def _host_call(
+    rpc: Rpc, wrap: Callable[[str, dict[str, Any], dict[str, Any]], dict[str, Any] | None] | None = None
+) -> Any:
     async def call(tool: str, arguments: dict[str, Any], effect: CallEffect) -> dict[str, Any]:
         del effect
         result = await anyio.to_thread.run_sync(functools.partial(rpc.call, tool, arguments))
@@ -288,7 +290,7 @@ def test_check_model_issues(rpc: Rpc, tmp_path: Path) -> None:
     assert "REVIT_WARNINGS_INCREASED" not in codes2
     assert "MODEL_CHANGED_OUTSIDE" in codes2
     # Pure mapping of one server reply: 1:1 codes by server severity, HOST_WARNING grouped.
-    result = {
+    result: dict[str, Any] = {
         "structuredContent": {
             "ok": True,
             "kind": "revit.check_model/1",

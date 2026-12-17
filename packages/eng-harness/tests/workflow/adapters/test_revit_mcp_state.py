@@ -12,7 +12,7 @@ import functools
 import json
 import re
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -118,7 +118,12 @@ def _role_map() -> Any:
     )
 
 
-def _reader(rpc: Rpc, *, page_limit: int = 200, wrap: Any = None) -> McpStateReader:
+def _reader(
+    rpc: Rpc,
+    *,
+    page_limit: int = 200,
+    wrap: Callable[[str, dict[str, Any], dict[str, Any]], dict[str, Any] | None] | None = None,
+) -> McpStateReader:
     async def call(tool: str, arguments: dict[str, Any], effect: CallEffect) -> dict[str, Any]:
         del effect
         result = await anyio.to_thread.run_sync(functools.partial(rpc.call, tool, arguments))

@@ -266,6 +266,8 @@ class SkillStore:
         programs: Callable[[], Sequence[InstalledProgram]],
         workflows: Callable[[], Sequence[WorkflowOption]],
         log: Log,
+        *,
+        seed: bool = True,
     ) -> None:
         self._now = now
         self._servers = servers
@@ -275,8 +277,10 @@ class SkillStore:
         self._skills: dict[str, SkillView] = {}
         self._roots: dict[str, Path] = {}  # where a skill added from this computer is read from
         self._read_errors: dict[str, str] = {}
-        self._seed()
-        self._loads = self._seed_loads()
+        self._loads: list[SkillLoad] = []
+        if seed:  # the demo's skills; the linked gateway starts from the workspace's own (eng_ui.harness_link)
+            self._seed()
+            self._loads = self._seed_loads()
 
     # ---- seed -------------------------------------------------------------------------------------------------------
     def _seed(self) -> None:
@@ -590,7 +594,9 @@ class SkillStore:
                 self._read_errors[name] = str(exc)
             else:
                 self._read_errors.pop(name, None)
-                self._skills[name] = replace(self._skills[name], doc=doc, files=files, version=version)
+                self._skills[name] = replace(
+                    self._skills[name], doc=doc, description=doc.description, files=files, version=version
+                )
                 if doc.name != name:
                     self._read_errors[name] = f"its name is now {doc.name or '(none)'}; remove it and add it again"
         checked = self._get(name)

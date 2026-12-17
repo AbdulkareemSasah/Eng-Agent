@@ -22,6 +22,7 @@ from eng_ui.screens._common import (
     card,
     confirm,
     conn_badge,
+    details,
     empty,
     go,
     mono,
@@ -225,9 +226,10 @@ def provider(ctx: UiContext, name: str) -> None:
                 ),
             ).mark("provider-remove")
         request = TEST_REQUESTS[p.kind].format(base=p.base_url.rstrip("/"))
-        ui.label(ctx.tr("provider.test_request", request=request)).classes("eng-small eng-muted eng-mono").mark(
-            "provider-test-request"
-        )
+        with details(ctx):
+            ui.label(ctx.tr("provider.test_request", request=request)).classes("eng-small eng-muted eng-mono").mark(
+                "provider-test-request"
+            )
         if p.error:
             note(ctx.tr(f"perr.{p.error}"), kind="error")
         elif p.state.value == "connected":

@@ -62,6 +62,18 @@ _SEED_RESULTS = {  # the fake's seeded analysis results (soil pressures and base
 }
 
 
+def _as_obj(value: Any) -> dict[str, Any]:
+    """A stored/envelope JSON value narrowed to the object it must be at this point."""
+    assert isinstance(value, dict)
+    return value
+
+
+def _as_list(value: Any) -> list[Any]:
+    """A stored/envelope JSON value narrowed to the list it must be at this point."""
+    assert isinstance(value, list)
+    return value
+
+
 def _ports(
     tmp_path: Path,
     control: Path,
@@ -168,7 +180,9 @@ def test_composed_read_served_through_build_ports(
         assert answer.kind == STATUS_KIND
         assert set(answer.summary) == set(PARTS)
         for key, kind in PARTS.items():
-            assert store.get(answer.summary[key]).kind == kind, key
+            summary_value = answer.summary[key]
+            assert isinstance(summary_value, str), key
+            assert store.get(summary_value).kind == kind, key
 
     anyio.run(body)
 
@@ -241,15 +255,17 @@ def test_end_to_end_cycle_through_build_ports(
                 "safe_run_analysis", {"model": copy_key}, op_id=ids.new_ulid(), model=copy_key
             )
             assert isinstance(ran, SuccessEnvelope), ran
-            assert store.get(ran.result_id).payload["value"]["data"]["locked"] is True
+            ran_payload = store.get(ran.result_id).payload
+            assert _as_obj(_as_obj(_as_obj(ran_payload)["value"])["data"])["locked"] is True
 
             status = await ports.tool_port.call(
                 "safe_get_analysis_status", {"model": copy_key}, op_id=ids.new_ulid(), model=copy_key
             )
             assert isinstance(status, SuccessEnvelope), status
             assert status.kind == "harness.safe_analysis_status/1"
-            assert status.data["locked"] is True
-            assert "CASE1" in {row["case"] for row in status.data["cases"]}
+            status_data = _as_obj(status.data)
+            assert status_data["locked"] is True
+            assert "CASE1" in {_as_obj(row)["case"] for row in _as_list(status_data["cases"])}
 
             soil = await ports.tool_port.call(
                 "safe_get_soil_pressures",
@@ -259,7 +275,8 @@ def test_end_to_end_cycle_through_build_ports(
             )
             assert isinstance(soil, SuccessEnvelope), soil
             assert soil.kind == "harness.safe_soil_pressures/1"
-            assert soil.data["rows"][0]["pressure_kPa"] == pytest.approx(60.0)
+            soil_rows = _as_list(_as_obj(soil.data)["rows"])
+            assert _as_obj(soil_rows[0])["pressure_kPa"] == pytest.approx(60.0)
 
             base = await ports.tool_port.call(
                 "safe_get_base_reactions",
@@ -269,8 +286,10 @@ def test_end_to_end_cycle_through_build_ports(
             )
             assert isinstance(base, SuccessEnvelope), base
             assert base.kind == "harness.base_reactions/1"
-            assert base.data["rows"][0]["FZ_kN"] == pytest.approx(300.0)
-            assert base.data["centroid_x_mm"] == pytest.approx(3000.0)
+            base_data = _as_obj(base.data)
+            base_rows = _as_list(base_data["rows"])
+            assert _as_obj(base_rows[0])["FZ_kN"] == pytest.approx(300.0)
+            assert base_data["centroid_x_mm"] == pytest.approx(3000.0)
 
         # From the first call to the last stored result: every answer is stored, and the
         # fake saw the batch under the journaled op_id in the cycle's order.
@@ -332,7 +351,7 @@ def test_readback_tolerance_frozen_after_build_ports(
             provenance = Provenance(
                 tool="test/wiring", tool_version="1", inputs={}, started_at=clock.now(), duration_ms=0
             )
-            basis = {
+            basis: dict[str, Any] = {
                 "template": None,
                 "fields": {
                     "checks.readback_relative_tolerance_ratio": {
@@ -402,8 +421,8 @@ def test_readback_tolerance_frozen_after_build_ports(
                 model=copy_key,
             )
         assert isinstance(answer, SuccessEnvelope), answer
-        issues = store.get(answer.result_id).payload["value"]["readback"]["issues"]
-        codes = [issue["code"] for issue in issues]
+        issues = _as_list(_as_obj(_as_obj(_as_obj(store.get(answer.result_id).payload)["value"])["readback"])["issues"])
+        codes = [_as_obj(issue)["code"] for issue in issues]
         assert "READBACK_UNAVAILABLE" not in codes
         assert "READBACK_MISMATCH" not in codes
 

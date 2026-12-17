@@ -218,6 +218,16 @@ class StepView:
     result: str = ""  # summary of what the step produced
     checks: tuple[Check, ...] = ()
     thoughts: tuple[Thought, ...] = ()
+    server: str = ""  # the [servers.<name>] section that served a tool step; "" for a step no server served
+
+
+@dataclass(frozen=True)
+class RunServer:
+    """One `[servers.<name>]` section of the run: its section name, adapter and host key (multi-server runs)."""
+
+    name: str
+    adapter: str
+    host_key: str
 
 
 @dataclass(frozen=True)
@@ -237,6 +247,7 @@ class RunDetail:
     sign_off_request: str = ""  # the open sign-off approval's request id; "" when none is open
     tasks: tuple[RunTask, ...] = ()
     harness_mode: str = ""  # the harness's own permission mode for the run, as its journal names it; "" when none
+    servers: tuple[RunServer, ...] = ()  # the [servers.<name>] sections the run spans; () when none are known
 
     @property
     def checks(self) -> tuple[Check, ...]:
@@ -663,6 +674,7 @@ class Capabilities:
     check_all_servers: bool
     enable_servers: bool
     remote_servers: bool
+    usage_recorded: bool = True  # False when the gateway records no model token counts (the harness, lane 7)
 
 
 @dataclass(frozen=True)

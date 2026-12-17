@@ -19,9 +19,9 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib.metadata import PackageNotFoundError, version
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, ClassVar, Literal, cast
 
 from eng_contract.canonical import payload_sha256
@@ -59,10 +59,14 @@ from eng_harness.settings import SettingsFile
 from eng_harness.templates import TemplateInvalid
 from pydantic import BaseModel, JsonValue, SecretStr, ValidationError
 
-from eng_ui.demo_system import Scanner
+from eng_ui import project_folders, settings_file
+from eng_ui.demo_skills import SkillStore
+from eng_ui.demo_system import PERIOD_DAYS, Scanner
 from eng_ui.engineering import (
     Actor,
     Assumption,
+    Budget,
+    BudgetPeriod,
     CalcStep,
     CalcTrace,
     CalcValue,
@@ -75,6 +79,7 @@ from eng_ui.engineering import (
     MemberChange,
     MemberResult,
     ModelRevision,
+    Price,
     RevisionRole,
     RunEngineering,
     ScheduleRow,
@@ -83,6 +88,7 @@ from eng_ui.engineering import (
     TeamPreset,
     TeamView,
     TimelineEntry,
+    UsageRecord,
     Verdict,
 )
 from eng_ui.gateway import (
@@ -108,12 +114,15 @@ from eng_ui.gateway import (
     NoticeKind,
     NotifyPrefs,
     PermissionMode,
+    Preview,
+    PreviewSummary,
     Profile,
     ProviderDraft,
     ProviderKind,
     ProviderRole,
     ProviderView,
     RunDetail,
+    RunServer,
     RunState,
     RunSummary,
     ServerDraft,
@@ -130,7 +139,8 @@ from eng_ui.gateway import (
 )
 from eng_ui.gateway import StepView as ScreenStep
 from eng_ui.not_linked import NotLinkedGateway
-from eng_ui.projects import ProjectView
+from eng_ui.projects import ProjectFile, ProjectView
+from eng_ui.skills import NAME, SKILL_FILE, SkillLoad, SkillRole, SkillSourceKind, SkillView, parse, read_text
 from eng_ui.version import app_version
 
 
@@ -299,7 +309,7 @@ def _unreadable(folder: Path, run_id: str, error: str) -> RunSummary:
     )
 
 
-def _step(step: StepView) -> ScreenStep:
+def _step(step: StepView, server: str = "") -> ScreenStep:
     return ScreenStep(
         step_id=f"{step.path}#{step.attempt}" if step.attempt > 1 else step.path,
         title=step.name,
@@ -307,7 +317,22 @@ def _step(step: StepView) -> ScreenStep:
         seconds=step.duration_ms / 1000 if step.duration_ms is not None else None,
         detail=step.error.message if step.error is not None else "",
         result=step.result_ref or "",
+        server=server,
     )
+
+
+def _server_name_for_host_key(host_key: str, sections: Sequence[RunServer]) -> str:
+    """The section that served a host, by its host_key; the host_key itself when none or several sections claim it."""
+    matching = [s.name for s in sections if s.host_key == host_key]
+    return matching[0] if len(matching) == 1 else host_key
+
+
+def _run_servers(sections: Sequence[RunServer], seen_host_keys: set[str]) -> tuple[RunServer, ...]:
+    """The sections this run used: those whose host_key the journal names, or every section when none appears."""
+    if not seen_host_keys:
+        return tuple(sections)
+    used = tuple(s for s in sections if s.host_key in seen_host_keys)
+    return used or tuple(sections)
 
 
 _PROFILE_REFUSAL = (
@@ -651,6 +676,16 @@ def _bound(value: JsonValue | None) -> float | None:
     return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
 
 
+def _is_path(raw: Mapping[str, object]) -> bool:
+    """Whether a JSON-schema property names a file path (`format: path`, alone or in an `anyOf` with null)."""
+    if raw.get("format") == "path":
+        return True
+    alternatives = raw.get("anyOf")
+    return isinstance(alternatives, list) and any(
+        isinstance(item, dict) and item.get("format") == "path" for item in alternatives
+    )
+
+
 def _input_fields(request: InputRequest) -> tuple[InputField, ...]:
     """The fields of an input request from its JSON schema: the model's properties for data, the questions (each
     with its options) for a choice; read-only evidence properties and the schema's marker keys are not fields."""
@@ -677,7 +712,13 @@ def _input_fields(request: InputRequest) -> tuple[InputField, ...]:
                 minimum=_bound(raw.get("minimum")),
                 maximum=_bound(raw.get("maximum")),
                 required=name in required,
-                kind=FieldKind.TEXT if raw.get("type") == "string" and not choices else None,
+                kind=(
+                    FieldKind.FILE
+                    if _is_path(raw)
+                    else FieldKind.TEXT
+                    if raw.get("type") == "string" and not choices
+                    else None
+                ),
             )
         )
     return tuple(fields)
@@ -945,6 +986,141 @@ def _audit_text(event: Event) -> str:
     return " ".join(parts) if parts else event.type.value
 
 
+SKILLS_FOLDER = "skills"  # under the workspace: uploaded skills, and the list of skills with their settings
+SKILLS_STATE = "skills.json"
+
+
+class _WorkspaceSkills(SkillStore):
+    """The engineer's skills for the linked app (decided for v1, owner may change): kept under the workspace.
+
+    A folder on this computer is read in place, as in the demo; an uploaded SKILL.md is saved as
+    `<workspace>/skills/<name>/SKILL.md` and read from there. Which skills are on the list, enabled, and linked to
+    which workflows and roles is kept in `<workspace>/skills/skills.json`. A repository is not fetched (no network
+    from the interface). The harness does not load skills into a run yet, so no load is recorded.
+    """
+
+    def __init__(
+        self,
+        root: Path,
+        servers: Callable[[], Sequence[ServerEntry]],
+        programs: Callable[[], Sequence[InstalledProgram]],
+        workflows: Callable[[], Sequence[WorkflowOption]],
+    ) -> None:
+        super().__init__(datetime.now(UTC), servers, programs, workflows, lambda *_: None, seed=False)
+        self._folder = root / SKILLS_FOLDER
+        self._loading = True
+        try:
+            self._load()
+        finally:
+            self._loading = False
+
+    def _load(self) -> None:
+        try:
+            raw = json.loads((self._folder / SKILLS_STATE).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError) as exc:
+            raise GatewayError(f"the list of skills cannot be read: {exc}") from exc
+        entries = raw.get("skills") if isinstance(raw, dict) else None
+        for entry in entries if isinstance(entries, list) else []:
+            if not isinstance(entry, dict) or not isinstance(entry.get("source"), str):
+                continue
+            try:
+                added = self._add_folder(entry["source"])
+            except GatewayError:
+                continue  # a folder that is gone is dropped from the list; adding it again brings it back
+            for skill in added:
+                if skill.name != entry.get("name"):
+                    continue
+                roles = tuple(SkillRole(r) for r in entry.get("roles", []) if r in {x.value for x in SkillRole})
+                workflows = tuple(str(w) for w in entry.get("workflows", []))
+                self._skills[skill.name] = replace(
+                    self._skills[skill.name],
+                    enabled=bool(entry.get("enabled")) and not self._view(self._skills[skill.name]).errors,
+                    roles=roles or (SkillRole.EXECUTOR,),
+                    workflows=workflows,
+                    added_at=_when(str(entry.get("added_at", ""))) if entry.get("added_at") else skill.added_at,
+                )
+
+    def _save(self) -> None:
+        if self._loading:
+            return
+        entries = [
+            {
+                "name": skill.name,
+                "source": skill.source,
+                "enabled": skill.enabled,
+                "roles": [r.value for r in skill.roles],
+                "workflows": list(skill.workflows),
+                "added_at": skill.added_at.isoformat(),
+            }
+            for skill in sorted(self._skills.values(), key=lambda x: x.name)
+        ]
+        self._folder.mkdir(parents=True, exist_ok=True)
+        target = self._folder / SKILLS_STATE
+        temporary = self._folder / f".{SKILLS_STATE}.{os.getpid()}.tmp"
+        try:
+            temporary.write_text(json.dumps({"skills": entries}, indent=2, ensure_ascii=False), encoding="utf-8")
+            os.replace(temporary, target)
+        except OSError as exc:
+            temporary.unlink(missing_ok=True)
+            raise GatewayError(f"the list of skills cannot be saved: {exc}") from exc
+
+    def _add_repo(self, location: str) -> Sequence[SkillView]:
+        raise GatewayError(
+            "fetching a repository is not offered yet: clone it on this computer and add its folder instead"
+        )
+
+    def _add_file(self, location: str, data: bytes | None) -> SkillView:
+        """Save the uploaded SKILL.md under the workspace's skills folder, then read it from there as a folder."""
+        if data is None:
+            path = Path(location).expanduser()
+            if not location or not path.is_absolute() or not path.is_file():
+                raise GatewayError(f"no file at {location or '(empty)'}")
+            data = path.read_bytes()
+        try:
+            doc = parse(read_text(data, location or SKILL_FILE))
+        except ValueError as exc:
+            raise GatewayError(str(exc)) from exc
+        if not doc.name or not NAME.match(doc.name):
+            raise GatewayError(f"{location or SKILL_FILE}: the front matter needs a valid name (lowercase, digits, -)")
+        folder = self._folder / doc.name
+        old = self._skills.get(doc.name)
+        if old is not None and Path(old.source) != folder:
+            raise GatewayError(
+                f"a skill named {doc.name} is already installed from {old.source}; remove it first to replace it"
+            )
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / SKILL_FILE).write_bytes(data)
+        added = self._add_folder(str(folder))
+        return next(s for s in added if s.name == doc.name)
+
+    def add_skill(self, kind: SkillSourceKind, location: str, data: bytes | None = None) -> Sequence[SkillView]:
+        added = super().add_skill(kind, location, data)
+        self._save()
+        return added
+
+    def set_skill_enabled(self, name: str, enabled: bool) -> None:
+        super().set_skill_enabled(name, enabled)
+        self._save()
+
+    def set_skill_links(self, name: str, workflows: Sequence[str], roles: Sequence[SkillRole]) -> None:
+        super().set_skill_links(name, workflows, roles)
+        self._save()
+
+    def remove_skill(self, name: str) -> None:
+        super().remove_skill(name)  # the folder itself is left as it is
+        self._save()
+
+    def validate_skill(self, name: str) -> SkillView:
+        checked = super().validate_skill(name)
+        self._save()
+        return checked
+
+    def skill_loads(self, run_id: str | None = None, skill: str | None = None) -> Sequence[SkillLoad]:
+        return ()  # the harness does not load skills into a run yet, so none is recorded
+
+
 class LinkedGateway(NotLinkedGateway):
     """`HarnessGateway` over eng-harness. Served so far: `workspace`, `workflows` and `design_basis` (docs/linking.md
     item 3), `run_modes`, `stop_modes` and `request_stop` (item 1), `runs` and `run` (item 2, journal reads),
@@ -956,8 +1132,12 @@ class LinkedGateway(NotLinkedGateway):
     `set_local_only`; `set_server_enabled`, `set_server_secret`, `declare_tool`, `pin_fingerprint`,
     `set_server_toolsets` and `release_point` refuse in words what the harness does not support, and
     `set_point_policy` stays not linked, and the shell reads: `profile`, `connection` and `reconnect`,
-    `decisions` and `settings` from `harness.toml`, the open workspace as the one project, `notices` from the open
-    requests of readable runs with its read marks and prefs kept in memory here, and `setup_state`; and the
+    `decisions` and `settings` from `harness.toml`, `notices` from the open
+    requests of readable runs with its read marks and prefs kept in memory here, and `setup_state`; the projects
+    (item 20) as folders opened as the workspace, with each project's name and files in its `eng-project.json` and
+    the known list in this app's own `projects.json`: `projects`, `project`, `active_project`, `create_project`,
+    `open_project`, `link_project_file`, `add_project_file`, `unlink_project_file` and `forget_project`, with
+    `open_workspace` making its folder the workspace and `finish_setup` storing nothing; and the
     engineering reads `audit` (item 24, from the journal) and `run_engineering` (item 13, from the journal and the
     result store, translating its records and designing nothing)."""
 
@@ -988,8 +1168,12 @@ class LinkedGateway(NotLinkedGateway):
         self._run_input = run_input or _default_run_input(self._services)
         self._report = report
         self._exchange = _Exchange()
+        self._attached: dict[tuple[str, str], Path] = {}
+        self._skills_store: _WorkspaceSkills | None = None
+        self._skills_root: Path | None = None  # (request id, field) -> the file saved in the run folder
         self._read_notices: set[str] = set()  # notice ids the engineer marked read in this session
         self._notify_prefs = NotifyPrefs()  # the interface's own prefs, kept in memory until they are stored
+        self._offline = False  # the engineer's offline choice (lane 7): kept in memory on this gateway
 
     def _config_path(self) -> Path | None:
         try:
@@ -1010,16 +1194,20 @@ class LinkedGateway(NotLinkedGateway):
         return Profile(name=self._harness_config().engine.engineer or "", role="")
 
     def capabilities(self) -> Capabilities:
-        """The harness offers no check-all, no enable switch and no remote servers yet."""
-        return Capabilities(check_all_servers=False, enable_servers=False, remote_servers=False)
+        """The harness offers no check-all, no enable switch and no remote servers yet, and records no usage."""
+        return Capabilities(check_all_servers=False, enable_servers=False, remote_servers=False, usage_recorded=False)
 
     def connection(self) -> ConnectionView:
-        """The gateway runs in this process, so the link is the connection: always connected, never offline."""
-        return ConnectionView(state=LinkState.CONNECTED)
+        """The gateway runs in this process, so the link is the connection: always connected."""
+        return ConnectionView(state=LinkState.CONNECTED, offline=self._offline)
 
     def reconnect(self) -> ConnectionView:
         """Nothing to reconnect: the in-process gateway is connected, as `connection` says."""
         return self.connection()
+
+    def set_offline(self, offline: bool) -> None:
+        """Keep the engineer's offline choice on this gateway; `connection` and `reconnect` report it."""
+        self._offline = offline
 
     def decisions(self) -> DecisionsView:
         """The provider roles and `local_only` from `harness.toml`; phase 1 runs no model tier (ADR-0025)."""
@@ -1049,6 +1237,142 @@ class LinkedGateway(NotLinkedGateway):
             review=True,
         )
 
+    def set_team(self, preset: TeamPreset, executors: Sequence[str], *, review: bool) -> None:
+        """Phase 1 runs one model: the single preset with no executors is accepted as a no-op; anything else is
+        refused in these words (lane 7)."""
+        chosen = tuple(dict.fromkeys(e for e in executors if e))
+        if preset is TeamPreset.SINGLE and not chosen:
+            return
+        raise GatewayError("phase 1 runs one model: executors are not available yet")
+
+    # ---- usage, prices and budget (lane 7): the harness records no tokens; prices and the limit are the
+    # interface's own file in the workspace data folder (`about().data_folder` is the workspace root) ---------------
+
+    def usage(self, since: datetime | None = None, run_id: str | None = None) -> Sequence[UsageRecord]:
+        """Empty, always: the harness records no model token counts (checked in its providers and journal: only a
+        configured output limit, never a counted usage). The screens say "not recorded" for this empty list via
+        `capabilities().usage_recorded`, never a counted zero."""
+        return ()
+
+    def _costs_path(self) -> Path:
+        return Path(self.workspace()) / ".eng-ui" / "costs.json"
+
+    def _load_costs(self) -> tuple[dict[str, Price], Budget]:
+        path = self._costs_path()
+        if not path.is_file():
+            return {}, Budget()
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            prices = {
+                str(item["provider"]): Price(
+                    str(item["provider"]),
+                    str(item["model"]),
+                    float(item["input_per_mtok"]),
+                    float(item["output_per_mtok"]),
+                    str(item["currency"]),
+                )
+                for item in data["prices"]
+            }
+            raw_budget = data["budget"]
+            budget = Budget(
+                None if raw_budget["limit"] is None else float(raw_budget["limit"]),
+                BudgetPeriod(str(raw_budget["period"])),
+                float(raw_budget["warn_ratio"]),
+                str(raw_budget["currency"]),
+            )
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise GatewayError(f"the costs file {path} cannot be read: {exc}") from exc
+        return prices, budget
+
+    def _save_costs(self, prices: dict[str, Price], budget: Budget) -> None:
+        path = self._costs_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = {
+            "prices": [
+                {
+                    "provider": p.provider,
+                    "model": p.model,
+                    "input_per_mtok": p.input_per_mtok,
+                    "output_per_mtok": p.output_per_mtok,
+                    "currency": p.currency,
+                }
+                for p in sorted(prices.values(), key=lambda item: item.provider)
+            ],
+            "budget": {
+                "limit": budget.limit,
+                "period": budget.period.value,
+                "warn_ratio": budget.warn_ratio,
+                "currency": budget.currency,
+            },
+        }
+        temporary = path.with_name(path.name + ".tmp")
+        temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(temporary, path)
+
+    def _known_provider(self, name: str) -> ProviderView:
+        provider = next((p for p in self.providers() if p.name == name), None)
+        if provider is None:
+            raise GatewayError(f"no provider {name}")
+        return provider
+
+    def prices(self) -> Sequence[Price]:
+        prices, _budget = self._load_costs()
+        return tuple(prices[name] for name in sorted(prices))
+
+    def set_price(self, price: Price) -> None:
+        """The demo's validation and refusals (`demo_system.set_price`), stored in the costs file."""
+        provider = self._known_provider(price.provider)
+        if price.input_per_mtok < 0 or price.output_per_mtok < 0:
+            raise GatewayError("prices: 0 or more per million tokens")
+        currency = price.currency.strip().upper()
+        if not re.fullmatch(r"[A-Z]{3}", currency):
+            raise GatewayError("currency: a three-letter code such as USD or SAR")
+        prices, budget = self._load_costs()
+        if budget.limit is not None and currency != budget.currency:
+            raise GatewayError(f"the budget is in {budget.currency}: price in the same currency")
+        others = {p.currency for p in prices.values() if p.provider != price.provider}
+        if others and currency not in others:
+            raise GatewayError(f"the other prices are in {', '.join(sorted(others))}: use one currency")
+        prices[price.provider] = replace(price, model=provider.model, currency=currency)
+        self._save_costs(prices, budget)
+
+    def clear_price(self, provider: str) -> None:
+        self._known_provider(provider)
+        prices, budget = self._load_costs()
+        prices.pop(provider, None)
+        self._save_costs(prices, budget)
+
+    def budget(self) -> Budget:
+        _prices, budget = self._load_costs()
+        return budget
+
+    def set_budget(self, budget: Budget) -> None:
+        """The demo's validation and refusals (`demo_system.set_budget`), stored in the costs file."""
+        if budget.limit is not None and budget.limit <= 0:
+            raise GatewayError("spend limit: more than 0, or none")
+        if not 0 < budget.warn_ratio <= 1:
+            raise GatewayError("warn at: a share above 0 and up to 1 (100 %)")
+        prices, _current = self._load_costs()
+        currencies = {p.currency for p in prices.values()}
+        if budget.limit is not None and currencies and budget.currency not in currencies:
+            raise GatewayError(f"the prices are in {', '.join(sorted(currencies))}: set the limit in the same currency")
+        self._save_costs(prices, budget)
+
+    def period_start(self, period: BudgetPeriod) -> datetime:
+        """The start of the window ending now, by this gateway's clock, with the demo's `PERIOD_DAYS`."""
+        return datetime.now(UTC) - timedelta(days=PERIOD_DAYS[period])
+
+    # ---- the settings file (lane 7): exactly as the demo does it -----------------------------------------------------
+
+    def export_settings(self) -> dict[str, object]:
+        """`settings_file.export(self)`: software settings only, never a secret value or a key."""
+        return settings_file.export(self)
+
+    def import_settings(self, data: dict[str, object]) -> Sequence[str]:
+        """`settings_file.apply(self, data)`: every change goes through this gateway, so its refusals surface in
+        `settings_file`'s words where they stop the import; the changes before them stay applied."""
+        return settings_file.apply(self, data)
+
     def settings(self) -> SettingsView:
         """The workspace, its config file and version, and the default mode as `harness.toml` names it.
 
@@ -1068,34 +1392,58 @@ class LinkedGateway(NotLinkedGateway):
             default_mode_raw=config.engine.default_mode if config.engine.default_mode == "autonomous_logged" else "",
         )
 
+    def open_workspace(self, path: str) -> None:
+        """Open an existing folder as the workspace: it becomes `ENG_WORKSPACE` and a known project."""
+        self._environ["ENG_WORKSPACE"] = project_folders.open_workspace_folder(self._environ, path)
+
     def _workspace_project(self) -> ProjectView:
-        """The open workspace as the one project: the harness has one workspace per folder."""
-        folder = Path(self.workspace())
-        try:
-            created_at = datetime.fromtimestamp(folder.stat().st_ctime, UTC)
-        except OSError as exc:
-            raise GatewayError(str(exc)) from exc
-        return ProjectView(
-            project_id="workspace",
-            name=folder.name or str(folder),
-            folder=str(folder),
-            created_at=created_at,
-            opened_at=datetime.now(UTC),
-            run_ids=tuple(r.run_id for r in self.runs()),
-            active=True,
-        )
+        """The open workspace as a project: ``workspace`` until it is known by its folder's hashed id."""
+        view = next((project for project in self.projects() if project.active), None)
+        if view is None:  # the open workspace is always among the projects, active
+            raise GatewayError("no active project")
+        return view
 
     def projects(self) -> Sequence[ProjectView]:
-        """The one project: the open workspace."""
-        return (self._workspace_project(),)
+        """The known projects, most recently opened first, plus the open workspace when it is not known yet."""
+        return project_folders.list_project_views(
+            self._environ, self.workspace(), tuple(run.run_id for run in self.runs())
+        )
 
     def project(self, project_id: str) -> ProjectView | None:
-        """The open workspace when `project_id` names it ("workspace"), else None."""
-        return self._workspace_project() if project_id == "workspace" else None
+        """The project `project_id` names, from `projects`, or None when there is none."""
+        return next((project for project in self.projects() if project.project_id == project_id), None)
 
     def active_project(self) -> ProjectView | None:
-        """The open workspace, which is always the active project."""
-        return self._workspace_project()
+        """The open workspace's project: the active one among `projects`."""
+        return next((project for project in self.projects() if project.active), None)
+
+    def create_project(self, name: str, folder: str) -> str:
+        """Create the project in `folder`, open it as the workspace, and return its id (see `project_folders`)."""
+        project_id, opened_folder = project_folders.create_project(self._environ, name, folder)
+        self._environ["ENG_WORKSPACE"] = opened_folder
+        return project_id
+
+    def open_project(self, project_id: str) -> None:
+        """Make a known project's folder the workspace, recording it as most recently opened."""
+        folder = project_folders.open_known_project(self._environ, self.workspace(), project_id)
+        if folder is not None:
+            self._environ["ENG_WORKSPACE"] = folder
+
+    def link_project_file(self, project_id: str, path: str) -> None:
+        """Link an absolute file path to a project in place; the file stays where it is."""
+        project_folders.link_project_file(self._environ, self.workspace(), project_id, path)
+
+    def add_project_file(self, project_id: str, name: str, data: bytes) -> ProjectFile:
+        """Copy `data` into a project's folder under `name` and return the copied file."""
+        return project_folders.add_project_file(self._environ, self.workspace(), project_id, name, data)
+
+    def unlink_project_file(self, project_id: str, path: str) -> None:
+        """Remove a file from a project's list; the file stays on disk."""
+        project_folders.unlink_project_file(self._environ, self.workspace(), project_id, path)
+
+    def forget_project(self, project_id: str) -> None:
+        """Drop a project from the known list; its folder and files stay, and the open project is refused."""
+        project_folders.forget_project(self._environ, self.workspace(), project_id)
 
     def notices(self) -> Sequence[Notice]:
         """One notice per open request of every readable run; a run that cannot be read is skipped."""
@@ -1159,6 +1507,10 @@ class LinkedGateway(NotLinkedGateway):
             done=True,
         )
 
+    def finish_setup(self) -> None:
+        """Nothing to store: the linked app already treats setup as done (`setup_state`), so this writes nothing."""
+        return None
+
     def runs(self) -> Sequence[RunSummary]:
         """Every run of the workspace, newest first; a run whose journal cannot be read is a row with its error."""
         try:
@@ -1187,11 +1539,27 @@ class LinkedGateway(NotLinkedGateway):
                 view = journal.run()
                 steps = journal.steps()
                 requests = journal.requests()
+                events = journal.events()
                 resolved_at = {
-                    getattr(e.payload, "request_id", ""): e.at
-                    for e in journal.events()
-                    if e.type is EventType.APPROVAL_RESOLVED
+                    getattr(e.payload, "request_id", ""): e.at for e in events if e.type is EventType.APPROVAL_RESOLVED
                 }
+                # Which server served each tool step, and which hosts the run used at all, from the journal's
+                # own records: a tool step_started names its host_key, and model_bound names the host a model
+                # was bound to. The journal reader's StepView carries no host_key, so it is read here, the way
+                # run() already reads the steps themselves (journal.events()).
+                step_host_keys: dict[tuple[str, int], str] = {}
+                seen_host_keys: set[str] = set()
+                for e in events:
+                    payload = e.payload
+                    if e.type is EventType.STEP_STARTED and getattr(payload, "kind", "") == "tool":
+                        host_key = str(getattr(payload, "host_key", "") or "")
+                        if host_key and e.path is not None and e.attempt is not None:
+                            step_host_keys[(e.path, e.attempt)] = host_key
+                            seen_host_keys.add(host_key)
+                    elif e.type is EventType.MODEL_BOUND:
+                        host_key = str(getattr(payload, "host_key", "") or "")
+                        if host_key:
+                            seen_host_keys.add(host_key)
         except runs.RunRefusedError as exc:
             if exc.kind is runs.RefusalKind.NOT_FOUND:
                 return None
@@ -1214,9 +1582,31 @@ class LinkedGateway(NotLinkedGateway):
         summary = _summary(view)
         if (error := self._exchange.error_for(run_id)) is not None:
             summary = replace(summary, title=f"{summary.title}: {error}")
+        # The run's [servers.<name>] sections, read from the workspace's harness.toml as servers() reads them;
+        # a config the harness refuses leaves the run viewable, with no section to name (servers() still refuses).
+        sections: tuple[RunServer, ...] = ()
+        try:
+            config_path = self._config_path()
+            if config_path is not None:
+                config = load_servers_config(config_path)
+                sections = tuple(
+                    RunServer(name=name, adapter=section.adapter, host_key=section.host_key)
+                    for name, section in config.servers.items()
+                )
+        except GatewayError, ConfigError:
+            sections = ()
         return RunDetail(
             summary=summary,
-            steps=tuple(_step(s) for s in steps if not s.inserted),
+            steps=tuple(
+                _step(
+                    s,
+                    server=_server_name_for_host_key(step_host_keys[(s.path, s.attempt)], sections)
+                    if (s.path, s.attempt) in step_host_keys
+                    else "",
+                )
+                for s in steps
+                if not s.inserted
+            ),
             mode=_MODES.get(view.mode, PermissionMode.PRODUCTION),
             harness_mode=view.mode,
             approvals=approvals,
@@ -1226,6 +1616,7 @@ class LinkedGateway(NotLinkedGateway):
             sign_off_sha256=presented[1].shown_sha256 if presented is not None else "",
             signed_by=signed_by,
             signed_at=_when(resolved_at[signed_id]) if signed_id in resolved_at else None,
+            servers=_run_servers(sections, seen_host_keys),
         )
 
     def audit(self, run_id: str | None = None) -> Sequence[AuditEntry]:
@@ -1676,16 +2067,20 @@ class LinkedGateway(NotLinkedGateway):
             raise GatewayError(str(exc)) from exc
 
     def save_provider(self, draft: ProviderDraft, *, new: bool) -> None:
-        """Change an existing provider section's software settings; its `key_ref` and the rest of the table stay."""
+        """Add a provider to a free role, or change an existing one's software settings (its `key_ref` stays).
+
+        A new provider takes the language-model role when it names an output token limit, else the decision role
+        (a TypeSafe provider is always the decision model); the harness holds one provider per role, so a taken role
+        is refused in words. Its key is stored by `set_key` under a `key_ref` named after the provider.
+        """
         if draft.kind is ProviderKind.ANTHROPIC_COMPATIBLE:
             raise GatewayError(
-                "spec 0009 names the OpenAI-compatible style only; the Anthropic-compatible style needs a spec change"
+                "the harness speaks the OpenAI-compatible style only: choose it, with the provider's OpenAI-compatible "
+                "address (Anthropic serves one at https://api.anthropic.com/v1/)"
             )
         if new:
-            raise GatewayError(
-                "the harness holds one provider per role:"
-                " edit the provider of that role, or assign this one in harness.toml"
-            )
+            self._add_provider(draft)
+            return
         role, _section = self._provider_section(draft.name)
         current = self._read_settings()
         tables = current.data.get("providers")
@@ -1708,6 +2103,45 @@ class LinkedGateway(NotLinkedGateway):
         except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
 
+    def _add_provider(self, draft: ProviderDraft) -> None:
+        config = self._providers_config()
+        present = [s for s in (config.decision, config.llm) if s is not None]
+        if any(s.name == draft.name for s in present):
+            raise GatewayError(f"a provider named {draft.name} exists already: edit it instead")
+        role: Literal["decision", "llm"] = (
+            "llm" if draft.max_output_tokens is not None and draft.kind is not ProviderKind.TYPESAFE else "decision"
+        )
+        holder = config.llm if role == "llm" else config.decision
+        if holder is not None:
+            what = "language model" if role == "llm" else "decision model"
+            raise GatewayError(
+                f"the harness holds one {what} provider and {holder.name} is it: edit or remove it first"
+            )
+        if draft.request_timeout_ms is None:
+            raise GatewayError("give the request timeout in ms: the harness has no default for it (spec 0009)")
+        table: dict[str, Any] = {
+            "name": draft.name,
+            "base_url": draft.base_url,
+            "model": draft.model,
+            "model_version": draft.model_version,
+            "request_timeout_ms": draft.request_timeout_ms,
+            "local": draft.local,
+        }
+        key_ref = re.sub(r"[^a-z0-9_-]", "-", draft.name.strip().lower())[:32]
+        if not draft.local:
+            if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", key_ref):
+                raise GatewayError(f"{draft.name}: a provider's name must start with a letter to name its stored key")
+            table["key_ref"] = key_ref
+        if role == "llm":
+            table["max_output_tokens"] = draft.max_output_tokens
+        elif draft.kind is ProviderKind.TYPESAFE:
+            table["backend"] = "typesafe"
+        current = self._read_settings()
+        try:
+            settings.save_provider(current, role, table)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
     def remove_provider(self, name: str) -> None:
         """Remove the provider section of the role that holds it; its stored key stays in the credential store."""
         role, _section = self._provider_section(name)
@@ -1720,6 +2154,8 @@ class LinkedGateway(NotLinkedGateway):
     def test_provider(self, name: str) -> ProviderView:
         """Make spec 0009's one synthetic request for this provider and report its status code, only when called."""
         role, section = self._provider_section(name)
+        if self._offline and not _provider(section, self._credentials).local:
+            raise GatewayError("working offline: only a provider on this computer is reached")
         harness_config = self._harness_config()
         try:
             config = runs.load_providers(self._services, harness_config)
@@ -1740,12 +2176,36 @@ class LinkedGateway(NotLinkedGateway):
         return replace(view, state=ConnState.ERROR, error=error_text, checked_at=datetime.now(UTC))
 
     def assign_role(self, role: ProviderRole, provider: str) -> None:
-        """Nothing when `provider` already holds `role`; moving a provider between roles is not linked yet."""
+        """Move `provider` to `role` (nothing when it holds it already); the role must be free, as the harness holds
+        one provider per role. A language model needs its output token limit, which a decision model has none of."""
         config = self._providers_config()
-        section = config.decision if role is ProviderRole.DECISION else config.llm
-        if section is not None and section.name == provider:
+        holder = config.decision if role is ProviderRole.DECISION else config.llm
+        if holder is not None and holder.name == provider:
             return
-        raise GatewayError("moving a provider between roles is not linked yet: edit harness.toml")
+        if holder is not None:
+            raise GatewayError(f"{holder.name} holds that role: remove it first, then move {provider} there")
+        source, _section = self._provider_section(provider)
+        target: Literal["decision", "llm"] = "decision" if role is ProviderRole.DECISION else "llm"
+        current = self._read_settings()
+        tables = current.data.get("providers")
+        existing = tables.get(source) if isinstance(tables, Mapping) else None
+        if not isinstance(existing, Mapping):
+            raise GatewayError(f"no provider {provider}")
+        table = dict(existing)
+        if target == "llm":
+            if "max_output_tokens" not in table:
+                raise GatewayError(
+                    f"{provider} has no output token limit, which a language model needs: remove it and add it again "
+                    "with one"
+                )
+            table.pop("backend", None)
+        else:
+            table.pop("max_output_tokens", None)
+        try:
+            moved = settings.save_provider(current, target, table)
+            settings.remove_provider(moved, source)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
 
     def set_local_only(self, local_only: bool) -> None:
         """Set `[decisions] local_only` through the harness's own writer."""
@@ -2035,8 +2495,12 @@ class LinkedGateway(NotLinkedGateway):
         shown = shown_sha256  # the hash the ask card drew; a stale one is refused
         try:
             if request.kind == "block":
+                given = dict(values)
+                for (attached_to, field), path in self._attached.items():
+                    if attached_to == request_id and field in given:
+                        given[field] = str(path)  # the file as saved in the run folder, not the name typed
                 answer = answers.data_answer(
-                    request, shown_sha256=shown, values=_converted_values(request, values), by=engineer
+                    request, shown_sha256=shown, values=_converted_values(request, given), by=engineer
                 )
             else:
                 answer = answers.choice_answer(request, shown_sha256=shown, choices=values, by=engineer)
@@ -2057,3 +2521,142 @@ class LinkedGateway(NotLinkedGateway):
         except answers.AnswerRefusedError as exc:
             raise GatewayError(str(exc)) from exc
         self._exchange.store_answer(request_id, answer)
+
+    # ---- the run's own actions (linking items 9, 12 and 14; decided for v1 with lane 22, see HANDOFF.md) ----------
+
+    def _run_status(self, run_id: str) -> str:
+        """The run's status as its journal folds it (RUNNING, PAUSED, NEEDS_ENGINEER, COMPLETED, FAILED, ...)."""
+        try:
+            with closing(runs.open_journal(runs.open_workspace(self._environ), run_id)) as journal:
+                return journal.run().status
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError, JournalIntegrityError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def retry_step(self, run_id: str, step_id: str) -> None:
+        """Run again what the engine left unfinished: the run resumes from its journal (`runs.resume_run`).
+
+        The engine decides what reruns; an ended run (completed or failed) reruns nothing, so it is refused in words.
+        """
+        status = self._run_status(run_id)
+        if status in ("COMPLETED", "FAILED"):
+            raise GatewayError(f"the run has ended ({status.lower()}); the harness reruns nothing in an ended run")
+        self.resume(run_id)
+
+    def take_over(self, run_id: str, step_id: str) -> None:
+        """Pause the run at its next safe point so the engineer can work by hand (`runs.request_stop`)."""
+        self.request_stop(run_id, StopMode.PAUSE)
+
+    def answer_reconcile(self, run_id: str, step_id: str, *, applied: bool, engineer: str) -> None:
+        """Refused in words: the harness asks whether an interrupted write reached the model as an input request, so
+        it is answered on its ask card, bound to the question as it was shown."""
+        raise GatewayError(
+            "answer whether the write reached the model on its question card: the harness asks it there, "
+            "bound to what you were shown"
+        )
+
+    def restore_revision(self, run_id: str, revision: int, engineer: str) -> None:
+        """Refused in words for v1: putting a saved revision back writes the model file, and the harness has no
+        public call for it outside its own resume of a run whose host died."""
+        raise GatewayError(
+            "restoring a saved revision is not offered yet: it writes the model file, and the harness does it only "
+            "itself, when it resumes a run whose program stopped"
+        )
+
+    def previews(self, run_id: str | None = None) -> Sequence[PreviewSummary]:
+        """None: the harness exports no drawing or model view as a result yet, so there is nothing to list."""
+        return ()
+
+    def preview(self, preview_id: str) -> Preview | None:
+        """None: the harness exports no preview yet (see `previews`)."""
+        return None
+
+    def attach_file(self, request_id: str, field: str, name: str, data: bytes) -> None:
+        """Save a file the engineer gives for a path field of a data request into the run folder; the answer then
+        names that saved file (`answer_input`). Only the file's own name is kept, never a folder from it."""
+        presented = self._exchange.presented_input(request_id)
+        if presented is None:
+            raise GatewayError(f"no open input {request_id} in this session: resume the run to show it again")
+        run_id, request = presented
+        properties = request.fields_schema.get("properties")
+        raw = properties.get(field) if isinstance(properties, dict) else None
+        if request.kind != "block" or not isinstance(raw, dict) or not _is_path(raw):
+            raise GatewayError(f"{field}: this answer takes no file")
+        base = PureWindowsPath(name).name  # no folder from the browser's name, on either separator
+        if not base or base in (".", ".."):
+            raise GatewayError(f"{field}: the file has no name")
+        if not data:
+            raise GatewayError(f"{field}: the file is empty")
+        try:
+            folder = runs.run_folder(runs.open_workspace(self._environ), run_id) / "attachments" / request_id
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        target = folder / base
+        temporary = folder / f".{base}.{os.getpid()}.tmp"
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            temporary.write_bytes(data)
+            os.replace(temporary, target)
+        except OSError as exc:
+            temporary.unlink(missing_ok=True)
+            raise GatewayError(f"{field}: the file could not be saved in the run folder: {exc}") from exc
+        self._attached[(request_id, field)] = target
+
+    # ---- skills (linking item 19; decided for v1, see HANDOFF.md) ---------------------------------------------------
+
+    def _skill_store(self) -> _WorkspaceSkills:
+        try:
+            root = runs.open_workspace(self._environ).root
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        if self._skills_store is None or self._skills_root != root:
+
+            def servers() -> Sequence[ServerEntry]:
+                try:
+                    return self.servers()
+                except GatewayError:
+                    return ()
+
+            def programs() -> Sequence[InstalledProgram]:
+                try:
+                    return self.programs()
+                except GatewayError:
+                    return ()
+
+            def workflows() -> Sequence[WorkflowOption]:
+                try:
+                    return self.workflows()
+                except GatewayError:
+                    return ()
+
+            self._skills_store, self._skills_root = _WorkspaceSkills(root, servers, programs, workflows), root
+        return self._skills_store
+
+    def skills(self) -> Sequence[SkillView]:
+        return self._skill_store().skills()
+
+    def skill(self, name: str) -> SkillView | None:
+        return self._skill_store().skill(name)
+
+    def skill_file(self, name: str, path: str) -> str:
+        return self._skill_store().skill_file(name, path)
+
+    def add_skill(self, kind: SkillSourceKind, location: str, data: bytes | None = None) -> Sequence[SkillView]:
+        return self._skill_store().add_skill(kind, location, data)
+
+    def set_skill_enabled(self, name: str, enabled: bool) -> None:
+        self._skill_store().set_skill_enabled(name, enabled)
+
+    def set_skill_links(self, name: str, workflows: Sequence[str], roles: Sequence[SkillRole]) -> None:
+        self._skill_store().set_skill_links(name, workflows, roles)
+
+    def remove_skill(self, name: str) -> None:
+        self._skill_store().remove_skill(name)
+
+    def validate_skill(self, name: str) -> SkillView:
+        return self._skill_store().validate_skill(name)
+
+    def validate_skills(self) -> Sequence[SkillView]:
+        return self._skill_store().validate_skills()
+
+    def skill_loads(self, run_id: str | None = None, skill: str | None = None) -> Sequence[SkillLoad]:
+        return self._skill_store().skill_loads(run_id, skill)

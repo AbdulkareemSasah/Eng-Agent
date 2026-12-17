@@ -37,6 +37,7 @@ from eng_ui.screens._common import (
     badge_column,
     button,
     card,
+    details,
     empty,
     go,
     linked_or_note,
@@ -432,7 +433,6 @@ def trace_view(ctx: UiContext, trace: CalcTrace, code: str) -> None:
     ):
         with ui.row().classes("items-center gap-2"):
             badge(ctx.tr("cstatus.absent") if trace.status is None else ctx.tr(f"cstatus.{trace.status.value}"), state)
-            mono(trace.check_id, muted=True)
         for key, values in (("eng.calc.inputs", trace.inputs), ("eng.calc.constants", trace.constants)):
             if not values:
                 continue
@@ -477,6 +477,8 @@ def trace_view(ctx: UiContext, trace: CalcTrace, code: str) -> None:
             ui.label(ctx.tr("eng.calc.messages")).classes("eng-label eng-muted")
             for m in trace.messages:
                 ui.label(f"· {m}").classes("eng-small eng-mono")
+        with details(ctx).mark(f"details-trace-{trace.trace_id}"):
+            mono(trace.check_id, muted=True)
 
 
 def checks_panel(ctx: UiContext, run_id: str, e: RunEngineering) -> None:
@@ -666,7 +668,6 @@ def programs_panel(ctx: UiContext, run_id: str, e: RunEngineering, refresh: Call
                             ctx.tr("conn.connected" if p.connected else "eng.programs.offline"),
                             "ok" if p.connected else "idle",
                         )
-                    mono(p.model_file, muted=True)
                     with ui.row().classes("items-center gap-2"):
                         badge(
                             ctx.tr("eng.programs.in_sync" if p.in_sync else "eng.programs.out_of_sync"),
@@ -678,10 +679,12 @@ def programs_panel(ctx: UiContext, run_id: str, e: RunEngineering, refresh: Call
                             badge(ctx.tr("eng.programs.dirty"), "warn")
                     if p.synced_from:
                         ui.label(ctx.tr("eng.programs.from", source=p.synced_from)).classes("eng-small eng-muted")
-                    if p.fingerprint:
-                        mono(p.fingerprint, muted=True).classes("eng-small")
                     if p.note:
                         ui.label(p.note).classes("eng-small" + ("" if p.in_sync else " is-warn"))
+                    with details(ctx).mark(f"details-program-{p.program}"), ui.column().classes("w-full gap-1"):
+                        mono(p.model_file, muted=True)
+                        if p.fingerprint:
+                            mono(p.fingerprint, muted=True).classes("eng-small")
     if e.revisions:
         section(ctx.tr("eng.revisions"), ctx.tr("eng.revisions_hint"))
         with card().classes("gap-0 q-py-sm").mark("revisions"):
@@ -693,8 +696,11 @@ def programs_panel(ctx: UiContext, run_id: str, e: RunEngineering, refresh: Call
                             ui.label(ctx.tr("eng.programs.revision", n=r.revision)).classes("eng-mono text-weight-bold")
                             badge(ctx.tr(f"rev.{r.role.value}"), "info" if r.role.value == "promoted" else "idle")
                             ui.label(r.program).classes("eng-small eng-muted")
-                        line = " · ".join(x for x in (stamp(r.at), r.note, r.fingerprint) if x)
+                        line = " · ".join(x for x in (stamp(r.at), r.note) if x)
                         ui.label(line).classes("eng-small eng-muted")
+                        if r.fingerprint:
+                            with details(ctx).mark(f"details-revision-{i}-{r.role.value}"):
+                                mono(r.fingerprint, muted=True).classes("eng-small")
                     if r.changes:
                         ui.label(ctx.tr("eng.revisions.changes", n=r.changes)).classes("eng-small")
                     if r.restorable:
@@ -751,8 +757,6 @@ def _handoff(ctx: UiContext, h: Handoff) -> None:
                     "eng-small eng-muted"
                 )
                 mono(h.model, muted=True).classes("eng-small")
-                if h.step_id:
-                    mono(h.step_id, muted=True).classes("eng-small")
                 if h.accepted is not None:
                     badge(
                         ctx.tr("eng.review.accepted" if h.accepted else "eng.review.sent_back"),
@@ -760,6 +764,9 @@ def _handoff(ctx: UiContext, h: Handoff) -> None:
                     )
             ui.label(h.title).classes("eng-body text-weight-bold")
             ui.label(h.body).classes("eng-small eng-muted")
+            if h.step_id:
+                with details(ctx).mark(f"details-handoff-{h.step_id}"):
+                    mono(h.step_id, muted=True).classes("eng-small")
 
 
 def agent_panel(ctx: UiContext, e: RunEngineering) -> None:
@@ -885,7 +892,8 @@ def agent_panel(ctx: UiContext, e: RunEngineering) -> None:
                     if entry.gap_id:
                         mono(entry.gap_id, muted=True)
     if e.integrity:
-        ui.label(ctx.tr("eng.agent.integrity", chain=e.integrity)).classes("eng-small eng-subtle q-mt-md")
+        with details(ctx).mark("details-integrity"):
+            ui.label(ctx.tr("eng.agent.integrity", chain=e.integrity)).classes("eng-small eng-subtle")
     if not (e.handoffs or e.gates or e.assumptions or e.timeline or e.tool_calls or e.task_log):
         _empty(ctx, "eng.tab.agent")
 
@@ -955,7 +963,6 @@ def _alternatives(ctx: UiContext, alt: Alternatives) -> None:
     with card().classes("gap-2").mark(f"alternatives-{alt.point}"):
         with ui.row().classes("items-center justify-between w-full"):
             ui.label(alt.title).classes("eng-body text-weight-bold")
-            mono(alt.point, muted=True)
         for option in alt.options:
             with (
                 ui.row()
@@ -981,6 +988,8 @@ def _alternatives(ctx: UiContext, alt: Alternatives) -> None:
         ui.label(ctx.tr("eng.alt.decided", by=alt.decided_by) if alt.decided_by else ctx.tr("eng.alt.open")).classes(
             "eng-small eng-muted"
         )
+        with details(ctx).mark(f"details-alternatives-{alt.point}"):
+            mono(alt.point, muted=True)
 
 
 def quantities_panel(ctx: UiContext, e: RunEngineering) -> None:
@@ -1109,7 +1118,10 @@ def usage_panel(ctx: UiContext, run_id: str) -> None:
     if records is None:
         return
     if not records:
-        _empty(ctx, "eng.tab.usage")
+        if not gw.capabilities().usage_recorded:
+            empty(ctx.tr("usage.not_recorded"), "payments")
+        else:
+            _empty(ctx, "eng.tab.usage")
         return
     prices = {p.provider: p for p in gw.prices()}
     usage_figures(ctx, records, prices, "run-usage")

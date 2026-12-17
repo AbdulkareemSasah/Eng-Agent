@@ -34,7 +34,11 @@ def _keyboard_reachable(element: Element, role: str) -> None:
 
 async def test_side_navigation_is_reachable_and_opens_with_the_keyboard(user: User) -> None:
     await user.open("/")
-    for path in ("/", "/projects", "/audit", "/connectors", "/about", "/profile"):
+    for marker in ("nav-/", "nav-/projects", "nav-/results", "nav-settings"):
+        _keyboard_reachable(_one(user, marker), "link")
+    user.find(marker="nav-settings").trigger("keydown.enter")
+    await user.should_see(marker="settings-nav")
+    for path in ("/settings", "/audit", "/connectors", "/about", "/profile"):  # Settings' own menu
         _keyboard_reachable(_one(user, f"nav-{path}"), "link")
     user.find(marker="nav-/audit").trigger("keydown.enter")
     await user.should_see("Every event and tool call, in the order it happened")
@@ -63,8 +67,8 @@ async def test_cards_and_tiles_are_reachable(user: User, gateway: DemoGateway) -
     await user.open("/projects")
     _keyboard_reachable(_one(user, "project-prj-demo-tower"), "link")
     await user.open("/settings")
-    _keyboard_reachable(_one(user, "tile-/connectors"), "link")
-    user.find(marker="tile-/connectors").trigger("keydown.enter")
+    _keyboard_reachable(_one(user, "nav-/connectors"), "link")
+    user.find(marker="nav-/connectors").trigger("keydown.enter")
     await user.should_see("Add server")
     await user.open("/results")
     first = gateway.previews()[0].preview_id

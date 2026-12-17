@@ -56,6 +56,7 @@ from eng_ui.gateway import (
     PreviewSummary,
     ReconcileQuestion,
     RunDetail,
+    RunServer,
     RunState,
     RunSummary,
     RunTask,
@@ -111,6 +112,8 @@ _TASK_STATE = {
     StepState.FAILED: TaskState.FAILED,
     StepState.PENDING: TaskState.NEXT,
 }
+_ETABS_SERVER = RunServer("etabs_mcp", "etabs-mcp", "etabs")  # demo section names, adapters and host keys
+_SAFE_SERVER = RunServer("safe", "safe-mcp", "safe")
 _STEP_TITLES = ("Read model", "Plan changes", "Dry run", "Approval", "Apply", "Read back", "Report")
 _DESIGN_TITLES = ("Read model", "Read forces", "Design", "Check", "Report")
 _FOOTING_TITLES = ("Read model", "Read reactions", "Size and check", "Fix", "Check again", "SAFE cross-check", "Report")
@@ -314,6 +317,7 @@ class DemoGateway(DemoSystem):
                 4.0,
                 result="demo: model read",
                 thoughts=_thoughts("Read model"),
+                server="etabs_mcp",
             ),
             StepView(
                 "s2",
@@ -350,6 +354,7 @@ class DemoGateway(DemoSystem):
                     Thought(ThoughtKind.TOOL_RESULT, "demo: 4 accepted, 1 warning", "demo_apply_dry_run", 5800),
                     Thought(ThoughtKind.DECISION, "demo: ask the engineer to approve before writing", ms=5900),
                 ),
+                server="etabs_mcp",
             ),
             StepView("s4", "Approval", StepState.WAITING, DecisionTier.ENGINEER, inputs=("res_demo_dry_run",)),
             *(StepView(f"s{i}", t, StepState.PENDING) for i, t in enumerate(_STEP_TITLES[4:], 5)),
@@ -371,6 +376,7 @@ class DemoGateway(DemoSystem):
                 RunTask("Apply the changes and read them back", TaskState.NEXT, "s5"),
                 RunTask("Write the report", TaskState.NEXT, "s7"),
             ),
+            servers=(_ETABS_SERVER,),
         )
         changes = tuple(
             ChangeRow(f"demo-element-{n}", "frame section", "section", f"demo-a{n}", f"demo-b{n}") for n in range(1, 5)
@@ -546,7 +552,14 @@ class DemoGateway(DemoSystem):
             "demo-foundation.FDB",
         )
         steps = tuple(
-            StepView(f"s{i}", t, StepState.DONE, DecisionTier.ENGINEER if t == "Fix" else DecisionTier.RULE, 2.0)
+            StepView(
+                f"s{i}",
+                t,
+                StepState.DONE,
+                DecisionTier.ENGINEER if t == "Fix" else DecisionTier.RULE,
+                2.0,
+                server="safe" if t == "SAFE cross-check" else "" if t == "Report" else "etabs_mcp",
+            )
             for i, t in enumerate(_FOOTING_TITLES, 1)
         )
         self._details[summary.run_id] = RunDetail(
@@ -557,6 +570,7 @@ class DemoGateway(DemoSystem):
             signed_by="demo-engineer",
             signed_at=start + timedelta(hours=2),
             goal="demo: size the footing under demo-CB2 for the demo soil and check it",
+            servers=(_ETABS_SERVER, _SAFE_SERVER),
         )
         self._log("run-demo-6", "journal", "answer", "fix strategy: enlarge_plan, by demo-engineer", start)
 

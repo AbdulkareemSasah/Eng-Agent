@@ -112,6 +112,20 @@ async def test_run_view_shows_steps_and_controls(user: User) -> None:
     assert {"Read model", "Plan changes", "Dry run", "Report"} <= set(_step_titles(user))
 
 
+async def test_run_view_shows_its_servers_and_each_step_server(user: User) -> None:
+    await user.open("/runs/run-demo-1")
+    await user.should_see("Servers")
+    await user.should_see("etabs_mcp · etabs-mcp")
+    assert user.find(marker="run-servers").elements
+    assert user.find(marker="run-server-etabs_mcp").elements
+    labels = [e.text for e in user.find(marker="step-server").elements if isinstance(e, ui.label)]
+    assert labels == ["etabs_mcp", "etabs_mcp"]  # the read-model and dry-run tool steps
+
+    await user.open("/runs/run-demo-6")
+    await user.should_see("safe · safe-mcp")
+    assert user.find(marker="run-server-safe").elements
+
+
 async def test_unknown_run(user: User) -> None:
     await user.open("/runs/nope")
     await user.should_see("No such run")
@@ -153,7 +167,7 @@ async def test_audit_and_settings(user: User) -> None:
     assert any("apr-demo-1" in cell for cell in _table_cells(user))
     await user.open("/settings")
     await user.should_see("Workspace")
-    await user.should_see(marker="tile-/connectors")
+    await user.should_see(marker="nav-/connectors")  # Settings' own menu
 
 
 async def test_run_setup_starts_a_run(user: User, gateway: DemoGateway) -> None:
@@ -256,8 +270,8 @@ async def test_home_with_nothing_pending(user: User, gateway: DemoGateway) -> No
 
 
 async def test_switch_to_arabic(user: User, ctx: UiContext) -> None:
-    await user.open("/")
-    user.find(ui.toggle).elements.pop().value = "ar"
+    await user.open("/settings")  # language is a setting now, not in the side bar
+    user.find(kind=ui.toggle, marker="settings-lang").elements.pop().value = "ar"
     assert ctx.lang == "ar"
 
 
@@ -310,19 +324,32 @@ async def test_paused_run_says_so(user: User, gateway: DemoGateway, start: Calla
 async def test_sidebar_waiting_list_active_item_and_servers(user: User) -> None:
     await user.open("/audit")
     await user.should_see("Open requests: 2")  # the waiting run, in the sidebar
-    await user.should_see(marker="top-server-etabs-mcp")
-    assert "is-active" in _classes(user, marker="nav-/audit")
+    await user.should_see(marker="top-status")  # one chip for the servers and the model roles
+    assert "is-active" in _classes(user, marker="nav-/audit")  # Settings' own menu
+    assert "is-active" in _classes(user, marker="nav-settings")  # the side bar's one Settings entry
     assert "is-active" not in _classes(user, marker="nav-/")
     user.find(marker="session-run-demo-1").click()
     await user.should_see("The run waits on your decision to go on")
     assert "is-active" in _classes(user, marker="session-run-demo-1")
-    assert "is-active" not in _classes(user, marker="nav-/audit")
+    assert "is-active" not in _classes(user, marker="nav-settings")
+
+
+async def test_settings_hold_what_configures_and_the_side_bar_only_daily_places(user: User) -> None:
+    await user.open("/")
+    for path in ("/connectors", "/providers", "/decisions", "/programs", "/skills", "/usage", "/audit", "/about"):
+        await user.should_not_see(marker=f"nav-{path}")
+    for marker in ("nav-/", "nav-/projects", "nav-/results", "nav-settings"):
+        await user.should_see(marker=marker)
+    await user.open("/connectors")
+    await user.should_see(marker="settings-nav")
+    assert "is-active" in _classes(user, marker="nav-/connectors")
 
 
 async def test_theme_switch_changes_the_mode(user: User, ctx: UiContext) -> None:
     await user.open("/")
     assert ctx.dark
-    user.find(kind=ui.switch, content="Dark mode").elements.pop().value = False
+    await user.open("/settings")  # the theme is a setting now, not in the side bar
+    user.find(kind=ui.switch, marker="settings-dark").elements.pop().value = False
     assert not ctx.dark
 
 

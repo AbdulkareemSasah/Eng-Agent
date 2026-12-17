@@ -74,6 +74,11 @@ def card(*, raised: bool = False) -> ui.column:
     return ui.column().classes(("eng-raised" if raised else "eng-card") + " w-full gap-3")
 
 
+def details(ctx: UiContext) -> ui.expansion:
+    """A closed 'Details' expander for ids, hashes, fingerprints, raw arguments, env names, paths and versions."""
+    return ui.expansion(ctx.tr("details")).classes("w-full eng-expansion").mark("details")
+
+
 def inset() -> ui.column:
     return ui.column().classes("eng-inset w-full gap-1")
 
@@ -293,6 +298,17 @@ async def act_busy(
 def is_not_linked(exc: BaseException) -> bool:
     """True when a whole-screen failure is only a part the harness does not serve yet."""
     return isinstance(exc, GatewayError) and str(exc).endswith(NOT_LINKED)
+
+
+def serves(call: Callable[[], object]) -> bool:
+    """False only when the gateway answers that this part is not linked to the harness yet. A menu entry or a tab
+    that would open on nothing but that note is left out; any other answer, an error included, keeps it, so a real
+    fault still shows on its own screen."""
+    try:
+        call()
+    except Exception as exc:  # only the not-linked refusal hides a part; the screen shows any other failure
+        return not is_not_linked(exc)
+    return True
 
 
 def failure(ctx: UiContext, exc: BaseException, retry: Callable[[], object] | None = None, *, what: str = "") -> None:
