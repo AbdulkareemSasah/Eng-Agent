@@ -25,7 +25,7 @@ from eng_harness.adapters import Allowlist
 from eng_harness.adapters._allowlist import load_allowlist
 from eng_harness.adapters.csi import csi_allowlist
 from eng_harness.adapters.etabs_mcp import etabs_mcp_allowlist
-from eng_harness.adapters.generic_mcp._profile import GenericProfile, load_profile
+from eng_harness.adapters.generic_mcp._profile import GenericProfile, load_profile, merge_declared_tools
 from eng_harness.adapters.idea import idea_allowlist
 from eng_harness.adapters.idea._replies import parse_status as parse_idea_status
 from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist
@@ -459,6 +459,9 @@ def _collect(
             # and from the packaged profiles in production.
             role_name = next(iter(server.roles))
             profile = looked_up if isinstance(looked_up, GenericProfile) else _doctor_profile(server.profile)
+            if profile is not None:
+                # Lane 18 D5: the section's declared tools join the fingerprint check's tool set.
+                profile = merge_declared_tools(profile, server.declared_tools)
             rows.extend(
                 _generic_checks(name, role_name, server, facts.get((name, role_name)) or missed, profile, no_servers)
             )
@@ -1514,10 +1517,15 @@ async def _gather(config: ServersConfig, run_dir: Path, launcher: ProcessLaunche
         for role in server.roles
     ]
     generic = [
-        (name, role, _doctor_profile(server.profile))
+        (
+            name,
+            role,
+            merge_declared_tools(profile, server.declared_tools) if profile is not None else None,
+        )
         for name, server in config.servers.items()
         if server.adapter == _GENERIC_ADAPTER
         for role in server.roles
+        for profile in [_doctor_profile(server.profile)]
     ]
     async with ServerManager(config, run_dir, launcher=launcher) as manager:
         found = {

@@ -323,7 +323,7 @@ def test_a_change_to_the_file_since_it_was_read_is_refused(gw: LinkedGateway, ro
 @pytest.mark.parametrize(
     ("call", "words"),
     [
-        (lambda gw: gw.declare_tool("csi", "tool", ToolEffect.READ, Confirm.NEVER), "reviewed edit to the profile"),
+        (lambda gw: gw.declare_tool("csi", "tool", ToolEffect.READ, Confirm.NEVER), "packaged and reviewed"),
         (lambda gw: gw.set_server_toolsets("csi", ("x",)), "has no toolsets setting"),
         (lambda gw: gw.request_stop("run_x", StopMode.CANCEL), "cannot cancel"),
         (lambda gw: gw.release_point("point", "record"), "no decision point"),  # v1: a real point releases
@@ -456,6 +456,98 @@ def test_pinning_writes_the_live_fingerprint_and_a_switched_off_server_is_refuse
     assert started == ["gen"]  # the refusal started nothing
 
 
+_CHECK_ALL_TOML = f"""
+[servers.gen]
+adapter = "generic-mcp"
+command = "/opt/gen"
+client_grace_s = 5
+build = {{ version = "0.1.0" }}
+host_key = "gen"
+profile = "dxf_mcp"
+
+[servers.gen.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 30
+
+[servers.etabs]
+adapter = "etabs-mcp"
+command = "/opt/etabs-mcp"
+args = [
+  "--toolsets", "core", "--host-mode", "launch",
+  "--timeout-fast", "1", "--timeout-normal", "1", "--timeout-long", "1",
+]
+audit_log = false
+client_grace_s = 5
+build = {{ server_commit = "{COMMIT}", uv_lock_sha256 = "{SHA}", version = "1" }}
+host_key = "etabs"
+
+[servers.etabs.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 30
+
+[servers.off]
+adapter = "generic-mcp"
+command = "/opt/off"
+client_grace_s = 5
+build = {{ version = "0.1.0" }}
+host_key = "off"
+profile = "dxf_mcp"
+enabled = false
+
+[servers.off.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 30
+"""
+
+
+def _check_all_root(tmp_path: Path) -> Path:
+    folder = tmp_path / "check-ws"
+    folder.mkdir()
+    (folder / "harness.toml").write_text(_CHECK_ALL_TOML, encoding="utf-8")
+    return folder
+
+
+def test_check_servers_tests_only_the_server_that_starts_no_host_program(
+    tmp_path: Path, store: MemoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _check_all_root(tmp_path)
+    started = _stub_probe(monkeypatch)
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+    statuses = {s.name: s for s in gw.check_servers()}
+    assert started == ["gen"]  # only the generic server was started, as test_server starts it
+    assert statuses["gen"].reachable is True
+    assert statuses["etabs"].reachable is None  # launch mode: testing it would start ETABS
+    assert "ETABS" in statuses["etabs"].detail
+    assert statuses["off"].reachable is None  # switched off: never started
+    assert "switched off" in statuses["off"].detail
+
+
+def test_declare_tool_on_a_generic_server_writes_the_declaration(tmp_path: Path, store: MemoryStore) -> None:
+    root = _check_all_root(tmp_path)
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+    gw.declare_tool("gen", "dxf_own_read", ToolEffect.READ, Confirm.NEVER)
+    # dxf_get_server_info is profiled read/never; write/approved only tightens it.
+    gw.declare_tool("gen", "dxf_get_server_info", ToolEffect.WRITE, Confirm.APPROVED)
+    written = tomllib.loads((root / "harness.toml").read_text(encoding="utf-8"))["servers"]["gen"]["declared_tools"]
+    assert written == {
+        "dxf_own_read": {"effect": "read", "confirm": "never"},
+        "dxf_get_server_info": {"effect": "write", "confirm": "approved"},
+    }
+    entry = gw.server("gen")
+    assert entry is not None
+    assert [(t.name, t.effect, t.confirm) for t in entry.declared_tools] == [
+        ("dxf_get_server_info", ToolEffect.WRITE, Confirm.APPROVED),
+        ("dxf_own_read", ToolEffect.READ, Confirm.NEVER),
+    ]
+    assert entry.reviewed_edits_only is False
+    # dxf_delete_entities is profiled write/approved; read/never loosens it and is refused in words.
+    with pytest.raises(GatewayError, match="only make it stricter"):
+        gw.declare_tool("gen", "dxf_delete_entities", ToolEffect.READ, Confirm.NEVER)
+    # A non-generic section keeps today's refusal: its allowlist is packaged and reviewed.
+    with pytest.raises(GatewayError, match="packaged and reviewed"):
+        gw.declare_tool("etabs", "etabs_own", ToolEffect.READ, Confirm.NEVER)
+
+
 def _set_field(user: Any, marker: str, value: str) -> None:
     element = user.find(marker=marker).elements.pop()
     assert isinstance(element, ValueElement)
@@ -514,6 +606,41 @@ async def test_the_connectors_card_pins_the_current_tools_behind_a_confirm(
         assert entry is not None
         assert entry.pinned_fingerprint == "f" * 64
         assert len(user.find("f" * 64).elements) >= 1  # the pin, behind Details, never in a headline
+
+
+async def test_test_all_shows_each_servers_result_on_its_card(
+    tmp_path: Path, store: MemoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _check_all_root(tmp_path)
+    started = _stub_probe(monkeypatch)
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/connectors")
+        user.find(marker="test-all-servers").click()
+        await _settle()
+        assert started == ["gen"]
+        await user.should_see(marker="check-gen")
+        await user.should_see(marker="check-etabs")  # not tested, with the reason on its card
+        await user.should_see("ETABS")
+        await user.should_see(marker="check-off")
+        await user.should_see("switched off")
+
+
+async def test_a_generic_card_declares_a_tool_and_a_dedicated_card_shows_no_form(
+    tmp_path: Path, store: MemoryStore
+) -> None:
+    root = _check_all_root(tmp_path)
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=store)
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/connectors")
+        await user.should_see(marker="declared-gen")
+        await user.should_not_see(marker="declared-etabs")
+        _set_field(user, "declare-tool-gen", "dxf_own_read")
+        user.find(marker="declare-new-gen").click()
+        await _settle()
+        written = tomllib.loads((root / "harness.toml").read_text(encoding="utf-8"))["servers"]["gen"]["declared_tools"]
+        assert written == {"dxf_own_read": {"effect": "write", "confirm": "approved"}}
+        await user.should_see(marker="declared-tool-gen-dxf_own_read")
 
 
 _ETABS_TOML = f"""
@@ -1110,7 +1237,7 @@ def test_the_demo_gateways_capabilities_offer_every_server_control() -> None:
 
 def test_the_linked_gateways_capabilities_offer_the_enable_switch_only(gw: LinkedGateway) -> None:
     capabilities = _capabilities(gw)
-    assert _field(capabilities, "check_all_servers") is False
+    assert _field(capabilities, "check_all_servers") is True  # lane 18 D5: the safe check-all
     assert _field(capabilities, "enable_servers") is True
     assert _field(capabilities, "remote_servers") is False
 
@@ -1120,8 +1247,8 @@ async def test_a_linked_app_hides_check_all_but_shows_the_enable_switch(root: Pa
     [entry] = gw.servers()
     async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
         await user.open("/connectors")
-        await user.should_not_see(marker="top-check")
-        await user.should_not_see(LABELS["test_all"]["en"])
+        await user.should_see(marker="top-check")
+        await user.should_see(LABELS["test_all"]["en"])
         await user.should_see(marker=f"enable-{entry.name}")
 
 

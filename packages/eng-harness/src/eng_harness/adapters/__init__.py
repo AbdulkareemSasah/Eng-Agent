@@ -50,6 +50,7 @@ from eng_harness.adapters.generic_mcp._profile import (
     GenericProfileError,
     check_profile_schemas,
     load_profile,
+    merge_declared_tools,
 )
 from eng_harness.adapters.generic_mcp._toolport import GenericToolPort
 from eng_harness.adapters.idea_statica_mcp import idea_statica_mcp_allowlist
@@ -1566,7 +1567,10 @@ def build_ports(
                 raise ConfigError(f"servers.{name}.profile", "profile is required for generic-mcp")
             try:
                 profile_text = _generic_profile_text(section.profile)
-                generic_profiles[name] = load_profile(profile_text, f"{section.profile}.toml")
+                loaded_profile = load_profile(profile_text, f"{section.profile}.toml")
+                # Lane 18 D5 (v1): the section's own tool declarations merge onto the packaged profile
+                # in the safer direction only; the profile file itself is never edited.
+                generic_profiles[name] = merge_declared_tools(loaded_profile, section.declared_tools)
             except (GenericProfileError, OSError) as error:
                 raise ConfigError(f"servers.{name}.profile", str(error)) from error
             continue

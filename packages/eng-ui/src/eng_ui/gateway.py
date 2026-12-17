@@ -475,6 +475,9 @@ class ServerEntry:
     # Secrets, tool declarations and the pinned fingerprint are reviewed edits to the server's profile, not settings:
     # the page offers no control for them (the linked gateway; the demo keeps its own).
     reviewed_edits_only: bool = False
+    # The engineer's own tool declarations in harness.toml (a generic-mcp section only, lane 18 D5):
+    # shown on the card with their effect and confirm; empty for every other adapter.
+    declared_tools: tuple[ServerTool, ...] = ()
 
     @property
     def drifted(self) -> bool:
@@ -486,7 +489,8 @@ class ServerStatus:
     name: str
     version: str
     pinned: bool
-    reachable: bool | None  # None until doctor runs
+    reachable: bool | None  # None when the server was not tested (see `detail`)
+    detail: str = ""  # why it was not tested, or the failure seen; "" when the test answered
 
 
 @dataclass(frozen=True)
