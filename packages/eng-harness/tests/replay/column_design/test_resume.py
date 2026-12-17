@@ -24,6 +24,7 @@ of its own; nothing here is timed.
 
 from __future__ import annotations
 
+import copy
 import importlib
 import json
 import multiprocessing
@@ -37,6 +38,7 @@ import pytest
 from eng_contract.store import ResultStore
 
 from eng_harness.engine import RunStatus
+from eng_harness.engine._invariants import path_key
 from eng_harness.engine._steps import op_id as _engine_op_id
 from eng_harness.journal import EventType, JournalReader
 from eng_harness.journal import _events as ev
@@ -210,6 +212,110 @@ def _design_model(root: Path) -> dict[str, Any]:
     return view
 
 
+def _restore_cuts(events: list[ev.Event]) -> list[tuple[int, int]]:
+    """The dead-host restore cuts of a case journal: (restored save seq, restore cut seq) per restore."""
+    return [
+        (int(p.restored_to_seq), e.seq)
+        for e in events
+        if isinstance(p := e.payload, ev.RunResumed) and p.restored_to_seq is not None
+    ]
+
+
+def _discarded_counter(events: list[ev.Event], journal: dict[str, Any], root: Path) -> Counter[tuple[str, str, str]]:
+    """The fake-journal entries a restore discarded: an applied write attempt whose step ran again after the cut.
+
+    The entry stays in the fake's persisted journal although the restore put the saved file back (or, for the
+    sibling analysis a design rerun needs, the reopen dropped its live results), and the rerun applies the write
+    a second time, so a restored case legitimately holds both entries where the uninterrupted run holds one.
+    """
+    cuts = _restore_cuts(events)
+    if not cuts:
+        return Counter()
+    starts: dict[tuple[str, int], tuple[int, str | None]] = {}  # (path, attempt) -> (seq, op_id)
+    closed: dict[tuple[str, int], int] = {}
+    for e in events:
+        if e.path is None or e.attempt is None:
+            continue
+        if isinstance(p := e.payload, ev.StepStarted) and p.kind == "tool" and p.effect == "write":
+            starts[(e.path, e.attempt)] = (e.seq, p.op_id)
+        elif isinstance(p, ev.StepCompleted) or (isinstance(p, ev.StepReconciled) and p.outcome == "applied"):
+            closed[(e.path, e.attempt)] = e.seq
+    discarded: set[str] = set()
+    for _a, b in cuts:
+        for (path, attempt), (_seq, op) in starts.items():
+            if op is None or (path, attempt) not in closed or closed[(path, attempt)] >= b:
+                continue
+            if any(p == path and att != attempt and s > b for (p, att), (s, _o) in starts.items()):
+                discarded.add(op)
+    return Counter(
+        (
+            str(entry.get("tool")),
+            str(entry.get("status")),
+            json.dumps(_norm(entry.get("inputs", {}), root), sort_keys=True),
+        )
+        for op, entry in journal.items()
+        if op in discarded and isinstance(entry, dict) and str(entry.get("tool")) not in _SESSION_TOOLS
+    )
+
+
+def _reopen_revision_offset(events: list[ev.Event]) -> int:
+    """How far a restore's reopen moved the model's revision: the re-baseline save at the restore, less the save's."""
+    offset = 0
+    for a, b in _restore_cuts(events):
+        saved = next((e.payload for e in events if e.seq == a and isinstance(e.payload, ev.ModelSaved)), None)
+        bound = next(
+            (
+                e.payload
+                for e in events
+                if e.seq > b and isinstance(e.payload, ev.ModelBound) and e.payload.reason == "restored"
+            ),
+            None,
+        )
+        if saved is None or bound is None:
+            continue
+        rebased = next(
+            (
+                e.payload
+                for e in events
+                if e.seq > b
+                and isinstance(e.payload, ev.ModelSaved)
+                and e.payload.role == "revision"
+                and e.payload.model_key == bound.model_key
+                and e.payload.file_sha256 == saved.file_sha256
+            ),
+            None,
+        )
+        if rebased is not None:
+            offset += rebased.revision - saved.revision
+    return offset
+
+
+def _restored_expectation(
+    events: list[ev.Event], view: Any, model: dict[str, Any], journal: dict[str, Any], root: Path
+) -> tuple[Any, dict[str, Any]]:
+    """The uninterrupted expectation as a restored case legitimately differs from it (lane 7r (a)).
+
+    Only a case whose resume took a dead-host restore is adjusted: its fake journal gains the discarded writes
+    the restore threw away and the reruns applied again, and its outcome revisions count from the reopen, so
+    they carry the reopen's offset. A cut that is not a restore keeps exactly-once and the plain revision.
+    """
+    if not _restore_cuts(events):
+        return view, model
+    expected_model = dict(model)
+    counter = Counter({tuple(key): count for key, count in model["journal"]}) + _discarded_counter(
+        events, journal, root
+    )
+    expected_model["journal"] = sorted(counter.items())
+    expected_view = copy.deepcopy(view)
+    if (offset := _reopen_revision_offset(events)) != 0:
+        for section in ("accepted_revision", "promoted"):
+            if isinstance(expected_view, dict) and isinstance(expected_view.get(section), dict):
+                revision = expected_view[section].get("revision")
+                if isinstance(revision, int):
+                    expected_view[section]["revision"] = revision + offset
+    return expected_view, expected_model
+
+
 def test_journal_counter_catches_a_duplicated_write(tmp_path: Path) -> None:
     """The journal comparison is a multiset: one write applied twice (a second entry with the same tool, status
     and inputs under another op_id) must differ from one application, and a repeated session call must not."""
@@ -224,6 +330,112 @@ def test_journal_counter_catches_a_duplicated_write(tmp_path: Path) -> None:
     assert _journal_counter(twice, root) != _journal_counter(once, root)
     opened = {"tool": "etabs_open_model", "status": "applied", "inputs": {"path": str(root / "original.EDB")}}
     assert _journal_counter({**once, "op-3": opened}, root) == _journal_counter(once, root)
+
+
+def test_restored_expectation_only_adjusts_a_restored_case(tmp_path: Path) -> None:
+    """Lane 7r (a): a case whose resume restored a dead host expects the discarded writes again in the fake
+    journal and its outcome revisions moved by the reopen's offset; a case with no restore is unchanged."""
+    root = tmp_path / "case"
+    at = "2026-01-01T00:00:00.000Z"
+    ref = "res_" + "1" * 26
+
+    def event(seq: int, kind: EventType, path: str | None, attempt: int | None, payload: Any) -> ev.Event:
+        return ev.Event(seq=seq, type=kind, path=path, attempt=attempt, at=at, payload=payload)
+
+    def tool(name: str, action: str, op: str) -> ev.StepStarted:
+        return ev.StepStarted(
+            kind="tool", name=name, args={"model": "m@copy"}, args_sha256="a" * 64, effect="write",
+            action=action, model_key="m@copy", op_id=op,
+        )  # fmt: skip
+
+    def done(seq: int, path: str, attempt: int, summary: dict[str, Any] | None = None) -> ev.Event:
+        body = ev.StepResult(ref=ref, summary=summary or {}, warnings=[], complete=True)
+        return event(seq, T.STEP_COMPLETED, path, attempt, ev.StepCompleted(duration_ms=1, result=body))
+
+    note_path = f"@resume1.model_state.{path_key('m@copy')}"
+    restored = [
+        event(1, T.STEP_STARTED, "4/0", 1, tool("etabs_run_analysis", "analysis", "op-a")),
+        done(2, "4/0", 1),
+        event(
+            3,
+            T.MODEL_SAVED,
+            None,
+            None,
+            ev.ModelSaved(
+                model_key="m@copy",
+                model_id="mdl_" + "1" * 26,
+                revision=0,
+                fingerprint="fp",
+                file_sha256="b" * 64,
+                file_name="m.EDB",
+                role="pre_analysis",
+            ),
+        ),
+        event(4, T.STEP_STARTED, "4/1", 1, tool("etabs_run_design", "design", "op-b")),
+        done(5, "4/1", 1),
+        event(
+            6,
+            T.RUN_RESUMED,
+            None,
+            None,
+            ev.RunResumed(
+                resume_no=1,
+                code_hash_changed=False,
+                servers=[],
+                restored_to_seq=3,
+            ),
+        ),
+        event(
+            7,
+            T.MODEL_BOUND,
+            None,
+            None,
+            ev.ModelBound(
+                model_key="m@copy",
+                host_key="etabs",
+                instance_id="i-2",
+                reason="restored",
+                file_names=["m.EDB"],
+            ),
+        ),
+        event(
+            8,
+            T.MODEL_SAVED,
+            None,
+            None,
+            ev.ModelSaved(
+                model_key="m@copy",
+                model_id="mdl_" + "1" * 26,
+                revision=2,
+                fingerprint="fp",
+                file_sha256="b" * 64,
+                file_name="m.EDB",
+                role="revision",
+            ),
+        ),
+        done(9, note_path, 1, {"loaded": True, "revision": 2}),
+        event(10, T.STEP_STARTED, "4/0", 2, tool("etabs_run_analysis", "analysis", "op-c")),
+        event(11, T.STEP_STARTED, "4/1", 2, tool("etabs_run_design", "design", "op-d")),
+    ]
+    journal = {
+        op: {"tool": name, "status": "applied", "inputs": {}}
+        for op, name in (
+            ("op-a", "etabs_run_analysis"),
+            ("op-b", "etabs_run_design"),
+            ("op-c", "etabs_run_analysis"),
+            ("op-d", "etabs_run_design"),
+        )
+    }
+    view = {"accepted_revision": {"revision": 3}, "promoted": {"revision": 3}}
+    model = {"journal": [(("etabs_run_analysis", "applied", "{}"), 1), (("etabs_run_design", "applied", "{}"), 1)]}
+    got_view, got_model = _restored_expectation(restored, view, model, journal, root)
+    assert got_view == {"accepted_revision": {"revision": 5}, "promoted": {"revision": 5}}
+    assert got_model["journal"] == [
+        (("etabs_run_analysis", "applied", "{}"), 2),
+        (("etabs_run_design", "applied", "{}"), 2),
+    ]
+    plain = [e for e in restored if not (isinstance(e.payload, ev.RunResumed) and e.payload.restored_to_seq)]
+    assert _restored_expectation(plain, view, model, journal, root) == (view, model)
 
 
 _REVIT_WRITE_TOOLS = frozenset(tool.name for tool in worker._revit_stand.TOOLS if tool.effect == "write")
@@ -354,9 +566,14 @@ def _case_design(
     outcome, store = worker.resume_design(root)
     assert outcome.status is RunStatus.COMPLETED, key
     assert outcome.output is not None, key
-    assert _view(outcome.output.model_dump(mode="json"), store) == expected, f"{key}: the resumed run ended differently"
+    _run_id, events = _events(root)
+    journal = json.loads((root / "control.json").read_text(encoding="utf-8"))["model"].get("journal", {})
+    expected_view, expected_model = _restored_expectation(events, expected, model, journal, root)
+    assert _view(outcome.output.model_dump(mode="json"), store) == expected_view, (
+        f"{key}: the resumed run ended differently"
+    )
     assert _identities(root) == identities, key
-    assert _design_model(root) == model, key
+    assert _design_model(root) == expected_model, key
 
 
 def _case_revit(
