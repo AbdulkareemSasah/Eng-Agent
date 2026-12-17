@@ -471,3 +471,21 @@ async def test_an_approval_answered_in_the_thread_lets_the_kit_run_finish(enviro
         await user.should_see(marker=f"thread-approval-{request_id}")
         user.find(marker=f"approve-{request_id}").click()
         await _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
+
+
+async def test_a_finished_kit_run_reads_as_the_harnesss_checked_reply(environ: dict[str, str]) -> None:
+    """Lane 24: run_reply draws the harness's run_summary (lane 22's agent.run_reply) above the activity line, in
+    place of the app's fixed sentences."""
+    from eng_ui.screens.thread_cards import run_reply
+
+    gw = LinkedGateway(environ, services=kit_services(), run_input=lambda _f, _m: {"steps": []}, report=False)
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    await _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
+    summary = gw.run_summary(run_id)
+    ctx = UiContext(gateway=gw, lang="en")
+    async with user_simulation(root=lambda: run_reply(ctx, run_id)) as user:
+        await user.open("/")
+        await user.should_see(marker=f"reply-summary-{run_id}")
+        await user.should_see(summary.understood.splitlines()[0])
+        await user.should_not_see(marker=f"reply-intro-{run_id}")
+        await user.should_not_see(marker=f"reply-summary-refused-{run_id}")
