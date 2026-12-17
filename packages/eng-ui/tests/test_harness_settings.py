@@ -3,6 +3,7 @@ changes the harness does not support, refused with clear words. harness.toml rea
 no key ever reaches the file or the interface."""
 
 import asyncio
+import hashlib
 import io
 import json
 import tomllib
@@ -17,6 +18,7 @@ import pytest
 from eng_harness import runs, server_probe, settings
 from eng_harness.providers import key_status
 from eng_harness.servers import ServersConfig, load_servers_config, servers_config
+from eng_harness.servers._buildcheck import CheckoutObserved
 from nicegui.elements.mixins.value_element import ValueElement
 from nicegui.testing.user_simulation import user_simulation
 from pydantic import SecretStr
@@ -179,11 +181,110 @@ def test_editing_a_server_writes_its_command_args_and_env(gw: LinkedGateway, roo
     assert (root / "harness.toml.orig").is_file()  # the engineer's own file is kept whole
 
 
-def test_a_new_server_section_is_refused_with_what_it_needs(gw: LinkedGateway, root: Path) -> None:
-    draft = ServerDraft(name="other", transport=Transport.STDIO, command="/opt/x")
-    with pytest.raises(GatewayError, match=r"adapter, build pin, host key and roles"):
+_LOCK = b"# new server uv.lock fixture\n"
+_NEW_HEAD = "2" * 40  # test data: the checkout HEAD the harness's reader is stubbed to report
+
+
+def _checkout(base: Path, monkeypatch: pytest.MonkeyPatch, *, version: str = "0.3.0") -> tuple[Path, str, str]:
+    """A throwaway server checkout folder, with the harness's checkout reader stubbed at the gateway's boundary
+    to report this folder's HEAD and `uv.lock` hash (the reader itself is covered by eng-harness's own tests, and
+    no git process is started here); the `pyproject.toml` version is read for real."""
+    base.mkdir(parents=True)
+    (base / "uv.lock").write_bytes(_LOCK)
+    (base / "pyproject.toml").write_text(f'[project]\nname = "fixture"\nversion = "{version}"\n', encoding="utf-8")
+    lock = hashlib.sha256(_LOCK).hexdigest()
+
+    def observed(_path: Path) -> CheckoutObserved:
+        return CheckoutObserved(head=_NEW_HEAD, lock_sha256=lock, years=frozenset())
+
+    monkeypatch.setattr("eng_ui.harness_link.observe_checkout", observed)
+    return base, _NEW_HEAD, lock
+
+
+def test_a_new_etabs_server_section_is_written_and_read_back(
+    gw: LinkedGateway, root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout, head, lock = _checkout(tmp_path / "etabs-mcp", monkeypatch)
+    draft = ServerDraft(
+        name="etabs2",
+        transport=Transport.STDIO,
+        command=str(checkout / "uv.exe"),
+        args=(
+            "run",
+            "--project",
+            str(checkout),
+            "etabs-mcp",
+            "serve",
+            "--toolsets",
+            "core,read",
+            "--timeout-fast",
+            "10",
+            "--timeout-normal",
+            "60",
+            "--timeout-long",
+            "7200",
+        ),
+        env={"PLAIN": "1"},
+        program="ETABS",  # no adapter typed: it is filled from the program
+    )
+    gw.save_server(draft, new=True)
+    section = load_servers_config(root / "harness.toml").servers["etabs2"]  # the file still validates
+    assert (section.adapter, section.product, section.host_key) == ("etabs-mcp", "ETABS", "etabs")
+    assert (section.build.server_commit, section.build.uv_lock_sha256, section.build.version) == (head, lock, "0.3.0")
+    assert tuple(section.roles) == ("main",)
+    assert section.roles["main"].classes == ("session", "call", "long")
+    assert section.client_grace_s == 5
+    assert dict(section.env) == {"PLAIN": "1"}
+    assert [s.name for s in gw.servers()] == ["csi", "etabs2"]
+    entry = gw.server("etabs2")
+    assert entry is not None
+    assert (entry.adapter, entry.program) == ("etabs-mcp", "ETABS")
+    assert (root / "harness.toml.orig").is_file()  # the engineer's own file is kept whole, as for edits
+
+
+def test_a_new_generic_dxf_server_section_is_written_and_read_back(
+    gw: LinkedGateway, root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout, head, lock = _checkout(tmp_path / "dxf-mcp", monkeypatch)
+    draft = ServerDraft(
+        name="dxf2",
+        transport=Transport.STDIO,
+        command=str(checkout / "uv.exe"),
+        args=("run", "--project", str(checkout), "dxf-mcp", "serve"),
+        program="AutoCAD",
+    )
+    gw.save_server(draft, new=True)
+    section = load_servers_config(root / "harness.toml").servers["dxf2"]
+    assert (section.adapter, section.profile, section.product, section.host_key) == (
+        "generic-mcp",
+        "dxf_mcp",
+        "",
+        "dxf",
+    )
+    assert (section.build.server_commit, section.build.uv_lock_sha256, section.build.version) == (head, lock, "0.3.0")
+    entry = gw.server("dxf2")
+    assert entry is not None
+    assert entry.adapter == "generic-mcp"
+
+
+def test_a_new_remote_server_is_refused(gw: LinkedGateway, root: Path) -> None:
+    draft = ServerDraft(name="other", transport=Transport.HTTP, url="https://mcp.example.invalid")
+    with pytest.raises(GatewayError, match=r"stdio servers only"):
         gw.save_server(draft, new=True)
     assert set(_servers(root)) == {"csi"}
+
+
+def test_a_new_server_without_a_build_pin_is_refused_in_words(gw: LinkedGateway, root: Path) -> None:
+    draft = ServerDraft(
+        name="etabs2",
+        transport=Transport.STDIO,
+        command="/opt/uv",
+        args=("run", "etabs-mcp", "serve"),
+        program="ETABS",
+    )
+    with pytest.raises(GatewayError, match=r"needs its build pin"):
+        gw.save_server(draft, new=True)
+    assert set(_servers(root)) == {"csi"}  # nothing was written
 
 
 def test_remote_servers_are_refused(gw: LinkedGateway) -> None:

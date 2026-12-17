@@ -76,8 +76,8 @@ def test_run_header_records_phase2_summary(tmp_path: Path) -> None:
     providers = header.decision_runtime["providers"]
     assert isinstance(providers, list)
     assert [p.get("tier") if isinstance(p, dict) else None for p in providers] == ["decision", "llm"]
-    # The decision tier's backend is not implemented in the JEV format selector, so it is reported as failed (AC49).
-    assert [p.get("status") if isinstance(p, dict) else None for p in providers] == ["failed", "ok"]
+    # The decision tier's openrouter backend now has the OpenAI-compatible format (decided for v1), so it builds.
+    assert [p.get("status") if isinstance(p, dict) else None for p in providers] == ["ok", "ok"]
     dropped = header.decision_runtime["dropped_releases"]
     assert isinstance(dropped, list)
     assert [d.get("point") if isinstance(d, dict) else None for d in dropped] == ["pick_action"]

@@ -437,7 +437,7 @@ class DemoSystem:
         entry = ServerEntry(
             name,
             draft.transport,
-            name if name in CSI_ADAPTERS else "generic-mcp",
+            draft.adapter or (name if name in CSI_ADAPTERS else "generic-mcp"),
             command=draft.command.strip() if draft.transport is Transport.STDIO else "",
             args=tuple(a for a in draft.args if a),
             env=dict(draft.env),

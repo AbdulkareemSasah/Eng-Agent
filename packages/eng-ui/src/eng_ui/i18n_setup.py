@@ -121,6 +121,7 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
         "it until the harness adds the HTTP and SSE transports (a linking step)",
     ),
     "server.toolsets": _l("مجموعات الأدوات المفعّلة، مفصولة بفاصلة", "Enabled toolsets, comma separated"),
+    "server.adapter": _l("المحوّل", "Adapter"),
     "server.program": _l("البرنامج الذي يخدمه", "Program it serves"),
     "server.no_program": _l("لا برنامج (أداة عامة)", "No program (general tool)"),
     "server.dedicated": _l("محوّل مخصص", "Dedicated adapter"),
@@ -374,6 +375,7 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     # ---- run view, reconciliation, sign-off ---------------------------------------------------------------------
     "run.details": _l("التفاصيل", "Details"),
     "run.inputs": _l("المدخلات", "Inputs"),
+    "run.step_id": _l("معرّف الخطوة", "Step id"),
     "run.result": _l("النتيجة", "Result"),
     "run.draft": _l("مسودة: غير موقّعة", "Draft: not signed"),
     "run.signed": _l("موقّعة", "Signed"),
