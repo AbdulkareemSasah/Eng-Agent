@@ -1,7 +1,8 @@
 # ADR-0008: a public test kit, eng_harness.testing, inside the runtime package
 
-Status: Proposed · Date: 2026-12-16 · Deciders: owner (taken for the night by the coordinator of lane 22 as option (a),
-for the owner to confirm)
+Status: Accepted · Date: 2026-12-16, accepted 2026-12-17 · Deciders: decided by the coordinator under the owner's
+delegation of 2026-12-17, the owner may reverse it (first taken for the night by the coordinator of lane 22 as option
+(a))
 
 ## Context
 The desktop interface (`packages/eng-ui`) links to the harness through `eng_harness.runs` and `eng_harness.answers`
@@ -25,8 +26,8 @@ Option (a): `eng_harness.testing`, kept small, holding only what the interface's
   `engine.host_state` choice arises only around a host write, which the kit has none of.
 
 `eng_harness.testing` is listed in `[tool.eng-gate] public_modules` of `packages/eng-harness/pyproject.toml`, so
-another package may import it. That listing is part of what the owner confirms with this decision: declining the kit
-removes the entry with the module. Only the names in its `__all__` are its surface. It reaches the engine's private
+another package may import it. That listing is part of this decision: reversing it removes the entry with the
+module. Only the names in its `__all__` are its surface. It reaches the engine's private
 helpers through private module names (`_inputs`, `_wiring`), and the run-layer names it uses come from
 `eng_harness.runs`, so listing it makes nothing private importable.
 

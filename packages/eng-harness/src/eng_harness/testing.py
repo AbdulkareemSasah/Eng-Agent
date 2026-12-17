@@ -1,4 +1,4 @@
-"""A test kit: the real engine over fakes, for tests of a caller such as the desktop interface (ADR-0008, Proposed).
+"""A test kit: the real engine over fakes, for tests of a caller such as the desktop interface (ADR-0008).
 
 Purpose: let a package that may not import the harness's own tests drive a real run, through `eng_harness.runs`, with
 no host program, no network and no process. The kit holds one test workflow (`KIT_WORKFLOW`) in a registry of its

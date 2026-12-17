@@ -1,4 +1,4 @@
-"""The test kit `eng_harness.testing` (ADR-0008, Proposed): each condition of its use is pinned here.
+"""The test kit `eng_harness.testing` (ADR-0008): each condition of its use is pinned here.
 
 A real engine run over the kit's fakes; the kit workflow never reaches the shipped registry; no other module imports
 the kit; a kit run is marked as a test run and is never a production run; the kit starts no process and opens no
