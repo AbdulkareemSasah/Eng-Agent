@@ -54,7 +54,10 @@ WORKSPACE_LABELS: dict[str, dict[Lang, str]] = {
         "النماذج والرسومات وملفات الوصلات والمستندات التي يعمل عليها الوكيل",
         "Models, drawings, connection files and documents the agent works on",
     ),
-    "projects.no_files": _l("لا ملفات مربوطة بعد", "No files linked yet"),
+    "projects.no_files": _l(
+        "لا ملفات مربوطة بعد. اربط ملف نموذج من مكانه أو أفلته هنا لنسخه إلى مجلد المشروع",
+        "No files linked yet. Link a model file where it is, or drop one here to copy it into the project folder",
+    ),
     "projects.missing": _l("غير موجود", "Missing"),
     "projects.missing_note": _l(
         "{n} ملف مربوط لم يعد في مكانه. أعد ربطه من مكانه الجديد أو افصله",
@@ -72,7 +75,17 @@ WORKSPACE_LABELS: dict[str, dict[Lang, str]] = {
         "الملف المسحوب يُنسخ إلى مجلد المشروع. النماذج الكبيرة اربطها بمسارها بدل نسخها",
         "A dropped file is copied into the project folder. Link large models by path instead of copying them",
     ),
-    "projects.no_runs": _l("لا تشغيلات في هذا المشروع بعد", "No runs in this project yet"),
+    "projects.no_runs": _l(
+        "لا تشغيلات في هذا المشروع بعد. ابدأ تشغيلاً جديداً على أحد نماذجه ليظهر هنا",
+        "No runs in this project yet. Start a new run on one of its models and it appears here",
+    ),
+    "projects.last_run": _l("آخر تشغيل: {title}", "Last run: {title}"),
+    "projects.new_run": _l("تشغيل جديد في هذا المشروع", "New run in this project"),
+    "projects.results": _l("النتائج", "Results"),
+    "projects.no_results": _l(
+        "تظهر هنا نتائج تشغيلات هذا المشروع حين تعطيها: التقرير ومذكرة الحساب والجداول والرسومات.",
+        "This project's run results appear here when the runs give them: report, calc note, schedules and drawings.",
+    ),
     "projects.outputs": _l("المخرجات", "Outputs"),
     "projects.outputs_hint": _l(
         "مذكرات الحساب والتقارير والمعاينات وما يُنتَج في المجلد",
