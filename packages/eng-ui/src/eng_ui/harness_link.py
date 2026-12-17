@@ -16,9 +16,10 @@ import re
 import sqlite3
 import threading
 import time
+import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path, PureWindowsPath
@@ -55,6 +56,7 @@ from eng_harness.providers import (
 )
 from eng_harness.runs import EngineerPorts
 from eng_harness.servers import ConfigError, ServerConfig, load_servers_config
+from eng_harness.servers._buildcheck import observe_checkout, standalone_checkout
 from eng_harness.settings import SettingsFile
 from eng_harness.templates import TemplateInvalid
 from pydantic import BaseModel, JsonValue, SecretStr, ValidationError
@@ -92,6 +94,8 @@ from eng_ui.engineering import (
     Verdict,
 )
 from eng_ui.gateway import (
+    PROGRAM_ADAPTERS,
+    SERVER_ADAPTERS,
     AboutView,
     ApprovalView,
     AuditEntry,
@@ -376,6 +380,119 @@ def _test_note(section: ServerConfig) -> str:
     if launches or section.adapter in _LAUNCH_ADAPTERS:
         return _HOST_TEST_NOTE
     return ""
+
+
+# Defaults for a new `[servers.<name>]` section (lane 7, v1; HANDOFF.md). Every value is copied from the
+# known-good sections of eng-harness's own test_config.py (tests/unit/servers): `_etabs`, `_safe`, `_sap2000`,
+# `_revit_mcp`, `_idea_statica` and `_generic` there — host_key, product, client_grace_s = 5, audit_log = false
+# for the standalone adapters, one `main` role (session/call/long, call_timeout_s = 10; revit-mcp 1200), and for
+# idea-statica-mcp its `legacy21` route and toolsets, for revit-mcp its toolsets, for generic-mcp the `dxf_mcp`
+# profile (the one packaged profile, adapters/generic_mcp/profiles/dxf_mcp.toml). The build pin is never copied:
+# it is computed from the checkout the command runs (see `_build_pin`).
+@dataclass(frozen=True)
+class _NewServerDefaults:
+    host_key: str
+    product: str = ""
+    audit_log: bool | None = None
+    profile: str = ""
+    route: str = ""
+    toolsets: tuple[str, ...] = ()
+    call_timeout_s: int = 10
+
+
+_NEW_SERVER_DEFAULTS: dict[str, _NewServerDefaults] = {
+    "etabs-mcp": _NewServerDefaults(host_key="etabs", product="ETABS", audit_log=False),
+    "safe-mcp": _NewServerDefaults(host_key="safe", product="SAFE", audit_log=False),
+    "sap2000-mcp": _NewServerDefaults(host_key="sap2000", product="SAP2000", audit_log=False),
+    "revit-mcp": _NewServerDefaults(
+        host_key="revit",
+        product="Revit",
+        audit_log=False,
+        toolsets=("core", "read", "structure_read"),
+        call_timeout_s=1200,
+    ),
+    "idea-statica-mcp": _NewServerDefaults(
+        host_key="idea",
+        product="IDEA",
+        audit_log=False,
+        route="legacy21",
+        toolsets=("core", "file", "read", "edit", "link", "analysis", "results", "define"),
+    ),
+    "generic-mcp": _NewServerDefaults(host_key="dxf", profile="dxf_mcp"),
+}
+
+
+def _flag_arg(args: Sequence[str], flag: str) -> str | None:
+    """The value of `--flag value` or `--flag=value` in `args`; `None` when absent or bare."""
+    for index, arg in enumerate(args):
+        if arg == flag and index + 1 < len(args) and not args[index + 1].startswith("--"):
+            return args[index + 1]
+        if arg.startswith(flag + "="):
+            return arg.partition("=")[2] or None
+    return None
+
+
+def _named_checkout(command: str, args: Sequence[str]) -> Path | None:
+    """The checkout a new section's command runs from: `--project`/`--directory`, else a `.venv` entry point."""
+    for flag in ("--project", "--directory"):
+        value = _flag_arg(args, flag)
+        if value:
+            return Path(value)
+    return standalone_checkout(command, tuple(args))
+
+
+def _checkout_version(checkout: Path, adapter: str, commit: str, current: SettingsFile) -> str | None:
+    """The pinned `version` of a checkout: its `pyproject.toml` `[project] version`, else the version an
+    existing section for the same adapter already pins at the same commit (never an invented one)."""
+    try:
+        data = tomllib.loads((checkout / "pyproject.toml").read_text(encoding="utf-8"))
+    except OSError, tomllib.TOMLDecodeError:
+        data = {}
+    project = data.get("project")
+    if isinstance(project, Mapping):
+        version = project.get("version")
+        if isinstance(version, str) and version:
+            return version
+    servers = current.data.get("servers")
+    if isinstance(servers, Mapping):
+        for section in servers.values():
+            if not isinstance(section, Mapping) or section.get("adapter") != adapter:
+                continue
+            build = section.get("build")
+            if isinstance(build, Mapping) and build.get("server_commit") == commit:
+                pinned = build.get("version")
+                if isinstance(pinned, str) and pinned:
+                    return pinned
+    return None
+
+
+def _build_pin(adapter: str, checkout: Path | None, current: SettingsFile) -> dict[str, str]:
+    """The owner build pin of the checkout a new section runs from, read as the harness's build check reads it
+    (`observe_checkout`: git HEAD and the `uv.lock` SHA-256). A missing piece refuses the save in words."""
+    if checkout is None:
+        raise GatewayError(
+            "a new server needs its build pin (server commit, uv.lock hash and version), which is read from"
+            " the checkout it runs: start it with uv run --project or --directory <checkout>, or name its"
+            " installed entry point inside the checkout's .venv; nothing was written"
+        )
+    observed = observe_checkout(checkout)
+    if observed.head is None:
+        raise GatewayError(
+            f"a new server needs its build pin, but the checkout {checkout} has no .git, so its HEAD cannot"
+            " be read; nothing was written"
+        )
+    if observed.lock_sha256 is None:
+        raise GatewayError(
+            f"a new server needs its build pin, but the checkout {checkout} has no uv.lock that can be read;"
+            " nothing was written"
+        )
+    version = _checkout_version(checkout, adapter, observed.head, current)
+    if version is None:
+        raise GatewayError(
+            f"a new server needs its build pin version, but it cannot be read from {checkout / 'pyproject.toml'}"
+            " (no [project] version, and no existing section pins this checkout); nothing was written"
+        )
+    return {"server_commit": observed.head, "uv_lock_sha256": observed.lock_sha256, "version": version}
 
 
 HIDDEN = "•••"  # what the screens show in place of a value that may be a credential
@@ -1867,15 +1984,67 @@ class LinkedGateway(NotLinkedGateway):
                 return role, section
         raise GatewayError(f"no provider {name}")
 
-    def save_server(self, draft: ServerDraft, *, new: bool) -> None:
-        """Change an existing stdio server section's command, args and env; a new or remote server is refused."""
-        if new:
+    def _save_new_server(self, draft: ServerDraft) -> None:
+        """Add a new stdio server section: name, command, args and plain env are the engineer's; the adapter
+        (from the draft or its program), the defaults of `_NEW_SERVER_DEFAULTS` and the build pin computed from
+        the checkout the command runs fill the rest. Toolsets are the defaults', never the draft's."""
+        name = draft.name.strip()
+        if not name:
+            raise GatewayError("give the new server a name")
+        command = draft.command.strip()
+        if not command:
+            raise GatewayError("give the new server its command (the full path of the server program)")
+        adapter = draft.adapter.strip() or PROGRAM_ADAPTERS.get(draft.program.strip(), "")
+        defaults = _NEW_SERVER_DEFAULTS.get(adapter)
+        if defaults is None:
+            known = ", ".join(SERVER_ADAPTERS)
             raise GatewayError(
-                "a new server section needs its adapter, build pin, host key and roles,"
-                " which this page does not ask: add it to harness.toml"
+                f"choose an adapter for the new server ({known}), or pick the program it serves so one is filled in"
             )
+        current = self._read_settings()
+        servers = current.data.get("servers")
+        if isinstance(servers, Mapping) and name in servers:
+            raise GatewayError(f"a server section {name!r} already exists: open it to change it")
+        checkout = _named_checkout(command, draft.args)
+        table: dict[str, object] = {
+            "adapter": adapter,
+            "command": command,
+            "args": list(draft.args),
+            "env": {key: value for key, value in draft.env.items() if key not in draft.keep_env},
+            "client_grace_s": 5,  # every fixture section of test_config.py above
+            "build": _build_pin(adapter, checkout, current),
+            "host_key": defaults.host_key,
+            "roles": {
+                "main": {
+                    "classes": ["session", "call", "long"],
+                    "call_timeout_s": defaults.call_timeout_s,
+                }
+            },
+        }
+        if defaults.profile:
+            table["profile"] = defaults.profile
+        if defaults.product:
+            table["product"] = defaults.product
+        if defaults.audit_log is not None:
+            table["audit_log"] = defaults.audit_log
+        if defaults.route:
+            table["route"] = defaults.route
+        if defaults.toolsets:
+            table["toolsets"] = list(defaults.toolsets)
+        if adapter == "revit-mcp":
+            table["checkout"] = str(checkout)  # not None: `_build_pin` refused above without a checkout
+        try:
+            settings.save_server(current, name, table)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def save_server(self, draft: ServerDraft, *, new: bool) -> None:
+        """Change an existing stdio server section's command, args and env, or add a new one (`_save_new_server`)."""
         if draft.transport.remote or draft.headers:
             raise GatewayError("the harness runs stdio servers only (ADR-0038)")
+        if new:
+            self._save_new_server(draft)
+            return
         current = self._read_settings()
         servers = current.data.get("servers")
         section = servers.get(draft.name) if isinstance(servers, Mapping) else None

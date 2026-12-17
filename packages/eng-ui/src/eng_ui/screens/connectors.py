@@ -13,7 +13,18 @@ from nicegui import ui
 
 from eng_ui.context import UiContext
 from eng_ui.demo_system import PROGRAM_NAMES
-from eng_ui.gateway import Confirm, ConnState, GatewayError, ServerDraft, ServerEntry, ServerTool, ToolEffect, Transport
+from eng_ui.gateway import (
+    PROGRAM_ADAPTERS,
+    SERVER_ADAPTERS,
+    Confirm,
+    ConnState,
+    GatewayError,
+    ServerDraft,
+    ServerEntry,
+    ServerTool,
+    ToolEffect,
+    Transport,
+)
 from eng_ui.screens._common import (
     act,
     badge,
@@ -237,6 +248,18 @@ def _form(ctx: UiContext, entry: ServerEntry | None) -> None:
             .classes("w-full eng-mono-input")
             .mark("server-toolsets")
         )
+        adapter_options = {a: a for a in SERVER_ADAPTERS}
+        if entry is not None and entry.adapter not in adapter_options:
+            adapter_options[entry.adapter] = entry.adapter
+        start_adapter = PROGRAM_ADAPTERS.get(start_program, SERVER_ADAPTERS[0]) if entry is None else entry.adapter
+        adapter = (
+            ui.select(adapter_options, label=ctx.tr("server.adapter"), value=start_adapter)
+            .props("outlined")
+            .classes("w-full")
+            .mark("server-adapter")
+        )
+        if entry is not None:
+            adapter.disable()
         program = (
             ui.select(
                 {"": ctx.tr("server.no_program"), **{p: p for p in PROGRAM_NAMES}},
@@ -247,6 +270,14 @@ def _form(ctx: UiContext, entry: ServerEntry | None) -> None:
             .classes("w-full")
             .mark("server-program")
         )
+        if new:
+
+            def _prefill_adapter() -> None:
+                mapped = PROGRAM_ADAPTERS.get(str(program.value or ""))
+                if mapped:
+                    adapter.value = mapped
+
+            program.on_value_change(lambda _e: _prefill_adapter())
         hint = "server.reviewed_hint" if entry is not None and entry.reviewed_edits_only else "server.secrets_hint"
         ui.label(ctx.tr(hint)).classes("eng-small eng-subtle")
 
@@ -267,6 +298,7 @@ def _form(ctx: UiContext, entry: ServerEntry | None) -> None:
                 headers=header_pairs(headers.value),
                 toolsets=tuple(t.strip() for t in str(toolsets.value or "").split(",") if t.strip()),
                 program=str(program.value or ""),
+                adapter=str(adapter.value or "") if new else "",
             )
             try:
                 gw.save_server(draft, new=new)
