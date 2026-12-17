@@ -1,5 +1,6 @@
 """Provider layer of the decision cascade (spec 0009)."""
 
+from eng_harness.providers._check import ProviderCheck, check_build, check_providers
 from eng_harness.providers._config import (
     ConfigWarning,
     DecisionProviderConfig,
@@ -7,7 +8,7 @@ from eng_harness.providers._config import (
     ProvidersConfig,
     load_providers_config,
 )
-from eng_harness.providers._credentials import CredentialStore, KeyringCredentialStore
+from eng_harness.providers._credentials import CredentialStore, KeyringCredentialStore, key_status
 from eng_harness.providers._factory import ProviderBuild, build_providers
 from eng_harness.providers._runtime import DecisionRuntime, assemble_decision_runtime
 
@@ -19,8 +20,12 @@ __all__ = [
     "KeyringCredentialStore",
     "LLMProviderConfig",
     "ProviderBuild",
+    "ProviderCheck",
     "ProvidersConfig",
     "assemble_decision_runtime",
     "build_providers",
+    "check_build",
+    "check_providers",
+    "key_status",
     "load_providers_config",
 ]

@@ -1,0 +1,464 @@
+"""Run view: the goal and the agent's task list, state and progress, the questions the agent asks inline, each step
+with how it was decided and what the agent did inside it, the drawings and models it produced, and the controls the
+harness accepts. The view follows the run live and redraws only when something changed, so an answer being typed
+into an ask card or an open panel is kept."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+
+from nicegui import ui
+
+from eng_ui.context import UiContext
+from eng_ui.gateway import (
+    Check,
+    GatewayError,
+    ReconcileQuestion,
+    RunDetail,
+    RunState,
+    StepState,
+    StepView,
+    StopMode,
+    TaskState,
+    Thought,
+    ThoughtKind,
+    Verdict,
+)
+from eng_ui.screens._common import (
+    STEP_ICONS,
+    act,
+    badge,
+    badge_column,
+    button,
+    card,
+    empty,
+    go,
+    linked_or_note,
+    ltr,
+    mono,
+    note,
+    notify_error,
+    notify_ok,
+    page_header,
+    section,
+    stamp,
+    state_badge,
+    table,
+)
+from eng_ui.screens.ask import ask_card
+from eng_ui.screens.previews import preview_cards
+from eng_ui.screens.run_engineering import (
+    ACTOR_ICONS,
+    TABS,
+    agent_panel,
+    changes_panel,
+    checks_panel,
+    programs_panel,
+    quantities_panel,
+    results_panel,
+    usage_panel,
+)
+from eng_ui.screens.skills import run_skills_panel
+
+
+def mode_label_key(detail: RunDetail) -> str:
+    """The label key for a run's mode: the harness's own mode when it names the run, else the interface mode."""
+    if detail.harness_mode == "autonomous_logged":
+        return "mode.autonomous_logged"
+    return f"mode.{detail.mode.value}"
+
+
+_LIVE = (RunState.RUNNING, RunState.WAITING)
+TASK_ICONS = {
+    TaskState.DONE: ("check_circle", "is-done"),
+    TaskState.RUNNING: ("autorenew", "is-running"),
+    TaskState.NEXT: ("radio_button_unchecked", "is-pending"),
+    TaskState.FAILED: ("cancel", "is-failed"),
+}
+THOUGHT_ICONS = {
+    ThoughtKind.RULE: "rule",
+    ThoughtKind.THOUGHT: "psychology",
+    ThoughtKind.TOOL_CALL: "build",
+    ThoughtKind.TOOL_RESULT: "output",
+    ThoughtKind.DECISION: "alt_route",
+}
+
+
+def _goal(ctx: UiContext, detail: RunDetail) -> None:
+    """What the run is for, and the agent's tasks toward it: done, running, next."""
+    if not detail.goal and not detail.tasks:
+        return
+    with card().mark("run-goal"):
+        if detail.goal:
+            with ui.row().classes("items-start no-wrap gap-3"):
+                ui.icon("flag").classes("eng-accent text-xl q-mt-xs")
+                with ui.column().classes("gap-0"):
+                    ui.label(ctx.tr("run.goal")).classes("eng-label eng-muted")
+                    ui.label(detail.goal).classes("eng-body").mark("run-goal-text")
+        if detail.tasks:
+            finished = sum(1 for t in detail.tasks if t.state is TaskState.DONE)
+            with ui.row().classes("w-full items-center justify-between"):
+                ui.label(ctx.tr("run.tasks")).classes("eng-label eng-muted")
+                ui.label(ctx.tr("run.tasks_progress", done=finished, total=len(detail.tasks))).classes(
+                    "eng-small eng-muted"
+                )
+            with ui.column().classes("w-full gap-1"):
+                for i, task in enumerate(detail.tasks):
+                    icon, state_class = TASK_ICONS[task.state]
+                    with ui.row().classes("items-center no-wrap gap-2").mark(f"task-{i}-{task.state.value}"):
+                        ui.icon(icon).classes(f"{state_class} text-lg")
+                        ui.label(task.title).classes(
+                            "eng-body" + (" text-weight-bold" if task.state is TaskState.RUNNING else "")
+                        )
+                        ui.label(ctx.tr(f"task.{task.state.value}")).classes(f"eng-small {state_class}")
+
+
+def _thoughts(ctx: UiContext, step: StepView) -> None:
+    """What the agent did inside the step, in order; folded until the engineer opens it."""
+    with (
+        ui.expansion(ctx.tr("run.thoughts", n=len(step.thoughts)), icon="psychology")
+        .classes("w-full eng-expansion")
+        .mark(f"thoughts-{step.step_id}"),
+        ui.column().classes("w-full gap-2"),
+    ):
+        for thought in step.thoughts:
+            _thought(ctx, thought)
+
+
+def _thought(ctx: UiContext, thought: Thought) -> None:
+    with ui.row().classes("eng-thought w-full items-start no-wrap gap-2"):
+        ui.icon(THOUGHT_ICONS[thought.kind]).classes("eng-muted text-base q-mt-xs")
+        with ui.column().classes("gap-0 col"):
+            with ui.row().classes("items-center gap-2"):
+                ui.label(ctx.tr(f"thought.{thought.kind.value}")).classes("eng-label eng-muted")
+                if thought.tool:
+                    mono(thought.tool, muted=True)
+                if thought.ms is not None:
+                    ui.label(f"+{thought.ms} ms").classes("eng-mono eng-subtle eng-small")
+            text = ui.label(thought.text).classes("eng-small" + (" eng-mono" if thought.tool else ""))
+            if thought.kind is ThoughtKind.THOUGHT:
+                text.classes("eng-muted")
+
+
+def _requests(ctx: UiContext, detail: RunDetail) -> None:
+    """Buttons that open what waits on the engineer; the first one is the primary action."""
+    targets = [
+        *((ctx.tr("run.open_approval"), f"/approvals/{r}") for r in detail.approvals),
+        *((ctx.tr("run.open_input"), f"/inputs/{r}") for r in detail.inputs),
+    ]
+    if detail.awaiting_sign_off:
+        targets.append((ctx.tr("run.sign_off"), f"/runs/{detail.summary.run_id}/sign-off"))
+    for i, (label, path) in enumerate(targets):
+        button(
+            label,
+            kind="primary" if i == 0 else "secondary",
+            small=True,
+            on_click=go(path),
+        )
+
+
+def _step_row(ctx: UiContext, run_id: str, live: bool, step: StepView, refresh: Callable[[], object]) -> None:
+    gw = ctx.gateway
+    icon, state_class = STEP_ICONS[step.state.value]
+    with ui.row().classes("eng-row w-full items-start no-wrap").mark(f"step-{step.step_id}"):
+        ui.icon(icon).classes(f"{state_class} text-xl q-mt-xs")
+        with ui.column().classes("gap-1 col"):
+            with ui.row().classes("items-center gap-2"):
+                ui.label(step.title).classes("eng-body text-weight-bold").mark("step-title")
+                ui.label(ctx.tr(f"state.{step.state.value}")).classes(f"eng-small {state_class}")
+            if step.detail:
+                ui.label(step.detail).classes("eng-small eng-muted")
+            for warning in step.warnings:
+                with ui.row().classes("items-center gap-1 no-wrap is-warn"):
+                    ui.icon("warning").classes("text-sm")
+                    ui.label(warning).classes("eng-small")
+            if step.thoughts:
+                _thoughts(ctx, step)
+            if step.inputs or step.result or step.checks:
+                with (
+                    ui.expansion(ctx.tr("run.details")).classes("w-full eng-expansion").mark(f"details-{step.step_id}")
+                ):
+                    _step_detail(ctx, step)
+        with ui.row().classes("items-center gap-3 no-wrap"):
+            if step.tier is not None:
+                badge(ctx.tr(f"tier.{step.tier.value}"), "idle")
+            if step.seconds is not None:
+                ui.label(f"{step.seconds:g} s").classes("eng-mono eng-muted")
+            if step.state is StepState.FAILED:
+                button(
+                    ctx.tr("run.retry"),
+                    kind="ghost",
+                    icon="replay",
+                    small=True,
+                    on_click=lambda: act(ctx, lambda: gw.retry_step(run_id, step.step_id), refresh),
+                )
+            if step.state in (StepState.WAITING, StepState.PENDING) and live:
+                button(
+                    ctx.tr("run.take_over"),
+                    kind="ghost",
+                    small=True,
+                    on_click=lambda: act(ctx, lambda: gw.take_over(run_id, step.step_id), refresh),
+                )
+
+
+VERDICT_STATE = {Verdict.PASSED: "ok", Verdict.FAILED: "error", Verdict.NEEDS_ENGINEER: "waiting"}
+
+
+def _step_detail(ctx: UiContext, step: StepView) -> None:
+    """What the step read (result references), what it produced, and its verdict table."""
+    if step.inputs:
+        with ui.row().classes("items-center gap-2"):
+            ui.label(ctx.tr("run.inputs")).classes("eng-label eng-muted")
+            for ref in step.inputs:
+                mono(ref).classes("eng-ref")
+    if step.result:
+        with ui.row().classes("items-center gap-2"):
+            ui.label(ctx.tr("run.result")).classes("eng-label eng-muted")
+            ui.label(step.result).classes("eng-small")
+    if step.checks:
+        checks_table(ctx, step.checks)
+
+
+def checks_table(ctx: UiContext, checks: Sequence[Check]) -> None:
+    rows: list[dict[str, object]] = [
+        {
+            "id": c.check_id,
+            "title": c.title,
+            "verdict": ctx.tr(f"verdict.{c.verdict.value}"),
+            "verdict_key": VERDICT_STATE[c.verdict],
+            "ratio": c.ratio,
+            "clause": c.clause,
+        }
+        for c in checks
+    ]
+    grid = table(
+        [
+            ("title", ctx.tr("col.check")),
+            ("verdict", ctx.tr("col.verdict")),
+            ("ratio", ctx.tr("col.ratio")),
+            ("clause", ctx.tr("col.clause")),
+        ],
+        rows,
+        row_key="id",
+        mono_columns=("ratio", "clause"),
+    )
+    badge_column(grid, "verdict")
+
+
+def _reconcile(ctx: UiContext, run_id: str, q: ReconcileQuestion, refresh: Callable[[], object]) -> None:
+    """After a stop, a write whose outcome is partial or unknown is asked of the engineer before the run resumes."""
+    gw = ctx.gateway
+    with card(raised=True).classes("q-mt-md").mark(f"reconcile-{q.step_id}"):
+        note(ctx.tr("run.reconcile_q", step=q.title, status=ctx.tr(f"write.{q.status}")), kind="warn")
+        if q.detail:
+            ui.label(q.detail).classes("eng-small eng-muted")
+        engineer = (
+            ui.input(ctx.tr("engineer"), value=ctx.engineer)
+            .props("outlined dense")
+            .classes("w-full max-w-sm")
+            .mark(f"reconcile-engineer-{q.step_id}")
+        )
+
+        def answer(applied: bool) -> None:
+            try:
+                gw.answer_reconcile(run_id, q.step_id, applied=applied, engineer=str(engineer.value or ""))
+            except GatewayError as exc:
+                notify_error(str(exc))
+                return
+            ctx.engineer = str(engineer.value or "").strip()
+            notify_ok(ctx)
+            refresh()
+
+        with ui.row().classes("gap-2"):
+            button(ctx.tr("run.applied"), kind="primary", on_click=lambda: answer(True)).mark(f"applied-{q.step_id}")
+            button(ctx.tr("run.not_applied"), kind="secondary", on_click=lambda: answer(False)).mark(
+                f"not-applied-{q.step_id}"
+            )
+
+
+def run_view(ctx: UiContext, run_id: str) -> None:
+    gw = ctx.gateway
+
+    def report() -> None:
+        try:
+            content = gw.report_html(run_id)
+        except GatewayError as exc:
+            notify_error(str(exc))
+            return
+        ui.download.content(content, f"{run_id}-report.html", media_type="text/html")
+
+    shown: dict[str, object] = {"state": None, "tab": "overview"}
+
+    def current() -> object:
+        # The live check polls from a timer, outside any panel: a refused read reads as None here and is
+        # shown as a note where the panel is drawn, not on every poll.
+        detail = gw.run(run_id)
+        try:
+            previews = tuple(gw.previews(run_id))
+        except GatewayError:
+            previews = None
+        try:
+            engineering = gw.run_engineering(run_id) if detail is not None else None
+        except GatewayError:
+            engineering = None
+        return (detail, previews, engineering)
+
+    @ui.refreshable
+    def body() -> None:
+        shown["state"] = current()
+        detail = gw.run(run_id)
+        if detail is None:
+            page_header(ctx.tr("run.title"), back=(ctx.tr("back"), "/"))
+            empty(ctx.tr("run.not_found"), "search_off")
+            return
+        s = detail.summary
+        live = s.state in _LIVE
+        subtitle = f"{ctx.tr(mode_label_key(detail))} · {ctx.tr('run.started')} {ltr(stamp(s.started_at))}"
+        with page_header(s.title, subtitle, back=(ctx.tr("back"), "/")), ui.row().classes("items-center gap-2"):
+            badge(
+                ctx.tr(mode_label_key(detail)),
+                "warn" if detail.harness_mode == "autonomous_logged" or detail.mode.value == "production" else "info",
+            )
+            state_badge(ctx, s.state.value)
+            if detail.draft:
+                badge(ctx.tr("run.draft"), "waiting").mark("run-draft")
+            else:
+                badge(ctx.tr("run.signed"), "ok").mark("run-signed")
+            button(ctx.tr("run.report"), kind="secondary", icon="description", small=True, on_click=report).mark(
+                "run-report"
+            )
+
+        done = sum(1 for step in detail.steps if step.state in (StepState.DONE, StepState.SKIPPED))
+        total = len(detail.steps)
+        with card():
+            with ui.row().classes("w-full items-center justify-between"):
+                ui.label(s.model_file).classes("eng-mono")
+                ui.label(ctx.tr("run.progress", done=done, total=total)).classes("eng-small eng-muted")
+            with ui.element("div").classes("eng-progress w-full"):
+                ui.element("div").style(f"width: {100 * done / total if total else 0:.0f}%")
+
+            if s.state is RunState.WAITING:
+                key = "run.waiting_note" if detail.approvals or detail.inputs else "run.sign_off_note"
+                with note(ctx.tr(key)):
+                    ui.space()
+                    _requests(ctx, detail)
+            elif s.state is RunState.FAILED:
+                note(ctx.tr("run.failed_note"), kind="error")
+            elif s.state is RunState.PAUSED:
+                note(ctx.tr("run.paused_note"))
+            if not detail.draft and detail.signed_at is not None:
+                ui.label(ctx.tr("run.signed_by", name=detail.signed_by, at=stamp(detail.signed_at))).classes(
+                    "eng-small eng-muted"
+                )
+            eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
+            if eng is not None and eng.active is not None:
+                team = linked_or_note(ctx, gw.team)
+                with ui.row().classes("items-center gap-2").mark("run-active"):
+                    ui.icon(ACTOR_ICONS[eng.active]).classes("eng-accent")
+                    ui.label(ctx.tr("eng.agent.now", actor=ctx.tr(f"actor.{eng.active.value}"))).classes("eng-small")
+                    if team is not None and eng.active.value in ("leader", "executor"):
+                        mono(team.provider_of(eng.active), muted=True).classes("eng-small")
+
+        made: dict[str, ui.tab] = {}
+
+        def keep(event: object) -> None:
+            value = getattr(event, "value", None)  # a name from the page, the tab element when set from here
+            shown["tab"] = (
+                value if isinstance(value, str) else next((n for n, t in made.items() if t is value), "overview")
+            )
+
+        with (
+            ui.tabs(on_change=keep)
+            .props("dense no-caps align=left")
+            .classes("eng-tabs w-full q-mt-md")
+            .mark("run-tabs") as tabs
+        ):
+            for name in TABS:
+                made[name] = ui.tab(name, label=ctx.tr(f"eng.tab.{name}")).mark(f"tab-{name}")
+        opened = made.get(str(shown["tab"]), made["overview"])
+        tabs.value = opened
+        with ui.tab_panels(tabs, value=opened).classes("w-full eng-tab-panels"):
+            with ui.tab_panel("overview").classes("q-px-none"):
+                _overview(ctx, run_id, detail, live, body.refresh)
+            with ui.tab_panel("changes").classes("q-px-none"):
+                panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
+                if panel_eng is not None:
+                    changes_panel(ctx, run_id, panel_eng)
+            with ui.tab_panel("results").classes("q-px-none"):
+                panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
+                if panel_eng is not None:
+                    results_panel(ctx, panel_eng)
+            with ui.tab_panel("checks").classes("q-px-none"):
+                panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
+                if panel_eng is not None:
+                    checks_panel(ctx, run_id, panel_eng)
+            with ui.tab_panel("programs").classes("q-px-none"):
+                panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
+                if panel_eng is not None:
+                    programs_panel(ctx, run_id, panel_eng, body.refresh)
+            with ui.tab_panel("agent").classes("q-px-none"):
+                panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
+                if panel_eng is not None:
+                    agent_panel(ctx, panel_eng)
+            with ui.tab_panel("skills").classes("q-px-none"):
+                run_skills_panel(ctx, run_id)
+            with ui.tab_panel("quantities").classes("q-px-none"):
+                panel_eng = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
+                if panel_eng is not None:
+                    quantities_panel(ctx, panel_eng)
+            with ui.tab_panel("usage").classes("q-px-none"):
+                usage_panel(ctx, run_id)
+
+    def _overview(ctx: UiContext, run_id: str, detail: RunDetail, live: bool, refresh: Callable[[], object]) -> None:
+        s = detail.summary
+        _goal(ctx, detail)
+        for request_id in detail.inputs:
+            view = gw.input_request(request_id)
+            if view is not None:
+                ask_card(ctx, view, refresh, compact=True)
+        for question in detail.reconcile:
+            _reconcile(ctx, run_id, question, refresh)
+
+        section(ctx.tr("col.step"))
+        with card().classes("gap-0 q-py-sm"):
+            for step in detail.steps:
+                _step_row(ctx, run_id, live, step, refresh)
+
+        previews = linked_or_note(ctx, lambda: gw.previews(run_id))
+        if previews:
+            section(ctx.tr("run.previews"), ctx.tr("results.count", n=len(previews)))
+            preview_cards(ctx, previews)
+
+        if live or s.state is RunState.PAUSED:
+            section(ctx.tr("run.controls"))
+            with ui.row().classes("gap-2"):
+                if live:
+                    supported = gw.stop_modes()  # offer only what the gateway can do (the harness cannot cancel)
+                    if StopMode.PAUSE in supported:
+                        button(
+                            ctx.tr("run.pause"),
+                            kind="secondary",
+                            icon="pause",
+                            on_click=lambda: act(ctx, lambda: gw.request_stop(run_id, StopMode.PAUSE), refresh),
+                        )
+                    if StopMode.CANCEL in supported:
+                        button(
+                            ctx.tr("run.cancel"),
+                            kind="danger",
+                            icon="stop",
+                            on_click=lambda: act(ctx, lambda: gw.request_stop(run_id, StopMode.CANCEL), refresh),
+                        )
+                else:
+                    button(
+                        ctx.tr("run.resume"),
+                        kind="primary",
+                        icon="play_arrow",
+                        on_click=lambda: act(ctx, lambda: gw.resume(run_id), refresh),
+                    )
+
+    def follow() -> None:
+        if current() != shown["state"]:
+            body.refresh()
+
+    body()
+    ui.timer(2.0, follow)  # live view; the linked gateway reads the journal on each tick

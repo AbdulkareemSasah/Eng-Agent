@@ -1,0 +1,1122 @@
+"""The engineering panels of a run: what the agent changed in the model, what came out of the analysis and the design,
+each check with its calculation step by step and the calculation note, the programs and the model revisions, how the
+agent worked (who works now, the leader's plan and the executor's work, the raw tool calls, where every value came
+from, where it stopped and why, the timeline), quantities, schedules and alternatives, and what the run cost.
+
+Every value on these panels comes from the gateway (P1): the panels format and color, never compute an engineering
+value. The ratio colors are a display band only (``NEAR_LIMIT``), not a design limit.
+"""
+
+from __future__ import annotations
+
+import html
+from collections.abc import Callable, Sequence
+
+from nicegui import ui
+
+from eng_ui.context import UiContext
+from eng_ui.engineering import (
+    Actor,
+    Alternatives,
+    CalcTrace,
+    CheckStatus,
+    Handoff,
+    HandoffKind,
+    Price,
+    RunEngineering,
+    Severity,
+    SourceKind,
+    UsageRecord,
+    Verdict,
+    grand_total,
+    totals,
+)
+from eng_ui.gateway import GatewayError, RunDetail
+from eng_ui.screens._common import (
+    badge,
+    badge_column,
+    button,
+    card,
+    empty,
+    go,
+    linked_or_note,
+    mono,
+    note,
+    notify_error,
+    notify_ok,
+    number,
+    section,
+    stamp,
+    table,
+)
+
+NEAR_LIMIT = 0.85  # display band: from here to 1.0 a ratio shows amber; not a design value
+STATUS_STATE = {
+    CheckStatus.PASSED: "ok",
+    CheckStatus.FAILED: "error",
+    CheckStatus.NEEDS_ENGINEER: "waiting",
+    CheckStatus.NOT_APPLICABLE: "idle",
+    CheckStatus.ERROR: "error",
+}
+SEVERITY_STATE = {Severity.INFO: "info", Severity.WARNING: "warn", Severity.ERROR: "error"}
+SOURCE_STATE = {
+    SourceKind.ENGINEER: "ok",
+    SourceKind.CODE: "info",
+    SourceKind.MODEL: "info",
+    SourceKind.TEMPLATE: "idle",
+    SourceKind.RULE: "idle",
+    SourceKind.LLM: "warn",
+}
+ACTOR_ICONS = {
+    Actor.LEADER: "account_tree",
+    Actor.EXECUTOR: "construction",
+    Actor.ENGINE: "settings",
+    Actor.ENGINEER: "person",
+    Actor.HOST: "desktop_windows",
+}
+HANDOFF_ICONS = {
+    HandoffKind.PLAN: "map",
+    HandoffKind.SUBTASK: "assignment",
+    HandoffKind.RESULT: "task_alt",
+    HandoffKind.REVIEW: "fact_check",
+}
+TABS = ("overview", "changes", "results", "checks", "programs", "agent", "skills", "quantities", "usage")
+
+
+def ratio_state(ratio: float | None) -> str:
+    """The preview's own band, where a segment carries a ratio and no status or limit of its own."""
+    if ratio is None:
+        return "idle"
+    if ratio > 1.0:
+        return "error"
+    return "warn" if ratio >= NEAR_LIMIT else "ok"
+
+
+# The color of every status, named one by one: a status added later has no color until it is given one here (a test
+# fails when this mapping does not name every status), so nothing falls through to green.
+STATUS_BAND: dict[CheckStatus, str] = {
+    CheckStatus.PASSED: "ok",  # amber near the row's own limit, below
+    CheckStatus.FAILED: "error",
+    CheckStatus.ERROR: "error",
+    CheckStatus.NEEDS_ENGINEER: "warn",
+    CheckStatus.NOT_APPLICABLE: "idle",
+}
+
+
+def ratio_band(ratio: float | None, status: CheckStatus | None, ratio_limit: float | None) -> str:
+    """A ratio's color from the row's own status: green only for a pass, amber for a pass near the row's own limit
+    or a row that needs the engineer, red for a failure or an error, none without a status or for an unknown one."""
+    if status is None:
+        return "idle"
+    band = STATUS_BAND.get(status, "idle")
+    if band == "ok" and ratio is not None and ratio_limit is not None and ratio >= NEAR_LIMIT * ratio_limit:
+        return "warn"
+    return band
+
+
+def _ratio_cells(
+    ratio: float | None, status: CheckStatus | None = None, ratio_limit: float | None = None
+) -> dict[str, object]:
+    """The cells a ratio bar needs: the number, its color and the bar's width (a ratio of 1.25 fills the bar)."""
+    if ratio is None:
+        return {"ratio": "", "ratio_key": ratio_band(ratio, status, ratio_limit), "ratio_pct": 0}
+    return {
+        "ratio": f"{ratio:.2f}",
+        "ratio_key": ratio_band(ratio, status, ratio_limit),
+        "ratio_pct": round(min(ratio / 1.25, 1) * 100),
+    }
+
+
+def ratio_column(grid: ui.table, column: str = "ratio") -> None:
+    """Draw a ratio cell as a bar in its state color with the number; the limit (1.0) is the mark at 80 %."""
+    grid.add_slot(
+        f"body-cell-{column}",
+        f"""
+        <q-td :props="props">
+          <div class="eng-dc" v-if="props.value !== ''">
+            <div class="eng-dc-track"><div :class="'eng-dc-bar is-bg-' + props.row.{column}_key"
+              :style="{{width: props.row.{column}_pct + '%'}}"></div><div class="eng-dc-limit"></div></div>
+            <span :class="'eng-mono is-' + props.row.{column}_key">{{{{ props.value }}}}</span>
+          </div>
+        </q-td>
+        """,
+    )
+
+
+def _status_cells(ctx: UiContext, status: CheckStatus | None) -> dict[str, object]:
+    """A row's status as given; a row the harness gave no status shows that, never one worked out here."""
+    if status is None:
+        return {"status": ctx.tr("cstatus.absent"), "status_key": "idle"}
+    return {"status": ctx.tr(f"cstatus.{status.value}"), "status_key": STATUS_STATE[status]}
+
+
+def _delta(before: float | None, after: float | None, digits: int = 2) -> str:
+    if before is None or after is None:
+        return ""
+    change = after - before
+    return f"{change:+.{digits}f}" if change else "0"
+
+
+def _figure(ctx: UiContext, label: str, value: str, state: str = "", mark: str = "") -> None:
+    with ui.column().classes("eng-figure gap-0") as box:
+        ui.label(label).classes("eng-label eng-muted")
+        ui.label(value).classes("eng-h2" + (f" is-{state}" if state else ""))
+    if mark:
+        box.mark(mark)
+
+
+def _empty(ctx: UiContext, what: str) -> None:
+    empty(ctx.tr("eng.nothing", what=ctx.tr(what)), "hourglass_empty")
+
+
+# ---- changes ---------------------------------------------------------------------------------------------------------
+def changes_panel(ctx: UiContext, run_id: str, e: RunEngineering) -> None:
+    if not e.changes:
+        _empty(ctx, "eng.tab.changes")
+        return
+    agent = sum(1 for c in e.changes if c.by == "agent")
+    with ui.row().classes("gap-6 q-mb-md"):
+        _figure(ctx, ctx.tr("eng.changes.count"), str(len(e.changes)), mark="changes-count")
+        _figure(ctx, ctx.tr("eng.changes.by_agent"), str(agent))
+        _figure(
+            ctx,
+            ctx.tr("eng.changes.by_engineer"),
+            str(len(e.changes) - agent),
+            "warn" if agent < len(e.changes) else "",
+        )
+        _figure(ctx, ctx.tr("eng.changes.members"), str(len({c.member for c in e.changes})))
+    rows: list[dict[str, object]] = [
+        {
+            "id": f"{c.member}:{c.prop}:{i}",
+            "member": c.member,
+            "kind": c.member_kind,
+            "prop": c.prop,
+            "before": f"{c.before} {c.unit}".strip(),
+            "after": f"{c.after} {c.unit}".strip(),
+            "by": ctx.tr(f"eng.by.{c.by}"),
+            "by_key": "warn" if c.by == "engineer" else "info",
+            "step": c.step_id,
+        }
+        for i, c in enumerate(e.changes)
+    ]
+    grid = table(
+        [
+            ("member", ctx.tr("eng.col.member")),
+            ("kind", ctx.tr("eng.col.kind")),
+            ("prop", ctx.tr("eng.col.property")),
+            ("before", ctx.tr("eng.col.before")),
+            ("after", ctx.tr("eng.col.after")),
+            ("by", ctx.tr("eng.col.by")),
+            ("step", ctx.tr("col.step")),
+        ],
+        rows,
+        row_key="id",
+        mono_columns=("member", "before", "after", "step"),
+    ).mark("changes-table")
+    badge_column(grid, "by")
+    if any(c.by == "engineer" for c in e.changes):
+        note(ctx.tr("eng.changes.engineer_note"), kind="warn")
+    found = linked_or_note(ctx, lambda: ctx.gateway.previews(run_id))
+    models = [p for p in found or () if p.kind.value == "model"]
+    if models:
+        button(
+            ctx.tr("eng.changes.open_model"),
+            kind="ghost",
+            icon="view_in_ar",
+            small=True,
+            on_click=go(f"/previews/{models[0].preview_id}"),
+        ).mark("changes-model")
+
+
+# ---- results ---------------------------------------------------------------------------------------------------------
+def results_panel(ctx: UiContext, e: RunEngineering) -> None:
+    if not (e.members or e.drifts or e.limits or e.messages):
+        _empty(ctx, "eng.tab.results")
+        return
+    designed = [m for m in e.members if m.ratio is not None]
+    worst = max(designed, key=lambda m: m.ratio or 0.0) if designed else None
+    failing = sum(1 for m in e.members if m.status is CheckStatus.FAILED)
+    drift = max(e.drifts, key=lambda d: d.ratio) if e.drifts else None  # the largest given ratio; nothing divided
+    with ui.row().classes("gap-6 q-mb-md"):
+        if worst is not None:
+            _figure(
+                ctx,
+                ctx.tr("eng.results.governing"),
+                f"{worst.ratio:.2f} · {worst.member}",
+                ratio_band(worst.ratio, worst.status, worst.ratio_limit),
+                "results-governing",
+            )
+        _figure(ctx, ctx.tr("eng.results.failing"), str(failing), "error" if failing else "ok", "results-failing")
+        if drift is not None:
+            _figure(
+                ctx,
+                ctx.tr("eng.results.drift"),
+                f"{drift.ratio:.4f} / {drift.limit:.3f}",
+                STATUS_STATE[drift.status] if drift.status is not None else "idle",
+                "results-drift",
+            )
+    if e.members:
+        section(ctx.tr("eng.results.members"), ctx.tr("eng.results.band", near=f"{NEAR_LIMIT:.2f}"))
+        rows: list[dict[str, object]] = [
+            {
+                "id": m.member,
+                "member": m.member,
+                "kind": m.member_kind,
+                "story": m.story,
+                "section": m.section,
+                **_ratio_cells(m.ratio, m.status, m.ratio_limit),
+                "before": f"{m.ratio_before:.2f}" if m.ratio_before is not None else "",
+                "delta": _delta(m.ratio_before, m.ratio),
+                "status": ctx.tr(f"cstatus.{m.status.value}"),
+                "status_key": STATUS_STATE[m.status],
+                "combo": m.combo,
+                "check": m.check_id,
+            }
+            for m in e.members
+        ]
+        grid = table(
+            [
+                ("member", ctx.tr("eng.col.member")),
+                ("story", ctx.tr("eng.col.story")),
+                ("section", ctx.tr("eng.col.section")),
+                ("ratio", ctx.tr("eng.col.dc")),
+                ("before", ctx.tr("eng.col.before")),
+                ("delta", ctx.tr("eng.col.delta")),
+                ("status", ctx.tr("eng.col.status")),
+                ("combo", ctx.tr("eng.col.combo")),
+                ("check", ctx.tr("eng.col.source")),
+            ],
+            rows,
+            row_key="id",
+            mono_columns=("member", "section", "before", "delta", "combo"),
+            wrap_columns=("check",),
+        ).mark("results-members")
+        ratio_column(grid)
+        badge_column(grid, "status")
+    if e.drifts:
+        section(ctx.tr("eng.results.drifts"), e.drifts[0].limit_ref)
+        rows = [
+            {
+                "id": f"{d.story}-{d.direction}",
+                "story": d.story,
+                "direction": d.direction,
+                "drift": f"{d.ratio:.4f}",
+                "limit": f"{d.limit:.3f}",
+                "before": f"{d.ratio_before:.4f}" if d.ratio_before is not None else "",
+                **_status_cells(ctx, d.status),
+            }
+            for d in e.drifts
+        ]
+        grid = table(
+            [
+                ("story", ctx.tr("eng.col.story")),
+                ("direction", ctx.tr("eng.col.direction")),
+                ("drift", ctx.tr("eng.col.drift")),
+                ("limit", ctx.tr("eng.col.limit")),
+                ("before", ctx.tr("eng.col.before")),
+                ("status", ctx.tr("eng.col.status")),
+            ],
+            rows,
+            row_key="id",
+            mono_columns=("drift", "limit", "before"),
+        ).mark("results-drifts")
+        badge_column(grid, "status")
+    if e.limits:
+        section(ctx.tr("eng.results.limits"))
+        rows = [
+            {
+                "id": f"{x.quantity}-{i}",
+                "quantity": ctx.tr(f"eng.qty.{x.quantity}"),
+                "location": x.location,
+                "value": f"{number(x.value)} {x.unit}",
+                "limit": f"{number(x.limit)} {x.unit}",
+                **_ratio_cells(x.ratio, x.status, None),
+                "ref": x.limit_ref,
+                "program": f"{x.program} · {x.combo}".strip(" ·"),
+                **_status_cells(ctx, x.status),
+            }
+            for i, x in enumerate(e.limits)
+        ]
+        grid = table(
+            [
+                ("quantity", ctx.tr("eng.col.quantity")),
+                ("location", ctx.tr("eng.col.location")),
+                ("value", ctx.tr("eng.col.value")),
+                ("limit", ctx.tr("eng.col.limit")),
+                ("ratio", ctx.tr("eng.col.used")),
+                ("status", ctx.tr("eng.col.status")),
+                ("program", ctx.tr("eng.col.program")),
+                ("ref", ctx.tr("eng.col.limit_ref")),
+            ],
+            rows,
+            row_key="id",
+            mono_columns=("value", "limit", "location"),
+            wrap_columns=("ref",),
+        ).mark("results-limits")
+        ratio_column(grid)
+        badge_column(grid, "status")
+    if e.messages:
+        messages_table(ctx, e)
+
+
+def messages_table(ctx: UiContext, e: RunEngineering) -> None:
+    section(ctx.tr("eng.messages"), ctx.tr("eng.messages_hint"))
+    rows: list[dict[str, object]] = [
+        {
+            "id": f"m{i}",
+            "program": m.program,
+            "severity": ctx.tr(f"severity.{m.severity.value}"),
+            "severity_key": SEVERITY_STATE[m.severity],
+            "text": m.text,
+            "subject": m.subject,
+            "code": m.code,
+            "step": m.step_id,
+        }
+        for i, m in enumerate(e.messages)
+    ]
+    grid = table(
+        [
+            ("severity", ctx.tr("eng.col.severity")),
+            ("program", ctx.tr("eng.col.program")),
+            ("text", ctx.tr("eng.col.message")),
+            ("subject", ctx.tr("eng.col.member")),
+            ("code", ctx.tr("eng.col.code")),
+            ("step", ctx.tr("col.step")),
+        ],
+        rows,
+        row_key="id",
+        mono_columns=("subject", "code", "step"),
+        wrap_columns=("text",),
+    ).mark("host-messages")
+    badge_column(grid, "severity")
+
+
+# ---- checks and calculations ----------------------------------------------------------------------------------------
+def _verdict_rows(ctx: UiContext, verdicts: Sequence[Verdict]) -> list[dict[str, object]]:
+    return [
+        {
+            "id": f"{v.check_id}:{v.subject}",
+            "check": v.check_id,
+            "title": v.title,
+            "code": f"{v.code} {v.clause}",
+            "subject": v.subject,
+            "demand": f"{v.demand:g} {v.unit}" if v.demand is not None else "",
+            "capacity": f"{v.capacity:g} {v.unit}" if v.capacity is not None else "",
+            **_ratio_cells(v.ratio, v.status, v.ratio_limit),
+            **_status_cells(ctx, v.status),
+            "source": ctx.tr(f"eng.vsource.{v.source}"),
+            "note": v.note,
+        }
+        for v in verdicts
+    ]
+
+
+def check_line(trace: CalcTrace, code: str) -> str:
+    """The calculation note's check line: demand against capacity, the clause, and the outcome."""
+    sign = "≤" if trace.status is CheckStatus.PASSED else ">"
+    if trace.status is None:
+        outcome = "not given by the harness"
+    else:
+        outcome = {CheckStatus.PASSED: "OK", CheckStatus.FAILED: "NOT OK"}.get(trace.status, trace.status.value)
+    return f"{trace.demand} {sign} {trace.capacity} ({code} {trace.clause}) → {outcome}"
+
+
+def trace_view(ctx: UiContext, trace: CalcTrace, code: str) -> None:
+    """One check of one member, step by step: inputs, cited constants, each step with its formula, the numbers put in,
+    the result and its clause, then the check line, the assumptions and what the check does not cover."""
+    state = STATUS_STATE[trace.status] if trace.status is not None else "idle"
+    title = f"{trace.title} · {trace.subject} · {trace.ratio if trace.ratio is not None else ''}"
+    with (
+        ui.expansion(title, icon="functions").classes("w-full eng-expansion").mark(f"trace-{trace.trace_id}"),
+        ui.column().classes("w-full gap-3"),
+    ):
+        with ui.row().classes("items-center gap-2"):
+            badge(ctx.tr("cstatus.absent") if trace.status is None else ctx.tr(f"cstatus.{trace.status.value}"), state)
+            mono(trace.check_id, muted=True)
+        for key, values in (("eng.calc.inputs", trace.inputs), ("eng.calc.constants", trace.constants)):
+            if not values:
+                continue
+            ui.label(ctx.tr(key)).classes("eng-label eng-muted")
+            table(
+                [
+                    ("symbol", ctx.tr("eng.col.symbol")),
+                    ("value", ctx.tr("eng.col.value")),
+                    ("unit", ctx.tr("eng.col.unit")),
+                    ("source", ctx.tr("eng.col.source")),
+                ],
+                [
+                    {"id": f"{key}{i}", "symbol": v.symbol, "value": v.value, "unit": v.unit, "source": v.source}
+                    for i, v in enumerate(values)
+                ],
+                row_key="id",
+                mono_columns=("symbol", "value", "unit"),
+            )
+        ui.label(ctx.tr("eng.calc.steps")).classes("eng-label eng-muted")
+        with ui.column().classes("w-full gap-1 eng-calc").mark(f"steps-{trace.trace_id}"):
+            for step in trace.steps:
+                with ui.row().classes("eng-calc-row w-full items-baseline no-wrap gap-3"):
+                    ui.label(step.symbol).classes("eng-mono text-weight-bold eng-calc-symbol")
+                    with ui.column().classes("gap-0 col"):
+                        ui.label(f"= {step.formula}").classes("eng-mono eng-small eng-muted")
+                        ui.label(f"= {step.substituted}").classes("eng-mono eng-small")
+                        ui.label(f"= {step.value} {step.unit}".rstrip()).classes("eng-mono text-weight-bold")
+                    if step.source:
+                        mono(step.source, muted=True).classes("eng-small")
+        with ui.row().classes(f"eng-inset w-full items-center gap-2 is-{state}").mark(f"line-{trace.trace_id}"):
+            ui.icon("rule").classes("text-lg")
+            ui.label(check_line(trace, code)).classes("eng-mono")
+        if trace.assumptions:
+            ui.label(ctx.tr("eng.calc.assumptions")).classes("eng-label eng-muted")
+            for a in trace.assumptions:
+                ui.label(f"· {a}").classes("eng-small")
+        if trace.gaps:
+            ui.label(ctx.tr("eng.calc.gaps")).classes("eng-label eng-muted")
+            for g in trace.gaps:
+                ui.label(f"· {g}").classes("eng-small is-warn")
+        if trace.messages:
+            ui.label(ctx.tr("eng.calc.messages")).classes("eng-label eng-muted")
+            for m in trace.messages:
+                ui.label(f"· {m}").classes("eng-small eng-mono")
+
+
+def checks_panel(ctx: UiContext, run_id: str, e: RunEngineering) -> None:
+    if not e.verdicts:
+        _empty(ctx, "eng.tab.checks")
+        return
+    counts = {s: sum(1 for v in e.verdicts if v.status is s) for s in CheckStatus}
+    with ui.row().classes("w-full items-end justify-between gap-4 q-mb-md"):
+        with ui.row().classes("gap-6"):
+            for status in (CheckStatus.PASSED, CheckStatus.FAILED, CheckStatus.NEEDS_ENGINEER):
+                _figure(
+                    ctx,
+                    ctx.tr(f"cstatus.{status.value}"),
+                    str(counts[status]),
+                    STATUS_STATE[status],
+                    f"checks-{status.value}",
+                )
+        button(
+            ctx.tr("eng.calc.note"),
+            kind="secondary",
+            icon="calculate",
+            small=True,
+            on_click=go(f"/runs/{run_id}/calc-note"),
+        ).mark("calc-note-open")
+    if counts[CheckStatus.NEEDS_ENGINEER]:
+        note(ctx.tr("eng.checks.needs_engineer", n=counts[CheckStatus.NEEDS_ENGINEER]), kind="warn")
+    shown = {"status": "all"}
+
+    @ui.refreshable
+    def listing() -> None:
+        picked = [v for v in e.verdicts if shown["status"] in ("all", v.status.value)]
+        grid = table(
+            [
+                ("subject", ctx.tr("eng.col.member")),
+                ("title", ctx.tr("col.check")),
+                ("code", ctx.tr("col.clause")),
+                ("demand", ctx.tr("eng.col.demand")),
+                ("capacity", ctx.tr("eng.col.capacity")),
+                ("ratio", ctx.tr("eng.col.dc")),
+                ("status", ctx.tr("eng.col.status")),
+                ("source", ctx.tr("eng.col.source")),
+                ("note", ctx.tr("eng.col.note")),
+            ],
+            _verdict_rows(ctx, picked),
+            row_key="id",
+            mono_columns=("subject", "code", "demand", "capacity"),
+            wrap_columns=("note",),
+        ).mark("checks-table")
+        ratio_column(grid)
+        badge_column(grid, "status")
+
+    options = {"all": ctx.tr("eng.filter.all")} | {
+        s.value: ctx.tr(f"cstatus.{s.value}") for s in CheckStatus if counts[s]
+    }
+
+    def pick(value: object) -> None:
+        shown["status"] = str(value)
+        listing.refresh()
+
+    ui.toggle(options, value="all", on_change=lambda ev: pick(ev.value)).props("dense no-caps unelevated").classes(
+        "eng-seg q-mb-sm"
+    ).mark("checks-filter")
+    listing()
+    if e.traces:
+        section(ctx.tr("eng.calc.title"), ctx.tr("eng.calc.hint"))
+        codes = {v.trace_id: v.code for v in e.verdicts if v.trace_id}
+        with card().classes("gap-1"):
+            for trace in e.traces:
+                trace_view(ctx, trace, codes.get(trace.trace_id, "ACI 318-14"))
+
+
+def calc_note_html(detail: RunDetail, e: RunEngineering) -> str:
+    """The calculation note as one HTML file: every trace step by step, with the check line and the verdict table.
+    A draft until the run is signed; the signed note comes from sasaah-calc-note when linked."""
+    esc = html.escape
+    s = detail.summary
+    signed = (
+        f"Signed off by {esc(detail.signed_by)} at {detail.signed_at:%Y-%m-%d %H:%M}"
+        if detail.signed_by and detail.signed_at
+        else "DRAFT: not signed off"
+    )
+    codes = {v.trace_id: v.code for v in e.verdicts if v.trace_id}
+    parts = [
+        "<!DOCTYPE html><html><head><meta charset='utf-8'>",
+        f"<title>Calculation note: {esc(s.title)}</title>",
+        "<style>body{font-family:sans-serif;max-width:900px;margin:auto}td,th{border:1px solid #ccc;padding:4px 8px}"
+        "table{border-collapse:collapse}.m{font-family:monospace}.ok{color:#15803d}.bad{color:#b91c1c}</style>",
+        "</head><body><p><strong>DEMO DATA: not a real calculation.</strong></p>",
+        f"<h1>Calculation note: {esc(s.title)}</h1>",
+        f"<p>{esc(s.run_id)} · {esc(s.model_file)} · {esc(detail.template_id)}</p><p>{signed}</p>",
+        "<h2>Summary</h2><table><tr><th>Member</th><th>Check</th><th>Clause</th><th>Ratio</th><th>Status</th></tr>",
+    ]
+    for v in e.verdicts:
+        ratio = f"{v.ratio:.3f}" if v.ratio is not None else ""
+        parts.append(
+            f"<tr><td class='m'>{esc(v.subject)}</td><td>{esc(v.title)}</td><td>{esc(v.code)} {esc(v.clause)}</td>"
+            f"<td class='m'>{ratio}</td><td>{esc(v.status.value)}</td></tr>"
+        )
+    parts.append("</table>")
+    for trace in e.traces:
+        code = codes.get(trace.trace_id, "ACI 318-14")
+        parts.append(f"<h2>{esc(trace.title)}: {esc(trace.subject)}</h2><p class='m'>{esc(trace.check_id)}</p>")
+        for label, values in (("Inputs", trace.inputs), ("Constants", trace.constants)):
+            parts.append(f"<h3>{label}</h3><table>")
+            parts += [
+                f"<tr><td class='m'>{esc(v.symbol)}</td><td class='m'>{esc(v.value)} {esc(v.unit)}</td>"
+                f"<td>{esc(v.source)}</td></tr>"
+                for v in values
+            ]
+            parts.append("</table>")
+        parts.append("<h3>Steps</h3><table>")
+        parts += [
+            f"<tr><td class='m'>{esc(st.symbol)}</td><td class='m'>= {esc(st.formula)}<br>= {esc(st.substituted)}"
+            f"<br><b>= {esc(st.value)} {esc(st.unit)}</b></td><td>{esc(st.source)}</td></tr>"
+            for st in trace.steps
+        ]
+        css = "ok" if trace.status is CheckStatus.PASSED else ("bad" if trace.status is not None else "")
+        parts.append(f"</table><p class='m {css}'>{esc(check_line(trace, code))}</p>")
+        if trace.assumptions:
+            parts.append("<p>Assumptions: " + esc("; ".join(trace.assumptions)) + "</p>")
+        if trace.gaps:
+            parts.append("<p>Not covered: " + esc("; ".join(trace.gaps)) + "</p>")
+    parts.append("</body></html>")
+    return "".join(parts)
+
+
+def calc_note_page(ctx: UiContext, run_id: str) -> None:
+    """The calculation note as the engineer will read it, with a download of the same note as one HTML file."""
+    from eng_ui.screens._common import page_header  # the header is the page's own, the panels do not use it
+
+    gw = ctx.gateway
+    detail = gw.run(run_id)
+    if detail is None:
+        page_header(ctx.tr("eng.calc.note"), back=(ctx.tr("back"), "/"))
+        empty(ctx.tr("run.not_found"), "search_off")
+        return
+    e = linked_or_note(ctx, lambda: gw.run_engineering(run_id))
+    if e is None:
+        return
+
+    def download() -> None:
+        ui.download.content(calc_note_html(detail, e), f"{run_id}-calc-note.html", media_type="text/html")
+
+    with (
+        page_header(ctx.tr("eng.calc.note"), detail.summary.title, back=(ctx.tr("back"), f"/runs/{run_id}")),
+        ui.row().classes("items-center gap-2"),
+    ):
+        badge(ctx.tr("run.draft") if detail.draft else ctx.tr("run.signed"), "waiting" if detail.draft else "ok")
+        button(ctx.tr("eng.calc.download"), kind="primary", icon="download", small=True, on_click=download).mark(
+            "calc-note-download"
+        )
+    if not e.traces:
+        _empty(ctx, "eng.calc.title")
+        return
+    codes = {v.trace_id: v.code for v in e.verdicts if v.trace_id}
+    with card().classes("gap-4").mark("calc-note"):
+        for trace in e.traces:
+            with ui.column().classes("w-full gap-2"):
+                ui.label(f"{trace.title}: {trace.subject}").classes("eng-h2")
+                for step in trace.steps:
+                    with ui.row().classes("items-baseline no-wrap gap-3"):
+                        ui.label(step.symbol).classes("eng-mono text-weight-bold eng-calc-symbol")
+                        ui.label(f"= {step.formula} = {step.substituted} = {step.value} {step.unit}".rstrip()).classes(
+                            "eng-mono eng-small"
+                        )
+                ui.label(check_line(trace, codes.get(trace.trace_id, "ACI 318-14"))).classes(
+                    f"eng-mono is-{STATUS_STATE[trace.status] if trace.status is not None else 'idle'}"
+                )
+            ui.element("div").classes("eng-rule w-full")
+
+
+# ---- programs and revisions -----------------------------------------------------------------------------------------
+def programs_panel(ctx: UiContext, run_id: str, e: RunEngineering, refresh: Callable[[], object]) -> None:
+    if not (e.programs or e.revisions):
+        _empty(ctx, "eng.tab.programs")
+        return
+    if e.programs:
+        section(ctx.tr("eng.programs.sync"), ctx.tr("eng.programs.sync_hint"))
+        with ui.row().classes("w-full items-stretch no-wrap gap-2 eng-flow").mark("programs-flow"):
+            for i, p in enumerate(e.programs):
+                if i:
+                    ui.icon("arrow_forward").classes("eng-muted self-center eng-flip text-xl")
+                with card().classes("col gap-2").mark(f"program-{p.program}"):
+                    with ui.row().classes("items-center justify-between w-full"):
+                        ui.label(p.program).classes("eng-h2")
+                        badge(
+                            ctx.tr("conn.connected" if p.connected else "eng.programs.offline"),
+                            "ok" if p.connected else "idle",
+                        )
+                    mono(p.model_file, muted=True)
+                    with ui.row().classes("items-center gap-2"):
+                        badge(
+                            ctx.tr("eng.programs.in_sync" if p.in_sync else "eng.programs.out_of_sync"),
+                            "ok" if p.in_sync else "warn",
+                        ).mark(f"sync-{p.program}-{'yes' if p.in_sync else 'no'}")
+                        if p.revision is not None:
+                            mono(ctx.tr("eng.programs.revision", n=p.revision))
+                        if p.dirty:
+                            badge(ctx.tr("eng.programs.dirty"), "warn")
+                    if p.synced_from:
+                        ui.label(ctx.tr("eng.programs.from", source=p.synced_from)).classes("eng-small eng-muted")
+                    if p.fingerprint:
+                        mono(p.fingerprint, muted=True).classes("eng-small")
+                    if p.note:
+                        ui.label(p.note).classes("eng-small" + ("" if p.in_sync else " is-warn"))
+    if e.revisions:
+        section(ctx.tr("eng.revisions"), ctx.tr("eng.revisions_hint"))
+        with card().classes("gap-0 q-py-sm").mark("revisions"):
+            for i, r in enumerate(e.revisions):
+                with ui.row().classes("eng-row w-full items-center no-wrap gap-3").mark(f"revision-{i}-{r.role.value}"):
+                    ui.icon("restore" if r.role.value == "restored" else "save").classes("eng-muted text-xl")
+                    with ui.column().classes("gap-0 col"):
+                        with ui.row().classes("items-center gap-2"):
+                            ui.label(ctx.tr("eng.programs.revision", n=r.revision)).classes("eng-mono text-weight-bold")
+                            badge(ctx.tr(f"rev.{r.role.value}"), "info" if r.role.value == "promoted" else "idle")
+                            ui.label(r.program).classes("eng-small eng-muted")
+                        line = " · ".join(x for x in (stamp(r.at), r.note, r.fingerprint) if x)
+                        ui.label(line).classes("eng-small eng-muted")
+                    if r.changes:
+                        ui.label(ctx.tr("eng.revisions.changes", n=r.changes)).classes("eng-small")
+                    if r.restorable:
+                        button(
+                            ctx.tr("eng.revisions.restore"),
+                            kind="ghost",
+                            icon="history",
+                            small=True,
+                            on_click=_restorer(ctx, run_id, r.revision, refresh),
+                        ).mark(f"restore-{i}")
+    if e.messages:
+        messages_table(ctx, e)
+
+
+def _restorer(ctx: UiContext, run_id: str, revision: int, refresh: Callable[[], object]) -> Callable[[], None]:
+    """Restoring a revision replaces the working model: the engineer names themself and confirms (D-2)."""
+
+    def ask() -> None:
+        with ui.dialog() as dialog, ui.card().classes("eng-raised gap-4").mark("restore-dialog"):
+            ui.label(ctx.tr("eng.revisions.confirm", n=revision)).classes("eng-body")
+            engineer = ui.input(ctx.tr("engineer"), value=ctx.engineer).props("outlined dense").mark("restore-engineer")
+            with ui.row().classes("gap-2 justify-end w-full"):
+                button(ctx.tr("cancel"), kind="ghost", on_click=dialog.close)
+
+                def yes() -> None:
+                    try:
+                        ctx.gateway.restore_revision(run_id, revision, str(engineer.value or ""))
+                    except GatewayError as exc:
+                        notify_error(str(exc))
+                        return
+                    ctx.engineer = str(engineer.value or "").strip()
+                    dialog.close()
+                    notify_ok(ctx)
+                    refresh()
+
+                button(ctx.tr("eng.revisions.restore"), kind="danger", on_click=yes).mark("restore-yes")
+        dialog.open()
+
+    return ask
+
+
+# ---- the agent's work ------------------------------------------------------------------------------------------------
+def _handoff(ctx: UiContext, h: Handoff) -> None:
+    with (
+        ui.row()
+        .classes(f"eng-handoff is-{h.from_actor.value} w-full items-start no-wrap gap-3")
+        .mark(f"handoff-{h.kind.value}")
+    ):
+        ui.icon(HANDOFF_ICONS[h.kind]).classes("eng-accent text-xl q-mt-xs")
+        with ui.column().classes("gap-1 col"):
+            with ui.row().classes("items-center gap-2"):
+                ui.label(ctx.tr(f"handoff.{h.kind.value}")).classes("eng-label")
+                ui.label(f"{ctx.tr(f'actor.{h.from_actor.value}')} → {ctx.tr(f'actor.{h.to_actor.value}')}").classes(
+                    "eng-small eng-muted"
+                )
+                mono(h.model, muted=True).classes("eng-small")
+                if h.step_id:
+                    mono(h.step_id, muted=True).classes("eng-small")
+                if h.accepted is not None:
+                    badge(
+                        ctx.tr("eng.review.accepted" if h.accepted else "eng.review.sent_back"),
+                        "ok" if h.accepted else "warn",
+                    )
+            ui.label(h.title).classes("eng-body text-weight-bold")
+            ui.label(h.body).classes("eng-small eng-muted")
+
+
+def agent_panel(ctx: UiContext, e: RunEngineering) -> None:
+    team = ctx.gateway.team()
+    stops = [g for g in e.gates if g.stopped and g.outcome in ("waiting", "stopped")]  # still open
+    with card().mark("agent-now"):
+        with ui.row().classes("items-center gap-3"):
+            if e.active is None:
+                ui.icon("check_circle").classes("is-done text-2xl")
+                ui.label(ctx.tr("eng.agent.idle")).classes("eng-body")
+            else:
+                ui.icon(ACTOR_ICONS[e.active]).classes("eng-accent text-2xl")
+                ui.label(ctx.tr("eng.agent.now", actor=ctx.tr(f"actor.{e.active.value}"))).classes("eng-h2").mark(
+                    f"agent-active-{e.active.value}"
+                )
+                if e.active in (Actor.LEADER, Actor.EXECUTOR):
+                    mono(team.provider_of(e.active) or ctx.tr("eng.agent.unassigned"), muted=True)
+        ui.label(
+            ctx.tr("eng.agent.settings")
+            + " "
+            + ctx.tr(f"preset.{team.preset.value}")
+            + " · "
+            + ctx.tr(
+                "eng.agent.team",
+                leader=team.leader or ctx.tr("eng.agent.unassigned"),
+                executors=", ".join(team.executors) or ctx.tr("eng.agent.leader_does"),
+            )
+        ).classes("eng-small eng-muted").mark("agent-team")
+        for g in stops:
+            note(ctx.tr("eng.agent.stopped", title=g.title, reason=g.reason), kind="warn").mark("agent-stop")
+    if e.handoffs:
+        section(ctx.tr("eng.agent.handoffs"), ctx.tr("eng.agent.handoffs_hint"))
+        shown = {"actor": "all"}
+
+        @ui.refreshable
+        def thread() -> None:
+            picked = [h for h in e.handoffs if shown["actor"] in ("all", h.from_actor.value)]
+            with card().classes("gap-3").mark("handoffs"):
+                for h in picked:
+                    _handoff(ctx, h)
+
+        def pick(value: object) -> None:
+            shown["actor"] = str(value)
+            thread.refresh()
+
+        ui.toggle(
+            {"all": ctx.tr("eng.filter.all"), "leader": ctx.tr("actor.leader"), "executor": ctx.tr("actor.executor")},
+            value="all",
+            on_change=lambda ev: pick(ev.value),
+        ).props("dense no-caps unelevated").classes("eng-seg q-mb-sm").mark("handoff-filter")
+        thread()
+    if e.gates:
+        section(ctx.tr("eng.agent.gates"), ctx.tr("eng.agent.gates_hint"))
+        rows: list[dict[str, object]] = [
+            {
+                "id": f"g{i}",
+                "at": f"{g.at:%H:%M:%S}",
+                "kind": ctx.tr(f"gate.{g.kind.value}"),
+                "kind_key": "warn" if g.stopped else "idle",
+                "title": g.title,
+                "reason": g.reason,
+                "outcome": g.outcome,
+                "step": g.step_id,
+            }
+            for i, g in enumerate(e.gates)
+        ]
+        grid = table(
+            [
+                ("at", ctx.tr("eng.col.time")),
+                ("kind", ctx.tr("eng.col.kind")),
+                ("title", ctx.tr("eng.col.gate")),
+                ("reason", ctx.tr("eng.col.reason")),
+                ("outcome", ctx.tr("eng.col.outcome")),
+                ("step", ctx.tr("col.step")),
+            ],
+            rows,
+            row_key="id",
+            mono_columns=("at", "step"),
+        ).mark("gates")
+        badge_column(grid, "kind")
+    if e.assumptions:
+        section(ctx.tr("eng.agent.assumptions"), ctx.tr("eng.agent.assumptions_hint"))
+        rows = [
+            {
+                "id": a.name,
+                "name": a.name,
+                "value": f"{a.value} {a.unit}".strip(),
+                "source": ctx.tr(f"asource.{a.source.value}"),
+                "source_key": SOURCE_STATE[a.source],
+                "detail": a.detail,
+                "confirmed": ctx.tr("yes" if a.confirmed else "no"),
+                "confidence": f"{a.confidence:.2f}" if a.confidence is not None else "",
+                "used": ", ".join(a.used_by),
+            }
+            for a in e.assumptions
+        ]
+        grid = table(
+            [
+                ("name", ctx.tr("eng.col.name")),
+                ("value", ctx.tr("eng.col.value")),
+                ("source", ctx.tr("eng.col.source")),
+                ("detail", ctx.tr("eng.col.detail")),
+                ("confirmed", ctx.tr("eng.col.confirmed")),
+                ("confidence", ctx.tr("eng.col.confidence")),
+                ("used", col_step(ctx)),
+            ],
+            rows,
+            row_key="id",
+            mono_columns=("name", "value", "confidence", "used"),
+        ).mark("assumptions")
+        badge_column(grid, "source")
+    if e.timeline:
+        timeline(ctx, e)
+    if e.tool_calls:
+        tool_calls(ctx, e)
+    if e.task_log:
+        section(ctx.tr("eng.agent.task_log"), ctx.tr("eng.agent.task_log_hint"))
+        with card().classes("gap-1").mark("task-log"):
+            for entry in e.task_log:
+                with ui.row().classes("items-center gap-2"):
+                    badge(ctx.tr(f"log.{entry.kind}"), "error" if entry.blocking else "idle")
+                    ui.label(entry.text).classes("eng-small")
+                    if entry.gap_id:
+                        mono(entry.gap_id, muted=True)
+    if e.integrity:
+        ui.label(ctx.tr("eng.agent.integrity", chain=e.integrity)).classes("eng-small eng-subtle q-mt-md")
+    if not (e.handoffs or e.gates or e.assumptions or e.timeline or e.tool_calls or e.task_log):
+        _empty(ctx, "eng.tab.agent")
+
+
+def col_step(ctx: UiContext) -> str:
+    return ctx.tr("col.step")
+
+
+def _duration(ms: int) -> str:
+    if ms >= 3_600_000:
+        return f"{ms / 3_600_000:.1f} h"
+    if ms >= 60_000:
+        return f"{ms / 60_000:.1f} min"
+    return f"{ms / 1000:.1f} s"
+
+
+def timeline(ctx: UiContext, e: RunEngineering) -> None:
+    machine = sum(t.ms for t in e.timeline if not t.waiting)
+    waiting = sum(t.ms for t in e.timeline if t.waiting)
+    section(ctx.tr("eng.agent.timeline"), ctx.tr("eng.agent.timeline_hint"))
+    with card().classes("gap-2").mark("timeline"):
+        with ui.row().classes("gap-6"):
+            _figure(ctx, ctx.tr("eng.timeline.machine"), _duration(machine), mark="timeline-machine")
+            _figure(ctx, ctx.tr("eng.timeline.waiting"), _duration(waiting), "warn" if waiting else "")
+        longest = max((t.ms for t in e.timeline if not t.waiting), default=1) or 1
+        for t in e.timeline:
+            with ui.row().classes("w-full items-center no-wrap gap-3"):
+                ui.label(f"{t.at:%H:%M:%S}").classes("eng-mono eng-small eng-muted")
+                ui.icon(ACTOR_ICONS[t.actor]).classes("eng-muted")
+                ui.label(t.title).classes("eng-small col")
+                width = 100 if t.waiting else max(2, round(100 * t.ms / longest))
+                with ui.element("div").classes("eng-time-track"):
+                    ui.element("div").classes("eng-time-bar" + (" is-waiting-bar" if t.waiting else "")).style(
+                        f"width:{width}%"
+                    )
+                ui.label(_duration(t.ms)).classes("eng-mono eng-small")
+
+
+def tool_calls(ctx: UiContext, e: RunEngineering) -> None:
+    """Every call to a server tool, as the oplog keeps it: arguments and result shown raw, folded until opened."""
+    section(ctx.tr("eng.agent.calls"), ctx.tr("eng.agent.calls_hint", n=len(e.tool_calls)))
+    with card().classes("gap-1").mark("tool-calls"):
+        for c in e.tool_calls:
+            state = "ok" if c.ok else "error"
+            head = f"{c.at:%H:%M:%S}  {c.server} · {c.tool}  {c.ms} ms"
+            with (
+                ui.expansion(head, icon="build").classes("w-full eng-expansion eng-mono").mark(f"call-{c.call_id}"),
+                ui.column().classes("w-full gap-2"),
+            ):
+                with ui.row().classes("items-center gap-2"):
+                    badge(ctx.tr("eng.call.ok" if c.ok else "eng.call.failed"), state)
+                    badge(ctx.tr(f"effect.{c.effect}"), "warn" if c.effect == "write" else "idle")
+                    if c.dry_run:
+                        badge(ctx.tr("mode.dry_run"), "info")
+                    if c.role:
+                        ui.label(ctx.tr(f"actor.{c.role}")).classes("eng-small eng-muted")
+                    if c.step_id:
+                        mono(c.step_id, muted=True)
+                ui.label(ctx.tr("eng.call.arguments")).classes("eng-label eng-muted")
+                ui.code(c.arguments, language="json").classes("w-full")
+                ui.label(ctx.tr("eng.call.result")).classes("eng-label eng-muted")
+                ui.code(c.result, language="json").classes("w-full")
+
+
+# ---- quantities, schedules and alternatives -------------------------------------------------------------------------
+def _alternatives(ctx: UiContext, alt: Alternatives) -> None:
+    with card().classes("gap-2").mark(f"alternatives-{alt.point}"):
+        with ui.row().classes("items-center justify-between w-full"):
+            ui.label(alt.title).classes("eng-body text-weight-bold")
+            mono(alt.point, muted=True)
+        for option in alt.options:
+            with (
+                ui.row()
+                .classes("eng-option w-full items-center no-wrap gap-3" + (" is-active" if option.chosen else ""))
+                .mark(f"option-{option.key}")
+            ):
+                ui.icon("radio_button_checked" if option.chosen else "radio_button_unchecked").classes(
+                    "eng-option-mark text-lg"
+                )
+                with ui.column().classes("gap-0 col"):
+                    with ui.row().classes("items-center gap-2"):
+                        ui.label(option.title).classes("eng-body text-weight-bold")
+                        if option.suggested:
+                            badge(ctx.tr("eng.alt.suggested"), "info")
+                        if option.chosen:
+                            badge(ctx.tr("eng.alt.chosen"), "ok")
+                    mono(option.summary, muted=True)
+                    if option.note:
+                        ui.label(option.note).classes("eng-small eng-muted")
+                ui.label(f"{option.concrete_m3:g} m3").classes("eng-mono eng-small")
+                ui.label(f"{option.steel_kg:g} kg").classes("eng-mono eng-small")
+                badge(f"{option.max_ratio:.2f}", ratio_state(option.max_ratio))
+        ui.label(ctx.tr("eng.alt.decided", by=alt.decided_by) if alt.decided_by else ctx.tr("eng.alt.open")).classes(
+            "eng-small eng-muted"
+        )
+
+
+def quantities_panel(ctx: UiContext, e: RunEngineering) -> None:
+    if not (e.quantities or e.schedule or e.alternatives):
+        _empty(ctx, "eng.tab.quantities")
+        return
+    if e.quantities:
+        section(ctx.tr("eng.qty.title"), ctx.tr("eng.qty.hint"))
+        table(
+            [
+                ("group", ctx.tr("eng.col.group")),
+                ("item", ctx.tr("eng.col.item")),
+                ("before", ctx.tr("eng.col.before")),
+                ("quantity", ctx.tr("eng.col.after")),
+                ("delta", ctx.tr("eng.col.delta")),
+                ("unit", ctx.tr("eng.col.unit")),
+                ("source", ctx.tr("eng.col.source")),
+            ],
+            [
+                {
+                    "id": f"{q.group}-{q.item}",
+                    "group": q.group,
+                    "item": q.item,
+                    "before": f"{q.quantity_before:g}" if q.quantity_before is not None else "",
+                    "quantity": f"{q.quantity:g}",
+                    "delta": _delta(q.quantity_before, q.quantity),
+                    "unit": q.unit,
+                    "source": q.source,
+                }
+                for q in e.quantities
+            ],
+            row_key="id",
+            mono_columns=("before", "quantity", "delta", "unit"),
+        ).mark("quantities")
+    if e.schedule:
+        section(ctx.tr("eng.schedule.title"))
+        table(
+            [
+                ("mark", ctx.tr("eng.col.mark")),
+                ("kind", ctx.tr("eng.col.kind")),
+                ("size", ctx.tr("eng.col.size")),
+                ("longitudinal", ctx.tr("eng.col.longitudinal")),
+                ("transverse", ctx.tr("eng.col.transverse")),
+                ("count", ctx.tr("eng.col.count")),
+                ("concrete", ctx.tr("eng.col.concrete")),
+                ("source", ctx.tr("eng.col.source")),
+            ],
+            [
+                {
+                    "id": r.mark,
+                    "mark": r.mark,
+                    "kind": r.member_kind,
+                    "size": r.size + (" *" if r.at_bound else ""),
+                    "longitudinal": r.longitudinal,
+                    "transverse": r.transverse,
+                    "count": r.count,
+                    "concrete": r.concrete,
+                    "source": r.source,
+                }
+                for r in e.schedule
+            ],
+            row_key="id",
+            mono_columns=("mark", "size", "longitudinal", "transverse"),
+        ).mark("schedule")
+        if any(r.at_bound for r in e.schedule):
+            ui.label(ctx.tr("eng.schedule.at_bound")).classes("eng-small eng-muted")
+    if e.alternatives:
+        section(ctx.tr("eng.alt.title"), ctx.tr("eng.alt.hint"))
+        for alt in e.alternatives:
+            _alternatives(ctx, alt)
+
+
+# ---- usage and cost --------------------------------------------------------------------------------------------------
+def money(value: float, currency: str) -> str:
+    return f"{value:,.2f} {currency}"
+
+
+def usage_table(
+    ctx: UiContext, records: Sequence[UsageRecord], prices: dict[str, Price], key: str, label: str, mark: str
+) -> None:
+    currency = next(iter(prices.values())).currency if prices else ""
+    rows: list[dict[str, object]] = [
+        {
+            "id": t.key,
+            "key": ctx.tr(f"role.{t.key}") if key == "role" else t.key,
+            "input": f"{t.input_tokens:,}",
+            "output": f"{t.output_tokens:,}",
+            "calls": t.calls,
+            "cost": money(t.cost, currency) + (" +" if t.unpriced and t.cost else ""),
+            "priced": ctx.tr("eng.usage.unpriced", n=t.unpriced) if t.unpriced else ctx.tr("eng.usage.priced"),
+            "priced_key": "warn" if t.unpriced else "ok",
+        }
+        for t in totals(list(records), prices, key)
+    ]
+    grid = table(
+        [
+            ("key", label),
+            ("input", ctx.tr("eng.col.tokens_in")),
+            ("output", ctx.tr("eng.col.tokens_out")),
+            ("calls", ctx.tr("eng.col.calls")),
+            ("cost", ctx.tr("eng.col.cost")),
+            ("priced", ctx.tr("eng.col.priced")),
+        ],
+        rows,
+        row_key="id",
+        mono_columns=("key", "input", "output", "calls", "cost"),
+    ).mark(mark)
+    badge_column(grid, "priced")
+
+
+def usage_figures(ctx: UiContext, records: Sequence[UsageRecord], prices: dict[str, Price], mark: str) -> None:
+    total = grand_total(list(records), prices)
+    currency = next(iter(prices.values())).currency if prices else ""
+    with ui.row().classes("gap-6 q-mb-md").mark(mark):
+        _figure(ctx, ctx.tr("eng.col.tokens_in"), f"{total.input_tokens:,}")
+        _figure(ctx, ctx.tr("eng.col.tokens_out"), f"{total.output_tokens:,}")
+        _figure(ctx, ctx.tr("eng.col.calls"), str(total.calls))
+        _figure(ctx, ctx.tr("eng.col.cost"), money(total.cost, currency), mark=f"{mark}-cost")
+    if total.unpriced:
+        note(ctx.tr("eng.usage.unpriced_note", n=total.unpriced), kind="warn").mark(f"{mark}-unpriced")
+
+
+def usage_panel(ctx: UiContext, run_id: str) -> None:
+    gw = ctx.gateway
+    records = linked_or_note(ctx, lambda: gw.usage(run_id=run_id))
+    if records is None:
+        return
+    if not records:
+        _empty(ctx, "eng.tab.usage")
+        return
+    prices = {p.provider: p for p in gw.prices()}
+    usage_figures(ctx, records, prices, "run-usage")
+    section(ctx.tr("eng.usage.by_step"))
+    usage_table(ctx, records, prices, "step_id", ctx.tr("col.step"), "usage-by-step")
+    section(ctx.tr("eng.usage.by_role"))
+    usage_table(ctx, records, prices, "role", ctx.tr("eng.col.role"), "usage-by-role")
+    section(ctx.tr("eng.usage.by_model"))
+    usage_table(ctx, records, prices, "provider", ctx.tr("eng.col.provider"), "usage-by-provider")
+    button(ctx.tr("eng.usage.all"), kind="ghost", icon="payments", small=True, on_click=go("/usage")).mark("usage-open")
