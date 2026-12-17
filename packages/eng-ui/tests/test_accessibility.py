@@ -34,7 +34,7 @@ def _keyboard_reachable(element: Element, role: str) -> None:
 
 async def test_side_navigation_is_reachable_and_opens_with_the_keyboard(user: User) -> None:
     await user.open("/")
-    for marker in ("nav-/", "nav-/projects", "nav-/results", "nav-settings"):
+    for marker in ("nav-/projects", "nav-/results", "nav-settings"):
         _keyboard_reachable(_one(user, marker), "link")
     user.find(marker="nav-settings").trigger("keydown.enter")
     await user.should_see(marker="settings-nav")
@@ -234,7 +234,7 @@ def _row_link(user: User, marker: str, column: str) -> ui.table:
 async def test_every_table_that_opens_a_row_has_a_keyboard_link(user: User, gateway: DemoGateway) -> None:
     loads = gateway.skill_loads()
     assert loads
-    await user.open("/")
+    await user.open("/home")
     _row_link(user, "home-runs", "title")
     await user.open("/projects/prj-demo-tower")
     _row_link(user, "project-runs", "title")
@@ -248,14 +248,14 @@ async def test_every_table_that_opens_a_row_has_a_keyboard_link(user: User, gate
 
 
 async def test_the_keyboard_link_opens_the_row(user: User, gateway: DemoGateway) -> None:
-    await user.open("/")
+    await user.open("/home")
     run = gateway.runs()[0]
     user.find(marker="home-runs").trigger("open_row", {"run_id": run.run_id, "title": run.title})
     await user.should_see(marker="run-tabs")
 
 
 async def test_the_mouse_still_opens_the_row(user: User, gateway: DemoGateway) -> None:
-    await user.open("/")
+    await user.open("/home")
     run = gateway.runs()[0]
     user.find(marker="home-runs").trigger("rowClick", [{}, {"run_id": run.run_id}, 0])
     await user.should_see(marker="run-tabs")

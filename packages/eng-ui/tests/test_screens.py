@@ -78,6 +78,8 @@ def test_routes() -> None:
         "/welcome",
         "/start",
         "/",
+        "/home",
+        "/c/{conversation_id}",
         "/runs/new",
         "/runs/{run_id}",
         "/runs/{run_id}/sign-off",
@@ -299,13 +301,13 @@ def _clear_pending(gateway: DemoGateway) -> None:
 
 async def test_home_with_nothing_pending(user: User, gateway: DemoGateway) -> None:
     _clear_pending(gateway)
-    await user.open("/")
+    await user.open("/home")
     await user.should_see("Nothing waits on you")
 
 
 async def test_home_shows_the_new_run_card_when_nothing_waits(user: User, gateway: DemoGateway) -> None:
     _clear_pending(gateway)
-    await user.open("/")
+    await user.open("/home")
     await user.should_see(marker="home-new-run")
     await user.should_see(marker="home-workflow")
     await user.should_see(marker="home-model")
@@ -321,7 +323,7 @@ async def test_home_new_run_carries_workflow_and_model_into_setup(
     active = gateway.active_project()
     assert active is not None
     expected_model = next(f.path for f in active.files if f.name == "demo-model.EDB")
-    await user.open("/")
+    await user.open("/home")
     set_value(user, "home-workflow", "column_design")
     user.find(marker="home-model-file-demo-model.EDB").click()
     await _settle()
@@ -397,7 +399,6 @@ async def test_sidebar_waiting_list_active_item_and_servers(user: User) -> None:
     await user.should_see(marker="top-status")  # one chip for the servers and the model roles
     assert "is-active" in _classes(user, marker="nav-/audit")  # Settings' own menu
     assert "is-active" in _classes(user, marker="nav-settings")  # the side bar's one Settings entry
-    assert "is-active" not in _classes(user, marker="nav-/")
     user.find(marker="session-run-demo-1").click()
     await user.should_see("The run waits on your decision to go on")
     assert "is-active" in _classes(user, marker="session-run-demo-1")
@@ -408,7 +409,7 @@ async def test_settings_hold_what_configures_and_the_side_bar_only_daily_places(
     await user.open("/")
     for path in ("/connectors", "/providers", "/decisions", "/programs", "/skills", "/usage", "/audit", "/about"):
         await user.should_not_see(marker=f"nav-{path}")
-    for marker in ("nav-/", "nav-/projects", "nav-/results", "nav-settings"):
+    for marker in ("conv-new", "nav-/projects", "nav-/results", "nav-settings"):
         await user.should_see(marker=marker)
     await user.open("/connectors")
     await user.should_see(marker="settings-nav")
@@ -424,7 +425,7 @@ async def test_theme_switch_changes_the_mode(user: User, ctx: UiContext) -> None
 
 
 async def test_home_pending_card_opens_the_input(user: User) -> None:
-    await user.open("/")
+    await user.open("/home")
     await user.should_see("Runs and what waits on your decision")
     user.find(kind=ui.button, content="Open input request").click()
     await user.should_see("The design basis does not name this value.")

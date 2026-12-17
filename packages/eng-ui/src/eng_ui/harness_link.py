@@ -29,7 +29,7 @@ from eng_contract.canonical import payload_sha256
 from eng_contract.kinds.basis import DesignBasis
 from eng_contract.kinds.issues import ModelCheck
 from eng_contract.kinds.verdicts import VerdictSet
-from eng_harness import answers, doctor, providers, runs, server_probe, settings
+from eng_harness import agent, answers, doctor, providers, runs, server_probe, settings
 from eng_harness.basis import (
     BasisInvalid,
     BasisSetupAnswer,
@@ -108,6 +108,7 @@ from eng_ui.gateway import (
     PROGRAM_ADAPTERS,
     SERVER_ADAPTERS,
     AboutView,
+    AgentReply,
     ApprovalView,
     AuditEntry,
     BasisSection,
@@ -1537,6 +1538,27 @@ class _WorkspaceSkills(SkillStore):
 
     def skill_loads(self, run_id: str | None = None, skill: str | None = None) -> Sequence[SkillLoad]:
         return ()  # the harness does not load skills into a run yet, so none is recorded
+
+
+def _proposal_view(proposal: runs.RunSetupProposal) -> RunProposal:
+    """The harness's run setup proposal as the conversation's record; only the unanswered questions are asked."""
+    return RunProposal(
+        understood=proposal.understood,
+        workflow_id=proposal.workflow,
+        template_id=proposal.template,
+        questions=tuple(
+            SetupQuestion(
+                key=q.key,
+                prompt=q.prompt,
+                suggestions=tuple(SetupSuggestion(s.value, s.label, s.source) for s in q.suggestions),
+                answer=q.answer,
+            )
+            for q in proposal.questions
+            if not q.answer  # the screen asks only what is still unknown
+        ),
+        by_model=proposal.by_model,
+        model_note=proposal.note,
+    )
 
 
 class LinkedGateway(NotLinkedGateway):
@@ -3173,22 +3195,31 @@ class LinkedGateway(NotLinkedGateway):
             )  # fmt: skip
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
-        return RunProposal(
-            understood=proposal.understood,
-            workflow_id=proposal.workflow,
-            template_id=proposal.template,
-            questions=tuple(
-                SetupQuestion(
-                    key=q.key,
-                    prompt=q.prompt,
-                    suggestions=tuple(SetupSuggestion(s.value, s.label, s.source) for s in q.suggestions),
-                    answer=q.answer,
-                )
-                for q in proposal.questions
-                if not q.answer  # the screen asks only what is still unknown
-            ),
-            by_model=proposal.by_model,
-            model_note=proposal.note,
+        return _proposal_view(proposal)
+
+    def converse(self, conversation_id: str, text: str) -> AgentReply:
+        """The harness's agent turn (eng_harness.agent.converse, lane 22): the reply in its fixed order, every number
+        sourced, what it read and at which level; the harness refuses a reply its records do not hold."""
+        project = self.active_project()
+        if project is None:
+            raise GatewayError("open a project folder first")
+        try:
+            workspace = runs.open_workspace(self._environ)
+            turn = agent.converse(
+                self._services, self._harness_config(), workspace, Path(project.folder), conversation_id, text
+            )
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        return AgentReply(
+            understood=chr(10).join(part for part in (turn.understood, turn.note) if part),
+            result=turn.result,
+            sources=tuple(turn.sources),
+            needs=tuple(turn.needs),
+            wrote=tuple(turn.wrote),
+            next_step=turn.next_step,
+            proposal=_proposal_view(turn.proposal) if turn.proposal is not None else None,
+            unread=tuple(turn.unread),
+            read=tuple(turn.read),
         )
 
     def last_run(self, workflow_id: str = "") -> LastRun | None:

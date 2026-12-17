@@ -419,7 +419,7 @@ async def test_the_start_screen_opens_a_workspace_folder_on_the_harness(
             await asyncio.sleep(0.02)
         await opening.should_see(marker="top-bar")
         await opening.open("/")
-        await opening.should_see(marker="home-new-run")
+        await opening.should_see(marker="conv-hello")  # the conversation is the first surface
         await opening.should_not_see(marker="start-screen")
         await opening.should_not_see("Demo data: not linked to the harness yet")
     assert isinstance(ctx.gateway, LinkedGateway)

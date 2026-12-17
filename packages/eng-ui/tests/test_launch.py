@@ -172,7 +172,7 @@ async def test_open_demo_data_reaches_home_with_demo_data(start_user: tuple[User
     await user.should_see(marker="start-screen")
     user.find(marker="start-demo").click()
     await _settle()
-    await user.should_see(marker="home-runs")
+    await user.should_see(marker="conv-hello")  # the conversation is the first surface
     assert ctx.demo is True
     assert ctx.start_pending is False
     assert isinstance(ctx.gateway, DemoGateway)
