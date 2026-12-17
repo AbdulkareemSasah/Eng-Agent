@@ -341,6 +341,7 @@ class InputRequestView:
     step_id: str = ""
     asked_by: str = ""  # the decision point or step that asks
     shown_sha256: str = ""  # the hash of the request as shown; an answer must quote it
+    suggestions: tuple[str, ...] = ()  # what a decision model suggested in shadow, as recorded; never an answer
 
 
 @dataclass(frozen=True)
@@ -691,6 +692,7 @@ class Capabilities:
     enable_servers: bool
     remote_servers: bool
     usage_recorded: bool = True  # False when the gateway records no model token counts (the harness, lane 7)
+    decision_wire_built: bool = True  # False when linked: no decision-role wire format is built yet (gap J-G1)
 
 
 @dataclass(frozen=True)

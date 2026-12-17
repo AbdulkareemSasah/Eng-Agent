@@ -122,8 +122,11 @@ def test_moving_into_a_taken_role_or_without_a_token_limit_is_refused(tmp_path: 
     assert config.decision.name == "decider"
 
 
-def test_the_anthropic_style_is_refused_with_the_way_to_reach_it(tmp_path: Path) -> None:
-    gw, _, _ = _gateway(tmp_path)
+def test_the_anthropic_style_is_saved_with_its_style(tmp_path: Path) -> None:
+    gw, root, _ = _gateway(tmp_path)
     anthropic = replace(LLM, kind=ProviderKind.ANTHROPIC_COMPATIBLE)
-    with pytest.raises(GatewayError, match="OpenAI-compatible"):
-        gw.save_provider(anthropic, new=True)
+    gw.save_provider(anthropic, new=True)
+    config = _providers(root)
+    assert config.llm is not None
+    assert config.llm.style == "anthropic"
+    assert [p.kind for p in gw.providers() if p.name == "writer"] == [ProviderKind.ANTHROPIC_COMPATIBLE]

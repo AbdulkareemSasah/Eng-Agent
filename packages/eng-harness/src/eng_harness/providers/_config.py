@@ -37,6 +37,7 @@ class _Provider(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     name: str = Field(pattern=_NAME)
+    style: Literal["openai", "anthropic"] = "openai"
     base_url: str
     model: str = Field(min_length=1, max_length=100)
     model_version: str = Field(min_length=1, max_length=40)

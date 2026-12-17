@@ -711,10 +711,15 @@ def _provider(section: DecisionProviderConfig | LLMProviderConfig, store: Creden
     """One `[providers.*]` table; whether its key is set comes from `key_status`, which never returns the key."""
     status = key_status(store, section.key_ref) if section.key_ref is not None else "key absent"
     if isinstance(section, DecisionProviderConfig):
-        kind = ProviderKind.TYPESAFE if section.backend == "typesafe" else ProviderKind.OPENAI_COMPATIBLE
+        if section.backend == "typesafe":
+            kind = ProviderKind.TYPESAFE
+        elif section.style == "anthropic":
+            kind = ProviderKind.ANTHROPIC_COMPATIBLE
+        else:
+            kind = ProviderKind.OPENAI_COMPATIBLE
         max_output = None
     else:
-        kind = ProviderKind.OPENAI_COMPATIBLE  # spec 0009 names the OpenAI-compatible style only
+        kind = ProviderKind.ANTHROPIC_COMPATIBLE if section.style == "anthropic" else ProviderKind.OPENAI_COMPATIBLE
         max_output = section.max_output_tokens
     return ProviderView(
         name=section.name,
@@ -949,6 +954,21 @@ def _is_path(raw: Mapping[str, object]) -> bool:
     alternatives = raw.get("anyOf")
     return isinstance(alternatives, list) and any(
         isinstance(item, dict) and item.get("format") == "path" for item in alternatives
+    )
+
+
+def _shadow_suggestions(request: InputRequest) -> tuple[str, ...]:
+    """The texts of the shadow suggestions the engine put on a decision request as read-only evidence."""
+    properties = request.fields_schema.get("properties")
+    if not isinstance(properties, dict):
+        return ()
+    return tuple(
+        str(raw["default"])
+        for raw in properties.values()
+        if isinstance(raw, dict)
+        and raw.get("x-eng-evidence") is True
+        and raw.get("title") == runs.SHADOW_SUGGESTION_LABEL
+        and isinstance(raw.get("default"), str)
     )
 
 
@@ -1465,8 +1485,14 @@ class LinkedGateway(NotLinkedGateway):
 
     def capabilities(self) -> Capabilities:
         """The harness offers the enable switch (`enabled` in the section) but no check-all and no remote servers,
-        and records no usage."""
-        return Capabilities(check_all_servers=False, enable_servers=True, remote_servers=False, usage_recorded=False)
+        records no usage, and has no decision wire format yet (J-G1)."""
+        return Capabilities(
+            check_all_servers=False,
+            enable_servers=True,
+            remote_servers=False,
+            usage_recorded=False,
+            decision_wire_built=False,
+        )
 
     def connection(self) -> ConnectionView:
         """The gateway runs in this process, so the link is the connection: always connected."""
@@ -2435,11 +2461,6 @@ class LinkedGateway(NotLinkedGateway):
         (a TypeSafe provider is always the decision model); the harness holds one provider per role, so a taken role
         is refused in words. Its key is stored by `set_key` under a `key_ref` named after the provider.
         """
-        if draft.kind is ProviderKind.ANTHROPIC_COMPATIBLE:
-            raise GatewayError(
-                "the harness speaks the OpenAI-compatible style only: choose it, with the provider's OpenAI-compatible "
-                "address (Anthropic serves one at https://api.anthropic.com/v1/)"
-            )
         if new:
             self._add_provider(draft)
             return
@@ -2458,6 +2479,10 @@ class LinkedGateway(NotLinkedGateway):
         if role == "llm" and draft.max_output_tokens is not None:
             table["max_output_tokens"] = draft.max_output_tokens
         table["local"] = draft.local
+        if draft.kind is ProviderKind.ANTHROPIC_COMPATIBLE:
+            table["style"] = "anthropic"
+        elif draft.kind is ProviderKind.OPENAI_COMPATIBLE and "style" in table:
+            table["style"] = "openai"
         if role == "decision" and draft.kind is ProviderKind.TYPESAFE:
             table["backend"] = "typesafe"
         try:
@@ -2498,6 +2523,8 @@ class LinkedGateway(NotLinkedGateway):
             table["max_output_tokens"] = draft.max_output_tokens
         elif draft.kind is ProviderKind.TYPESAFE:
             table["backend"] = "typesafe"
+        if draft.kind is ProviderKind.ANTHROPIC_COMPATIBLE:
+            table["style"] = "anthropic"
         current = self._read_settings()
         try:
             settings.save_provider(current, role, table)
@@ -2906,6 +2933,7 @@ class LinkedGateway(NotLinkedGateway):
             step_id="",
             asked_by=request.kind,
             shown_sha256=answers.answer_sha256(request),  # what the ask card shows; an answer quotes it
+            suggestions=_shadow_suggestions(request),
         )
 
     def answer_approval(self, request_id: str, *, shown_sha256: str, approve: bool, reason: str, engineer: str) -> None:

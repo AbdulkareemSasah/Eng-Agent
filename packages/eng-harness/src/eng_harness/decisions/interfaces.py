@@ -11,6 +11,7 @@ from typing import Protocol, runtime_checkable
 from pydantic import Field, JsonValue
 
 from eng_harness.decisions._record import (
+    REASON_MAX,
     DecisionAnswer,
     DecisionCall,
     DecisionScreen,
@@ -23,6 +24,7 @@ from eng_harness.decisions._record import (
 from eng_harness.decisions._rules import Rationale
 
 __all__ = [
+    "REASON_MAX",
     "ChoiceAnswer",
     "DecisionAnswer",
     "DecisionCall",
@@ -69,6 +71,7 @@ class ChoiceAnswer(Frozen):
 
     choice: str
     confidence: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    reason: str | None = Field(default=None, max_length=REASON_MAX)  # the model's own words; shown, never acted on
 
 
 class YesNoAnswer(Frozen):
@@ -76,6 +79,7 @@ class YesNoAnswer(Frozen):
 
     answer: bool
     confidence: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    reason: str | None = Field(default=None, max_length=REASON_MAX)
 
 
 class LLMAnswer(Frozen):

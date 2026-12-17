@@ -9,6 +9,7 @@ from eng_contract.errors import ContractError, ErrorCode
 from pydantic import BaseModel, ConfigDict, JsonValue, field_validator
 
 from eng_harness.decisions.interfaces import (
+    REASON_MAX,
     ChoiceAnswer,
     ProviderError,
     ProviderErrorCode,
@@ -109,12 +110,12 @@ class OpenAIChatFormat:
             raise ProviderError(ProviderErrorCode.INVALID_OUTPUT) from None
         if not isinstance(answer, dict) or not isinstance(answer.get("reason"), str) or not answer["reason"].strip():
             raise ProviderError(ProviderErrorCode.INVALID_OUTPUT)
-        confidence = answer.get("confidence")
+        said = {"confidence": answer.get("confidence"), "reason": answer["reason"].strip()[:REASON_MAX]}
         try:
             if op == "choose" and isinstance(answer.get("choice"), str):
-                return [ChoiceAnswer.model_validate({"choice": answer["choice"], "confidence": confidence})]
+                return [ChoiceAnswer.model_validate({"choice": answer["choice"], **said})]
             if op == "yes_no" and isinstance(answer.get("answer"), bool):
-                return [YesNoAnswer.model_validate({"answer": answer["answer"], "confidence": confidence})]
+                return [YesNoAnswer.model_validate({"answer": answer["answer"], **said})]
         except ValueError:  # pydantic refuses a confidence that is not a number from 0 to 1
             raise ProviderError(ProviderErrorCode.INVALID_OUTPUT) from None
         raise ProviderError(ProviderErrorCode.INVALID_OUTPUT)

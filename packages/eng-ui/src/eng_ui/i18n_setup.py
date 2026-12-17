@@ -210,11 +210,9 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "provider.timeout_hint": _l("مطلوبة، بلا قيمة افتراضية", "Required, with no default"),
     "provider.tokens": _l("أقصى رموز للرد (لنموذج اللغة)", "Max output tokens (for the LLM)"),
     "provider.anthropic_note": _l(
-        "نمط Anthropic يرسل حدًا أقصى للرد مع كل طلب، فهو مطلوب هنا. المزوّد يُضاف ويُختبر ويُعيَّن من هذه الشاشة؛ "
-        "المحرك يستدعيه بعد إضافة هذا النمط إلى مواصفة المزودين 0009 (بند في خطوات الربط)",
-        "The Anthropic style sends an output limit with every request, so it is required here. The provider is added, "
-        "tested and assigned from this screen; the harness calls it once this style is added to provider spec 0009 "
-        "(a linking step)",
+        "نمط Anthropic يرسل حدًا أقصى للرد مع كل طلب، فهو مطلوب هنا. المزوّد يُضاف ويُختبر ويُعيَّن من هذه الشاشة",
+        "The Anthropic style sends an output limit with every request, so it is required here. The provider is "
+        "added, tested and assigned from this screen",
     ),
     "provider.new_key": _l("مفتاح جديد", "New key"),
     "provider.ok": _l("متصل", "Connected"),
@@ -223,6 +221,15 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "kind.typesafe": _l("Jev (typesafe)", "Jev (typesafe)"),
     "role.decision": _l("نموذج القرار", "Decision model"),
     "role.llm": _l("نموذج اللغة", "LLM"),
+    "role.decision_shadow": _l(
+        "يجيب في وضع الظل عبر الأسلوب المتوافق مع OpenAI، وإجابة المهندس هي المعتمدة. آخر فحص: {state}",
+        "Answers in shadow over the OpenAI-compatible style; the engineer's answer is the one that counts. "
+        "Last check: {state}",
+    ),
+    "role.decision_not_built": _l(
+        "لا يجيب بعد: صيغة نموذج القرار غير مبنية لأسلوب {kind}",
+        "Does not answer yet: the decision model's wire format is not built for the {kind} style",
+    ),
     "role.decision_hint": _l(
         "يختار بين خيارات معروفة عند نقاط القرار، بمهلة قصيرة", "Picks between known options at decision points, fast"
     ),
@@ -260,6 +267,12 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
         "حتى تُطلق النقطة بسجل منك",
         "Phase 1: the harness decides by rules and the engineer only. Decision models run in shadow: they are "
         "evaluated, and their answers are not used until you release the point with a record",
+    ),
+    "decisions.wire_not_built": _l(
+        "لم تُبنَ بعد صيغة إرسال نموذج القرار (الثغرة J-G1، التجربة S-07)، أيًّا كان نمط المزوّد. "
+        "وحتى تُبنى، يجيب المهندس عن كل نقطة قرار في التشغيل.",
+        "The decision model's wire format is not built yet (gap J-G1, spike S-07), whatever the provider style. "
+        "Until it is, the engineer answers each decision point in the run.",
     ),
     "decisions.shadow": _l("في الظل", "In shadow"),
     "decisions.released": _l("مُطلقة", "Released"),
@@ -469,6 +482,10 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     # ---- the ask card ------------------------------------------------------------------------------------------
     "ask.optional": _l("اختياري", "optional"),
     "ask.suggested": _l("اقتراح الوكيل", "Agent's suggestion"),
+    "ask.shadow_suggestion": _l(
+        "اقتراح نموذج القرار في وضع الظل (غير مستخدم، الاختيار لك)",
+        "Decision model suggestion, in shadow (not used; the choice is yours)",
+    ),
     "ask.number": _l("اكتب رقمًا", "Type a number"),
     "ask.text": _l("اكتب إجابتك", "Type your answer"),
     "ask.no_file": _l("لم يُرفق ملف", "No file attached"),

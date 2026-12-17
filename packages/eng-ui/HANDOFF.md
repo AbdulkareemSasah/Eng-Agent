@@ -201,12 +201,12 @@ the owner may reverse it.
   (`_SETTINGS` in `app.py`, a section the gateway refuses as not linked is not listed); anything about one run is
   inside the run. The app opens on the run waiting on the engineer, else the latest run. A new screen follows the
   same rule; the side bar grows only by the owner's choice.
-- Decision points in the first real runs: the engineer answers them. No model can answer a decision point yet (the
-  decision role's wire format is not built for any provider style, gap J-G1), and the app says so on the Decision
-  models page and at the decision point instead of showing a role that looks ready. Decided by the coordinator.
-- The decision role's wire format, next (lane 22, after step titles): over the OpenAI-compatible style, one JSON
-  answer with the choice and the reason, validated against the point's options and refused in words when malformed;
-  a model answering through it runs in shadow only until the owner releases the point. Decided by the coordinator.
+- Decision points in the first real runs: the engineer answers them. A decision model answers in shadow over the
+  OpenAI-compatible style (39386d62, d430b2be); the engineer decides; the Anthropic style does not answer yet. The app
+  says so on the Decision models page and shows the model's suggestion at the decision point. Decided by the coordinator.
+- Done (lane 22): the decision role's wire format over the OpenAI-compatible style, one JSON answer with the choice, a
+  confidence and the reason, validated against the point's options and refused in words when malformed; a model
+  answering through it runs in shadow only until the owner releases the point. Decided by the coordinator.
 
 - Retry a failed step: the run resumes from its journal (`runs.resume_run`) and the engine decides what reruns; an
   ended run (completed or failed) is refused in words, since the harness reruns nothing there. Agreed with lane 22;
@@ -347,12 +347,12 @@ Before your first run, mind this:
 | `notify_prefs` | 8 | served |  |
 | `set_notify_prefs` | 8 | served |  |
 | `providers` | 4 | served | whether a key is set (key_status), never the key |
-| `save_provider` | 4, 5 | served | edits a provider, or adds one to a free role; the Anthropic style is refused with the way to reach it |
+| `save_provider` | 4, 5 | served | edits a provider, or adds one to a free role; an Anthropic-compatible provider writes `style = "anthropic"`, an OpenAI-compatible one writes `style` only when the table already has one |
 | `remove_provider` | 4 | served |  |
 | `set_key` | 4 | served |  |
 | `delete_key` | 4 | served |  |
-| `test_provider` | 4 | served |  |
-| `decisions` | 4 | served |  |
+| `test_provider` | 4 | served | the linked check (`check_providers`) for every kind, Anthropic-compatible included |
+| `decisions` | 4 | served | shows `decisions.wire_not_built` when linked (`decision_wire_built` is False) |
 | `assign_role` | 4 | served | moves a provider to a free role; a taken role, or a language model without a token limit, refused in words |
 | `set_local_only` | 4 | served |  |
 | `set_point_policy` | 4 | served | a stricter-only override in `[decisions.point_policies]` over the workflow's policy; a looser one is refused in words |
@@ -408,6 +408,9 @@ Lane 22 choices: the decision model's wire format and readable step titles.
   until the owner releases a point.
 - Step titles: each step's English and Arabic title is declared in `eng_harness/_step_titles.py`, keyed by step kind
   and name, and copied to the run page. A step that has no title shows its identifier.
+- Decision model's reason: the reason a decision model gives is kept on its shadow suggestion in the decision record
+  (an optional `reason`, absent from older records and left out when there is none), cut to 500 characters, and shown
+  in the ask card's shadow box. It is evidence only and never answers for the engineer.
 
 Lane 18 (D3) choices (the decision points on `/decisions`); three lines each, the owner may reverse any of them.
 
@@ -460,6 +463,13 @@ Lane 7 choices (the simplest way that works); three lines each, the owner may re
 
 Lane 15 choices (projects and setup):
 
+- Provider style: `[providers.*]` carries a `style` field (`openai` or `anthropic`), defaulting to `openai`
+  when absent, so every existing `harness.toml` reads as before.
+- Anthropic style, language-model role: an Anthropic-compatible provider is served end to end for the
+  language-model role (the harness's Anthropic model over the Messages API); `save_provider` writes it and
+  `test_provider` checks it like any other kind.
+- Anthropic style, decision role: accepted and validated, but the decision role's wire format is not built
+  for any style (gap J-G1, spike S-07); the linked `/decisions` screen says so (`decisions.wire_not_built`).
 - Projects are folders opened as `ENG_WORKSPACE`, with their name and file list in `eng-project.json` in the folder.
 - The list of known projects is `projects.json` in the app's own data folder (`ENG_UI_HOME`, else `LOCALAPPDATA\eng-ui` or the XDG state folder), never `harness.toml`.
 - `finish_setup` stores nothing in the linked app.
