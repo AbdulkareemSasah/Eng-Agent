@@ -14,7 +14,15 @@ from nicegui import ui
 
 from eng_ui.context import UiContext
 from eng_ui.engineering import Price, grand_total
-from eng_ui.gateway import TEST_REQUESTS, GatewayError, ProviderDraft, ProviderKind, ProviderView
+from eng_ui.gateway import (
+    TEST_REQUESTS,
+    GatewayError,
+    ModelOption,
+    ProviderDraft,
+    ProviderKind,
+    ProviderPreset,
+    ProviderView,
+)
 from eng_ui.screens._common import (
     act,
     badge,
@@ -163,6 +171,15 @@ def _form(ctx: UiContext, p: ProviderView | None) -> None:
                 .classes("col")
                 .mark("provider-tokens")
             )
+        effort = (
+            ui.input(
+                ctx.tr("provider.effort"),
+                value="" if p is None or p.reasoning_effort is None else p.reasoning_effort,
+            )
+            .props("outlined")
+            .classes("w-full eng-mono-input")
+            .mark("provider-effort")
+        )
         ui.label(ctx.tr("provider.timeout_hint")).classes("eng-small eng-subtle")
         anthropic = note(ctx.tr("provider.anthropic_note"), kind="warn")
         anthropic.bind_visibility_from(kind, "value", value=ProviderKind.ANTHROPIC_COMPATIBLE.value)
@@ -177,6 +194,7 @@ def _form(ctx: UiContext, p: ProviderView | None) -> None:
                 request_timeout_ms=_int(timeout.value),
                 max_output_tokens=_int(tokens.value),
                 local=bool(local.value),
+                reasoning_effort=str(effort.value or "").strip() or None,
             )
             try:
                 gw.save_provider(draft, new=new)
@@ -192,8 +210,41 @@ def _form(ctx: UiContext, p: ProviderView | None) -> None:
 
 
 def provider_new(ctx: UiContext) -> None:
+    gw = ctx.gateway
     page_header(ctx.tr("providers.add"), ctx.tr("providers.add_subtitle"), back=(ctx.tr("back"), "/providers"))
-    _form(ctx, None)
+    try:
+        presets = tuple(gw.provider_presets())
+    except GatewayError:
+        presets = ()
+    state: dict[str, object] = {"preset": "custom", "models": (), "tested": False, "model": "", "level": ""}
+
+    @ui.refreshable
+    def body() -> None:
+        options: dict[str, str] = {preset.name: preset.display_name for preset in presets}
+        options["custom"] = ctx.tr("providers.custom")
+        picker = (
+            ui.select(
+                options,
+                label=ctx.tr("providers.preset"),
+                value=str(state["preset"]),
+                on_change=lambda e: _pick_preset(str(e.value or "custom")),
+            )
+            .props("outlined")
+            .classes("w-full max-w-3xl")
+            .mark("provider-preset")
+        )
+        del picker
+        preset = next((p for p in presets if p.name == state["preset"]), None)
+        if preset is None:
+            _form(ctx, None)
+            return
+        _preset_flow(ctx, preset, state, body.refresh)
+
+    def _pick_preset(name: str) -> None:
+        state.update(preset=name, models=(), tested=False, model="", level="")
+        body.refresh()
+
+    body()
 
 
 def provider(ctx: UiContext, name: str) -> None:
@@ -351,3 +402,138 @@ def _price_card(ctx: UiContext, p: ProviderView, refresh: Callable[[], object]) 
                 )
             ).classes("eng-small eng-muted").mark("price-used")
         button(ctx.tr("usage.title"), kind="ghost", small=True, icon="payments", on_click=go("/usage"))
+
+
+def _preset_flow(
+    ctx: UiContext, preset: ProviderPreset, state: dict[str, object], refresh: Callable[[], object]
+) -> None:
+    """One ready-made provider: paste the key, test it, pick a model and a level from the provider's own list, save."""
+    gw = ctx.gateway
+    held = state.get("models")
+    models: tuple[ModelOption, ...] = held if isinstance(held, tuple) else ()
+    with card().classes("max-w-3xl gap-4"):
+        note(ctx.tr("provider.preset_hint"))
+        key = (
+            ui.input(ctx.tr("preset.key"), password=True)
+            .props("outlined dense autocomplete=off")
+            .classes("w-full")
+            .mark("preset-key")
+        )
+
+        def test() -> None:
+            value = str(key.value or "")
+            try:
+                if value:
+                    gw.set_key(preset.name, value)
+                    key.value = ""
+                view = gw.test_provider(preset.name)
+                if view.state.value != "connected":
+                    notify_error(ctx.tr(f"perr.{view.error}") if view.error else ctx.tr("preset.pick_model"))
+                    return
+                state["models"] = tuple(gw.list_provider_models(preset.name))
+                state["tested"] = True
+            except GatewayError as exc:
+                notify_error(str(exc))
+                return
+            refresh()
+
+        def refresh_models() -> None:
+            try:
+                state["models"] = tuple(gw.list_provider_models(preset.name, refresh=True))
+                state["tested"] = True
+            except GatewayError as exc:
+                notify_error(str(exc))
+                return
+            refresh()
+
+        with ui.row().classes("gap-2"):
+            button(ctx.tr("test"), kind="secondary", icon="network_check", on_click=test).mark("preset-test")
+            button(ctx.tr("preset.refresh"), kind="ghost", icon="refresh", on_click=refresh_models).mark(
+                "preset-refresh"
+            )
+        if state.get("tested"):
+            note(ctx.tr("preset.tested"), kind="info").mark("preset-tested")
+        auth_key = "preset.auth_x_api_key" if preset.style == "anthropic" else "preset.auth_bearer"
+        with details(ctx):
+            ui.label(f"{preset.base_url} · {ctx.tr(auth_key)}").classes("eng-small eng-muted eng-mono").mark(
+                "preset-details"
+            )
+        if not models:
+            return
+        recommended = next((m for m in models if m.recommended), None)
+        chosen_id = str(state.get("model") or "")
+        if not chosen_id and recommended is not None:
+            chosen_id = recommended.id
+        chosen = next((m for m in models if m.id == chosen_id), None)
+
+        def pick_model(value: object) -> None:
+            state["model"] = str(value or "")
+            state["level"] = ""
+            refresh()
+
+        model_select = (
+            ui.select(
+                {m.id: m.display_name for m in models},
+                label=ctx.tr("preset.models"),
+                value=chosen_id or None,
+                on_change=lambda e: pick_model(e.value),
+            )
+            .props("outlined")
+            .classes("w-full")
+            .mark("preset-model")
+        )
+        reported = chosen.levels_reported if chosen is not None else preset.levels_reported
+        level_options: dict[str, str] = {"": ctx.tr("preset.no_level")}
+        level_options.update({level: level for level in (chosen.levels if chosen is not None else ())})
+        level_select = (
+            ui.select(
+                level_options,
+                label=ctx.tr("preset.level"),
+                value=str(state.get("level") or ""),
+            )
+            .props("outlined")
+            .classes("w-full")
+            .mark("preset-level")
+        )
+        ui.label(ctx.tr("preset.levels_reported" if reported else "preset.levels_documented")).classes(
+            "eng-small eng-subtle"
+        ).mark("preset-levels-note")
+        tokens_input = (
+            ui.number(
+                ctx.tr("provider.tokens"),
+                value=None if chosen is None else chosen.max_output_tokens,
+                min=1,
+                step=1,
+                format="%.0f",
+            )
+            .props("outlined")
+            .classes("w-full")
+            .mark("preset-tokens")
+        )
+
+        def save() -> None:
+            picked = next((m for m in models if m.id == str(model_select.value or "")), None)
+            if picked is None:
+                notify_error(ctx.tr("preset.pick_model"))
+                return
+            kind = ProviderKind.ANTHROPIC_COMPATIBLE if preset.style == "anthropic" else ProviderKind.OPENAI_COMPATIBLE
+            draft = ProviderDraft(
+                name=preset.name,
+                kind=kind,
+                base_url=preset.base_url,
+                model=picked.id,
+                model_version=(picked.created or picked.id)[:40],
+                request_timeout_ms=preset.request_timeout_ms,
+                max_output_tokens=_int(tokens_input.value) or picked.max_output_tokens,
+                reasoning_effort=str(level_select.value or "").strip() or None,
+            )
+            try:
+                gw.save_provider(draft, new=True)
+            except GatewayError as exc:
+                notify_error(str(exc))
+                return
+            notify_ok(ctx)
+            ui.navigate.to(f"/providers/{preset.name}")
+
+        with ui.row().classes("gap-2"):
+            button(ctx.tr("save"), kind="primary", icon="save", on_click=save).mark("preset-save")
