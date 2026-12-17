@@ -4,7 +4,8 @@ Public surface: `converse` answers one message with an `AgentTurn` (understood, 
 needs, files written, next step, files read with their level, what was not read, an optional run proposal); `memory`
 reads the project memory the harness keeps in `<project>/.eng/memory.json`; `turns` reads a conversation's journal,
 each turn with its assembled context, tool calls and the model's raw reply; `index`, `summary`, `part` and `full`
-read project files in levels. The interface renders what these return; it adds nothing and decides nothing.
+read project files in levels; `run_reply` says what a run did and found, checked against its records.
+The interface renders what these return; it adds nothing and decides nothing.
 """
 
 from pathlib import Path
@@ -12,6 +13,7 @@ from pathlib import Path
 from eng_harness.agent._errors import ReadRefusedError
 from eng_harness.agent._memory import Done, ProjectMemory, Quoted, Turn, load_memory
 from eng_harness.agent._readers import READERS, FileEntry, full, index, part, summary
+from eng_harness.agent._run_reply import run_reply
 from eng_harness.agent._turn import (
     BUDGET_CHARS,
     INSTRUCTIONS_VERSION,
@@ -47,6 +49,7 @@ __all__ = [
     "index",
     "memory",
     "part",
+    "run_reply",
     "summary",
     "turns",
     "write_draft_file",

@@ -27,6 +27,7 @@ from eng_ui.screens._common import (
     clickable,
     engineer_name_card,
     go,
+    is_not_linked,
     mono,
     note,
 )
@@ -83,11 +84,26 @@ def run_reply(ctx: UiContext, run_id: str, on_done: Callable[[], object] | None 
         seen["key"] = key()
         if detail is None:
             return
+        summary, refused = _run_summary(ctx, run_id)
+        e = _engineering(ctx, run_id)
         with ui.column().classes("w-full gap-3 eng-reply").mark(f"reply-{run_id}"):
-            _say(_intro(ctx, detail)).mark(f"reply-intro-{run_id}")
+            if summary is not None:  # the model's words on what the run did and found, numbers as stored
+                with ui.column().classes("w-full gap-3").mark(f"reply-summary-{run_id}"):
+                    agent_prose(ctx, summary)
+            else:  # the fixed sentences, in the same places
+                _say(_intro(ctx, detail)).mark(f"reply-intro-{run_id}")
+                _fixed_prose(ctx, detail, e)
+                if refused:
+                    _say(refused, muted=True).classes("eng-small").mark(f"reply-summary-refused-{run_id}")
             run_progress(ctx, run_id)
             pending_cards(ctx, run_id, on_done=answered)
-            result_messages(ctx, run_id)
+            with ui.column().classes("w-full gap-2").mark(f"thread-results-{run_id}"):
+                if summary is not None:
+                    agent_rest(ctx, summary, _project_folder(ctx))
+                    _signed_line(ctx, detail)
+                else:
+                    _fixed_rest(ctx, detail, e)
+                _files_and_link(ctx, detail, e)
 
     def answered() -> None:
         reply.refresh()
@@ -102,6 +118,23 @@ def run_reply(ctx: UiContext, run_id: str, on_done: Callable[[], object] | None 
     detail = _detail(ctx, run_id)
     if detail is not None and detail.summary.state in _LIVE:
         ui.timer(2.0, poll)
+
+
+def _run_summary(ctx: UiContext, run_id: str) -> tuple[AgentReply | None, str]:
+    """The gateway's reply for the run (the model's words when linked), or None with the refusal in words; a part
+    not linked yet is no refusal: the fixed sentences stand in, so the layout is the same either way."""
+    try:
+        return ctx.gateway.run_summary(run_id), ""
+    except GatewayError as exc:
+        return None, "" if is_not_linked(exc) else str(exc)
+
+
+def _project_folder(ctx: UiContext) -> str:
+    try:
+        project = ctx.gateway.active_project()
+    except GatewayError:
+        return ""
+    return project.folder if project is not None else ""
 
 
 def _intro(ctx: UiContext, detail: RunDetail) -> str:
@@ -305,34 +338,57 @@ def result_messages(ctx: UiContext, run_id: str) -> None:
     detail = _detail(ctx, run_id)
     if detail is None:
         return
-    try:
-        e: RunEngineering | None = ctx.gateway.run_engineering(run_id)
-    except GatewayError:
-        e = None
-    s = detail.summary
+    e = _engineering(ctx, run_id)
     with ui.column().classes("w-full gap-2 eng-reply").mark(f"thread-results-{run_id}"):
-        if s.state is RunState.FAILED:
-            failed = next((st for st in detail.steps if st.state is StepState.FAILED), None)
-            if failed is not None:
-                _say(ctx.tr("reply.failed_at", step=_iso(step_name(ctx, failed)))).mark(f"reply-failed-{run_id}")
-                if failed.detail:
-                    _say(failed.detail, muted=True)
-            else:
-                _say(ctx.tr("reply.failed")).mark(f"reply-failed-{run_id}")
-        if e is not None and e.verdicts:
-            _checks_prose(ctx, run_id, e)
-        if s.state is RunState.DONE:
-            if detail.signed_by:
-                _say(ctx.tr("reply.signed", name=_iso(detail.signed_by)), muted=True)
-            elif not detail.awaiting_sign_off:
-                _say(ctx.tr("reply.draft"), muted=True)
-        _file_chips(ctx, detail, e)
-        ui.link(ctx.tr("reply.full_details"), f"/runs/{run_id}").classes("eng-reply-link").mark(
-            f"thread-open-run-{run_id}"
-        )
+        _fixed_prose(ctx, detail, e)
+        _fixed_rest(ctx, detail, e)
+        _files_and_link(ctx, detail, e)
 
 
-def _checks_prose(ctx: UiContext, run_id: str, e: RunEngineering) -> None:
+def _engineering(ctx: UiContext, run_id: str) -> RunEngineering | None:
+    try:
+        return ctx.gateway.run_engineering(run_id)
+    except GatewayError:
+        return None
+
+
+def _fixed_prose(ctx: UiContext, detail: RunDetail, e: RunEngineering | None) -> None:
+    """Without a model's words: how the run ended when it did not finish, and the harness's counts of the checks."""
+    run_id = detail.summary.run_id
+    if detail.summary.state is RunState.FAILED:
+        failed = next((st for st in detail.steps if st.state is StepState.FAILED), None)
+        if failed is not None:
+            _say(ctx.tr("reply.failed_at", step=_iso(step_name(ctx, failed)))).mark(f"reply-failed-{run_id}")
+            if failed.detail:
+                _say(failed.detail, muted=True)
+        else:
+            _say(ctx.tr("reply.failed")).mark(f"reply-failed-{run_id}")
+    if e is not None and e.verdicts:
+        _checks_counts(ctx, run_id, e)
+
+
+def _fixed_rest(ctx: UiContext, detail: RunDetail, e: RunEngineering | None) -> None:
+    """Without a model's words: what needs the engineer first, by name, then whether the results are signed."""
+    if e is not None and e.verdicts:
+        _attention(ctx, detail.summary.run_id, e)
+    _signed_line(ctx, detail)
+
+
+def _signed_line(ctx: UiContext, detail: RunDetail) -> None:
+    if detail.summary.state is RunState.DONE:
+        if detail.signed_by:
+            _say(ctx.tr("reply.signed", name=_iso(detail.signed_by)), muted=True)
+        elif not detail.awaiting_sign_off:
+            _say(ctx.tr("reply.draft"), muted=True)
+
+
+def _files_and_link(ctx: UiContext, detail: RunDetail, e: RunEngineering | None) -> None:
+    run_id = detail.summary.run_id
+    _file_chips(ctx, detail, e)
+    ui.link(ctx.tr("reply.full_details"), f"/runs/{run_id}").classes("eng-reply-link").mark(f"thread-open-run-{run_id}")
+
+
+def _checks_counts(ctx: UiContext, run_id: str, e: RunEngineering) -> None:
     sep = _sep(ctx)
     for i, c in enumerate(e.check_counts):
         parts = [
@@ -343,6 +399,9 @@ def _checks_prose(ctx: UiContext, run_id: str, e: RunEngineering) -> None:
         _say(ctx.tr("reply.checks", n=c.total, parts=sep.join(parts))).mark(f"thread-checks-{run_id}-{i}")
     if not e.check_counts:
         _say(ctx.tr("eng.checks.no_counts"), muted=True).mark(f"thread-checks-{run_id}-none")
+
+
+def _attention(ctx: UiContext, run_id: str, e: RunEngineering) -> None:
     first: list[Verdict] = [v for status in _ATTENTION for v in e.verdicts if v.status is status]
     if first:
         _say(ctx.tr("reply.attention"))
@@ -422,6 +481,7 @@ def reply_parts(reply: AgentReply) -> dict[str, object]:
         "result": reply.result,
         "next_step": reply.next_step,
         **{name: list(getattr(reply, name)) for name in _REPLY_LISTS},
+        "compacted": reply.compacted,
     }
 
 
@@ -443,6 +503,7 @@ def reply_from_parts(parts: dict[str, object] | None) -> AgentReply | None:
         wrote=items("wrote"),
         unread=items("unread"),
         read=items("read"),
+        compacted=folded if isinstance(folded := parts.get("compacted"), int) else 0,
     )
 
 
@@ -451,32 +512,44 @@ def agent_reply(ctx: UiContext, reply: AgentReply, project: str = "") -> None:
     sources and what it read as a quiet small list, what needs the engineer as the same list as a run's, what it wrote
     as file chips (each with Put in project folder), and the next step as one line. Every part is shown as given."""
     with ui.column().classes("w-full gap-3 eng-reply").mark("agent-reply"):
-        if reply.understood:
-            _say(reply.understood).classes("eng-prewrap").mark("agent-understood")
-        if reply.result:
-            _say(reply.result).classes("eng-prewrap").mark("agent-result")
-        quiet = [("conv.r.sources", reply.sources, ""), ("conv.r.read", reply.read, ""),
-                 ("conv.r.unread", reply.unread, " is-warn")]  # fmt: skip
-        if any(lines for _, lines, _ in quiet):
-            with ui.column().classes("w-full gap-0 eng-quiet-list").mark("agent-sources"):
-                for key, lines, tone in quiet:
-                    if not lines:
-                        continue
-                    ui.label(ctx.tr(key)).classes("eng-label eng-muted q-mt-xs")
-                    for line in lines:
-                        ui.label(f"• {line}").classes("eng-small eng-muted" + tone)
-        if reply.needs:
-            _say(ctx.tr("conv.r.needs"))
-            with ui.column().classes("w-full gap-0 eng-reply-list").mark("agent-needs"):
-                for need in reply.needs:
-                    ui.label(f"• {need}")
-        if reply.wrote:
-            _say(ctx.tr("conv.r.wrote"), muted=True)
-            with ui.row().classes("gap-2").mark("agent-wrote"):
-                for n, draft in enumerate(reply.wrote):
-                    _draft_chip(ctx, draft, project, n)
-        if reply.next_step:
-            _say(f"{ctx.tr('conv.r.next')} {reply.next_step}").mark("agent-next")
+        agent_prose(ctx, reply)
+        agent_rest(ctx, reply, project)
+
+
+def agent_prose(ctx: UiContext, reply: AgentReply) -> None:
+    """What the agent understood and the result, as prose."""
+    if reply.understood:
+        _say(reply.understood).classes("eng-prewrap").mark("agent-understood")
+    if reply.result:
+        _say(reply.result).classes("eng-prewrap").mark("agent-result")
+
+
+def agent_rest(ctx: UiContext, reply: AgentReply, project: str = "") -> None:
+    """The parts after the prose: sources and what was read, what needs the engineer, what it wrote, the next step."""
+    quiet = [("conv.r.sources", reply.sources, ""), ("conv.r.read", reply.read, ""),
+             ("conv.r.unread", reply.unread, " is-warn")]  # fmt: skip
+    if any(lines for _, lines, _ in quiet):
+        with ui.column().classes("w-full gap-0 eng-quiet-list").mark("agent-sources"):
+            for key, lines, tone in quiet:
+                if not lines:
+                    continue
+                ui.label(ctx.tr(key)).classes("eng-label eng-muted q-mt-xs")
+                for line in lines:
+                    ui.label(f"• {line}").classes("eng-small eng-muted" + tone)
+    if reply.needs:
+        _say(ctx.tr("conv.r.needs"))
+        with ui.column().classes("w-full gap-0 eng-reply-list").mark("agent-needs"):
+            for need in reply.needs:
+                ui.label(f"• {need}")
+    if reply.wrote:
+        _say(ctx.tr("conv.r.wrote"), muted=True)
+        with ui.row().classes("gap-2").mark("agent-wrote"):
+            for n, draft in enumerate(reply.wrote):
+                _draft_chip(ctx, draft, project, n)
+    if reply.next_step:
+        _say(f"{ctx.tr('conv.r.next')} {reply.next_step}").mark("agent-next")
+    if reply.compacted:  # a long conversation: the older turns are kept as one line each, the stated facts exactly
+        _say(ctx.tr("agent.compacted", n=reply.compacted), muted=True).classes("eng-small").mark("agent-compacted")
 
 
 def _draft_chip(ctx: UiContext, draft: str, project: str, n: int) -> None:

@@ -46,7 +46,7 @@ from eng_harness.cli._proposal import RunSetupProposal, propose_run_setup
 from eng_harness.cli._runlayer import RunServices, list_runs, load_providers
 from eng_harness.decisions.interfaces import ProviderError
 
-INSTRUCTIONS_VERSION = "agent-2"
+INSTRUCTIONS_VERSION = "agent-3"
 BUDGET_CHARS = 60_000
 IMAGE_COST = 3_000  # characters of the turn's budget one image counts as
 _MAX_REQUESTS = 12
@@ -73,7 +73,11 @@ Rules you must keep:
   missing in `needs` and ask.
 - Write every number with its unit. Never say something was done unless a run id from the memory shows it.
 - `facts` and `decisions`: copy, word for word, any fact or decision the engineer states in this message.
-- To start a shipped workflow, set `propose` with the workflow and model file; the engineer presses Start.
+- The shipped workflows are listed with the message; they are the only runs this system can start. To start one, set
+  `propose` with its exact name and the model file; the engineer presses Start. When the request matches none of them,
+  say so in one plain sentence and name the nearest listed workflow; never propose a name that is not listed.
+- Facts and decisions in the project memory are the engineer's own words from earlier turns: use them as values with
+  the source 'engineer, turn N' of the turn they came from, and do not ask again for what they already give.
 - Files you make go into the project's .eng folder through write_draft; you never write into the engineer's folder.
   Say what you wrote; the engineer moves a draft into the project folder from the app when they want it there.
 - When a request needs something this system cannot do yet, say so in one plain sentence and offer the nearest thing
@@ -123,6 +127,7 @@ class AgentTurn:
     by_model: bool
     note: str = ""
     to_open: tuple[str, ...] = ()  # model files the model asked to read: the thread offers to open each (one click)
+    compacted: int = 0  # earlier turns the project memory holds as one line each; facts and decisions stay exact
 
 
 @dataclass(frozen=True)
@@ -211,7 +216,7 @@ def converse(
     turn_id = f"{conversation_id}:{number}"
     entries = readers.index(project_folder)
     reads = _Reads(project_folder, budget_chars)
-    user = _assemble(memory, entries, number, text, budget_chars)
+    user = _assemble(memory, entries, number, text, budget_chars, _shipped(services))
     context = {
         "instructions": INSTRUCTIONS_VERSION,
         "memory_sha256": hashlib.sha256(json.dumps(asdict(memory), sort_keys=True).encode()).hexdigest(),
@@ -241,12 +246,14 @@ def converse(
                 draft, reads, memory, number, text, workspace, services, config, project_folder, turn_id, arabic=arabic
             )
     wrote = _remember(project_folder, conversation_id, memory, number, text, reply, reads, raw, context)
+    folded = len(load_memory(project_folder).earlier)
     return AgentTurn(
         turn_id=reply.turn_id, understood=reply.understood, result=reply.result,
         sources=tuple(_source_said(s, arabic=arabic) for s in reply.sources),
         needs=reply.needs, wrote=wrote, next_step=reply.next_step,
         read=tuple(_read_said(r, arabic=arabic) for r in reply.read), unread=reply.unread,
         proposal=reply.proposal, by_model=reply.by_model, note=reply.note, to_open=tuple(dict.fromkeys(reads.to_open)),
+        compacted=folded,
     )  # fmt: skip
 
 
@@ -262,8 +269,20 @@ def _default_model(services: RunServices, config: HarnessConfig) -> TurnModel | 
     return build_llm_provider(providers.llm, KeyringCredentialStore())
 
 
-def _assemble(memory: ProjectMemory, entries: Sequence[readers.FileEntry], number: int, text: str, budget: int) -> str:
-    """The user part of the call: memory, file index (names only), recent turns, the budget and the message."""
+def _shipped(services: RunServices) -> list[runs.WorkflowListing]:
+    """The workflows this build can start; none when it has no workflow registry."""
+    try:
+        return runs.list_workflows(services)
+    except runs.RunRefusedError:
+        return []
+
+
+def _assemble(
+    memory: ProjectMemory, entries: Sequence[readers.FileEntry], number: int, text: str, budget: int,
+    flows: Sequence[runs.WorkflowListing] = (),
+) -> str:  # fmt: skip
+    """The user part of the call: memory, file index (names only), shipped workflows, the budget and the message."""
+    listed = "\n".join(f"{f.name} | {f.title_en or f.name} | {f.purpose_en or f.description}" for f in flows)
     remembered = {
         "project": memory.project,
         "facts (exact quotes)": [asdict(q) for q in memory.facts],
@@ -280,6 +299,7 @@ def _assemble(memory: ProjectMemory, entries: Sequence[readers.FileEntry], numbe
     return (
         f"Project memory:\n{json.dumps(remembered, ensure_ascii=False)}\n\n"
         f"Project files (index only, nothing read yet), {len(entries)} files:\n" + "\n".join(shown) + more + "\n\n"
+        f"Shipped workflows (name | title | purpose):\n{listed or 'none'}\n\n"
         f"File characters you may read this turn: {budget}.\n\n"
         f"The engineer wrote (turn {number}):\n{text}"
     )
@@ -445,7 +465,8 @@ def _checked(
         return _reply(turn_id, reads, understood=draft.understood, needs=needs, note=lead + "; ".join(problems[:5]))
     proposal = None
     if draft.propose:
-        answers = {k: v for k, v in (("workflow", draft.workflow), ("model_file", draft.model_file)) if v}
+        workflow = draft.workflow if draft.workflow in {f.name for f in _shipped(services)} else ""  # never unshipped
+        answers = {k: v for k, v in (("workflow", workflow), ("model_file", draft.model_file)) if v}
         proposal = propose_run_setup(
             services, config, workspace, text, answers, model=lambda: "set from the conversation", project_folder=folder
         )
@@ -678,12 +699,22 @@ def _said(english: str, *, arabic: bool) -> str:
     return _ARABIC_SAID.get(english, english) if arabic else english
 
 
-_LEVELS_AR = {"index": "فهرس", "summary": "ملخّص", "full": "كامل", "image": "صورة", "model state": "حالة النموذج"}
+_LEVELS_AR = {
+    "index": "فهرس",
+    "summary": "ملخّص",
+    "full": "كامل",
+    "image": "صورة",
+    "model state": "حالة النموذج",
+    "journal": "السجل",
+    "results": "النتائج",
+}
 _SOURCE_FORMS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"file (?P<path>.+) part (?P<part>.+)"), "الملف {path}، جزء {part}"),
     (re.compile(r"file (?P<path>.+) (?P<level>index|summary|full|image)"), "الملف {path}، {level}"),
     (re.compile(r"model (?P<path>.+) state"), "النموذج {path}، حالة النموذج"),
     (re.compile(r"engineer, turn (?P<turn>\d+)"), "المهندس، الرسالة {turn}"),
+    (re.compile(r"run (?P<run>\S+) journal"), "التشغيل {run}، السجل"),
+    (re.compile(r"run (?P<run>\S+) result (?P<step>.+)"), "التشغيل {run}، نتيجة {step}"),
     (re.compile(r"run (?P<run>\S+)(?P<rest>.*)"), "التشغيل {run}{rest}"),
 )
 

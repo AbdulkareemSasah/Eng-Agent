@@ -1579,6 +1579,22 @@ def _proposal_view(proposal: runs.RunSetupProposal) -> RunProposal:
     )
 
 
+def _reply_view(turn: agent.AgentTurn) -> AgentReply:
+    """The harness's checked reply as the thread's record, field for field; its note is kept with what it understood."""
+    return AgentReply(
+        understood=chr(10).join(part for part in (turn.understood, turn.note) if part),
+        result=turn.result,
+        sources=tuple(turn.sources),
+        needs=tuple(turn.needs),
+        wrote=tuple(turn.wrote),
+        next_step=turn.next_step,
+        proposal=_proposal_view(turn.proposal) if turn.proposal is not None else None,
+        unread=tuple(turn.unread),
+        read=tuple(turn.read),
+        compacted=turn.compacted,
+    )
+
+
 class LinkedGateway(NotLinkedGateway):
     """`HarnessGateway` over eng-harness. Served so far: `workspace`, `workflows` and `design_basis` (docs/linking.md
     item 3), `run_modes`, `stop_modes` and `request_stop` (item 1), `runs` and `run` (item 2, journal reads),
@@ -3489,17 +3505,20 @@ class LinkedGateway(NotLinkedGateway):
             )
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
-        return AgentReply(
-            understood=chr(10).join(part for part in (turn.understood, turn.note) if part),
-            result=turn.result,
-            sources=tuple(turn.sources),
-            needs=tuple(turn.needs),
-            wrote=tuple(turn.wrote),
-            next_step=turn.next_step,
-            proposal=_proposal_view(turn.proposal) if turn.proposal is not None else None,
-            unread=tuple(turn.unread),
-            read=tuple(turn.read),
-        )
+        return _reply_view(turn)
+
+    def run_summary(self, run_id: str) -> AgentReply:
+        """The run's reply in the thread (eng_harness.agent.run_reply, lane 22): worded by the model and checked against
+        the run's journal and stored results, else the same parts in fixed sentences; the note says which and why."""
+        project = self.active_project()
+        if project is None:
+            raise GatewayError("open a project folder first")
+        try:
+            workspace = runs.open_workspace(self._environ)
+            turn = agent.run_reply(self._services, self._harness_config(), workspace, Path(project.folder), run_id)
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError, JournalIntegrityError) as exc:
+            raise GatewayError(str(exc)) from exc
+        return _reply_view(turn)
 
     def deliver(self, draft_name: str, target: str) -> str:
         """agent.deliver: the one write into the engineer's folder, on his action; a replace or a target outside the
