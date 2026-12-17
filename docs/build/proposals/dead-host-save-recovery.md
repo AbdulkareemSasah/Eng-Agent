@@ -319,3 +319,19 @@ option for the save defect, the reopened model has no current analysis.
 No production behavior changes in this lane. Whichever option is chosen will need its own
 approved spec/plan task before code changes; this note and its tests are the evidence for
 that decision.
+
+## Decision (2026-12-17)
+
+Decided by the coordinator under the owner's delegation of 2026-12-17; the owner may reverse it.
+
+1. **Save recovery: Option A.** The engine keeps a hash-verified copy of the last recorded save in the run folder before every in-place save, which covers both the engine's pre-analysis save and tool saves. If the copy cannot be made or verified, the save fails closed. On an explicit dead-host `restore`, the copy is put back through a temporary file and an atomic replace, after its hash is checked again. The restore then goes through the normal hash-checked restore path. A missing or mismatched copy ends in `CONFLICT`, with abandon only. The copy is removed once the next `model_saved` is journaled. There is no adapter change, and Spec 0001 is not amended. Option A is built as its own draft on lane 7m.
+2. **Existing journals:** runs already in the cut-43/49/107 state stay fail-closed, with `abandon` only.
+3. **Reanalysis after a dead-host restore:** the workflow reruns analysis as a normal step after the cut. No step is inserted by the engine.
+4. **Fake invalidation:** the etabs-mcp fake keeps `has_results = False` / `analysis_current = False` on open.
+
+**Windows job policy (J1):** servers keep the SERVER policy (ADR-0030 decision 8), so a host program started by a server survives a harness crash. A live check on the owner's machine is an owner open item:
+- kill the harness mid-run while ETABS is running, launched by the server;
+- resume;
+- record whether the new server attaches to that ETABS, starts a second one, or finds the working copy locked.
+
+Correction to this note's PR thread: CI shows that `test_crash_matrix_design` also fails with this `CONFLICT` on Linux (probe #772 run 49901149820). The resume in this test always launches a new fake server.
