@@ -244,6 +244,8 @@ def decisions(ctx: UiContext) -> None:
         page_header(ctx.tr("decisions.title"), ctx.tr("decisions.subtitle"))
         if view.phase == 1:
             note(ctx.tr("decisions.phase1"), kind="warn")
+        if not gw.capabilities().decision_wire_built:
+            note(ctx.tr("decisions.wire_not_built"), kind="warn")
         section(ctx.tr("decisions.roles"))
         with card():
             with ui.row().classes("w-full gap-6 no-wrap"):
