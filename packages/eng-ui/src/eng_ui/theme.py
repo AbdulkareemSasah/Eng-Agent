@@ -146,6 +146,32 @@ _RULES = """.eng-viewer { position: relative; overflow: hidden; height: 62vh; bo
   z-index: 1; }
 .eng-pin-first tbody td:first-child { background: var(--eng-surface); }
 .eng-pin-first thead th:first-child { background: var(--eng-surface-2); }
+.eng-reply { max-width: 760px; font-size: 15px; line-height: 1.65; }
+.eng-reply .eng-reply-text, .eng-reply .eng-body, .eng-reply .q-field__native { font-size: 15px; line-height: 1.65; }
+.eng-reply .eng-h2, .eng-reply .eng-reply-title { font-size: 15px; line-height: 1.5; font-weight: 600; }
+.eng-reply .eng-small, .eng-reply .eng-label { font-size: 13px; line-height: 1.5; }
+.eng-reply .eng-card, .eng-reply .eng-raised { padding: 12px 14px; border-radius: 12px; box-shadow: none; gap: 8px; }
+.eng-reply .q-btn { min-height: 30px; font-size: 13px; }
+.eng-reply-card { border: 1px solid var(--eng-border); border-radius: 12px; padding: 12px 14px;
+  background: var(--eng-surface); }
+.eng-reply-icon { font-size: 16px; color: var(--eng-text-muted); }
+.eng-reply-link { font-size: 13px; }
+.eng-reply-indent { padding-inline-start: 14px; }
+.eng-activity { font-size: 14px; line-height: 1.5; color: var(--eng-text-muted); border-radius: 8px; padding: 2px 4px;
+  max-width: 100%; }
+.eng-activity.cursor-pointer:hover { color: var(--eng-text); }
+.eng-nowrap { white-space: nowrap; }
+.eng-step-lines { align-self: stretch; max-width: 560px; border-inline-start: 1px solid var(--eng-border);
+  margin-inline-start: 11px;
+  padding-inline-start: 10px; }
+.eng-step-line { font-size: 13.5px; line-height: 1.5; padding: 3px 0; }
+.eng-step-more { font-size: 13px; line-height: 1.5; padding: 0 0 6px 24px; }
+[dir=rtl] .eng-step-more { padding: 0 24px 6px 0; }
+.eng-file-chip { border: 1px solid var(--eng-border); border-radius: 10px; padding: 6px 10px;
+  background: var(--eng-surface); max-width: 280px; }
+.eng-file-chip:hover { background: var(--eng-surface-2); }
+.eng-file-name { font-size: 13px; line-height: 1.3; }
+.eng-file-kind { font-size: 11px; line-height: 1.3; color: var(--eng-text-muted); }
 .eng-option { border: 1px solid var(--eng-border); border-radius: 12px; padding: 10px 14px; }
 .eng-choice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
 .eng-option.is-active { border-color: var(--eng-coral); background: var(--eng-surface-2); }

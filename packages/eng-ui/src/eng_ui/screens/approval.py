@@ -172,11 +172,8 @@ def approval_answer(
     an optional reason. ``on_done`` runs once the gateway accepted the answer. Used by the approval page and by the
     approval card in the conversation."""
     gw = ctx.gateway
-    with (
-        card(raised=not compact)
-        .classes("max-w-2xl" + (" gap-2" if compact else ""))
-        .mark(f"approval-answer-{view.request_id}")
-    ):
+    box = ui.column().classes("w-full gap-2") if compact else card(raised=True).classes("max-w-2xl")
+    with box.mark(f"approval-answer-{view.request_id}"):  # compact: inside the reply's own card, no second box
         engineer = _engineer_input(ctx)
         reason = ui.textarea(ctx.tr("approval.reason")).props("outlined autogrow" + (" dense" if compact else ""))
         reason.classes("w-full").mark(f"approval-reason-{view.request_id}")
