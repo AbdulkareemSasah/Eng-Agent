@@ -162,7 +162,8 @@ def _requests(ctx: UiContext, detail: RunDetail) -> None:
 
 def _waiting_cards(ctx: UiContext, detail: RunDetail, refresh: Callable[[], object]) -> None:
     """What waits on the engineer, at the top of Overview: a data request keeps its own form here; an approval or
-    the sign-off shows its essentials and a button to its page (the routes stay)."""
+    the sign-off shows its essentials and a secondary button to its page (the routes stay; the header's first
+    request button is the screen's one primary action)."""
     gw = ctx.gateway
     for request_id in detail.approvals:
         try:
@@ -175,7 +176,7 @@ def _waiting_cards(ctx: UiContext, detail: RunDetail, refresh: Callable[[], obje
                 mono(view.host_model, muted=True).classes("eng-small")
             button(
                 ctx.tr("run.open_approval"),
-                kind="primary",
+                kind="secondary",
                 icon="how_to_reg",
                 small=True,
                 on_click=go(f"/approvals/{request_id}"),
@@ -193,7 +194,7 @@ def _waiting_cards(ctx: UiContext, detail: RunDetail, refresh: Callable[[], obje
                 ui.label(ctx.tr("signoff.summary", passed=passed, total=len(detail.checks))).classes("eng-body")
             button(
                 ctx.tr("run.sign_off"),
-                kind="primary",
+                kind="secondary",
                 icon="draw",
                 small=True,
                 on_click=go(f"/runs/{detail.summary.run_id}/sign-off"),
