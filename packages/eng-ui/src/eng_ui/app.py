@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import argparse
 import functools
+import importlib
 import importlib.util
+import os
 import socket
 import sys
 from collections.abc import Callable, Sequence
@@ -14,12 +16,13 @@ from pathlib import Path
 from nicegui import app as nicegui_app
 from nicegui import ui
 
-from eng_ui import applog, hosts, theme
+from eng_ui import applog, hosts, project_folders, theme
 from eng_ui.context import UiContext
 from eng_ui.demo import DemoGateway
 from eng_ui.gateway import ConnState, HarnessGateway, LinkState, RunSummary
-from eng_ui.gateways import DEFAULT_GATEWAY, GATEWAYS, GatewayUnavailableError, select_gateway
+from eng_ui.gateways import GATEWAYS, GatewayUnavailableError, select_gateway
 from eng_ui.i18n import LANGS, Lang, direction
+from eng_ui.launch import choose_start
 from eng_ui.screens._common import (
     act,
     act_busy,
@@ -53,6 +56,7 @@ from eng_ui.screens.run_setup import run_setup
 from eng_ui.screens.run_view import run_view
 from eng_ui.screens.settings import settings
 from eng_ui.screens.skills import skill_new, skill_page, skills_page
+from eng_ui.screens.start import start as start_screen
 from eng_ui.screens.system import doctor, profile, welcome, workflows
 from eng_ui.screens.usage import usage_page
 from eng_ui.security import LaunchTokenMiddleware, new_token
@@ -92,6 +96,7 @@ _SCREEN_TITLES: dict[str, str] = {
     "/profile": "profile.title",
     "/doctor": "doctor.title",
     "/welcome": "welcome.title",
+    "/start": "start.title",
     "/ecosystem": "eco.title",
     "/logs": "logs.title",
     "/about": "about.title",
@@ -126,8 +131,18 @@ def guarded(builder: Callable[..., None], route: str = "") -> Callable[..., None
     return screen
 
 
+def home_or_start(ctx: UiContext) -> None:
+    """Home, unless the start plan is still ``ask``: then the first screen (``/start``) comes first, until the
+    engineer chooses a workspace folder or the demo data there."""
+    if ctx.start_pending:
+        ui.navigate.to("/start")
+        return
+    home(ctx)
+
+
 SCREENS: dict[str, Callable[..., None]] = {
-    "/": home,
+    "/": home_or_start,
+    "/start": start_screen,
     "/projects": projects_page,
     "/projects/new": project_new,
     "/projects/{project_id}": project_page,
@@ -493,7 +508,7 @@ def build_root(ctx: UiContext) -> Callable[[], None]:
     """The single page: start-side bar around client-side routed screens."""
     applog.install()
     nicegui_app.add_static_files(STATIC_URL, STATIC_DIR)  # the bundled fonts
-    serve_previews(ctx.gateway)  # drawing bytes for the viewer, sandboxed
+    serve_previews(ctx)  # drawing bytes for the viewer, sandboxed; resolved per request, so a /start switch applies
 
     def root() -> None:
         ui.add_head_html(f'<link rel="stylesheet" href="{theme.FONTS_URL}">')
@@ -537,6 +552,10 @@ def build_root(ctx: UiContext) -> Callable[[], None]:
         @ui.refreshable
         def top() -> None:
             _top_bar(ctx, top.refresh, notifier.unread, palette, drawer.toggle)
+            if ctx.demo:  # inside the refreshable: choosing a workspace folder on /start drops the demo banner
+                with ui.row().classes("eng-badge is-waiting q-mb-lg eng-demo-banner"):
+                    ui.icon("science").classes("text-base")
+                    ui.label(ctx.tr("demo.banner")).classes("eng-label")
 
         def follow_top(path: str) -> None:
             ctx.current_path = path
@@ -547,12 +566,8 @@ def build_root(ctx: UiContext) -> Callable[[], None]:
         ui.timer(5.0, notifier.poll)
         with ui.column().classes("eng-main w-full gap-0"):
             top()
-            if ctx.demo:
-                with ui.row().classes("eng-badge is-waiting q-mb-lg eng-demo-banner"):
-                    ui.icon("science").classes("text-base")
-                    ui.label(ctx.tr("demo.banner")).classes("eng-label")
             ui.sub_pages(ROUTES, data={"ctx": ctx}).classes("w-full")
-        if ctx.open_on_work and router.current_path.split("?", 1)[0] == "/":
+        if ctx.open_on_work and not ctx.start_pending and router.current_path.split("?", 1)[0] == "/":
             ctx.open_on_work = False  # only the first window opens on the work; Home stays reachable
             target = work_to_open(ctx)
             if target:
@@ -573,6 +588,26 @@ async def native_file_picker() -> str | None:
     return str(chosen[0]) if chosen else None
 
 
+async def native_folder_picker() -> str | None:
+    """The native window's folder dialog (for the first screen); the chosen folder, or None when it is closed.
+
+    Mirrors `native_file_picker`, with pywebview's folder dialog instead of a file one. pywebview is imported
+    here, inside the function, because this runs only in a native window, where it is installed.
+    """
+    window = nicegui_app.native.main_window
+    if window is None:
+        return None
+    webview_module = importlib.import_module("webview")
+    file_dialog = getattr(webview_module, "FileDialog", None)
+    folder_type = getattr(file_dialog, "FOLDER", None) if file_dialog is not None else None
+    if folder_type is None:
+        folder_type = getattr(webview_module, "FOLDER_DIALOG", None)
+    if folder_type is None:
+        return None
+    chosen = await window.create_file_dialog(dialog_type=folder_type, allow_multiple=False)
+    return str(chosen[0]) if chosen else None
+
+
 def free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
@@ -588,8 +623,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--gateway",
         choices=GATEWAYS,
-        default=DEFAULT_GATEWAY,
-        help="demo (default, in memory) or harness (the real one, over eng-harness)",
+        default=None,
+        help="demo (in memory) or harness (the real one, over eng-harness); left out, the choice is automatic "
+        "(the workspace folder's harness.toml, else the first screen asks)",
     )
     return parser.parse_args(argv)
 
@@ -598,13 +634,33 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     lang: Lang = args.lang
     registry = hosts.system_registry()
+    environ = dict(os.environ)
+    plan = choose_start(args.gateway, environ)  # automatic when --gateway is left out (the double-click way)
+    _log.info("start plan: %s (%s)", plan.gateway, plan.reason)
+    start_environ = environ
     try:  # the program scan is real for the demo; it only reads
-        gateway = select_gateway(args.gateway, scanner=lambda: hosts.scan(registry))
+        if plan.gateway == "harness" and plan.workspace is not None:
+            # The workspace is named in the environ the gateway is built with, not in the user's shell, and the
+            # folder is remembered so the next start opens there too.
+            start_environ = {**environ, "ENG_WORKSPACE": plan.workspace}
+            gateway = select_gateway("harness", scanner=lambda: hosts.scan(registry), environ=start_environ)
+            try:
+                project_folders.open_workspace_folder(environ, plan.workspace)
+            except Exception as exc:  # remembering the folder must not stop the app opening in it
+                _log.warning("could not remember the workspace folder %s: %s", plan.workspace, exc)
+        else:  # demo, or ask: the DemoGateway behind the first screen (route /start) until the engineer chooses
+            gateway = select_gateway("demo", scanner=lambda: hosts.scan(registry))
     except GatewayUnavailableError as exc:
         sys.stderr.write(f"eng-ui: {exc}\n")
         raise SystemExit(2) from None
     ctx = UiContext(
-        gateway=gateway, lang=lang, demo=isinstance(gateway, DemoGateway), dark=args.theme == "dark", open_on_work=True
+        gateway=gateway,
+        lang=lang,
+        demo=isinstance(gateway, DemoGateway),
+        dark=args.theme == "dark",
+        environ=start_environ,
+        start_pending=plan.gateway == "ask",
+        open_on_work=plan.gateway != "ask",
     )
     token = new_token()
     nicegui_app.add_middleware(LaunchTokenMiddleware, token=token)
@@ -618,6 +674,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     if native:  # the native window opens its own URL, so it must carry the launch token too
         nicegui_app.native.window_args["url"] = f"http://127.0.0.1:{port}{launch}"
         ctx.pick_file = native_file_picker
+        ctx.pick_folder = native_folder_picker
     ui.run(
         build_root(ctx),
         host="127.0.0.1",

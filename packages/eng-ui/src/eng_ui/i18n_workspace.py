@@ -321,6 +321,43 @@ WORKSPACE_LABELS: dict[str, dict[Lang, str]] = {
         "هذه الأداة تحذف من النموذج؛ كل استدعاء لها يحتاج موافقتك",
         "This tool deletes from the model; every call needs your approval",
     ),
+    # the first screen (route /start, lane 15): choose the workspace folder or the demo data
+    "start.title": _l("افتح مجلد العمل", "Open the workspace folder"),
+    "start.subtitle": _l(
+        "مجلد العمل هو المجلد الذي يحمل harness.toml",
+        "The workspace folder is the folder that holds harness.toml",
+    ),
+    "start.folder": _l("مجلد العمل", "Workspace folder"),
+    "start.browse": _l("استعراض", "Browse"),
+    "start.open": _l("افتح", "Open"),
+    "start.demo": _l("افتح البيانات التجريبية", "Open demo data"),
+    "start.demo_note": _l(
+        "جرّب الواجهة ببيانات تجريبية؛ لا شيء يُقرأ من مجلد عمل ولا يُكتب فيه",
+        "Try the interface on demo data; nothing is read from or written to a workspace folder",
+    ),
+    "start.no_folder": _l(
+        "أدخل مسار مجلد العمل أولاً، أو افتح البيانات التجريبية",
+        "Enter the workspace folder path first, or open the demo data",
+    ),
+    "start.missing": _l(
+        "المجلد «{folder}» غير موجود. اختر مجلد عمل موجودًا يحمل harness.toml، أو افتح البيانات التجريبية",
+        "The folder “{folder}” does not exist. Choose an existing workspace folder that holds harness.toml, "
+        "or open the demo data",
+    ),
+    "start.no_harness": _l(
+        "المجلد «{folder}» لا يحمل harness.toml. اختر مجلد العمل الذي يحمله، أو افتح البيانات التجريبية. "
+        "لا ينشئ هذا التطبيق harness.toml أبدًا ولا يكتب فيه",
+        "The folder “{folder}” holds no harness.toml. Choose the workspace folder that holds it, or open the demo "
+        "data. This app never creates or writes harness.toml",
+    ),
+    "start.harness_unavailable": _l(
+        "المحرك غير متاح هنا: {detail} يمكنك فتح البيانات التجريبية بدلاً من ذلك",
+        "The harness is not available here: {detail} You can open the demo data instead",
+    ),
+    "start.failed": _l(
+        "تعذر فتح «{folder}»: {detail} اختر مجلدًا آخر، أو افتح البيانات التجريبية",
+        "“{folder}” could not be opened: {detail} Choose another folder, or open the demo data",
+    ),
     # the error card
     "error.action": _l("تعذر تنفيذ الأمر. التفاصيل في السجلات", "The action failed. The details are in the logs"),
     "error.screen": _l("تعذر فتح هذه الشاشة", "This screen could not open"),

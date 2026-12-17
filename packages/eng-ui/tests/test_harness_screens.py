@@ -22,9 +22,11 @@ from nicegui.testing.user_simulation import user_simulation
 
 from eng_ui.app import ROUTES, build_root
 from eng_ui.context import UiContext
+from eng_ui.demo import DemoGateway
 from eng_ui.gateway import PermissionMode, RunDetail, RunState
 from eng_ui.harness_link import LinkedGateway
 from eng_ui.i18n import Lang
+from eng_ui.project_folders import load_known_projects
 
 pytestmark = pytest.mark.anyio
 
@@ -396,3 +398,32 @@ async def test_new_run_shows_the_workflow_in_arabic_as_the_harness_gives_it(link
         await arabic.should_see(kit.title_ar)
         await arabic.should_see(kit.purpose_ar)
         await arabic.should_see(marker="setup-dry-run-unavailable")  # the harness has no dry run
+
+
+async def test_the_start_screen_opens_a_workspace_folder_on_the_harness(
+    tmp_path: Path, environ: dict[str, str]
+) -> None:
+    # Lane 15: behind the first screen the demo gateway waits; opening the kit workspace (it holds harness.toml)
+    # switches this same context to the real gateway, remembers the folder under ENG_UI_HOME, and goes Home.
+    folder = environ["ENG_WORKSPACE"]
+    ui_environ = {"ENG_UI_HOME": str(tmp_path / "ui-home")}
+    ctx = UiContext(gateway=DemoGateway(), lang="en", demo=True, environ=ui_environ, start_pending=True)
+    async with user_simulation(root=build_root(ctx)) as opening:
+        await opening.open("/start")
+        await opening.should_see(marker="start-screen")
+        _set(opening, "start-folder", folder)
+        opening.find(marker="start-open").click()
+        for _ in range(50):
+            if not ctx.start_pending:
+                break
+            await asyncio.sleep(0.02)
+        await opening.should_see(marker="top-bar")
+        await opening.open("/")
+        await opening.should_see(marker="home-new-run")
+        await opening.should_not_see(marker="start-screen")
+        await opening.should_not_see("Demo data: not linked to the harness yet")
+    assert isinstance(ctx.gateway, LinkedGateway)
+    assert ctx.demo is False
+    assert ctx.start_pending is False
+    known = load_known_projects(ui_environ)
+    assert [Path(entry.folder).resolve() for entry in known] == [Path(folder).resolve()]

@@ -45,8 +45,8 @@ async def test_the_demo_app_starts_without_the_harness(user: User) -> None:
     await user.should_see(marker="top-bar")
 
 
-def test_the_demo_is_the_default_gateway() -> None:
-    assert app.parse_args([]).gateway == "demo"
+def test_the_gateway_option_is_automatic_by_default() -> None:
+    assert app.parse_args([]).gateway is None  # no fixed default: eng_ui.launch.choose_start decides (lane 15)
     assert isinstance(select_gateway("demo"), DemoGateway)
 
 
@@ -74,7 +74,16 @@ def test_an_unknown_gateway_is_refused() -> None:
         select_gateway("nope")
 
 
-def test_main_says_so_without_a_traceback(capsys: pytest.CaptureFixture[str]) -> None:
+def test_main_says_so_without_a_traceback(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A workspace holding harness.toml makes the plan harness, so main tries the real gateway (unavailable here)
+    # and stops with a clear message. ENG_UI_HOME stays under tmp_path: the owner's app data is never read.
+    workspace = tmp_path / "job"
+    workspace.mkdir()
+    (workspace / "harness.toml").write_text('name = "test"\n', encoding="utf-8")
+    monkeypatch.setenv("ENG_WORKSPACE", str(workspace))
+    monkeypatch.setenv("ENG_UI_HOME", str(tmp_path / "ui-home"))
     with pytest.raises(SystemExit) as stopped:
         app.main(["--gateway", "harness", "--browser"])
     assert stopped.value.code == 2
