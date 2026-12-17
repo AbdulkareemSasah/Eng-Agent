@@ -142,14 +142,14 @@ def _messages(ctx: UiContext, conv: Conversation, changed: Callable[[], object])
     for n, m in enumerate(conv.messages):
         if m.role == "engineer":
             with ui.row().classes("w-full justify-end"):
-                ui.label(m.text).classes("eng-bubble eng-body").mark(f"conv-msg-{n}")
+                ui.label(m.text).classes("eng-bubble eng-body").props('dir="auto"').mark(f"conv-msg-{n}")
         else:
             reply = reply_from_parts(m.parts)
             if reply is not None:  # the agent's reply, drawn part by part at the reply's density
                 with ui.column().classes("w-full").mark(f"conv-msg-{n}"):
                     agent_reply(ctx, reply, conv.project, on_open=open_to_read)
             else:
-                ui.label(m.text).classes("eng-body eng-reply").mark(f"conv-msg-{n}")
+                ui.label(m.text).classes("eng-body eng-reply").props('dir="auto"').mark(f"conv-msg-{n}")
 
 
 def _setup_answers(conv: Conversation) -> dict[str, str]:
@@ -174,7 +174,7 @@ def _setup(ctx: UiContext, conv: Conversation, refresh: Callable[[], object]) ->
         return
     agent_spoke = any(m.role == "app" for m in conv.messages)  # its reply already says why no model read it
     if proposal.understood:
-        ui.label(proposal.understood).classes("eng-body").mark("conv-understood")
+        ui.label(proposal.understood).classes("eng-body").props('dir="auto"').mark("conv-understood")
     elif not proposal.by_model and not agent_spoke:
         _model_key_line(ctx)
     open_questions = [q for q in proposal.questions if not q.answer]
@@ -189,7 +189,7 @@ def _setup(ctx: UiContext, conv: Conversation, refresh: Callable[[], object]) ->
 
 def _question(ctx: UiContext, conv: Conversation, q: SetupQuestion, refresh: Callable[[], object]) -> None:
     with ui.column().classes("eng-question w-full gap-2").mark(f"conv-q-{q.key}"):
-        ui.label(q.prompt or ctx.tr(f"conv.q.{q.key}")).classes("eng-body text-weight-bold")
+        ui.label(q.prompt or ctx.tr(f"conv.q.{q.key}")).classes("eng-body text-weight-bold").props('dir="auto"')
         with ui.row().classes("gap-2 wrap"):
             for n, s in enumerate(q.suggestions):
 
@@ -200,7 +200,7 @@ def _question(ctx: UiContext, conv: Conversation, q: SetupQuestion, refresh: Cal
                 chip = ui.button(on_click=pick, color=None).props("unelevated no-caps").classes("eng-suggestion")
                 chip.mark(f"conv-s-{q.key}-{n}")
                 with chip, ui.column().classes("gap-0 items-start"):
-                    ui.label(_suggestion_label(ctx, q.key, s.value, s.label)).classes("eng-body")
+                    ui.label(_suggestion_label(ctx, q.key, s.value, s.label)).classes("eng-body").props('dir="auto"')
                     ui.label(ctx.tr(f"conv.src.{s.source}")).classes("eng-small eng-muted")
         if q.key == "model_file":
             if not q.suggestions:
