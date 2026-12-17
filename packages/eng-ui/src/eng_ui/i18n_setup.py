@@ -548,6 +548,10 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "reply.full_details": _l("افتح التفاصيل كاملة", "Open full details"),
     "reply.rows": _l("{n} صفوف", "{n} rows"),
     "ask.attach": _l("إرفاق ملف", "Attach a file"),
+    "agent.compacted": _l(
+        "اختُصرت {n} من الأدوار الأقدم في سطر لكل منها؛ الحقائق والقرارات التي ذكرتها محفوظة كما هي.",
+        "{n} older turns are kept as one line each; the facts and decisions you stated are kept exactly.",
+    ),
     "agent.deliver": _l("ضعه في مجلد المشروع", "Put in project folder"),
     "agent.deliver_to": _l("سأكتبه في:", "I will write it to:"),
     "agent.deliver_confirm": _l("ضعه هناك", "Put it there"),
