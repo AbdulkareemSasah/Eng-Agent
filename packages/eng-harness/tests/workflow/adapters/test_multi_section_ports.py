@@ -11,7 +11,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import anyio
 import pytest
@@ -29,7 +29,7 @@ from eng_harness.servers._hostlock import HostLocks
 from eng_harness.servers._platform import platform_inspector, platform_launcher
 from eng_harness.servers._procinfo import ProcessIdentity
 from workflow.adapters._safe_mcp_case import arm_fault, safe_calls
-from workflow.adapters.test_etabs_session_ops import FAKE_HOST_PID
+from workflow.adapters.test_etabs_session_ops import FAKE_HOST_PID as FAKE_HOST_PID
 from workflow.adapters.test_etabs_state import _seed_kinds
 
 FAKES = Path(__file__).resolve().parents[2] / "fakes"
@@ -499,7 +499,7 @@ def test_close_started_closes_only_that_sections_instances(
 
 
 def _read_parts(store: ResultStore, answer: SuccessEnvelope) -> dict[str, Any]:
-    return {key: store.payload(ref) for key, ref in answer.summary.items()}
+    return {key: store.payload(cast(str, ref)) for key, ref in answer.summary.items()}
 
 
 def test_failure_on_one_section_sends_nothing_to_the_other_and_applies_nothing(

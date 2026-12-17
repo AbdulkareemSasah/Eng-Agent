@@ -19,6 +19,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
+from eng_contract.envelope import SuccessEnvelope
 from eng_contract.ids import FixedClock, SeededIdSource
 from eng_contract.store import ResultStore
 
@@ -566,6 +567,7 @@ class _Rig:
                 "etabs_read_model_state", {"model": ETABS_NAME}, op_id=self.stand.ids.new_ulid(), model=ETABS_NAME
             )
         assert getattr(answer, "ok", False), answer
+        assert isinstance(answer, SuccessEnvelope)
         summary = cast(Mapping[str, Any], answer.summary)
         calc = self.calc()
         sealed = calc.run("harness.model_fingerprint", {name: {"$ref": str(ref)} for name, ref in summary.items()})

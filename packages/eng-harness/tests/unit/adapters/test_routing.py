@@ -8,7 +8,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import anyio
 import pytest
@@ -79,7 +79,7 @@ class FakeToolPort:
 
     async def describe(self, tool: str) -> ToolInfo:
         self.calls.append(("describe", tool))
-        effect = "write" if "write" in tool else "read"
+        effect: Literal["read", "write"] = "write" if "write" in tool else "read"
         return ToolInfo(name=tool, effect=effect, action="plain", host_key=self._name)
 
     def unreleased_tools(self) -> Mapping[str, str]:
@@ -261,7 +261,7 @@ def test_each_tool_served_only_by_its_section(ids: IdSource, clock: Clock) -> No
 def test_call_reaches_only_the_serving_section(ids: IdSource, clock: Clock) -> None:
     """A call goes to the one section serving the tool, with its arguments unchanged."""
     routed, etabs, revit = _tool_rig(ids, clock)
-    args = {"model": "tower", "value": 3}
+    args: dict[str, JsonValue] = {"model": "tower", "value": 3}
 
     async def body() -> None:
         envelope = await routed.call("etabs_write", args, op_id="op-9", model="tower")
@@ -578,8 +578,8 @@ def test_build_ports_single_section_keeps_single_path_types(
     ports = build_ports(_one_section_config(), workspace, store, run_dir, clock, ids, lock_dir=tmp_path / "locks")
     assert type(ports.tool_port) is adapters._LazyGenericToolPort
     assert isinstance(ports.host_port, GenericSessionHostPort)
-    assert not isinstance(ports.tool_port, RoutedToolPort)
-    assert not isinstance(ports.host_port, RoutedHostPort)
+    assert not isinstance(cast(object, ports.tool_port), RoutedToolPort)
+    assert not isinstance(cast(object, ports.host_port), RoutedHostPort)
     assert ports._children == ()
     assert list(ports.servers._config.servers) == ["test"]
 
