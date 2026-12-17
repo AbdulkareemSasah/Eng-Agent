@@ -53,6 +53,11 @@ def conversation_page(ctx: UiContext, conversation_id: str) -> None:
 def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
     state: dict[str, str] = {"id": conv.conversation_id if conv is not None else ""}
 
+    def changed() -> None:  # the thread and the side bar (what waits, the conversation's state) redraw together
+        thread.refresh()
+        if ctx.side_refresh is not None:
+            ctx.side_refresh()
+
     @ui.refreshable
     def thread() -> None:
         current = ctx.conversations.get(state["id"]) if state["id"] else None
@@ -61,22 +66,27 @@ def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
             return
         _messages(ctx, current)
         if current.run_id:
-            _run(ctx, current, thread.refresh)
+            _run(ctx, current, changed)
         elif current.setup:
-            _setup(ctx, current, thread.refresh)
+            _setup(ctx, current, changed)
 
     with ui.column().classes("eng-thread w-full gap-4").mark("conversation"):
         thread()
-        _composer(ctx, state, thread.refresh)
+        _composer(ctx, state, changed)
 
     def poll() -> None:
         current = ctx.conversations.get(state["id"]) if state["id"] else None
         if current is None or not current.run_id:
             return
         detail = _safe(lambda: ctx.gateway.run(current.run_id))
-        if detail is not None and detail.summary.state in LIVE:
-            thread.refresh()
+        if detail is None:
+            return
+        seen = (detail.summary.state.value, detail.summary.pending)
+        if detail.summary.state in LIVE or seen != last_seen.get("run"):
+            last_seen["run"] = seen
+            changed()
 
+    last_seen: dict[str, tuple[str, int]] = {}
     ui.timer(POLL_S, poll)
 
 
@@ -125,9 +135,10 @@ def _setup(ctx: UiContext, conv: Conversation, refresh: Callable[[], object]) ->
     proposal = _safe(lambda: ctx.gateway.propose_run(conv.request, _setup_answers(conv)))
     if proposal is None:
         return
+    agent_spoke = any(m.role == "app" for m in conv.messages)  # its reply already says why no model read it
     if proposal.understood:
         ui.label(proposal.understood).classes("eng-body").mark("conv-understood")
-    elif not proposal.by_model:
+    elif not proposal.by_model and not agent_spoke:
         _model_key_line(ctx)
     open_questions = [q for q in proposal.questions if not q.answer]
     if open_questions:

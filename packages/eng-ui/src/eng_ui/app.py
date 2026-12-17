@@ -579,6 +579,7 @@ def build_root(ctx: UiContext) -> Callable[[], None]:
             sidebar.refresh()
 
         router.on_path_changed(follow)
+        ctx.side_refresh = sidebar.refresh
 
         notifier = Notifier(ctx, lambda: top.refresh())
         palette = Palette(ctx, lambda: top.refresh())
