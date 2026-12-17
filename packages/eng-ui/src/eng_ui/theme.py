@@ -160,6 +160,11 @@ _RULES = """.eng-viewer { position: relative; overflow: hidden; height: 62vh; bo
 .eng-quiet-list { padding-inline-start: 2px; }
 .eng-reply-icon { font-size: 16px; color: var(--eng-text-muted); }
 .eng-reply-link { font-size: 13px; }
+/* contrast inside a reply (WCAG AA 4.5:1 at small sizes): links a darker blue on the light page, and the subtle
+   tone drawn as muted, since the subtle token is near 3:1 in both themes */
+body:not(.body--dark) .eng-reply a, body:not(.body--dark) .eng-reply-link {
+  color: color-mix(in srgb, var(--eng-blue) 70%, black); }
+.eng-reply .eng-subtle { color: var(--eng-text-muted); }
 .eng-reply-indent { padding-inline-start: 14px; }
 .eng-activity { font-size: 14px; line-height: 1.5; color: var(--eng-text-muted); border-radius: 8px; padding: 2px 4px;
   max-width: 100%; }

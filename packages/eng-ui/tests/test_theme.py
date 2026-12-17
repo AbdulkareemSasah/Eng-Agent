@@ -120,3 +120,13 @@ def test_a_buttons_keyboard_focus_is_drawn_where_quasar_cannot_remove_it() -> No
     rule = sheet[sheet.index(".q-btn:focus-visible") :].split("}", 1)[0]
     assert "box-shadow" in rule
     assert "var(--eng-blue)" in rule
+
+
+def test_the_replys_links_and_hints_keep_aa_contrast() -> None:
+    """Measured against the tokens: the blue is 3.0:1 on the light page and the subtle tone near 3:1 in both themes,
+    so inside a reply links are a darker blue in light mode and the subtle tone draws as muted."""
+    from eng_ui.theme import css
+
+    sheet = css()
+    assert "body:not(.body--dark) .eng-reply-link" in sheet
+    assert ".eng-reply .eng-subtle { color: var(--eng-text-muted); }" in sheet
