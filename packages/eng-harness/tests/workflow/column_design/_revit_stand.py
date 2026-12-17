@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
+import eng_contract
 from eng_contract.envelope import Envelope, HostInfo, Provenance, make_failure
 from eng_contract.errors import ContractError, ErrorCode
 from eng_contract.ids import FixedClock, SeededIdSource, new_model_id
@@ -66,6 +67,10 @@ from eng_harness.ports import (
     ToolInfo,
     UnitsState,
 )
+
+# the eng-contract fixtures are found from the installed package, not the repository layout: the gate's mutation step
+# runs the tests in a copy of packages/eng-harness alone (MU002)
+_CONTRACT_KINDS = Path(eng_contract.__file__).resolve().parents[2] / "tests" / "data" / "kinds"
 
 BY = "engineer:test"
 SOURCE = "engineer:test@2026-01-01T00:00:00.000Z"
@@ -146,7 +151,7 @@ BASIS_VALUES: dict[str, tuple[JsonValue, str | None]] = {  # synthetic test inpu
 
 def _fixture(kind_dir: str) -> dict[str, Any]:
     """A committed valid contract fixture payload (synthetic by construction)."""
-    path = Path(__file__).resolve().parents[4] / "eng-contract" / "tests" / "data" / "kinds" / kind_dir / "valid.json"
+    path = _CONTRACT_KINDS / kind_dir / "valid.json"
     return cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
 
 

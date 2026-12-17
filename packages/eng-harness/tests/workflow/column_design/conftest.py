@@ -194,8 +194,11 @@ def _seed() -> dict[str, Any]:
                 "station_mm": 0.0,
                 "ratio": STEEL_RATIO,
                 "verdict": "Pass",
+                "error_summary": "",
+                "warning_summary": "",
             }
         ],
+        # the summaries are the real etabs-mcp server's columns, empty on a clean row (host_design_verdicts v2)
         "concrete": [],
     }
     seed["tables"] = {"Analysis Messages": {"columns": ["Message"], "rows": []}}

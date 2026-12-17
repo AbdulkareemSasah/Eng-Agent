@@ -137,15 +137,15 @@ class Allowlist(BaseModel):
                 seen.add((entry.tool, route))
                 if route in served_on.get(entry.tool, set()):
                     raise ValueError(f"{entry.tool}: served and unsupported on route {route}")
-        for entry in self.not_served:
-            if not entry.routes or any(route not in declared for route in entry.routes):
-                raise ValueError(f"{entry.tool}: routes must be a non-empty list drawn from the header")
-            if entry.tool in served_on:
-                raise ValueError(f"{entry.tool}: served and not_served")
-            for route in entry.routes:
-                if (entry.tool, route) in seen:
-                    raise ValueError(f"{entry.tool}: unsupported and not_served on route {route}")
-                seen.add((entry.tool, route))
+        for missing in self.not_served:
+            if not missing.routes or any(route not in declared for route in missing.routes):
+                raise ValueError(f"{missing.tool}: routes must be a non-empty list drawn from the header")
+            if missing.tool in served_on:
+                raise ValueError(f"{missing.tool}: served and not_served")
+            for route in missing.routes:
+                if (missing.tool, route) in seen:
+                    raise ValueError(f"{missing.tool}: unsupported and not_served on route {route}")
+                seen.add((missing.tool, route))
         return self
 
     def descriptor(self, name: str) -> ToolDescriptor:
