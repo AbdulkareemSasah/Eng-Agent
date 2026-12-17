@@ -19,7 +19,13 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+from eng_harness.agent._errors import ReadRefusedError
+from eng_harness.agent._files import pdf_full, pdf_part, pdf_summary, sheet_full, sheet_part, sheet_summary
+
+if TYPE_CHECKING:
+    from pydantic_ai import BinaryContent
 
 type Level = Literal["index", "summary", "part", "full"]
 
@@ -29,10 +35,6 @@ _MAX_ENTRIES = 500
 _MAX_DEPTH = 4
 _SUMMARY_VERSION = 1
 _SUMMARY_LINES = 40
-
-
-class ReadRefusedError(Exception):
-    """A read that is not done, said in one plain sentence."""
 
 
 @dataclass(frozen=True)
@@ -177,33 +179,27 @@ def _dxf_full(path: Path) -> str:
     return "\n".join(f"{e.get('8', '0')}: {_dxf_line(e)}" for e in entities)
 
 
-def _pdf_summary(path: Path) -> str:
-    pages = len(re.findall(rb"/Type\s*/Page(?![a-zA-Z])", path.read_bytes()))
-    return f"{pages} pages (this build reads no PDF text: its pages are counted only)"
-
-
-def _no_pdf_text(*_: object) -> str:
-    raise ReadRefusedError("this build has no PDF text reader; the page count is all that is read")
-
-
 _TEXT = _Reader("text", _text_summary, _lines_part, _text)
+IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+MODEL_SUFFIXES = (".edb", ".fdb", ".sdb", ".rvt", ".ideacon")
 READERS: Mapping[str, _Reader] = {
     **dict.fromkeys((".txt", ".md", ".json", ".log", ".ini", ".toml", ".yaml", ".yml"), _TEXT),
     ".csv": _Reader("table", _csv_summary, _csv_part, _text),
     ".dxf": _Reader("drawing", _dxf_summary, _dxf_part, _dxf_full),
-    ".xlsx": _unreadable("this build has no spreadsheet reader (it needs a safe XML parser); save the sheet as CSV"),
-    ".pdf": _Reader("pdf", _pdf_summary, _no_pdf_text, _no_pdf_text),
+    **dict.fromkeys((".xlsx", ".xlsm"), _Reader("spreadsheet", sheet_summary, sheet_part, sheet_full)),
+    ".pdf": _Reader("pdf", pdf_summary, pdf_part, pdf_full),
     **dict.fromkeys(
-        (".edb", ".fdb", ".sdb", ".rvt", ".ideacon"),
-        _unreadable("a model file is read through its program when a run opens it, not from the conversation"),
+        MODEL_SUFFIXES,
+        _unreadable("a model file is read through its program (read_model), not as a file"),
     ),
     **dict.fromkeys(
-        (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"), _unreadable("this build reads no image content")
+        (*IMAGE_SUFFIXES, ".bmp", ".tif", ".tiff"),
+        _unreadable("an image is not read as text; it is shown to the model only through view_image"),
     ),
 }
 """The readers by lower-case suffix; any other type is listed and not read."""
 
-_KINDS = {".edb": "model", ".fdb": "model", ".sdb": "model", ".rvt": "model", ".ideacon": "model"}
+_KINDS = dict.fromkeys(MODEL_SUFFIXES, "model") | dict.fromkeys(IMAGE_SUFFIXES, "image")
 
 
 def kind_of(path: Path) -> str:
@@ -301,3 +297,25 @@ def full(folder: Path, relative: str) -> str:
         return _reader(path).full(path)
     except (OSError, ValueError, KeyError) as error:
         raise ReadRefusedError(f"{relative} could not be read: {type(error).__name__}") from None
+
+
+IMAGE_BYTES = 5_000_000
+_MEDIA = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+
+
+def image(folder: Path, relative: str) -> BinaryContent:
+    """An image file as content the model can see (png, jpeg, gif, webp, at most `IMAGE_BYTES`).
+
+    Raises:
+        ReadRefusedError: not an image type a model takes, or too large.
+    """
+    from pydantic_ai import BinaryContent
+
+    path = resolve(folder, relative)
+    media = _MEDIA.get(path.suffix.lower())
+    if media is None:
+        raise ReadRefusedError(f"{path.suffix} is not an image type a model takes (png, jpeg, gif, webp)")
+    data = path.read_bytes()
+    if len(data) > IMAGE_BYTES:
+        raise ReadRefusedError(f"the image is {len(data)} bytes; at most {IMAGE_BYTES} are shown")
+    return BinaryContent(data=data, media_type=media)

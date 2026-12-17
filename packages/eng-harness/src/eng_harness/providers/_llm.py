@@ -283,7 +283,7 @@ class LlmProvider:
             return ProviderError(ProviderErrorCode.INVALID_OUTPUT)
 
     async def agent_turn[M: BaseModel](
-        self, system: str, user: str, output: type[M], tools: Sequence[Callable[..., str]], *, max_requests: int
+        self, system: str, user: str, output: type[M], tools: Sequence[Callable[..., object]], *, max_requests: int
     ) -> M:
         """One conversation turn: the model may call `tools` (each returns text, never raises) up to `max_requests`
         requests, then must answer an instance of `output` (lane 22: the harness context layer).

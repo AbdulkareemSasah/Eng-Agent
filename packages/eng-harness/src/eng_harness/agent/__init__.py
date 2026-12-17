@@ -9,8 +9,9 @@ read project files in levels. The interface renders what these return; it adds n
 
 from pathlib import Path
 
+from eng_harness.agent._errors import ReadRefusedError
 from eng_harness.agent._memory import Done, ProjectMemory, Quoted, Turn, load_memory
-from eng_harness.agent._readers import READERS, FileEntry, ReadRefusedError, full, index, part, summary
+from eng_harness.agent._readers import READERS, FileEntry, full, index, part, summary
 from eng_harness.agent._turn import (
     BUDGET_CHARS,
     INSTRUCTIONS_VERSION,

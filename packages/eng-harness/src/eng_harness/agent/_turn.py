@@ -28,6 +28,7 @@ from eng_contract.store import Workspace
 from pydantic import BaseModel, ConfigDict, Field
 
 from eng_harness.agent import _readers as readers
+from eng_harness.agent._errors import ReadRefusedError
 from eng_harness.agent._memory import (
     Done,
     ProjectMemory,
@@ -38,7 +39,7 @@ from eng_harness.agent._memory import (
     now,
     save_memory,
 )
-from eng_harness.agent._readers import ENG_DIR, ReadRefusedError
+from eng_harness.agent._readers import ENG_DIR
 from eng_harness.cli._config import HarnessConfig
 from eng_harness.cli._proposal import RunSetupProposal, propose_run_setup
 from eng_harness.cli._runlayer import RunServices, list_runs, load_providers
@@ -46,6 +47,7 @@ from eng_harness.decisions.interfaces import ProviderError
 
 INSTRUCTIONS_VERSION = "agent-2"
 BUDGET_CHARS = 60_000
+IMAGE_COST = 3_000  # characters of the turn's budget one image counts as
 _MAX_REQUESTS = 12
 _INDEX_SHOWN = 200
 _RUN_ID = re.compile(r"\brun_[0-7][0-9A-HJKMNP-TV-Z]{25}\b")
@@ -138,7 +140,7 @@ class TurnModel(Protocol):
     """The language-model role's tool-using call (`providers.LlmProvider.agent_turn`)."""
 
     async def agent_turn[M: BaseModel](
-        self, system: str, user: str, output: type[M], tools: Sequence[Callable[..., str]], *, max_requests: int
+        self, system: str, user: str, output: type[M], tools: Sequence[Callable[..., object]], *, max_requests: int
     ) -> M: ...
 
     async def aclose(self) -> None: ...
@@ -194,6 +196,7 @@ def converse(
     *,
     budget_chars: int = BUDGET_CHARS,
     model: Callable[[], TurnModel | str] | None = None,
+    images: bool = False,
 ) -> AgentTurn:
     """Answer one message of the conversation `conversation_id` about the project in `project_folder`.
 
@@ -218,7 +221,7 @@ def converse(
         reply = _no_model(services, config, workspace, project_folder, text, turn_id, built)
     else:
         try:
-            draft = _ask(built, user, _tools(reads, entries))
+            draft = _ask(built, user, _tools(reads, entries, images=images))
         except ProviderError as error:
             note = f"The language model's answer could not be used ({error.code.value}); ask again."
             reply = _reply(turn_id, reads, note=note, needs=("Ask again",))
@@ -268,7 +271,7 @@ def _assemble(memory: ProjectMemory, entries: Sequence[readers.FileEntry], numbe
     )
 
 
-def _tools(reads: _Reads, entries: Sequence[readers.FileEntry]) -> list[Callable[..., str]]:
+def _tools(reads: _Reads, entries: Sequence[readers.FileEntry], *, images: bool) -> list[Callable[..., object]]:
     folder = reads.folder
 
     def list_files() -> str:
@@ -308,10 +311,36 @@ def _tools(reads: _Reads, entries: Sequence[readers.FileEntry]) -> list[Callable
         reads.calls.append({"tool": "write_draft", "path": written, "chars": len(content)})
         return f"Written: {written}"
 
-    return [list_files, summary, read_part, read_full, write_draft]
+    def view_image(path: str) -> object:
+        """Show one image file to you, only when the request concerns that image. Refused when this model is not set
+        to accept images; the image is then listed only."""
+        if not images:
+            reads.unread.append(f"{path} (image): this model is not set to accept images")
+            reads.calls.append({"tool": "view_image", "path": path, "refused": "images off"})
+            return "Not shown: this model is not set to accept images; the image is listed only."
+        try:
+            shown = readers.image(folder, path)
+        except ReadRefusedError as refused:
+            reads.unread.append(f"{path} (image): {refused}")
+            reads.calls.append({"tool": "view_image", "path": path, "refused": str(refused)})
+            return f"Not shown: {refused}"
+        if reads.budget - reads.spent < IMAGE_COST:
+            reads.unread.append(f"{path} (image): over this turn's budget")
+            reads.calls.append({"tool": "view_image", "path": path, "over_budget": IMAGE_COST})
+            return f"Not shown: an image counts as {IMAGE_COST} characters and fewer are left this turn."
+        reads.spent += IMAGE_COST
+        reads.contents[f"file {path} image"] = f"image {path}"
+        reads.read.append(f"{path}: image")
+        reads.calls.append(
+            {"tool": "view_image", "path": path, "bytes": len(shown.data), "source": f"file {path} image"}
+        )
+        return [f"[source: file {path} image]", shown]
+
+    tools: list[Callable[..., object]] = [list_files, summary, read_part, read_full, write_draft, view_image]
+    return tools
 
 
-def _ask(built: TurnModel, user: str, tools: list[Callable[..., str]]) -> _Reply:
+def _ask(built: TurnModel, user: str, tools: list[Callable[..., object]]) -> _Reply:
     async def call() -> _Reply:
         try:
             return await built.agent_turn(_INSTRUCTIONS, user, _Reply, tools, max_requests=_MAX_REQUESTS)
