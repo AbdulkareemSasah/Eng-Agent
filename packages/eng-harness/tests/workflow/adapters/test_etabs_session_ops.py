@@ -76,12 +76,14 @@ def _etabs_config(
     server: str = "etabs_mcp",
     host_key: str = "etabs",
     max_restarts: int = 1,
+    content_fingerprint: bool | None = None,
 ) -> ServersConfig:
     """One etabs-mcp server section over the synthetic fake."""
     return ServersConfig.model_validate(
         {
             "servers": {
                 server: {
+                    **({"content_fingerprint": content_fingerprint} if content_fingerprint is not None else {}),
                     "adapter": "etabs-mcp",
                     "command": sys.executable,
                     "args": [

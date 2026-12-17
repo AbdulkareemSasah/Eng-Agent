@@ -812,6 +812,20 @@ def test_etabs_mcp_server_section(tmp_path: Path) -> None:
     assert explicit.args[-1] == "4242"
 
 
+def test_content_fingerprint_setting(tmp_path: Path) -> None:
+    """Lane 18 F1: `content_fingerprint` is an etabs-mcp-only optional boolean, unset by default."""
+    assert load_servers_config(_write(tmp_path, _etabs())).servers["etabs_mcp"].content_fingerprint is None
+    for value, expected in (("true", True), ("false", False)):
+        server = load_servers_config(_write(tmp_path, _etabs(extra=f"content_fingerprint = {value}"))).servers[
+            "etabs_mcp"
+        ]
+        assert server.content_fingerprint is expected
+    with pytest.raises(ConfigError, match="content_fingerprint"):
+        load_servers_config(_write(tmp_path, _etabs(extra='content_fingerprint = "yes"')))
+    with pytest.raises(ConfigError, match="content_fingerprint"):
+        load_servers_config(_write(tmp_path, _minimal(extra="content_fingerprint = true")))
+
+
 _ETABS_FORBIDDEN = [
     (_etabs(extra='toolsets = ["core", "plans"]'), "servers.etabs_mcp.toolsets", "plans"),
     (_etabs(args='"serve", "--toolsets", "core,read"'), "servers.etabs_mcp.args", "--timeout-fast"),

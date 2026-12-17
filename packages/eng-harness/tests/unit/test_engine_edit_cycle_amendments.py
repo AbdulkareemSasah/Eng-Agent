@@ -609,6 +609,54 @@ def test_pre_analysis_save_live_fingerprint_keeps_chain(tmp_path: Path, monkeypa
     assert [s.role for _, s in revisions(rig, outcome.run_id)] == ["pre_analysis"]
 
 
+def _empty_after_save(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the fake report an empty fingerprint after a `save_n` call, as a port without one does."""
+    call = rig.host.call
+
+    async def emptied(tool: str, args: Mapping[str, JsonValue], *, op_id: str, model: str | None) -> Any:
+        envelope = await call(tool, args, op_id=op_id, model=model)
+        if tool == "save_n" and model in rig.host.models:
+            rig.host.models[model] = rig.host.models[model].model_copy(update={"fingerprint": ""})
+        return envelope
+
+    monkeypatch.setattr(rig.host, "call", emptied)
+
+
+def _save_chain(rig: Rig, voided: list[str]) -> Callable[[Any], Any]:
+    """Approve `i1`, then run `save_n` and `write_b` under it, collecting every `ApprovalVoid`."""
+
+    async def body(ctx: Any) -> list[str]:
+        approval = await ctx.approve("Plan", change_set(rig, "i1"))
+        for tool, args in (("save_n", {"model": "m1"}), ("write_b", {"n": 1, "model": "m1"})):
+            try:
+                await ctx.tool(tool, args, under=approval, item="i1")
+            except errors.ApprovalVoid as void:
+                voided.append(void.message)
+        return []
+
+    return body
+
+
+@pytest.mark.parametrize("variant", ["empty_before", "empty_saved"])
+def test_tool_save_without_live_fingerprint_voids_next_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: str
+) -> None:
+    """EC5 (lane 18 F1): a tool save under an approval continues the chain only when the state before it had a
+    non-empty fingerprint that matched the expected state and its `model_saved` has a non-empty fingerprint;
+    otherwise the save runs but the next step under the approval meets `ApprovalVoid`."""
+    rig = make_rig(tmp_path / variant)
+    rig.host.script("save_n", saved(rig, "m1", 1))
+    if variant == "empty_before":  # no fingerprint before the save; the fake's call reports one after it
+        rig.host.models["m1"] = rig.host.models["m1"].model_copy(update={"fingerprint": ""})
+    else:  # a live fingerprint before the save, none in its `model_saved`
+        _empty_after_save(rig, monkeypatch)
+    voided: list[str] = []
+    outcome = drive(rig, wf(_save_chain(rig, voided)), AUTO)
+    assert outcome.status is RunStatus.COMPLETED
+    assert len(voided) == 1
+    assert [e.tool for e in rig.host.ledger] == ["save_n"]
+
+
 def test_revision_save_no_write_preview(tmp_path: Path) -> None:
     """EC6: in `approve_each_write` a save to a new file that overwrites no original gets no preview; others do."""
     rig = make_rig(tmp_path)
