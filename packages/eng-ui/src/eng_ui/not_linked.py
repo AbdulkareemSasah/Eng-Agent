@@ -35,6 +35,7 @@ from eng_ui.gateway import (
     Profile,
     ProviderDraft,
     ProviderPreset,
+    ProviderRefusedError,
     ProviderRole,
     ProviderView,
     RunDetail,
@@ -272,7 +273,7 @@ class NotLinkedGateway:
         raise not_linked("provider_presets")
 
     def list_provider_models(self, name: str, refresh: bool = False) -> Sequence[ModelOption]:
-        raise not_linked("list_provider_models")
+        raise ProviderRefusedError("not_implemented", f"list_provider_models: {NOT_LINKED}")
 
     def decisions(self) -> DecisionsView:
         raise not_linked("decisions")

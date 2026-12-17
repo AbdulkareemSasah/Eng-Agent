@@ -17,7 +17,7 @@ from pydantic import SecretStr
 
 from eng_ui.app import build_root
 from eng_ui.context import UiContext
-from eng_ui.gateway import ConnState, ProviderDraft, ProviderKind
+from eng_ui.gateway import ConnState, ProviderDraft, ProviderKind, ProviderRefusedError
 from eng_ui.harness_link import LinkedGateway
 
 pytestmark = pytest.mark.anyio
@@ -247,3 +247,44 @@ async def test_providers_new_preset_flow_on_screen(tmp_path: Path) -> None:
     assert config.llm.model == "fake-a"
     assert config.llm.reasoning_effort == "high"
     assert keys.keys == {"anthropic": KEY}
+
+
+def _gateway_401(tmp_path: Path) -> LinkedGateway:
+    root = tmp_path / "ws401"
+    root.mkdir()
+    write_kit_config(root)
+
+    def refuse(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(401, text="refused")
+
+    return LinkedGateway(
+        {"ENG_WORKSPACE": str(root)},
+        credentials=_Keys(),
+        provider_transport=httpx2.MockTransport(refuse),
+    )
+
+
+def test_a_refused_listing_raises_provider_refused_with_the_auth_code(tmp_path: Path) -> None:
+    gw = _gateway_401(tmp_path)
+    gw.set_key("anthropic", KEY)
+    with pytest.raises(ProviderRefusedError) as info:
+        gw.list_provider_models("anthropic")
+    assert info.value.code == "auth"
+    assert "the provider did not list its models (auth)" in str(info.value)  # plain English for logs
+
+
+async def test_providers_preset_test_refusal_shows_what_to_do_in_arabic(tmp_path: Path) -> None:
+    gw = _gateway_401(tmp_path)
+    root = tmp_path / "ws401"
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="ar", demo=False))) as user:
+        await user.open("/providers/new")
+        await user.should_see(marker="provider-preset")
+        _set(user, "provider-preset", "anthropic")
+        await _settle()
+        _set(user, "preset-key", KEY)
+        user.find(marker="preset-test").click()
+        await _settle()
+        await user.should_see("رُفض المفتاح")
+        await user.should_see("تحقق من المفتاح والصقه من جديد ثم اضغط «اختبار»")
+        await user.should_not_see("the provider did not list its models", retries=1)
+    assert root.is_dir()

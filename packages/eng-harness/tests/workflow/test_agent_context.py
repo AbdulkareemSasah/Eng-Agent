@@ -268,6 +268,28 @@ def test_a_draft_is_written_under_eng_only_and_delivered_only_on_request(tmp_pat
     assert agent.deliver(folder, "note.md", "notes/note.md", replace=True) == delivered
 
 
+def test_a_refused_reasoning_level_ends_with_the_arabic_level_fix(tmp_path: Path) -> None:
+    """A fake transport answering 400 with a level set: the note names the level, never a Latin code (lane 18 P2)."""
+    workspace, folder = _project(tmp_path, **{"loads.csv": LOADS})
+    store = FakeCredentialStore()
+    store.set("fixture", SecretStr("synthetic-key"))
+    config = CONFIG.model_copy(update={"reasoning_effort": "high"})
+
+    def refused(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(400, text="refused")
+
+    def model() -> Any:
+        return build_llm_provider(config, store, transport=httpx2.MockTransport(refused))
+
+    turn = _converse(workspace, folder, "كم الحمل الميت في loads.csv؟", model)
+    assert turn.result == ""
+    assert "رفض المزوّد الطلب" in turn.note
+    assert "مستوى التفكير المختار قد لا يدعمه هذا النموذج" in turn.note
+    assert "اختر مستوى آخر أو «دون مستوى» في الإعدادات > مزوّدو النماذج" in turn.note
+    assert "http_status" not in turn.note
+    assert not any("A" <= char <= "Z" or "a" <= char <= "z" for char in turn.note)
+
+
 def test_the_turns_fixed_sentences_follow_the_engineers_language(tmp_path: Path) -> None:
     workspace, folder = _project(tmp_path)
     no_model = "No language model is set up (Settings, Model providers), so the run's questions are asked instead."

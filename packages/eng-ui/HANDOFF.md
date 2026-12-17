@@ -254,6 +254,18 @@ the owner may reverse it.
   Anthropic adaptive thinking with `output_config.effort`, as `reasoning_effort` for the OpenAI style, or as
   OpenRouter's `reasoning: {effort}` form; unset sends nothing new. No model is preselected unless the endpoint
   itself marks one recommended (Anthropic marks none, so none is preselected there).
+- Decided for v1, owner may change — No temperature to Anthropic-style providers (lane 18 P2): the Anthropic-style
+  request sends no `temperature` (nor `top_p`/`top_k`), because Anthropic's current docs say its current models
+  refuse sampling parameters with a 400 (https://platform.claude.com/docs/en/models/opus-5-5/migration-guide); spec
+  0009 section 4.7's temperature 0 remains for the OpenAI style only.
+- Decided for v1, owner may change — Every provider refusal on screen says what to do (lane 18 P2): on
+  `/providers` a refusal shows its `perr.<code>` words and then a `pfix.<code>` line saying what to do (paste the
+  key again and press Test, press Refresh, or type the model id through Custom), on the preset flow's Test and
+  Refresh and on a saved provider's card and page alike; no English gateway sentence reaches those notifications.
+- Decided for v1, owner may change — A refused reasoning level (lane 18 P2): a provider's refusal of a request
+  with a level set (its 400, `http_status`) is reported in the conversation as the provider's refusal with the
+  chosen thinking level as the likely cause, pointing to another level or no level in Settings > Model providers;
+  the provider's own text is never shown, so the app cannot be sure it was the level.
 - The Anthropic-compatible style: refused with the way to reach it. The harness speaks the OpenAI-compatible style
   only; Anthropic also serves that style at https://api.anthropic.com/v1/. A Messages-API client is for after v1.
   (Superseded for the language-model role by lane 22 and, for the preset flow, lane 18 P1 above.)
