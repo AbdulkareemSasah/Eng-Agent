@@ -4,7 +4,9 @@ no key ever reaches the file or the interface."""
 
 import tomllib
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 import pytest
 from eng_harness import runs, server_probe, settings
@@ -20,6 +22,7 @@ from eng_ui.context import UiContext
 from eng_ui.gateway import (
     Confirm,
     GatewayError,
+    PermissionMode,
     ProviderDraft,
     ProviderKind,
     ProviderRole,
@@ -97,6 +100,33 @@ def gw(root: Path, store: MemoryStore) -> LinkedGateway:
 
 def _servers(root: Path) -> dict[str, object]:
     return dict(load_servers_config(root / "harness.toml").servers)
+
+
+def _engine_table(root: Path) -> dict[str, Any]:
+    """The raw `[engine]` table as written in the file (no harness default filled in)."""
+    engine = tomllib.loads((root / "harness.toml").read_text(encoding="utf-8")).get("engine")
+    return dict(engine) if isinstance(engine, dict) else {}
+
+
+def _raw_default_mode(root: Path) -> str:
+    """`[engine] default_mode` exactly as written in the file, "" when the key is absent."""
+    value = _engine_table(root).get("default_mode")
+    return value if isinstance(value, str) else ""
+
+
+def _view_default_mode_raw(view: object) -> str:
+    """`SettingsView.default_mode_raw`, reached by name so this file type-checks before the field exists."""
+    value = getattr(view, "default_mode_raw", None)
+    assert isinstance(value, str), "SettingsView.default_mode_raw is missing"
+    return value
+
+
+def _autonomous_gateway(tmp_path: Path, store: MemoryStore) -> tuple[LinkedGateway, Path]:
+    """A workspace whose file already names `autonomous_logged` as its default mode, as a hand-written file may."""
+    folder = tmp_path / "aws"
+    folder.mkdir()
+    (folder / "harness.toml").write_text(TOML + '\n[engine]\ndefault_mode = "autonomous_logged"\n', encoding="utf-8")
+    return LinkedGateway({"ENG_WORKSPACE": str(folder)}, credentials=store), folder
 
 
 # ---- servers -------------------------------------------------------------------------------------------------------
@@ -406,3 +436,91 @@ def test_a_save_after_a_reveal_keeps_every_unchanged_argument_byte_identical(
     )
     gw.save_server(draft, new=False)
     assert load_servers_config(folder / "harness.toml").servers["csi"].args == before.args
+
+
+# ---- the engineer's profile and the default mode (#787) -----------------------------------------------------------
+
+
+def test_save_profile_writes_the_engineers_name_into_the_engine_section(gw: LinkedGateway, root: Path) -> None:
+    gw.save_profile("A Engineer", "")
+    assert runs.load_config(root / "harness.toml").engine.engineer == "A Engineer"  # read back by the harness
+    assert _engine_table(root).get("engineer") == "A Engineer"
+    assert gw.profile().name == "A Engineer"
+    assert gw.profile().role == ""
+
+
+def test_save_profile_refuses_a_role_because_the_harness_keeps_the_name_only(gw: LinkedGateway, root: Path) -> None:
+    gw.save_profile("A Engineer", "")
+    with pytest.raises(GatewayError, match=r"harness keeps the engineer'?s name only"):
+        gw.save_profile("B Engineer", "checker")
+    assert gw.profile().name == "A Engineer"  # nothing of the refused save reached the file
+    assert runs.load_config(root / "harness.toml").engine.engineer == "A Engineer"
+
+
+def test_save_profile_with_an_empty_name_removes_the_engineer_key(gw: LinkedGateway, root: Path) -> None:
+    gw.save_profile("A Engineer", "")
+    gw.save_profile("", "")
+    assert runs.load_config(root / "harness.toml").engine.engineer is None
+    assert "engineer" not in _engine_table(root)
+    assert gw.profile().name == ""
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [(PermissionMode.TRIAL, "work_on_copy"), (PermissionMode.PRODUCTION, "approve_each_write")],
+)
+def test_set_default_mode_writes_the_harness_mode_behind_the_interface_mode(
+    gw: LinkedGateway, root: Path, mode: PermissionMode, expected: str
+) -> None:
+    assert runs.interface_run_settings(mode.value)[0].value == expected  # the harness's own mapping (the oracle)
+    gw.set_default_mode(mode)
+    assert _raw_default_mode(root) == expected
+    assert runs.load_config(root / "harness.toml").engine.default_mode == expected
+    assert _view_default_mode_raw(gw.settings()) == ""  # a mode the interface can show needs no raw name
+
+
+def test_set_default_mode_refuses_the_dry_run(gw: LinkedGateway, root: Path) -> None:
+    with pytest.raises(GatewayError, match=r"dry_run"):
+        gw.set_default_mode(PermissionMode.DRY_RUN)
+    assert _raw_default_mode(root) == ""  # nothing was written
+
+
+def test_no_interface_mode_ever_writes_autonomous_logged_as_the_default(gw: LinkedGateway, root: Path) -> None:
+    for mode in PermissionMode:
+        with suppress(GatewayError):  # a refused mode writes nothing; the assertion below is the point either way
+            gw.set_default_mode(mode)
+        assert _raw_default_mode(root) != "autonomous_logged"
+    assert runs.load_config(root / "harness.toml").engine.default_mode != "autonomous_logged"
+    before = _raw_default_mode(root)
+    gw.save_profile("A Engineer", "")  # saving the profile never changes the default mode either
+    assert _raw_default_mode(root) == before
+    assert _raw_default_mode(root) != "autonomous_logged"
+
+
+def test_settings_exposes_an_autonomous_logged_default_by_name_and_reading_changes_nothing(
+    tmp_path: Path, store: MemoryStore
+) -> None:
+    gw, folder = _autonomous_gateway(tmp_path, store)
+    before = (folder / "harness.toml").read_bytes()
+    assert _view_default_mode_raw(gw.settings()) == "autonomous_logged"
+    assert (folder / "harness.toml").read_bytes() == before
+
+
+async def test_opening_settings_with_an_autonomous_logged_default_leaves_the_file_unchanged(
+    tmp_path: Path, store: MemoryStore
+) -> None:
+    gw, folder = _autonomous_gateway(tmp_path, store)
+    before = (folder / "harness.toml").read_bytes()
+    assert _view_default_mode_raw(gw.settings()) == "autonomous_logged"
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en"))) as user:
+        await user.open("/settings")
+        await user.should_see(marker="default-mode")
+    assert (folder / "harness.toml").read_bytes() == before
+
+
+def test_save_profile_keeps_an_existing_autonomous_logged_default_mode(tmp_path: Path, store: MemoryStore) -> None:
+    gw, folder = _autonomous_gateway(tmp_path, store)
+    gw.save_profile("A Engineer", "")
+    assert _raw_default_mode(folder) == "autonomous_logged"
+    assert runs.load_config(folder / "harness.toml").engine.default_mode == "autonomous_logged"
+    assert gw.profile().name == "A Engineer"

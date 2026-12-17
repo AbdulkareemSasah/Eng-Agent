@@ -52,8 +52,10 @@ from collections.abc import Callable
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
+import pytest
 from eng_contract.kinds.basis import DesignBasis
 from eng_contract.kinds.issues import ModelCheck
 from eng_contract.kinds.verdicts import VerdictSet
@@ -69,6 +71,8 @@ from eng_ui import harness_link
 from eng_ui.engineering import Actor, ChangeKind, CheckStatus, DriftRow, GateKind, LimitRow, Severity, SourceKind
 from eng_ui.gateway import GatewayError, PermissionMode, RunDetail, RunState
 from eng_ui.harness_link import LinkedGateway
+from eng_ui.i18n import LABELS, LANGS
+from eng_ui.screens import run_engineering, run_view
 
 ENGINEER = "Test Engineer"
 TIMEOUT_S = 30.0
@@ -150,6 +154,23 @@ def _translation(name: str, method: str) -> Any:
     if found is None:
         raise GatewayError(f"{method}: not linked to the harness yet")
     return found
+
+
+_MISSING_FIELD: object = object()
+
+
+def _screen_function(module: object, name: str) -> Any:
+    """A pure screen helper the implementer creates, reached by name so this file type-checks before it exists."""
+    found = getattr(module, name, None)
+    assert found is not None, f"{name} is missing from {getattr(module, '__name__', module)}"
+    return found
+
+
+def _field(row: object, name: str) -> Any:
+    """A view field the implementer creates, reached by name so this file type-checks before it exists."""
+    value = getattr(row, name, _MISSING_FIELD)
+    assert value is not _MISSING_FIELD, f"{type(row).__name__}.{name} is missing"
+    return value
 
 
 def _calc_parts(calc_id: str, version: int = 1) -> dict[str, Any]:
@@ -876,3 +897,97 @@ def test_footing_schedule_rows_keep_the_design_row_values() -> None:
         assert row.source == design.source
         assert row.concrete == ""
         assert row.at_bound is (design.plan_at_max or design.depth_at_max)
+
+
+# ---- ratio colour band, a trace with no status, and the run's own harness mode -------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("ratio", "status", "ratio_limit", "expected"),
+    [
+        (0.5, None, 1.0, "idle"),  # no status given: no colour, whatever the ratio
+        (1.5, None, 1.0, "idle"),
+        (None, None, None, "idle"),
+        (1.2, CheckStatus.FAILED, 1.0, "error"),  # error only for a failed status
+        (0.5, CheckStatus.FAILED, 1.0, "error"),
+        (1.2, CheckStatus.PASSED, 2.0, "ok"),  # a pass above 1.0 against a higher limit is not red
+        (5.0, CheckStatus.PASSED, 1.0, "warn"),  # a pass is never red, however high the ratio
+        (run_engineering.NEAR_LIMIT, CheckStatus.PASSED, 1.0, "warn"),  # the near band starts at the limit
+        (0.5, CheckStatus.PASSED, 1.0, "ok"),
+        (run_engineering.NEAR_LIMIT * 2.0, CheckStatus.PASSED, 2.0, "warn"),
+        (1.0, CheckStatus.PASSED, 2.0, "ok"),
+        (0.9, CheckStatus.NEEDS_ENGINEER, 1.0, "warn"),
+        (0.5, CheckStatus.NEEDS_ENGINEER, 1.0, "ok"),
+        (1.5, CheckStatus.NOT_APPLICABLE, None, "ok"),  # no limit given: the near band never applies
+        (None, CheckStatus.PASSED, 1.0, "ok"),
+        (1.5, CheckStatus.PASSED, None, "ok"),
+    ],
+)
+def test_ratio_band_colours_by_status_and_near_limit(
+    ratio: float | None, status: CheckStatus | None, ratio_limit: float | None, expected: str
+) -> None:
+    band = _screen_function(run_engineering, "ratio_band")
+    assert band(ratio, status, ratio_limit) == expected
+
+
+def test_verdicts_copy_the_payloads_ratio_limit() -> None:
+    payload = _verdict_set()
+    shown = _translation("_verdicts", "run_engineering")(payload)
+    assert len(shown) == len(payload.verdicts)
+    for row, source_row in zip(shown, payload.verdicts, strict=True):
+        assert _field(row, "ratio_limit") == source_row.ratio_limit
+    # A payload verdict carrying no limit at all (built past validation, as a future payload shape may):
+    # the copied field is then None, never a worked-out 1.0.
+    without_limit = payload.verdicts[0].model_copy(update={"ratio_limit": None})
+    variant = payload.model_copy(update={"verdicts": [without_limit, *payload.verdicts[1:]]})
+    shown_without = _translation("_verdicts", "run_engineering")(variant)
+    assert _field(shown_without[0], "ratio_limit") is None
+    assert _field(shown_without[1], "ratio_limit") == payload.verdicts[1].ratio_limit
+
+
+def test_a_trace_with_no_status_is_listed_with_no_status() -> None:
+    payload = _verdict_set()
+    data: dict[str, Any] = payload.model_dump(mode="json")
+    traces_data = data["traces"]
+    assert isinstance(traces_data, list)
+    first_trace = traces_data[0]
+    assert isinstance(first_trace, dict)
+    first_trace["status"] = None  # the contract Trace allows no status (status: VerdictStatus | None)
+    without_status = VerdictSet.model_validate(data)
+    assert without_status.traces[0].status is None
+    shown = _translation("_traces", "run_engineering")(without_status)
+    assert [row.trace_id for row in shown] == [f"#/traces/{index}" for index in range(len(without_status.traces))]
+    assert [row.check_id for row in shown] == [trace.calc_id for trace in without_status.traces]
+    assert shown[0].status is None  # listed, never dropped, and never given a status of our own
+    for lang in LANGS:
+        assert LABELS["cstatus.absent"][lang]  # the trace view shows this where no status was given
+    assert LABELS["cstatus.absent"]["en"] == "not given by the harness"
+
+
+def _journal_mode(environ: dict[str, str], run_id: str) -> str:
+    """The permission mode as the journal header of `run_id` writes it (the oracle for `harness_mode`)."""
+    with closing(runs.open_journal(runs.open_workspace(environ), run_id)) as journal:
+        return journal.run().mode
+
+
+def test_a_run_started_normally_carries_the_journals_harness_mode(tmp_path: Path) -> None:
+    gw, environ, run_id = _finished_kit_run(tmp_path, ["approval", "data", "sign_off"])
+    detail = gw.run(run_id)
+    assert detail is not None
+    harness_mode = _field(detail, "harness_mode")
+    assert isinstance(harness_mode, str)
+    assert harness_mode == _journal_mode(environ, run_id)
+
+
+def test_mode_label_names_autonomous_logged_by_its_own_name() -> None:
+    label_for = _screen_function(run_view, "mode_label_key")
+    autonomous = SimpleNamespace(mode=PermissionMode.PRODUCTION, harness_mode="autonomous_logged")
+    assert label_for(autonomous) == "mode.autonomous_logged"
+    ordinary = SimpleNamespace(mode=PermissionMode.TRIAL, harness_mode="work_on_copy")
+    assert label_for(ordinary) == "mode.trial"
+    production = SimpleNamespace(mode=PermissionMode.PRODUCTION, harness_mode="approve_each_write")
+    assert label_for(production) == "mode.production"
+    unnamed = SimpleNamespace(mode=PermissionMode.DRY_RUN, harness_mode="")
+    assert label_for(unnamed) == "mode.dry_run"
+    for lang in LANGS:
+        assert LABELS["mode.autonomous_logged"][lang]
