@@ -71,7 +71,9 @@ class WorkflowOption:
     server: str
     note: str = ""
     templates: tuple[str, ...] = ()  # every template that fits this workflow
-    description: str = ""
+    description: str = ""  # the workflow's one-line purpose as the harness gives it
+    title_ar: str = ""  # the title and purpose in Arabic when the harness gives them; "" means none was given
+    description_ar: str = ""
 
 
 @dataclass(frozen=True)

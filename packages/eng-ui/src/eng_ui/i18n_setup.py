@@ -381,9 +381,26 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "settings.recent": _l("المفتوحة مؤخرًا", "Recent"),
     "settings.setup": _l("التجهيز", "Setup"),
     # ---- run setup ----------------------------------------------------------------------------------------------
-    "setup.step_workflow": _l("1. سير العمل", "1. Workflow"),
-    "setup.step_basis": _l("2. أساس التصميم", "2. Design basis"),
-    "setup.step_model": _l("3. الملف ووضع الإذن", "3. File and permission mode"),
+    "setup.step_what": _l("1. ما العمل", "1. What to do"),
+    "setup.step_what_hint": _l("سير العمل كما يعرّفه المحرك", "The workflows as the harness declares them"),
+    "setup.step_model": _l("2. على أي نموذج", "2. On which model"),
+    "setup.step_basis": _l("3. أساس التصميم", "3. The design basis"),
+    "setup.step_write": _l("4. كيف يكتب", "4. How it may write"),
+    "setup.step_start": _l("5. جاهز للبدء", "5. Ready to start"),
+    "setup.needs": _l("يحتاج", "Needs"),
+    "setup.needs_none": _l("لم يسمِّ المحرك برنامجًا", "The harness names no program"),
+    "setup.no_workflows": _l("لا يقدّم المحرك أي سير عمل", "The harness offers no workflow"),
+    "setup.no_basis": _l("لا يأخذ سير العمل هذا أساس تصميم", "This workflow takes no design basis"),
+    "setup.mode_plain.dry_run": _l("تشغيل دون كتابة", "Dry run, writes nothing"),
+    "setup.mode_plain.trial": _l("تجربة على نسخة من الملف", "Trial on a copy of the file"),
+    "setup.mode_plain.production": _l(
+        "إنتاج: يكتب في الملف بعد موافقتك على كل كتابة", "Production: writes to the file after you approve each write"
+    ),
+    "setup.not_available": _l("غير متاح", "Not available"),
+    "setup.dry_run_why": _l(
+        "التشغيل دون كتابة غير متاح: كل أوضاع المحرك تكتب، على نسخة أو في الملف بعد موافقتك",
+        "Dry run is not available: every mode of the harness writes, to a copy or to the file after your approval",
+    ),
     "setup.template": _l("القالب", "Template"),
     "setup.template_hint": _l("آخر قالب استعملته يأتي أولًا", "The template you used last comes first"),
     "setup.basis_hint": _l(
