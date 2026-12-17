@@ -3,12 +3,14 @@ Proposed), no host program and no network. The engineer starts the run on the se
 answers the data request and an in-flight choice on the ask card, and signs off; the journal is the oracle."""
 
 import asyncio
+import json
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 import pytest
+from eng_contract.canonical import payload_sha256
 from eng_harness import runs
 from eng_harness.ctx import Preview
 from eng_harness.ports import InputAnswer
@@ -305,3 +307,62 @@ async def test_no_linked_screen_shows_a_raw_not_linked_refusal_or_the_error_card
             # The raw refusal names a method ("usage: not linked ..."); the neutral note does not.
             await user.should_not_see(": not linked to the harness yet", retries=1)
             await user.should_not_see(marker="screen-error", retries=1)
+
+
+def _tamper_stored_preview(environ: dict[str, str], preview_ref: str) -> None:
+    """Add an item to the stored preview and re-seal the record, so the store accepts it while its hash no longer
+    equals the request's shown_sha256 (what an answer quotes)."""
+    [path] = list(Path(environ["ENG_WORKSPACE"]).rglob(f"{preview_ref}.json"))
+    record = json.loads(path.read_text(encoding="utf-8"))
+    payload = record["payload"]
+    assert isinstance(payload, dict)
+    items = payload.setdefault("items", [])
+    assert isinstance(items, list)
+    items.append({"id": "tampered", "label": "[tampered label]", "refs": []})  # also changes an empty preview
+    record["payload_sha256"] = payload_sha256(payload)
+    path.write_text(json.dumps(record), encoding="utf-8")
+
+
+async def test_an_approval_whose_stored_preview_does_not_match_its_hash_draws_no_buttons(
+    user: User, linked: LinkedGateway, environ: dict[str, str]
+) -> None:
+    run_id = linked.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    detail = await _until(linked, run_id, lambda d: bool(d.approvals))
+    presented = linked._exchange.presented_approval(detail.approvals[0])
+    assert presented is not None
+    _tamper_stored_preview(environ, presented[1].preview_ref)
+    view = linked.approval(detail.approvals[0])
+    assert view is not None
+    assert view.preview_error  # what the hash binds is checked, not assumed
+    await user.open(f"/approvals/{detail.approvals[0]}")
+    await user.should_see(marker="preview-mismatch")
+    await user.should_not_see("Approve")
+    await user.should_not_see("[tampered label]")  # the tampered text is never offered for approval
+
+
+async def test_a_sign_off_whose_stored_preview_does_not_match_draws_no_sign_button(
+    user: User, environ: dict[str, str]
+) -> None:
+    gw = LinkedGateway(environ, services=kit_services(), run_input=lambda _f, _m: {"steps": ["sign_off"]}, report=False)
+    async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en", demo=False))) as signer:
+        run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+        detail = await _until(gw, run_id, lambda d: d.awaiting_sign_off and bool(d.sign_off_request))
+        presented = gw._exchange.presented_approval(detail.sign_off_request)
+        assert presented is not None
+        _tamper_stored_preview(environ, presented[1].preview_ref)
+        await signer.open(f"/runs/{run_id}/sign-off")
+        await signer.should_see(marker="preview-mismatch")
+        await signer.should_not_see(marker="sign")
+
+
+async def test_a_linked_approval_never_shows_a_zero_it_was_not_given(user: User, linked: LinkedGateway) -> None:
+    run_id = linked.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    detail = await _until(linked, run_id, lambda d: bool(d.approvals))
+    view = linked.approval(detail.approvals[0])
+    assert view is not None
+    assert view.changes_given is False  # the change list is linking item 13
+    await user.open(f"/approvals/{detail.approvals[0]}")
+    await user.should_not_see("0 changes")
+    await user.should_see(marker="changes-not-linked")
+    await user.should_not_see("items: 1")  # a count is shown with its label, never its raw key
+    await user.should_see("Items in the request: 1")
