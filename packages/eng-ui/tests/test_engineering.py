@@ -270,16 +270,13 @@ async def test_run_tabs_show_the_engineering(user: User) -> None:
     await user.should_see(marker="results-drifts")
     await user.should_see(marker="host-messages")
     await _tab(user, "programs")
-    await user.should_see(marker="programs-flow")
-    await user.should_see(marker="revisions")
+    await user.should_see(marker="activity-timeline")
+    await user.should_see(marker="activity-list")
+    await user.should_see(marker="tab-programs")
     await _tab(user, "agent")
-    await user.should_see(marker="handoffs")
-    await user.should_see(marker="tool-calls")
-    await user.should_see(marker="assumptions")
-    await user.should_see(marker="gates")
-    await user.should_see(marker="agent-stop")
-    await user.should_see(marker="timeline")
-    await user.should_see(marker="task-log")
+    await user.should_see(marker="tab-agent")
+    await user.should_see(marker="activity-filter-actor")
+    await user.should_see(marker="activity-filter-program")
     await _tab(user, "quantities")
     await user.should_see(marker="quantities")
     await _tab(user, "usage")
@@ -310,7 +307,8 @@ async def test_activity_shows_the_runs_audit_entries(user: User) -> None:
     await user.open("/runs/run-demo-1")
     await _tab(user, "agent")
     await user.should_see(marker="tab-audit")
-    await user.should_see(marker="run-audit")
+    await user.should_see(marker="activity-timeline")
+    await user.should_see("input requested inp-demo-1")  # an audit entry, in the one timeline
 
 
 async def test_tab_survives_a_redraw(user: User, gateway: DemoGateway) -> None:
@@ -324,15 +322,17 @@ async def test_tab_survives_a_redraw(user: User, gateway: DemoGateway) -> None:
     assert tabs.value == "activity" or getattr(tabs.value, "_props", {}).get("name") == "activity"
 
 
-async def test_handoffs_filter_by_actor(user: User) -> None:
+async def test_activity_filter_by_actor(user: User) -> None:
     await user.open("/runs/run-demo-4")
     await _tab(user, "agent")
-    total = len(user.find(marker="handoff-subtask").elements) + len(user.find(marker="handoff-result").elements)
-    _set(user, "handoff-filter", "executor")
+    total = len(user.find(marker="activity-text").elements)
+    _set(user, "activity-filter-actor", "agent")
     await _settle()
-    assert len(user.find(marker="handoff-result").elements) >= 1
-    await user.should_not_see(marker="handoff-subtask")
-    assert total >= 2
+    assert user.find(marker="activity-text").elements
+    assert len(user.find(marker="activity-text").elements) < total
+    actors = {str(e.text) for e in user.find(marker="activity-actor").elements if isinstance(e, ui.label)}
+    assert actors
+    assert all("Agent" in actor for actor in actors)
 
 
 async def test_checks_and_calculations(user: User, gateway: DemoGateway) -> None:
@@ -391,17 +391,6 @@ async def test_footing_run_shows_limits_and_alternatives(user: User) -> None:
     await _tab(user, "quantities")
     await user.should_see(marker="schedule")
     await user.should_see(marker="option-enlarge_plan")
-
-
-async def test_restore_from_the_screen(user: User, gateway: DemoGateway) -> None:
-    await user.open("/runs/run-demo-4")
-    await _tab(user, "programs")
-    user.find(marker="restore-0").click()
-    await _settle()
-    _set(user, "restore-engineer", "demo-engineer")
-    user.find(marker="restore-yes").click()
-    await _settle()
-    assert gateway.run_engineering("run-demo-4").revisions[-1].role is RevisionRole.RESTORED
 
 
 async def test_model_preview_colors_by_ratio(user: User) -> None:
@@ -485,3 +474,25 @@ def test_every_engineering_label_has_both_languages() -> None:
     for key, value in ENGINEERING_LABELS.items():
         assert value["ar"], key
         assert value["en"], key
+
+
+async def test_restore_from_the_screen(user: User, gateway: DemoGateway) -> None:
+    await user.open("/runs/run-demo-4")
+    await _tab(user, "programs")
+    user.find(marker="restore-0").click()
+    await _settle()
+    _set(user, "restore-engineer", "demo-engineer")
+    user.find(marker="restore-yes").click()
+    await _settle()
+    assert gateway.run_engineering("run-demo-4").revisions[-1].role is RevisionRole.RESTORED
+
+
+async def test_handoffs_filter_by_actor(user: User) -> None:
+    await user.open("/runs/run-demo-4")
+    await _tab(user, "agent")
+    total = len(user.find(marker="handoff-subtask").elements) + len(user.find(marker="handoff-result").elements)
+    _set(user, "handoff-filter", "executor")
+    await _settle()
+    assert len(user.find(marker="handoff-result").elements) >= 1
+    await user.should_not_see(marker="handoff-subtask")
+    assert total >= 2

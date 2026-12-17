@@ -291,6 +291,13 @@ the owner may reverse it.
   set (the build check, doctor and the probe filter the live list by the merged profile), so a section
   that declares a new tool matches only its `tool_fingerprint_pin` until one is pinned from the live
   list; on `/connectors` only a generic server's card shows the declared tools and the declaration form.
+- Lane 15 (the live run page): polling stops when the run ends or is paused, and Resume pressed on the run page
+  starts it again; a run that is running or waiting on the engineer keeps polling, so a new request appears
+  without a reload.
+- Lane 15 (the current step): the elapsed time counts up from the step's journaled start only (its
+  `step_started` time, copied from the journal); when that time is not known, no elapsed time is shown.
+- Lane 15 (the Activity tab): one timeline merges the run's tool calls, program messages and audit entries,
+  newest first, each in words; the raw arguments, result JSON and ids stay behind a Details expander per entry.
 
 ## Trying the linked app
 

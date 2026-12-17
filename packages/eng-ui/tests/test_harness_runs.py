@@ -260,3 +260,21 @@ def test_each_step_carries_the_workflow_title_in_both_languages_copied_from_the_
     assert step_name(ar, english_only) == "Approve"  # the other language before the identifier
     untitled = StepView("s2", "some_tool", approve.state)
     assert step_name(en, untitled) == "some_tool"
+
+
+def test_propose_run_and_last_run_come_from_the_harness(tmp_path: Path) -> None:
+    """Lane 22: with no language model set up the harness says so and asks every question with its suggestions; after
+    a run, the last run is read from its journal and offered first."""
+    gw, _ = _gateway(tmp_path, [])
+    proposal = gw.propose_run("test the kit", {})
+    assert proposal.by_model is False
+    assert "no language model" in proposal.model_note
+    assert [q.key for q in proposal.questions] == ["workflow", "model_file", "basis", "mode"]  # no model: all four
+    assert gw.last_run() is None
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
+    last = gw.last_run()
+    assert last is not None
+    assert (last.run_id, last.workflow_id, last.mode) == (run_id, KIT_WORKFLOW, PermissionMode.TRIAL)
+    first = gw.propose_run("again", {}).questions[0].suggestions[0]
+    assert (first.value, first.source) == (KIT_WORKFLOW, "last run")

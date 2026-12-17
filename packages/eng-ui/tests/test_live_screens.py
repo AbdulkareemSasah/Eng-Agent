@@ -5,6 +5,7 @@ import asyncio
 import re
 import zlib
 from collections.abc import Callable, MutableMapping
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -24,6 +25,7 @@ from eng_ui.gateway import (
     NoticeKind,
     PermissionMode,
     PreviewKind,
+    RunDetail,
     RunState,
     StepState,
     TaskState,
@@ -470,3 +472,113 @@ def test_arabic_labels_cover_round_four(ctx: UiContext) -> None:
     ctx.lang = "ar"
     for key in ("ask.suggested", "run.goal", "task.running", "thought.thought", "preview.changed", "results.title"):
         assert ctx.tr(key) != key
+
+
+# ---- lane 15: polling, the current step, the pause hint -------------------------------------------------------------
+
+
+def _counting_runs(gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
+    calls = {"n": 0}
+    original = gateway.run
+
+    def counting(run_id: str) -> RunDetail | None:
+        calls["n"] += 1
+        return original(run_id)
+
+    monkeypatch.setattr(gateway, "run", counting)
+    return calls
+
+
+async def test_polling_stops_for_an_ended_run(
+    user: User, gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _counting_runs(gateway, monkeypatch)
+    await user.open("/runs/run-demo-4")  # done
+    await _settle()
+    before = calls["n"]
+    await asyncio.sleep(2.2)
+    assert calls["n"] == before
+
+
+async def test_polling_continues_for_a_waiting_run(
+    user: User, gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _counting_runs(gateway, monkeypatch)
+    await user.open("/runs/run-demo-1")  # waiting on the engineer: still live
+    await _settle()
+    before = calls["n"]
+    await asyncio.sleep(2.2)
+    assert calls["n"] > before
+
+
+async def test_a_new_request_appears_as_the_waiting_card_on_the_next_tick(
+    user: User, gateway: DemoGateway, start: Callable[..., str]
+) -> None:
+    run_id = start(gateway, PermissionMode.DRY_RUN)
+    await user.open(f"/runs/{run_id}")
+    await user.should_not_see(marker=f"waiting-input-inp-{run_id}")
+    _until_waiting(gateway, run_id)  # the request opens outside the page; no reload happens
+    await asyncio.sleep(2.5)
+    await _settle()
+    await user.should_see(marker=f"waiting-input-inp-{run_id}")
+
+
+async def test_the_current_step_is_marked_and_counts_up(
+    user: User, gateway: DemoGateway, start: Callable[..., str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(demo, "LIVE_SECONDS", 3600.0)  # the demo run does not move on by itself here
+    run_id = start(gateway, PermissionMode.DRY_RUN)
+    await user.open(f"/runs/{run_id}")
+    current = user.find(marker="step-current").elements
+    assert len(current) == 1
+    assert "eng-step-current" in current.pop().classes
+    await user.should_see(marker="step-elapsed")
+
+    def elapsed_text() -> str:
+        label = user.find(marker="step-elapsed").elements.pop()
+        assert isinstance(label, ui.label)
+        assert re.search(r"\d", label.text) is not None
+        return str(label.text)
+
+    before = elapsed_text()
+    for _ in range(50):  # the label ticks once a second; a loaded machine may be late, so wait up to 5 s
+        await asyncio.sleep(0.1)
+        if elapsed_text() != before:
+            break
+    assert elapsed_text() != before
+
+
+async def test_no_elapsed_label_without_a_journaled_start(
+    user: User, gateway: DemoGateway, start: Callable[..., str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(demo, "LIVE_SECONDS", 3600.0)
+    run_id = start(gateway, PermissionMode.DRY_RUN)
+    original = gateway.run
+
+    def unstamped(one_id: str) -> RunDetail | None:
+        detail = original(one_id)
+        if detail is None:
+            return None
+        return replace(detail, steps=tuple(replace(s, started_at=None) for s in detail.steps))
+
+    monkeypatch.setattr(gateway, "run", unstamped)
+    await user.open(f"/runs/{run_id}")
+    assert len(user.find(marker="step-current").elements) == 1
+    await user.should_not_see(marker="step-elapsed")
+
+
+async def test_the_pause_hint_sits_next_to_pause(user: User) -> None:
+    await user.open("/runs/run-demo-1")
+    await user.should_see(marker="run-pause-hint")
+    await user.should_see(
+        "Pause stops the run at its next safe point: the step that is running finishes, "
+        "nothing is undone, and Resume continues from there."
+    )
+
+
+def test_the_pause_hint_in_both_languages(ctx: UiContext) -> None:
+    ctx.lang = "en"
+    assert ctx.tr("run.pause_hint").startswith("Pause stops the run at its next safe point")
+    ctx.lang = "ar"
+    assert ctx.tr("run.pause_hint") != "run.pause_hint"
+    assert "تشغيل" in ctx.tr("run.pause_hint")

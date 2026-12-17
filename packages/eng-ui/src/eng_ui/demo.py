@@ -354,6 +354,7 @@ class DemoGateway(DemoSystem):
                 result="demo: model read",
                 thoughts=_thoughts("Read model"),
                 server="etabs_mcp",
+                started_at=self._now - timedelta(minutes=12),
             ),
             StepView(
                 "s2",
@@ -375,6 +376,7 @@ class DemoGateway(DemoSystem):
                     ),
                     Thought(ThoughtKind.DECISION, "demo: 4 changes planned, decided by rule", ms=300),
                 ),
+                started_at=self._now - timedelta(minutes=11),
             ),
             StepView(
                 "s3",
@@ -391,8 +393,16 @@ class DemoGateway(DemoSystem):
                     Thought(ThoughtKind.DECISION, "demo: ask the engineer to approve before writing", ms=5900),
                 ),
                 server="etabs_mcp",
+                started_at=self._now - timedelta(minutes=8),
             ),
-            StepView("s4", "Approval", StepState.WAITING, DecisionTier.ENGINEER, inputs=("res_demo_dry_run",)),
+            StepView(
+                "s4",
+                "Approval",
+                StepState.WAITING,
+                DecisionTier.ENGINEER,
+                inputs=("res_demo_dry_run",),
+                started_at=self._now - timedelta(minutes=7),
+            ),
             *(StepView(f"s{i}", t, StepState.PENDING) for i, t in enumerate(_STEP_TITLES[4:], 5)),
         )
         self._details[summary.run_id] = RunDetail(
@@ -497,6 +507,7 @@ class DemoGateway(DemoSystem):
                 inputs=(f"res_demo_{i - 1}",) if i > 1 else (),
                 result=f"demo: {t.lower()} done",
                 checks=checks if t == "Check" else (),
+                started_at=self._now - timedelta(days=1) + timedelta(minutes=2 * i),
             )
             for i, t in enumerate(_DESIGN_TITLES, 1)
         )
@@ -515,7 +526,15 @@ class DemoGateway(DemoSystem):
             "demo-model.FDB",
         )
         steps = (
-            StepView("s1", "Read model", StepState.DONE, DecisionTier.RULE, 3.0, result="demo: model read"),
+            StepView(
+                "s1",
+                "Read model",
+                StepState.DONE,
+                DecisionTier.RULE,
+                3.0,
+                result="demo: model read",
+                started_at=self._now - timedelta(hours=2),
+            ),
             StepView(
                 "s2",
                 "Read reactions",
@@ -524,6 +543,7 @@ class DemoGateway(DemoSystem):
                 1.0,
                 "demo: the host did not answer",
                 inputs=("res_demo_model",),
+                started_at=self._now - timedelta(hours=2) + timedelta(minutes=4),
             ),
             *(StepView(f"s{i}", t, StepState.PENDING) for i, t in enumerate(_STEP_TITLES[2:], 3)),
         )
@@ -540,7 +560,15 @@ class DemoGateway(DemoSystem):
             "demo-model.EDB",
         )
         steps = tuple(
-            StepView(f"s{i}", t, StepState.DONE, DecisionTier.RULE, 2.0, result="demo: done")
+            StepView(
+                f"s{i}",
+                t,
+                StepState.DONE,
+                DecisionTier.RULE,
+                2.0,
+                result="demo: done",
+                started_at=self._now - timedelta(days=3) + timedelta(minutes=2 * i),
+            )
             for i, t in enumerate(_STEP_TITLES, 1)
         )
         self._details[summary.run_id] = RunDetail(
@@ -564,10 +592,32 @@ class DemoGateway(DemoSystem):
             pending=1,
         )
         steps = (
-            *(StepView(f"s{i}", t, StepState.DONE, DecisionTier.RULE, 2.0) for i, t in enumerate(_STEP_TITLES[:3], 1)),
-            StepView("s4", "Approval", StepState.DONE, DecisionTier.ENGINEER, 30.0),
+            *(
+                StepView(
+                    f"s{i}",
+                    t,
+                    StepState.DONE,
+                    DecisionTier.RULE,
+                    2.0,
+                    started_at=self._now - timedelta(hours=5) + timedelta(minutes=2 * i),
+                )
+                for i, t in enumerate(_STEP_TITLES[:3], 1)
+            ),
             StepView(
-                "s5", "Apply", StepState.WAITING, DecisionTier.RULE, detail="demo: the run stopped during the write"
+                "s4",
+                "Approval",
+                StepState.DONE,
+                DecisionTier.ENGINEER,
+                30.0,
+                started_at=self._now - timedelta(hours=5) + timedelta(minutes=8),
+            ),
+            StepView(
+                "s5",
+                "Apply",
+                StepState.WAITING,
+                DecisionTier.RULE,
+                detail="demo: the run stopped during the write",
+                started_at=self._now - timedelta(hours=5) + timedelta(minutes=9),
             ),
             *(StepView(f"s{i}", t, StepState.PENDING) for i, t in enumerate(_STEP_TITLES[5:], 6)),
         )
@@ -595,6 +645,7 @@ class DemoGateway(DemoSystem):
                 DecisionTier.ENGINEER if t == "Fix" else DecisionTier.RULE,
                 2.0,
                 server="safe" if t == "SAFE cross-check" else "" if t == "Report" else "etabs_mcp",
+                started_at=start + timedelta(minutes=2 * i),
             )
             for i, t in enumerate(_FOOTING_TITLES, 1)
         )
@@ -764,7 +815,9 @@ class DemoGateway(DemoSystem):
             run_id, workflow.workflow_id, f"{workflow.title} (demo)", RunState.RUNNING, self._now, model_file.strip()
         )
         steps = tuple(
-            StepView(f"s{i}", t, StepState.RUNNING if i == 1 else StepState.PENDING)
+            StepView(
+                f"s{i}", t, StepState.RUNNING if i == 1 else StepState.PENDING, started_at=self._now if i == 1 else None
+            )
             for i, t in enumerate(_STEP_TITLES, 1)
         )
         goal = f"demo: {workflow.description[:1].lower()}{workflow.description[1:]} on {model_file.strip()}"
@@ -891,10 +944,12 @@ class DemoGateway(DemoSystem):
                     ),
                 )
                 inputs = (*inputs, request)
-                steps[current + 1] = replace(nxt, state=StepState.WAITING, tier=DecisionTier.ENGINEER)
+                steps[current + 1] = replace(
+                    nxt, state=StepState.WAITING, tier=DecisionTier.ENGINEER, started_at=self._now
+                )
                 self._log(run_id, "journal", "event", f"input requested {request}")
             else:
-                steps[current + 1] = replace(nxt, state=StepState.RUNNING)
+                steps[current + 1] = replace(nxt, state=StepState.RUNNING, started_at=self._now)
         self._details[run_id] = replace(d, steps=tuple(steps), tasks=_tasks(steps), inputs=inputs)
         self._refresh_pending(run_id)
         state = self._details[run_id].summary.state
