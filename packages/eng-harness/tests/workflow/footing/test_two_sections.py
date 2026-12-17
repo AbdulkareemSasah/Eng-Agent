@@ -38,6 +38,7 @@ from eng_harness.ports import ApprovalRequest, HostLease, InputAnswer, InputRequ
 from eng_harness.servers import servers_config
 from eng_harness.servers._platform import platform_inspector, platform_launcher
 from eng_harness.servers._procinfo import ProcessIdentity
+from workflow._interpreters import second_interpreter
 from workflow.adapters.test_etabs_session_ops import FAKE_HOST_PID
 from workflow.adapters.test_etabs_state import _joint, _seed_kinds
 from workflow.footing.conftest import Stand, etabs_stand
@@ -208,10 +209,11 @@ def _safe_seed() -> dict[str, Any]:
 def _harness_toml(tmp_path: Path, etabs_control: Path, safe_control: Path) -> Path:
     """A real `harness.toml` with the etabs-mcp (attach) and safe-mcp (launch) sections of this run.
 
-    The two sections run under two different commands (`pythonw.exe` for ETABS, `python.exe` for SAFE):
-    the configuration allows one build pin per executable, and the two adapters pin different builds.
+    The two sections run under two different commands (the differently named sibling from
+    `second_interpreter` for ETABS, `sys.executable` for SAFE): the configuration allows one build pin
+    per executable, and the two adapters pin different builds.
     """
-    pythonw = Path(sys.executable).with_name("pythonw.exe")
+    second = second_interpreter()
     etabs_args = _arr(
         [
             str(FAKE_ETABS),
@@ -252,7 +254,7 @@ def _harness_toml(tmp_path: Path, etabs_control: Path, safe_control: Path) -> Pa
     text = f"""
 [servers.etabs_mcp]
 adapter = "etabs-mcp"
-command = {_q(str(pythonw))}
+command = {_q(str(second))}
 args = {etabs_args}
 env = {{ETABS_MCP_FAKE_CONTROL = {_q(str(etabs_control))}}}
 audit_log = false
