@@ -15,7 +15,7 @@ from collections.abc import Callable, Sequence
 from functools import partial
 from pathlib import Path
 
-from nicegui import ui
+from nicegui import run, ui
 from nicegui.events import UploadEventArguments
 
 from eng_ui.context import UiContext
@@ -81,19 +81,29 @@ def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
             thread()
         _composer(ctx, state, changed)
 
-    def poll() -> None:
+    async def poll() -> None:
+        """Reads the run off the event loop and redraws only when something the thread shows moved (its state, what
+        waits, the steps done), with the run's reply fetched first; a half-typed answer is never wiped by a tick."""
         current = ctx.conversations.get(state["id"]) if state["id"] else None
         if current is None or not current.run_id:
             return
-        detail = _safe(lambda: ctx.gateway.run(current.run_id))
+        try:
+            detail = await run.io_bound(ctx.gateway.run, current.run_id)
+        except GatewayError:
+            return
         if detail is None:
             return
-        seen = (detail.summary.state.value, detail.summary.pending)
-        if detail.summary.state in LIVE or seen != last_seen.get("run"):
-            last_seen["run"] = seen
+        done = sum(1 for st in detail.steps if st.state.value in ("done", "skipped"))
+        seen = (detail.summary.state.value, detail.summary.pending, done)
+        if seen == last_seen.get("run"):
+            return
+        first = "run" not in last_seen
+        last_seen["run"] = seen
+        if not first:
+            await run.io_bound(_prefetch, ctx, current.conversation_id)
             changed()
 
-    last_seen: dict[str, tuple[str, int]] = {}
+    last_seen: dict[str, tuple[str, int, int]] = {}
     ui.timer(POLL_S, poll)
 
 
@@ -120,8 +130,13 @@ def _interrupted_line(ctx: UiContext) -> None:
 
 def _model_key_line(ctx: UiContext) -> None:
     """One line when no language model reads the messages yet, with the way to add the key."""
-    proposal = _safe(lambda: ctx.gateway.propose_run("", {}))
-    if proposal is not None and proposal.by_model:
+    key: ProposalKey = ("", "", ())
+    if key not in _PROPOSALS:
+        found = _safe(lambda: ctx.gateway.propose_run("", {}))
+        if found is None:
+            return
+        _PROPOSALS[key] = found
+    if _PROPOSALS[key].by_model:
         return
     with ui.row().classes("items-center gap-2 eng-small eng-muted").mark("conv-no-model"):
         ui.label(ctx.tr("conv.no_model"))
@@ -133,8 +148,7 @@ def _messages(ctx: UiContext, conv: Conversation, changed: Callable[[], object])
         name = path.replace(chr(92), "/").rsplit("/", 1)[-1]
         said = ctx.tr("agent.open_to_read_said", name=name)
         ctx.conversations.add_message(conv.conversation_id, "engineer", said)
-        _agent_turn(ctx, conv.conversation_id, said, open_models=(path,))
-        changed()
+        settle(ctx, conv.conversation_id, changed, lambda: _agent_turn(ctx, conv.conversation_id, said, (path,)))
 
     for n, m in enumerate(conv.messages):
         if m.role == "engineer":
@@ -166,7 +180,7 @@ def _missing_values(ctx: UiContext, conv: Conversation, proposal: RunProposal) -
 
 def _setup(ctx: UiContext, conv: Conversation, refresh: Callable[[], object]) -> None:
     """The app's turn before a run: what was understood, the open questions with suggestions, or the summary."""
-    proposal = _safe(lambda: ctx.gateway.propose_run(conv.request, _setup_answers(conv)))
+    proposal = _proposal(ctx, conv)
     if proposal is None:
         return
     agent_spoke = any(m.role == "app" for m in conv.messages)  # its reply already says why no model read it
@@ -192,7 +206,7 @@ def _question(ctx: UiContext, conv: Conversation, q: SetupQuestion, refresh: Cal
 
                 def pick(value: str = s.value) -> None:
                     ctx.conversations.answer(conv.conversation_id, q.key, value)
-                    refresh()
+                    settle(ctx, conv.conversation_id, refresh)
 
                 chip = ui.button(on_click=pick, color=None).props("unelevated no-caps").classes("eng-suggestion")
                 chip.mark(f"conv-s-{q.key}-{n}")
@@ -209,7 +223,7 @@ def _question(ctx: UiContext, conv: Conversation, q: SetupQuestion, refresh: Cal
                     typed = str(path.value or "").strip()
                     if typed:
                         ctx.conversations.answer(conv.conversation_id, "model_file", typed)
-                        refresh()
+                        settle(ctx, conv.conversation_id, refresh)
 
                 button(ctx.tr("conv.use"), kind="secondary", small=True, on_click=use).mark("conv-path-use")
 
@@ -256,7 +270,7 @@ def _summary(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh:
 
                 def change(k: str = key) -> None:
                     ctx.conversations.answer(conv.conversation_id, k, "")
-                    refresh()
+                    settle(ctx, conv.conversation_id, refresh)
 
                 ui.link(ctx.tr("conv.change")).classes("eng-small").on("click", change).mark(f"conv-change-{key}")
         for missing in _missing_values(ctx, conv, proposal):  # asked each run: typed by the engineer, never filled in
@@ -272,7 +286,7 @@ def _summary(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh:
                     typed = str(field.value or "").strip()
                     if typed:
                         ctx.conversations.answer(conv.conversation_id, f"basis.{name}", typed)
-                        refresh()
+                        settle(ctx, conv.conversation_id, refresh)
 
                 button(ctx.tr("conv.use"), kind="secondary", small=True, on_click=keep).mark(
                     f"conv-value-use-{missing.name}"
@@ -343,8 +357,9 @@ def _start(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh: C
 
 
 def _run(ctx: UiContext, conv: Conversation, refresh: Callable[[], object]) -> None:
-    """The run as the app's reply (lane 24's run_reply): a sentence, the activity line, what waits, the results."""
-    run_reply(ctx, conv.run_id, on_done=refresh)
+    """The run as the app's reply (lane 24's run_reply): a sentence, the activity line, what waits, the results. After
+    an answer the thread redraws once the run's new reply is fetched off the event loop."""
+    run_reply(ctx, conv.run_id, on_done=lambda: settle(ctx, conv.conversation_id, refresh))
 
 
 def _composer(ctx: UiContext, state: dict[str, str], refresh: Callable[[], object]) -> None:
@@ -357,7 +372,7 @@ def _composer(ctx: UiContext, state: dict[str, str], refresh: Callable[[], objec
             .mark("conv-input")
         )
 
-        def send() -> None:
+        async def send() -> None:
             text = str(box.value or "").strip()
             if not text:
                 return
@@ -369,7 +384,8 @@ def _composer(ctx: UiContext, state: dict[str, str], refresh: Callable[[], objec
                 state["id"] = ctx.conversations.start(text, folder).conversation_id
             else:
                 ctx.conversations.add_message(state["id"], "engineer", text)
-            _agent_turn(ctx, state["id"], text)
+            await run.io_bound(_agent_turn, ctx, state["id"], text)  # a model call: never on the event loop
+            await run.io_bound(_prefetch, ctx, state["id"])
             if new:  # the conversation gets its own address, and the side bar lists it
                 ui.navigate.to(f"/c/{state['id']}")
                 return
@@ -411,6 +427,56 @@ def _composer(ctx: UiContext, state: dict[str, str], refresh: Callable[[], objec
             send_button.classes("eng-send")
             send_button.props["aria-label"] = ctx.tr("conv.send")
             send_button.mark("conv-send")
+
+
+ProposalKey = tuple[str, str, tuple[tuple[str, str], ...]]
+_PROPOSALS: dict[ProposalKey, RunProposal] = {}  # what a message and its answers still need, kept per answer set
+
+
+def _proposal_key(conv: Conversation) -> ProposalKey:
+    return (conv.conversation_id, conv.request, tuple(sorted(_setup_answers(conv).items())))
+
+
+def _proposal(ctx: UiContext, conv: Conversation) -> RunProposal | None:
+    """The run setup proposal for this message and these answers: read once (it may call the language model), then
+    kept, so a redraw never asks the model again."""
+    key = _proposal_key(conv)
+    if key not in _PROPOSALS:
+        found = _safe(lambda: ctx.gateway.propose_run(conv.request, _setup_answers(conv)))
+        if found is None:
+            return None
+        _PROPOSALS[key] = found
+    return _PROPOSALS[key]
+
+
+def _prefetch(ctx: UiContext, conversation_id: str) -> None:
+    """In a worker thread: the slow reads the next draw needs (the run's reply, or the setup proposal), so the draw
+    on the event loop finds them ready (the harness keeps a run's reply per run state)."""
+    conv = ctx.conversations.get(conversation_id)
+    if conv is None:
+        return
+    try:
+        if conv.run_id:
+            ctx.gateway.run_summary(conv.run_id, ctx.lang)
+        elif conv.setup and _proposal_key(conv) not in _PROPOSALS:
+            _PROPOSALS[_proposal_key(conv)] = ctx.gateway.propose_run(conv.request, _setup_answers(conv))
+    except GatewayError:
+        return
+
+
+def settle(
+    ctx: UiContext, conversation_id: str, redraw: Callable[[], object], work: Callable[[], object] | None = None
+) -> None:
+    """Redraw after the slow part (an agent turn, a model-worded reply, a proposal) ran off the event loop: a long
+    model call never stalls the window's connection."""
+
+    async def later() -> None:
+        if work is not None:
+            await run.io_bound(work)
+        await run.io_bound(_prefetch, ctx, conversation_id)
+        redraw()
+
+    ui.timer(0.05, later, once=True)
 
 
 def _agent_turn(ctx: UiContext, conversation_id: str, text: str, open_models: Sequence[str] = ()) -> None:

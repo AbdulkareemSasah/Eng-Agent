@@ -384,7 +384,8 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "profile.unset": _l("بلا اسم", "No name"),
     "doctor.title": _l("فحص النظام", "System check"),
     "doctor.subtitle": _l(
-        "الخوادم والمزوّدون والبرامج ومجلد المشروع في فحص واحد", "Servers, providers, programs and the project folder at once"
+        "الخوادم والمزوّدون والبرامج ومجلد المشروع في فحص واحد",
+        "Servers, providers, programs and the project folder at once",
     ),
     "doctor.run": _l("تشغيل الفحص", "Run the check"),
     "doctor.empty": _l("لم يُشغّل الفحص بعد", "The check has not run yet"),
