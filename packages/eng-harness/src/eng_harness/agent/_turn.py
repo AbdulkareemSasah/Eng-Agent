@@ -678,12 +678,22 @@ def _said(english: str, *, arabic: bool) -> str:
     return _ARABIC_SAID.get(english, english) if arabic else english
 
 
-_LEVELS_AR = {"index": "فهرس", "summary": "ملخّص", "full": "كامل", "image": "صورة", "model state": "حالة النموذج"}
+_LEVELS_AR = {
+    "index": "فهرس",
+    "summary": "ملخّص",
+    "full": "كامل",
+    "image": "صورة",
+    "model state": "حالة النموذج",
+    "journal": "السجل",
+    "results": "النتائج",
+}
 _SOURCE_FORMS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"file (?P<path>.+) part (?P<part>.+)"), "الملف {path}، جزء {part}"),
     (re.compile(r"file (?P<path>.+) (?P<level>index|summary|full|image)"), "الملف {path}، {level}"),
     (re.compile(r"model (?P<path>.+) state"), "النموذج {path}، حالة النموذج"),
     (re.compile(r"engineer, turn (?P<turn>\d+)"), "المهندس، الرسالة {turn}"),
+    (re.compile(r"run (?P<run>\S+) journal"), "التشغيل {run}، السجل"),
+    (re.compile(r"run (?P<run>\S+) result (?P<step>.+)"), "التشغيل {run}، نتيجة {step}"),
     (re.compile(r"run (?P<run>\S+)(?P<rest>.*)"), "التشغيل {run}{rest}"),
 )
 
