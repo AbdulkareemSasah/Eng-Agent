@@ -149,6 +149,7 @@ from eng_ui.gateway import (
     ServerStatus,
     ServerTool,
     SettingsView,
+    SetupQuestion,
     SetupState,
     ShownItem,
     StepState,
@@ -159,10 +160,10 @@ from eng_ui.gateway import (
 )
 from eng_ui.gateway import Check as SignOffCheck
 from eng_ui.gateway import StepView as ScreenStep
+from eng_ui.gateway import Suggestion as SetupSuggestion
 from eng_ui.gateway import Verdict as CheckVerdict
 from eng_ui.not_linked import NotLinkedGateway
 from eng_ui.projects import ProjectFile, ProjectView
-from eng_ui.proposals import fixed_proposal, model_files_in
 from eng_ui.skills import NAME, SKILL_FILE, SkillLoad, SkillRole, SkillSourceKind, SkillView, parse, read_text
 from eng_ui.version import app_version
 
@@ -3160,23 +3161,53 @@ class LinkedGateway(NotLinkedGateway):
         return self._started(run_id, workspace, config, work)
 
     def propose_run(self, text: str, answers: Mapping[str, str]) -> RunProposal:
-        """The app's fixed questions over this project's model files; lane 22 replaces it with the harness's
-        language-model reading (runs.propose_run_setup) and the project's last run."""
+        """The harness's reading of the message (runs.propose_run_setup, lane 22): the workflow and the questions
+        still unanswered, each with suggestions from the project folder, the last run, the template and a trial; the
+        language-model role reads the message when one is set up, else the questions are asked in full."""
         project = self.active_project()
-        files = [f.path for f in project.models()] if project is not None else []
-        if project is not None:
-            files += [f for f in model_files_in(project.folder) if f not in files]
-        return fixed_proposal(
-            answers,
-            workflows=self.workflows(),
-            model_files=files,
-            last=self.last_run(answers.get("workflow", "")),
-            modes=self.run_modes(),
-            model_note="the language-model reading is not linked yet",
+        try:
+            workspace = runs.open_workspace(self._environ)
+            proposal = runs.propose_run_setup(
+                self._services, self._harness_config(), workspace, text, dict(answers),
+                project_folder=Path(project.folder) if project is not None else None,
+            )  # fmt: skip
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        return RunProposal(
+            understood=proposal.understood,
+            workflow_id=proposal.workflow,
+            template_id=proposal.template,
+            questions=tuple(
+                SetupQuestion(
+                    key=q.key,
+                    prompt=q.prompt,
+                    suggestions=tuple(SetupSuggestion(s.value, s.label, s.source) for s in q.suggestions),
+                    answer=q.answer,
+                )
+                for q in proposal.questions
+                if not q.answer  # the screen asks only what is still unknown
+            ),
+            by_model=proposal.by_model,
+            model_note=proposal.note,
         )
 
     def last_run(self, workflow_id: str = "") -> LastRun | None:
-        return None  # the harness's last-run read is lane 22's (runs.last_run_settings)
+        """This project's last run of `workflow_id` (any workflow when empty), read from its journal."""
+        try:
+            last = runs.last_run_settings(self._services, runs.open_workspace(self._environ), workflow_id)
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        if last is None:
+            return None
+        return LastRun(
+            run_id=last.run_id,
+            workflow_id=last.workflow,
+            template_id=last.template,
+            model_file=last.model_file,
+            mode=PermissionMode(last.mode) if last.mode in {m.value for m in PermissionMode} else None,
+            basis=dict(last.basis),
+            ended_at=_when(last.ended_at) if last.ended_at else None,
+        )
 
     def start_refusal(
         self,
