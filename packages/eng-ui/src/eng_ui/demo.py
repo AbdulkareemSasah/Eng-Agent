@@ -11,7 +11,7 @@ import hashlib
 import html
 import itertools
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
 
@@ -49,6 +49,7 @@ from eng_ui.gateway import (
     GatewayError,
     InputField,
     InputRequestView,
+    LastRun,
     LinkState,
     Notice,
     NoticeKind,
@@ -58,6 +59,7 @@ from eng_ui.gateway import (
     PreviewSummary,
     ReconcileQuestion,
     RunDetail,
+    RunProposal,
     RunServer,
     RunState,
     RunSummary,
@@ -73,6 +75,7 @@ from eng_ui.gateway import (
     WorkflowOption,
 )
 from eng_ui.projects import ProjectFile, ProjectView
+from eng_ui.proposals import fixed_proposal
 from eng_ui.skills import SkillLoad, SkillRole, SkillSourceKind, SkillView
 from eng_ui.version import app_version
 
@@ -784,6 +787,32 @@ class DemoGateway(DemoSystem):
                 raw = basis.get(v.name, v.value).strip()
                 _check_value(v.label, raw, choices=v.choices, minimum=v.minimum, maximum=v.maximum)
         return sections
+
+    def propose_run(self, text: str, answers: Mapping[str, str]) -> RunProposal:
+        """The demo reads no message: the app's fixed questions, with the demo project's model files."""
+        project = self.active_project()
+        files = [f.path for f in project.models()] if project is not None else []
+        return fixed_proposal(
+            answers,
+            workflows=self.workflows(),
+            model_files=files,
+            last=self.last_run(answers.get("workflow", "")),
+            modes=self.run_modes(),
+            model_note="demo data: no language model reads the message",
+        )
+
+    def last_run(self, workflow_id: str = "") -> LastRun | None:
+        """The newest demo run of this workflow (any workflow when none is named), as 'same as last time'."""
+        for summary in self.runs():
+            if workflow_id and summary.workflow_id != workflow_id:
+                continue
+            detail = self.run(summary.run_id)
+            if detail is None:
+                continue
+            return LastRun(
+                summary.run_id, summary.workflow_id, "", summary.model_file, detail.mode, {}, summary.started_at
+            )
+        return None
 
     def start_refusal(
         self,
