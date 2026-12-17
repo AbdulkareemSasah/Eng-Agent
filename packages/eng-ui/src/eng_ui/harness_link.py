@@ -1681,6 +1681,7 @@ class LinkedGateway(NotLinkedGateway):
         self._attached: dict[tuple[str, str], Path] = {}
         self._skills_store: _WorkspaceSkills | None = None
         self._tested: dict[str, ServerEntry] = {}  # server name -> its last test in this session
+        self._provider_tested: dict[str, ProviderView] = {}  # provider name -> its last test in this session
         self._skills_root: Path | None = None  # (request id, field) -> the file saved in the run folder
         self._read_notices: set[str] = set()  # notice ids the engineer marked read in this session
         self._notify_prefs = NotifyPrefs()  # the interface's own prefs, kept in memory until they are stored
@@ -2555,7 +2556,16 @@ class LinkedGateway(NotLinkedGateway):
             config = runs.load_providers(self._services, runs.load_config(path))
         except (runs.ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
-        return [_provider(section, self._credentials) for section in (config.decision, config.llm) if section]
+        shown = []
+        for section in (config.decision, config.llm):
+            if section is None:
+                continue
+            entry = _provider(section, self._credentials)
+            last = self._provider_tested.get(section.name)
+            if last is not None and replace(last, state=entry.state, checked_at=None, error="") == entry:
+                entry = last  # the last test this session, while the section and its key are unchanged
+            shown.append(entry)
+        return shown
 
     def provider_presets(self) -> Sequence[ProviderPreset]:
         """The ready-made providers (lane 18 P1), Anthropic first; the catalog in the harness holds them."""
@@ -3081,6 +3091,7 @@ class LinkedGateway(NotLinkedGateway):
         A ready-made provider with no saved section yet stores under its preset name (the `key_ref` its saved
         section will name), so the model list can be fetched before Save.
         """
+        self._provider_tested.pop(provider, None)  # a changed provider or key is tested again
         try:
             _, section = self._provider_section(provider)
         except GatewayError:
@@ -3102,6 +3113,7 @@ class LinkedGateway(NotLinkedGateway):
 
     def delete_key(self, provider: str) -> None:
         """Delete a provider's key from the credential store, by the `key_ref` its section names."""
+        self._provider_tested.pop(provider, None)  # a changed provider or key is tested again
         try:
             _, section = self._provider_section(provider)
         except GatewayError:
@@ -3128,6 +3140,7 @@ class LinkedGateway(NotLinkedGateway):
         (a TypeSafe provider is always the decision model); the harness holds one provider per role, so a taken role
         is refused in words. Its key is stored by `set_key` under a `key_ref` named after the provider.
         """
+        self._provider_tested.pop(draft.name.strip(), None)  # a changed provider or key is tested again
         if new:
             self._add_provider(draft)
             return
@@ -3204,6 +3217,7 @@ class LinkedGateway(NotLinkedGateway):
 
     def remove_provider(self, name: str) -> None:
         """Remove the provider section of the role that holds it; its stored key stays in the credential store."""
+        self._provider_tested.pop(name, None)  # a changed provider or key is tested again
         role, _section = self._provider_section(name)
         current = self._read_settings()
         try:
@@ -3212,6 +3226,12 @@ class LinkedGateway(NotLinkedGateway):
             raise GatewayError(str(exc)) from exc
 
     def test_provider(self, name: str) -> ProviderView:
+        """The provider's test (`_test_provider`), kept for `providers()` for the rest of this session."""
+        view = self._test_provider(name)
+        self._provider_tested[name] = view
+        return view
+
+    def _test_provider(self, name: str) -> ProviderView:
         """Make spec 0009's one synthetic request for this provider and report its status code, only when called.
 
         A ready-made provider with no saved section yet is tested by listing its models with the stored key:
@@ -3265,6 +3285,7 @@ class LinkedGateway(NotLinkedGateway):
     def assign_role(self, role: ProviderRole, provider: str) -> None:
         """Move `provider` to `role` (nothing when it holds it already); the role must be free, as the harness holds
         one provider per role. A language model needs its output token limit, which a decision model has none of."""
+        self._provider_tested.pop(provider, None)  # a changed provider or key is tested again
         config = self._providers_config()
         holder = config.decision if role is ProviderRole.DECISION else config.llm
         if holder is not None and holder.name == provider:
