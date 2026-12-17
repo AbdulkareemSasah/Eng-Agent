@@ -98,7 +98,8 @@ def test_a_malformed_answer_is_said_in_words_and_every_question_is_asked(tmp_pat
         runs.production_services(), HarnessConfig(), workspace, "design columns", {}, model=_model(said)
     )
     assert proposal.by_model is False
-    assert "could not be used (invalid_output)" in proposal.note
+    assert "could not be used" in proposal.note  # lane 18 P2: worded by `refusal_note`, no raw code
+    assert "(invalid_output)" not in proposal.note
     assert all(q.answer == "" for q in proposal.questions)
     assert all(q.suggestions for q in proposal.questions)
 

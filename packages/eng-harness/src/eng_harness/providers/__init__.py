@@ -23,6 +23,7 @@ from eng_harness.providers._credentials import (
 )
 from eng_harness.providers._factory import ProviderBuild, build_providers
 from eng_harness.providers._runtime import DecisionRuntime, assemble_decision_runtime
+from eng_harness.providers._words import refusal_note
 
 __all__ = [
     "PROVIDER_PRESETS",
@@ -45,5 +46,6 @@ __all__ = [
     "list_models",
     "load_providers_config",
     "provider_preset",
+    "refusal_note",
     "server_secret_key_ref",
 ]

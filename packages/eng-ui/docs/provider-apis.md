@@ -17,6 +17,7 @@ nothing or the documented levels, and let a provider's refusal come back in word
   Legacy manual thinking (`{"type": "enabled", "budget_tokens": N}`, min 1024, below max_tokens) is rejected by newer
   models (400); do not use it.
 - `max_tokens` per model can fill the language-model role's `max_output_tokens` default (the engineer can change it).
+- Sampling parameters removed: omit `temperature`, `top_p` and `top_k` (current models refuse them with a 400) — https://platform.claude.com/docs/en/models/opus-5-5/migration-guide
 
 ## OpenAI (style "openai")
 - Docs: https://developers.openai.com/api/reference/resources/models/methods/list, .../docs/guides/reasoning.

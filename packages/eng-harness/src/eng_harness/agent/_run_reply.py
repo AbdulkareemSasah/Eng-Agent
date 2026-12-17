@@ -25,6 +25,7 @@ from eng_contract.store import StoreIntegrityError, Workspace
 
 from eng_harness import runs
 from eng_harness._workflow_titles import workflow_title
+from eng_harness.agent._count_words import count_line
 from eng_harness.agent._memory import load_memory
 from eng_harness.agent._readers import ENG_DIR
 from eng_harness.agent._turn import (
@@ -39,9 +40,11 @@ from eng_harness.agent._turn import (
     _source_said,
 )
 from eng_harness.cli._config import HarnessConfig
+from eng_harness.cli._proposal import _effort_of
 from eng_harness.cli._runlayer import RunServices
 from eng_harness.decisions.interfaces import ProviderError
 from eng_harness.journal import _events as journal_events
+from eng_harness.providers._words import refusal_note
 
 RESULT_CHARS = 4_000  # characters of one step's stored result given to the model
 FACT_CHARS = 40_000  # characters of all the run's facts given to the model
@@ -107,11 +110,7 @@ def run_reply(
     try:
         draft = _ask(built, user)
     except ProviderError as error:
-        note = (
-            f"تعذّر استخدام صياغة النموذج اللغوي ({error.code.value})؛ هذه صياغة ثابتة."
-            if arabic
-            else f"The language model's wording could not be used ({error.code.value}); this is the fixed wording."
-        )
+        note = refusal_note(error.code, arabic=arabic, effort=_effort_of(services, config, built))
         return _with(plain, note=note)
     reads = _Reads(project_folder, FACT_CHARS)
     reads.contents.update(facts)
@@ -176,14 +175,21 @@ def _facts(
         if sum(len(v) for v in facts.values()) + len(text) > FACT_CHARS:
             break
         facts[key] = f"step: {name}\ncounts: {'; '.join(counts) or 'none'}\nstored: {text}"
-        counted += [f"{_step(view.workflow, step.kind, step.name, arabic=arabic)}: {c}" for c in counts]
+        title = _step(view.workflow, step.kind, step.name, arabic=arabic)
+        worded = (
+            count_line(k, len(v), arabic=arabic) for k, v in sorted(payload.items()) if isinstance(v, list | dict)
+        )
+        counted += [
+            f"{title}: {line}" for line in worded if line is not None
+        ]  # each count by its kind, in his language
     status_en, status_ar = _STATUS.get(view.status, (view.status, view.status))
-    if arabic:
+    result = ""  # a run with no steps yet says nothing of steps: never "0 of 0"
+    if latest and arabic:
         result = f"اكتملت {len(done)} من {len(latest)} خطوات" + (f"، وفشلت {len(failed)}" if failed else "") + "."
-    else:
+    elif latest:
         result = f"{len(done)} of {len(latest)} steps completed" + (f"; {len(failed)} failed" if failed else "") + "."
     if counted:
-        result += "\n" + "\n".join(counted[:10])
+        result = "\n".join([result, *counted[:10]]) if result else "\n".join(counted[:10])
     needs = tuple(f"{_KIND[_kind(r.request_id, approvals)][1 if arabic else 0]}: {r.title}" for r in waiting)
     plain = AgentTurn(
         turn_id=f"run:{run_id}",

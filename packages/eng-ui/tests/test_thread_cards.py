@@ -1,7 +1,9 @@
 """A run read as the assistant's reply (screens/thread_cards.py), over the demo: each part draws only what the
 gateway gives, answers in place, and links to the full details."""
 
+import asyncio
 from collections.abc import AsyncIterator, Callable
+from dataclasses import replace
 
 import pytest
 from nicegui import ui
@@ -10,7 +12,7 @@ from nicegui.testing.user_simulation import user_simulation
 
 from eng_ui.context import UiContext
 from eng_ui.demo import DemoGateway
-from eng_ui.gateway import AgentReply, GatewayError
+from eng_ui.gateway import AgentReply, GatewayError, RunState
 from eng_ui.screens.thread_cards import pending_cards, result_messages, run_progress, run_reply
 
 pytestmark = pytest.mark.anyio
@@ -68,6 +70,20 @@ async def test_the_whole_reply_says_what_it_runs_first(gateway: DemoGateway) -> 
         await user.should_see(marker=f"reply-{run_id}")
         await user.should_see(marker=f"reply-intro-{run_id}")
         await user.should_see(marker=f"thread-checks-{run_id}-0")
+
+
+async def test_the_intro_names_the_workflow_in_the_interfaces_language(gateway: DemoGateway) -> None:
+    detail = gateway.run("run-demo-1")
+    assert detail is not None
+    assert detail.summary.title_ar
+    assert detail.summary.title_en
+    ctx = UiContext(gateway=gateway, lang="ar")
+    async with user_simulation(root=lambda: run_reply(ctx, "run-demo-1")) as user:
+        await user.open("/")
+        intro = user.find(marker="reply-intro-run-demo-1").elements.pop()
+        assert isinstance(intro, ui.label)
+        assert detail.summary.title_ar in intro.text
+        assert detail.summary.title_en not in intro.text
 
 
 async def test_an_approval_is_answered_in_place_bound_to_the_shown_hash(gateway: DemoGateway) -> None:
@@ -191,7 +207,7 @@ async def test_the_runs_summary_from_the_gateway_is_the_replys_prose(
         needs=("demo-CA1-S3: التسليح الطولي",),
         next_step="راجع العمود demo-CA1-S3؟",
     )
-    monkeypatch.setattr(gateway, "run_summary", lambda _run_id: summary)
+    monkeypatch.setattr(gateway, "run_summary", lambda _run_id, _lang="": summary)
     ctx = UiContext(gateway=gateway, lang="ar")
     async with user_simulation(root=lambda: run_reply(ctx, run_id)) as user:
         await user.open("/")
@@ -218,7 +234,7 @@ async def test_a_refused_summary_says_why_and_keeps_the_fixed_sentences(
 ) -> None:
     run_id = _first(gateway, lambda r: bool(gateway.run_engineering(r).verdicts))
 
-    def refuse(_run_id: str) -> AgentReply:
+    def refuse(_run_id: str, _lang: str = "") -> AgentReply:
         raise GatewayError("the reply quoted a number the stored results do not hold")
 
     monkeypatch.setattr(gateway, "run_summary", refuse)
@@ -227,3 +243,64 @@ async def test_a_refused_summary_says_why_and_keeps_the_fixed_sentences(
         await user.open("/")
         await user.should_see(marker=f"reply-intro-{run_id}")
         await user.should_see("the stored results do not hold")
+
+
+async def test_a_paused_run_with_nothing_open_offers_to_resume(
+    gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 24, found in a walk: after the app closed mid-run, the run shows paused with no open request; its reply
+    offers one Resume, which asks the gateway to resume it."""
+    run_id = "run-demo-5"
+    detail = gateway.run(run_id)
+    assert detail is not None
+    paused = replace(detail, summary=replace(detail.summary, state=RunState.PAUSED), reconcile=(), approvals=(),
+                     inputs=(), awaiting_sign_off=False)  # fmt: skip
+    resumed: list[str] = []
+    monkeypatch.setattr(gateway, "run", lambda r: paused if r == run_id else None)
+    monkeypatch.setattr(gateway, "resume", resumed.append)
+    async for user in _thread(gateway, run_id):
+        await user.should_see(marker=f"thread-resume-{run_id}")
+        user.find(marker=f"thread-resume-go-{run_id}").click()
+        await asyncio.sleep(0.2)
+    assert resumed == [run_id]
+
+
+async def test_a_second_draw_of_the_cards_replaces_never_adds(gateway: DemoGateway) -> None:
+    """Lane 7's walk: the change-set request was once drawn twice (two redraws racing). Cards are keyed by request
+    id on the page, so drawing the same run's cards again leaves one card per request."""
+    run_id = _first(gateway, lambda r: bool((d := gateway.run(r)) and d.approvals))
+    detail = gateway.run(run_id)
+    assert detail is not None
+    request_id = detail.approvals[0]
+    ctx = UiContext(gateway=gateway, lang="en")
+    ctx.engineer = "Test Engineer"
+
+    def root() -> None:
+        pending_cards(ctx, run_id)
+        pending_cards(ctx, run_id)  # a second draw racing the first
+
+    async with user_simulation(root=root) as user:
+        await user.open("/")
+        await user.should_see(marker=f"thread-approval-{request_id}")
+        shown = [e for e in user.find(marker=f"thread-approval-{request_id}").elements if not e.is_deleted]
+        assert len(shown) == 1
+
+
+async def test_one_string_given_as_title_reason_and_label_is_said_once(gateway: DemoGateway) -> None:
+    """Lane 7's walk: the engineer-turn card repeated one harness string as its title, reason and field label."""
+    from eng_ui.gateway import FieldKind, InputField, InputRequestView
+    from eng_ui.screens.ask import ask_inline
+
+    said = "Engineer turn after the cycle"
+    view = InputRequestView(
+        request_id="inp-turn", run_id="run-x", title=said, reason=said,
+        fields=(InputField(name="turn", label=said, choices=("accept", "change"), kind=FieldKind.CHOICE),),
+    )  # fmt: skip
+    ctx = UiContext(gateway=gateway, lang="en")
+    async with user_simulation(root=lambda: ask_inline(ctx, view, lambda: None)) as user:
+        await user.open("/")
+        await user.should_see(marker="ask-inp-turn")
+        card = user.find(marker="ask-inp-turn").elements.pop()
+        texts = [e.text for e in card.descendants() if isinstance(e, ui.label)]
+        assert texts.count(said) == 1
+        await user.should_see(marker="ask-inp-turn-turn-accept")  # the choice itself is still offered

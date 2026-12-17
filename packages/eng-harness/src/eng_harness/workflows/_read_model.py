@@ -41,9 +41,10 @@ class ReadModelOutput(BaseModel):
 
 @workflow(
     name="read_model_state",
-    version=1,
+    version=2,
     description="Read a model's state through its program, on a working copy; nothing is written.",
     copy_on_open=True,
+    internal=True,
 )
 async def read_model_state(ctx: Any, inp: ReadModelInput) -> ReadModelOutput:
     """Open the working copy (where the adapter needs a call for it) and read the model's state once."""

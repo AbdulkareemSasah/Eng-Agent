@@ -114,6 +114,21 @@ async def test_an_agent_reply_is_shown_in_its_fixed_order(
     assert positions == sorted(positions)
 
 
+async def test_a_typed_answer_in_the_thread_survives_the_poll(user: User, ctx: UiContext) -> None:
+    """While the run waits, the conversation polls it; a poll tick must not rebuild the pending card and wipe
+    what the engineer has already typed (or picked) into it."""
+    ctx.engineer = "مهندس الاختبار"  # the thread asks the name once before any answer card; given here
+    conv = ctx.conversations.start("عدّل النموذج وحلّل", "")
+    ctx.conversations.set_run(conv.conversation_id, "run-demo-1")  # a waiting run with a data request
+    await user.open(f"/c/{conv.conversation_id}")
+    await user.should_see(marker="thread-input-inp-demo-1")
+    user.find(marker="ask-inp-demo-1-demo_value").type("3")
+    await asyncio.sleep(3.4)  # past the conversation poll interval (POLL_S = 3s)
+    box = user.find(marker="ask-inp-demo-1-demo_value").elements.pop()
+    assert isinstance(box, ui.input)
+    assert box.value == "3"
+
+
 def test_conversations_are_kept_in_their_file(tmp_path: object) -> None:
     from pathlib import Path
 
@@ -236,3 +251,44 @@ async def test_a_request_that_is_no_workflow_is_answered_plainly_and_a_long_one_
     conv = ctx.conversations.all()[0]
     assert not conv.setup  # no shipped workflow asked for: no setup questions
     await user.should_not_see(marker="conv-q-workflow")
+
+
+async def test_a_model_file_the_agent_asks_to_read_opens_on_one_click_as_the_next_turn(
+    user: User, ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 24: each file in to_open is an 'open to read' chip; a click is the engineer's own action, kept in the
+    thread, and the next turn goes to the agent with that file in open_models."""
+    asked = AgentReply(understood="أحتاج أن أقرأ النموذج لأعدّ الأعمدة.", to_open=("C:/p/villa.EDB",))
+    answered = AgentReply(understood="قرأت النموذج.", result="عدد الأعمدة: 12")
+    calls: list[tuple[str, tuple[str, ...]]] = []
+
+    def converse(conversation_id: str, text: str, open_models: tuple[str, ...] = ()) -> AgentReply:
+        calls.append((text, tuple(open_models)))
+        return answered if open_models else asked
+
+    monkeypatch.setattr(ctx.gateway, "converse", converse)
+    await user.open("/")
+    await _say(user, "كم عمودًا في النموذج؟")
+    await user.should_see(marker="agent-to-open")
+    assert calls == [("كم عمودًا في النموذج؟", ())]  # nothing opened before the click
+    user.find(marker="agent-open-0").click()
+    await _settle()
+    assert calls[-1] == (ctx.tr("agent.open_to_read_said", name="villa.EDB"), ("C:/p/villa.EDB",))
+    await user.should_see("عدد الأعمدة: 12")
+    conv = ctx.conversations.all()[0]
+    assert [m.role for m in conv.messages] == ["engineer", "app", "engineer", "app"]
+
+
+async def test_an_arabic_reply_in_the_english_interface_lays_out_by_its_own_text(
+    user: User, ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 15's first-start walk: the reply's paragraphs, the engineer's bubble and the lists follow their own
+    text's direction (dir=auto), whatever the interface's language."""
+    monkeypatch.setattr(ctx.gateway, "converse", lambda conversation_id, text: _REPLY)
+    await user.open("/")
+    await _say(user, "اقرأ المخطط")
+    for marker in ("agent-understood", "agent-result", "conv-msg-0"):
+        element = user.find(marker=marker).elements.pop()
+        assert element.props.get("dir") == "auto", marker
+    needs = user.find(marker="agent-needs").elements.pop()
+    assert all(e.props.get("dir") == "auto" for e in needs.descendants() if isinstance(e, ui.label))

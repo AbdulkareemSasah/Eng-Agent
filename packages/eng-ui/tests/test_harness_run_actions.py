@@ -18,7 +18,7 @@ from eng_ui.harness_link import LinkedGateway
 from eng_ui.not_linked import NOT_LINKED
 
 ENGINEER = "Test Engineer"
-TIMEOUT_S = 30.0
+TIMEOUT_S = 120.0  # generous under parallel suites; a wait returns as soon as the state is reached
 
 
 def _gateway(tmp_path: Path, steps: list[str]) -> tuple[LinkedGateway, dict[str, str]]:

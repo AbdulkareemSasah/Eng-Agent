@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from nicegui import ui
+from nicegui import run, ui
 
 from eng_ui import hosts, project_folders
 from eng_ui.context import UiContext
@@ -69,7 +69,7 @@ def start(ctx: UiContext) -> None:
                         ctx.tr("start.browse"), kind="secondary", icon="folder_open", on_click=_browse(ctx, folder)
                     ).mark("start-browse")
 
-            def open_folder() -> None:
+            async def open_folder() -> None:
                 entered = str(folder.value or "").strip().strip('"')
                 if not entered:
                     message["text"] = ctx.tr("start.no_folder")
@@ -81,8 +81,8 @@ def start(ctx: UiContext) -> None:
                     body.refresh()
                     return
                 absolute = str(path.resolve())
-                try:
-                    gateway = _harness_gateway(ctx, absolute)
+                try:  # building it scans the installed programs: off the page's loop, so the page stays connected
+                    gateway = await run.io_bound(_harness_gateway, ctx, absolute)
                 except GatewayUnavailableError as exc:
                     message["text"] = ctx.tr("start.harness_unavailable", detail=str(exc))
                     body.refresh()
@@ -90,6 +90,8 @@ def start(ctx: UiContext) -> None:
                 except GatewayError as exc:
                     message["text"] = ctx.tr("start.failed", folder=absolute, detail=str(exc))
                     body.refresh()
+                    return
+                if gateway is None:  # the app is closing
                     return
                 try:
                     project_folders.open_workspace_folder(ctx.effective_environ, absolute)

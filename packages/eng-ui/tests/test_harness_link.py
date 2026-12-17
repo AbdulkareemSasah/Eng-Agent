@@ -48,7 +48,9 @@ def test_selecting_the_harness_gives_the_linked_gateway() -> None:
 
 
 def test_workflows_come_from_the_shipped_registry() -> None:
-    defs = {b.name: b for b in discover().blocks if isinstance(b, WorkflowDef)}
+    defs = {
+        b.name: b for b in discover().blocks if isinstance(b, WorkflowDef) and not b.internal
+    }  # internal: not offered
     gw = LinkedGateway()
     options = {o.workflow_id: o for o in gw.workflows()}
     listings = {flow.name: flow for flow in runs.list_workflows(gw._services)}
@@ -81,11 +83,15 @@ def test_the_linked_gateway_has_every_method_of_the_port() -> None:
     assert all(callable(getattr(gw, n, None)) for n in wanted)
 
 
-def test_the_harness_only_pauses() -> None:
+def test_a_cancel_is_the_same_stop_at_the_next_safe_point() -> None:
     gw = LinkedGateway()
-    assert gw.stop_modes() == (StopMode.PAUSE,)
-    with pytest.raises(GatewayError, match=r"the harness cannot cancel a run; pause it at a safe point instead"):
+    assert gw.stop_modes() == (StopMode.PAUSE,)  # one button, worded as a stop at a safe point
+    with pytest.raises(GatewayError) as cancelled:
         gw.request_stop("run-1", StopMode.CANCEL)
+    with pytest.raises(GatewayError) as paused:
+        gw.request_stop("run-1", StopMode.PAUSE)
+    assert str(cancelled.value) == str(paused.value)  # no refusal of its own: the same stop, refused the same way
+    assert "cannot cancel" not in str(cancelled.value)
 
 
 def test_the_workspace_is_the_harness_workspace(tmp_path: Path) -> None:

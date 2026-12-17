@@ -894,13 +894,13 @@ class DemoGateway(DemoSystem):
             model_note="demo data: no language model reads the message",
         )
 
-    def run_summary(self, run_id: str) -> AgentReply:
+    def run_summary(self, run_id: str, lang: str = "") -> AgentReply:
         raise not_linked("run_summary")  # the thread's fixed sentences draw the demo's runs
 
     def deliver(self, draft_name: str, target: str) -> str:
         raise not_linked("deliver")  # the demo writes no drafts
 
-    def converse(self, conversation_id: str, text: str) -> AgentReply:
+    def converse(self, conversation_id: str, text: str, open_models: Sequence[str] = ()) -> AgentReply:
         raise not_linked("converse")  # no agent reads the demo's messages: the fixed questions
 
     def last_run(self, workflow_id: str = "") -> LastRun | None:

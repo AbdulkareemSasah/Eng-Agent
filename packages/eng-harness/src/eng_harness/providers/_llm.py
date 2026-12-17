@@ -155,6 +155,7 @@ class LlmProvider:
         )
         self._requires_key = not config.local or config.key_ref is not None
         self._style = config.style
+        self.reasoning_effort = config.reasoning_effort  # the chosen level, named when the provider refuses it
         self._sensitive_values = tuple(sensitive_values)
         self._timeout_s = config.request_timeout_ms / _MS_PER_SECOND
         self._http = build_http_client(config, store, transport=transport)
@@ -169,8 +170,9 @@ class LlmProvider:
                 base_url=anthropic_base_url, api_key=_SDK_KEY, http_client=self._http
             )
             anthropic_provider.client.max_retries = _NO_RETRIES
+            # No temperature (nor top_p/top_k): Anthropic's current models refuse sampling parameters; see
+            # https://platform.claude.com/docs/en/models/opus-5-5/migration-guide ("Sampling parameters removed").
             anthropic_settings: AnthropicModelSettings = {
-                "temperature": _TEMPERATURE,
                 "max_tokens": config.max_output_tokens,
                 "max_retries": _NO_RETRIES,
                 "extra_headers": {"x-api-key": ""},  # Only the shared HTTP auth hook supplies the store key

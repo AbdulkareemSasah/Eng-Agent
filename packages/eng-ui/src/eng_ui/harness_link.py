@@ -141,6 +141,7 @@ from eng_ui.gateway import (
     ProviderDraft,
     ProviderKind,
     ProviderPreset,
+    ProviderRefusedError,
     ProviderRole,
     ProviderView,
     ReconcileQuestion,
@@ -876,12 +877,19 @@ class _Exchange:
     def present_approval(self, run_id: str, request: ApprovalRequest) -> None:
         with self.lock:
             self.approvals[request.request_id] = (run_id, request)
-            self.answers.pop(request.request_id, None)  # a fresh showing takes no stale answer
+            self._keep_if_same(request.request_id, request.shown_sha256)
 
     def present_input(self, run_id: str, request: InputRequest) -> None:
         with self.lock:
             self.inputs[request.request_id] = (run_id, request)
-            self.answers.pop(request.request_id, None)  # a fresh showing takes no stale answer
+            self._keep_if_same(request.request_id, request.fields_schema_sha256)
+
+    def _keep_if_same(self, request_id: str, shown_sha256: str) -> None:
+        """A fresh showing takes no stale answer; an answer given to this same request as shown (the same hash), for
+        example in the moment between a resume and the engine showing it again, is kept, and the engine checks it."""
+        given = self.answers.get(request_id)
+        if given is not None and given.shown_sha256 != shown_sha256:
+            self.answers.pop(request_id, None)
 
     def present_setup(self, view: BasisSetupView) -> None:
         with self.lock:
@@ -1592,6 +1600,7 @@ def _reply_view(turn: agent.AgentTurn) -> AgentReply:
         unread=tuple(turn.unread),
         read=tuple(turn.read),
         compacted=turn.compacted,
+        to_open=tuple(turn.to_open),
     )
 
 
@@ -1672,6 +1681,7 @@ class LinkedGateway(NotLinkedGateway):
         self._attached: dict[tuple[str, str], Path] = {}
         self._skills_store: _WorkspaceSkills | None = None
         self._tested: dict[str, ServerEntry] = {}  # server name -> its last test in this session
+        self._provider_tested: dict[str, ProviderView] = {}  # provider name -> its last test in this session
         self._skills_root: Path | None = None  # (request id, field) -> the file saved in the run folder
         self._read_notices: set[str] = set()  # notice ids the engineer marked read in this session
         self._notify_prefs = NotifyPrefs()  # the interface's own prefs, kept in memory until they are stored
@@ -2546,7 +2556,16 @@ class LinkedGateway(NotLinkedGateway):
             config = runs.load_providers(self._services, runs.load_config(path))
         except (runs.ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
-        return [_provider(section, self._credentials) for section in (config.decision, config.llm) if section]
+        shown = []
+        for section in (config.decision, config.llm):
+            if section is None:
+                continue
+            entry = _provider(section, self._credentials)
+            last = self._provider_tested.get(section.name)
+            if last is not None and replace(last, state=entry.state, checked_at=None, error="") == entry:
+                entry = last  # the last test this session, while the section and its key are unchanged
+            shown.append(entry)
+        return shown
 
     def provider_presets(self) -> Sequence[ProviderPreset]:
         """The ready-made providers (lane 18 P1), Anthropic first; the catalog in the harness holds them."""
@@ -2622,15 +2641,20 @@ class LinkedGateway(NotLinkedGateway):
             return self._listed_models(name, refresh=refresh)
         except ProviderError as error:
             if error.code is ProviderErrorCode.NO_KEY:
-                raise GatewayError(f"no key stored for {name}: paste the provider key first") from None
-            raise GatewayError(
-                f"the provider did not list its models ({error.code.value}): check the key, then try Refresh"
+                raise ProviderRefusedError(
+                    "no_key", f"no key stored for {name}: paste the provider key first"
+                ) from None
+            raise ProviderRefusedError(
+                error.code.value,
+                f"the provider did not list its models ({error.code.value}): check the key, then try Refresh",
             ) from None
         except GatewayError:
             raise
         except (TimeoutError, httpx2.HTTPError, OSError) as exc:
-            raise GatewayError(
-                f"the provider did not list its models ({exc}): check the key, then try Refresh"
+            code = ProviderErrorCode.TIMEOUT if isinstance(exc, TimeoutError) else ProviderErrorCode.NETWORK
+            raise ProviderRefusedError(
+                code.value,
+                f"the provider did not list its models ({code.value}): check the key, then try Refresh",
             ) from None
 
     def server(self, name: str) -> ServerEntry | None:
@@ -3067,6 +3091,7 @@ class LinkedGateway(NotLinkedGateway):
         A ready-made provider with no saved section yet stores under its preset name (the `key_ref` its saved
         section will name), so the model list can be fetched before Save.
         """
+        self._provider_tested.pop(provider, None)  # a changed provider or key is tested again
         try:
             _, section = self._provider_section(provider)
         except GatewayError:
@@ -3088,6 +3113,7 @@ class LinkedGateway(NotLinkedGateway):
 
     def delete_key(self, provider: str) -> None:
         """Delete a provider's key from the credential store, by the `key_ref` its section names."""
+        self._provider_tested.pop(provider, None)  # a changed provider or key is tested again
         try:
             _, section = self._provider_section(provider)
         except GatewayError:
@@ -3114,6 +3140,7 @@ class LinkedGateway(NotLinkedGateway):
         (a TypeSafe provider is always the decision model); the harness holds one provider per role, so a taken role
         is refused in words. Its key is stored by `set_key` under a `key_ref` named after the provider.
         """
+        self._provider_tested.pop(draft.name.strip(), None)  # a changed provider or key is tested again
         if new:
             self._add_provider(draft)
             return
@@ -3190,6 +3217,7 @@ class LinkedGateway(NotLinkedGateway):
 
     def remove_provider(self, name: str) -> None:
         """Remove the provider section of the role that holds it; its stored key stays in the credential store."""
+        self._provider_tested.pop(name, None)  # a changed provider or key is tested again
         role, _section = self._provider_section(name)
         current = self._read_settings()
         try:
@@ -3198,6 +3226,12 @@ class LinkedGateway(NotLinkedGateway):
             raise GatewayError(str(exc)) from exc
 
     def test_provider(self, name: str) -> ProviderView:
+        """The provider's test (`_test_provider`), kept for `providers()` for the rest of this session."""
+        view = self._test_provider(name)
+        self._provider_tested[name] = view
+        return view
+
+    def _test_provider(self, name: str) -> ProviderView:
         """Make spec 0009's one synthetic request for this provider and report its status code, only when called.
 
         A ready-made provider with no saved section yet is tested by listing its models with the stored key:
@@ -3251,6 +3285,7 @@ class LinkedGateway(NotLinkedGateway):
     def assign_role(self, role: ProviderRole, provider: str) -> None:
         """Move `provider` to `role` (nothing when it holds it already); the role must be free, as the harness holds
         one provider per role. A language model needs its output token limit, which a decision model has none of."""
+        self._provider_tested.pop(provider, None)  # a changed provider or key is tested again
         config = self._providers_config()
         holder = config.decision if role is ProviderRole.DECISION else config.llm
         if holder is not None and holder.name == provider:
@@ -3376,13 +3411,14 @@ class LinkedGateway(NotLinkedGateway):
         return tuple(m for m in PermissionMode if _harness_maps(m))
 
     def stop_modes(self) -> tuple[StopMode, ...]:
-        """The harness pauses a run at its next safe point (spec 0006 4.4.8); it has no cancel."""
+        """The one stop the screen offers: at the run's next safe point (spec 0006 4.4.8). A cancel is that same stop
+        (`request_stop`), so the screen shows one button worded as a stop at a safe point, not two that do the same."""
         return (StopMode.PAUSE,)
 
     def request_stop(self, run_id: str, mode: StopMode) -> None:
-        """Ask the run to pause at its next safe point; the harness writes ``stop.json`` only while the run is live."""
-        if mode is not StopMode.PAUSE:
-            raise GatewayError("the harness cannot cancel a run; pause it at a safe point instead")
+        """Stop the run at its next safe point, for a pause and for a cancel alike (lane 22, decided for v1): the step
+        that is running finishes, nothing is undone, and the run can be resumed or left as it is. The harness writes
+        ``stop.json`` only while the run is live."""
         try:
             workspace = runs.open_workspace(self._environ)
             outcome = runs.request_stop(workspace, run_id, self._services.clock, by=self.STOP_ORIGIN)
@@ -3492,7 +3528,7 @@ class LinkedGateway(NotLinkedGateway):
             raise GatewayError(str(exc)) from exc
         return _proposal_view(proposal)
 
-    def converse(self, conversation_id: str, text: str) -> AgentReply:
+    def converse(self, conversation_id: str, text: str, open_models: Sequence[str] = ()) -> AgentReply:
         """The harness's agent turn (eng_harness.agent.converse, lane 22): the reply in its fixed order, every number
         sourced, what it read and at which level; the harness refuses a reply its records do not hold."""
         project = self.active_project()
@@ -3501,13 +3537,19 @@ class LinkedGateway(NotLinkedGateway):
         try:
             workspace = runs.open_workspace(self._environ)
             turn = agent.converse(
-                self._services, self._harness_config(), workspace, Path(project.folder), conversation_id, text
+                self._services,
+                self._harness_config(),
+                workspace,
+                Path(project.folder),
+                conversation_id,
+                text,
+                open_models=tuple(open_models),
             )
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
         return _reply_view(turn)
 
-    def run_summary(self, run_id: str) -> AgentReply:
+    def run_summary(self, run_id: str, lang: str = "") -> AgentReply:
         """The run's reply in the thread (eng_harness.agent.run_reply, lane 22): worded by the model and checked against
         the run's journal and stored results, else the same parts in fixed sentences; the note says which and why."""
         project = self.active_project()
@@ -3515,7 +3557,10 @@ class LinkedGateway(NotLinkedGateway):
             raise GatewayError("open a project folder first")
         try:
             workspace = runs.open_workspace(self._environ)
-            turn = agent.run_reply(self._services, self._harness_config(), workspace, Path(project.folder), run_id)
+            arabic = {"ar": True, "en": False}.get(lang)  # unset: the thread's own language, as the harness reads it
+            turn = agent.run_reply(
+                self._services, self._harness_config(), workspace, Path(project.folder), run_id, arabic=arabic
+            )
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError, JournalIntegrityError) as exc:
             raise GatewayError(str(exc)) from exc
         return _reply_view(turn)
