@@ -26,7 +26,7 @@ from eng_harness.adapters._identity import IdentityStore
 from eng_harness.adapters.csi import csi_allowlist
 from eng_harness.engine._hostsafety import check_servers
 from eng_harness.errors import HarnessCode, RunRefused, ToolFailed
-from eng_harness.servers import CallEffect, ServerManager, ServersConfig
+from eng_harness.servers import CallEffect, ConfigError, ServerManager, ServersConfig
 from eng_harness.servers._buildcheck import BuildExpectation, tool_list_fingerprint
 from eng_harness.servers._hostlock import HostLocks
 from eng_harness.servers._launcher import JobPolicy, LaunchedProcess, LaunchSpec, ProcessLauncher
@@ -1404,3 +1404,92 @@ def test_idea_statica_unsupported_listed_stops_run(tmp_path: Path, launcher: Rec
             assert refused.value.evidence == ("idea",)
 
     anyio.run(body)
+
+
+def _standalone_section(adapter: str, host_key: str) -> dict[str, Any]:
+    """One standalone (`etabs-mcp`/`safe-mcp`) section dict; no server ever starts in these tests."""
+    timeouts = ["--timeout-fast", "5", "--timeout-normal", "30", "--timeout-long", "60"]
+    if adapter == "safe-mcp":
+        args = ["--toolsets", "core,read", "--host-mode", "launch", *timeouts, "--include-unverified"]
+        product = "SAFE"
+    else:
+        args = ["--toolsets", "core,read", "--host-mode", "attach", "--host-instance", "4242", *timeouts]
+        product = "ETABS"
+    return {
+        "adapter": adapter,
+        "command": sys.executable,
+        "args": args,
+        "client_grace_s": 5,
+        "audit_log": False,
+        "build": {"server_commit": "a" * 40, "uv_lock_sha256": "b" * 64, "version": "0.1.0"},
+        "host_key": host_key,
+        "product": product,
+        "roles": {"main": {"classes": ["session", "call", "long"], "call_timeout_s": 30}},
+    }
+
+
+def test_preflight_min_build_keys_single_section_unchanged(
+    tmp_path: Path, make_config: ConfigFactory, launcher: RecordingLauncher
+) -> None:
+    """Lane 18 pin: a single-section run keeps today's results for every key it accepted (the section name)."""
+    manager = ServerManager(make_config(), tmp_path / "run", launcher=launcher)
+
+    async def body() -> None:
+        for keys, wanted in (
+            ({"csi": "section-build"}, "section-build"),
+            ({"csi": "section-build", "sasaah-csi-mcp": "adapter-build"}, "section-build"),
+            ({"other": "elsewhere"}, ""),
+            ({}, ""),
+        ):
+            [check] = await manager.preflight(keys)
+            assert check.server == "csi"
+            assert check.min_build == wanted
+            assert check.ok is False  # unchecked: no build expectation is configured for this manager
+
+    anyio.run(body)
+    assert launcher.started == []
+
+
+def test_preflight_min_build_keys_match_adapter_or_section(tmp_path: Path) -> None:
+    """Lane 18: a key matches a section by section name or adapter name, `-` and `_` equal, per section."""
+    config = ServersConfig.model_validate(
+        {
+            "servers": {
+                "etabs_mcp": _standalone_section("etabs-mcp", "etabs"),
+                "safe": _standalone_section("safe-mcp", "safe"),
+            }
+        }
+    )
+    manager = ServerManager(config, tmp_path / "run")
+
+    async def body() -> None:
+        checks = await manager.preflight({"etabs-mcp": "build-e", "safe_mcp": "build-s"})
+        assert {check.server: check.min_build for check in checks} == {"etabs_mcp": "build-e", "safe": "build-s"}
+        checks = await manager.preflight({"etabs_mcp": "build-e2", "safe-mcp": "build-s2"})
+        assert {check.server: check.min_build for check in checks} == {"etabs_mcp": "build-e2", "safe": "build-s2"}
+
+    anyio.run(body)
+
+
+def test_preflight_min_build_key_matching_two_sections_refused(tmp_path: Path) -> None:
+    """Lane 18: a key matching two sections of one manager is a `ConfigError` naming the key; nothing starts."""
+    config = ServersConfig.model_validate(
+        {
+            "servers": {
+                "etabs_mcp": _standalone_section("safe-mcp", "safe"),
+                "other": _standalone_section("etabs-mcp", "etabs"),
+            }
+        }
+    )
+    launcher = RecordingLauncher()
+    manager = ServerManager(config, tmp_path / "run", launcher=launcher)
+
+    async def body() -> None:
+        with pytest.raises(ConfigError) as raised:
+            await manager.preflight({"etabs_mcp": "build-x"})
+        assert raised.value.key == "min_server_builds.etabs_mcp"
+        assert "etabs_mcp" in str(raised.value)
+        assert "other" in str(raised.value)
+
+    anyio.run(body)
+    assert launcher.started == []
