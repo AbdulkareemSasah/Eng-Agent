@@ -6,6 +6,7 @@ fault: `sleep` (seconds, to run past the timeout), `exit` (a failing exit code),
 is changed while the tool runs). Outputs are JSON files that echo what the tool received.
 """
 
+import io
 import json
 import sys
 import time
@@ -18,8 +19,9 @@ OUTPUTS = {"prepare": "prepared.json", "inspect": "inspection.json", "build": "m
 def main(argv: list[str]) -> None:
     """Skip the shell switches, apply the armed fault, then write the output file of the tool `-File` names."""
     # Windows text streams translate "\n" to "\r\n"; the stand-in's tails are compared byte for byte.
-    sys.stdout.reconfigure(newline="\n")
-    sys.stderr.reconfigure(newline="\n")
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(newline="\n")
     rest = [a for a in argv if a not in ("-NoProfile", "-NonInteractive")]
     if rest[:1] != ["-File"]:
         sys.exit(64)

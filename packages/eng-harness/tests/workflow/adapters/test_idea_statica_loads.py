@@ -10,7 +10,7 @@ from typing import Any, cast
 
 import anyio
 import pytest
-from eng_contract.envelope import HostInfo, Provenance
+from eng_contract.envelope import HostInfo, Provenance, SuccessEnvelope
 from eng_contract.ids import FixedClock, SeededIdSource
 from eng_contract.kinds.basis import BasisField, DesignBasis
 from eng_contract.store import LocationClass, ModelStateStore, ResultStore, Workspace
@@ -24,6 +24,7 @@ from eng_harness._kinds import HARNESS_KINDS
 from eng_harness.adapters._identity import IdentityStore
 from eng_harness.adapters.idea_statica_mcp import _loads as loads
 from eng_harness.adapters.idea_statica_mcp._session_ops import IdeaHostPort
+from eng_harness.servers import ServersConfig
 from eng_harness.servers._hostlock import HostLocks
 from eng_harness.servers._procinfo import ProcessIdentity
 
@@ -102,7 +103,7 @@ def _port(
     )
 
 
-def _setup(tmp_path: Path, route: str, seed: dict[str, Any] | None = None):
+def _setup(tmp_path: Path, route: str, seed: dict[str, Any] | None = None) -> tuple[ServersConfig, Path]:
     ctl = _fake_control(tmp_path, [], seed)
     cfg = _fake_config(ctl, _fake_wrapper(tmp_path), route)
     original = tmp_path / "joint.ideaCon"
@@ -361,12 +362,23 @@ def test_check_model_combines_server_and_readback_issues(tmp_path: Path) -> None
             assert [issue.code for issue in result.issues] == ["READBACK_MISMATCH"]
 
             checked = await port.check_model(copy_key)
-            assert checked.data is not None
-            assert isinstance(checked.data, dict)
-            codes = [issue["code"] for issue in checked.data["issues"]]
+            assert isinstance(checked, SuccessEnvelope)
+            data = checked.data
+            assert isinstance(data, dict)
+            issues = data["issues"]
+            assert isinstance(issues, list)
+            codes: list[JsonValue] = []
+            for issue in issues:
+                assert isinstance(issue, dict)
+                codes.append(issue["code"])
             assert "JOINT_LINK_STALE" in codes
             assert "READBACK_MISMATCH" in codes
-            assert checked.data["summary"]["clean"] is False
-            assert checked.data["summary"]["errors"] >= 1
+            summary = data["summary"]
+            assert isinstance(summary, dict)
+            assert summary["clean"] is False
+            errors = summary["errors"]
+            assert isinstance(errors, int)
+            assert not isinstance(errors, bool)
+            assert errors >= 1
 
     anyio.run(body)

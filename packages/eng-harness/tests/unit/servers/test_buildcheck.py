@@ -573,7 +573,7 @@ def test_safe_mcp_pins() -> None:
         product="SAFE",
         status_tool="safe_get_server_info",
     )
-    good_status = {
+    good_status: dict[str, Any] = {
         "ok": True,
         "data": {
             "server_name": "safe-mcp",

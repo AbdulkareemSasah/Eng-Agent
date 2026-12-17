@@ -9,9 +9,12 @@ import asyncio
 from pathlib import Path
 
 import pytest
+from pydantic import JsonValue
 
 from eng_harness.engine import PermissionMode, RunStatus
 from eng_harness.errors import RunRefused
+from eng_harness.journal import _events as ev
+from eng_harness.workflows.column_design import ColumnRevitOutput
 
 from ._revit_stand import ETABS_NAME, build_stand
 
@@ -48,10 +51,11 @@ def test_update_by_reference(tmp_path: Path) -> None:
     stand = build_stand(tmp_path / "update")
     outcome = stand.play()
     assert outcome.status is RunStatus.COMPLETED, outcome
-    assert outcome.output is not None
-    assert outcome.output.written == 2
-    assert outcome.output.revit_unsaved is True
-    assert outcome.output.signed is True
+    output = outcome.output
+    assert isinstance(output, ColumnRevitOutput)
+    assert output.written == 2
+    assert output.revit_unsaved is True
+    assert output.signed is True
     names = stand.host.tool_names()
     assert names[0] == "etabs_read_model_state"
     assert names[1] == "revit_open_model"
@@ -73,12 +77,19 @@ def test_update_by_reference(tmp_path: Path) -> None:
     assert stand.host.type_parameters("C500x500") == {"section_b": 500.0, "section_h": 500.0}
     assert stand.host.saved == []
     assert stand.host.restores == 0
-    assert outcome.output.plan is not None
-    assert outcome.output.readback is not None
-    readback = stand.store.payload(outcome.output.readback.ref)
+    plan_ref = output.plan
+    readback_ref = output.readback
+    assert plan_ref is not None
+    assert readback_ref is not None
+    readback = stand.store.payload(readback_ref.ref)
     assert readback["status"] == "PASS", readback
-    plan = stand.store.payload(outcome.output.plan.ref)
-    origins = {row["unique_id"]: row["origin"] for row in plan["assignments"]}
+    plan = stand.store.payload(plan_ref.ref)
+    assignments = plan["assignments"]
+    assert isinstance(assignments, list)
+    origins: dict[str, JsonValue] = {}
+    for row in assignments:
+        assert isinstance(row, dict)
+        origins[str(row["unique_id"])] = row["origin"]
     assert origins == {"col-3001": "changed_in_design", "col-3002": "preexisting"}
     assert plan["no_change"] == [{"unique_id": "col-3003", "type_id": "2003"}]
 
@@ -91,15 +102,16 @@ def test_lengths_by_reference(tmp_path: Path) -> None:
     reads = [
         e
         for e in stand.events()
-        if type(e.payload).__name__ == "StepStarted" and e.payload.name == "etabs_read_model_state"
+        if isinstance(e.payload, ev.StepStarted) and e.payload.name == "etabs_read_model_state"
     ]
     assert reads
     completed = [
-        e.payload for e in stand.events() if type(e.payload).__name__ == "StepCompleted" and e.path == reads[0].path
+        e.payload for e in stand.events() if isinstance(e.payload, ev.StepCompleted) and e.path == reads[0].path
     ]
     assert completed
-    assert completed[0].result is not None
-    sections_ref = str(completed[0].result.summary["sections"])
+    result = completed[0].result
+    assert result is not None
+    sections_ref = str(result.summary["sections"])
     assert stand.store.get(sections_ref).kind == "model.sections/1"
     sets = [s for s in stand.steps("tool") if s.name == "revit_set_type_parameter_values"]
     assert len(sets) == 2
@@ -129,8 +141,9 @@ def test_unmatched_never_written(tmp_path: Path) -> None:
     stand.decisions = ["continue_matched"]
     outcome = stand.play()
     assert outcome.status is RunStatus.COMPLETED, outcome
-    assert outcome.output is not None
-    assert outcome.output.written == 1
+    output = outcome.output
+    assert isinstance(output, ColumnRevitOutput)
+    assert output.written == 1
     assert stand.host.element_type("col-3002")[1] == "C450x450"
     for unique_id in ("col-3001", "col-3004"):
         assert stand.host.element_type(unique_id)[1] == "C300x300"
@@ -144,24 +157,28 @@ def test_declined_and_readback_failure(tmp_path: Path) -> None:
     declined.decisions = ["abandon"]
     outcome = declined.play()
     assert outcome.status is RunStatus.COMPLETED, outcome
-    assert outcome.output is not None
-    assert outcome.output.written == 1
+    output = outcome.output
+    assert isinstance(output, ColumnRevitOutput)
+    assert output.written == 1
     assert declined.host.element_type("col-3001")[1] == "C300x300"
     attempts = [call for call in declined.host.ledger if call.tool == "revit_change_element_type"]
     assert len(attempts) == 2  # one declined call for col-3001 (not retried), one for col-3002
     assert declined.host.restores == 0
     assert declined.host.saved == []
-    assert outcome.output.readback is not None
-    assert declined.store.payload(outcome.output.readback.ref)["status"] == "FAIL"
+    readback_ref = output.readback
+    assert readback_ref is not None
+    assert declined.store.payload(readback_ref.ref)["status"] == "FAIL"
 
     silent = build_stand(tmp_path / "silent", noop_changes=frozenset({"col-3002"}))
     silent.decisions = ["accept"]
     outcome2 = silent.play()
     assert outcome2.status is RunStatus.COMPLETED, outcome2
-    assert outcome2.output is not None
+    output2 = outcome2.output
+    assert isinstance(output2, ColumnRevitOutput)
     assert silent.host.element_type("col-3002")[1] == "C300x300"
     assert silent.host.restores == 0
     assert silent.host.saved == []
-    assert outcome2.output.readback is not None
-    assert silent.store.payload(outcome2.output.readback.ref)["status"] == "FAIL"
+    readback_ref2 = output2.readback
+    assert readback_ref2 is not None
+    assert silent.store.payload(readback_ref2.ref)["status"] == "FAIL"
     assert ETABS_NAME.endswith(".EDB")

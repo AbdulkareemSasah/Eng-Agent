@@ -170,7 +170,8 @@ def _host_read(rpc: Rpc, *, fail_reconcile: bool = False) -> Any:
             error = body["error"]
             detail = RevitMcpErrorMapper(_ids()).map(_error_reply(error), effect=CallEffect.READ, tool=tool, op_id="")
             raise ContractError(detail.code, detail.message, retryable=detail.retryable, op_id=detail.op_id)
-        return body
+        assert isinstance(body, dict)
+        return {str(key): value for key, value in body.items()}
 
     return read
 
@@ -387,7 +388,7 @@ def test_idempotent_retry_applied(tmp_path: Path) -> None:
     rpc = Rpc(timeout_after_apply="revit_set_family_type_parameters")
     try:
         ledger = WriteLedger(tmp_path / "run")
-        kwargs = {
+        kwargs: dict[str, Any] = {
             "type_id": 300001,
             "parameter_name": "b",
             "value_mm": 450.0,

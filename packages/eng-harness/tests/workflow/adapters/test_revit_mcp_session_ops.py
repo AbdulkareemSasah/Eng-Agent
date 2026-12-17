@@ -13,7 +13,7 @@ import hashlib
 import json
 import os
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -117,7 +117,7 @@ def _port(
     rpc: Rpc,
     tmp_path: Path,
     *,
-    wrap: Any = None,
+    wrap: Callable[[str, dict[str, Any], dict[str, Any]], dict[str, Any] | None] | None = None,
     run_id: str = "run-1",
     lock_dir: Path | None = None,
 ) -> tuple[RevitMcpHostPort, IdentityStore, Path]:
@@ -191,7 +191,7 @@ def test_working_copy_identity(rpc: Rpc, tmp_path: Path) -> None:
 
 def test_engineer_save_registered(rpc: Rpc, tmp_path: Path) -> None:
     """AC10: an engineer save keeps the stamped identity and moves only the revision."""
-    state = {"revision": None}
+    state: dict[str, int | None] = {"revision": None}
 
     def wrap(tool: str, arguments: dict[str, Any], result: dict[str, Any]) -> dict[str, Any] | None:
         del arguments

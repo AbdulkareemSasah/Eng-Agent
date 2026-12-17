@@ -17,6 +17,8 @@ from eng_contract.ids import FixedClock, SeededIdSource
 from eng_contract.store import LocationClass, ResultStore, Workspace
 
 from eng_harness.adapters import build_ports
+from eng_harness.adapters.revit._session_mcp import RevitMcpHostPort
+from eng_harness.ctx import ModelHandle
 from eng_harness.servers._platform import platform_inspector, platform_launcher
 from workflow.adapters._revit_mcp_case import make_revit_mcp_config
 
@@ -103,7 +105,7 @@ def test_column_type_update_end_to_end(
                 ]
 
                 value_ref = _value_ref(store, clock, 450.0)
-                write_args = {
+                write_args: dict[str, Any] = {
                     "model": copy_key,
                     "type_id": 300001,
                     "expected_instances": [2000001],
@@ -114,13 +116,15 @@ def test_column_type_update_end_to_end(
                 assert isinstance(written, SuccessEnvelope), written
                 preview = await tool_port.preview(_SET_TYPE_PARAMETERS, write_args)
                 assert preview.models
+                assert isinstance(preview.models[0], ModelHandle)
                 assert preview.models[0].model_key == copy_key
                 read_back = await tool_port.read_back(_SET_TYPE_PARAMETERS, write_args)
-                assert read_back is not None
+                assert isinstance(read_back, SuccessEnvelope)
                 observed = _payload(store, read_back)["value"]
                 assert observed["targets"]["type-col-400"]["parameters"]["name:b"] == 450.0
 
                 # The durable ledger target of every write: the bound pid and stamped model_id.
+                assert isinstance(host, RevitMcpHostPort)
                 stamped = host.stamped_model_id(copy_key)
                 assert stamped
                 ledger = [

@@ -96,7 +96,13 @@ def test_joint_link_model_round_trip() -> None:
         "member_map": [{"beam_segment_id": 9, "direction": [1.0, 0.0, 0.0], "frame": "F1", "idea_member": 1}],
     }
     payload = model_payload(SetJointLinkInput.model_validate({"connection_id": _GUID, "link": link}))
-    assert payload["link"]["schema"] == "sasaah.idea-link/1"
-    assert payload["link"]["member_map"][0]["direction"] == [1.0, 0.0, 0.0]
+    link_payload = payload["link"]
+    assert isinstance(link_payload, dict)
+    assert link_payload["schema"] == "sasaah.idea-link/1"
+    member_map = link_payload["member_map"]
+    assert isinstance(member_map, list)
+    first_member = member_map[0]
+    assert isinstance(first_member, dict)
+    assert first_member["direction"] == [1.0, 0.0, 0.0]
     with pytest.raises(ValidationError):
         model_payload(SetJointLinkInput.model_validate({"connection_id": _GUID, "link": {**link, "member_map": []}}))
