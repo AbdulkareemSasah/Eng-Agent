@@ -292,7 +292,7 @@ def checks_table(ctx: UiContext, checks: Sequence[Check]) -> None:
     badge_column(grid, "verdict")
 
 
-def _reconcile(ctx: UiContext, run_id: str, q: ReconcileQuestion, refresh: Callable[[], object]) -> None:
+def reconcile_card(ctx: UiContext, run_id: str, q: ReconcileQuestion, refresh: Callable[[], object]) -> None:
     """After a stop, a write whose outcome is partial or unknown is asked of the engineer before the run resumes."""
     gw = ctx.gateway
     with card(raised=True).classes("q-mt-md").mark(f"reconcile-{q.step_id}"):
@@ -494,7 +494,7 @@ def run_view(ctx: UiContext, run_id: str) -> None:
         _waiting_cards(ctx, detail, refresh)
         _goal(ctx, detail)
         for question in detail.reconcile:
-            _reconcile(ctx, run_id, question, refresh)
+            reconcile_card(ctx, run_id, question, refresh)
 
         if detail.servers:
             with ui.row().classes("w-full items-center gap-2").mark("run-servers"):

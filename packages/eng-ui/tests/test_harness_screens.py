@@ -427,3 +427,25 @@ async def test_the_start_screen_opens_a_workspace_folder_on_the_harness(
     assert ctx.start_pending is False
     known = load_known_projects(ui_environ)
     assert [Path(entry.folder).resolve() for entry in known] == [Path(folder).resolve()]
+
+
+async def test_an_approval_answered_in_the_thread_lets_the_kit_run_finish(environ: dict[str, str]) -> None:
+    """Lane 24: the conversation's approval card answers the harness's own request, bound to the shown hash."""
+    from eng_ui.screens.thread_cards import pending_cards, run_progress
+
+    gw = LinkedGateway(environ, services=kit_services(), run_input=lambda _f, _m: {"steps": ["approval"]}, report=False)
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    detail = await _until(gw, run_id, lambda d: bool(d.approvals))
+    request_id = detail.approvals[0]
+    ctx = UiContext(gateway=gw, lang="en")
+    ctx.engineer = "Test Engineer"
+
+    def root() -> None:
+        run_progress(ctx, run_id)
+        pending_cards(ctx, run_id)
+
+    async with user_simulation(root=root) as user:
+        await user.open("/")
+        await user.should_see(marker=f"thread-approval-{request_id}")
+        user.find(marker=f"approve-{request_id}").click()
+        await _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
