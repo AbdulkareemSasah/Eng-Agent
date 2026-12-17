@@ -242,8 +242,10 @@ def converse(
             )
     wrote = _remember(project_folder, conversation_id, memory, number, text, reply, reads, raw, context)
     return AgentTurn(
-        turn_id=reply.turn_id, understood=reply.understood, result=reply.result, sources=reply.sources,
-        needs=reply.needs, wrote=wrote, next_step=reply.next_step, read=reply.read, unread=reply.unread,
+        turn_id=reply.turn_id, understood=reply.understood, result=reply.result,
+        sources=tuple(_source_said(s, arabic=arabic) for s in reply.sources),
+        needs=reply.needs, wrote=wrote, next_step=reply.next_step,
+        read=tuple(_read_said(r, arabic=arabic) for r in reply.read), unread=reply.unread,
         proposal=reply.proposal, by_model=reply.by_model, note=reply.note, to_open=tuple(dict.fromkeys(reads.to_open)),
     )  # fmt: skip
 
@@ -674,3 +676,42 @@ _ARABIC_SAID = {
 def _said(english: str, *, arabic: bool) -> str:
     """A fixed sentence of the turn in the engineer's language (Arabic when the message is Arabic)."""
     return _ARABIC_SAID.get(english, english) if arabic else english
+
+
+_LEVELS_AR = {"index": "فهرس", "summary": "ملخّص", "full": "كامل", "image": "صورة", "model state": "حالة النموذج"}
+_SOURCE_FORMS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"file (?P<path>.+) part (?P<part>.+)"), "الملف {path}، جزء {part}"),
+    (re.compile(r"file (?P<path>.+) (?P<level>index|summary|full|image)"), "الملف {path}، {level}"),
+    (re.compile(r"model (?P<path>.+) state"), "النموذج {path}، حالة النموذج"),
+    (re.compile(r"engineer, turn (?P<turn>\d+)"), "المهندس، الرسالة {turn}"),
+    (re.compile(r"run (?P<run>\S+)(?P<rest>.*)"), "التشغيل {run}{rest}"),
+)
+
+
+def _level_said(level: str) -> str:
+    if level.startswith("part "):
+        return "جزء " + level.removeprefix("part ")
+    return _LEVELS_AR.get(level, level)
+
+
+def _source_said(source: str, *, arabic: bool) -> str:
+    """A source as the reply shows it: in Arabic when the message is Arabic; file names, parts and units unchanged.
+
+    The journal and the checks keep the English key; only the shown line changes.
+    """
+    if not arabic:
+        return source
+    for pattern, form in _SOURCE_FORMS:
+        match = pattern.fullmatch(source)
+        if match is not None:
+            fields = match.groupdict()
+            if "level" in fields:
+                fields["level"] = _level_said(fields["level"])
+            return form.format(**fields)
+    return source
+
+
+def _read_said(line: str, *, arabic: bool) -> str:
+    """A read line `<path>: <level>` in the engineer's language."""
+    path, sep, level = line.rpartition(": ")
+    return f"{path}: {_level_said(level)}" if arabic and sep else line
