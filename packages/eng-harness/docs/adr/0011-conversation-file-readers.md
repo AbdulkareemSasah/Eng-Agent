@@ -25,3 +25,11 @@ harness is unchanged. Images need no library: an image goes to the model as bina
 
 ## Consequences
 - The licences pass the gate's list (MIT, BSD). Removing the extra removes the two readers only.
+
+## Amendment (lane 22, 2026-12-18): spreadsheets on the standard library
+
+Spreadsheets (XLSX, XLSM) are now read by `eng_harness.agent._xlsx` on the standard library only (`zipfile` and an
+XML pull parser), so they read without the extra; `openpyxl` is dropped from `files` and from the dev group. A part that
+declares a DOCTYPE or an entity is refused, each part's uncompressed size is capped, and a read stops at a cell cap.
+The extra `files` now holds `pypdf` alone.
+

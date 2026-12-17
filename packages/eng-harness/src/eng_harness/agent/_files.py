@@ -1,4 +1,4 @@
-"""PDF and spreadsheet readers for the conversation's levels, over the optional `files` extra (ADR-0011).
+"""PDF readers for the conversation's levels, over the optional `files` extra (ADR-0011); spreadsheets: `_xlsx`.
 
 Purpose: a PDF's summary is its page count, its headings (the document outline, else the first line of each page) and
 the pages with no text layer; its parts are page ranges. A page without text (a scan) is said to be unreadable as
@@ -17,7 +17,6 @@ from eng_harness.agent._errors import ReadRefusedError
 
 _EXTRA = "this reader needs the harness's optional 'files' extra (uv sync --extra files)"
 _HEADINGS = 40
-_HEADER_CELLS = 30
 
 
 def _library(name: str) -> Any:
@@ -68,62 +67,3 @@ def pdf_full(path: Path) -> str:
 
 def _page(number: int, text: str) -> str:
     return f"[page {number}]\n{text}" if text else f"[page {number}: no text layer; not read as text]"
-
-
-def _book(path: Path) -> Any:
-    return _library("openpyxl").load_workbook(str(path), read_only=True, data_only=True)
-
-
-def _cell(value: Any) -> str:
-    return "" if value is None else str(value)
-
-
-def sheet_summary(path: Path) -> str:
-    book = _book(path)
-    try:
-        parts = []
-        for sheet in book.worksheets:
-            header = next(sheet.iter_rows(max_row=1, values_only=True), ())
-            cells = ", ".join(_cell(v) for v in header[:_HEADER_CELLS] if v is not None)
-            parts.append(f"{sheet.title} [{sheet.calculate_dimension()}] header: {cells}")
-        return "Sheets: " + "; ".join(parts)
-    finally:
-        book.close()
-
-
-def sheet_part(path: Path, part: str) -> str:
-    match = re.fullmatch(
-        r"\s*sheet\s+(.+?)(?:\s+(?:range\s+([A-Z]+\d+:[A-Z]+\d+)|rows?\s+(\d+)\s*-\s*(\d+)))?\s*", part
-    )
-    if match is None:
-        raise ReadRefusedError("name the part as 'sheet NAME', 'sheet NAME range A1:D20' or 'sheet NAME rows A-B'")
-    book = _book(path)
-    try:
-        if match[1] not in book.sheetnames:
-            raise ReadRefusedError(f"there is no sheet {match[1]}; sheets: {', '.join(book.sheetnames)}")
-        sheet = book[match[1]]
-        if match[2]:
-            rows = sheet[match[2]]
-            values = [[c.value for c in row] for row in (rows if isinstance(rows[0], tuple) else (rows,))]
-            first = int(re.sub(r"[A-Z]+", "", match[2].split(":")[0]))
-        elif match[3]:
-            first = int(match[3])
-            values = [list(r) for r in sheet.iter_rows(min_row=first, max_row=int(match[4]), values_only=True)]
-        else:
-            first = 1
-            values = [list(r) for r in sheet.iter_rows(values_only=True)]
-        return "\n".join(f"{n}: " + " | ".join(_cell(v) for v in row) for n, row in enumerate(values, first))
-    finally:
-        book.close()
-
-
-def sheet_full(path: Path) -> str:
-    book = _book(path)
-    try:
-        return "\n".join(
-            f"[{sheet.title}] " + " | ".join(_cell(v) for v in row)
-            for sheet in book.worksheets
-            for row in sheet.iter_rows(values_only=True)
-        )
-    finally:
-        book.close()

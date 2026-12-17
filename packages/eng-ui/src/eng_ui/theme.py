@@ -47,6 +47,7 @@ class Tokens:
     colors: dict[Mode, dict[str, str]]
     accents: dict[str, str]
     text: dict[str, TextStyle]
+    light_blue: str = ""  # the blue on the light theme, darker for 4.5:1 text contrast; "" means the accent's
 
 
 def _value(node: object) -> object:
@@ -72,7 +73,9 @@ def load_tokens() -> Tokens:
             weight=int(cast(int, spec["fontWeight"])),
             line_height=float(cast(float, spec["lineHeight"])),
         )
-    return Tokens(colors=colors, accents=accents, text=text)
+    light = cast(dict[str, object], color["light"])
+    light_blue = str(_value(light["blue"])) if "blue" in light else ""
+    return Tokens(colors=colors, accents=accents, text=text, light_blue=light_blue)
 
 
 FONTS_URL = "/eng-static/fonts/fonts.css"
@@ -160,11 +163,6 @@ _RULES = """.eng-viewer { position: relative; overflow: hidden; height: 62vh; bo
 .eng-quiet-list { padding-inline-start: 2px; }
 .eng-reply-icon { font-size: 16px; color: var(--eng-text-muted); }
 .eng-reply-link { font-size: 13px; }
-/* contrast inside a reply (WCAG AA 4.5:1 at small sizes): links a darker blue on the light page, and the subtle
-   tone drawn as muted, since the subtle token is near 3:1 in both themes */
-body:not(.body--dark) .eng-reply a, body:not(.body--dark) .eng-reply-link {
-  color: color-mix(in srgb, var(--eng-blue) 70%, black); }
-.eng-reply .eng-subtle { color: var(--eng-text-muted); }
 .eng-reply-indent { padding-inline-start: 14px; }
 .eng-activity { font-size: 14px; line-height: 1.5; color: var(--eng-text-muted); border-radius: 8px; padding: 2px 4px;
   max-width: 100%; }
@@ -382,8 +380,16 @@ def css(tokens: Tokens | None = None) -> str:
 
     mono = t.text["mono"]
     rules = [
-        block(":root", {**t.colors["light"], **t.accents, "on-accent": t.colors["dark"]["bg"]}),
-        block("body.body--dark", t.colors["dark"]),
+        block(
+            ":root",
+            {
+                **t.colors["light"],
+                **t.accents,
+                "blue": t.light_blue or t.accents["blue"],  # the light theme's own blue, 4.5:1 for text
+                "on-accent": t.colors["dark"]["bg"],
+            },
+        ),
+        block("body.body--dark", {**t.colors["dark"], "blue": t.accents["blue"]}),
         "@media print { " + block("body, body.body--dark", t.colors["light"]) + " }",  # paper is always light
         f':root {{ --eng-font-mono: "{mono.family}", {_FALLBACKS[mono.family]}; }}',
         f"body {{ background: var(--eng-bg); color: var(--eng-text); {t.text['body'].css()} }}",

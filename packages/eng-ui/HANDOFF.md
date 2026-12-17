@@ -542,8 +542,9 @@ Quantities, alternatives, Revit warnings, SAFE settlement and the tool-call oplo
 Lane 24, the reply in the thread (`screens/thread_cards.py`):
 
 - Keyboard and contrast (measured, 2026-12-18): Quasar's layered `.no-outline` removed every button's focus outline, so
-  a button's focus is a 2px blue box-shadow ring. Inside a reply, links are a darker blue on the light page (3.0:1
-  before, 5.2:1 or more after) and the subtle tone draws as muted; the app-wide tokens are unchanged.
+  a button's focus is a 2px blue box-shadow ring. The tokens reach WCAG AA for small text (4.5:1) on the page, card and
+  inset fills: text-subtle #6F6A62 (light) and #949089 (dark), and the light theme has its own blue #0572A3 (the dark
+  theme keeps the brand blue); hues kept, only lightness changed. Borders unchanged (cards are set off by their fill).
 - A name changed through "change" on a card signs that answer and is saved to the profile (`save_profile`, keeping
   the profile's role), so the side bar and the next card show the same name. A gateway without a profile keeps it
   for the session only; a refused save is logged, and the answer already given stands.
@@ -697,6 +698,10 @@ Lane 15 choices (projects and setup):
   workflows and the engine send (ask and approval titles, questions, field, option and decision-state names), read
   from their source; only what is shown changes, never an answer value. `test_every_shipped_request_text_has_its_arabic`
   fails when a workflow adds an untranslated title, option or state name.
+- Lane 22, spreadsheets without an extra: XLSX and XLSM are read by `agent/_xlsx.py` on the standard library
+  (summary: sheets, used range, row and column counts, header; parts: a sheet, a range or rows; a formula shows its
+  cached value with the formula beside). A part declaring a DOCTYPE or entity is refused; each part is capped at
+  30 MB uncompressed and a read at 20,000 cells. `openpyxl` is dropped (ADR-0011 amended); `files` holds `pypdf`.
 
 Lane 15, Arabic terms (one Arabic term per concept across every screen; the owner may change any of them):
 
