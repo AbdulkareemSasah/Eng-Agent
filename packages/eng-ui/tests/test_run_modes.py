@@ -43,9 +43,10 @@ async def test_settings_offer_only_the_supported_modes_as_the_default(user: User
     await user.open("/settings")
     await user.should_not_see(marker="screen-error")
     select = user.find(marker="default-mode").elements.pop()
-    assert isinstance(select, ui.select)
+    assert isinstance(select, ui.radio)
     assert set(select.options) == {"trial", "production"}
     assert select.value is None  # an unsupported default is shown as none chosen, never swapped silently
+    await user.should_see(marker="default-mode-dry-run")  # shown as not available, with why
 
 
 async def test_run_setup_with_an_unsupported_saved_default_starts_from_a_supported_mode(

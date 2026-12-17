@@ -44,7 +44,7 @@ from eng_ui.screens.home import home
 from eng_ui.screens.input_request import input_request
 from eng_ui.screens.maintenance import about_page, logs_page
 from eng_ui.screens.notifications import SCRIPT as NOTIFY_SCRIPT
-from eng_ui.screens.notifications import Notifier, notifications
+from eng_ui.screens.notifications import Notifier, bell_menu, notifications
 from eng_ui.screens.palette import Palette
 from eng_ui.screens.previews import SCRIPT as VIEWER_SCRIPT
 from eng_ui.screens.previews import preview_page, results, serve_previews
@@ -413,7 +413,7 @@ def _top_bar(
         ui.space()
         _status_chip(ctx, refresh)
         bell = (
-            ui.button(icon="notifications" if unread else "notifications_none", on_click=go("/notifications"))
+            ui.button(icon="notifications" if unread else "notifications_none")
             .props("flat round dense")
             .classes("eng-muted")
             .tooltip(ctx.tr("top.notices"))
@@ -423,6 +423,8 @@ def _top_bar(
         with bell:
             if unread:
                 ui.badge(str(unread), color="negative").props("floating").mark("top-unread")
+            menu = bell_menu(ctx, ctx.gateway.notices())  # the newest notices in words, Mark all read, then the page
+        bell.on_click(menu.open)
     _link_banner(ctx, refresh)
 
 
