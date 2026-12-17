@@ -77,8 +77,14 @@ def _iso(value: str) -> str:
 
 
 def _say(text: str, *, muted: bool = False) -> ui.label:
-    """One sentence of the reply, at body size."""
-    return ui.label(text).classes("eng-reply-text" + (" eng-muted" if muted else ""))
+    """One sentence of the reply, at body size; it lays out by its own text (Arabic right to left in an English
+    interface, and the other way round)."""
+    return ui.label(text).classes("eng-reply-text" + (" eng-muted" if muted else "")).props('dir="auto"')
+
+
+def _bullet(text: str) -> ui.label:
+    """One line of a list in the reply, laid out by its own text."""
+    return ui.label(text).props('dir="auto"')
 
 
 # ---- the whole reply -----------------------------------------------------------------------------------------------
@@ -460,7 +466,7 @@ def _attention(ctx: UiContext, run_id: str, e: RunEngineering) -> None:
                 ratio = f"{v.ratio:.2f}" if v.ratio is not None else ""  # as given, two places
                 status = ctx.tr(f"cstatus.{v.status.value}")
                 tail = f" · {_iso(ratio)}" if ratio else ""
-                ui.label(f"• {status}: {_iso(v.subject)} · {_iso(v.title or v.check_id)}{tail}")
+                _bullet(f"• {status}: {_iso(v.subject)} · {_iso(v.title or v.check_id)}{tail}")
                 if v.note:
                     ui.label(v.note).classes("eng-muted eng-reply-indent")
 
@@ -590,7 +596,7 @@ def agent_asks(ctx: UiContext, reply: AgentReply) -> None:
         _say(ctx.tr("conv.r.needs"))
         with ui.column().classes("w-full gap-0 eng-reply-list").mark("agent-needs"):
             for need in reply.needs:
-                ui.label(f"• {need}")
+                _bullet(f"• {need}")
     if reply.next_step:
         _say(f"{ctx.tr('conv.r.next')} {reply.next_step}").mark("agent-next")
 
@@ -609,14 +615,14 @@ def agent_rest(
         with ui.column().classes("w-full gap-0 eng-quiet-list").mark("agent-unread"):
             ui.label(ctx.tr("conv.r.unread")).classes("eng-label is-warn")
             for line in reply.unread:
-                ui.label(f"• {line}").classes("eng-small is-warn")
+                _bullet(f"• {line}").classes("eng-small is-warn")
     if reply.sources or reply.read:  # sources and reads name files and runs by id: one quiet line, opened on a click
         _sources(ctx, reply)
     if asks and reply.needs:
         _say(ctx.tr("conv.r.needs"))
         with ui.column().classes("w-full gap-0 eng-reply-list").mark("agent-needs"):
             for need in reply.needs:
-                ui.label(f"• {need}")
+                _bullet(f"• {need}")
     if reply.to_open and on_open is not None:  # model files it asked to read: opened only on the engineer's click
         _say(ctx.tr("agent.to_open"))
         with ui.row().classes("gap-2").mark("agent-to-open"):
@@ -709,7 +715,7 @@ def _sources(ctx: UiContext, reply: AgentReply) -> None:
                     continue
                 ui.label(ctx.tr(key)).classes("eng-label eng-muted q-mt-xs")
                 for line in lines:
-                    ui.label(f"• {line}").classes("eng-small eng-muted")
+                    _bullet(f"• {line}").classes("eng-small eng-muted")
         box.set_visibility(False)
 
     def flip() -> None:
