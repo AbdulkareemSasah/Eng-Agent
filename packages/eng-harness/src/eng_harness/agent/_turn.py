@@ -220,19 +220,26 @@ def converse(
         "budget_chars": budget_chars,
     }
     built = model() if model is not None else _default_model(services, config)
+    arabic = bool(_ARABIC.search(text))
     raw: dict[str, Any] | None = None
     if isinstance(built, str):
-        reply = _no_model(services, config, workspace, project_folder, text, turn_id, built)
+        reply = _no_model(services, config, workspace, project_folder, text, turn_id, _said(built, arabic=arabic))
     else:
         try:
             opener = _ModelOpener(services, config, workspace, project_folder, frozenset(open_models))
             draft = _ask(built, user, _tools(reads, entries, images=images, opener=opener))
         except ProviderError as error:
-            note = f"The language model's answer could not be used ({error.code.value}); ask again."
-            reply = _reply(turn_id, reads, note=note, needs=("Ask again",))
+            note = (
+                f"تعذّر استخدام إجابة النموذج اللغوي ({error.code.value})؛ اسأل مرة أخرى."
+                if arabic
+                else f"The language model's answer could not be used ({error.code.value}); ask again."
+            )
+            reply = _reply(turn_id, reads, note=note, needs=(_said("Ask again", arabic=arabic),))
         else:
             raw = draft.model_dump()
-            reply = _checked(draft, reads, memory, number, text, workspace, services, config, project_folder, turn_id)
+            reply = _checked(
+                draft, reads, memory, number, text, workspace, services, config, project_folder, turn_id, arabic=arabic
+            )
     wrote = _remember(project_folder, conversation_id, memory, number, text, reply, reads, raw, context)
     return AgentTurn(
         turn_id=reply.turn_id, understood=reply.understood, result=reply.result, sources=reply.sources,
@@ -408,7 +415,7 @@ def _no_model(
 
 def _checked(
     draft: _Reply, reads: _Reads, memory: ProjectMemory, number: int, text: str, workspace: Workspace,
-    services: RunServices, config: HarnessConfig, folder: Path, turn_id: str,
+    services: RunServices, config: HarnessConfig, folder: Path, turn_id: str, *, arabic: bool = False,
 ) -> _Draft:  # fmt: skip
     """The draft as the reply, or a refusal saying which value or claim the records do not hold."""
     said = {f"engineer, turn {q.turn}": q.text for q in memory.facts} | {f"engineer, turn {number}": text}
@@ -427,10 +434,13 @@ def _checked(
     recorded = {listing.run_id for listing in list_runs(workspace)}
     problems += [f"{run} is not a run of this project" for run in _RUN_ID.findall(draft.result) if run not in recorded]
     if problems:
-        note = "The model's answer was not used because it does not match what was read: " + "; ".join(problems[:5])
-        return _reply(
-            turn_id, reads, understood=draft.understood, needs=("Ask again, or name the file that holds it",), note=note
+        lead = (
+            "لم تُستخدم إجابة النموذج لأنها لا تطابق ما قُرئ: "
+            if arabic
+            else ("The model's answer was not used because it does not match what was read: ")
         )
+        needs = (_said("Ask again, or name the file that holds it", arabic=arabic),)
+        return _reply(turn_id, reads, understood=draft.understood, needs=needs, note=lead + "; ".join(problems[:5]))
     proposal = None
     if draft.propose:
         answers = {k: v for k, v in (("workflow", draft.workflow), ("model_file", draft.model_file)) if v}
@@ -481,7 +491,7 @@ def _remember(
     folder: Path, conversation_id: str, memory: ProjectMemory, number: int, text: str, reply: _Draft, reads: _Reads,
     raw: Mapping[str, Any] | None, context: Mapping[str, Any],
 ) -> tuple[str, ...]:  # fmt: skip
-    """Update the memory and append the turn to the conversation journal; returns the files written."""
+    """Update the memory and append the turn to the conversation journal; returns the drafts the turn wrote."""
     at = now()
     files = dict(memory.files) | {path: text_.split(".")[0][:200] for path, text_ in reads.summarised.items()}
     updated = compacted(
@@ -495,7 +505,7 @@ def _remember(
             earlier=memory.earlier,
         )
     )
-    memory_file = save_memory(folder, updated)
+    save_memory(folder, updated)
     journal = folder / ENG_DIR / "conversations" / f"{_safe(conversation_id)}.jsonl"
     journal.parent.mkdir(parents=True, exist_ok=True)
     shown = {k: v for k, v in asdict(reply).items() if k != "proposal"}
@@ -505,9 +515,8 @@ def _remember(
     }  # fmt: skip
     with journal.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-    summaries = [folder / ENG_DIR / "summaries" for _ in reads.summarised][:1]
-    written = [*reads.drafts, memory_file, journal, *summaries]
-    return tuple(p.relative_to(folder).as_posix() for p in written)
+    # the system's own bookkeeping (memory, journal, summaries) is not something the engineer asked for
+    return tuple(p.relative_to(folder).as_posix() for p in reads.drafts)
 
 
 def _safe(conversation_id: str) -> str:
@@ -647,3 +656,21 @@ def _count(store: Any, ref: str) -> str:
     if isinstance(value, dict):
         value = next((v for v in value.values() if isinstance(v, list)), value)
     return f"{len(value)} items" if isinstance(value, list | dict) else str(value)
+
+
+_ARABIC = re.compile(r"[؀-ۿ]")
+_ARABIC_SAID = {
+    "No language model is set up (Settings, Model providers), so the run's questions are asked instead.": (
+        "لا يوجد نموذج لغوي مُعدّ (الإعدادات، مزوّدو النماذج)، لذلك تُطرح أسئلة التشغيل بدلاً من ذلك."
+    ),
+    "Only models on this computer may be used (local only), so the run's questions are asked instead.": (
+        "لا تُستخدم إلا النماذج الموجودة على هذا الحاسوب (محلي فقط)، لذلك تُطرح أسئلة التشغيل بدلاً من ذلك."
+    ),
+    "Ask again": "اسأل مرة أخرى",
+    "Ask again, or name the file that holds it": "اسأل مرة أخرى، أو سمِّ الملف الذي يحويه",
+}
+
+
+def _said(english: str, *, arabic: bool) -> str:
+    """A fixed sentence of the turn in the engineer's language (Arabic when the message is Arabic)."""
+    return _ARABIC_SAID.get(english, english) if arabic else english

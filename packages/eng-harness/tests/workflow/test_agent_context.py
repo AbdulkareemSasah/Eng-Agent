@@ -182,7 +182,8 @@ def test_a_value_the_engineer_stated_is_a_source_and_is_kept_as_an_exact_quote(t
     assert turn.result == "Noted: 150 kPa."
     memory = agent.memory(folder)
     assert [(q.text, q.turn) for q in memory.facts] == [(stated, 1)]  # only an exact quote is kept
-    assert ".eng/memory.json" in turn.wrote
+    assert (folder / ".eng" / "memory.json").is_file()
+    assert turn.wrote == ()  # the memory and the journal are the system's bookkeeping, not something written for him
 
 
 def test_without_a_language_model_the_turn_says_so_and_offers_the_run_questions(tmp_path: Path) -> None:
@@ -233,7 +234,7 @@ def test_an_empty_folder_one_dropped_dxf_and_one_sentence_give_a_sourced_answer(
     assert (turn.result, turn.sources, turn.read, turn.note) == (
         "plan.dxf holds 3 entities on layer COLUMNS.", (source,), ("plan.dxf: summary",), "",
     )  # fmt: skip
-    assert all(path.startswith(".eng/") for path in turn.wrote)
+    assert turn.wrote == ()  # no summaries cache, memory or journal listed
     assert sorted(p.name for p in folder.iterdir()) == [".eng", "plan.dxf"]
 
 
@@ -263,3 +264,13 @@ def test_a_draft_is_written_under_eng_only_and_delivered_only_on_request(tmp_pat
         with pytest.raises(agent.ReadRefusedError):
             agent.deliver(folder, "note.md", target)
     assert agent.deliver(folder, "note.md", "notes/note.md", replace=True) == delivered
+
+
+def test_the_turns_fixed_sentences_follow_the_engineers_language(tmp_path: Path) -> None:
+    workspace, folder = _project(tmp_path)
+    no_model = "No language model is set up (Settings, Model providers), so the run's questions are asked instead."
+    arabic = _converse(workspace, folder, "عدّل النموذج وحلّله", lambda: no_model)
+    assert arabic.note.startswith("لا يوجد نموذج لغوي")
+    assert arabic.wrote == ()
+    english = _converse(workspace, folder, "Edit the model and analyse it", lambda: no_model)
+    assert english.note == no_model
