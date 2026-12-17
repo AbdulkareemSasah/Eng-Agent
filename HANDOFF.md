@@ -153,7 +153,7 @@ Notes:
   a harness crash. On the owner's machine, kill the harness mid-run with a server-launched ETABS open, resume, and
   record whether the new server attaches to it, starts a second ETABS, or finds the working copy locked; also whether
   reopening a restored `.EDB` alone (without its side files) gives a consistent model (R2 option A, lane 7m). This item
-  and lane 18's `docs/build/open-items/etabs-mcp-resume-original-not-reopened.md` (draft #789) state opposite
+  and lane 18's `docs/build/open-items/etabs-mcp-resume-original-not-reopened.md` (draft #793) state opposite
   expectations: this one, from a stand-in test only, says a program started by a SERVER-policy server keeps running
   after a harness crash; lane 18's says a server-launched hidden ETABS instance ends with its server. Neither was
   tested with a real ETABS. The owner live check settles it; correct whichever of the two it contradicts.
