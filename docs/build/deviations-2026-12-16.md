@@ -15,6 +15,12 @@ guides, no mutation runs, no documents amendments (the owner's fast-track rule).
   (`0x80070001`, no Cloud Files filter attached to the volume) is classified `LOCAL`; the rule says any other HRESULT is
   `UNKNOWN`. Every C: workspace on the owner's machine was refused before (#726). The Windows test
   `test_real_sync_root_status_of_a_local_folder` keeps the old expectation and fails on this machine.
+  Accepted, decided by the coordinator under the owner's delegation of 2026-12-17; the owner may reverse it. The test
+  now also accepts `0x80070001` (lane 7j). The spec is a protected contract and is not edited here; the sentence that
+  changes is rule 5's "`HRESULT_FROM_WIN32(ERROR_CLOUD_FILE_NOT_UNDER_SYNC_ROOT)`: not a sync root; continue to rule
+  6.", which becomes "`HRESULT_FROM_WIN32(ERROR_CLOUD_FILE_NOT_UNDER_SYNC_ROOT)`, or
+  `HRESULT_FROM_WIN32(ERROR_INVALID_FUNCTION)` (the Cloud Files filter is not attached to the volume, so it cannot
+  hold a sync root): not a sync root; continue to rule 6."
 - Preconditions the contract does not name, mapped in the interim to `HOST_ERROR` with the precondition in `host_code`:
   `model_path_ascii` and `host_visible` (etabs-mcp, sap2000-mcp; #736, #737); `document_writable`, `view_active`,
   `elements_editable`, `path_allowed` (revit-mcp, owner question Q11; #715); `license_seat` mapped to
