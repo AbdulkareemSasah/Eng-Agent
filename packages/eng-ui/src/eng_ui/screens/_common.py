@@ -17,6 +17,7 @@ from nicegui import events, run, ui
 from eng_ui import applog
 from eng_ui.context import UiContext
 from eng_ui.gateway import GatewayError
+from eng_ui.not_linked import NOT_LINKED
 
 _log = applog.logger("screens")
 
@@ -102,7 +103,10 @@ def linked_or_note[Result](ctx: UiContext, call: Callable[[], Result]) -> Result
         return call()
     except GatewayError as exc:
         _log.warning("not linked: %s", exc)
-        note(str(exc), kind="error")
+        if str(exc).endswith(NOT_LINKED):  # a part the harness does not serve yet: a note, not an error
+            note(ctx.tr("not_linked.part"), kind="info")
+        else:
+            note(str(exc), kind="error")
         return None
 
 

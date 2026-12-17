@@ -1136,6 +1136,11 @@ class LinkedGateway(NotLinkedGateway):
                 view = journal.run()
                 steps = journal.steps()
                 requests = journal.requests()
+                resolved_at = {
+                    getattr(e.payload, "request_id", ""): e.at
+                    for e in journal.events()
+                    if e.type is EventType.APPROVAL_RESOLVED
+                }
         except runs.RunRefusedError as exc:
             if exc.kind is runs.RefusalKind.NOT_FOUND:
                 return None
@@ -1146,6 +1151,13 @@ class LinkedGateway(NotLinkedGateway):
             raise GatewayError(f"journal cannot be read: {exc}") from exc
         open_requests = [r for r in requests if r.resolution is None]
         presented = self._exchange.sign_off_request(run_id)  # the sign-off as this session shows it
+        # Who signed off and when, from the journal: the sign-off request approved, by its engineer.
+        signed_by, signed_id = "", ""
+        for r in requests:
+            resolution = r.resolution
+            if r.kind == "sign_off" and getattr(resolution, "decision", None) == "approve":
+                by = str(getattr(resolution, "by", ""))
+                signed_by, signed_id = (by.split(":", 1)[1] if by.startswith("engineer:") else by), r.request_id
         inputs = tuple(r.request_id for r in open_requests if r.kind.startswith(_INPUT_KINDS))
         approvals = tuple(r.request_id for r in open_requests if not r.kind.startswith(_INPUT_KINDS))
         summary = _summary(view)
@@ -1160,6 +1172,8 @@ class LinkedGateway(NotLinkedGateway):
             inputs=inputs,
             awaiting_sign_off=any(r.kind == "sign_off" for r in open_requests),
             sign_off_sha256=presented[1].shown_sha256 if presented is not None else "",
+            signed_by=signed_by,
+            signed_at=_when(resolved_at[signed_id]) if signed_id in resolved_at else None,
         )
 
     def audit(self, run_id: str | None = None) -> Sequence[AuditEntry]:
@@ -1202,12 +1216,11 @@ class LinkedGateway(NotLinkedGateway):
         return entries
 
     def report_html(self, run_id: str) -> str:
-        """The run's report as the harness wrote it (`<run>/report/report.html`, written when the run finishes)."""
+        """The run's report as the harness wrote it (`runs.report_path`, written when the run finishes)."""
         try:
-            folder = runs.run_folder(runs.open_workspace(self._environ), run_id)
+            path = runs.report_path(runs.open_workspace(self._environ), run_id)
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
-        path = folder / "report" / "report.html"
         if not path.is_file():
             raise GatewayError(
                 "the harness wrote no report for this run: a report is written when a run finishes and asks for one, "

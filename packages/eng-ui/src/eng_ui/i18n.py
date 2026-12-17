@@ -74,6 +74,10 @@ LABELS: dict[str, dict[Lang, str]] = {
     "settings.config": {"ar": "ملف الإعدادات", "en": "Config file"},
     "settings.engine": {"ar": "إصدار المحرك", "en": "Engine version"},
     "settings.mode": {"ar": "وضع الإذن الافتراضي", "en": "Default permission mode"},
+    "not_linked.part": {
+        "ar": "هذا الجزء غير مربوط بالمحرك بعد.",
+        "en": "This part is not linked to the harness yet.",
+    },
     "settings.mode.scope": {
         "ar": (
             "يغيّر هذا وضع الإذن الافتراضي للتشغيلات التي تبدأ دون وضع (من سطر الأوامر)، ولا يغيّر فئة التشغيل. "
