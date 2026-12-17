@@ -18,6 +18,7 @@ from eng_ui.screens._common import (
     notify_error,
     notify_ok,
     page_header,
+    run_crumb,
     section,
     table,
 )
@@ -50,12 +51,47 @@ def _results_link(ctx: UiContext, run_id: str) -> None:
 
 
 def _engineer_input(ctx: UiContext) -> ui.input:
-    return (
-        ui.input(ctx.tr("engineer"), value=ctx.engineer_name)
-        .props("outlined")
-        .classes("w-full max-w-sm")
-        .mark("engineer")
-    )
+    """Who answers: shown as read-only attribution with a small 'change' link that opens the field; with no name
+    known yet, the field itself."""
+    name = ctx.engineer_name
+    attribution = ui.row().classes("items-center gap-2").mark("engineer-attribution")
+    field = ui.input(ctx.tr("engineer"), value=name).props("outlined").classes("w-full max-w-sm").mark("engineer")
+    if not name:
+        attribution.set_visibility(False)
+        return field
+    field.set_visibility(False)
+
+    def open_field() -> None:
+        attribution.set_visibility(False)
+        field.set_visibility(True)
+
+    with attribution:
+        ui.label(ctx.tr("answer.as", name=name)).classes("eng-body")
+        ui.button(ctx.tr("answer.change"), on_click=open_field).props("flat dense no-caps size=sm").classes(
+            "eng-small"
+        ).mark("engineer-change")
+    return field
+
+
+def _summary(ctx: UiContext, view: ApprovalView) -> None:
+    """What the approval changes, in the harness's own words first: each item's label, the models it is on, and
+    how many changes the harness gave. Ids and refs sit behind Details."""
+    with card().mark("approval-summary"):
+        ui.label(ctx.tr("approval.summary")).classes("eng-h2")
+        if not view.shown_items:
+            ui.label(ctx.tr("approval.summary_empty")).classes("eng-body eng-muted")
+        for item in view.shown_items:
+            ui.label(item.label).classes("eng-body")
+        if view.shown_models:
+            ui.label(ctx.tr("approval.on_models", models=", ".join(view.shown_models))).classes("eng-small eng-muted")
+        if view.changes_given:
+            badge(ctx.tr("approval.total", n=len(view.changes)), "waiting")
+        if view.shown_items or view.shown_diff:
+            with ui.expansion(ctx.tr("details")).props("dense").classes("w-full eng-details").mark("summary-details"):
+                for item in view.shown_items:
+                    mono(" ".join((item.id, *item.refs)), muted=True).classes("eng-small")
+                if view.shown_diff:
+                    mono(view.shown_diff, muted=True).classes("eng-small")
 
 
 def approval(ctx: UiContext, request_id: str) -> None:
@@ -65,9 +101,11 @@ def approval(ctx: UiContext, request_id: str) -> None:
         page_header(ctx.tr("approval.title"), back=(ctx.tr("back"), "/"))
         empty(ctx.tr("approval.not_found"), "search_off")
         return
-    with page_header(view.title, ctx.tr("approval.subtitle"), back=(ctx.tr("back"), f"/runs/{view.run_id}")):
-        if view.changes_given:  # never a count the harness did not give
-            badge(ctx.tr("approval.total", n=len(view.changes)), "waiting")
+    page_header(view.title, ctx.tr("approval.subtitle"), crumb=run_crumb(ctx, view.run_id))
+    if view.preview_error:  # what the hash binds could not be shown as checked: no answer is offered
+        note(view.preview_error, kind="error").mark("preview-mismatch")
+        return
+    _summary(ctx, view)  # what changes comes first, in the harness's words; a count only when it gave one
 
     with card():
         with ui.row().classes("w-full gap-10"):
@@ -94,11 +132,6 @@ def approval(ctx: UiContext, request_id: str) -> None:
                     with ui.row().classes("gap-2"):
                         for sheet in view.sheets:
                             badge(sheet, "idle").classes("eng-sheet")
-
-    if view.preview_error:  # what the hash binds could not be shown as checked: no answer is offered
-        note(view.preview_error, kind="error").mark("preview-mismatch")
-        return
-    _shown_preview(ctx, view)
 
     section(ctx.tr("approval.changes"))
     if view.changes_given:
@@ -144,7 +177,7 @@ def approval(ctx: UiContext, request_id: str) -> None:
 
         with ui.row().classes("gap-2"):
             button(ctx.tr("approval.approve"), kind="primary", icon="check", on_click=lambda: answer(True))
-            button(ctx.tr("approval.reject"), kind="danger", icon="close", on_click=lambda: answer(False))
+            button(ctx.tr("approval.reject"), kind="danger-outline", icon="close", on_click=lambda: answer(False))
 
 
 def sign_off(ctx: UiContext, run_id: str) -> None:
@@ -156,7 +189,7 @@ def sign_off(ctx: UiContext, run_id: str) -> None:
         page_header(ctx.tr("run.sign_off"), back=(ctx.tr("back"), "/"))
         empty(ctx.tr("run.not_found") if detail is None else ctx.tr("home.nothing_pending"), "search_off")
         return
-    page_header(ctx.tr("run.sign_off"), ctx.tr("signoff.subtitle"), back=(ctx.tr("back"), f"/runs/{run_id}"))
+    page_header(ctx.tr("run.sign_off"), ctx.tr("signoff.subtitle"), crumb=(detail.summary.title, f"/runs/{run_id}"))
     checks = detail.checks
     exceptions = [c for c in checks if c.verdict is not Verdict.PASSED]
     with card():

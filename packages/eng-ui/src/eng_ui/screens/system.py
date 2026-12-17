@@ -130,7 +130,10 @@ def workflows(ctx: UiContext) -> None:
                     _workflow_skills(ctx, w.workflow_id, installed)
 
                 button(
-                    ctx.tr("workflows.start"), kind="primary", icon="play_arrow", on_click=_starter(ctx, w.workflow_id)
+                    ctx.tr("workflows.start"),
+                    kind="secondary",
+                    icon="play_arrow",
+                    on_click=_starter(ctx, w.workflow_id),
                 ).mark(f"start-{w.workflow_id}")
             if w.note:
                 note(w.note, kind="warn")

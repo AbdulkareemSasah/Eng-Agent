@@ -47,8 +47,20 @@ def _set(user: User, marker: str, value: object) -> None:
     element.value = value
 
 
+# The run page has four tabs; an old tab name opens the new tab holding its section (marked ``tab-<name>`` there).
+_NEW_TAB = {
+    "changes": "deliverables",
+    "results": "deliverables",
+    "checks": "deliverables",
+    "quantities": "deliverables",
+    "programs": "activity",
+    "agent": "activity",
+    "skills": "activity",
+}
+
+
 async def _tab(user: User, name: str) -> None:
-    user.find(marker=f"tab-{name}").click()
+    user.find(marker=f"tab-{_NEW_TAB.get(name, name)}").click()
     await _settle()
 
 
@@ -257,6 +269,32 @@ async def test_run_tabs_show_the_engineering(user: User) -> None:
     await user.should_see(marker="usage-by-role")
 
 
+async def test_run_page_has_four_tabs_with_arabic_labels(user: User, ctx: UiContext) -> None:
+    ctx.lang = "ar"
+    await user.open("/runs/run-demo-1")
+    await user.should_see(marker="run-tabs")
+    for label in ("المجريات", "المخرجات", "النشاط", "الاستهلاك"):
+        await user.should_see(label)
+    for name in ("overview", "deliverables", "activity", "usage"):
+        assert user.find(marker=f"tab-{name}").elements, name
+
+
+async def test_overview_puts_what_waits_at_its_top(user: User) -> None:
+    await user.open("/runs/run-demo-1")  # waits on an approval and a data request
+    await user.should_see(marker="waiting-approval-apr-demo-1")
+    await user.should_see(marker="waiting-input-inp-demo-1")
+    await user.should_see(marker="ask-inp-demo-1")  # the data request's own form, embedded
+    await user.open("/runs/run-demo-2")  # waits on sign-off
+    await user.should_see(marker="waiting-signoff")
+
+
+async def test_activity_shows_the_runs_audit_entries(user: User) -> None:
+    await user.open("/runs/run-demo-1")
+    await _tab(user, "agent")
+    await user.should_see(marker="tab-audit")
+    await user.should_see(marker="run-audit")
+
+
 async def test_tab_survives_a_redraw(user: User, gateway: DemoGateway) -> None:
     await user.open("/runs/run-demo-1")
     await _tab(user, "agent")
@@ -265,7 +303,7 @@ async def test_tab_survives_a_redraw(user: User, gateway: DemoGateway) -> None:
     await _settle()
     tabs = user.find(marker="run-tabs").elements.pop()
     assert isinstance(tabs, ValueElement)
-    assert tabs.value == "agent" or getattr(tabs.value, "_props", {}).get("name") == "agent"
+    assert tabs.value == "activity" or getattr(tabs.value, "_props", {}).get("name") == "activity"
 
 
 async def test_handoffs_filter_by_actor(user: User) -> None:

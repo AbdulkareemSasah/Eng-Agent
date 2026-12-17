@@ -51,6 +51,38 @@ def notice_text(ctx: UiContext, notice: Notice) -> str:
     return ctx.tr(f"notice.{notice.kind.value}", subject=notice.subject)
 
 
+def _path_only(path: str) -> str:
+    return path.split("?", 1)[0].split("#", 1)[0].rstrip("/") or "/"
+
+
+def _run_id(path: str) -> str:
+    parts = [p for p in _path_only(path).split("/") if p]
+    return parts[1] if len(parts) >= 2 and parts[0] == "runs" else ""
+
+
+def _live_path(ctx: UiContext) -> str:
+    """The page this window is on: the router's live path, else the path the app shell recorded."""
+    try:
+        path = ui.context.client.sub_pages_router.current_path
+    except Exception:  # no client here (a poll outside a page): the recorded path is what there is
+        return ctx.current_path
+    if path:
+        ctx.current_path = path
+    return ctx.current_path
+
+
+def on_notice_page(current_path: str, link: str) -> bool:
+    """True when the engineer is already on the page that answers a notice: the notice's own link, or anywhere
+    under the same run (the run page or any of its tabs and sub-pages)."""
+    if not link:
+        return False
+    current, target = _path_only(current_path), _path_only(link)
+    if current == target:
+        return True
+    run_id = _run_id(target)
+    return bool(run_id) and run_id == _run_id(current)
+
+
 def _permission(value: object) -> str:
     return value if isinstance(value, str) and value in PERMISSIONS else "unknown"
 
@@ -85,7 +117,10 @@ class Notifier:
         prefs = gw.notify_prefs()
         fresh = [n for n in notices if n.notice_id not in self.seen and not n.read]
         self.seen.update(n.notice_id for n in notices)
+        current_path = _live_path(self.ctx)
         for notice in fresh:
+            if on_notice_page(current_path, notice.link):
+                continue  # already on the page that answers it: no pop-up, no desktop alert (still seen, still unread)
             text = notice_text(self.ctx, notice)
             ui.notify(text, type="info", icon=_ICONS[notice.kind], timeout=8000)
             if prefs.desktop and notice.kind in prefs.kinds:

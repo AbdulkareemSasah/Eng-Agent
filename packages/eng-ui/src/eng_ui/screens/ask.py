@@ -164,7 +164,10 @@ def ask_card(ctx: UiContext, view: InputRequestView, on_done: Callable[[], objec
             on_done()
 
         with ui.row().classes("items-center gap-3"):
-            button(ctx.tr("input.submit"), kind="primary", icon="send", on_click=submit).classes("eng-flip").mark(
-                f"{marker}-submit"
-            )
+            button(
+                ctx.tr("input.submit"),
+                kind="secondary" if compact else "primary",
+                icon="send",
+                on_click=submit,
+            ).classes("eng-flip").mark(f"{marker}-submit")
             ui.label(ctx.tr("ask.signed")).classes("eng-small eng-subtle")

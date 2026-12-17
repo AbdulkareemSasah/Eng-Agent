@@ -133,6 +133,32 @@ LABELS: dict[str, dict[Lang, str]] = {
     },
     "setup.model_hint": {"ar": "مسار ملف النموذج على هذا الجهاز", "en": "Path to the model file on this machine"},
     "run.progress": {"ar": "{done} من {total} خطوات", "en": "{done} of {total} steps"},
+    "run.doing.running": {
+        "ar": "التشغيل يبدأ؛ تظهر خطواته هنا حين تبدأ.",
+        "en": "The run is starting; its steps appear here as they begin.",
+    },
+    "run.doing.waiting": {
+        "ar": "التشغيل ينتظرك قبل أن يبدأ خطواته.",
+        "en": "The run is waiting for you before its first step.",
+    },
+    "run.doing.paused": {
+        "ar": "التشغيل متوقف مؤقتاً قبل أن يبدأ أي خطوة.",
+        "en": "The run is paused before any step began.",
+    },
+    "run.doing.failed": {"ar": "توقف التشغيل قبل أن يبدأ أي خطوة.", "en": "The run stopped before any step began."},
+    "run.doing.cancelled": {
+        "ar": "أُلغي التشغيل قبل أن يبدأ أي خطوة.",
+        "en": "The run was cancelled before any step began.",
+    },
+    "run.doing.done": {"ar": "انتهى التشغيل دون خطوات تُعرض.", "en": "The run ended with no steps to show."},
+    "approval.summary": {"ar": "ما الذي يغيّره هذا الاعتماد", "en": "What this approval changes"},
+    "approval.summary_empty": {
+        "ar": "لم يذكر المحرك عناصر لهذا الطلب.",
+        "en": "The harness listed no item for this request.",
+    },
+    "approval.on_models": {"ar": "على: {models}", "en": "On: {models}"},
+    "answer.as": {"ar": "تجيب باسم {name}", "en": "Answering as {name}"},
+    "answer.change": {"ar": "تغيير", "en": "change"},
     "run.started": {"ar": "البدء", "en": "Started"},
     "run.waiting_note": {"ar": "التشغيل ينتظر قرارك ليكمل", "en": "The run waits on your decision to go on"},
     "run.sign_off_note": {"ar": "التشغيل ينتظر توقيعك", "en": "The run waits on your sign-off"},

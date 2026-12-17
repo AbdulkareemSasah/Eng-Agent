@@ -25,6 +25,8 @@ ENGINEERING_LABELS: dict[str, dict[Lang, str]] = {
     "eng.tab.agent": _l("عمل الوكيل", "Agent's work"),
     "eng.tab.quantities": _l("الكميات والجداول", "Quantities and schedules"),
     "eng.tab.usage": _l("الاستهلاك", "Usage"),
+    "eng.tab.deliverables": _l("المخرجات", "Deliverables"),
+    "eng.tab.activity": _l("النشاط", "Activity"),
     "eng.nothing": _l("لا شيء في {what} بعد", "Nothing in {what} yet"),
     "eng.filter.all": _l("الكل", "All"),
     # ---- columns ------------------------------------------------------------------------------------------------

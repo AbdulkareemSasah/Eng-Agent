@@ -579,7 +579,9 @@ async def test_a_file_that_vanished_shows_why(user: User, gateway: DemoGateway, 
 
 async def test_the_run_tab_shows_which_skill_loaded_when_and_why(user: User) -> None:
     await user.open("/runs/run-demo-6")
-    user.find(marker="tab-skills").click()
+    user.find(marker="tab-activity").click()
+    await _settle()
+    await user.should_see(marker="tab-skills")
     await _settle()
     await user.should_see(marker="run-skills")
     grid = user.find(marker="run-skills").elements.pop()
@@ -594,7 +596,7 @@ async def test_the_run_tab_shows_which_skill_loaded_when_and_why(user: User) -> 
     assert grid.rows[3]["outcome"] == "Skipped"
     assert grid.rows[1]["step"] == "s3 · Size and check"
     await user.open("/runs/run-demo-5")
-    user.find(marker="tab-skills").click()
+    user.find(marker="tab-activity").click()
     await _settle()
     await user.should_see("Nothing in Skills yet")
 
