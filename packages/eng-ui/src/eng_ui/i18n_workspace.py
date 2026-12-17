@@ -138,6 +138,10 @@ WORKSPACE_LABELS: dict[str, dict[Lang, str]] = {
         "current file is kept first.",
     ),
     "home.import": _l("استيراد", "Import"),
+    "home.import_quiet": _l(
+        "وجدتُ ملف إعدادات في هذا المجلد. أستورده إلى إعدادات التطبيق؟",
+        "I found a settings file in this folder. Import it into the app's settings?",
+    ),
     "home.import_not_now": _l("ليس الآن", "Not now"),
     # the platform page
     "eco.title": _l("المنظومة", "Platform"),
