@@ -14,7 +14,7 @@ PENPOT_DARK = {
     "border": "#3A3835",
     "text": "#ECEAE4",
     "text-muted": "#A5A199",
-    "text-subtle": "#949089",  # lightness raised for 4.5:1 small text (decided for v1, 2026-12-18)
+    "text-subtle": "#9B9891",  # lightness raised for 4.5:1 small text (decided for v1, 2026-12-18)
 }
 PENPOT_LIGHT = {
     "bg": "#F7F5EF",
@@ -94,7 +94,7 @@ def test_identity_rules_in_the_stylesheet() -> None:
     # coral acts: the primary button is coral with the dark background color as its text
     assert ".eng-btn-primary { background: var(--eng-coral) !important; color: var(--eng-on-accent)" in sheet
     # a rejection beside the primary is a danger outline: transparent, danger border and text
-    assert ".eng-btn-danger-outline { background: transparent !important; color: var(--eng-danger)" in sheet
+    assert ".eng-btn-danger-outline { background: transparent !important; color: var(--eng-danger-ink)" in sheet
     assert "--eng-on-accent: #1A1918;" in sheet
     # focus is a 2px blue ring; disabled is 40% opacity
     assert ":focus-visible { outline: 2px solid var(--eng-blue)" in sheet
@@ -102,12 +102,14 @@ def test_identity_rules_in_the_stylesheet() -> None:
     # every state color is one of the token colors, never a new value
     roles = set(theme.ACCENTS) | set(theme.COLOR_ROLES)
     assert set(theme.STATE_COLORS.values()) <= roles
-    assert ".is-failed { color: var(--eng-danger); }" in sheet
-    assert ".is-running { color: var(--eng-blue); }" in sheet
+    # a state's word is its accent's ink: the same hue at 4.5:1 on the page and the cards
+    assert ".is-failed { color: var(--eng-danger-ink); }" in sheet
+    assert ".is-running { color: var(--eng-blue-ink); }" in sheet
     # no hard-coded color outside the token variables, apart from shadows
     hexes = set(re.findall(r"#[0-9A-Fa-f]{6}\b", sheet))
     token_hexes = {v for mode in theme.load_tokens().colors.values() for v in mode.values()}
     token_hexes |= set(theme.load_tokens().accents.values()) | {theme.load_tokens().light_blue}
+    token_hexes |= {v for mode in (theme.load_tokens().inks or {}).values() for v in mode.values()}
     assert hexes <= token_hexes
 
 
@@ -140,7 +142,7 @@ def test_small_text_tones_reach_aa_on_the_page_and_the_cards_in_both_themes() ->
     tokens = theme.load_tokens()
     for mode in ("light", "dark"):
         c = tokens.colors[mode]
-        for fill in ("bg", "surface", "surface-2"):
+        for fill in ("bg", "surface", "surface-2", "raised"):
             assert _contrast(c["text-subtle"], c[fill]) >= 4.5, (mode, fill)
             assert _contrast(c["text-muted"], c[fill]) >= 4.5, (mode, fill)
             blue = tokens.light_blue if mode == "light" else tokens.accents["blue"]
@@ -149,3 +151,22 @@ def test_small_text_tones_reach_aa_on_the_page_and_the_cards_in_both_themes() ->
     sheet = theme.css()
     assert f"--eng-blue: {tokens.light_blue};" in sheet  # the light theme's blue at the root
     assert f"--eng-blue: {tokens.accents['blue']};" in sheet  # the brand blue in the dark theme
+
+
+def test_every_accent_as_text_reaches_aa_in_both_themes() -> None:
+    """Found by the contrast pass over every route: the accents as text (amber 1.9:1, green 2.6:1, coral 2.9:1 on the
+    light page; blue 4.3:1 and red on dark cards) failed AA. Each accent has a per-theme ink at 4.5:1 or more on the
+    page and every card fill, and the stylesheet uses the ink wherever an accent is a text color."""
+    import re
+
+    tokens = theme.load_tokens()
+    assert tokens.inks is not None
+    for mode in ("light", "dark"):
+        fills = [tokens.colors[mode][k] for k in ("bg", "surface", "surface-2", "raised")]
+        for name, ink in tokens.inks[mode].items():
+            for fill in fills:
+                assert _contrast(ink, fill) >= 4.5, (mode, name, fill)
+    sheet = theme.css()
+    assert not re.findall(r"(?<![-\w])color: var\(--eng-(?:coral|blue|success|warning|danger)\)", sheet)
+    on_accent = tokens.colors["dark"]["bg"]
+    assert _contrast(on_accent, tokens.accents["coral"]) >= 4.5  # the unread pill and accent fills carry this text

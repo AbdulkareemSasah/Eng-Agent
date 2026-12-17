@@ -542,9 +542,12 @@ Quantities, alternatives, Revit warnings, SAFE settlement and the tool-call oplo
 Lane 24, the reply in the thread (`screens/thread_cards.py`):
 
 - Keyboard and contrast (measured, 2026-12-18): Quasar's layered `.no-outline` removed every button's focus outline, so
-  a button's focus is a 2px blue box-shadow ring. The tokens reach WCAG AA for small text (4.5:1) on the page, card and
-  inset fills: text-subtle #6F6A62 (light) and #949089 (dark), and the light theme has its own blue #0572A3 (the dark
-  theme keeps the brand blue); hues kept, only lightness changed. Borders unchanged (cards are set off by their fill).
+  a button's focus is a 2px blue box-shadow ring. Every text tone reaches WCAG AA (4.5:1) on the page and all card
+  fills in both themes: text-subtle #6F6A62 (light) and #9B9891 (dark); the light theme has its own blue #0572A3; each
+  accent used as text is its per-theme ink (`color.<mode>.ink` in tokens.json), the accents stay the fills; text on an
+  accent fill is the dark on-accent tone, and the unread count is a coral pill. Overrides of Quasar's !important color
+  classes sit in `@layer theme` (the first layer wins for !important). Hues kept, only lightness changed. An automatic
+  pass over 32 routes in Arabic and English, light and dark, finds no text under 4.5:1 (3:1 for large text).
 - A name changed through "change" on a card signs that answer and is saved to the profile (`save_profile`, keeping
   the profile's role), so the side bar and the next card show the same name. A gateway without a profile keeps it
   for the session only; a refused save is logged, and the answer already given stands.
