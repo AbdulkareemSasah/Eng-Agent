@@ -314,7 +314,6 @@ def pending_cards(
                     _say(ctx.tr("reply.needs_input"))
                 with _once(ui.column().classes("w-full gap-1").mark(f"thread-input-{request_id}"), request_id):
                     ask_inline(ctx, view, answered)
-                    ui.link(ctx.tr("reply.full_details"), f"/inputs/{request_id}").classes("eng-reply-link")
         for question in detail.reconcile:
             if lead_in:
                 _say(ctx.tr("reply.needs_reconcile"))
@@ -379,7 +378,6 @@ def _approval_card(ctx: UiContext, request_id: str, on_done: Callable[[], object
         if changes:
             ui.label(changes).classes("eng-muted").mark(f"thread-approval-changes-{request_id}")
         approval_answer(ctx, view, on_done, compact=True)
-    ui.link(ctx.tr("reply.full_details"), f"/approvals/{request_id}").classes("eng-reply-link")
 
 
 def _sign_off_card(ctx: UiContext, detail: RunDetail, on_done: Callable[[], object], *, lead_in: bool = True) -> None:
@@ -397,7 +395,6 @@ def _sign_off_card(ctx: UiContext, detail: RunDetail, on_done: Callable[[], obje
                 note(view.preview_error, kind="error")
                 return
         sign_off_form(ctx, detail, exceptions, on_done)
-        ui.link(ctx.tr("reply.full_details"), f"/runs/{run_id}/sign-off").classes("eng-reply-link")
 
 
 # ---- the result ----------------------------------------------------------------------------------------------------
