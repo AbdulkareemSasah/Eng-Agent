@@ -896,7 +896,8 @@ validates each result as the model of its kind, because the verdict-set model re
 
 **What an engineer signs (amendment lane 22, open decision 9; decided by the coordinator under the owner's delegation
 of 2026-12-17, the owner may reverse it).** The `SIGN_OFF` preview of every shipped workflow that asks for a sign-off
-(`model_edit_cycle`, `isolated_footing_design`, `column_revit_update`) is built by one shared helper,
+(`model_edit_cycle`, `column_design`, whose ETABS stage ends with the edit cycle's `finish` and so its `sign_off_run`,
+`isolated_footing_design` and `column_revit_update`) is built by one shared helper,
 `eng_harness.workflows._sign_off.sign_off_preview`, from the run's own stored results only, never from the interface.
 Its items, in this order:
 
@@ -914,9 +915,10 @@ The items are items of the preview, so `shown_sha256` covers them and no hash ru
 `signed_off.outputs` lists the refs of its accepted items (engine §4.9), so it now also lists the verdict results and
 the exceptions' traces; this replaces "no refs" in Q24 and in spec 0007 §4.5 step 17. A sign-off is asked only when no
 other request of the run is open (no shipped workflow asks one inside `ctx.parallel`, pinned by a test over the shipped
-workflows), so the preview holds no item for an open request. Workflows without a sign-off gain none; listed for the
-owner: `column_design` (the ETABS stage, spec 0013) and the block `footing_safe_cross_check` (spec 0010 §4.9) ask no
-sign-off.
+workflows), so the preview holds no item for an open request. Nothing without a sign-off gains one; listed for the
+owner: the block `footing_safe_cross_check` (spec 0010 §4.9) asks none of its own (it runs inside
+`isolated_footing_design`, whose sign-off covers it). The `column_design` ETABS stage was named as having none when
+this was decided; it does sign off, through `finish`, so it gets these items with the edit cycle.
 
 #### 4.4.7 Basis confirmation
 
