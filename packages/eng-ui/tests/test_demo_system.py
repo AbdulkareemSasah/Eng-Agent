@@ -377,6 +377,16 @@ def test_point_policy_bounds_and_release(gateway: DemoGateway) -> None:
     gateway.set_point_policy(replace(point, min_confidence=0.9, require_engineer=True, title="changed"))
     changed = gateway.decisions().points[0]
     assert (changed.min_confidence, changed.require_engineer, changed.title) == (0.9, True, point.title)
+    # Stricter only (lane 18 D3): nothing the override tightened can be loosened again.
+    with pytest.raises(GatewayError, match="stricter"):
+        gateway.set_point_policy(replace(changed, require_engineer=False))
+    with pytest.raises(GatewayError, match="stricter"):
+        gateway.set_point_policy(replace(changed, llm=True))
+    with pytest.raises(GatewayError, match=r"0\.85"):
+        gateway.set_point_policy(replace(changed, min_confidence=0.85))
+    gateway.set_point_policy(replace(changed, model=False))
+    with pytest.raises(GatewayError, match="stricter"):
+        gateway.set_point_policy(replace(gateway.decisions().points[0], model=True))
     with pytest.raises(GatewayError, match="record"):
         gateway.release_point(point.point, " ")
     with pytest.raises(GatewayError, match="no decision point"):
