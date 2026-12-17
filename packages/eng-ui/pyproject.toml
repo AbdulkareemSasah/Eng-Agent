@@ -51,10 +51,11 @@ select = ["E", "W", "F", "I", "B", "UP", "SIM", "N", "S", "T20", "C4", "PIE", "R
 addopts = "-ra -q --strict-markers --strict-config --import-mode=importlib"
 testpaths = ["tests"]
 
-# The interface belongs to the harness layer (ADR-0015, doc 14), so it takes the harness floors of process/05 section 2.
+# A product package outside the numbered layers (ADR-0002, spec 4.10, Q9): it imports the harness and the contract,
+# and nothing imports it. Needs the gate's product profile (draft #792, the owner's to merge); same floors as before.
 [tool.eng-gate]
-profile = "harness"
-layer = 4
+profile = "product"
+layer = "product"
 import_names = ["eng_ui"]
 public_modules = ["eng_ui", "eng_ui.gateway", "eng_ui.demo", "eng_ui.app"]
 coverage_line = 85
