@@ -24,6 +24,9 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, ClassVar, Literal, cast
 
+from eng_contract.kinds.basis import DesignBasis
+from eng_contract.kinds.issues import ModelCheck
+from eng_contract.kinds.verdicts import VerdictSet
 from eng_harness import answers, doctor, providers, runs, server_probe, settings
 from eng_harness.basis import (
     BasisInvalid,
@@ -36,7 +39,10 @@ from eng_harness.basis import (
 from eng_harness.block import WorkflowDef, discover
 from eng_harness.decisions.interfaces import ProviderError
 from eng_harness.errors import JournalIntegrityError
-from eng_harness.journal import RunView, StepView
+from eng_harness.journal import Event, EventType, RunView, StepView
+from eng_harness.kinds.calcs import DesignSummary, ModelDiff
+from eng_harness.kinds.edit_cycle import AnalysisSummary, HostDesignVerdicts
+from eng_harness.kinds.footing import FootingSchedule
 from eng_harness.ports import ApprovalAnswer, ApprovalRequest, InputAnswer, InputRequest
 from eng_harness.providers import (
     CredentialStore,
@@ -50,12 +56,38 @@ from eng_harness.runs import EngineerPorts
 from eng_harness.servers import ConfigError, ServerConfig, load_servers_config
 from eng_harness.settings import SettingsFile
 from eng_harness.templates import TemplateInvalid
-from pydantic import JsonValue, SecretStr
+from pydantic import BaseModel, JsonValue, SecretStr, ValidationError
 
 from eng_ui.demo_system import Scanner
+from eng_ui.engineering import (
+    Actor,
+    Assumption,
+    CalcStep,
+    CalcTrace,
+    CalcValue,
+    ChangeKind,
+    CheckStatus,
+    DriftRow,
+    GateEvent,
+    GateKind,
+    HostMessage,
+    MemberChange,
+    MemberResult,
+    ModelRevision,
+    RevisionRole,
+    RunEngineering,
+    ScheduleRow,
+    Severity,
+    SourceKind,
+    TeamPreset,
+    TeamView,
+    TimelineEntry,
+    Verdict,
+)
 from eng_ui.gateway import (
     AboutView,
     ApprovalView,
+    AuditEntry,
     BasisSection,
     BasisValue,
     Component,
@@ -625,6 +657,238 @@ def _converted_values(request: InputRequest, values: Mapping[str, str]) -> dict[
     return converted
 
 
+def _changes_from_model_diff(payload: ModelDiff) -> tuple[MemberChange, ...]:
+    """One row per property of each changed change of a model diff; a property the payload lacks stays empty."""
+    rows: list[MemberChange] = []
+    for change in payload.changes:
+        if change.change != "changed":
+            continue
+        for prop in change.properties:
+            rows.append(
+                MemberChange(
+                    member="/".join(change.key),
+                    member_kind=change.section,
+                    prop=prop.pointer,
+                    before="" if prop.before is None else str(prop.before),
+                    after="" if prop.after is None else str(prop.after),
+                    unit=prop.unit or "",
+                    kind=ChangeKind(change.change),
+                    by="agent",
+                    step_id="",
+                )
+            )
+    return tuple(rows)
+
+
+def _drifts_from_analysis_summary(payload: AnalysisSummary) -> tuple[DriftRow, ...]:
+    """One row per governing-drift entry of an analysis summary, by direction, against the summary's own limit."""
+    rows: list[DriftRow] = []
+    for direction in sorted(payload.governing_drift):
+        governing = payload.governing_drift[direction]
+        rows.append(
+            DriftRow(
+                story=governing.story,
+                direction=direction,
+                ratio=governing.ratio,
+                limit=payload.limit_ratio,
+                limit_ref=payload.limit_ref,
+                ratio_before=None,
+            )
+        )
+    return tuple(rows)
+
+
+def _verdicts(payload: VerdictSet | HostDesignVerdicts) -> tuple[Verdict, ...]:
+    """The verdicts as the screens show them: values copied, host verdicts kept as the program's own, and an SBC 304
+    check shown as needing the engineer whatever its payload says, its note naming the unconfirmed clause."""
+    rows: list[Verdict] = []
+    for verdict in payload.verdicts:
+        is_sbc = verdict.code == "SBC 304-2018" or verdict.check_id.startswith("sbc304_2018.")
+        note_parts = list(verdict.assumptions)
+        if is_sbc:
+            note_parts.append("SBC_CLAUSE_UNCONFIRMED")
+        unit = ""
+        if verdict.demand is not None:
+            unit = verdict.demand.unit
+        elif verdict.capacity is not None:
+            unit = verdict.capacity.unit
+        rows.append(
+            Verdict(
+                check_id=verdict.check_id,
+                code=verdict.code,
+                clause=verdict.clause or "",
+                title=verdict.check_id,
+                subject=verdict.subject.id,
+                demand=verdict.demand.value if verdict.demand is not None else None,
+                capacity=verdict.capacity.value if verdict.capacity is not None else None,
+                unit=unit,
+                ratio=verdict.ratio,
+                status=(CheckStatus.NEEDS_ENGINEER if is_sbc else CheckStatus(verdict.status.value.lower())),
+                combo=verdict.subject.case or "",
+                trace_id=verdict.trace_ref or "",
+                note="; ".join(note_parts),
+                source=verdict.source.value,
+            )
+        )
+    return tuple(rows)
+
+
+def _traces(payload: VerdictSet | HostDesignVerdicts) -> tuple[CalcTrace, ...]:
+    """The traces as the screens show them: the payload's inputs, cited constants and steps copied, the fields it does
+    not carry (clause, title, demand, capacity, a substituted text) empty, and a trace with no status not shown."""
+    rows: list[CalcTrace] = []
+    for index, trace in enumerate(payload.traces):
+        if trace.status is None:
+            continue
+        rows.append(
+            CalcTrace(
+                trace_id=f"#/traces/{index}",
+                check_id=trace.calc_id,
+                clause="",
+                title="",
+                subject=trace.subject.id if trace.subject is not None else "",
+                inputs=tuple(
+                    CalcValue(
+                        symbol=item.name,
+                        value=str(item.value),
+                        unit=item.unit or "",
+                        source=item.ref or "",
+                    )
+                    for item in trace.inputs
+                ),
+                constants=tuple(
+                    CalcValue(
+                        symbol=constant.name,
+                        value=str(constant.cited.value),
+                        unit=constant.cited.unit,
+                        source=constant.cited.source,
+                    )
+                    for constant in trace.constants
+                ),
+                steps=tuple(
+                    CalcStep(
+                        symbol=step.name,
+                        formula=step.formula,
+                        substituted="",
+                        value=str(step.value),
+                        unit=step.unit or "",
+                        source=step.source,
+                    )
+                    for step in trace.steps
+                ),
+                demand="",
+                capacity="",
+                ratio=None,
+                status=CheckStatus(trace.status.value.lower()),
+                assumptions=(),
+                gaps=(),
+            )
+        )
+    return tuple(rows)
+
+
+def _assumptions_from_design_basis(payload: DesignBasis) -> tuple[Assumption, ...]:
+    """One assumption per design-basis field, in payload order: its value, unit, source scheme, source and citation."""
+    rows: list[Assumption] = []
+    for path, field in payload.fields.items():
+        detail = field.source if field.citation is None else f"{field.source}; {field.citation}"
+        rows.append(
+            Assumption(
+                name=path,
+                value=field.value if isinstance(field.value, str) else str(field.value),
+                unit=field.unit or "",
+                source=SourceKind(field.source.split(":", 1)[0]),
+                detail=detail,
+                confirmed=field.confirmed,
+                confidence=None,
+                used_by=(),
+            )
+        )
+    return tuple(rows)
+
+
+def _members_from_design_summary(payload: DesignSummary) -> tuple[MemberResult, ...]:
+    """One member result per member of a design summary: its ratio and status copied, an absent ratio staying absent."""
+    return tuple(
+        MemberResult(
+            member=member.subject_id,
+            member_kind=member.subject_kind.value,
+            story="",
+            section="",
+            ratio=member.ratio,
+            status=CheckStatus(member.status.value.lower()),
+            check_id=member.check_id,
+            combo="",
+            ratio_before=None,
+        )
+        for member in payload.members
+    )
+
+
+def _messages_from_model_check(payload: ModelCheck) -> tuple[HostMessage, ...]:
+    """One host message per issue of a model check."""
+    return tuple(
+        HostMessage(
+            program="",
+            severity=Severity(issue.severity.value),
+            text=issue.message,
+            subject=issue.subject.id,
+            code=issue.code,
+            step_id="",
+        )
+        for issue in payload.issues
+    )
+
+
+def _schedule_from_footing_schedule(payload: FootingSchedule) -> tuple[ScheduleRow, ...]:
+    """One schedule row per footing: its mark, the plan size and depth the design row names, and its source; the payload
+    carries no concrete class, so that stays empty."""
+    rows: list[ScheduleRow] = []
+    for footing in payload.footings:
+        design = footing.design
+        rows.append(
+            ScheduleRow(
+                mark=design.id,
+                member_kind="footing",
+                size=f"{design.Lx_mm:g}x{design.Ly_mm:g}x{design.h_mm:g}",
+                longitudinal="",
+                transverse="",
+                count=0,
+                concrete="",
+                source=design.source,
+                at_bound=design.plan_at_max or design.depth_at_max,
+            )
+        )
+    return tuple(rows)
+
+
+# The result kinds this gateway translates, by name, each with the public model that validates its payload. A kind
+# with no translation here is ignored: absent in the run shows as absent on the screens.
+_KIND_MODELS: dict[str, type[BaseModel]] = {
+    "basis.design_basis/1": DesignBasis,
+    "harness.analysis_summary/1": AnalysisSummary,
+    "harness.design_summary/1": DesignSummary,
+    "harness.footing_schedule/1": FootingSchedule,
+    "harness.host_design_verdicts/1": HostDesignVerdicts,
+    "harness.model_diff/1": ModelDiff,
+    "issues.model_check/1": ModelCheck,
+    "verdicts.set/1": VerdictSet,
+}
+
+
+def _audit_text(event: Event) -> str:
+    """An audit entry's text from the event payload's safe fields only: the step path and, where the payload carries
+    them, its title, request id, author, reason and decision; step arguments never reach the audit log."""
+    parts: list[str] = []
+    if event.path:
+        parts.append(event.path)
+    for field in ("title", "request_id", "by", "reason", "decision"):
+        value = getattr(event.payload, field, None)
+        if isinstance(value, str) and value:
+            parts.append(value)
+    return " ".join(parts) if parts else event.type.value
+
+
 class LinkedGateway(NotLinkedGateway):
     """`HarnessGateway` over eng-harness. Served so far: `workspace`, `workflows` and `design_basis` (docs/linking.md
     item 3), `run_modes`, `stop_modes` and `request_stop` (item 1), `runs` and `run` (item 2, journal reads),
@@ -637,7 +901,9 @@ class LinkedGateway(NotLinkedGateway):
     `set_server_toolsets` and `release_point` refuse in words what the harness does not support, and
     `set_point_policy` stays not linked, and the shell reads: `profile`, `connection` and `reconnect`,
     `decisions` and `settings` from `harness.toml`, the open workspace as the one project, `notices` from the open
-    requests of readable runs with its read marks and prefs kept in memory here, and `setup_state`."""
+    requests of readable runs with its read marks and prefs kept in memory here, and `setup_state`; and the
+    engineering reads `audit` (item 24, from the journal) and `run_engineering` (item 13, from the journal and the
+    result store, translating its records and designing nothing)."""
 
     STOP_ORIGIN: ClassVar[runs.StopOrigin] = "interface"  # who asks, in stop.json (spec 0006 4.4.8)
 
@@ -709,6 +975,18 @@ class LinkedGateway(NotLinkedGateway):
             local_only=config.decisions.local_only,
             phase=1,
             points=(),
+        )
+
+    def team(self) -> TeamView:
+        """The team of phase 1: a single model, the provider holding the language-model role, and no executors.
+
+        The harness holds no team setting of its own yet: its decisions name that one provider (see `decisions`),
+        so the leader is its name, or empty when no provider holds the role."""
+        return TeamView(
+            preset=TeamPreset.SINGLE,
+            leader=self.decisions().llm_provider,
+            executors=(),
+            review=True,
         )
 
     def settings(self) -> SettingsView:
@@ -868,6 +1146,180 @@ class LinkedGateway(NotLinkedGateway):
             inputs=inputs,
             awaiting_sign_off=any(r.kind == "sign_off" for r in open_requests),
             sign_off_sha256=presented[1].shown_sha256 if presented is not None else "",
+        )
+
+    def audit(self, run_id: str | None = None) -> Sequence[AuditEntry]:
+        """One entry per journal event, in journal order: the event's time, type and safe payload fields as its text.
+
+        With no run id, every readable run of the workspace contributes its events (a run whose journal cannot be
+        read is skipped); a named run that cannot be read is a refusal, in the harness's own words.
+        """
+        try:
+            workspace = runs.open_workspace(self._environ)
+            run_ids = [run_id] if run_id is not None else [item.run_id for item in runs.list_runs(workspace)]
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        entries: list[AuditEntry] = []
+        for one_id in run_ids:
+            try:
+                with closing(runs.open_journal(workspace, one_id)) as journal:
+                    events = journal.events()
+            except (
+                runs.RunRefusedError,
+                JournalIntegrityError,
+                runs.ConfigError,
+                runs.ContractError,
+                sqlite3.Error,
+                OSError,
+            ) as exc:
+                if run_id is None:  # not readable: it has no events to show here
+                    continue
+                raise GatewayError(str(exc)) from exc
+            entries.extend(
+                AuditEntry(
+                    at=_when(event.at),
+                    run_id=one_id,
+                    source="journal",
+                    kind=event.type.value,
+                    text=_audit_text(event),
+                )
+                for event in events
+            )
+        return entries
+
+    def run_engineering(self, run_id: str) -> RunEngineering:
+        """The engineering of a run, translated from its journal and its stored results; nothing is designed here.
+
+        Gates come from the journal's approval requests and the timeline from its steps; revisions from its
+        `model_saved` events. Each step result the journal names, and that record's parents, are read from the result
+        store, validated with the public model of their kind and translated; a kind with no translation is absent.
+        """
+        try:
+            workspace = runs.open_workspace(self._environ)
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        try:
+            with closing(runs.open_journal(workspace, run_id)) as journal:
+                events = journal.events()
+                steps = journal.steps()
+                saved_models = journal.models()
+        except (
+            runs.RunRefusedError,
+            JournalIntegrityError,
+            runs.ConfigError,
+            runs.ContractError,
+            sqlite3.Error,
+            OSError,
+        ) as exc:
+            raise GatewayError(str(exc)) from exc
+        gates: list[GateEvent] = []
+        for event in events:
+            if event.type is not EventType.APPROVAL_REQUESTED:
+                continue
+            title = getattr(event.payload, "title", None)
+            request_id = getattr(event.payload, "request_id", None)
+            gates.append(
+                GateEvent(
+                    at=_when(event.at),
+                    kind=GateKind.APPROVAL,
+                    title=title if isinstance(title, str) else "",
+                    reason=(
+                        f"approval requested ({request_id})" if isinstance(request_id, str) else "approval requested"
+                    ),
+                    outcome="awaiting approval",
+                    step_id=event.path or "",
+                    stopped=True,
+                )
+            )
+        at_by_seq = {event.seq: event.at for event in events}
+        revisions = tuple(
+            ModelRevision(
+                revision=view.saved.revision,
+                role=RevisionRole(view.saved.role),
+                at=_when(at_by_seq[view.seq]),
+                program="",
+                fingerprint=view.saved.fingerprint,
+                file_sha256=view.saved.file_sha256,
+            )
+            for view in saved_models
+            if view.seq in at_by_seq
+        )
+        timeline = tuple(
+            TimelineEntry(
+                at=_when(step.started_at),
+                actor=Actor.ENGINE,
+                title=step.name,
+                ms=step.duration_ms or 0,
+                step_id=f"{step.path}#{step.attempt}" if step.attempt > 1 else step.path,
+                waiting=False,
+            )
+            for step in steps
+            if not step.inserted
+        )
+        store = runs.open_store(self._services, workspace)
+        changes: list[MemberChange] = []
+        members: list[MemberResult] = []
+        drifts: list[DriftRow] = []
+        verdicts: list[Verdict] = []
+        traces: list[CalcTrace] = []
+        messages: list[HostMessage] = []
+        assumptions: list[Assumption] = []
+        schedule: list[ScheduleRow] = []
+        seen: set[str] = set()
+
+        def visit(root_id: str) -> None:
+            """Translate the record `root_id` and, depth-first, each of its parents the store still holds."""
+            stack = [root_id]
+            while stack:
+                result_id = stack.pop()
+                if not result_id or result_id in seen:
+                    continue
+                seen.add(result_id)
+                try:
+                    record = store.get(result_id)
+                except runs.ContractError:  # a record the store no longer holds shows as absent, not as an error
+                    continue
+                stack.extend(reversed(record.parents))
+                model = _KIND_MODELS.get(record.kind)
+                if model is None:
+                    continue
+                try:
+                    payload = model.model_validate(store.payload(result_id))
+                except ValidationError, runs.ContractError:  # likewise: an unreadable payload shows as absent
+                    continue
+                if isinstance(payload, ModelDiff):
+                    changes.extend(_changes_from_model_diff(payload))
+                elif isinstance(payload, AnalysisSummary):
+                    drifts.extend(_drifts_from_analysis_summary(payload))
+                elif isinstance(payload, (VerdictSet, HostDesignVerdicts)):
+                    verdicts.extend(_verdicts(payload))
+                    traces.extend(_traces(payload))
+                elif isinstance(payload, DesignBasis):
+                    assumptions.extend(_assumptions_from_design_basis(payload))
+                elif isinstance(payload, DesignSummary):
+                    members.extend(_members_from_design_summary(payload))
+                elif isinstance(payload, ModelCheck):
+                    messages.extend(_messages_from_model_check(payload))
+                elif isinstance(payload, FootingSchedule):
+                    schedule.extend(_schedule_from_footing_schedule(payload))
+
+        for step in steps:
+            if step.result_ref:
+                visit(step.result_ref.split("#", 1)[0])
+        return RunEngineering(
+            run_id=run_id,
+            changes=tuple(changes),
+            members=tuple(members),
+            drifts=tuple(drifts),
+            verdicts=tuple(verdicts),
+            traces=tuple(traces),
+            messages=tuple(messages),
+            revisions=revisions,
+            assumptions=tuple(assumptions),
+            gates=tuple(gates),
+            timeline=timeline,
+            schedule=tuple(schedule),
+            model_id=saved_models[-1].saved.model_id if saved_models else "",
         )
 
     def servers(self) -> Sequence[ServerEntry]:
