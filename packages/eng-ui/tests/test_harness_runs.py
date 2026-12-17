@@ -179,3 +179,18 @@ def test_an_input_answer_quoting_what_another_version_showed_is_refused(tmp_path
         gw.answer_input(asked.request_id, {"label": "x"}, ENGINEER, shown_sha256="0" * 64)
     gw.answer_input(asked.request_id, {"label": "x"}, ENGINEER, shown_sha256=asked.shown_sha256)
     _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
+
+
+def test_the_report_is_the_file_the_harness_wrote_and_its_absence_is_said(tmp_path: Path) -> None:
+    gw, environ = _gateway(tmp_path, [])
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    _until(gw, run_id, lambda d: d.summary.state is RunState.DONE)
+    with pytest.raises(GatewayError, match=r"wrote no report"):
+        gw.report_html(run_id)  # the kit's runs ask for no report (report=False)
+    folder = runs.run_folder(runs.open_workspace(environ), run_id) / "report"
+    folder.mkdir(parents=True, exist_ok=True)
+    written = "<html><body>report as the harness wrote it (test data)</body></html>"
+    (folder / "report.html").write_text(written, encoding="utf-8")  # where finish() writes it (runs docstring)
+    assert gw.report_html(run_id) == written
+    with pytest.raises(GatewayError):
+        gw.report_html("run_01ARZ3NDEKTSV4RRFFQ69G5FAV")
