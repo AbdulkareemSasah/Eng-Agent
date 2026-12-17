@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict
 
 from eng_harness.block import block
 from eng_harness.ctx import ApprovalKind, ModelHandle, Preview, PreviewItem, Promotion
+from eng_harness.workflows._sign_off import sign_off_preview
 from eng_harness.workflows.model_edit_cycle._points import TURN_POLICY, TurnAction, TurnState
 
 __all__ = [
@@ -27,18 +28,11 @@ __all__ = [
     "SignOffOutput",
     "TurnOnlyInput",
     "TurnOnlyOutput",
+    "accepted_outcome",
     "engineer_turn_only",
     "promote_revision",
     "sign_off_run",
 ]
-
-
-_OK = frozenset({VerdictStatus.PASS, VerdictStatus.NOT_APPLICABLE})
-
-
-async def _data(ctx: Any, ref: Ref, pointer: str) -> Any:
-    """The decoded value of a stored result at `pointer` (`ReadResult.data`, engine spec 4.3.2)."""
-    return (await ctx.read(ref, pointer)).data
 
 
 class _M(BaseModel):
@@ -77,9 +71,12 @@ class PromoteOutput(_M):
 
 
 class SignOffInput(_M):
-    """The output references shown on the sign-off preview (spec 0007 4.5 step 17)."""
+    """What the sign-off preview shows (spec 0007 4.5 step 17; spec 0006 4.4.6 as amended by lane 22): the output
+    references, the run's outcome stated from its results, and the verdict results in journal order."""
 
     outputs: tuple[tuple[str, Ref], ...]
+    outcome: str
+    outcome_refs: tuple[Ref, ...] = ()
     verdicts: tuple[Ref, ...] = ()
 
 
@@ -95,7 +92,7 @@ class FinishInput(_M):
     model: str
 
 
-@block(name="engineer_turn_only", version=2)
+@block(name="engineer_turn_only", version=4)
 async def engineer_turn_only(ctx: Any, inp: TurnOnlyInput) -> TurnOnlyOutput:
     """The engineer turn when steps 5 to 14 were skipped (locked model or stop_cycle / rejected set)."""
     turn = await ctx.decide(
@@ -118,7 +115,7 @@ async def engineer_turn_only(ctx: Any, inp: TurnOnlyInput) -> TurnOnlyOutput:
     return TurnOnlyOutput(turn=turn.choice)
 
 
-@block(name="promote_revision", version=2)
+@block(name="promote_revision", version=4)
 async def promote_revision(ctx: Any, inp: PromoteInput) -> PromoteOutput:
     """Step 16: always-ask PROMOTION, then promote the working copy over the original by file copy."""
     shown = Preview(
@@ -146,22 +143,18 @@ async def promote_revision(ctx: Any, inp: PromoteInput) -> PromoteOutput:
     )
 
 
-@block(name="sign_off_run", version=2)
+def accepted_outcome(cycles: int) -> str:
+    """The outcome an accepted edit cycle signs: how many cycles ran and the promotion of the accepted revision."""
+    return f"Accepted after edit cycles: {cycles}; the accepted revision is promoted over the original"
+
+
+@block(name="sign_off_run", version=4)
 async def sign_off_run(ctx: Any, inp: SignOffInput) -> SignOffOutput:
-    """Step 17: always-ask SIGN_OFF with the run outputs, then one item `exc_<n>` per exception (B-670)."""
-    built: list[PreviewItem] = []
-    for label, ref in inp.outputs:
-        built.append(PreviewItem(id=f"out_{len((*built, None))}", label=label, refs=(ref,)))
-    found: list[str] = []
-    for result in inp.verdicts:  # call order, which is the journal's; each result's verdicts in stored order
-        for verdict in await _data(ctx, result, "/verdicts"):
-            if VerdictStatus(verdict["status"]) in _OK:
-                continue
-            found.append(str(verdict["status"]))
-            subject = verdict["subject"]
-            text = f"{subject['kind']} {subject['id']} {verdict['check_id']} {verdict['status']}"
-            built.append(PreviewItem(id=f"exc_{len(found)}", label=text, refs=()))
-    items = tuple(built)
-    shown = Preview(items=items, diff_ref=None, models=())
+    """Step 17: always-ask SIGN_OFF with the outputs, the outcome, the verdict counts and one item `exc_<n>` per
+    exception with its trace ref (B-670; spec 0006 4.4.6, lane 22). The verdict results come in call order, which is
+    the journal's."""
+    shown = await sign_off_preview(
+        ctx, outputs=inp.outputs, outcome=inp.outcome, outcome_refs=inp.outcome_refs, verdict_results=inp.verdicts
+    )
     approval = await ctx.approve("Sign off the run", shown, kind=ApprovalKind.SIGN_OFF)
     return SignOffOutput(signed=approval.approved)

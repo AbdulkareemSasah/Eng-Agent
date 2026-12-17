@@ -51,6 +51,11 @@ def path_key(model: str) -> str:
     return "h" + hashlib.sha256(model.encode()).hexdigest()[:12]  # spec 4.3.1: the first 12 hex characters
 
 
+def in_parallel_child() -> bool:
+    """True inside a child of `ctx.parallel`, or a block such a child runs (spec 4.3.1)."""
+    return _BOARD.get() is not None
+
+
 def dirty_flags() -> dict[str, bool]:
     """The dirty flags of the current block or parallel child; `BlockRuleViolation` when no run installed them."""
     flags = _DIRTY.get()
