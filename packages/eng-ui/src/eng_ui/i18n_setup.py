@@ -385,6 +385,7 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "settings.folder": _l("المجلد", "Folder"),
     "settings.open_another": _l("افتح مساحة عمل أخرى", "Open another workspace"),
     "settings.your_name": _l("اسمك", "Your name"),
+    "settings.name_missing": _l("لم يُحدَّد بعد", "Not set yet"),
     "settings.your_name_hint": _l(
         "يظهر اسمك على كل موافقة وكل توقيع", "Your name goes on every approval and every sign-off"
     ),

@@ -86,7 +86,7 @@ def settings(ctx: UiContext) -> None:
             with ui.row().classes("w-full items-center no-wrap gap-3").mark("settings-name"):
                 with ui.column().classes("gap-0 col"):
                     ui.label(ctx.tr("settings.your_name")).classes("eng-label eng-muted")
-                    ui.label(name or said or ctx.tr("ready.missing")).classes(
+                    ui.label(name or said or ctx.tr("settings.name_missing")).classes(
                         "eng-body" if name else "eng-body is-warn"
                     )
                 ui.link(ctx.tr("answer.change"), "/profile").classes("eng-small").mark("settings-name-change")
