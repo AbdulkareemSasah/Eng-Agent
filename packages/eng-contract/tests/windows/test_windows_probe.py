@@ -14,6 +14,7 @@ if sys.platform == "win32":
     from eng_contract.store._probe_windows import CtypesWinApi, WindowsProbe
 
     NOT_UNDER_SYNC_ROOT = 0x80070186  # HRESULT_FROM_WIN32(ERROR_CLOUD_FILE_NOT_UNDER_SYNC_ROOT = 390), winerror.h
+    NO_CLOUD_FILTER = 0x80070001  # HRESULT_FROM_WIN32(ERROR_INVALID_FUNCTION = 1), winerror.h
 
     @pytest.mark.windows
     def test_classifications(tmp_path: Path) -> None:
@@ -33,8 +34,9 @@ if sys.platform == "win32":
 
     @pytest.mark.windows
     def test_real_sync_root_status_of_a_local_folder(tmp_path: Path) -> None:
-        # None means cldapi.dll or its entry point is absent on this machine; the rules then continue to LOCAL.
-        assert CtypesWinApi().sync_root_status(str(tmp_path)) in (NOT_UNDER_SYNC_ROOT, None)
+        # None means cldapi.dll or its entry point is absent on this machine; NO_CLOUD_FILTER means the Cloud Files
+        # filter is not attached to the volume (#726). The rules continue to LOCAL for all three.
+        assert CtypesWinApi().sync_root_status(str(tmp_path)) in (NOT_UNDER_SYNC_ROOT, NO_CLOUD_FILTER, None)
 
     @pytest.mark.windows
     def test_real_queries_report_failures(tmp_path: Path) -> None:
