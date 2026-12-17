@@ -88,6 +88,9 @@ class Suggestion(Frozen):
     # The decision model's own reason (tier 2), kept as shadow evidence and never acted on; absent from older records
     # and left out of the record when there is none (lane 22, decided for v1).
     reason: str | None = Field(default=None, max_length=REASON_MAX, exclude_if=lambda value: value is None)
+    # The tokens the call used, from the provider's own usage figures; absent when the provider gave none (lane 22).
+    input_tokens: int | None = Field(default=None, ge=0, exclude_if=lambda value: value is None)
+    output_tokens: int | None = Field(default=None, ge=0, exclude_if=lambda value: value is None)
     latency_ms: int = Field(ge=0)
     shadow: bool
     code: SuggestionCode | None = None
