@@ -29,8 +29,9 @@ from another thread must hand them over thread-safely (for example `loop.call_so
 `request_stop`, from any thread or process.
 
 What a gateway reads: `list_runs` and `open_journal` (the journal's run, steps, requests and events), `run_folder`,
-`read_stop_request`, and the results through `open_store(...).payload(ref)`. Answers to the engineer's ports are
-built by `eng_harness.answers`, bound to the hash of what the engineer was shown.
+`report_path` (where the report is written), `read_stop_request`, and the results through
+`open_store(...).payload(ref)`. Answers to the engineer's ports are built by `eng_harness.answers`, bound to the hash
+of what the engineer was shown.
 
 Units: timeouts in seconds. Errors: a request refused before the engine starts is `RunRefusedError`, whose `kind`
 says why; the engine's own refusals (`eng_harness.errors.RunRefused`, `RunLocked`, `JournalIntegrityError`), a
@@ -71,6 +72,7 @@ from eng_harness.cli._runlayer import (
     plan_resume,
     plan_start,
     read_stop_request,
+    report_path,
     request_stop,
     resume_run,
     run_folder,
@@ -125,6 +127,7 @@ __all__ = [
     "plan_start",
     "production_services",
     "read_stop_request",
+    "report_path",
     "request_stop",
     "resolve_config_path",
     "resume_run",
