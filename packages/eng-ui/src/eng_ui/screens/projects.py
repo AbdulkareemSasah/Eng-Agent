@@ -21,6 +21,7 @@ from eng_ui.screens._common import (
     card,
     clickable,
     confirm,
+    details,
     empty,
     go,
     note,
@@ -75,7 +76,6 @@ def _project_card(ctx: UiContext, project: ProjectView) -> None:
         with ui.row().classes("w-full items-start justify-between no-wrap"):
             with ui.column().classes("gap-1 col"):
                 ui.label(project.name).classes("eng-h2")
-                ui.label(project.folder).classes("eng-mono eng-small eng-muted ellipsis")
             if project.active:
                 badge(ctx.tr("projects.open_now"), "ok")
         ui.label(
@@ -90,6 +90,8 @@ def _project_card(ctx: UiContext, project: ProjectView) -> None:
                 icon="folder_open",
                 on_click=open_and_go(ctx, project.project_id, f"/projects/{project.project_id}"),
             ).mark(f"project-open-{project.project_id}").on("click.stop", lambda: None)
+        with details(ctx).mark(f"details-project-{project.project_id}").on("click.stop", lambda: None):
+            ui.label(project.folder).classes("eng-mono eng-small eng-muted ellipsis")
 
 
 def projects_page(ctx: UiContext) -> None:
@@ -140,7 +142,8 @@ def _file_row(ctx: UiContext, project: ProjectView, item: ProjectFile, refresh: 
         ui.icon(FILE_ICONS[item.kind]).classes("eng-muted text-xl")
         with ui.column().classes("gap-0 col"):
             ui.label(item.name).classes("eng-mono text-weight-bold ellipsis")
-            ui.label(item.path).classes("eng-mono eng-small eng-subtle ellipsis")
+            with details(ctx).mark(f"details-file-{item.name}"):
+                ui.label(item.path).classes("eng-mono eng-small eng-subtle ellipsis")
         badge(ctx.tr(f"filekind.{item.kind.value}"), "idle")
         if item.program:
             badge(item.program, "info")
@@ -173,7 +176,7 @@ def project_page(ctx: UiContext, project_id: str) -> None:
             page_header(ctx.tr("projects.title"), back=(ctx.tr("back"), "/projects"))
             empty(ctx.tr("projects.not_found"), "search_off")
             return
-        with page_header(project.name, project.folder, back=(ctx.tr("back"), "/projects")), ui.row().classes("gap-2"):
+        with page_header(project.name, "", back=(ctx.tr("back"), "/projects")), ui.row().classes("gap-2"):
             if project.active:
                 badge(ctx.tr("projects.open_now"), "ok").mark("project-active")
                 button(ctx.tr("nav.new_run"), kind="primary", icon="add", on_click=go("/runs/new")).mark(
@@ -197,6 +200,8 @@ def project_page(ctx: UiContext, project_id: str) -> None:
                         go("/projects"),
                     ),
                 ).mark("project-forget")
+        with details(ctx).mark(f"details-project-{project_id}"):
+            ui.label(project.folder).classes("eng-mono eng-small eng-muted ellipsis")
         if project.description:
             ui.label(project.description).classes("eng-body eng-muted q-mb-md")
 
