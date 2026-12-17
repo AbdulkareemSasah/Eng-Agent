@@ -1109,7 +1109,10 @@ def usage_panel(ctx: UiContext, run_id: str) -> None:
     if records is None:
         return
     if not records:
-        _empty(ctx, "eng.tab.usage")
+        if not gw.capabilities().usage_recorded:
+            empty(ctx.tr("usage.not_recorded"), "payments")
+        else:
+            _empty(ctx, "eng.tab.usage")
         return
     prices = {p.provider: p for p in gw.prices()}
     usage_figures(ctx, records, prices, "run-usage")
