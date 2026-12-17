@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from eng_contract.errors import ContractError, ErrorCode
 from eng_contract.ids import FixedClock, SeededIdSource
+from pydantic import JsonValue
 
 from eng_harness.servers import ConfigError, ServerManager, ServersConfig
 from eng_harness.servers._hostlock import HostLocks
@@ -263,7 +264,7 @@ def test_left_open_merge(tmp_path: Path) -> None:
     from eng_harness.adapters.etabs_mcp._session_ops import _merge_left_open  # fails until T3
 
     path = tmp_path / "left_open.json"
-    entry = {"pid": 1, "started_at": "a", "program": "etabs"}
+    entry: dict[str, JsonValue] = {"pid": 1, "started_at": "a", "program": "etabs"}
     assert _merge_left_open(path, [entry]) == [entry]
     assert json.loads(path.read_text()) == [entry]
     assert list(tmp_path.glob("left_open.json.bak-*")) == []  # clean/missing: nothing to quarantine
