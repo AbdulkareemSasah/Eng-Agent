@@ -15,6 +15,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from nicegui import ui
+from nicegui.events import UploadEventArguments
 
 from eng_ui.context import UiContext
 from eng_ui.conversations import Conversation
@@ -341,6 +342,34 @@ def _composer(ctx: UiContext, state: dict[str, str], refresh: Callable[[], objec
             refresh()
 
         box.on("keydown.enter.exact.prevent", send)
+
+        async def received(event: UploadEventArguments) -> None:
+            """A file the engineer adds from the message box: copied into the project folder (his own action, the
+            one write there), then named in the thread so the next message can refer to it."""
+            project = _safe(ctx.gateway.active_project)
+            if project is None:
+                notify_error(ctx.tr("conv.no_project"))
+                return
+            name = event.file.name
+            try:
+                ctx.gateway.add_project_file(project.project_id, name, await event.file.read())
+            except GatewayError as exc:
+                notify_error(str(exc))
+                return
+            if not state["id"]:
+                state["id"] = ctx.conversations.start(
+                    ctx.tr("conv.attached", name=name), project.folder
+                ).conversation_id
+                ui.navigate.to(f"/c/{state['id']}")
+                return
+            ctx.conversations.add_message(state["id"], "engineer", ctx.tr("conv.attached", name=name))
+            refresh()
+
+        upload = ui.upload(on_upload=received, auto_upload=True, multiple=True).classes("hidden").mark("conv-upload")
+        attach = ui.button(icon="attach_file", on_click=lambda: upload.run_method("pickFiles"), color=None)
+        attach.props("flat round").classes("eng-muted")
+        attach.props["aria-label"] = ctx.tr("conv.attach")
+        attach.mark("conv-attach")
         send_button = ui.button(icon="send", on_click=send, color=None).props("flat round").classes("eng-send")
         send_button.props["aria-label"] = ctx.tr("conv.send")
         send_button.mark("conv-send")
