@@ -1,14 +1,20 @@
 """Closed PydanticAI language-model provider over the shared client (spec 0009 sections 4.5 and 4.7)."""
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import cast, override
 from urllib.parse import urlsplit
 
 import httpx2
 from pydantic import BaseModel, SecretStr, ValidationError
 from pydantic_ai import Agent
-from pydantic_ai.exceptions import ModelAPIError, ModelConnectionError, ModelTimeoutError, UnexpectedModelBehavior
+from pydantic_ai.exceptions import (
+    ModelAPIError,
+    ModelConnectionError,
+    ModelTimeoutError,
+    UnexpectedModelBehavior,
+    UsageLimitExceeded,
+)
 from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
@@ -24,6 +30,7 @@ from pydantic_ai.profiles.openai import OpenAIModelProfile
 from pydantic_ai.providers.anthropic import AnthropicProvider
 from pydantic_ai.providers.openai_compatible import OpenAICompatibleProvider
 from pydantic_ai.settings import ModelSettings
+from pydantic_ai.usage import UsageLimits
 
 from eng_harness.decisions.interfaces import (
     LLMAnswer,
@@ -290,6 +297,36 @@ class LlmProvider:
             return ProviderError(_wrapped_code(error) or ProviderErrorCode.BAD_RESPONSE)
         except ValidationError, UnexpectedModelBehavior:
             return ProviderError(ProviderErrorCode.INVALID_OUTPUT)
+
+    async def agent_turn[M: BaseModel](
+        self, system: str, user: str, output: type[M], tools: Sequence[Callable[..., object]], *, max_requests: int
+    ) -> M:
+        """One conversation turn: the model may call `tools` (each returns text, never raises) up to `max_requests`
+        requests, then must answer an instance of `output` (lane 22: the harness context layer).
+
+        Raises:
+            ProviderError: the fixed code of the failure; `INVALID_OUTPUT` also when the request limit is reached.
+        """
+        messages = _model_messages([("system", system), ("user", user)])
+        try:
+            tool = ToolOutput(output, max_retries=_NO_RETRIES, strict=True)
+            agent = Agent(self._model, output_type=tool, tools=list(tools), retries=_NO_RETRIES)
+            agent.instrument = False
+            async with asyncio.timeout(self._timeout_s * max_requests):
+                result = await agent.run(
+                    message_history=messages, infer_name=False, usage_limits=UsageLimits(request_limit=max_requests)
+                )
+            return output.model_validate(result.output.model_dump())
+        except ProviderError as error:
+            raise ProviderError(error.code, where=error.where) from None
+        except (TimeoutError, httpx2.TimeoutException, ModelTimeoutError) as error:
+            raise ProviderError(_wrapped_code(error) or ProviderErrorCode.TIMEOUT) from None
+        except (OSError, httpx2.HTTPError, ModelConnectionError) as error:
+            raise ProviderError(_wrapped_code(error) or ProviderErrorCode.NETWORK) from None
+        except ModelAPIError as error:
+            raise ProviderError(_wrapped_code(error) or ProviderErrorCode.BAD_RESPONSE) from None
+        except ValidationError, UnexpectedModelBehavior, UsageLimitExceeded:
+            raise ProviderError(ProviderErrorCode.INVALID_OUTPUT) from None
 
     async def decide(self, request: ProviderRequest) -> LLMAnswer:
         outcome = await self._run(request)

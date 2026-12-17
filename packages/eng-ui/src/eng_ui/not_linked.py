@@ -12,6 +12,7 @@ from datetime import datetime
 from eng_ui.engineering import Budget, BudgetPeriod, Price, RunEngineering, TeamPreset, TeamView, UsageRecord
 from eng_ui.gateway import (
     AboutView,
+    AgentReply,
     ApprovalView,
     AuditEntry,
     BasisSection,
@@ -114,6 +115,12 @@ class NotLinkedGateway:
 
     def last_run(self, workflow_id: str = "") -> LastRun | None:
         raise not_linked("last_run")
+
+    def converse(self, conversation_id: str, text: str) -> AgentReply:
+        raise not_linked("converse")
+
+    def deliver(self, draft_name: str, target: str) -> str:
+        raise not_linked("deliver")
 
     def start_refusal(
         self,

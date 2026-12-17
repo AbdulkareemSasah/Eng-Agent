@@ -1,0 +1,378 @@
+"""The conversation: the app's main surface (owner's order of 2026-12-17), like the desktop agent apps.
+
+The engineer writes what he wants in his own words. The gateway's `propose_run` says what the run still needs
+(workflow, model file, design basis, write mode); each question shows its suggested answers, each labelled with where
+it comes from, answered with one click or by typing. When nothing is missing, three lines say what will run and one
+Start starts it. The run then lives in the same thread (the thread cards: progress, what waits, the results).
+
+Nothing here decides an engineering value: a suggestion is the last run's, the template's, a file found in the
+project folder, or the model's pick among those; the engineer confirms by clicking.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+
+from nicegui import ui
+
+from eng_ui.context import UiContext
+from eng_ui.conversations import Conversation
+from eng_ui.gateway import (
+    SETUP_KEYS,
+    AgentReply,
+    BasisValue,
+    GatewayError,
+    PermissionMode,
+    RunProposal,
+    RunState,
+    SetupQuestion,
+    WorkflowOption,
+)
+from eng_ui.screens._common import button, go, is_not_linked, note, notify_error
+from eng_ui.screens.thread_cards import run_reply
+
+LIVE = (RunState.RUNNING, RunState.WAITING)
+POLL_S = 3.0
+
+
+def conversation_new(ctx: UiContext) -> None:
+    """A new conversation: the greeting, the line about the model key when none is set, and the message box."""
+    _thread_column(ctx, None)
+
+
+def conversation_page(ctx: UiContext, conversation_id: str) -> None:
+    conv = ctx.conversations.get(conversation_id)
+    if conv is None:
+        with ui.column().classes("eng-thread w-full"):
+            note(ctx.tr("conv.not_found"), kind="info")
+        return
+    _thread_column(ctx, conv)
+
+
+def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
+    state: dict[str, str] = {"id": conv.conversation_id if conv is not None else ""}
+
+    @ui.refreshable
+    def thread() -> None:
+        current = ctx.conversations.get(state["id"]) if state["id"] else None
+        if current is None:
+            _greeting(ctx)
+            return
+        _messages(ctx, current)
+        if current.run_id:
+            _run(ctx, current, thread.refresh)
+        elif current.setup:
+            _setup(ctx, current, thread.refresh)
+
+    with ui.column().classes("eng-thread w-full gap-4").mark("conversation"):
+        thread()
+        _composer(ctx, state, thread.refresh)
+
+    def poll() -> None:
+        current = ctx.conversations.get(state["id"]) if state["id"] else None
+        if current is None or not current.run_id:
+            return
+        detail = _safe(lambda: ctx.gateway.run(current.run_id))
+        if detail is not None and detail.summary.state in LIVE:
+            thread.refresh()
+
+    ui.timer(POLL_S, poll)
+
+
+# ---- pieces --------------------------------------------------------------------------------------------------------
+def _greeting(ctx: UiContext) -> None:
+    ui.label(ctx.tr("conv.hello")).classes("eng-h2 q-mt-xl").mark("conv-hello")
+    _model_key_line(ctx)
+
+
+def _model_key_line(ctx: UiContext) -> None:
+    """One line when no language model reads the messages yet, with the way to add the key."""
+    proposal = _safe(lambda: ctx.gateway.propose_run("", {}))
+    if proposal is not None and proposal.by_model:
+        return
+    with ui.row().classes("items-center gap-2 eng-small eng-muted").mark("conv-no-model"):
+        ui.label(ctx.tr("conv.no_model"))
+        button(ctx.tr("conv.add_key"), kind="ghost", small=True, on_click=go("/providers")).mark("conv-add-key")
+
+
+def _messages(ctx: UiContext, conv: Conversation) -> None:
+    for n, m in enumerate(conv.messages):
+        if m.role == "engineer":
+            with ui.row().classes("w-full justify-end"):
+                ui.label(m.text).classes("eng-bubble eng-body").mark(f"conv-msg-{n}")
+        else:
+            ui.label(m.text).classes("eng-body eng-reply").mark(f"conv-msg-{n}")
+
+
+def _setup_answers(conv: Conversation) -> dict[str, str]:
+    """The four setup answers only; the basis values the engineer typed stay with the conversation."""
+    return {k: v for k, v in conv.answers.items() if k in SETUP_KEYS}
+
+
+def _missing_values(ctx: UiContext, conv: Conversation, proposal: RunProposal) -> list[BasisValue]:
+    """The basis values the chosen basis leaves empty ("asked each run"), not yet typed by the engineer."""
+    args = _start_args(ctx, conv, proposal)
+    if args is None:
+        return []
+    basis, _ = args
+    sections = _safe(lambda: ctx.gateway.design_basis(proposal.workflow_id, proposal.template_id)) or ()
+    return [v for sec in sections for v in sec.values if not basis.get(v.name, "").strip()]
+
+
+def _setup(ctx: UiContext, conv: Conversation, refresh: Callable[[], object]) -> None:
+    """The app's turn before a run: what was understood, the open questions with suggestions, or the summary."""
+    proposal = _safe(lambda: ctx.gateway.propose_run(conv.request, _setup_answers(conv)))
+    if proposal is None:
+        return
+    if proposal.understood:
+        ui.label(proposal.understood).classes("eng-body").mark("conv-understood")
+    elif not proposal.by_model:
+        _model_key_line(ctx)
+    open_questions = [q for q in proposal.questions if not q.answer]
+    if open_questions:
+        ui.label(ctx.tr("conv.fixed_intro")).classes("eng-body")
+        for q in open_questions:
+            _question(ctx, conv, q, refresh)
+        return
+    _summary(ctx, conv, proposal, refresh)
+
+
+def _question(ctx: UiContext, conv: Conversation, q: SetupQuestion, refresh: Callable[[], object]) -> None:
+    with ui.column().classes("eng-question w-full gap-2").mark(f"conv-q-{q.key}"):
+        ui.label(q.prompt or ctx.tr(f"conv.q.{q.key}")).classes("eng-body text-weight-bold")
+        with ui.row().classes("gap-2 wrap"):
+            for n, s in enumerate(q.suggestions):
+
+                def pick(value: str = s.value) -> None:
+                    ctx.conversations.answer(conv.conversation_id, q.key, value)
+                    refresh()
+
+                chip = ui.button(on_click=pick, color=None).props("unelevated no-caps").classes("eng-suggestion")
+                chip.mark(f"conv-s-{q.key}-{n}")
+                with chip, ui.column().classes("gap-0 items-start"):
+                    ui.label(_suggestion_label(ctx, q.key, s.value, s.label)).classes("eng-body")
+                    ui.label(ctx.tr(f"conv.src.{s.source}")).classes("eng-small eng-muted")
+        if q.key == "model_file":
+            if not q.suggestions:
+                ui.label(ctx.tr("conv.no_files")).classes("eng-small eng-muted")
+            with ui.row().classes("w-full items-center no-wrap gap-2"):
+                path = ui.input(ctx.tr("conv.file_path")).props("outlined dense").classes("col").mark("conv-path")
+
+                def use() -> None:
+                    typed = str(path.value or "").strip()
+                    if typed:
+                        ctx.conversations.answer(conv.conversation_id, "model_file", typed)
+                        refresh()
+
+                button(ctx.tr("conv.use"), kind="secondary", small=True, on_click=use).mark("conv-path-use")
+
+
+def _suggestion_label(ctx: UiContext, key: str, value: str, label: str) -> str:
+    if key == "basis" and value in ("last", "template"):
+        return ctx.tr(f"conv.basis.{value}")
+    if key == "mode" and f"conv.mode.{value}" in _known_mode_keys():
+        return ctx.tr(f"conv.mode.{value}")
+    if key == "workflow":
+        wf = _workflow(ctx, value)
+        if wf is not None:
+            return _workflow_title(ctx, wf)
+    return label
+
+
+def _known_mode_keys() -> frozenset[str]:
+    return frozenset({"conv.mode.trial", "conv.mode.production"})
+
+
+def _workflow(ctx: UiContext, workflow_id: str) -> WorkflowOption | None:
+    workflows = _safe(ctx.gateway.workflows) or ()
+    return next((w for w in workflows if w.workflow_id == workflow_id), None)
+
+
+def _workflow_title(ctx: UiContext, wf: WorkflowOption) -> str:
+    return wf.title_ar if ctx.lang == "ar" and wf.title_ar else wf.title
+
+
+def _summary(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh: Callable[[], object]) -> None:
+    a = conv.answers
+    wf = _workflow(ctx, proposal.workflow_id)
+    lines = (
+        ("workflow", _workflow_title(ctx, wf) if wf is not None else proposal.workflow_id),
+        ("model_file", Path(a.get("model_file", "")).name or a.get("model_file", "")),
+        ("basis", _suggestion_label(ctx, "basis", a.get("basis", ""), a.get("basis", ""))),
+        ("mode", _suggestion_label(ctx, "mode", a.get("mode", ""), a.get("mode", ""))),
+    )
+    with ui.column().classes("eng-question w-full gap-1").mark("conv-summary"):
+        ui.label(ctx.tr("conv.summary")).classes("eng-body text-weight-bold")
+        for key, value in lines:
+            with ui.row().classes("items-center gap-2"):
+                ui.label(ctx.tr(f"conv.sum.{key}", v=value)).classes("eng-body").mark(f"conv-sum-{key}")
+
+                def change(k: str = key) -> None:
+                    ctx.conversations.answer(conv.conversation_id, k, "")
+                    refresh()
+
+                ui.link(ctx.tr("conv.change")).classes("eng-small").on("click", change).mark(f"conv-change-{key}")
+        for missing in _missing_values(ctx, conv, proposal):  # asked each run: typed by the engineer, never filled in
+            with ui.row().classes("w-full items-center no-wrap gap-2"):
+                box = (
+                    ui.input(missing.label + (f" ({missing.unit})" if missing.unit else ""))
+                    .props("outlined dense")
+                    .classes("col")
+                    .mark(f"conv-value-{missing.name}")
+                )
+
+                def keep(name: str = missing.name, field: ui.input = box) -> None:
+                    typed = str(field.value or "").strip()
+                    if typed:
+                        ctx.conversations.answer(conv.conversation_id, f"basis.{name}", typed)
+                        refresh()
+
+                button(ctx.tr("conv.use"), kind="secondary", small=True, on_click=keep).mark(
+                    f"conv-value-use-{missing.name}"
+                )
+        refusal = _refusal(ctx, conv, proposal)
+        if refusal:
+            note(refusal, kind="warn").mark("conv-refusal")
+        with ui.row().classes("items-center gap-3 q-mt-sm"):
+            start = button(ctx.tr("conv.start"), kind="primary", icon="play_arrow").mark("conv-start")
+            start.on_click(lambda: _start(ctx, conv, proposal, refresh))
+            if refusal:
+                start.disable()
+            ui.link(ctx.tr("conv.advanced"), "/runs/new").classes("eng-small").mark("conv-advanced")
+
+
+def _start_args(ctx: UiContext, conv: Conversation, proposal: RunProposal) -> tuple[dict[str, str], list[str]] | None:
+    """The basis values and the confirmed sections the run starts with: the last run's, or the template's."""
+    gw = ctx.gateway
+    sections = _safe(lambda: gw.design_basis(proposal.workflow_id, proposal.template_id))
+    if sections is None:
+        return None
+    basis = {v.name: v.value for s in sections for v in s.values}
+    if conv.answers.get("basis") == "last":
+        last = _safe(lambda: gw.last_run(proposal.workflow_id))
+        if last is not None:
+            basis.update(last.basis)
+    basis.update({k.removeprefix("basis."): v for k, v in conv.answers.items() if k.startswith("basis.") and v})
+    return basis, [s.section_id for s in sections]
+
+
+def _mode(conv: Conversation) -> PermissionMode | None:
+    try:
+        return PermissionMode(conv.answers.get("mode", ""))
+    except ValueError:
+        return None
+
+
+def _refusal(ctx: UiContext, conv: Conversation, proposal: RunProposal) -> str:
+    args = _start_args(ctx, conv, proposal)
+    mode = _mode(conv)
+    if args is None or mode is None:
+        return ""
+    basis, confirmed = args
+    try:
+        return ctx.gateway.start_refusal(
+            proposal.workflow_id, proposal.template_id, conv.answers.get("model_file", ""), mode, basis, confirmed
+        )
+    except GatewayError as exc:
+        return str(exc)
+
+
+def _start(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh: Callable[[], object]) -> None:
+    args = _start_args(ctx, conv, proposal)
+    mode = _mode(conv)
+    if args is None or mode is None:
+        return
+    basis, confirmed = args
+    try:
+        run_id = ctx.gateway.start_run(
+            proposal.workflow_id, proposal.template_id, conv.answers.get("model_file", ""), mode, basis, confirmed
+        )
+    except GatewayError as exc:
+        notify_error(str(exc))
+        return
+    ctx.conversations.set_run(conv.conversation_id, run_id)
+    ctx.conversations.add_message(conv.conversation_id, "app", ctx.tr("conv.started"))
+    refresh()
+
+
+def _run(ctx: UiContext, conv: Conversation, refresh: Callable[[], object]) -> None:
+    """The run as the app's reply (lane 24's run_reply): a sentence, the activity line, what waits, the results."""
+    run_reply(ctx, conv.run_id, on_done=refresh)
+
+
+def _composer(ctx: UiContext, state: dict[str, str], refresh: Callable[[], object]) -> None:
+    """The message box at the bottom: Enter sends, Shift+Enter starts a new line."""
+    with ui.row().classes("eng-composer w-full items-end no-wrap gap-2"):
+        box = (
+            ui.textarea(placeholder=ctx.tr("conv.placeholder"))
+            .props("outlined autogrow dense rows=1")
+            .classes("col")
+            .mark("conv-input")
+        )
+
+        def send() -> None:
+            text = str(box.value or "").strip()
+            if not text:
+                return
+            box.value = ""
+            project = _safe(ctx.gateway.active_project)
+            folder = project.folder if project is not None else ""
+            new = not state["id"]
+            if new:
+                state["id"] = ctx.conversations.start(text, folder).conversation_id
+            else:
+                ctx.conversations.add_message(state["id"], "engineer", text)
+            _agent_turn(ctx, state["id"], text)
+            if new:  # the conversation gets its own address, and the side bar lists it
+                ui.navigate.to(f"/c/{state['id']}")
+                return
+            refresh()
+
+        box.on("keydown.enter.exact.prevent", send)
+        send_button = ui.button(icon="send", on_click=send, color=None).props("flat round").classes("eng-send")
+        send_button.props["aria-label"] = ctx.tr("conv.send")
+        send_button.mark("conv-send")
+
+
+def _agent_turn(ctx: UiContext, conversation_id: str, text: str) -> None:
+    """The agent's reply to this message, kept in the thread in its fixed order; without an agent (not linked, or no
+    language model), the conversation asks the fixed setup questions instead."""
+    try:
+        reply = ctx.gateway.converse(conversation_id, text)
+    except GatewayError as exc:
+        if not is_not_linked(exc):
+            ctx.conversations.add_message(conversation_id, "app", str(exc))
+        ctx.conversations.set_setup(conversation_id)
+        return
+    ctx.conversations.add_message(conversation_id, "app", reply_text(ctx, reply))
+    if reply.proposal is not None:
+        ctx.conversations.set_setup(conversation_id)
+
+
+def reply_text(ctx: UiContext, reply: AgentReply) -> str:
+    """The reply as the thread shows it, in its fixed order; empty parts are left out."""
+    nl = chr(10)
+    parts = [reply.understood, reply.result]
+    for key, items in (
+        ("conv.r.sources", reply.sources),
+        ("conv.r.read", reply.read),
+        ("conv.r.unread", reply.unread),
+        ("conv.r.needs", reply.needs),
+        ("conv.r.wrote", reply.wrote),
+    ):
+        if items:
+            parts.append(ctx.tr(key) + nl + nl.join(f"- {item}" for item in items))
+    if reply.next_step:
+        parts.append(ctx.tr("conv.r.next") + " " + reply.next_step)
+    return (nl + nl).join(p for p in parts if p)
+
+
+def _safe[T](call: Callable[[], T]) -> T | None:
+    """A gateway read the conversation can go without: a part not linked yet, or a refusal, gives None."""
+    try:
+        return call()
+    except GatewayError as exc:
+        if not is_not_linked(exc):
+            note(str(exc), kind="error")
+        return None
