@@ -116,6 +116,7 @@ from eng_ui.gateway import (
     ProviderRole,
     ProviderView,
     RunDetail,
+    RunServer,
     RunState,
     RunSummary,
     ServerDraft,
@@ -301,7 +302,7 @@ def _unreadable(folder: Path, run_id: str, error: str) -> RunSummary:
     )
 
 
-def _step(step: StepView) -> ScreenStep:
+def _step(step: StepView, server: str = "") -> ScreenStep:
     return ScreenStep(
         step_id=f"{step.path}#{step.attempt}" if step.attempt > 1 else step.path,
         title=step.name,
@@ -309,7 +310,22 @@ def _step(step: StepView) -> ScreenStep:
         seconds=step.duration_ms / 1000 if step.duration_ms is not None else None,
         detail=step.error.message if step.error is not None else "",
         result=step.result_ref or "",
+        server=server,
     )
+
+
+def _server_name_for_host_key(host_key: str, sections: Sequence[RunServer]) -> str:
+    """The section that served a host, by its host_key; the host_key itself when none or several sections claim it."""
+    matching = [s.name for s in sections if s.host_key == host_key]
+    return matching[0] if len(matching) == 1 else host_key
+
+
+def _run_servers(sections: Sequence[RunServer], seen_host_keys: set[str]) -> tuple[RunServer, ...]:
+    """The sections this run used: those whose host_key the journal names, or every section when none appears."""
+    if not seen_host_keys:
+        return tuple(sections)
+    used = tuple(s for s in sections if s.host_key in seen_host_keys)
+    return used or tuple(sections)
 
 
 _PROFILE_REFUSAL = (
@@ -1206,11 +1222,27 @@ class LinkedGateway(NotLinkedGateway):
                 view = journal.run()
                 steps = journal.steps()
                 requests = journal.requests()
+                events = journal.events()
                 resolved_at = {
-                    getattr(e.payload, "request_id", ""): e.at
-                    for e in journal.events()
-                    if e.type is EventType.APPROVAL_RESOLVED
+                    getattr(e.payload, "request_id", ""): e.at for e in events if e.type is EventType.APPROVAL_RESOLVED
                 }
+                # Which server served each tool step, and which hosts the run used at all, from the journal's
+                # own records: a tool step_started names its host_key, and model_bound names the host a model
+                # was bound to. The journal reader's StepView carries no host_key, so it is read here, the way
+                # run() already reads the steps themselves (journal.events()).
+                step_host_keys: dict[tuple[str, int], str] = {}
+                seen_host_keys: set[str] = set()
+                for e in events:
+                    payload = e.payload
+                    if e.type is EventType.STEP_STARTED and getattr(payload, "kind", "") == "tool":
+                        host_key = str(getattr(payload, "host_key", "") or "")
+                        if host_key and e.path is not None and e.attempt is not None:
+                            step_host_keys[(e.path, e.attempt)] = host_key
+                            seen_host_keys.add(host_key)
+                    elif e.type is EventType.MODEL_BOUND:
+                        host_key = str(getattr(payload, "host_key", "") or "")
+                        if host_key:
+                            seen_host_keys.add(host_key)
         except runs.RunRefusedError as exc:
             if exc.kind is runs.RefusalKind.NOT_FOUND:
                 return None
@@ -1233,9 +1265,31 @@ class LinkedGateway(NotLinkedGateway):
         summary = _summary(view)
         if (error := self._exchange.error_for(run_id)) is not None:
             summary = replace(summary, title=f"{summary.title}: {error}")
+        # The run's [servers.<name>] sections, read from the workspace's harness.toml as servers() reads them;
+        # a config the harness refuses leaves the run viewable, with no section to name (servers() still refuses).
+        sections: tuple[RunServer, ...] = ()
+        try:
+            config_path = self._config_path()
+            if config_path is not None:
+                config = load_servers_config(config_path)
+                sections = tuple(
+                    RunServer(name=name, adapter=section.adapter, host_key=section.host_key)
+                    for name, section in config.servers.items()
+                )
+        except GatewayError, ConfigError:
+            sections = ()
         return RunDetail(
             summary=summary,
-            steps=tuple(_step(s) for s in steps if not s.inserted),
+            steps=tuple(
+                _step(
+                    s,
+                    server=_server_name_for_host_key(step_host_keys[(s.path, s.attempt)], sections)
+                    if (s.path, s.attempt) in step_host_keys
+                    else "",
+                )
+                for s in steps
+                if not s.inserted
+            ),
             mode=_MODES.get(view.mode, PermissionMode.PRODUCTION),
             harness_mode=view.mode,
             approvals=approvals,
@@ -1245,6 +1299,7 @@ class LinkedGateway(NotLinkedGateway):
             sign_off_sha256=presented[1].shown_sha256 if presented is not None else "",
             signed_by=signed_by,
             signed_at=_when(resolved_at[signed_id]) if signed_id in resolved_at else None,
+            servers=_run_servers(sections, seen_host_keys),
         )
 
     def audit(self, run_id: str | None = None) -> Sequence[AuditEntry]:

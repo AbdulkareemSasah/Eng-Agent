@@ -9,9 +9,11 @@ from pathlib import Path
 from typing import get_args
 
 import pytest
+from eng_contract.ids import FixedClock, SeededIdSource
 from eng_harness import doctor, runs
 from eng_harness.block import WorkflowDef, discover
 from eng_harness.decisions.interfaces import ProviderError, ProviderErrorCode
+from eng_harness.journal import EventType, JournalWriter
 from eng_harness.providers import key_status
 from eng_harness.servers import load_servers_config
 from eng_harness.templates import TemplateRepository
@@ -23,6 +25,7 @@ from eng_ui.gateway import (
     HarnessGateway,
     PermissionMode,
     ProviderKind,
+    RunServer,
     RunState,
     StopMode,
     Transport,
@@ -187,6 +190,97 @@ def test_servers_are_read_from_harness_toml(tmp_path: Path) -> None:
 
 def test_no_harness_toml_means_no_servers(tmp_path: Path) -> None:
     assert LinkedGateway(_workspace(tmp_path)).servers() == []
+
+
+TWO_SERVERS_TOML = f"""
+[servers.etabs_mcp]
+adapter = "etabs-mcp"
+command = "/opt/etabs-mcp"
+audit_log = false
+client_grace_s = 15
+build = {{ server_commit = "{COMMIT}", uv_lock_sha256 = "{SHA}", version = "1" }}
+host_key = "etabs"
+
+[servers.etabs_mcp.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 30
+
+[servers.safe]
+adapter = "safe-mcp"
+command = "/opt/safe-mcp"
+audit_log = false
+client_grace_s = 15
+build = {{ server_commit = "{COMMIT}", uv_lock_sha256 = "{SHA}", version = "1" }}
+host_key = "safe"
+
+[servers.safe.roles.main]
+classes = ["session", "call", "long"]
+call_timeout_s = 30
+"""
+
+
+def _journal_with_tool_steps(folder: Path, run_id: str, environ: dict[str, str]) -> None:
+    """A real journal: two tool steps on two hosts, one on an unconfigured host, one step served by no server."""
+    folder.mkdir(parents=True)
+    clock = FixedClock(1_767_225_600_000, 1)
+    store = runs.open_store(runs.production_services(), runs.open_workspace(environ))
+    writer = JournalWriter(folder, store, clock, SeededIdSource(b"eng-ui-test", clock))
+    ref = "res_" + "0" * 26
+    sha = "a" * 64
+    writer.append(
+        EventType.RUN_STARTED,
+        {
+            "run_id": run_id,
+            "workflow": "w",
+            "block": {"name": "b", "version": "1", "code_sha256": sha},
+            "input_ref": ref,
+            "input_sha256": sha,
+            "basis_ref": ref,
+            "mode": "work_on_copy",
+            "run_class": "trial",
+            "engine_version": "1",
+            "contract_version": "eng-contract/1",
+            "settings_sha256": sha,
+            "servers": [],
+            "always_ask": [],
+        },
+    )
+    steps = [
+        ("0", {"kind": "tool", "name": "read", "args": {}, "args_sha256": sha, "effect": "read", "host_key": "etabs"}),
+        ("1", {"kind": "tool", "name": "check", "args": {}, "args_sha256": sha, "effect": "read", "host_key": "safe"}),
+        (
+            "2",
+            {"kind": "tool", "name": "other", "args": {}, "args_sha256": sha, "effect": "read", "host_key": "other"},
+        ),
+        ("3", {"kind": "block", "name": "plan", "args": {}, "args_sha256": sha, "effect": "none"}),
+    ]
+    for path, started in steps:
+        writer.append(EventType.STEP_STARTED, started, path=path, attempt=1)
+        writer.append(
+            EventType.STEP_COMPLETED,
+            {"result": {"ref": ref, "summary": {}, "warnings": [], "complete": True}, "duration_ms": 1},
+            path=path,
+            attempt=1,
+        )
+    writer.close()
+
+
+def test_a_run_names_the_servers_that_served_its_steps(tmp_path: Path) -> None:
+    environ = _workspace(tmp_path, TWO_SERVERS_TOML)
+    run_id = "run_7ZZZZZZZZZZZZZZZZZZZZZZZZZ"
+    _journal_with_tool_steps(Path(environ["ENG_WORKSPACE"]) / "runs" / run_id, run_id, environ)
+
+    detail = LinkedGateway(environ).run(run_id)
+    assert detail is not None
+    assert detail.servers == (
+        RunServer("etabs_mcp", "etabs-mcp", "etabs"),
+        RunServer("safe", "safe-mcp", "safe"),
+    )
+    by_id = {s.step_id: s.server for s in detail.steps}
+    assert by_id["0"] == "etabs_mcp"  # mapped by the step's host_key
+    assert by_id["1"] == "safe"
+    assert by_id["2"] == "other"  # no section has this host_key: the host_key itself is shown
+    assert by_id["3"] == ""  # not a tool step: no server served it
 
 
 def test_a_harness_toml_the_harness_refuses_is_a_refusal(tmp_path: Path) -> None:

@@ -112,6 +112,20 @@ async def test_run_view_shows_steps_and_controls(user: User) -> None:
     assert {"Read model", "Plan changes", "Dry run", "Report"} <= set(_step_titles(user))
 
 
+async def test_run_view_shows_its_servers_and_each_step_server(user: User) -> None:
+    await user.open("/runs/run-demo-1")
+    await user.should_see("Servers")
+    await user.should_see("etabs_mcp · etabs-mcp")
+    assert user.find(marker="run-servers").elements
+    assert user.find(marker="run-server-etabs_mcp").elements
+    labels = [e.text for e in user.find(marker="step-server").elements if isinstance(e, ui.label)]
+    assert labels == ["etabs_mcp", "etabs_mcp"]  # the read-model and dry-run tool steps
+
+    await user.open("/runs/run-demo-6")
+    await user.should_see("safe · safe-mcp")
+    assert user.find(marker="run-server-safe").elements
+
+
 async def test_unknown_run(user: User) -> None:
     await user.open("/runs/nope")
     await user.should_see("No such run")

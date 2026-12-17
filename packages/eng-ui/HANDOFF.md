@@ -210,6 +210,12 @@ the owner may reverse it.
   so the separate reconcile button refuses in words and points there.
 - Previews: the harness exports no drawing or model view as a result yet, so the list is empty, not "not linked";
   the previews tab shows no previews.
+- The run screen's "Servers" strip (shown only when the run has servers) carries one chip per `[servers.<name>]`
+  section the run spans, naming the section and its adapter; the linked gateway keeps the sections whose
+  `host_key` the journal names (a tool step or a `model_bound`), or every section when none appears.
+- A step's server label is found by the step's journal `host_key`: the section with that `host_key` names it, and
+  only tool steps carry one.
+- When no section, or several sections, claim a step's `host_key`, the label is the `host_key` itself.
 
 ## Trying the linked app
 
