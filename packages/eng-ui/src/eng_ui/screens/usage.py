@@ -23,6 +23,7 @@ from eng_ui.screens._common import (
     notify_error,
     notify_ok,
     page_header,
+    run_title,
     section,
 )
 from eng_ui.screens.run_engineering import money, usage_figures, usage_table
@@ -141,7 +142,8 @@ def usage_page(ctx: UiContext) -> None:
         section(ctx.tr("usage.by_role"), ctx.tr("usage.by_role_hint"))
         usage_table(ctx, records, prices, "role", ctx.tr("eng.col.role"), "usage-roles")
         section(ctx.tr("usage.by_run"))
-        usage_table(ctx, records, prices, "run_id", ctx.tr("eng.col.run"), "usage-runs")
+        run_labels = {r.run_id: run_title(ctx, r) for r in gw.runs()}
+        usage_table(ctx, records, prices, "run_id", ctx.tr("eng.col.run"), "usage-runs", run_labels)
 
     def pick(value: str) -> None:
         shown["period"] = value

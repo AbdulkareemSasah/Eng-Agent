@@ -7,7 +7,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from eng_ui.catalog import catalog
+from eng_ui.display import project_title, run_title, workflow_title
 from eng_ui.gateway import HarnessGateway
+from eng_ui.i18n import Lang
 
 # (label key, path, icon); every screen the sidebar reaches, and the ones it does not
 SCREENS: tuple[tuple[str, str, str], ...] = (
@@ -79,8 +81,12 @@ def _score(words: list[str], title: str, detail: str) -> int:
     return score
 
 
-def search(gw: HarnessGateway, tr: Callable[[str], str], query: str, limit: int = 40) -> list[Hit]:
-    """Hits for ``query`` in a stable order: best score first, then kind order, then title."""
+def search(gw: HarnessGateway, tr: Callable[[str], str], query: str, limit: int = 40, lang: Lang = "en") -> list[Hit]:
+    """Hits for ``query`` in a stable order: best score first, then kind order, then title.
+
+    ``lang`` names a run, workflow or project in that language (``en`` by default, as the translate callable in the
+    tests is English); the other language's title stays searchable in the hit's detail, never shown as its title.
+    """
     words = _words(query)
     found: list[tuple[int, Hit]] = []
 
@@ -94,9 +100,11 @@ def search(gw: HarnessGateway, tr: Callable[[str], str], query: str, limit: int 
     for key, path, icon in SCREENS:
         add(Hit("screen", tr(key), path, path, icon))
     for p in gw.projects():
-        add(Hit("project", p.name, p.folder, f"/projects/{p.project_id}", "folder"))
+        add(Hit("project", project_title(p), f"{p.name} · {p.folder}", f"/projects/{p.project_id}", "folder"))
     for r in gw.runs():
-        add(Hit("run", r.title, f"{r.run_id} · {r.model_file}", f"/runs/{r.run_id}", "play_circle"))
+        shown = run_title(lang, r)
+        extras = tuple(dict.fromkeys(x for x in (r.title, r.title_en, r.title_ar, r.model_file) if x and x != shown))
+        add(Hit("run", shown, " · ".join(extras), f"/runs/{r.run_id}", "play_circle"))
     for s in gw.servers():
         add(Hit("server", s.name, s.program, f"/connectors/{s.name}", "dns"))
         if len("".join(words)) >= TOOL_MIN_CHARS:
@@ -110,7 +118,11 @@ def search(gw: HarnessGateway, tr: Callable[[str], str], query: str, limit: int 
     for k in gw.skills():
         add(Hit("skill", k.name, k.description, f"/skills/{k.name}", "school"))
     for w in gw.workflows():
-        add(Hit("workflow", w.title, w.workflow_id, f"action:workflow:{w.workflow_id}", "account_tree"))
+        shown = workflow_title(lang, w)
+        extras = tuple(
+            dict.fromkeys(x for x in (w.title, w.title_ar, w.description, w.description_ar) if x and x != shown)
+        )
+        add(Hit("workflow", shown, " · ".join(extras), f"action:workflow:{w.workflow_id}", "account_tree"))
     for pv in gw.providers():
         add(Hit("provider", pv.name, pv.model, f"/providers/{pv.name}", "hub"))
     order = {k: i for i, k in enumerate(KINDS)}

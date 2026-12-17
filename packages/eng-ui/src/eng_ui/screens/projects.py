@@ -29,6 +29,8 @@ from eng_ui.screens._common import (
     notify_ok,
     open_rows,
     page_header,
+    project_title,
+    run_title,
     section,
     stamp,
     table,
@@ -76,7 +78,7 @@ def _project_card(ctx: UiContext, project: ProjectView) -> None:
     ):
         with ui.row().classes("w-full items-start justify-between no-wrap"):
             with ui.column().classes("gap-1 col"):
-                ui.label(project.name).classes("eng-h2")
+                ui.label(project_title(project)).classes("eng-h2")
             if project.active:
                 badge(ctx.tr("projects.open_now"), "ok")
         ui.label(
@@ -87,7 +89,7 @@ def _project_card(ctx: UiContext, project: ProjectView) -> None:
         if mine:
             last = max(mine, key=lambda r: r.started_at)
             with ui.row().classes("items-center gap-2").mark(f"project-last-run-{project.project_id}"):
-                ui.label(ctx.tr("projects.last_run", title=last.title)).classes("eng-small")
+                ui.label(ctx.tr("projects.last_run", title=run_title(ctx, last))).classes("eng-small")
                 badge(ctx.tr(f"state.{last.state.value}"), last.state.value)
         if not project.active:
             button(
@@ -183,7 +185,7 @@ def project_page(ctx: UiContext, project_id: str) -> None:
             page_header(ctx.tr("projects.title"), back=(ctx.tr("back"), "/projects"))
             empty(ctx.tr("projects.not_found"), "search_off")
             return
-        with page_header(project.name, "", back=(ctx.tr("back"), "/projects")), ui.row().classes("gap-2"):
+        with page_header(project_title(project), "", back=(ctx.tr("back"), "/projects")), ui.row().classes("gap-2"):
             if project.active:
                 badge(ctx.tr("projects.open_now"), "ok").mark("project-active")
             else:
@@ -199,7 +201,7 @@ def project_page(ctx: UiContext, project_id: str) -> None:
                     icon="playlist_remove",
                     on_click=lambda: confirm(
                         ctx,
-                        ctx.tr("projects.forget_q", name=project.name),
+                        ctx.tr("projects.forget_q", name=project_title(project)),
                         lambda: gw.forget_project(project_id),
                         go("/projects"),
                     ),
@@ -276,7 +278,7 @@ def project_page(ctx: UiContext, project_id: str) -> None:
                 [
                     {
                         "run_id": r.run_id,
-                        "title": r.title,
+                        "title": run_title(ctx, r),
                         "state": ctx.tr(f"state.{r.state.value}"),
                         "state_key": r.state.value,
                         "signed": (

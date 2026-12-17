@@ -398,15 +398,19 @@ def _state(view: RunView) -> RunState:
     return _RUN_STATES.get(view.status, RunState.FAILED)
 
 
-def _summary(view: RunView) -> RunSummary:
+def _summary(view: RunView, titles: dict[str, tuple[str, str]] | None = None) -> RunSummary:
+    """The run listed by its workflow's readable titles, as the harness declares them (English and Arabic)."""
+    title_en, title_ar = (titles or {}).get(view.workflow, ("", ""))
     return RunSummary(
         run_id=view.run_id,
         workflow_id=view.workflow,
-        title=view.workflow,  # the journal names the workflow; it holds no separate title
+        title=title_en or view.workflow,  # the journal names the workflow; it holds no separate title
         state=_state(view),
         started_at=_when(view.started_at),
         model_file="",  # linking item 11 reads the run's input; nothing is shown until then
         pending=len(view.pending),
+        title_en=title_en,
+        title_ar=title_ar,
     )
 
 
@@ -415,7 +419,7 @@ def _unreadable(folder: Path, run_id: str, error: str) -> RunSummary:
     return RunSummary(
         run_id=run_id,
         workflow_id="",
-        title=f"{run_id}: {error}",
+        title=error,  # the error, never the run's id: a list shows a readable name, not an internal id
         state=RunState.FAILED,
         started_at=datetime.fromtimestamp(folder.stat().st_mtime, UTC),
         model_file="",
@@ -1643,6 +1647,14 @@ class LinkedGateway(NotLinkedGateway):
         # The last test of each server in this session: reading harness.toml tests nothing, so without this the
         # result a test returned would be lost on the next read and the page would still say "not checked".
 
+    def _workflow_titles(self) -> dict[str, tuple[str, str]]:
+        """Each shipped workflow's (English, Arabic) titles, as the harness declares them; {} when it cannot."""
+        try:
+            flows = runs.list_workflows(self._services)
+        except Exception:  # listing runs must not fail because the titles cannot be read
+            return {}
+        return {flow.name: (flow.title_en, flow.title_ar) for flow in flows}
+
     def _config_path(self) -> Path | None:
         try:
             root = runs.open_workspace(self._environ).root
@@ -1971,7 +1983,7 @@ class LinkedGateway(NotLinkedGateway):
         the notices page, where an id like ``ask_dd4a…`` says nothing."""
         found: list[Notice] = []
 
-        run: dict[str, str] = {"id": "", "title": ""}
+        run: dict[str, str] = {"id": "", "title": "", "title_en": "", "title_ar": ""}
 
         def add(kind: NoticeKind, notice_id: str, subject: str, at: datetime, link: str) -> None:
             found.append(
@@ -1984,6 +1996,8 @@ class LinkedGateway(NotLinkedGateway):
                     read=notice_id in self._read_notices,
                     run_id=run["id"],
                     run_title=run["title"],
+                    run_title_en=run["title_en"],
+                    run_title_ar=run["title_ar"],
                 )
             )
 
@@ -2010,6 +2024,7 @@ class LinkedGateway(NotLinkedGateway):
                 continue
             title, at = detail.summary.title, detail.summary.started_at
             run["id"], run["title"] = detail.summary.run_id, title
+            run["title_en"], run["title_ar"] = detail.summary.title_en, detail.summary.title_ar
             for request_id in detail.approvals:
                 add(
                     NoticeKind.APPROVAL,
@@ -2072,10 +2087,11 @@ class LinkedGateway(NotLinkedGateway):
             listed = runs.list_runs(workspace)
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
+        titles = self._workflow_titles()
         rows = []
         for item in listed:
             if item.view is not None:
-                rows.append(_summary(item.view))
+                rows.append(_summary(item.view, titles))
             else:
                 folder = workspace.root / "runs" / item.run_id
                 rows.append(_unreadable(folder, item.run_id, item.error or "the journal cannot be read"))
@@ -2145,12 +2161,17 @@ class LinkedGateway(NotLinkedGateway):
         approvals = tuple(
             r.request_id for r in open_requests if r.kind != "sign_off" and not r.kind.startswith(_INPUT_KINDS)
         )
-        summary = _summary(view)
+        summary = _summary(view, self._workflow_titles())
         if open_requests and summary.state is RunState.RUNNING:  # the journal view above can predate the request
             # events read here: a running run with an open request waits on the engineer; paused or ended stay as read
             summary = replace(summary, state=RunState.WAITING)
         if (error := self._exchange.error_for(run_id)) is not None:
-            summary = replace(summary, title=f"{summary.title}: {error}")
+            summary = replace(
+                summary,
+                title=f"{summary.title}: {error}",
+                title_en=f"{summary.title_en}: {error}" if summary.title_en else "",
+                title_ar=f"{summary.title_ar}: {error}" if summary.title_ar else "",
+            )
         # The run's [servers.<name>] sections, read from the workspace's harness.toml as servers() reads them;
         # a config the harness refuses leaves the run viewable, with no section to name (servers() still refuses).
         sections: tuple[RunServer, ...] = ()
