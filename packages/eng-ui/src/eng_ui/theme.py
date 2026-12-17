@@ -307,6 +307,7 @@ def css(tokens: Tokens | None = None) -> str:
     rules = [
         block(":root", {**t.colors["light"], **t.accents, "on-accent": t.colors["dark"]["bg"]}),
         block("body.body--dark", t.colors["dark"]),
+        "@media print { " + block("body, body.body--dark", t.colors["light"]) + " }",  # paper is always light
         f':root {{ --eng-font-mono: "{mono.family}", {_FALLBACKS[mono.family]}; }}',
         f"body {{ background: var(--eng-bg); color: var(--eng-text); {t.text['body'].css()} }}",
         *(f".eng-{name} {{ {style.css()} }}" for name, style in t.text.items()),

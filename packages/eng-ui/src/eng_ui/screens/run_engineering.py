@@ -450,7 +450,7 @@ def _ltr(element: ui.element) -> ui.element:
     return element.props('dir="ltr"').classes("eng-ltr")
 
 
-def trace_body(ctx: UiContext, trace: CalcTrace, code: str) -> None:
+def trace_body(ctx: UiContext, trace: CalcTrace, code: str, *, refs: bool = True) -> None:
     """One check of one member, step by step: inputs, cited constants, each step with its formula, the numbers put in,
     the result and its clause, then the check line, the assumptions and what the check does not cover."""
     state = STATUS_STATE[trace.status] if trace.status is not None else "idle"
@@ -498,9 +498,10 @@ def trace_body(ctx: UiContext, trace: CalcTrace, code: str) -> None:
                 ui.label(ctx.tr(key)).classes("eng-label eng-muted")
                 for line in lines:
                     ui.label(f"· {line}").classes(css)
-        with details(ctx).mark(f"details-trace-{trace.trace_id}"):
-            mono(trace.check_id, muted=True)
-            mono(trace.trace_id, muted=True)
+        if refs:  # a verdict shows the trace's refs in its own Details, so there is one Details per item
+            with details(ctx).mark(f"details-trace-{trace.trace_id}"):
+                mono(trace.check_id, muted=True)
+                mono(trace.trace_id, muted=True)
 
 
 def trace_view(ctx: UiContext, trace: CalcTrace, code: str) -> None:
@@ -576,11 +577,12 @@ def _verdict_item(ctx: UiContext, v: Verdict, trace: CalcTrace | None) -> None:
             if v.note:
                 note(v.note, kind="warn" if v.status is not CheckStatus.PASSED else "info")
             if trace is not None:
-                trace_body(ctx, trace, v.code)
+                trace_body(ctx, trace, v.code, refs=False)
             else:
                 ui.label(ctx.tr("eng.calc.no_trace")).classes("eng-small eng-subtle")
             with details(ctx).mark(f"details-verdict-{v.check_id}-{v.subject}"):
-                for ref in (v.check_id, v.trace_id, v.combo, ctx.tr(f"eng.vsource.{v.source}")):
+                calc = trace.check_id if trace is not None and trace.check_id != v.check_id else ""
+                for ref in (v.check_id, calc, v.trace_id, v.combo, ctx.tr(f"eng.vsource.{v.source}")):
                     if ref:
                         mono(ref, muted=True)
 
@@ -791,21 +793,24 @@ def calc_note_page(ctx: UiContext, run_id: str) -> None:
             with ui.column().classes("w-full gap-2 eng-print-keep").mark("calc-note-summary"):
                 ui.label(ctx.tr("eng.calc.summary")).classes("eng-h2")
                 checks_summary(ctx, e)
+                rows = [
+                    r | {"title": f"{r['title'] or r['check']} · {r['code']}".strip(" ·"), "against": " / ".join(
+                        str(x) for x in (r["demand"], r["capacity"]) if x)}
+                    for r in _verdict_rows(ctx, attention_first(e.verdicts))
+                ]  # fmt: skip
                 grid = table(
                     [
                         ("subject", ctx.tr("eng.col.member")),
                         ("title", ctx.tr("col.check")),
-                        ("code", ctx.tr("col.clause")),
-                        ("demand", ctx.tr("eng.col.demand")),
-                        ("capacity", ctx.tr("eng.col.capacity")),
+                        ("against", f"{ctx.tr('eng.col.demand')} / {ctx.tr('eng.col.capacity')}"),
                         ("ratio", ctx.tr("eng.col.dc")),
                         ("status", ctx.tr("eng.col.status")),
                     ],
-                    _verdict_rows(ctx, attention_first(e.verdicts)),
+                    rows,
                     row_key="id",
-                    mono_columns=("subject", "code", "demand", "capacity"),
+                    mono_columns=("subject", "against", "ratio"),
+                    wrap_columns=("title", "against"),
                 ).mark("calc-note-verdicts")
-                ratio_column(grid)
                 badge_column(grid, "status")
         for trace in e.traces:
             heading = " · ".join(p for p in (trace.title or trace.check_id, trace.subject) if p)
