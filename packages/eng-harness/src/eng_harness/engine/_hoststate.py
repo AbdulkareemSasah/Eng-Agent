@@ -317,6 +317,26 @@ async def _restore(rt: Resume, f: Fold, key: str, seq: int) -> None:
         host_key = old.host_key
     bind(rt.writer, rt.host, key, host_key, instance.instance_id, "restored")
     await _units(rt, "units_restored", key, instance.instance_id, must_load=True)
+    # Re-baseline at the reopen (lane 7r (c)): the restored model's revision and fingerprint count from this
+    # reopen, so journal the reading the restore itself made when it agrees with the save on identity and file
+    # hash; a later check then compares with the reopen, not with the pre-restore count.
+    state = await rt.host.model_state(key, instance.instance_id)
+    if (
+        state.loaded
+        and state.model_id == was.model_id
+        and state.revision is not None
+        and state.file_sha256 == was.file_sha256
+    ):
+        body = {
+            "model_key": key,
+            "model_id": state.model_id,
+            "revision": state.revision,
+            "fingerprint": state.fingerprint or "",
+            "file_sha256": state.file_sha256,
+            "file_name": was.file_name,
+            "role": "revision",
+        }
+        rt.writer.append(EventType.MODEL_SAVED, body)
     for step in f.pending():  # a write in flight after the save is never reconciled against the restored model
         if step.seq > seq and step.began.model_key == key:
             rt.writer.append(EventType.STEP_RERUN, {"reason": "restored"}, path=step.path, attempt=step.attempt)
