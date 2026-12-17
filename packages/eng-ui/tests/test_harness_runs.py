@@ -91,6 +91,39 @@ def test_a_whole_run_from_start_to_sign_off(tmp_path: Path) -> None:
     assert detail.draft is False
 
 
+def test_the_sign_off_is_not_also_an_approval_and_notices_name_their_request(tmp_path: Path) -> None:
+    # Found walking a run in the browser (lane 7): the run page counted the sign-off among its approvals, so it
+    # was offered twice ("Open approval" to the approval page and "Sign off" to its own), the bell counted it
+    # twice, and each notice's subject carried the request's raw id instead of what it asks.
+    gw, _environ = _gateway(tmp_path, ["approval", "data", "sign_off"])
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+
+    detail = _until(gw, run_id, lambda d: bool(d.approvals))
+    [notice] = gw.notices()
+    assert (notice.kind.value, notice.subject) == ("approval", "Test kit: approve the change")
+    assert detail.approvals[0] not in notice.subject
+    approval = gw.approval(detail.approvals[0])
+    assert approval is not None
+    gw.answer_approval(
+        approval.request_id, shown_sha256=approval.shown_sha256, approve=True, reason="", engineer=ENGINEER
+    )
+
+    detail = _until(gw, run_id, lambda d: bool(d.inputs))
+    [notice] = gw.notices()
+    assert (notice.kind.value, notice.subject) == ("input", "Test kit: give a label")
+    assert detail.inputs[0] not in notice.subject
+    asked = gw.input_request(detail.inputs[0])
+    assert asked is not None
+    gw.answer_input(asked.request_id, {"label": "kit label"}, ENGINEER, shown_sha256=_input_hash(gw, asked.request_id))
+
+    detail = _until(gw, run_id, lambda d: d.awaiting_sign_off and bool(d.sign_off_request))
+    assert detail.approvals == ()  # the sign-off alone is open, reached through its own page
+    assert detail.sign_off_request not in detail.approvals
+    [notice] = gw.notices()
+    assert (notice.kind.value, notice.subject) == ("sign_off", "Test kit: sign off the test run")
+    assert notice.link == f"/runs/{run_id}/sign-off"
+
+
 def test_a_stale_approval_answer_is_refused(tmp_path: Path) -> None:
     gw, _ = _gateway(tmp_path, ["approval"])
     run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())

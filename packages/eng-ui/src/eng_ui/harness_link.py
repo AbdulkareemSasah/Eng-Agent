@@ -1291,6 +1291,9 @@ class LinkedGateway(NotLinkedGateway):
         self._read_notices: set[str] = set()  # notice ids the engineer marked read in this session
         self._notify_prefs = NotifyPrefs()  # the interface's own prefs, kept in memory until they are stored
         self._offline = False  # the engineer's offline choice (lane 7): kept in memory on this gateway
+        # The last test of each server in this session: reading harness.toml tests nothing, so without this the
+        # result a test returned would be lost on the next read and the page would still say "not checked".
+        self._tested_servers: dict[str, ServerEntry] = {}
 
     def _config_path(self) -> Path | None:
         try:
@@ -1563,20 +1566,37 @@ class LinkedGateway(NotLinkedGateway):
         project_folders.forget_project(self._environ, self.workspace(), project_id)
 
     def notices(self) -> Sequence[Notice]:
-        """One notice per open request of every readable run; a run that cannot be read is skipped."""
+        """One notice per open request of every readable run; a run that cannot be read is skipped.
+
+        The subject is what the request asks (its title), never its raw id: a notice is read in a pop-up and on
+        the notices page, where an id like ``ask_dd4a…`` says nothing."""
         found: list[Notice] = []
 
-        def add(kind: NoticeKind, notice_id: str, title: str, at: datetime, link: str) -> None:
+        def add(kind: NoticeKind, notice_id: str, subject: str, at: datetime, link: str) -> None:
             found.append(
                 Notice(
                     notice_id=notice_id,
                     kind=kind,
                     at=at,
-                    subject=f"{title}: {notice_id.split(':', 1)[-1]}",
+                    subject=subject,
                     link=link,
                     read=notice_id in self._read_notices,
                 )
             )
+
+        def approval_title(request_id: str, fallback: str) -> str:
+            try:
+                view = self.approval(request_id)
+            except GatewayError:
+                return fallback
+            return view.title if view is not None and view.title else fallback
+
+        def input_title(request_id: str, fallback: str) -> str:
+            try:
+                view = self.input_request(request_id)
+            except GatewayError:
+                return fallback
+            return view.title if view is not None and view.title else fallback
 
         for summary in self.runs():
             try:
@@ -1587,14 +1607,26 @@ class LinkedGateway(NotLinkedGateway):
                 continue
             title, at = detail.summary.title, detail.summary.started_at
             for request_id in detail.approvals:
-                add(NoticeKind.APPROVAL, f"approval:{request_id}", title, at, f"/approvals/{request_id}")
+                add(
+                    NoticeKind.APPROVAL,
+                    f"approval:{request_id}",
+                    approval_title(request_id, title),
+                    at,
+                    f"/approvals/{request_id}",
+                )
             for request_id in detail.inputs:
-                add(NoticeKind.INPUT, f"input:{request_id}", title, at, f"/inputs/{request_id}")
+                add(
+                    NoticeKind.INPUT,
+                    f"input:{request_id}",
+                    input_title(request_id, title),
+                    at,
+                    f"/inputs/{request_id}",
+                )
             if detail.awaiting_sign_off:
                 add(
                     NoticeKind.SIGN_OFF,
                     f"sign_off:{detail.summary.run_id}",
-                    title,
+                    approval_title(detail.sign_off_request, title) if detail.sign_off_request else title,
                     at,
                     f"/runs/{detail.summary.run_id}/sign-off",
                 )
@@ -1695,7 +1727,11 @@ class LinkedGateway(NotLinkedGateway):
                 by = str(getattr(resolution, "by", ""))
                 signed_by, signed_id = (by.split(":", 1)[1] if by.startswith("engineer:") else by), r.request_id
         inputs = tuple(r.request_id for r in open_requests if r.kind.startswith(_INPUT_KINDS))
-        approvals = tuple(r.request_id for r in open_requests if not r.kind.startswith(_INPUT_KINDS))
+        # The sign-off is an open request too, but it is not also an approval to open: it has its own page, its
+        # own waiting card and its own notice, reached through `awaiting_sign_off` and `sign_off_request`.
+        approvals = tuple(
+            r.request_id for r in open_requests if r.kind != "sign_off" and not r.kind.startswith(_INPUT_KINDS)
+        )
         summary = _summary(view)
         if (error := self._exchange.error_for(run_id)) is not None:
             summary = replace(summary, title=f"{summary.title}: {error}")
@@ -1927,7 +1963,10 @@ class LinkedGateway(NotLinkedGateway):
         )
 
     def servers(self) -> Sequence[ServerEntry]:
-        """The `[servers.*]` sections of `harness.toml`, read only; no file means no server is configured."""
+        """The `[servers.*]` sections of `harness.toml`, read only; no file means no server is configured.
+
+        A server tested in this session keeps that test's state, checked time and error: reading the file alone
+        tests nothing, so without the kept result every read would fall back to "not checked" again."""
         path = self._config_path()
         if path is None:
             return []
@@ -1935,7 +1974,14 @@ class LinkedGateway(NotLinkedGateway):
             config = load_servers_config(path)
         except ConfigError as exc:
             raise GatewayError(str(exc)) from exc
-        return [_server(name, section) for name, section in config.servers.items()]
+        entries: list[ServerEntry] = []
+        for name, section in config.servers.items():
+            entry = _server(name, section)
+            tested = self._tested_servers.get(name)
+            if tested is not None:
+                entry = replace(entry, state=tested.state, checked_at=tested.checked_at, error=tested.error)
+            entries.append(entry)
+        return entries
 
     def providers(self) -> Sequence[ProviderView]:
         """The `[providers.decision]` and `[providers.llm]` tables, read only; a key's value never reaches here."""
@@ -2040,6 +2086,7 @@ class LinkedGateway(NotLinkedGateway):
 
     def save_server(self, draft: ServerDraft, *, new: bool) -> None:
         """Change an existing stdio server section's command, args and env, or add a new one (`_save_new_server`)."""
+        self._tested_servers.pop(draft.name.strip(), None)  # a changed section must be tested again to claim a state
         if draft.transport.remote or draft.headers:
             raise GatewayError("the harness runs stdio servers only (ADR-0038)")
         if new:
@@ -2155,6 +2202,7 @@ class LinkedGateway(NotLinkedGateway):
     def remove_server(self, name: str) -> None:
         """Remove the `[servers.<name>]` section through the harness's own writer."""
         current = self._read_settings()
+        self._tested_servers.pop(name, None)
         try:
             settings.remove_server(current, name)
         except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
@@ -2207,13 +2255,19 @@ class LinkedGateway(NotLinkedGateway):
         except (ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
         connected = bool(probe.roles) and all(role.tools and not role.drifted for role in probe.roles)
-        error = "" if connected else next((role.detail for role in probe.roles if role.detail), "")
-        return replace(
+        error = (
+            ""
+            if connected
+            else next((role.detail for role in probe.roles if role.detail), "") or "the server did not answer"
+        )
+        tested_entry = replace(
             _server(name, section),
             state=ConnState.CONNECTED if connected else ConnState.ERROR,
             checked_at=datetime.now(UTC),
             error=error,
         )
+        self._tested_servers[name] = tested_entry  # kept: servers() re-reads the file, which tests nothing
+        return tested_entry
 
     def set_key(self, provider: str, key: str) -> None:
         """Store a provider's key in the credential store under its `key_ref`; the key itself never reaches a screen."""

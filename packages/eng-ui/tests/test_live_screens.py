@@ -317,9 +317,10 @@ async def test_drawing_preview_with_zoom(user: User, monkeypatch: pytest.MonkeyP
     user.find(marker="zoom-in").click()
     user.find(marker="zoom-fit").click()
     await _settle()
-    assert len(calls) == 2
-    assert calls[0].endswith(", 1.25)")
-    assert calls[1].endswith(", 0)")
+    zooms = [call for call in calls if call.startswith("engZoom")]  # the root also sets Quasar's lang direction
+    assert len(zooms) == 2
+    assert zooms[0].endswith(", 1.25)")
+    assert zooms[1].endswith(", 0)")
 
 
 async def test_pdf_and_model_previews(user: User) -> None:

@@ -503,6 +503,14 @@ def build_root(ctx: UiContext) -> Callable[[], None]:
         ui.colors(**theme.brand_colors())
         ui.dark_mode(ctx.dark)
         ui.query("body").props(f"dir={direction(ctx.lang)}")
+        # Quasar's own direction follows the language pack loaded for the launch language, so switching the
+        # interface language in Settings would translate every word but leave the layout mirrored. Setting
+        # Quasar's lang here (queued for the connected client, after mount) mirrors layout and text together.
+        ui.run_javascript(
+            "if (window.Quasar) { Quasar.lang.set({"
+            f"rtl: {str(ctx.lang == 'ar').lower()}, isoName: '{'ar' if ctx.lang == 'ar' else 'en-US'}'"
+            "}); }"
+        )
         router = ui.context.client.sub_pages_router
         ctx.current_path = router.current_path
 

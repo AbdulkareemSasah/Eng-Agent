@@ -56,6 +56,21 @@ def _where(entry: ServerEntry) -> str:
     return entry.url if entry.transport.remote else entry.command
 
 
+def _test(ctx: UiContext, name: str, refresh: Callable[[], object]) -> None:
+    """Test one server and say what the test found: a server that does not answer is an error shown as one,
+    not a success message over a refreshed page that still says "not checked"."""
+    try:
+        result = ctx.gateway.test_server(name)
+    except GatewayError as exc:
+        notify_error(str(exc))
+        return
+    if result.state is ConnState.ERROR:
+        notify_error(result.error or ctx.tr("server.error"))
+    else:
+        notify_ok(ctx)
+    refresh()
+
+
 def _server_row(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object]) -> None:
     gw = ctx.gateway
     with ui.row().classes("eng-row w-full items-center no-wrap gap-3").mark(f"server-{entry.name}"):
@@ -94,7 +109,7 @@ def _server_row(ctx: UiContext, entry: ServerEntry, refresh: Callable[[], object
             ctx.tr("test"),
             kind="secondary",
             small=True,
-            on_click=lambda: act(ctx, lambda: gw.test_server(entry.name), refresh),
+            on_click=lambda: _test(ctx, entry.name, refresh),
         ).mark(f"test-{entry.name}")
         if not entry.testable:
             test_button.disable()
@@ -613,7 +628,7 @@ def connector(ctx: UiContext, name: str) -> None:
                 ctx.tr("test"),
                 kind="secondary",
                 icon="network_check",
-                on_click=lambda: act(ctx, lambda: gw.test_server(name), body.refresh),
+                on_click=lambda: _test(ctx, name, body.refresh),
             ).mark("server-test")
             if not entry.testable:
                 test_button.disable()
