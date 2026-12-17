@@ -681,10 +681,20 @@ def _changes_from_model_diff(payload: ModelDiff) -> tuple[MemberChange, ...]:
 
 
 def _drifts_from_analysis_summary(payload: AnalysisSummary) -> tuple[DriftRow, ...]:
-    """One row per governing-drift entry of an analysis summary, by direction, against the summary's own limit."""
+    """One row per governing-drift entry of an analysis summary, by direction, against the summary's own limit.
+
+    A row's status is the harness's, never ratio against limit worked out here: it fails when the harness lists it as
+    exceeding, passes when the harness's summary says PASS, and has no status otherwise.
+    """
+    exceeding = {(e.direction, e.story, e.case) for e in payload.exceeding}
     rows: list[DriftRow] = []
     for direction in sorted(payload.governing_drift):
         governing = payload.governing_drift[direction]
+        status: CheckStatus | None = None
+        if (direction, governing.story, governing.case) in exceeding:
+            status = CheckStatus.FAILED
+        elif payload.status == "PASS":
+            status = CheckStatus.PASSED
         rows.append(
             DriftRow(
                 story=governing.story,
@@ -693,20 +703,18 @@ def _drifts_from_analysis_summary(payload: AnalysisSummary) -> tuple[DriftRow, .
                 limit=payload.limit_ratio,
                 limit_ref=payload.limit_ref,
                 ratio_before=None,
+                status=status,
             )
         )
     return tuple(rows)
 
 
 def _verdicts(payload: VerdictSet | HostDesignVerdicts) -> tuple[Verdict, ...]:
-    """The verdicts as the screens show them: values copied, host verdicts kept as the program's own, and an SBC 304
-    check shown as needing the engineer whatever its payload says, its note naming the unconfirmed clause."""
+    """The verdicts as the screens show them: every value and status copied from the payload, host verdicts kept as
+    the program's own. The interface never decides a status: an unconfirmed SBC 304 clause arrives as the code pack's
+    own NEEDS_ENGINEER, and a confirmed one as its own PASS or FAIL."""
     rows: list[Verdict] = []
     for verdict in payload.verdicts:
-        is_sbc = verdict.code == "SBC 304-2018" or verdict.check_id.startswith("sbc304_2018.")
-        note_parts = list(verdict.assumptions)
-        if is_sbc:
-            note_parts.append("SBC_CLAUSE_UNCONFIRMED")
         unit = ""
         if verdict.demand is not None:
             unit = verdict.demand.unit
@@ -723,10 +731,10 @@ def _verdicts(payload: VerdictSet | HostDesignVerdicts) -> tuple[Verdict, ...]:
                 capacity=verdict.capacity.value if verdict.capacity is not None else None,
                 unit=unit,
                 ratio=verdict.ratio,
-                status=(CheckStatus.NEEDS_ENGINEER if is_sbc else CheckStatus(verdict.status.value.lower())),
+                status=CheckStatus(verdict.status.value.lower()),
                 combo=verdict.subject.case or "",
                 trace_id=verdict.trace_ref or "",
-                note="; ".join(note_parts),
+                note="; ".join(verdict.assumptions),
                 source=verdict.source.value,
             )
         )
@@ -782,6 +790,7 @@ def _traces(payload: VerdictSet | HostDesignVerdicts) -> tuple[CalcTrace, ...]:
                 status=CheckStatus(trace.status.value.lower()),
                 assumptions=(),
                 gaps=(),
+                messages=tuple(trace.messages),  # the calculation's own messages, as written
             )
         )
     return tuple(rows)

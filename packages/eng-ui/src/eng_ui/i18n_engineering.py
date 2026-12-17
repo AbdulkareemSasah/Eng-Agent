@@ -84,6 +84,7 @@ ENGINEERING_LABELS: dict[str, dict[Lang, str]] = {
     "eng.col.role": _l("الدور", "Role"),
     "eng.col.run": _l("التشغيل", "Run"),
     # ---- statuses -----------------------------------------------------------------------------------------------
+    "cstatus.absent": _l("لم يعطه المحرك", "not given by the harness"),
     "cstatus.pass": _l("ناجح", "Pass"),
     "cstatus.fail": _l("راسب", "Fail"),
     "cstatus.not_applicable": _l("لا ينطبق", "Not applicable"),
@@ -138,6 +139,7 @@ ENGINEERING_LABELS: dict[str, dict[Lang, str]] = {
     "eng.calc.steps": _l("الخطوات", "Steps"),
     "eng.calc.assumptions": _l("الفرضيات", "Assumptions"),
     "eng.calc.gaps": _l("ما لا يغطيه هذا التحقق", "What this check does not cover"),
+    "eng.calc.messages": _l("رسائل الحساب كما كُتبت", "The calculation's messages, as written"),
     "eng.calc.note": _l("مذكرة الحساب", "Calculation note"),
     "eng.calc.download": _l("تنزيل المذكرة", "Download the note"),
     # ---- programs and revisions ---------------------------------------------------------------------------------

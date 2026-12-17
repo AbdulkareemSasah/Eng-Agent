@@ -80,10 +80,7 @@ class DriftRow:
     limit: float  # the design basis value ``limits.drift_ratio``
     limit_ref: str  # where the limit comes from (basis field and its citation)
     ratio_before: float | None = None
-
-    @property
-    def status(self) -> CheckStatus:
-        return CheckStatus.PASSED if self.ratio <= self.limit else CheckStatus.FAILED
+    status: CheckStatus | None = None  # as the harness gave it; never worked out here from ratio and limit
 
 
 @dataclass(frozen=True)
@@ -98,14 +95,8 @@ class LimitRow:
     limit_ref: str
     program: str = ""
     combo: str = ""
-
-    @property
-    def ratio(self) -> float:
-        return self.value / self.limit if self.limit else 0.0
-
-    @property
-    def status(self) -> CheckStatus:
-        return CheckStatus.PASSED if self.value <= self.limit else CheckStatus.FAILED
+    ratio: float | None = None  # as given with the row; never worked out here
+    status: CheckStatus | None = None  # as given with the row; never worked out here
 
 
 @dataclass(frozen=True)
@@ -148,6 +139,7 @@ class CalcTrace:
     status: CheckStatus
     assumptions: tuple[str, ...] = ()
     gaps: tuple[str, ...] = ()  # declared gaps of the check (``G-n``): what it does not cover
+    messages: tuple[str, ...] = ()  # the calculation's own messages (such as an unconfirmed clause), as written
 
 
 @dataclass(frozen=True)

@@ -469,7 +469,7 @@ def drifts(*, after: bool) -> tuple[DriftRow, ...]:
         x, y = base[story]
         for direction, ratio in (("X", x), ("Y", y)):
             now = round(ratio * stiffer, 4) if after else ratio
-            rows.append(DriftRow(story, direction, now, DRIFT_LIMIT, DRIFT_REF, ratio if after else None))
+            rows.append(_demo_drift(story, direction, now, DRIFT_LIMIT, DRIFT_REF, ratio if after else None))
     return tuple(rows)
 
 
@@ -690,7 +690,7 @@ def edit_cycle_waiting(run_id: str, start: datetime) -> RunEngineering:
         members=members(after=False),
         drifts=drifts(after=False),
         limits=(
-            LimitRow(
+            _demo_limit(
                 "displacement",
                 "roof, joint demo-J47",
                 41.0,
@@ -852,7 +852,7 @@ def edit_cycle_done(run_id: str, start: datetime) -> RunEngineering:
         members=members(after=True),
         drifts=drifts(after=True),
         limits=(
-            LimitRow(
+            _demo_limit(
                 "displacement",
                 "roof, joint demo-J47",
                 37.4,
@@ -1266,7 +1266,7 @@ def footing_design(run_id: str, start: datetime) -> RunEngineering:
             ),
         ),
         limits=(
-            LimitRow(
+            _demo_limit(
                 "soil_pressure",
                 mark,
                 round((service.ratio or 0.0) * QA * 0.99, 1),
@@ -1276,7 +1276,7 @@ def footing_design(run_id: str, start: datetime) -> RunEngineering:
                 "SAFE",
                 "D+L",
             ),
-            LimitRow(
+            _demo_limit(
                 "settlement", mark, 14.0, SETTLE, "mm", "basis: limits.settlement (demo, engineer)", "SAFE", "D+L"
             ),
         ),
@@ -1628,3 +1628,27 @@ def paused_run(run_id: str, start: datetime) -> RunEngineering:
         active=Actor.ENGINEER,
         model_id="demo-model-2",
     )
+
+
+def _demo_drift(
+    story: str, direction: str, ratio: float, limit: float, limit_ref: str, ratio_before: float | None
+) -> DriftRow:
+    """A demo drift row; the demo stands in for the harness, so it marks its own (demo) status."""
+    status = CheckStatus.PASSED if ratio <= limit else CheckStatus.FAILED
+    return DriftRow(story, direction, ratio, limit, limit_ref, ratio_before, status)
+
+
+def _demo_limit(
+    quantity: str,
+    location: str,
+    value: float,
+    limit: float,
+    unit: str,
+    limit_ref: str,
+    program: str = "",
+    combo: str = "",
+) -> LimitRow:
+    """A demo limit row; the demo stands in for the harness, so it gives its own (demo) ratio and status."""
+    ratio = value / limit if limit else None
+    status = None if ratio is None else (CheckStatus.PASSED if ratio <= 1 else CheckStatus.FAILED)
+    return LimitRow(quantity, location, value, limit, unit, limit_ref, program, combo, ratio, status)

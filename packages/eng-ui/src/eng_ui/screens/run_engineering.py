@@ -114,6 +114,13 @@ def ratio_column(grid: ui.table, column: str = "ratio") -> None:
     )
 
 
+def _status_cells(ctx: UiContext, status: CheckStatus | None) -> dict[str, object]:
+    """A row's status as given; a row the harness gave no status shows that, never one worked out here."""
+    if status is None:
+        return {"status": ctx.tr("cstatus.absent"), "status_key": "idle"}
+    return {"status": ctx.tr(f"cstatus.{status.value}"), "status_key": STATUS_STATE[status]}
+
+
 def _delta(before: float | None, after: float | None, digits: int = 2) -> str:
     if before is None or after is None:
         return ""
@@ -200,7 +207,7 @@ def results_panel(ctx: UiContext, e: RunEngineering) -> None:
     designed = [m for m in e.members if m.ratio is not None]
     worst = max(designed, key=lambda m: m.ratio or 0.0) if designed else None
     failing = sum(1 for m in e.members if m.status is CheckStatus.FAILED)
-    drift = max(e.drifts, key=lambda d: d.ratio / d.limit) if e.drifts else None
+    drift = max(e.drifts, key=lambda d: d.ratio) if e.drifts else None  # the largest given ratio; nothing divided
     with ui.row().classes("gap-6 q-mb-md"):
         if worst is not None:
             _figure(
@@ -216,7 +223,7 @@ def results_panel(ctx: UiContext, e: RunEngineering) -> None:
                 ctx,
                 ctx.tr("eng.results.drift"),
                 f"{drift.ratio:.4f} / {drift.limit:.3f}",
-                ratio_state(drift.ratio / drift.limit),
+                STATUS_STATE[drift.status] if drift.status is not None else "idle",
                 "results-drift",
             )
     if e.members:
@@ -266,10 +273,8 @@ def results_panel(ctx: UiContext, e: RunEngineering) -> None:
                 "direction": d.direction,
                 "drift": f"{d.ratio:.4f}",
                 "limit": f"{d.limit:.3f}",
-                **_ratio_cells(d.ratio / d.limit),
                 "before": f"{d.ratio_before:.4f}" if d.ratio_before is not None else "",
-                "status": ctx.tr(f"cstatus.{d.status.value}"),
-                "status_key": STATUS_STATE[d.status],
+                **_status_cells(ctx, d.status),
             }
             for d in e.drifts
         ]
@@ -279,7 +284,6 @@ def results_panel(ctx: UiContext, e: RunEngineering) -> None:
                 ("direction", ctx.tr("eng.col.direction")),
                 ("drift", ctx.tr("eng.col.drift")),
                 ("limit", ctx.tr("eng.col.limit")),
-                ("ratio", ctx.tr("eng.col.used")),
                 ("before", ctx.tr("eng.col.before")),
                 ("status", ctx.tr("eng.col.status")),
             ],
@@ -287,7 +291,6 @@ def results_panel(ctx: UiContext, e: RunEngineering) -> None:
             row_key="id",
             mono_columns=("drift", "limit", "before"),
         ).mark("results-drifts")
-        ratio_column(grid)
         badge_column(grid, "status")
     if e.limits:
         section(ctx.tr("eng.results.limits"))
@@ -301,8 +304,7 @@ def results_panel(ctx: UiContext, e: RunEngineering) -> None:
                 **_ratio_cells(x.ratio),
                 "ref": x.limit_ref,
                 "program": f"{x.program} · {x.combo}".strip(" ·"),
-                "status": ctx.tr(f"cstatus.{x.status.value}"),
-                "status_key": STATUS_STATE[x.status],
+                **_status_cells(ctx, x.status),
             }
             for i, x in enumerate(e.limits)
         ]
@@ -440,6 +442,10 @@ def trace_view(ctx: UiContext, trace: CalcTrace, code: str) -> None:
             ui.label(ctx.tr("eng.calc.gaps")).classes("eng-label eng-muted")
             for g in trace.gaps:
                 ui.label(f"· {g}").classes("eng-small is-warn")
+        if trace.messages:
+            ui.label(ctx.tr("eng.calc.messages")).classes("eng-label eng-muted")
+            for m in trace.messages:
+                ui.label(f"· {m}").classes("eng-small eng-mono")
 
 
 def checks_panel(ctx: UiContext, run_id: str, e: RunEngineering) -> None:
