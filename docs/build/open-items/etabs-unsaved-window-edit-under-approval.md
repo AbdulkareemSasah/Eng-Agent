@@ -106,3 +106,6 @@ cheaper fingerprint of fix 2 remains the fallback.
 
 With either fix, both saves above are guarded the same way, and the B-415 tool-save rule can take the same
 fingerprint condition as the pre-analysis save.
+
+What the fingerprint covers: it is computed from what the ETABS state read covers (the status, the listed tables,
+frame and area details and assigned loads). A change outside those kinds would still pass unseen.

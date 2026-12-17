@@ -1378,7 +1378,8 @@ explicitly (contract `ResultStore`, `Clock`, `IdSource`).
   state after), and a non-empty fingerprint in its `model_saved`; with an empty fingerprint on both sides (the
   setting off, or any port without one) the save is adopted as before this clause, and otherwise the expected
   state is not updated and the approval voids before the next step under it (decided by the coordinator under the
-  owner's delegation of 2026-12-17, the owner may reverse it). A save so adopted therefore never voids
+  owner's delegation of 2026-12-17, the owner may reverse it). A content fingerprint covers what the port's state
+  read covers: a change outside it still passes unseen. A save so adopted therefore never voids
   the approval it runs under, while any other change between two steps under it still does (EC5). A save passed
   `under=` an approval also obeys its items (`item=`) and expiry, as a write does.
 - **Expiry and items.** An approval authorizes writes until the first `check_model` on a bound model or the return of
