@@ -102,9 +102,15 @@ async def _choose(
 
 
 async def _reason(llm: LLMProvider, request: ProviderRequest) -> tuple[str, object]:
-    """Ask tier 3: the choice and its rationale."""
+    """Ask tier 3: the choice and the answer (its rationale and the tokens it used)."""
     said = await llm.decide(request)
-    return said.choice, said.rationale
+    return said.choice, said
+
+
+def _tokens(answer: object) -> dict[str, int]:
+    """The tokens a provider reported for its answer, as suggestion fields; none when it reported none."""
+    found = {name: getattr(answer, name, None) for name in ("input_tokens", "output_tokens")}
+    return {name: value for name, value in found.items() if isinstance(value, int) and value >= 0}
 
 
 def _suggestion(
@@ -158,25 +164,26 @@ def _model_entry(
     The model's reason, when it gave one, is kept on the entry as evidence (lane 22)."""
     confidence = getattr(answer, "confidence", answer)
     reason = getattr(answer, "reason", None)
-    said = {"reason": reason} if isinstance(reason, str) and reason else {}
+    said = ({"reason": reason} if isinstance(reason, str) and reason else {}) | _tokens(answer)
     if choice not in values or not (
         isinstance(confidence, float) and math.isfinite(confidence) and 0.0 <= confidence <= 1.0
     ):
-        return _suggestion(2, info, "invalid", shadow, latency_ms=latency)
+        return _suggestion(2, info, "invalid", shadow, latency_ms=latency, **_tokens(answer))
     outcome: _Outcome = "shadow" if shadow else ("accepted" if confidence >= minimum else "below_threshold")
     return _suggestion(2, info, outcome, shadow, choice=choice, confidence=confidence, latency_ms=latency, **said)
 
 
 def _llm_entry(
-    info: ProviderInfo, choice: str, rationale: object, values: tuple[str, ...], shadow: bool, latency: int
+    info: ProviderInfo, choice: str, answer: object, values: tuple[str, ...], shadow: bool, latency: int
 ) -> Suggestion:
-    """Judge a tier 3 answer: an option and a ``Rationale`` (AC23)."""
-    reasoning = _reasoning(rationale)
+    """Judge a tier 3 answer: an option and a ``Rationale`` (AC23); the tokens it used are kept (lane 22)."""
+    reasoning = _reasoning(getattr(answer, "rationale", answer))
     if choice not in values or reasoning is None:
-        return _suggestion(3, info, "invalid", shadow, latency_ms=latency)
+        return _suggestion(3, info, "invalid", shadow, latency_ms=latency, **_tokens(answer))
     return _suggestion(
-        3, info, "shadow" if shadow else "accepted", shadow, choice=choice, rationale=reasoning, latency_ms=latency
-    )
+        3, info, "shadow" if shadow else "accepted", shadow, choice=choice, rationale=reasoning, latency_ms=latency,
+        **_tokens(answer),
+    )  # fmt: skip
 
 
 def _sha(call: DecisionCall) -> str:

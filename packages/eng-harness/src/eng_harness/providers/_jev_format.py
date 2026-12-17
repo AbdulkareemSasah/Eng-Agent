@@ -110,7 +110,7 @@ class OpenAIChatFormat:
             raise ProviderError(ProviderErrorCode.INVALID_OUTPUT) from None
         if not isinstance(answer, dict) or not isinstance(answer.get("reason"), str) or not answer["reason"].strip():
             raise ProviderError(ProviderErrorCode.INVALID_OUTPUT)
-        said = {"confidence": answer.get("confidence"), "reason": answer["reason"].strip()[:REASON_MAX]}
+        said = {"confidence": answer.get("confidence"), "reason": answer["reason"].strip()[:REASON_MAX]} | _usage(body)
         try:
             if op == "choose" and isinstance(answer.get("choice"), str):
                 return [ChoiceAnswer.model_validate({"choice": answer["choice"], **said})]
@@ -119,6 +119,16 @@ class OpenAIChatFormat:
         except ValueError:  # pydantic refuses a confidence that is not a number from 0 to 1
             raise ProviderError(ProviderErrorCode.INVALID_OUTPUT) from None
         raise ProviderError(ProviderErrorCode.INVALID_OUTPUT)
+
+
+def _usage(body: JsonValue) -> dict[str, int]:
+    """The tokens the call used, from the response's own `usage` (prompt and completion tokens); none if absent."""
+    usage = body.get("usage") if isinstance(body, dict) else None
+    if not isinstance(usage, dict):
+        return {}
+    pairs = (("input_tokens", "prompt_tokens"), ("output_tokens", "completion_tokens"))
+    found = {ours: usage.get(theirs) for ours, theirs in pairs}
+    return {k: v for k, v in found.items() if isinstance(v, int) and not isinstance(v, bool) and v >= 0}
 
 
 def _content(body: JsonValue) -> str:

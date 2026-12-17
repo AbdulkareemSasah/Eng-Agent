@@ -279,6 +279,31 @@ _MODES = {
 _INPUT_KINDS = ("block", "engine.")  # input request kinds; every other kind is an approval (eng_harness.answers)
 
 
+def _counted(suggestion: object) -> bool:
+    """A suggestion that carries the provider's own token figures."""
+    return isinstance(suggestion, dict) and any(
+        isinstance(suggestion.get(key), int) for key in ("input_tokens", "output_tokens")
+    )
+
+
+def _usage_record(at: datetime, run_id: str, step_id: str, suggestion: Any) -> UsageRecord:
+    """A usage record from a suggestion: `by` is `model:<provider>/<model>@<version>` (tier 2, the decision model)
+    or `llm:...` (tier 3, the team leader)."""
+    by = str(suggestion.get("by", ""))
+    kind, _, named = by.partition(":")
+    provider, _, model = named.partition("/")
+    return UsageRecord(
+        at=at,
+        run_id=run_id,
+        step_id=step_id,
+        role="decision" if kind == "model" else "leader",
+        provider=provider,
+        model=model.rpartition("@")[0] or model,
+        input_tokens=int(suggestion.get("input_tokens") or 0),
+        output_tokens=int(suggestion.get("output_tokens") or 0),
+    )
+
+
 def _when(text: str) -> datetime:
     at = datetime.fromisoformat(text)
     return at if at.tzinfo else at.replace(tzinfo=UTC)
@@ -1414,7 +1439,7 @@ class LinkedGateway(NotLinkedGateway):
     def capabilities(self) -> Capabilities:
         """The harness offers the enable switch (`enabled` in the section) but no check-all and no remote servers,
         and records no usage."""
-        return Capabilities(check_all_servers=False, enable_servers=True, remote_servers=False, usage_recorded=False)
+        return Capabilities(check_all_servers=False, enable_servers=True, remote_servers=False, usage_recorded=True)
 
     def connection(self) -> ConnectionView:
         """The gateway runs in this process, so the link is the connection: always connected."""
@@ -1468,10 +1493,40 @@ class LinkedGateway(NotLinkedGateway):
     # interface's own file in the workspace data folder (`about().data_folder` is the workspace root) ---------------
 
     def usage(self, since: datetime | None = None, run_id: str | None = None) -> Sequence[UsageRecord]:
-        """Empty, always: the harness records no model token counts (checked in its providers and journal: only a
-        configured output limit, never a counted usage). The screens say "not recorded" for this empty list via
-        `capabilities().usage_recorded`, never a counted zero."""
-        return ()
+        """One record per model call the journals hold with its tokens: each `decision_made` suggestion that carries
+        the provider's own usage figures (lane 22). A run whose journal cannot be read contributes nothing; a named run
+        that cannot be read is a refusal in the harness's own words. Nothing is estimated: a call without figures is
+        not counted."""
+        try:
+            workspace = runs.open_workspace(self._environ)
+            run_ids = [run_id] if run_id is not None else [item.run_id for item in runs.list_runs(workspace)]
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        records: list[UsageRecord] = []
+        for one_id in run_ids:
+            try:
+                with closing(runs.open_journal(workspace, one_id)) as journal:
+                    events = journal.events()
+            except (
+                runs.RunRefusedError,
+                JournalIntegrityError,
+                runs.ConfigError,
+                runs.ContractError,
+                sqlite3.Error,
+                OSError,
+            ) as exc:
+                if run_id is None:
+                    continue
+                raise GatewayError(str(exc)) from exc
+            for event in events:
+                if event.type is not EventType.DECISION_MADE:
+                    continue
+                at = _when(event.at)
+                if since is not None and at < since:
+                    continue
+                suggestions = getattr(event.payload, "suggestions", [])
+                records.extend(_usage_record(at, one_id, event.path or "", s) for s in suggestions if _counted(s))
+        return tuple(records)
 
     def _costs_path(self) -> Path:
         return Path(self.workspace()) / ".eng-ui" / "costs.json"

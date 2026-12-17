@@ -72,6 +72,8 @@ class ChoiceAnswer(Frozen):
     choice: str
     confidence: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
     reason: str | None = Field(default=None, max_length=REASON_MAX)  # the model's own words; shown, never acted on
+    input_tokens: int | None = Field(default=None, ge=0)  # the provider's own usage figures for this call, if given
+    output_tokens: int | None = Field(default=None, ge=0)
 
 
 class YesNoAnswer(Frozen):
@@ -80,6 +82,8 @@ class YesNoAnswer(Frozen):
     answer: bool
     confidence: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
     reason: str | None = Field(default=None, max_length=REASON_MAX)
+    input_tokens: int | None = Field(default=None, ge=0)  # the provider's own usage figures for this call, if given
+    output_tokens: int | None = Field(default=None, ge=0)
 
 
 class LLMAnswer(Frozen):
@@ -87,6 +91,8 @@ class LLMAnswer(Frozen):
 
     choice: str
     rationale: Rationale
+    input_tokens: int | None = Field(default=None, ge=0)  # the provider's own usage figures for this call, if given
+    output_tokens: int | None = Field(default=None, ge=0)
 
 
 class ProviderErrorCode(StrEnum):
