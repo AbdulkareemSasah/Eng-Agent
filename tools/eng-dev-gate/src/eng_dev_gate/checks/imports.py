@@ -87,7 +87,12 @@ def _public(pkg: _Pkg, module: str, names: list[str]) -> bool:
 
 
 def _layer_ok(importer: _Pkg, other: _Pkg) -> bool:
-    """IM001 (03 section 3 item 2). Product packages are outside the layer order (spec 4.10, Q9)."""
+    """IM001 (03 section 3 item 2). Product packages are outside the layer order (spec 4.10, Q9).
+
+    A product package may import contract, server, codes and harness packages; no package imports a product package.
+    """
+    if other.layer == "product":
+        return False
     if "tool" in (importer.layer, other.layer) or importer.layer == 1:
         return False
     if not isinstance(importer.layer, int) or not isinstance(other.layer, int):

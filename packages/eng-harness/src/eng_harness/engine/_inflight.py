@@ -12,7 +12,7 @@ journaled stop (or the abandoned run), also for a write found applied whose resu
 import logging
 from collections.abc import Callable, Sequence
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, NoReturn, TypedDict
 
@@ -25,6 +25,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from eng_harness import errors
 from eng_harness.ctx import ModelHandle
+from eng_harness.engine import _promote
 from eng_harness.engine._ctx_impl import _stored
 from eng_harness.engine._inputs import Evidence, Kind, Question, build_request, check_answer, choice_schema
 from eng_harness.engine._replay import Recorded, ReplayIndex
@@ -184,6 +185,7 @@ class Resume:
     writer: JournalWriter
     number: int  # this resume's number: `@resume<number>` names its housekeeping steps
     host: HostPort
+    files: _promote.FileOps = field(default_factory=_promote.LocalFileOps)  # puts a prior copy back (lane 7m)
 
     def events(self) -> list[Event]:
         """The journal as it stands, read and verified."""
