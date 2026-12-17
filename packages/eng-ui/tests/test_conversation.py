@@ -117,6 +117,7 @@ async def test_an_agent_reply_is_shown_in_its_fixed_order(
 async def test_a_typed_answer_in_the_thread_survives_the_poll(user: User, ctx: UiContext) -> None:
     """While the run waits, the conversation polls it; a poll tick must not rebuild the pending card and wipe
     what the engineer has already typed (or picked) into it."""
+    ctx.engineer = "مهندس الاختبار"  # the thread asks the name once before any answer card; given here
     conv = ctx.conversations.start("عدّل النموذج وحلّل", "")
     ctx.conversations.set_run(conv.conversation_id, "run-demo-1")  # a waiting run with a data request
     await user.open(f"/c/{conv.conversation_id}")

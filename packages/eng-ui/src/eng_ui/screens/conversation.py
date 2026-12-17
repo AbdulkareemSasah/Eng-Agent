@@ -84,7 +84,10 @@ def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
         if detail is None:
             return
         seen = run_key(detail)  # redraw only when the run moved: a tick must not wipe a half-typed answer (walk3)
-        if seen != last_seen.get("run"):
+        if "run" not in last_seen:  # the first tick only learns what the page already drew
+            last_seen["run"] = seen
+            return
+        if seen != last_seen["run"]:
             last_seen["run"] = seen
             changed()
 
