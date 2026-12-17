@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from eng_harness import runs
+from eng_harness.providers import ProvidersConfig
 from eng_harness.testing import write_kit_config
 from pydantic import SecretStr
 
@@ -37,7 +38,7 @@ def _gateway(tmp_path: Path) -> tuple[LinkedGateway, Path, _Keys]:
     return LinkedGateway({"ENG_WORKSPACE": str(root)}, credentials=keys), root, keys
 
 
-def _providers(root: Path) -> runs.ProvidersConfig:
+def _providers(root: Path) -> ProvidersConfig:
     return runs.load_providers(runs.production_services(), runs.load_config(root / "harness.toml"))
 
 

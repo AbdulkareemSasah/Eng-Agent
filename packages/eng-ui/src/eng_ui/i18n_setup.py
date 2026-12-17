@@ -39,7 +39,6 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "top.status_ok": _l("كل شيء متصل", "All connected"),
     "top.status_attention": _l("يحتاج انتباهك: {n}", "Needs attention: {n}"),
     "top.status_none": _l("لا خوادم", "No servers"),
-    "details": _l("التفاصيل", "Details"),
     "top.side": _l("إظهار الشريط الجانبي أو إخفاؤه", "Show or hide the side bar"),
     "top.check": _l("فحص الخوادم", "Check servers"),
     "top.roles": _l("أدوار النماذج: {n} من 2", "Model roles: {n} of 2"),
