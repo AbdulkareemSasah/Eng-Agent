@@ -124,7 +124,7 @@ def _run_summary(ctx: UiContext, run_id: str) -> tuple[AgentReply | None, str]:
     """The gateway's reply for the run (the model's words when linked), or None with the refusal in words; a part
     not linked yet is no refusal: the fixed sentences stand in, so the layout is the same either way."""
     try:
-        return ctx.gateway.run_summary(run_id), ""
+        return ctx.gateway.run_summary(run_id, ctx.lang), ""
     except GatewayError as exc:
         return None, "" if is_not_linked(exc) else str(exc)
 
