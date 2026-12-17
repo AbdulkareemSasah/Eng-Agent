@@ -2,7 +2,8 @@
 
 A package may set a higher value, never a lower one. The ``tool`` row and the ``mutation_min`` rules of the other
 profiles are not in process/05 section 2 (spec Q2, owner queue); the gate applies the stricter pair to itself and 80
-to any declared ``mutation_min``.
+to any declared ``mutation_min``. The product row (line 85, branch 75, mutation not required) is the floor the
+interface package eng-ui meets today as a harness package; it is not in process/05 section 2 and is an owner decision.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ FLOORS: dict[str, Floor] = {  # source: process/05 section 2, spec 4.12 table
     "codes": Floor(3, 95, 90, True),
     "harness": Floor(4, 85, 75, False),
     "tool": Floor("tool", 95, 90, False),
+    "product": Floor("product", 85, 75, False),
 }
 
 

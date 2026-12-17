@@ -142,6 +142,7 @@ class Ctx:
         )
         self._approvals, self._files = self._modes.approvals, _promote.LocalFileOps()
         self._guard = _approvals.ApprovalGuard(self._approvals, host, store, writer, producer)
+        self._guard.arm_prior(run_dir, self._files)
         self._guard.install()
         self._started = {e.path: e.payload for e in events if isinstance(e.payload, ev.StepStarted) and e.path}
         done = [(e.path, e.payload.calc) for e in events if isinstance(e.payload, ev.StepCompleted) and e.payload.calc]
@@ -266,9 +267,14 @@ class Ctx:
             await self._pending.bind(  # the model is bound and its units read before its first step
                 self, path, key, info.host_key, info.action
             )
-            await self._guard.prepare(self, path, key, info.effect, info.action)
+            matches = False
+            if save_first and under is not None and key is not None:
+                matches = await self._approvals.pre_save_matches(under.request_id, key)
+            saved_pre = await self._guard.prepare(self, path, key, info.effect, info.action)
             if save_first:
                 under = await self._modes.preview(self, path, name, args, info, prior, under, item, original_key)
+            if matches and saved_pre is not None and under is not None and key is not None:
+                self._approvals.pre_saved(under.request_id, key, saved_pre)
         await self._approvals.authorize(under, item, key, write=info.effect == "write")  # before any port call
         last = attempt + (self._settings.step_retry_limit if info.effect == "read" else 0)
         free = info.effect == "write" and info.action == "open" and info.opens_model_without_writing(args)
@@ -284,6 +290,14 @@ class Ctx:
             if free:  # recorded before the open is sent (spec 4.4.2, B-562)
                 fields["opens_model_without_writing"] = True
             began = self._begin(path, attempt, "tool", name, args, model_key=key, **fields)
+            if key is not None and (info.action == "save" or info.saves_new_file(args)):
+                try:  # keep the last recorded save before this save overwrites its file (lane 7m)
+                    self._guard.keep_prior(key)
+                except (OSError, ContractError) as exc:
+                    message = f"the prior copy of {key} could not be kept before its save: {exc}"
+                    refused = ev.HarnessError(harness_code=errors.HarnessCode.MODEL_INTEGRITY, message=message)
+                    self._fail(path, attempt, began, refused, False)
+                    raise errors.ModelIntegrityError(message) from exc
             try:
                 async with self._limits.host(info.host_key):  # one call at a time on a host (4.10)
                     envelope: Envelope | None = await self._tools.call(name, args, op_id=op, model=key)
@@ -666,6 +680,7 @@ class Ctx:
         saved |= {"file_name": originals[0].name, "origin_sha256": origin_sha256}
         saved |= {"origin_file_names": [p.name for p in originals]}
         self._writer.append(EventType.MODEL_SAVED, saved, path=path)
+        self._guard.drop_prior(origin)
         summary = handle.model_dump(mode="json")
         stored = self._store.put("harness.journal_blob/1", {"value": summary}, self._producer())
         self._done(

@@ -1,5 +1,7 @@
 """Revit-MCP structured reply envelopes (plan 0019 T3; spec 0019 AC5)."""
 
+from typing import Any
+
 import pytest
 from eng_contract.errors import ContractError, ErrorCode, WarningCode
 
@@ -7,7 +9,7 @@ from eng_contract.errors import ContractError, ErrorCode, WarningCode
 def test_parse_envelope() -> None:
     from eng_harness.adapters.revit._replies_mcp import parse_revit_mcp_reply
 
-    host = {
+    host: dict[str, Any] = {
         "program": "Revit",
         "version": "2026",
         "pid": 14340,
@@ -17,7 +19,7 @@ def test_parse_envelope() -> None:
         "model_revision": 41,
         "unknown_host_member": "ignored",
     }
-    structured = {
+    structured: dict[str, Any] = {
         "ok": True,
         "kind": "revit.model_status/1",
         "summary": {"connected": True, "model_revision": 41, "dirty": False},
@@ -44,6 +46,7 @@ def test_parse_envelope() -> None:
     assert len(parsed.warnings) == 1
     assert parsed.warnings[0].code is WarningCode.HOST_WARNING
     assert parsed.warnings[0].field == "name"
+    assert parsed.provenance is not None
     assert parsed.provenance.tool == "revit-mcp/revit_get_model_status"
     assert parsed.provenance.tool_version == "1.0.0rc1"
     assert parsed.provenance.host.program == "Revit"
@@ -62,6 +65,7 @@ def test_parse_envelope() -> None:
     }
     structured["provenance"]["host"] = host
     parsed_write = parse_revit_mcp_reply({"structuredContent": structured, "isError": False})
+    assert parsed_write.provenance is not None
     assert parsed_write.provenance.host.document == "tower.rvt"
 
     # A parsed success carries its data object through `require_data`.

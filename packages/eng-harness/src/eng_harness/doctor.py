@@ -452,6 +452,38 @@ def _collect(
             rows.append(_fingerprint(name, role, hit, allow, no_servers))
             if hit.status is not None:
                 statuses.append(hit.status)
+    if len(config.servers) > 1:
+        sections = "; ".join(
+            f"{name} (adapter {server.adapter}, host_key {server.host_key})" for name, server in config.servers.items()
+        )
+        routing = (
+            "models routed by [model_servers] override, else by the one section claiming the model file "
+            "extension; unrouted or ambiguous models are refused"
+        )
+        if config.model_servers:
+            overrides = ", ".join(f"{key} -> {section}" for key, section in sorted(config.model_servers.items()))
+            routing += f"; [model_servers] {overrides}"
+        by_adapter: dict[str, list[str]] = {}
+        for name, server in config.servers.items():
+            by_adapter.setdefault(server.adapter, []).append(name)
+        dupes = [adapter for adapter, names in by_adapter.items() if len(names) > 1]
+        if dupes:
+            detail = "; ".join(
+                f"adapter {adapter} is used by sections {', '.join(by_adapter[adapter])}" for adapter in dupes
+            )
+            rows.append(
+                _row(
+                    "multi-section run",
+                    "fail",
+                    f"{len(config.servers)} server sections: {sections}; duplicate adapter: {detail}; "
+                    "sections sharing an adapter have overlapping tool names, so the run is refused at "
+                    "start by build_ports (RoutedToolPort); use distinct adapters such as etabs-mcp and safe-mcp",
+                )
+            )
+        else:
+            rows.append(
+                _row("multi-section run", "ok", f"{len(config.servers)} server sections: {sections}; {routing}")
+            )
     parts, failed = [], False
     for name, program in config.host_programs.items():
         parts += [f"{name} no install_dirs"] if not program.install_dirs else []
@@ -473,13 +505,20 @@ def _collect(
         rows.append(_row("workspace", "ok", resolve_workspace(deps.env, deps.location).classification.value))
     except ContractError as error:
         rows.append(_row("workspace", "fail", str(error)))
-    single = any(len(server.roles) == 1 for server in config.servers.values())
+    single_names = [n for n, s in config.servers.items() if len(s.roles) == 1]
+    single = bool(single_names)
     bits = [f"{n}/{k} call_timeout_s={v.call_timeout_s}" for n, s in config.servers.items() for k, v in s.roles.items()]
     bits += [f"{n} client_grace_s={s.client_grace_s}" for n, s in config.servers.items()]
     bits += [f"{n} timeout_s={t.timeout_s}" for n, t in config.cli_tools.items()]
     listed = "; ".join(bits)
-    if single:
+    if single and len(config.servers) == 1:
         listed = "single topology: a hung read waits as long as an analysis; " + listed
+    elif single:
+        others = "" if len(single_names) == len(config.servers) else "other sections keep their own timeouts; "
+        listed = (
+            f"single-role topology on {', '.join(single_names)}: "
+            f"on each of these servers a hung read waits as long as an analysis; {others}"
+        ) + listed
     suffix = f"Sasaah default {_SASAAH_S} s"
     rows.append(_row("timeouts", "warn" if single else "ok", f"{listed}; {suffix}" if listed else suffix))
     rows.append(_locks(config, deps))
@@ -1411,6 +1450,7 @@ async def _gather(config: ServersConfig, run_dir: Path, launcher: ProcessLaunche
 
 
 def _windows_rid(pid: int | None) -> int | None:
+    rid: int | None = None
     if sys.platform == "win32":
         import ctypes
         from ctypes import POINTER, byref, c_ubyte, c_uint32, c_void_p, create_string_buffer
@@ -1446,7 +1486,8 @@ def _windows_rid(pid: int | None) -> int | None:
         if not sid:
             return None
         count = advapi.GetSidSubAuthorityCount(sid).contents.value
-        return int(advapi.GetSidSubAuthority(sid, count - 1).contents.value) if count else None
+        rid = int(advapi.GetSidSubAuthority(sid, count - 1).contents.value) if count else None
+    return rid
 
 
 # fmt: off

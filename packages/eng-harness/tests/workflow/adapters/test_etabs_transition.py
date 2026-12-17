@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from eng_contract.errors import ContractError, ErrorCode
 from eng_contract.ids import FixedClock, SeededIdSource
+from pydantic import JsonValue
 
 from eng_harness.servers import ConfigError, ServerManager, ServersConfig
 from eng_harness.servers._hostlock import HostLocks
@@ -111,12 +112,20 @@ def test_edb_without_etabs_section_is_none(tmp_path: Path) -> None:
 
 
 def test_several_etabs_sections_refused(tmp_path: Path) -> None:
-    """Two etabs-mcp sections would bind two instances (HOST_LOCKED): the routing refuses them."""
+    """Two etabs-mcp sections would bind two instances (HOST_LOCKED): refused at config and at routing."""
     from eng_harness.adapters.etabs_mcp._session_ops import route_model_file  # fails until T3
 
-    config = _config(("etabs_mcp", _etabs_section("etabs")), ("etabs_mcp2", _etabs_section("etabs2")))
+    with pytest.raises(ConfigError) as refused_config:
+        _config(("etabs_mcp", _etabs_section("etabs")), ("etabs_mcp2", _etabs_section("etabs2")))
+    assert refused_config.value.key == "servers.etabs_mcp2.adapter"
+
+    first = _config(("etabs_mcp", _etabs_section("etabs")))
+    second = _config(("etabs_mcp2", _etabs_section("etabs2")))
+    unvalidated = ServersConfig.model_construct(
+        servers={"etabs_mcp": first.servers["etabs_mcp"], "etabs_mcp2": second.servers["etabs_mcp2"]}
+    )
     with pytest.raises(ConfigError, match="etabs-mcp") as refused:
-        route_model_file(config, tmp_path / "model.EDB")
+        route_model_file(unvalidated, tmp_path / "model.EDB")
     assert refused.value.key == "servers"
 
 
@@ -251,22 +260,31 @@ def test_instance_records_reading(tmp_path: Path) -> None:
 
 
 def test_left_open_merge(tmp_path: Path) -> None:
-    """The left-open listing merges: this run's rows replace, other runs' rows stay."""
+    """The left-open listing merges on disk: rows replace; malformed/mixed listings are quarantined."""
     from eng_harness.adapters.etabs_mcp._session_ops import _merge_left_open  # fails until T3
 
     path = tmp_path / "left_open.json"
-    assert _merge_left_open(path, [{"pid": 1, "started_at": "a", "program": "etabs"}]) == [
-        {"pid": 1, "started_at": "a", "program": "etabs"}
-    ]
-    path.write_text("broken")
-    assert _merge_left_open(path, [{"pid": 1, "started_at": "a", "program": "etabs"}]) == [
-        {"pid": 1, "started_at": "a", "program": "etabs"}
-    ]
-    path.write_text(json.dumps([{"pid": 2, "started_at": "b", "program": "etabs"}, "junk"]))
-    assert _merge_left_open(path, [{"pid": 1, "started_at": "a", "program": "etabs"}]) == [
+    entry: dict[str, JsonValue] = {"pid": 1, "started_at": "a", "program": "etabs"}
+    assert _merge_left_open(path, [entry]) == [entry]
+    assert json.loads(path.read_text()) == [entry]
+    assert list(tmp_path.glob("left_open.json.bak-*")) == []  # clean/missing: nothing to quarantine
+
+    path.write_bytes(b"broken")
+    assert _merge_left_open(path, [entry]) == [entry]
+    assert json.loads(path.read_text()) == [entry]  # atomically replaced, host recorded
+    backups = list(tmp_path.glob("left_open.json.bak-*"))
+    assert len(backups) == 1
+    assert backups[0].read_bytes() == b"broken"  # exact original bytes in the unique backup
+
+    payload = json.dumps([{"pid": 2, "started_at": "b", "program": "etabs"}, "junk"]).encode()
+    path.write_bytes(payload)
+    assert _merge_left_open(path, [entry]) == [
         {"pid": 2, "started_at": "b", "program": "etabs"},
-        {"pid": 1, "started_at": "a", "program": "etabs"},
+        entry,
     ]
+    backups = sorted(tmp_path.glob("left_open.json.bak-*"))
+    assert len(backups) == 2
+    assert payload in {backup.read_bytes() for backup in backups}  # mixed valid rows kept, bytes backed up
 
 
 def test_build_expectation_uses_server_info() -> None:

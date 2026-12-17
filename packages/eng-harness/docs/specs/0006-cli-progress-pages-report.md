@@ -916,8 +916,11 @@ takes the change set from the file and waits at the change-set approval on the p
 
 The stop request is one file, `<workspace>/runs/<run_id>/stop.json`, a JSON object with exactly two members:
 `requested_at` (a contract `Timestamp`, shown as in §4.7) and `by` (`cli` for the `stop` command, `signal` for the
-first interrupt of AC10). The writer writes a temporary file in the same folder and renames it over `stop.json`, so a
-reader never sees a partial file. `cli/_control.py` holds the protocol:
+first interrupt of AC10, `interface` for a stop asked through the desktop interface by `eng_harness.runs.request_stop`,
+amendment lane 22, decided by the coordinator under the owner's delegation of 2026-12-17, the owner may reverse it;
+every value stops the run alike, and any other value is a damaged file). The writer writes a temporary file in the
+same folder and renames it over `stop.json`, so a reader never sees a partial file.
+`cli/_control.py` holds the protocol:
 
 - `FileRunControl.stop_requested(run_id)` (the engine's `RunControlPort`) returns true while the file exists, whatever
   its content; the page ports' wait (§4.4.5 step 2) polls the same check. `eng_harness.pages` may not import

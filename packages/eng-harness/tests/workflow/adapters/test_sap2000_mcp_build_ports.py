@@ -153,6 +153,7 @@ def test_end_to_end_slice_through_build_ports(
             assert instance is not None
             state = await ports.host_port.model_state(copy_key, instance.instance_id)
             assert state.loaded
+            assert state.fingerprint is not None
             assert len(state.fingerprint) == 64
             answer = await ports.tool_port.call(
                 "sap_define_load_patterns",
@@ -164,17 +165,70 @@ def test_end_to_end_slice_through_build_ports(
                 model=None,
             )
             assert isinstance(answer, SuccessEnvelope), answer
+            assert isinstance(answer.data, dict), answer
             payload = answer.data["value"]
             assert isinstance(payload, dict)
             read_back = payload["read_back"]
             assert isinstance(read_back, list)
-            assert read_back[0]["name"] == "DL"
+            first_row = read_back[0]
+            assert isinstance(first_row, dict), answer
+            assert first_row["name"] == "DL"
             checked = await ports.host_port.check_model(copy_key)
+            assert isinstance(checked, SuccessEnvelope), checked
             assert checked.kind == "issues.model_check/1"
             saved = await ports.host_port.save(copy_key, "main")
             assert len(saved.fingerprint) == 64
             assert saved.file_name == "model.SDB"
             assert source.read_bytes() == b"model-v1"  # only the working copy was written
+
+    anyio.run(body)
+
+
+def test_sap_check_model_envelope_summary_is_payload_summary(
+    tmp_path: Path,
+    control: Path,
+    store: ResultStore,
+    run_dir: Path,
+    clock: FixedClock,
+    ids: SeededIdSource,
+) -> None:
+    """H3: the `issues.model_check/1` envelope summary is the payload's `CheckModelSummary`."""
+    from eng_contract.issues import CheckModelSummary
+
+    async def body() -> None:
+        control.write_text(json.dumps({"faults": [], "seed": {}}), encoding="utf-8")
+        source = tmp_path / "model.SDB"
+        source.write_bytes(b"model-v1")
+        inspector = SapLaunchInspector(control)
+        engine = platform_inspector().identity(os.getpid())
+        assert engine is not None
+        inspector.running[os.getpid()] = engine
+        workspace = Workspace(root=tmp_path / "ws", classification=LocationClass.LOCAL)
+        ports = build_ports(
+            _pinned_config(tmp_path, control),
+            workspace,
+            store,
+            run_dir,
+            clock,
+            ids,
+            inspector=inspector,
+            launcher=platform_launcher(platform_inspector()),
+            lock_dir=tmp_path / "locks",
+            files={"model": source},
+        )
+        async with ports:
+            checks = await ports.host_port.preflight({})
+            assert checks, checks
+            assert all(check.ok for check in checks), checks
+            copy_key = await ports.host_port.working_copy("model", run_dir / "copies")
+            envelope = await ports.host_port.check_model(copy_key)
+        assert isinstance(envelope, SuccessEnvelope), envelope
+        assert envelope.kind == "issues.model_check/1"
+        payload = store.get(envelope.result_id).payload
+        assert isinstance(payload, dict)
+        assert CheckModelSummary.model_validate(envelope.summary) == CheckModelSummary.model_validate(
+            payload["summary"]
+        )
 
     anyio.run(body)
 

@@ -143,7 +143,9 @@ def test_crash_matrix(tmp_path: Path, store: ResultStore, cut: str) -> None:
             assert isinstance(listed, dict)
             items = listed.get("items")
             assert isinstance(items, list)
-            assert next(row for row in items if row["name"] == "F1")["section"] == "FSEC-R"
+            match = next(row for row in items if isinstance(row, dict) and row["name"] == "F1")
+            assert isinstance(match, dict), cut
+            assert match["section"] == "FSEC-R"
             # AC22: the section assign was never repeated: the crashed attempt is unnoted,
             # the resend is the one write.
             calls = case.sap_calls(control)

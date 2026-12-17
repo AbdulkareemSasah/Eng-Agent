@@ -13,7 +13,9 @@ import asyncio
 import hashlib
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import closing
 from contextvars import ContextVar
+from pathlib import Path
 from typing import Literal, Protocol
 
 from eng_contract.envelope import FailureEnvelope, HostInfo, Provenance, SuccessEnvelope
@@ -25,9 +27,11 @@ from pydantic import JsonValue, ValidationError
 
 from eng_harness import errors
 from eng_harness.ctx import CalcResult, ReadResult, ToolResult
+from eng_harness.engine import _prior
+from eng_harness.engine._promote import FileOps
 from eng_harness.engine._replay import Recorded
 from eng_harness.engine._steps import inserted_path
-from eng_harness.journal import EventType, JournalWriter
+from eng_harness.journal import EventType, JournalReader, JournalWriter
 from eng_harness.journal import _events as ev
 from eng_harness.ports import HostPort, SavedModel, ToolInfo
 
@@ -123,6 +127,37 @@ class Guard:
     ) -> None:
         self._host, self._store, self._writer, self._producer = host, store, writer, producer
         self._revision: dict[str, int] = {}
+        self._prior_dir: Path | None = None
+        self._prior_files: FileOps | None = None
+
+    def arm_prior(self, run_dir: Path, files: FileOps) -> None:
+        """Take the run folder and file operations the prior snapshot of an in-place save is kept through (lane 7m)."""
+        self._prior_dir, self._prior_files = run_dir, files
+
+    def keep_prior(self, key: str) -> None:
+        """Keep a verified copy of `key`'s last recorded save before an in-place save overwrites its file (lane 7m).
+
+        Nothing is kept when the guard was never armed, when `key` has no recorded `model_saved` (restore is not
+        offered for it, so there is nothing to protect), or when the host reports no model file on this filesystem
+        (a fake host's virtual file has no bytes to snapshot, and a truly absent file fails at the save itself).
+        Raises `OSError` or `ContractError` `CONFLICT` when the copy cannot be made or verified, for the caller to
+        fail the save step closed before the host save runs.
+        """
+        if self._prior_dir is None or self._prior_files is None:
+            return
+        with closing(JournalReader(self._prior_dir)) as reader:
+            recorded = _prior.recorded_sha256(reader.events(), key)
+        if recorded is None:
+            return
+        sources = self._host.model_files(key)
+        if not sources or any(not source.exists() for source in sources):
+            return
+        _prior.keep(self._prior_files, self._prior_dir, key, sources, recorded)
+
+    def drop_prior(self, key: str) -> None:
+        """Remove `key`'s prior copies: its next save is journaled, so they protect nothing any more (lane 7m)."""
+        if self._prior_dir is not None and self._prior_files is not None:
+            _prior.drop(self._prior_files, self._prior_dir, key)
 
     def install(self) -> None:
         """The root block's dirty flags, in the task that runs it."""
@@ -182,12 +217,16 @@ class Guard:
             target = value if isinstance(value, Ref) else value.ref
             resolve_ref(target, rule, self._store, self._revision.get)
 
-    async def prepare(self, ctx: _Ctx, path: str, model: str | None, effect: str, action: str | None) -> None:
-        """Check a dirty read, then save before an analysis or design tool's approval preview (invariant 7)."""
+    async def prepare(
+        self, ctx: _Ctx, path: str, model: str | None, effect: str, action: str | None
+    ) -> ev.ModelSaved | None:
+        """Check a dirty read, then save before an analysis or design tool's approval preview (invariant 7);
+        the save's `model_saved`, or `None` when it did not save."""
         if model and effect == "read" and dirty_flags().get(model):
             await self.check(ctx, path, "pre", model)
         if model and action in _ANALYSE:
-            await self.save(ctx, path, model)
+            return await self.save(ctx, path, model)
+        return None
 
     async def sweep(self, ctx: _Ctx, base: str, phase: _Phase, *, live: bool = True) -> None:
         """Check every dirty model in key order. `live` false only replays a recorded check (spec 4.5.2, 4.6 #1)."""
@@ -228,8 +267,9 @@ class Guard:
         ctx._fail(path, 1, began, error, False)
         self._enforced(path, 1, model, "fail")
 
-    async def save(self, ctx: _Ctx, base: str, model: str) -> None:
-        """Save or replay `model`'s pre-analysis save and track its revision before preview refs are checked."""
+    async def save(self, ctx: _Ctx, base: str, model: str) -> ev.ModelSaved | None:
+        """Save or replay `model`'s pre-analysis save and track its revision before preview refs are checked;
+        its `model_saved`, or `None` when a replayed result is no longer stored."""
         path = inserted_path(base, "pre", "save", path_key(model))
         args: _Obj = {"model": model, "role": "pre_analysis"}
         recorded = ctx._look(path, "read", "save", args)
@@ -239,11 +279,19 @@ class Guard:
             except ContractError as exc:
                 if exc.detail.code is not ErrorCode.REF_NOT_FOUND:
                     raise
-                return
+                return None
             saved = SavedModel.model_validate(payload["value"])
             self._revision[saved.model_id] = saved.revision
-            return
+            body = {"model_key": model, "role": "pre_analysis", **saved.model_dump(mode="json")}
+            return ev.ModelSaved.model_validate(body)
         began = ctx._begin(path, 1, "read", "save", args, effect="read", model_key=model)
+        try:
+            self.keep_prior(model)
+        except (OSError, ContractError) as exc:
+            message = f"the prior copy of {model} could not be kept before its save: {exc}"
+            error = ev.HarnessError(harness_code=errors.HarnessCode.MODEL_INTEGRITY, message=message)
+            ctx._fail(path, 1, began, error, False)
+            raise errors.ModelIntegrityError(message) from exc
         try:
             saved = await self._host.save(model, "pre_analysis")
         except ContractError as exc:
@@ -254,8 +302,10 @@ class Guard:
         ctx._done(path, 1, began, done)
         saved_body = {"model_key": model, "role": "pre_analysis", **saved.model_dump(mode="json")}
         self._writer.append(EventType.MODEL_SAVED, saved_body, path=path)
+        self.drop_prior(model)
         self._revision[saved.model_id] = saved.revision
         self._enforced(path, 7, model, "pass")
+        return ev.ModelSaved.model_validate(saved_body)
 
     async def revised(
         self, path: str, key: str | None, info: ToolInfo, args: _Obj, envelope: SuccessEnvelope
@@ -291,6 +341,7 @@ class Guard:
             body | state.model_dump(include={"fingerprint", "file_sha256"}) | {"role": "revision"}
         )
         self._writer.append(EventType.MODEL_SAVED, saved, path=path)
+        self.drop_prior(key)
         return saved
 
     def _enforced(self, path: str, invariant: int, model: str, outcome: str) -> None:

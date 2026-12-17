@@ -120,11 +120,12 @@ def test_set_properties_and_governing() -> None:
 
 def test_empty_is_precondition() -> None:
     """AC10: no items, or no calculated connection, is PRECONDITION_FAILED analysis_current."""
-    for payload in (
+    payloads: list[dict[str, Any]] = [
         {"items": [], "connections": [], "kernel_messages": []},
         _payload([_item("Plates")], [_connection(calculated=False)]),
         _payload([], [_connection()]),
-    ):
+    ]
+    for payload in payloads:
         with pytest.raises(ContractError) as caught:
             statica_verdicts.build_verdict_set(
                 payload, design_code="EN 1993", route="legacy21", load_map_confirmed=True

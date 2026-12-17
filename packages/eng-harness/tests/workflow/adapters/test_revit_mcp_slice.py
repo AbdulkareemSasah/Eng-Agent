@@ -17,6 +17,8 @@ from eng_contract.ids import FixedClock, SeededIdSource
 from eng_contract.store import LocationClass, ResultStore, Workspace
 
 from eng_harness.adapters import build_ports
+from eng_harness.adapters.revit._session_mcp import RevitMcpHostPort
+from eng_harness.ctx import ModelHandle
 from eng_harness.servers._platform import platform_inspector, platform_launcher
 from workflow.adapters._revit_mcp_case import make_revit_mcp_config
 
@@ -103,7 +105,7 @@ def test_column_type_update_end_to_end(
                 ]
 
                 value_ref = _value_ref(store, clock, 450.0)
-                write_args = {
+                write_args: dict[str, Any] = {
                     "model": copy_key,
                     "type_id": 300001,
                     "expected_instances": [2000001],
@@ -114,13 +116,15 @@ def test_column_type_update_end_to_end(
                 assert isinstance(written, SuccessEnvelope), written
                 preview = await tool_port.preview(_SET_TYPE_PARAMETERS, write_args)
                 assert preview.models
+                assert isinstance(preview.models[0], ModelHandle)
                 assert preview.models[0].model_key == copy_key
                 read_back = await tool_port.read_back(_SET_TYPE_PARAMETERS, write_args)
-                assert read_back is not None
+                assert isinstance(read_back, SuccessEnvelope)
                 observed = _payload(store, read_back)["value"]
                 assert observed["targets"]["type-col-400"]["parameters"]["name:b"] == 450.0
 
                 # The durable ledger target of every write: the bound pid and stamped model_id.
+                assert isinstance(host, RevitMcpHostPort)
                 stamped = host.stamped_model_id(copy_key)
                 assert stamped
                 ledger = [
@@ -145,5 +149,49 @@ def test_column_type_update_end_to_end(
                 assert await host.started_instances("revit") == []
             finally:
                 await host.release(lease)
+
+    anyio.run(body)
+
+
+def test_check_model_envelope_summary_is_payload_summary(
+    tmp_path: Path, store: ResultStore, run_dir: Path, clock: FixedClock, ids: SeededIdSource
+) -> None:
+    """H3: the `issues.model_check/1` envelope summary is the payload's `CheckModelSummary`."""
+    from eng_contract.issues import CheckModelSummary
+
+    source = tmp_path / "src" / "tower.rvt"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(b"fake-rvt-bytes-original")
+    ports = build_ports(
+        make_revit_mcp_config(tmp_path),
+        Workspace(root=tmp_path / "ws2", classification=LocationClass.LOCAL),
+        store,
+        run_dir,
+        clock,
+        ids,
+        inspector=platform_inspector(),
+        launcher=platform_launcher(platform_inspector()),
+        lock_dir=tmp_path / "locks",
+        files={"model": source},
+    )
+
+    async def body() -> None:
+        host = ports.host_port
+        async with ports:
+            checks = await host.preflight({})
+            assert checks, checks
+            assert checks[0].ok, checks
+            lease = await host.acquire("revit")
+            try:
+                copy_key = await host.working_copy("model", tmp_path / "work")
+                envelope = await host.check_model(copy_key)
+            finally:
+                await host.release(lease)
+        assert isinstance(envelope, SuccessEnvelope), envelope
+        assert envelope.kind == "issues.model_check/1"
+        payload = _payload(store, envelope)
+        assert CheckModelSummary.model_validate(envelope.summary) == CheckModelSummary.model_validate(
+            payload["summary"]
+        )
 
     anyio.run(body)

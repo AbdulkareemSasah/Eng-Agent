@@ -1,11 +1,13 @@
 """Adapters from the engine's ports to host tools: descriptors and allowlists (spec 0002 section 4.5)."""
 
+import contextlib
 import hashlib
+import importlib
 import importlib.resources
 import json
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Self
 
@@ -28,6 +30,7 @@ from eng_harness.adapters._envelope import make_envelope
 from eng_harness.adapters._hostport import AdapterHostPort
 from eng_harness.adapters._identity import IdentityStore
 from eng_harness.adapters._ledger import WriteLedger
+from eng_harness.adapters._routing import RoutedHostPort, RoutedToolPort, route_models
 from eng_harness.adapters._toolport import Binding
 from eng_harness.adapters.cli import CLI_KINDS, CliToolPort
 from eng_harness.adapters.csi import csi_allowlist
@@ -111,21 +114,51 @@ from eng_harness.servers._guard import ProcessGuard, StartedInstance
 from eng_harness.servers._hostlock import HostLocks, default_lock_dir
 from eng_harness.servers._launcher import ProcessLauncher
 from eng_harness.servers._procinfo import ProcessIdentity, ProcessInspector
+from eng_harness.servers._session import _min_build_for
 
 
 @dataclass(frozen=True)
 class AdapterPorts:
-    """The ports of a run; `async with` enters and leaves its `ServerManager` (spec 0002 AC48)."""
+    """The ports of a run; `async with` enters and leaves its `ServerManager` (spec 0002 AC48).
+
+    A multi-section run (lane 18) carries `_children`, one `AdapterPorts` per server section: entering enters
+    each child in section order, and leaving leaves them all in reverse order (their lifetimes nest) even when
+    one leaver fails. The composite's own `servers` is never entered; each child's manager is.
+    """
 
     tool_port: ToolPort
     host_port: HostPort
     servers: ServerManager
+    _children: tuple[AdapterPorts, ...] = field(default=())
 
     async def __aenter__(self) -> Self:
+        if self._children:
+            entered: list[AdapterPorts] = []
+            try:
+                for child in self._children:
+                    await child.__aenter__()
+                    entered.append(child)
+            except BaseException as error:
+                for done in reversed(entered):
+                    with contextlib.suppress(BaseException):
+                        await done.__aexit__(type(error), error, error.__traceback__)
+                raise
+            return self
         await self.servers.__aenter__()
         return self
 
     async def __aexit__(self, *exc: Any) -> None:
+        if self._children:
+            failure: BaseException | None = None
+            for child in reversed(self._children):
+                try:
+                    await child.__aexit__(*exc)
+                except BaseException as error:
+                    if failure is None:
+                        failure = error
+            if failure is not None:
+                raise failure
+            return None
         await self.servers.__aexit__(*exc)
 
 
@@ -590,16 +623,14 @@ class SapRunHostPort:
         errors = sum(issue.severity is Severity.ERROR for issue in sap_check.issues)
         warnings = sum(issue.severity is Severity.WARNING for issue in sap_check.issues)
         infos = sum(issue.severity is Severity.INFO for issue in sap_check.issues)
-        payload = ContractModelCheck(
-            summary=CheckModelSummary(errors=errors, warnings=warnings, infos=infos, clean=errors == 0),
-            issues=sap_check.issues,
-        ).model_dump(mode="json")
+        summary = CheckModelSummary(errors=errors, warnings=warnings, infos=infos, clean=errors == 0)
+        payload = ContractModelCheck(summary=summary, issues=sap_check.issues).model_dump(mode="json")
         return make_envelope(
             self._store,
             tool="sap2000-mcp/sap_check_model",
             kind="issues.model_check/1",
             payload=payload,
-            summary={},
+            summary=summary.model_dump(mode="json"),
             reply={"ok": True},
             check=self._check,
             host=None,
@@ -685,13 +716,20 @@ class _SapBinder:
             held = await self._host.locate(model)
             if held is None or held.pid is None:
                 raise _not_open()
-            target_pid = held.pid
-            owned = self._host.owns(held.instance_id)
-        else:
-            instance = await self._host.ensure_launched()
-            target_pid = instance.pid
-            owned = self._host.owns(instance.instance_id)
-        return Binding(target=HostTarget(product=self._product, pid=target_pid), owned=owned)
+            state = await self._host.model_state(model, held.instance_id)
+            if state.model_id is None or state.revision is None:
+                raise _not_open()
+            return Binding(
+                target=HostTarget(product=self._product, pid=held.pid),
+                host=HostInfo(
+                    program=self._product.lower(), version="", model_id=state.model_id, model_revision=state.revision
+                ),
+                owned=self._host.owns(held.instance_id),
+            )
+        instance = await self._host.ensure_launched()
+        return Binding(
+            target=HostTarget(product=self._product, pid=instance.pid), owned=self._host.owns(instance.instance_id)
+        )
 
     def revision(self, model_id: str) -> int | None:
         state = self._states.get(model_id)
@@ -820,7 +858,9 @@ class SafeRunHostPort:
     async def working_copy(self, model_key: str, folder: Path) -> str:
         source = self._files[model_key]
         self._identity.resolve(source)
-        opened = await self._session.working_copy(source, folder, self._clock.now())
+        opened = await self._session.working_copy(
+            source, folder, self._clock.now(), instance=self._bound.get("__host__")
+        )
         copy_key = f"{model_key}@copy"
         self._bound[copy_key] = opened.instance
         self._bound["__host__"] = opened.instance
@@ -828,6 +868,33 @@ class SafeRunHostPort:
         self._files[copy_key] = opened.path
         self._persist_state()
         return f"{model_key}@copy"
+
+    async def open_original(self, model_key: str) -> Path:
+        """Open the file of `model_key` on the run's own instance and bind it (cf. `EtabsHostPort.open_original`)."""
+        try:
+            source = self._files[model_key]
+        except KeyError:
+            raise ContractError(ErrorCode.NOT_FOUND, f"no file is bound for {model_key}", received=model_key) from None
+        self._identity.resolve(source)
+        opened = await self._session.open_model(source, self._bound.get("__host__"), self._clock.now())
+        status = await _safe_invoke_tool(self._call, self._ids, "safe_get_model_status", {})
+        data = status["data"]
+        units = data.get("present_units")
+        server_model_id = data.get("model_id")
+        if not isinstance(units, str) or not units or not isinstance(server_model_id, str) or not server_model_id:
+            raise ContractError(
+                ErrorCode.INTERNAL,
+                "safe_get_model_status gave no usable present_units/model_id",
+                incident_id=self._ids.new_ulid(),
+            )
+        self._bound[model_key] = opened
+        self._bound["__host__"] = opened
+        # `read_units` reads the expected units from `_opened[model_key]`; `working_copy` fills it the same way.
+        self._opened[model_key] = _SafeWorkingCopy(
+            path=source, instance=opened, units=units, server_model_id=server_model_id
+        )
+        self._persist_state()
+        return source
 
     async def ensure_launched(self) -> _SafeOpenedInstance:
         instance = self._bound.get("__host__")
@@ -898,7 +965,7 @@ class SafeRunHostPort:
             tool="safe-mcp/safe_check_model",
             kind="issues.model_check/1",
             payload=ModelCheck(summary=summary, issues=issues).model_dump(mode="json"),
-            summary={},
+            summary=summary.model_dump(mode="json"),
             reply={"ok": True},
             check=self._check,
             host=None,
@@ -994,13 +1061,20 @@ class _SafeBinder:
             held = await self._host.locate(model)
             if held is None or held.pid is None:
                 raise _not_open()
-            target_pid = held.pid
-            owned = self._host.owns(held.instance_id)
-        else:
-            instance = await self._host.ensure_launched()
-            target_pid = instance.pid
-            owned = self._host.owns(instance.instance_id)
-        return Binding(target=HostTarget(product=self._product, pid=target_pid), owned=owned)
+            state = await self._host.model_state(model, held.instance_id)
+            if state.model_id is None or state.revision is None:
+                raise _not_open()
+            return Binding(
+                target=HostTarget(product=self._product, pid=held.pid),
+                host=HostInfo(
+                    program=self._product.lower(), version="", model_id=state.model_id, model_revision=state.revision
+                ),
+                owned=self._host.owns(held.instance_id),
+            )
+        instance = await self._host.ensure_launched()
+        return Binding(
+            target=HostTarget(product=self._product, pid=instance.pid), owned=self._host.owns(instance.instance_id)
+        )
 
     def revision(self, model_id: str) -> int | None:
         state = self._states.get(model_id)
@@ -1199,7 +1273,7 @@ class _GenericRunHostPort:
                 ServerCheck(
                     server=self._server,
                     build=build,
-                    min_build=min_builds.get(self._server, ""),
+                    min_build=_min_build_for(min_builds, self._server, "generic-mcp"),
                     fingerprint="",
                     expected_fingerprint="",
                     ok=False,
@@ -1294,6 +1368,130 @@ def _cli_port(
         raise ConfigError("cli_tools", str(error)) from error
 
 
+_LOCAL_TOOL_MODULES: Mapping[str, str] = {
+    "sasaah-csi-mcp": "eng_harness.adapters.csi._tools",
+    "etabs-mcp": "eng_harness.adapters.etabs_mcp._tools",
+    "safe-mcp": "eng_harness.adapters.safe_mcp._tools",
+    "sasaah-revit-mcp": "eng_harness.adapters.revit._tools",
+}
+"""The `_tools` module holding each adapter's own `LOCAL_TOOLS` table (the `_local` pattern); an adapter
+absent here serves no adapter-local tool. The tool names themselves are never listed here."""
+
+
+def _adapter_local_tool_names(adapter: str) -> frozenset[str]:
+    """The adapter-local tool names of `adapter`, read from its own `LOCAL_TOOLS` table.
+
+    The composed local reads (for example `etabs_read_model_state`) are in no packaged allowlist file and
+    may be absent from a section's loaded allowlist, so `_multi_ports` unions them into the served set
+    from the adapter's table itself.
+    """
+    module_name = _LOCAL_TOOL_MODULES.get(adapter)
+    if module_name is None:
+        return frozenset()
+    tools = getattr(importlib.import_module(module_name), "LOCAL_TOOLS", ())
+    return frozenset(tool.name for tool in tools)
+
+
+def _section_tool_names(port: ToolPort) -> frozenset[str]:
+    """The tool names one section's port serves: its own served allowlist (which includes its composed local
+    reads, not only the packaged allowlist file), its generic profile, or its CSI-plus-cli routing."""
+    allowlist = getattr(port, "_allowlist", None)
+    if allowlist is not None:
+        return frozenset(tool.name for tool in allowlist.tools)
+    profile = getattr(port, "_profile", None)
+    if profile is not None:
+        return frozenset(tool.name for tool in profile.tools)
+    csi = getattr(port, "_csi", None)
+    if csi is not None:
+        return _section_tool_names(csi) | frozenset(getattr(port, "_cli_tools", frozenset()))
+    return frozenset()
+
+
+def _multi_ports(
+    config: ServersConfig,
+    workspace: Workspace,
+    store: ResultStore,
+    run_dir: Path,
+    clock: Clock,
+    ids: IdSource,
+    *,
+    inspector: ProcessInspector | None,
+    launcher: ProcessLauncher | None,
+    lock_dir: Path | None,
+    files: Mapping[str, Path] | None,
+    checks: Mapping[str, ServerCheck] | None,
+    allowlists: Mapping[str, Callable[[str | None], Allowlist]] | None,
+    visible: bool,
+    loaded: Mapping[str, Allowlist],
+    generic_profiles: Mapping[str, GenericProfile],
+) -> AdapterPorts:
+    """Wire one run over several server sections (lane 18, option A of docs/build/proposals/multi-server-runs.md).
+
+    Each section's ports are built exactly as the single-section path builds them, on a `ServersConfig` holding
+    only that section (the shared `host_programs`, and the shared `cli_tools` for a CSI section, which is the
+    one that serves them) and with the `files` subset routed to it. The result's tool port routes each tool to
+    the section whose loaded allowlist or profile serves it; its host port routes by `host_key` and by the model
+    map of `route_models` (plus each model's `@copy` key). Model routing is settled — and refused when a model
+    is claimed by no section or several — before any section is built, so nothing is started or sent.
+    """
+    routed = route_models(files or {}, config.servers, config.model_servers, generic_profiles)
+    children: dict[str, AdapterPorts] = {}
+    for name, section in config.servers.items():
+        # A copy, not a rebuild: the section is already validated (its standalone pin is normalized), and
+        # revalidating it would refuse its own normalized build fields.
+        sub_config = config.model_copy(
+            update={
+                "servers": {name: section},
+                "cli_tools": config.cli_tools if section.adapter == "sasaah-csi-mcp" else {},
+                "model_servers": {},
+            }
+        )
+        subset = {key: path for key, path in (files or {}).items() if routed[key] == name}
+        children[name] = build_ports(
+            sub_config,
+            workspace,
+            store,
+            run_dir,
+            clock,
+            ids,
+            inspector=inspector,
+            launcher=launcher,
+            lock_dir=lock_dir,
+            files=subset,
+            checks=checks,
+            allowlists=allowlists,
+            visible=visible,
+        )
+    tool_sections: dict[str, tuple[ToolPort, frozenset[str]]] = {}
+    host_sections: dict[str, tuple[HostPort, str]] = {}
+    for name, section in config.servers.items():
+        tools = _section_tool_names(children[name].tool_port)
+        if not tools:
+            if section.adapter == "generic-mcp":
+                tools = frozenset(tool.name for tool in generic_profiles[name].tools)
+            else:
+                tools = frozenset(tool.name for tool in loaded[name].tools)
+        if section.adapter == "sasaah-csi-mcp":
+            tools = tools | frozenset(config.cli_tools)
+        # Adapter-local composed tools are in no allowlist file; each section serves its own (lane 18).
+        tools = tools | _adapter_local_tool_names(section.adapter)
+        tool_sections[name] = (children[name].tool_port, tools)
+        host_sections[name] = (children[name].host_port, section.host_key)
+    model_sections = {
+        **{f"{key}@copy": section for key, section in routed.items() if not key.endswith("@copy")},
+        **routed,
+    }
+    try:
+        tool_port: ToolPort = RoutedToolPort(tool_sections)
+        host_port: HostPort = RoutedHostPort(host_sections, model_sections, servers=config.servers)
+    except ValueError as error:
+        raise ConfigError("servers", str(error)) from error
+    # The composite's own manager is never entered (each child's is, through `_children`); it only satisfies
+    # the `AdapterPorts.servers` field of a multi-section run.
+    servers = ServerManager(config, run_dir, launcher=launcher)
+    return AdapterPorts(tool_port, host_port, servers, _children=tuple(children.values()))
+
+
 def build_ports(
     config: ServersConfig,
     workspace: Workspace,
@@ -1360,6 +1558,24 @@ def build_ports(
             raise ConfigError(f"servers.{name}.adapter", "this adapter is not implemented")
         allowlist = loaders[section.adapter](section.route)
         loaded[name] = allowlist if section.adapter == "sasaah-revit-mcp" else allowlist.for_product(section.product)
+    if len(config.servers) > 1:
+        return _multi_ports(
+            config,
+            workspace,
+            store,
+            run_dir,
+            clock,
+            ids,
+            inspector=inspector,
+            launcher=launcher,
+            lock_dir=lock_dir,
+            files=files,
+            checks=checks,
+            allowlists=allowlists,
+            visible=visible,
+            loaded=loaded,
+            generic_profiles=generic_profiles,
+        )
     if len(config.servers) != 1:
         raise ConfigError("servers", "CSI port wiring requires one server section")
     name, section = next(iter(config.servers.items()))
