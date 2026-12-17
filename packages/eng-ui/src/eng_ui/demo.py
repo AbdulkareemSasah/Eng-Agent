@@ -894,6 +894,9 @@ class DemoGateway(DemoSystem):
             model_note="demo data: no language model reads the message",
         )
 
+    def run_summary(self, run_id: str) -> AgentReply:
+        raise not_linked("run_summary")  # the thread's fixed sentences draw the demo's runs
+
     def deliver(self, draft_name: str, target: str) -> str:
         raise not_linked("deliver")  # the demo writes no drafts
 

@@ -125,6 +125,9 @@ class NotLinkedGateway:
     def deliver(self, draft_name: str, target: str) -> str:
         raise not_linked("deliver")
 
+    def run_summary(self, run_id: str) -> AgentReply:
+        raise not_linked("run_summary")
+
     def start_refusal(
         self,
         workflow_id: str,

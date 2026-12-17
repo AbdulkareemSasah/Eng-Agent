@@ -871,6 +871,9 @@ class HarnessGateway(Protocol):
     def converse(self, conversation_id: str, text: str) -> AgentReply: ...  # the agent's turn (lane 22)
     # a draft of .eng/drafts put into the project folder as `target`, on the engineer's own action; the path written
     def deliver(self, draft_name: str, target: str) -> str: ...
+    # a run's reply in the thread, worded through the harness's checked reply (the model with a provider, else
+    # fixed sentences); every number from the run's stored results
+    def run_summary(self, run_id: str) -> AgentReply: ...
     def start_refusal(
         self,
         workflow_id: str,
