@@ -28,7 +28,6 @@ CONFIG = LLMProviderConfig(
     key_ref="fixture", request_timeout_ms=2000, max_output_tokens=500,
 )  # fmt: skip
 LOADS = "case,load_kN\nD,250\nL,120\n"
-OWN_TOOLS = {"list_files", "summary", "read_part", "read_full", "write_draft"}
 
 type Step = tuple[str, dict[str, Any]]
 
@@ -55,7 +54,9 @@ def _scripted(steps: Sequence[Step], seen: list[dict[str, Any]] | None = None) -
             seen.append(body)
         name, arguments = queue.pop(0)
         if name == "final":
-            name = next(t["function"]["name"] for t in body["tools"] if t["function"]["name"] not in OWN_TOOLS)
+            name = next(
+                t["function"]["name"] for t in body["tools"] if t["function"]["name"].startswith("final_result")
+            )
         return httpx2.Response(200, json=_completion(name, arguments))
 
     return lambda: build_llm_provider(CONFIG, store, transport=httpx2.MockTransport(handle))

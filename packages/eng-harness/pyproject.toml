@@ -26,10 +26,18 @@ dev = [
     "pytest>=9.2.0",
     "hypothesis>=6.170.14",
     "types-jsonschema>=4.26.0.20261006",
+    "pypdf>=6,<7",
+    "openpyxl>=3.1,<4",
 ]
 
 [project.scripts]
 eng-harness = "eng_harness.cli:main"
+
+[project.optional-dependencies]
+files = [
+    "openpyxl>=3.1,<4",
+    "pypdf>=6,<7",
+]
 
 [tool.uv.sources]
 eng-contract = { workspace = true }
