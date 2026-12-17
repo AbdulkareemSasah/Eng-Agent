@@ -190,6 +190,9 @@ def _form(ctx: UiContext, entry: ServerEntry | None) -> None:
             .classes("eng-seg")
             .mark("server-transport")
         )
+        if len(transport_options) == 1:  # only a local program is offered: one line, no one-choice toggle
+            transport.set_visibility(False)  # it stays for the fields that bind to its value
+            ui.label(ctx.tr("server.stdio")).classes("eng-small eng-muted").mark("server-transport-only")
         command = (
             ui.input(ctx.tr("server.command"), value="" if entry is None else entry.command)
             .props("outlined")
