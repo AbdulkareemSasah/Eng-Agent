@@ -848,6 +848,9 @@ class DemoGateway(DemoSystem):
                     ),
                     step_id=nxt.step_id,
                     asked_by="demo decision point: edit_cycle_engineer_turn",
+                    suggestions=(
+                        "demo: both members at the joint (demo-option-a); confidence 0.74; by demo-openrouter",
+                    ),
                 )
                 inputs = (*inputs, request)
                 steps[current + 1] = replace(nxt, state=StepState.WAITING, tier=DecisionTier.ENGINEER)

@@ -341,6 +341,7 @@ class InputRequestView:
     step_id: str = ""
     asked_by: str = ""  # the decision point or step that asks
     shown_sha256: str = ""  # the hash of the request as shown; an answer must quote it
+    suggestions: tuple[str, ...] = ()  # what a decision model suggested in shadow, as recorded; never an answer
 
 
 @dataclass(frozen=True)

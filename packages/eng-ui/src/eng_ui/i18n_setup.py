@@ -223,6 +223,15 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "kind.typesafe": _l("Jev (typesafe)", "Jev (typesafe)"),
     "role.decision": _l("نموذج القرار", "Decision model"),
     "role.llm": _l("نموذج اللغة", "LLM"),
+    "role.decision_shadow": _l(
+        "يجيب في وضع الظل عبر الأسلوب المتوافق مع OpenAI، وإجابة المهندس هي المعتمدة. آخر فحص: {state}",
+        "Answers in shadow over the OpenAI-compatible style; the engineer's answer is the one that counts. "
+        "Last check: {state}",
+    ),
+    "role.decision_not_built": _l(
+        "لا يجيب بعد: صيغة نموذج القرار غير مبنية لأسلوب {kind}",
+        "Does not answer yet: the decision model's wire format is not built for the {kind} style",
+    ),
     "role.decision_hint": _l(
         "يختار بين خيارات معروفة عند نقاط القرار، بمهلة قصيرة", "Picks between known options at decision points, fast"
     ),
@@ -459,6 +468,10 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     # ---- the ask card ------------------------------------------------------------------------------------------
     "ask.optional": _l("اختياري", "optional"),
     "ask.suggested": _l("اقتراح الوكيل", "Agent's suggestion"),
+    "ask.shadow_suggestion": _l(
+        "اقتراح نموذج القرار في وضع الظل (غير مستخدم، الاختيار لك)",
+        "Decision model suggestion, in shadow (not used; the choice is yours)",
+    ),
     "ask.number": _l("اكتب رقمًا", "Type a number"),
     "ask.text": _l("اكتب إجابتك", "Type your answer"),
     "ask.no_file": _l("لم يُرفق ملف", "No file attached"),

@@ -13,7 +13,7 @@ from nicegui import ui
 
 from eng_ui.context import UiContext
 from eng_ui.engineering import TeamPreset
-from eng_ui.gateway import ROLE_KINDS, GatewayError, PointPolicy, ProviderRole
+from eng_ui.gateway import ROLE_KINDS, GatewayError, PointPolicy, ProviderKind, ProviderRole, ProviderView
 from eng_ui.screens._common import (
     act,
     badge,
@@ -43,6 +43,20 @@ def _role_picker(ctx: UiContext, role: ProviderRole, current: str, refresh: Call
             value=current if current in options else "",
             on_change=lambda e: act(ctx, lambda: gw.assign_role(role, str(e.value or "")), refresh, revert=True),
         ).props("outlined dense").classes("w-full").mark(f"role-{role.value}")
+        if role is ProviderRole.DECISION and current:
+            _decision_status(ctx, next((p for p in gw.providers() if p.name == current), None))
+
+
+def _decision_status(ctx: UiContext, provider: ProviderView | None) -> None:
+    """How the chosen decision model answers: in shadow over the OpenAI-compatible style, with the last provider check;
+    for any other style the wire format is not built yet, so it does not answer."""
+    if provider is None:
+        return
+    if provider.kind is ProviderKind.OPENAI_COMPATIBLE:
+        text = ctx.tr("role.decision_shadow", state=ctx.tr(f"conn.{provider.state.value}"))
+    else:
+        text = ctx.tr("role.decision_not_built", kind=ctx.tr(f"kind.{provider.kind.value}"))
+    ui.label(text).classes("eng-small eng-muted").mark("role-decision-status")
 
 
 def _point_card(ctx: UiContext, point: PointPolicy, refresh: Callable[[], object]) -> None:

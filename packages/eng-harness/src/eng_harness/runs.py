@@ -90,10 +90,12 @@ from eng_harness.cli._runlayer import (
 )
 from eng_harness.cli._wiring import RunIdCell, open_workspace
 from eng_harness.engine import PermissionMode, RunOutcome, RunStatus
+from eng_harness.engine._decide import SHADOW_LABEL as SHADOW_SUGGESTION_LABEL
 from eng_harness.ports import RunClass
 from eng_harness.servers import ConfigError
 
 __all__ = [
+    "SHADOW_SUGGESTION_LABEL",
     "ConfigError",
     "ContractError",
     "EngineerPorts",

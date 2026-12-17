@@ -24,6 +24,7 @@ from pydantic import BaseModel, JsonValue, ValidationError
 from eng_harness import errors
 from eng_harness.ctx import BasisView, Decision, DecisionRequest
 from eng_harness.decisions._points import DecisionPoint, PointRegistry, discover
+from eng_harness.decisions._record import ScreenItem, Suggestion
 from eng_harness.engine._inputs import Evidence, Question, build_request, check_answer, choice_schema, data_schema
 from eng_harness.journal import Event, EventType, JournalWriter
 from eng_harness.journal import _events as ev
@@ -143,6 +144,23 @@ def _text(value: JsonValue) -> str:
     return value if isinstance(value, str) else json.dumps(value, sort_keys=True)
 
 
+SHADOW_LABEL = "Decision model suggestion, in shadow (not used)"
+"""The label of a shadow suggestion's evidence on the engineer's decision screen (decided for v1, owner may change)."""
+
+
+def _shadow_text(item: ScreenItem, suggestion: Suggestion) -> str:
+    """What a model suggested in shadow, as the cascade recorded it: the option, its confidence, the provider and, for
+    the language-model tier, its rationale. Shown read-only beside the options; it never chooses for the engineer."""
+    labels = {option.value: option.label for option in item.options}
+    parts = [f"{labels.get(suggestion.choice or '', suggestion.choice)} ({suggestion.choice})"]
+    if suggestion.confidence is not None:
+        parts.append(f"confidence {suggestion.confidence:.2f}")
+    parts.append(f"by {suggestion.by}")
+    if suggestion.reasoning:
+        parts.append(suggestion.reasoning)
+    return "; ".join(parts)
+
+
 class Decider:
     """The ports and journal a run's decisions work with."""
 
@@ -243,6 +261,10 @@ class Decider:
         shown = [
             Evidence(name=f"{i.request_id}_{n}", label=f.label, text=_text(f.value))
             for i in items for n, f in enumerate(i.fields) if f.ref is None
+        ]  # fmt: skip
+        shown += [
+            Evidence(name=f"{i.request_id}_shadow_{n}", label=SHADOW_LABEL, text=_shadow_text(i, s))
+            for i in items for n, s in enumerate(i.suggestions) if s.outcome == "shadow" and s.choice is not None
         ]  # fmt: skip
         refs = [f.ref for i in items for f in i.fields if f.ref is not None]
         title = items[0].title if len(items) == 1 else f"{len(items)} decisions"

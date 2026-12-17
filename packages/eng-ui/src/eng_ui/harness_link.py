@@ -887,6 +887,21 @@ def _is_path(raw: Mapping[str, object]) -> bool:
     )
 
 
+def _shadow_suggestions(request: InputRequest) -> tuple[str, ...]:
+    """The texts of the shadow suggestions the engine put on a decision request as read-only evidence."""
+    properties = request.fields_schema.get("properties")
+    if not isinstance(properties, dict):
+        return ()
+    return tuple(
+        str(raw["default"])
+        for raw in properties.values()
+        if isinstance(raw, dict)
+        and raw.get("x-eng-evidence") is True
+        and raw.get("title") == runs.SHADOW_SUGGESTION_LABEL
+        and isinstance(raw.get("default"), str)
+    )
+
+
 def _input_fields(request: InputRequest) -> tuple[InputField, ...]:
     """The fields of an input request from its JSON schema: the model's properties for data, the questions (each
     with its options) for a choice; read-only evidence properties and the schema's marker keys are not fields."""
@@ -2790,6 +2805,7 @@ class LinkedGateway(NotLinkedGateway):
             step_id="",
             asked_by=request.kind,
             shown_sha256=answers.answer_sha256(request),  # what the ask card shows; an answer quotes it
+            suggestions=_shadow_suggestions(request),
         )
 
     def answer_approval(self, request_id: str, *, shown_sha256: str, approve: bool, reason: str, engineer: str) -> None:
