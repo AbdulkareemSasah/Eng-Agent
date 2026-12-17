@@ -152,3 +152,12 @@ def test_a_long_reason_is_cut_to_the_bound_not_refused() -> None:
     long = "x" * (REASON_MAX + 50)
     answer = _exchange("choose", _completion(json.dumps({"choice": "accept", "confidence": 0.5, "reason": long})))
     assert answer.reason == "x" * REASON_MAX
+
+
+def test_the_tokens_come_from_the_responses_own_usage_figures() -> None:
+    reply = _completion(json.dumps({"choice": "accept", "confidence": 0.5, "reason": "ok"}))
+    reply["usage"] = {"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150}
+    answer = _exchange("choose", reply)
+    assert (answer.input_tokens, answer.output_tokens) == (120, 30)
+    bare = _exchange("choose", _completion(json.dumps({"choice": "accept", "confidence": 0.5, "reason": "ok"})))
+    assert (bare.input_tokens, bare.output_tokens) == (None, None)  # none given: none recorded, never estimated

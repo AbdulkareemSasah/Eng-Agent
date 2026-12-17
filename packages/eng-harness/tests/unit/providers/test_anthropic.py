@@ -112,7 +112,9 @@ def test_anthropic_llm_sends_messages_request() -> None:
     async def check() -> None:
         async with llm_adapter(CONFIG, _store(), replay) as adapter:
             assert isinstance(cast(Any, adapter)._model, AnthropicModel)
-            assert await adapter.decide(REQUEST) == LLMAnswer(choice="deepen", rationale="More depth is needed.")
+            assert await adapter.decide(REQUEST) == LLMAnswer(
+                choice="deepen", rationale="More depth is needed.", input_tokens=1, output_tokens=1
+            )  # the reply's own usage figures (lane 22)
 
     asyncio.run(check())
     assert len(calls) == 1
