@@ -13,7 +13,17 @@ from nicegui import events, ui
 
 from eng_ui.context import UiContext
 from eng_ui.gateway import FieldKind, GatewayError, InputField, InputRequestView
-from eng_ui.screens._common import badge, button, card, clickable, engineer_field, notify_error, notify_ok, number
+from eng_ui.screens._common import (
+    badge,
+    button,
+    card,
+    clickable,
+    engineer_field,
+    notify_error,
+    notify_ok,
+    number,
+    remember_name,
+)
 
 ValueReader = Callable[[], str]
 
@@ -167,7 +177,7 @@ def ask_card(ctx: UiContext, view: InputRequestView, on_done: Callable[[], objec
             except GatewayError as exc:
                 notify_error(str(exc))
                 return
-            ctx.engineer = str(engineer.value or "").strip()
+            remember_name(ctx, str(engineer.value or ""))
             notify_ok(ctx)
             on_done()
 
@@ -255,7 +265,7 @@ def ask_inline(ctx: UiContext, view: InputRequestView, on_done: Callable[[], obj
             except GatewayError as exc:
                 notify_error(str(exc))
                 return
-            ctx.engineer = str(engineer.value or "").strip()
+            remember_name(ctx, str(engineer.value or ""))
             notify_ok(ctx)
             on_done()
 

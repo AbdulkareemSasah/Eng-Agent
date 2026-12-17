@@ -46,6 +46,7 @@ from eng_ui.screens._common import (
     notify_error,
     notify_ok,
     number,
+    remember_name,
     run_title,
     section,
     stamp,
@@ -914,7 +915,7 @@ def _restorer(ctx: UiContext, run_id: str, revision: int, refresh: Callable[[], 
                     except GatewayError as exc:
                         notify_error(str(exc))
                         return
-                    ctx.engineer = str(engineer.value or "").strip()
+                    remember_name(ctx, str(engineer.value or ""))
                     dialog.close()
                     notify_ok(ctx)
                     refresh()

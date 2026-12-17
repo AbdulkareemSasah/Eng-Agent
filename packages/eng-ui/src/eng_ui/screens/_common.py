@@ -530,3 +530,22 @@ def engineer_field(ctx: UiContext) -> ui.input:
             "eng-small"
         ).mark("engineer-change")
     return field
+
+
+def remember_name(ctx: UiContext, name: str) -> None:
+    """The name an answer was signed with, kept for the session and saved to the profile when it differs (keeping the
+    profile's role), so the side bar and the next card agree. A gateway that does not keep a profile keeps the
+    session's name only; a refusal is logged and the answer, already accepted, stands."""
+    name = name.strip()
+    ctx.engineer = name
+    if not name:
+        return
+    gw = ctx.gateway
+    try:
+        profile = gw.profile()
+        if profile.name == name:
+            return
+        gw.save_profile(name, profile.role or "")
+    except GatewayError as exc:
+        if not is_not_linked(exc):
+            _log.warning("the name %r was not saved to the profile: %s", name, exc)

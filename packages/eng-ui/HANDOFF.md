@@ -532,6 +532,9 @@ Quantities, alternatives, Revit warnings, SAFE settlement and the tool-call oplo
 
 Lane 24, the reply in the thread (`screens/thread_cards.py`):
 
+- A name changed through "change" on a card signs that answer and is saved to the profile (`save_profile`, keeping
+  the profile's role), so the side bar and the next card show the same name. A gateway without a profile keeps it
+  for the session only; a refused save is logged, and the answer already given stands.
 - A long conversation says so: each turn carries `compacted`, the number of earlier turns the project memory holds as
   one line each (the harness's own count, `AgentTurn.compacted`), and the reply shows one quiet line saying the
   stated facts and decisions are kept exactly. No line while nothing is shortened.
