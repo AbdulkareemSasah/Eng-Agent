@@ -64,8 +64,7 @@ def test_a_request_no_workflow_covers_is_answered_plainly_and_nothing_unshipped_
     prompt = json.dumps(seen[0])
     assert all(name in prompt for name in ("model_edit_cycle", "column_design", "isolated_footing_design"))
     assert turn.result == plain
-    assert turn.proposal is not None
-    assert turn.proposal.workflow == ""  # the unshipped name was dropped; the engineer chooses among shipped ones
+    assert turn.proposal is None  # an unshipped workflow is never proposed: the plain answer stands alone
     model = _scripted([_final("Proposed.", [], propose=True, workflow="column_design")])
     assert _converse(workspace, folder, "Design the columns.", model).proposal.workflow == "column_design"  # type: ignore[union-attr]
 

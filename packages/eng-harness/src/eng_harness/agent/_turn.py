@@ -464,9 +464,9 @@ def _checked(
         needs = (_said("Ask again, or name the file that holds it", arabic=arabic),)
         return _reply(turn_id, reads, understood=draft.understood, needs=needs, note=lead + "; ".join(problems[:5]))
     proposal = None
-    if draft.propose:
-        workflow = draft.workflow if draft.workflow in {f.name for f in _shipped(services)} else ""  # never unshipped
-        answers = {k: v for k, v in (("workflow", workflow), ("model_file", draft.model_file)) if v}
+    unshipped = bool(draft.workflow) and draft.workflow not in {f.name for f in _shipped(services)}
+    if draft.propose and not unshipped:  # a workflow that is not shipped is never proposed: the plain answer stands
+        answers = {k: v for k, v in (("workflow", draft.workflow), ("model_file", draft.model_file)) if v}
         proposal = propose_run_setup(
             services, config, workspace, text, answers, model=lambda: "set from the conversation", project_folder=folder
         )
