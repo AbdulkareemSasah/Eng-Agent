@@ -1,6 +1,7 @@
 # ADR-0007: the run modes of the desktop interface and the harness's permission mode and run class
 
-Status: Proposed · Date: 2026-12-16 · Deciders: owner (taken for the night by the coordinator of lane 22 under the
+Status: Accepted · Date: 2026-12-16, accepted 2026-12-17 · Deciders: decided by the coordinator under the owner's
+delegation of 2026-12-17, the owner may reverse it (first taken for the night by the coordinator of lane 22 under the
 owner's standing rule: the most restrictive correct option, reversible, written down)
 
 ## Context

@@ -593,7 +593,7 @@ _INTERFACE_MODES: Mapping[str, tuple[PermissionMode, RunClass]] = {
 
 
 def interface_run_settings(mode: str) -> tuple[PermissionMode, RunClass]:
-    """The permission mode and run class of an interface run mode (ADR-0007, Proposed).
+    """The permission mode and run class of an interface run mode (ADR-0007).
 
     `trial` writes only to a working copy (`work_on_copy`, run class `trial`); `production` writes to the model with
     the engineer's approval of each write (`approve_each_write`, run class `production`). `autonomous_logged` is never
