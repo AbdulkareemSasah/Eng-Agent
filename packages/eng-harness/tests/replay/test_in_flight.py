@@ -661,3 +661,75 @@ def test_a_not_applied_promotion_of_a_replaced_original_is_refused(
     assert [type(x) for x in seen] == [ContractError]
     assert original.read_bytes() == b"accepted"  # the replaced original is left as it is
     assert (rig.run_dir(run_id) / "backups" / "m1.edb").read_bytes() == b"original"  # and the backup is kept
+
+
+def _forged_cut_events() -> list[ev.Event]:
+    """Analysis, design and a calc after them, then a restore cut to just after the analysis (lane 7r A2)."""
+    at = "2026-01-01T00:00:00.000Z"
+    result = ev.StepResult(ref=REF, summary={}, warnings=[], complete=True)
+
+    def event(seq: int, kind: EventType, path: str | None, payload: Any) -> ev.Event:
+        return ev.Event(seq=seq, type=kind, path=path, attempt=1 if path else None, at=at, payload=payload)
+
+    def tool(name: str, action: str, sha: str) -> ev.StepStarted:
+        return ev.StepStarted(
+            kind="tool", name=name, args={"model": "m1"}, args_sha256=sha, effect="write",
+            action=action, model_key="m1", op_id=OP,
+        )  # fmt: skip
+
+    def done_at(seq: int, path: str) -> ev.Event:
+        return event(seq, T.STEP_COMPLETED, path, ev.StepCompleted(duration_ms=1, result=result))
+
+    return [
+        event(1, T.STEP_STARTED, "4/0", tool("analyze", "analysis", "a" * 64)),
+        done_at(2, "4/0"),
+        event(3, T.STEP_STARTED, "4/1", tool("design", "design", "b" * 64)),
+        done_at(4, "4/1"),
+        event(
+            5,
+            T.STEP_STARTED,
+            "4/2",
+            ev.StepStarted(
+                kind="calc",
+                name="harness.calc",
+                args={"in": REF},
+                args_sha256="c" * 64,
+                effect="none",
+            ),
+        ),
+        done_at(6, "4/2"),
+        ev.Event(
+            seq=7,
+            type=T.RUN_RESUMED,
+            path=None,
+            attempt=None,
+            at=at,
+            payload=ev.RunResumed(resume_no=1, code_hash_changed=False, servers=[], restored_to_seq=2),
+        ),
+    ]
+
+
+def test_a_restore_cutting_a_design_step_reruns_its_sibling_analysis() -> None:
+    """Lane 7r A2: a restore reopens the saved file, losing the live analysis results its design step needs, so the
+    fold marks the preceding sibling analysis step (same block, same model, before the restored save) for a rerun
+    at its own path."""
+    from eng_harness.engine._inflight import Fold
+
+    fold = Fold(_forged_cut_events())
+    assert fold.steps["4/0"].rerun == 1  # the analysis, although it precedes the restored save
+    assert fold.steps["4/1"].rerun == 1  # the design, cut by the restore
+    assert fold.steps["4/2"].rerun == 1
+
+
+def test_a_rerun_step_reached_with_new_arguments_is_no_divergence() -> None:
+    """Lane 7r A2: an upstream rerun mints new result references, so a downstream rerun step is called with new
+    arguments; that alone replays as a rerun, while a changed name still diverges."""
+    from eng_harness.engine._inflight import ResumeIndex
+    from eng_harness.errors import ReplayDivergence
+
+    index = ResumeIndex(_forged_cut_events())
+    rerun = index.lookup("4/2", "calc", "harness.calc", "d" * 64)
+    assert rerun is not None
+    assert rerun.outcome is None
+    with pytest.raises(ReplayDivergence, match="differs from the journal"):
+        ResumeIndex(_forged_cut_events()).lookup("4/2", "calc", "harness.other", "d" * 64)
