@@ -380,3 +380,9 @@ async def test_a_linked_approval_never_shows_a_zero_it_was_not_given(user: User,
     await user.should_see(marker="changes-not-linked")
     await user.should_not_see("items: 1")  # a count is shown with its label, never its raw key
     await user.should_see("Items in the request: 1")
+
+
+async def test_results_says_how_results_appear_when_no_run_gave_any(user: User, linked: LinkedGateway) -> None:
+    await _start_kit_run(user, linked)  # a kit run writes no report, calc note, schedule or drawing
+    await user.open("/results")
+    await user.should_see("Results appear here when a run gives them")
