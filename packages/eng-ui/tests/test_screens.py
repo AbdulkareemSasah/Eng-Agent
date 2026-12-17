@@ -1,0 +1,339 @@
+import asyncio
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+from nicegui import ui
+from nicegui.elements.mixins.value_element import ValueElement
+from nicegui.testing.user import User
+
+from eng_ui.app import ROUTES
+from eng_ui.context import UiContext
+from eng_ui.demo import DemoGateway
+from eng_ui.gateway import PermissionMode, RunState, StopMode
+
+pytestmark = pytest.mark.anyio
+
+
+def _input_hash(gw: Any, request_id: str) -> str:
+    """The hash of the input request as the ask card showed it (what an answer must quote)."""
+    view = gw.input_request(request_id)
+    assert view is not None
+    return str(view.shown_sha256)
+
+
+def _sign_off_hash(gw: Any, run_id: str) -> str:
+    """The hash of the sign-off as the sign-off page showed it (what a sign-off must quote)."""
+    detail = gw.run(run_id)
+    assert detail is not None
+    return str(detail.sign_off_sha256)
+
+
+def _step_titles(user: User) -> list[str]:
+    return [label.text for label in user.find(marker="step-title").elements if isinstance(label, ui.label)]
+
+
+async def _settle() -> None:
+    for _ in range(5):
+        await asyncio.sleep(0.01)
+
+
+def _badge_classes(user: User, word: str) -> list[list[str]]:
+    """Classes of the pill that holds each label reading ``word``."""
+    labels = [e for e in user.find(kind=ui.label, content=word).elements if isinstance(e, ui.label) and e.text == word]
+    return [label.parent_slot.parent.classes for label in labels if label.parent_slot is not None]
+
+
+def _classes(user: User, *, marker: str) -> set[str]:
+    return {cls for element in user.find(marker=marker).elements for cls in element.classes}
+
+
+def set_value(user: User, marker: str, value: object) -> None:
+    """Set the value of the one field with this marker, as the engineer would."""
+    element = user.find(marker=marker).elements.pop()
+    assert isinstance(element, ValueElement)
+    element.value = value
+
+
+def _table_cells(user: User) -> set[str]:
+    return {str(value) for table in user.find(ui.table).elements for row in table.rows for value in row.values()}
+
+
+def test_routes() -> None:
+    assert set(ROUTES) == {
+        "/workflows",
+        "/connectors",
+        "/connectors/new",
+        "/connectors/{name}",
+        "/programs",
+        "/providers",
+        "/providers/new",
+        "/providers/{name}",
+        "/decisions",
+        "/skills",
+        "/skills/new",
+        "/skills/{name}",
+        "/profile",
+        "/doctor",
+        "/welcome",
+        "/",
+        "/runs/new",
+        "/runs/{run_id}",
+        "/runs/{run_id}/sign-off",
+        "/runs/{run_id}/calc-note",
+        "/usage",
+        "/approvals/{request_id}",
+        "/inputs/{request_id}",
+        "/audit",
+        "/results",
+        "/previews/{preview_id}",
+        "/notifications",
+        "/settings",
+        "/projects",
+        "/projects/new",
+        "/projects/{project_id}",
+        "/ecosystem",
+        "/logs",
+        "/about",
+    }
+
+
+async def test_home_shows_demo_banner_and_waiting_run(user: User) -> None:
+    await user.open("/")
+    await user.should_see("Demo data")
+    await user.should_see("Model edit cycle (demo)")
+    await user.should_see("Waiting on you")
+
+
+async def test_run_view_shows_steps_and_controls(user: User) -> None:
+    await user.open("/runs/run-demo-1")
+    await user.should_see("Pause at a safe point")
+    await user.should_see("Open approval")
+    assert {"Read model", "Plan changes", "Dry run", "Report"} <= set(_step_titles(user))
+
+
+async def test_unknown_run(user: User) -> None:
+    await user.open("/runs/nope")
+    await user.should_see("No such run")
+
+
+async def test_approve_from_the_screen(user: User, gateway: DemoGateway) -> None:
+    await user.open("/approvals/apr-demo-1")
+    await user.should_see("Engineer")
+    assert "demo-element-1" in _table_cells(user)
+    user.find("Engineer").type("eng")
+    user.find("Approve").click()
+    await user.should_see("Pause at a safe point")
+    assert gateway.approval("apr-demo-1") is None
+
+
+async def test_reject_without_reason_is_refused(user: User, gateway: DemoGateway) -> None:
+    await user.open("/approvals/apr-demo-1")
+    user.find("Engineer").type("eng")
+    user.find("Reject").click()
+    await user.should_see("a rejection needs a reason")
+    assert gateway.approval("apr-demo-1") is not None
+
+
+async def test_input_request_form(user: User, gateway: DemoGateway) -> None:
+    await user.open("/inputs/inp-demo-1")
+    await user.should_see("The design basis does not name this value.")
+    value = user.find(marker="ask-inp-demo-1-demo_value").elements.pop()
+    assert value.props["suffix"] == "demo-unit"  # the unit comes from the harness, as a suffix
+    assert value.props["hint"] == "Minimum 0"
+    await user.should_see("Agent's suggestion")  # marked, never preselected
+    await user.should_see(marker="ask-inp-demo-1-demo_choice-demo-option-b")
+    upload = user.find(marker="ask-inp-demo-1-demo_drawing").elements.pop()
+    assert upload.props["accept"] == ".dxf,.pdf,.png,.jpg"
+
+
+async def test_audit_and_settings(user: User) -> None:
+    await user.open("/audit")
+    await user.should_see("Audit log")
+    assert any("apr-demo-1" in cell for cell in _table_cells(user))
+    await user.open("/settings")
+    await user.should_see("Workspace")
+    await user.should_see(marker="tile-/connectors")
+
+
+async def test_run_setup_starts_a_run(user: User, gateway: DemoGateway) -> None:
+    await user.open("/runs/new")
+    user.find(marker="setup-model").type("demo-model.EDB")
+    set_value(user, "basis-value-demo_cover", 40)
+    for section in ("code", "model", "run"):
+        set_value(user, f"confirm-{section}", True)
+    user.find(marker="setup-start").click()
+    await user.should_see("Pause at a safe point")
+    assert len(gateway.runs()) == 7
+
+
+async def test_retry_a_failed_step(user: User, gateway: DemoGateway) -> None:
+    await user.open("/runs/run-demo-3")
+    await user.should_see("demo: the host did not answer")
+    user.find("Retry step").click()
+    await user.should_see("Running")
+    detail = gateway.run("run-demo-3")
+    assert detail is not None
+    assert {s.step_id: s.state.value for s in detail.steps}["s2"] == "running"
+
+
+async def test_pause_then_resume_from_the_screen(user: User, gateway: DemoGateway, start: Callable[..., str]) -> None:
+    run_id = start(gateway, PermissionMode.DRY_RUN)
+    await user.open(f"/runs/{run_id}")
+    user.find("Pause at a safe point").click()
+    await user.should_see("Resume")
+    user.find("Resume").click()
+    await user.should_see("Pause at a safe point")
+    detail = gateway.run(run_id)
+    assert detail is not None
+    assert detail.summary.state is RunState.RUNNING
+
+
+async def test_take_over_a_waiting_step(user: User, gateway: DemoGateway) -> None:
+    await user.open("/runs/run-demo-1")
+    user.find(kind=ui.button, content="Take over").click()
+    assert any("took over" in e.text for e in gateway.audit("run-demo-1"))
+
+
+async def test_input_refused_then_accepted(user: User, gateway: DemoGateway) -> None:
+    await user.open("/inputs/inp-demo-1")
+    user.find("Submit").click()
+    await user.should_see("Demo value: required")
+    user.find(marker="ask-inp-demo-1-demo_value").type("2")
+    user.find(marker="ask-inp-demo-1-demo_choice-demo-option-a").click()
+    user.find(marker="ask-inp-demo-1-engineer").type("eng")
+    user.find("Submit").click()
+    await user.should_see("Pause at a safe point")
+    assert gateway.input_request("inp-demo-1") is None
+
+
+async def test_sign_off_screen(user: User, gateway: DemoGateway) -> None:
+    await user.open("/runs/run-demo-1/sign-off")
+    await user.should_see("Nothing waits on you")
+    view = gateway.approval("apr-demo-1")
+    assert view is not None
+    gateway.answer_approval("apr-demo-1", shown_sha256=view.shown_sha256, approve=True, reason="", engineer="eng")
+    await user.open("/runs/run-demo-1/sign-off")
+    user.find("Engineer").type("eng")
+    user.find(kind=ui.button, content="Sign off").click()
+    await user.should_see("Pause at a safe point")
+    detail = gateway.run("run-demo-1")
+    assert detail is not None
+    assert not detail.awaiting_sign_off
+
+
+async def test_sign_off_unknown_run(user: User) -> None:
+    await user.open("/runs/nope/sign-off")
+    await user.should_see("No such run")
+
+
+async def test_unknown_approval_and_input(user: User) -> None:
+    await user.open("/approvals/nope")
+    await user.should_see("No open approval with this id")
+    await user.open("/inputs/nope")
+    await user.should_see("No open input request with this id")
+
+
+async def test_home_with_nothing_pending(user: User, gateway: DemoGateway) -> None:
+    view = gateway.approval("apr-demo-1")
+    assert view is not None
+    gateway.answer_approval("apr-demo-1", shown_sha256=view.shown_sha256, approve=False, reason="demo", engineer="e")
+    gateway.answer_input(
+        "inp-demo-1",
+        {"demo_value": "1", "demo_choice": "demo-option-b"},
+        "e",
+        shown_sha256=_input_hash(gateway, "inp-demo-1"),
+    )
+    gateway.sign_off(
+        "run-demo-2",
+        "e",
+        {"c2": "demo reason", "c3": "demo reason"},
+        shown_sha256=_sign_off_hash(gateway, "run-demo-2"),
+    )
+    gateway.answer_reconcile("run-demo-5", "s5", applied=True, engineer="e")
+    await user.open("/")
+    await user.should_see("Nothing waits on you")
+
+
+async def test_switch_to_arabic(user: User, ctx: UiContext) -> None:
+    await user.open("/")
+    user.find(ui.toggle).elements.pop().value = "ar"
+    assert ctx.lang == "ar"
+
+
+async def test_audit_filter_and_csv_export(user: User) -> None:
+    await user.open("/audit")
+    user.find(kind=ui.button, content="Isolated footing design (demo)").click()
+    await _settle()  # a refresh runs on the event loop after the click
+    assert {row["run"] for table in user.find(ui.table).elements for row in table.rows} == {"run-demo-3"}
+    assert "is-active" in {
+        c for e in user.find(kind=ui.button, content="Isolated footing design (demo)").elements for c in e.classes
+    }
+    user.find(kind=ui.button, content="Export CSV").click()
+    response = await user.download.next()
+    lines = response.text.splitlines()
+    assert lines[0] == "at,run_id,source,kind,text"
+    assert all(",run-demo-3," in line for line in lines[1:])
+
+
+async def test_run_view_states(user: User, gateway: DemoGateway) -> None:
+    await user.open("/runs/run-demo-1")
+    await user.should_see("The run waits on your decision to go on")
+    await user.should_see("3 of 7 steps")
+    await user.should_see("demo: a warning from the dry run")
+    await user.open("/runs/run-demo-3")
+    await user.should_see("A step stopped with an error: retry it or take its decision over")
+    await user.should_not_see("Pause at a safe point")  # a failed run has no controls
+    await user.open("/runs/run-demo-2")
+    await user.should_see("5 of 5 steps")
+    await user.should_not_see("Retry step")
+
+
+async def test_cancel_from_the_screen(user: User, gateway: DemoGateway, start: Callable[..., str]) -> None:
+    run_id = start(gateway, PermissionMode.TRIAL)
+    await user.open(f"/runs/{run_id}")
+    user.find(kind=ui.button, content="Cancel").click()
+    await user.should_see("Cancelled")
+    await user.should_not_see("Pause at a safe point")
+    detail = gateway.run(run_id)
+    assert detail is not None
+    assert detail.summary.state is RunState.CANCELLED
+
+
+async def test_paused_run_says_so(user: User, gateway: DemoGateway, start: Callable[..., str]) -> None:
+    run_id = start(gateway, PermissionMode.TRIAL)
+    gateway.request_stop(run_id, StopMode.PAUSE)
+    await user.open(f"/runs/{run_id}")
+    await user.should_see("The run is paused at a safe point")
+
+
+async def test_sidebar_waiting_list_active_item_and_servers(user: User) -> None:
+    await user.open("/audit")
+    await user.should_see("Open requests: 2")  # the waiting run, in the sidebar
+    await user.should_see(marker="top-server-etabs-mcp")
+    assert "is-active" in _classes(user, marker="nav-/audit")
+    assert "is-active" not in _classes(user, marker="nav-/")
+    user.find(marker="session-run-demo-1").click()
+    await user.should_see("The run waits on your decision to go on")
+    assert "is-active" in _classes(user, marker="session-run-demo-1")
+    assert "is-active" not in _classes(user, marker="nav-/audit")
+
+
+async def test_theme_switch_changes_the_mode(user: User, ctx: UiContext) -> None:
+    await user.open("/")
+    assert ctx.dark
+    user.find(kind=ui.switch, content="Dark mode").elements.pop().value = False
+    assert not ctx.dark
+
+
+async def test_home_pending_card_opens_the_input(user: User) -> None:
+    await user.open("/")
+    await user.should_see("Runs and what waits on your decision")
+    user.find(kind=ui.button, content="Open input request").click()
+    await user.should_see("The design basis does not name this value.")
+
+
+async def test_states_are_dot_plus_word(user: User) -> None:
+    await user.open("/runs/run-demo-3")
+    pills = _badge_classes(user, "Failed")
+    assert any("eng-badge" in classes and "is-failed" in classes for classes in pills)
