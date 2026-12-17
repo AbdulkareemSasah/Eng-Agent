@@ -569,13 +569,22 @@ def test_wait_converts_seconds_to_milliseconds(
 def test_wait_returns_the_exit_code_and_raises_on_failure(
     tmp_path: Path, pipes: list[int], kernel32: _FakeKernel32
 ) -> None:
-    launcher = _launcher(kernel32)
-    process = launcher.start(_spec(tmp_path))
+    # The exit code is kept after a successful wait (49805946), so a failed wait needs a fresh process.
+    kernel32.wait_result = WAIT_FAILED
+    process = _launcher(kernel32).start(_spec(tmp_path))
     try:
-        assert process.wait(1) == 7
-        kernel32.wait_result = WAIT_FAILED
         with pytest.raises(OSError, match="WaitForSingleObject"):
             process.wait(1)
+    finally:
+        process.close()
+    kernel32.wait_result = WAIT_OBJECT_0
+    process = _launcher(kernel32).start(_spec(tmp_path))
+    try:
+        assert process.wait(1) == 7
+        waits = len(kernel32.waits)
+        kernel32.wait_result = WAIT_FAILED
+        assert process.wait(1) == 7  # the exit code is kept, with no second kernel wait
+        assert len(kernel32.waits) == waits
     finally:
         process.close()
 

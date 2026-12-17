@@ -145,6 +145,26 @@ def read_ledger(root: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def _expected_tools(reference: list[dict[str, Any]], crash: Crash) -> list[str]:
+    """The resumed ledger's tool sequence for `crash` over the uninterrupted `reference` ledger.
+
+    Spec 0001 4.5.1 step 7: a read in flight is rerun (a worker that died after the read's ledger
+    entry was written but before its step completed causes exactly one rerun of that read on
+    resume); a write in flight is reconciled, never repeated. So exactly one extra copy of call
+    `crash.call` is expected, inserted right after it, if and only if the crash is `after_effect`
+    and that reference entry is a read. Every other crash leaves the sequence unchanged.
+    """
+    tools = [entry["tool"] for entry in reference]
+    if (
+        crash.point == "after_effect"
+        and crash.call is not None
+        and 1 <= crash.call <= len(reference)
+        and reference[crash.call - 1].get("effect") == "read"
+    ):
+        tools.insert(crash.call, tools[crash.call - 1])
+    return tools
+
+
 class AnswerHost(FakeHost):
     """The footing fake hosts with answers by (tool, call number) and a ledger file across processes.
 
@@ -841,6 +861,42 @@ def resume_bundle(root: Path, out: Path) -> None:
     out.write_text(json.dumps(bundle), encoding="utf-8")
 
 
+def test_expected_tools_allows_only_one_rerun_of_a_cut_read() -> None:
+    """Negative controls for `_expected_tools`: only the cut read, rerun exactly once, is allowed."""
+    reference: list[dict[str, Any]] = [
+        {"tool": "read_a", "effect": "read"},
+        {"tool": "read_b", "effect": "read"},
+        {"tool": "write_a", "effect": "write"},
+        {"tool": "read_c", "effect": "read"},
+        {"tool": "write_b", "effect": "write"},
+    ]
+    tools = [entry["tool"] for entry in reference]
+
+    # A read cut `after_effect` at call 2: exactly one rerun of that read, and no more.
+    read_cut = Crash("after_effect", call=2)
+    expected_read = ["read_a", "read_b", "read_b", "write_a", "read_c", "write_b"]
+    assert _expected_tools(reference, read_cut) == expected_read
+    twice_rerun = ["read_a", "read_b", "read_b", "read_b", "write_a", "read_c", "write_b"]
+    assert _expected_tools(reference, read_cut) != twice_rerun
+
+    # A write cut `after_effect` at call 3: unchanged, so a repeated write still fails.
+    write_cut = Crash("after_effect", call=3)
+    assert _expected_tools(reference, write_cut) == tools
+    repeated_write = ["read_a", "read_b", "write_a", "write_a", "read_c", "write_b"]
+    assert _expected_tools(reference, write_cut) != repeated_write
+
+    # A read that was not the cut call repeated is not allowed, whichever cut it was.
+    assert _expected_tools(reference, write_cut) != expected_read
+    other_read_rerun = ["read_a", "read_b", "read_b", "write_a", "read_c", "read_c", "write_b"]
+    assert _expected_tools(reference, read_cut) != other_read_rerun
+    earlier_read_rerun = ["read_a", "read_a", "read_b", "read_b", "write_a", "read_c", "write_b"]
+    assert _expected_tools(reference, read_cut) != earlier_read_rerun
+
+    # Every other cut point at a read leaves the reference sequence unchanged.
+    for point in ("before_started", "after_started", "after_completed"):
+        assert _expected_tools(reference, Crash(point, call=2)) == tools
+
+
 def test_crash_matrix(tmp_path: Path) -> None:
     """AC32: killed at every step (SAFE stage included), resumed with the same answers: the same schedule."""
     base = tmp_path / "uninterrupted"
@@ -850,7 +906,8 @@ def test_crash_matrix(tmp_path: Path) -> None:
     expected = projection(reference_case, reference)
     _, _, identities = _journal(base)
     writes = _writes(base)
-    tool_sequence = [e["tool"] for e in read_ledger(base)]
+    reference_ledger = read_ledger(base)
+    tool_sequence = [e["tool"] for e in reference_ledger]
     assert any(name.startswith("safe_") for name in tool_sequence), "the SAFE stage did not run"
 
     cases = _matrix(base)
@@ -877,7 +934,7 @@ def test_crash_matrix(tmp_path: Path) -> None:
             assert bundle["projection"] == expected, key
             assert {tuple(s) for s in bundle["identities"]} == identities, key
             assert [tuple(w) for w in bundle["writes"]] == writes, key
-            assert bundle["tools"] == tool_sequence, key
+            assert bundle["tools"] == _expected_tools(reference_ledger, crash), key
         except Exception as failed:
             return key, f"{type(failed).__name__}: {failed}"
         return key, None
@@ -960,7 +1017,7 @@ def test_safe_stage_cuts_180_and_193_resume(tmp_path: Path) -> None:
     expected = projection(reference_case, reference)
     _, events, identities = _journal(base)
     writes = _writes(base)
-    tool_sequence = [e["tool"] for e in read_ledger(base)]
+    reference_ledger = read_ledger(base)
     cases = _matrix(base)
     by_seq = {event.seq: event for event in events}
     assert by_seq[180].path is not None
@@ -998,7 +1055,7 @@ def test_safe_stage_cuts_180_and_193_resume(tmp_path: Path) -> None:
         assert bundle["projection"] == expected, crash
         assert {tuple(s) for s in bundle["identities"]} == identities, crash
         assert [tuple(w) for w in bundle["writes"]] == writes, crash
-        assert bundle["tools"] == tool_sequence, crash
+        assert bundle["tools"] == _expected_tools(reference_ledger, crash), crash
 
 
 def test_external_edit_of_working_copy_escalates(tmp_path: Path) -> None:
