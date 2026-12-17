@@ -99,7 +99,7 @@ class JournalReader:
             raise JournalIntegrityError(f"journal cannot be opened: {exc}") from exc
         try:
             self.events()
-        except JournalIntegrityError:
+        except BaseException:  # any failure: free the file at once (a starting engine may rename it), re-raise as is
             self._conn.close()
             raise
 

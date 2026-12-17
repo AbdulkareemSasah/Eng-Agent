@@ -9,6 +9,7 @@ only because `cli/__init__.py` imports `_run.py`, which calls it: a module outsi
 
 import asyncio
 import re
+import sqlite3
 import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing, suppress
@@ -41,7 +42,7 @@ from eng_harness.basis import (
 )
 from eng_harness.block import Registry, WorkflowDef
 from eng_harness.cli._config import HarnessConfig
-from eng_harness.cli._control import FileRunControl, StopOrigin, remove_stop, write_stop
+from eng_harness.cli._control import FileRunControl, StopOrigin, StopRequest, read_stop, remove_stop, write_stop
 from eng_harness.cli._options import _unwrap
 from eng_harness.cli._wiring import (
     EngineFactory,
@@ -53,7 +54,7 @@ from eng_harness.cli._wiring import (
 )
 from eng_harness.decisions.types import DecisionPolicy
 from eng_harness.engine import PermissionMode, RunOutcome, RunRequest
-from eng_harness.journal import JournalReader
+from eng_harness.journal import JournalIntegrityError, JournalReader, RunView
 from eng_harness.journal import _events as ev
 from eng_harness.ports import ApprovalPort, DecisionPort, InputPort, ProgressSink, RunClass
 from eng_harness.providers import ProvidersConfig
@@ -76,6 +77,7 @@ if TYPE_CHECKING:
 _RUN_ID = re.compile(r"^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$")
 _NO_BASIS = "res_" + "0" * 26  # the basis_ref of a workflow that declares no required basis field (spec Q23, interim)
 _POLL_INTERVAL_S = 0.05
+_REPORT_FILE = Path("report") / "report.html"  # in the run folder: written by `finish`, named by `report_path`
 
 
 class RefusalKind(StrEnum):
@@ -644,6 +646,90 @@ def check_start(services: RunServices, config: HarnessConfig, workspace: Workspa
             raise RunRefusedError(RefusalKind.REFUSED, "calcs refused for a production run: " + "; ".join(lines))
 
 
+@dataclass(frozen=True)
+class RunListing:
+    """One run folder of the workspace: its folded state, or why its journal cannot be read.
+
+    Attributes:
+        run_id: The folder name, a valid run id.
+        view: The journal's `RunView` (status, workflow, times, open request ids), or `None` when it cannot be read.
+        error: The journal integrity message when `view` is `None`.
+    """
+
+    run_id: str
+    view: RunView | None = None
+    error: str | None = None
+
+
+def run_folder(workspace: Workspace, run_id: str) -> Path:
+    """The folder of a run that has a journal (where a caller may copy a file it attaches to a request).
+
+    Raises:
+        RunRefusedError: NOT_FOUND when `run_id` is not a valid run id or has no journal.
+    """
+    return _existing_run_dir(workspace, run_id)
+
+
+def report_path(workspace: Workspace, run_id: str) -> Path:
+    """Where `finish` writes the run's report (`<run>/report/report.html`), whether or not the file exists yet.
+
+    The report is written when a `start_run`, `resume_run` or `finish` asked for it and it could be built; a caller
+    checks `exists()` before reading it.
+
+    Raises:
+        RunRefusedError: NOT_FOUND when `run_id` is not a valid run id or has no journal, as `run_folder`.
+    """
+    return _existing_run_dir(workspace, run_id) / _REPORT_FILE
+
+
+def list_runs(workspace: Workspace, *, limit: int | None = None) -> list[RunListing]:
+    """The workspace's runs, newest first (by start time, then id), as `eng-harness status` lists them.
+
+    Folders that are not run ids or hold no journal are left out. A journal that cannot be read (it fails
+    verification, its schema is not written yet, it is locked, or it changes while it is read) is listed last with its
+    error, and the other runs are still listed. `limit` keeps the first entries.
+    """
+    runs_dir = workspace.root / "runs"
+    rows: list[tuple[str, RunListing]] = []
+    if runs_dir.is_dir():
+        for folder in runs_dir.iterdir():
+            if not (folder.is_dir() and is_valid_run_id(folder.name) and (folder / "journal.sqlite").is_file()):
+                continue
+            try:
+                with closing(JournalReader(folder)) as reader:
+                    view = reader.run()
+            except JournalIntegrityError as error:
+                rows.append(("", RunListing(folder.name, error=error.message)))
+                continue
+            except (sqlite3.Error, OSError) as error:  # a run starting or ending while the list is read
+                rows.append(("", RunListing(folder.name, error=f"journal cannot be read: {error}")))
+                continue
+            rows.append((view.started_at, RunListing(folder.name, view=view)))
+    rows.sort(key=lambda row: (row[0], row[1].run_id), reverse=True)
+    listed = [row[1] for row in rows]
+    return listed if limit is None else listed[:limit]
+
+
+def open_journal(workspace: Workspace, run_id: str) -> JournalReader:
+    """A verified, read-only reader of the run's journal: steps, requests, decisions, events; close it after use.
+
+    Raises:
+        RunRefusedError: NOT_FOUND for no such run.
+        JournalIntegrityError: the journal fails verification.
+    """
+    return JournalReader(run_folder(workspace, run_id))
+
+
+def read_stop_request(workspace: Workspace, run_id: str) -> StopRequest | None:
+    """The run's pending stop request (`stop.json`: when and by whom), or `None` when there is none.
+
+    Raises:
+        RunRefusedError: NOT_FOUND for no such run.
+        ValueError: the stop file is damaged.
+    """
+    return read_stop(run_folder(workspace, run_id))
+
+
 def _model_files(model: BaseModel, *, check: bool) -> tuple[dict[str, Path], bool]:
     """The model files of the input (base name to path) and its `visible_host` (spec 4.2.2 step 2).
 
@@ -778,7 +864,7 @@ def _write_report(
     warn: Callable[[str], None] | None,
 ) -> Path | None:  # fmt: skip
     """`<run>/report/report.html`; a report that cannot be built is a warning, never a change of the exit code."""
-    path = run_dir / "report" / "report.html"
+    path = run_dir / _REPORT_FILE
     try:
         write_report(build_report(reader, store, release_marks(config), services.clock, __version__), path)
     except (ReportError, ContractError) as error:
@@ -801,6 +887,7 @@ __all__ = [
     "PendingRequest",
     "RefusalKind",
     "RequestState",
+    "RunListing",
     "RunPlan",
     "RunProgress",
     "RunRefusedError",
@@ -815,14 +902,19 @@ __all__ = [
     "interface_run_settings",
     "is_running",
     "is_valid_run_id",
+    "list_runs",
     "load_providers",
     "model_file_fields",
     "new_run_id",
+    "open_journal",
     "open_store",
     "plan_resume",
     "plan_start",
+    "read_stop_request",
+    "report_path",
     "request_stop",
     "resume_run",
+    "run_folder",
     "start_run",
     "wait_stopped",
     "workflow_for_start",
