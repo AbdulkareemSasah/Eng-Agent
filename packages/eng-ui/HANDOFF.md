@@ -697,6 +697,10 @@ Lane 15 choices (projects and setup):
   workflows and the engine send (ask and approval titles, questions, field, option and decision-state names), read
   from their source; only what is shown changes, never an answer value. `test_every_shipped_request_text_has_its_arabic`
   fails when a workflow adds an untranslated title, option or state name.
+- Lane 22, spreadsheets without an extra: XLSX and XLSM are read by `agent/_xlsx.py` on the standard library
+  (summary: sheets, used range, row and column counts, header; parts: a sheet, a range or rows; a formula shows its
+  cached value with the formula beside). A part declaring a DOCTYPE or entity is refused; each part is capped at
+  30 MB uncompressed and a read at 20,000 cells. `openpyxl` is dropped (ADR-0011 amended); `files` holds `pypdf`.
 
 Lane 15, Arabic terms (one Arabic term per concept across every screen; the owner may change any of them):
 
