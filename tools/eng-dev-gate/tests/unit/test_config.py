@@ -22,7 +22,7 @@ from eng_dev_gate.config import (
 from eng_dev_gate.globs import matches_any
 from eng_dev_gate.report import Finding, Severity
 from eng_dev_gate.toolrun import ToolResult
-from eng_dev_gate.workspace import Member
+from eng_dev_gate.workspace import Member, discover_members
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -43,6 +43,7 @@ def test_floors() -> None:
     """AC48: thresholds below the floor of the profile are CF002; the floors are those of spec 4.12."""
     assert {p: (f.line, f.branch) for p, f in FLOORS.items()} == {
         "contract": (95, 90), "server": (85, 75), "codes": (95, 90), "harness": (85, 75), "tool": (95, 90),
+        "product": (85, 75),
     }  # fmt: skip
     assert _codes(parse_package_config(_table())) == []
     low_line = check_floors(parse_package_config(_table(coverage_line=94)), "pyproject.toml")
@@ -54,6 +55,48 @@ def test_floors() -> None:
     assert _codes(parse_package_config(_table(**server, coverage_line=84, coverage_branch=75))) == ["CF002"]
     harness = {"profile": "harness", "layer": 4, "coverage_line": 85, "coverage_branch": 75}
     assert _codes(parse_package_config(_table(**harness))) == []
+
+
+def test_product_profile() -> None:
+    """Spec 4.10/Q9: the product floor is line 85, branch 75, mutation not required unless R1/R2 modules."""
+    product = {"profile": "product", "layer": "product", "coverage_line": 85, "coverage_branch": 75}
+    assert _codes(parse_package_config(_table(**product))) == []
+    assert _codes(parse_package_config(_table(**{**product, "coverage_line": 84}))) == ["CF002"]
+    with pytest.raises(ConfigError) as caught:
+        parse_package_config(_table(**{**product, "layer": 4}))
+    assert caught.value.code == "CF001"
+    assert FLOORS["product"].mutation_required is False
+    assert _codes(parse_package_config(_table(**product, r1_modules=["src/**"]))) == ["CF002"]
+
+
+def test_existing_profiles_unchanged() -> None:
+    """Adding product changes no existing floor/member except eng-ui, the one product package.
+
+    eng-ui may be absent, still harness, or product; every other member is pinned and none uses product.
+    """
+    assert {p: (f.layer, f.line, f.branch, f.mutation_required) for p, f in FLOORS.items() if p != "product"} == {
+        "contract": (1, 95, 90, True),
+        "server": (2, 85, 75, False),
+        "codes": (3, 95, 90, True),
+        "harness": (4, 85, 75, False),
+        "tool": ("tool", 95, 90, False),
+    }
+    expected = {
+        "packages/eng-contract": ("contract", 1),
+        "packages/eng-harness": ("harness", 4),
+        "packages/structural-codes/aci318-14": ("codes", 3),
+        "packages/structural-codes/core": ("codes", 3),
+        "packages/structural-codes/sbc304-2018": ("codes", 3),
+        "tools/eng-dev-gate": ("tool", "tool"),
+    }
+    actual: dict[str, tuple[str, int | str]] = {}
+    for member in discover_members(ROOT):
+        config = load_package_config(member.directory / "pyproject.toml")
+        actual[member.path] = (config.profile, config.layer)
+    # eng-ui is the one product package: may be absent, still harness, or product.
+    ui = actual.pop("packages/eng-ui", None)
+    assert ui in (None, ("harness", 4), ("product", "product"))
+    assert actual == expected
 
 
 def test_mutation_floor() -> None:
