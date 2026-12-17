@@ -18,9 +18,11 @@ safely:
    Windows and POSIX).
 
 Secrets never enter the file. Provider keys go to the system credential store through
-`eng_harness.providers.KeyringCredentialStore` (spec 0009 section 4.4), named by the provider's `key_ref`. Server
-secrets are not supported yet: the harness launches servers with `env` from this file only, so a variable marked
-secret is refused, never written and never logged.
+`eng_harness.providers.KeyringCredentialStore` (spec 0009 section 4.4), named by the provider's `key_ref`. A server
+secret's value goes to the same store under `server/<section>/<variable>`; this file records only its name, in the
+section's `secret_env`, written by `save_server_secret_name` / `remove_server_secret_name`, and the harness reads
+the value back at launch. A section's `tool_fingerprint_pin` (the fingerprint `pin_fingerprint` writes through
+`save_server_fingerprint_pin`) likewise holds only a hash, never a secret.
 
 For v1 this module also writes the release of a decision point from shadow mode (`[decisions.shadow_released.<point>]`,
 basis `owner`, with the engineer's written record) and a point's stricter-only policy override
@@ -33,6 +35,7 @@ Units: none. Errors: `SettingsRefusedError` (invalid result, unsupported value, 
 
 import hashlib
 import os
+import re
 import tomllib
 import uuid
 from collections.abc import Collection, Mapping, Sequence
@@ -93,13 +96,14 @@ def save_server(
     """Add or replace `[servers.<name>]` with `section` (plain `env` only).
 
     Raises:
-        SettingsRefusedError: `secret_env` names a variable (server secrets are not supported yet; the names are not
-            repeated in the message), or the result does not validate.
+        SettingsRefusedError: `secret_env` names a variable (secrets go through `save_server_secret_name` and the
+            credential store; the names are not repeated in the message), or the result does not validate.
         SettingsConflictError: the file changed since `current` was read.
     """
     if secret_env:
         raise SettingsRefusedError(
-            "server secrets are not supported yet: the harness reads server variables from harness.toml only"
+            "server secrets go through save_server_secret_name and the credential store, not through save_server: "
+            "this file records secret variable names only, never their values"
         )
     return _change(current, ("servers", name), dict(section))
 
@@ -118,6 +122,77 @@ def save_server_enabled(current: SettingsFile, name: str, enabled: bool) -> Sett
     if not isinstance(enabled, bool):
         raise SettingsRefusedError("enabled: a true/false switch")
     return _change(current, ("servers", name, "enabled"), None if enabled else False)
+
+
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_FINGERPRINT = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _server_section(current: SettingsFile, name: str) -> Mapping[str, Any]:
+    servers = current.data.get("servers")
+    section = servers.get(name) if isinstance(servers, Mapping) else None
+    if not isinstance(section, Mapping):
+        raise SettingsRefusedError(f"there is no server section {name!r}")
+    return section
+
+
+def _secret_names(section: Mapping[str, Any]) -> list[str]:
+    stored = section.get("secret_env")
+    return [item for item in stored if isinstance(item, str)] if isinstance(stored, list | tuple) else []
+
+
+def save_server_secret_name(current: SettingsFile, name: str, variable: str) -> SettingsFile:
+    """Record `variable` in `[servers.<name>] secret_env` (the name only; its value lives in the credential store).
+
+    Raises:
+        SettingsRefusedError: there is no such section, the name is not a variable name, it is already a plain
+            `env` variable of the section, or the result does not validate.
+        SettingsConflictError: the file changed since `current` was read.
+    """
+    section = _server_section(current, name)
+    if not isinstance(variable, str) or not _ENV_NAME.fullmatch(variable):
+        raise SettingsRefusedError(f"{variable!r}: not a valid variable name for a server secret")
+    env = section.get("env")
+    plain = {key.upper() for key in env} if isinstance(env, Mapping) else set()
+    if variable.upper() in plain:
+        raise SettingsRefusedError(
+            f"{variable} is already a plain variable of server {name!r} (in env): "
+            "a variable is either plain or secret, never both"
+        )
+    names = _secret_names(section)
+    if variable not in names:
+        names.append(variable)
+    return _change(current, ("servers", name, "secret_env"), names)
+
+
+def remove_server_secret_name(current: SettingsFile, name: str, variable: str) -> SettingsFile:
+    """Remove `variable` from `[servers.<name>] secret_env` (the stored value is deleted through the store).
+
+    Raises:
+        SettingsRefusedError: there is no such section, the variable is not one of its secret names, or the
+            result does not validate.
+        SettingsConflictError: the file changed since `current` was read.
+    """
+    section = _server_section(current, name)
+    names = _secret_names(section)
+    if variable not in names:
+        raise SettingsRefusedError(f"{variable!r} is not a secret variable of server {name!r}")
+    kept = [item for item in names if item != variable]
+    return _change(current, ("servers", name, "secret_env"), kept or None)
+
+
+def save_server_fingerprint_pin(current: SettingsFile, name: str, fingerprint: str) -> SettingsFile:
+    """Write `tool_fingerprint_pin` on `[servers.<name>]`: the fingerprint its live tool list was read with.
+
+    Raises:
+        SettingsRefusedError: there is no such section, the fingerprint is not a SHA-256 hex digest, or the
+            result does not validate.
+        SettingsConflictError: the file changed since `current` was read.
+    """
+    _server_section(current, name)
+    if not isinstance(fingerprint, str) or not _FINGERPRINT.fullmatch(fingerprint):
+        raise SettingsRefusedError("tool_fingerprint_pin: a SHA-256 hex digest (64 lower-case hex characters)")
+    return _change(current, ("servers", name, "tool_fingerprint_pin"), fingerprint)
 
 
 _ARGS_TOOLSETS = ("etabs-mcp", "safe-mcp", "sap2000-mcp")  # their sections carry `--toolsets` in `args`
@@ -501,6 +576,7 @@ __all__ = [
     "read_settings",
     "remove_provider",
     "remove_server",
+    "remove_server_secret_name",
     "remove_shadow_release",
     "save_default_mode",
     "save_engineer",
@@ -510,6 +586,8 @@ __all__ = [
     "save_provider",
     "save_server",
     "save_server_enabled",
+    "save_server_fingerprint_pin",
+    "save_server_secret_name",
     "save_server_toolsets",
     "save_shadow_release",
 ]

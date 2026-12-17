@@ -43,6 +43,21 @@ def test_list_workflows_of_the_production_registry() -> None:
     assert all(w.version >= 1 and w.description for w in listed)
 
 
+def test_each_shipped_workflow_and_the_kit_list_their_title_and_purpose_in_both_languages() -> None:
+    """Lane 22 (decided for v1): the New run screen's titles and one-line purposes, declared in English and Arabic
+    beside the workflows and copied by list_workflows; the Arabic uses the glossary's terms (no اعتماد, no مودل)."""
+    from eng_harness import testing
+
+    listed = [*runs.list_workflows(runs.production_services()), *runs.list_workflows(testing.kit_services())]
+    names = {flow.name for flow in listed}
+    assert {"model_edit_cycle", "column_design", "column_revit_update", "isolated_footing_design"} <= names
+    assert testing.KIT_WORKFLOW in names
+    for flow in listed:
+        texts = (flow.title_en, flow.title_ar, flow.purpose_en, flow.purpose_ar)
+        assert all(text.strip() for text in texts), flow.name
+        assert not any(word in flow.title_ar + flow.purpose_ar for word in ("اعتماد", "مودل", "سيرفر")), flow.name
+
+
 def test_list_workflows_without_a_registry_is_refused(tmp_path: Path) -> None:
     with pytest.raises(runs.RunRefusedError) as refused:
         runs.list_workflows(Rig(tmp_path).deps(workflow_registry=None))

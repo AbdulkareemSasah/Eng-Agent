@@ -354,9 +354,12 @@ class DemoSystem:
 
     def _view(self, entry: ServerEntry) -> ServerEntry:
         found = catalog(entry.name) if entry.name in OWNER_SERVERS else None
+        names = tuple(sorted(self._secrets.get(entry.name, set())))
         return replace(
             entry,
-            secret_env=tuple(sorted(self._secrets.get(entry.name, set()))),
+            secret_env=names,
+            secrets_stored=names,  # the demo keeps each name only in memory; a listed name is a stored value
+            packaged_fingerprint=fingerprint(catalog_tools(entry.name, entry.toolsets)) if found else "",
             toolset_counts=tuple((t, found.count(t)) for t in found.toolsets) if found else (),
             catalog_commit=found.commit if found else "",
         )

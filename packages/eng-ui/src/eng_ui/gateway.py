@@ -460,6 +460,8 @@ class ServerEntry:
     tools: tuple[ServerTool, ...] = ()
     fingerprint: str = ""  # of the tool list the last test read
     pinned_fingerprint: str = ""  # what the profile pins; a run refuses a server whose fingerprint differs
+    packaged_fingerprint: str = ""  # the packaged allowlist/profile fingerprint, for the Details comparison
+    secrets_stored: tuple[str, ...] = ()  # secret_env names whose value is in the credential store (never the value)
     # every toolset the server offers with its tool count, enabled or not (empty when the server does not group tools)
     toolset_counts: tuple[tuple[str, int], ...] = ()
     catalog_commit: str = ""  # the server repository commit the toolset catalog comes from (demo data)

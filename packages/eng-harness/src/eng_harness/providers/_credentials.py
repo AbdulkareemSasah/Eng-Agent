@@ -22,7 +22,9 @@ DEFAULT_ALLOWED_BACKENDS = frozenset(
     }
 )
 SERVICE_NAME = "eng-harness"  # spec 0009 section 4.4
-_KEY_REF = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+# Provider `key_ref`s keep spec 0009's short shape (the providers model refuses wider ones in `harness.toml`);
+# the store also accepts the longer slash-separated names a server secret is stored under (below).
+_KEY_REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]*(?:/[A-Za-z0-9][A-Za-z0-9_.\-]*)*$")
 _CHAINED_BACKENDS = frozenset({"keyring.backends.chainer.ChainerBackend"})
 
 
@@ -59,8 +61,13 @@ def _resolve_backend(allowed: frozenset[str]) -> keyring.backend.KeyringBackend:
     return backend
 
 
+def server_secret_key_ref(section: str, variable: str) -> str:
+    """The credential-store name of one server secret: ``server/<section>/<variable>`` (its value never in a file)."""
+    return f"server/{section}/{variable}"
+
+
 def _validate_key_ref(key_ref: str) -> None:
-    if not _KEY_REF.fullmatch(key_ref):
+    if not _KEY_REF.fullmatch(key_ref) or ".." in key_ref.split("/") or len(key_ref) > 255:
         raise ValueError(f"key_ref: {key_ref!r} must match {_KEY_REF.pattern}")
 
 
