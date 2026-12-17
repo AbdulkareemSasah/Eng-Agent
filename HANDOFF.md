@@ -148,6 +148,11 @@ Notes:
   checkout and changes one line of the owner's `harness.toml`, the dxf-mcp section's `build`:
   `server_commit = "c6d944db4918293f1da83169eef7a232e31f9b73"`. `uv_lock_sha256` and `version` stay the same
   (`uv.lock` and `pyproject.toml` are unchanged since `2811d765`), and the tool fingerprint is unchanged.
+- Windows job policy J1 live check (decided by the coordinator under the owner's delegation of 2026-12-17; the owner
+  may reverse it): servers keep the SERVER job policy (ADR-0030 decision 8), so an ETABS started by the server survives
+  a harness crash. On the owner's machine, kill the harness mid-run with a server-launched ETABS open, resume, and
+  record whether the new server attaches to it, starts a second ETABS, or finds the working copy locked; also whether
+  reopening a restored `.EDB` alone (without its side files) gives a consistent model (R2 option A, lane 7m).
 - Not run in the build container, owner items: `uv audit --locked` (api.osv.dev is outside AGENTS.md section 9) and the
   Windows CI job; every live host step in LOCAL-TESTING.md.
 
