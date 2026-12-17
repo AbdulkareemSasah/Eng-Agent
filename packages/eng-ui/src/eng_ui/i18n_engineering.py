@@ -87,8 +87,8 @@ ENGINEERING_LABELS: dict[str, dict[Lang, str]] = {
     "eng.col.run": _l("التشغيل", "Run"),
     # ---- statuses -----------------------------------------------------------------------------------------------
     "cstatus.absent": _l("لم يعطه المحرك", "not given by the harness"),
-    "cstatus.pass": _l("ناجح", "Pass"),
-    "cstatus.fail": _l("راسب", "Fail"),
+    "cstatus.pass": _l("يحقق", "Pass"),
+    "cstatus.fail": _l("لا يحقق", "Fail"),
     "cstatus.not_applicable": _l("لا ينطبق", "Not applicable"),
     "cstatus.needs_engineer": _l("يحتاج المهندس", "Needs the engineer"),
     "cstatus.error": _l("خطأ", "Error"),
@@ -106,13 +106,13 @@ ENGINEERING_LABELS: dict[str, dict[Lang, str]] = {
     "eng.changes.by_engineer": _l("بواسطة المهندس", "By the engineer"),
     "eng.changes.members": _l("عناصر", "Members"),
     "eng.changes.engineer_note": _l(
-        "وُجدت تعديلات في النموذج لم يكتبها الوكيل: راجعها قبل الاعتماد.",
+        "وُجدت تعديلات في النموذج لم يكتبها الوكيل: راجعها قبل التوقيع.",
         "The model holds edits the agent did not write: review them before signing off.",
     ),
     "eng.changes.open_model": _l("عرض العناصر المتغيرة في النموذج", "Show the changed members in the model"),
     # ---- results ------------------------------------------------------------------------------------------------
     "eng.results.governing": _l("النسبة الحاكمة", "Governing ratio"),
-    "eng.results.failing": _l("عناصر راسبة", "Failing members"),
+    "eng.results.failing": _l("عناصر لا تحقق", "Failing members"),
     "eng.results.drift": _l("أكبر انجراف / الحد", "Largest drift / limit"),
     "eng.results.members": _l("نسب التصميم لكل عنصر", "Design ratio per member"),
     "eng.results.band": _l(
