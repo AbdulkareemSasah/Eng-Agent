@@ -162,6 +162,10 @@ Notes:
   the model list's own or, when the list gives none, 8192 (`PRESET_REPLY_TOKENS` in eng-ui `screens/providers.py`);
   the field shows it and the engineer can change it. Before, an empty field saved the provider in the decision role,
   which the Anthropic style does not build, and the first conversation fell back to fixed questions.
+- Starting the Revit update from the app (decided for v1 by lane 15; the owner may change it): the conversation asks
+  `column_revit_update` for its Revit file and for the accepted column design it applies (setup keys `second_model_file`
+  and `from_run`). The harness stores the two file records only when the run starts (`StartRequest.ref_files`), and a
+  resume finds the files again by name and sha256 in the project folder.
 - Not run in the build container, owner items: `uv audit --locked` (api.osv.dev is outside AGENTS.md section 9) and the
   Windows CI job; every live host step in LOCAL-TESTING.md.
 

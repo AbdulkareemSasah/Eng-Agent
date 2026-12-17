@@ -838,6 +838,7 @@ class DemoGateway(DemoSystem):
         mode: PermissionMode,
         basis: dict[str, str],
         confirmed: Sequence[str],
+        inputs: Mapping[str, str] | None = None,
     ) -> str:
         sections = self._checked_start(workflow_id, template_id, model_file, basis, confirmed)
         workflow = next(w for w in _WORKFLOWS if w.workflow_id == workflow_id)
@@ -924,6 +925,7 @@ class DemoGateway(DemoSystem):
         mode: PermissionMode,
         basis: dict[str, str],
         confirmed: Sequence[str],
+        inputs: Mapping[str, str] | None = None,
     ) -> str:
         try:
             self._checked_start(workflow_id, template_id, model_file, basis, confirmed)

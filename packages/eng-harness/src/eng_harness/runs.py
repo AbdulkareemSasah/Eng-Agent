@@ -55,6 +55,12 @@ from eng_harness.cli._proposal import (
     project_model_files,
     propose_run_setup,
 )
+from eng_harness.cli._ref_files import (
+    REF_SETUP_KEYS,
+    AcceptedDesign,
+    accepted_column_designs,
+    revit_update_input,
+)
 from eng_harness.cli._runlayer import (
     EngineerPorts,
     PendingRequest,
@@ -104,7 +110,9 @@ from eng_harness.ports import RunClass
 from eng_harness.servers import ConfigError
 
 __all__ = [
+    "REF_SETUP_KEYS",
     "SHADOW_SUGGESTION_LABEL",
+    "AcceptedDesign",
     "ConfigError",
     "ContractError",
     "EngineerPorts",
@@ -134,6 +142,7 @@ __all__ = [
     "StopRequest",
     "TemplateListing",
     "WorkflowListing",
+    "accepted_column_designs",
     "check_start",
     "clear_stop",
     "draft_basis",
@@ -163,6 +172,7 @@ __all__ = [
     "request_stop",
     "resolve_config_path",
     "resume_run",
+    "revit_update_input",
     "run_folder",
     "start_run",
     "step_title",
