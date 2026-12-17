@@ -19,6 +19,8 @@ class UiContext:
     # The native window's file dialog (None in the browser, where the path is typed); returns the chosen path.
     pick_file: Callable[[], Awaitable[str | None]] | None = None
     next_workflow: str = ""  # the workflow the catalog asked the run setup to open with
+    next_model: str = ""  # the model file Home asked the run setup to open with, read and cleared there
+    current_path: str = ""  # the page this window is on, set by the app shell as it routes
     next_server: tuple[str, str] = (
         "",
         "",

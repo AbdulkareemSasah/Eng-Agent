@@ -196,6 +196,18 @@ the owner may reverse it.
 
 ## Decided for v1, owner may change
 
+- Layout (owner's order of 2026-12-17, like the agent desktop apps): the side bar holds New run, Home, Projects,
+  Results, the runs (waiting ones first) and one Settings entry; everything that configures is a section of Settings
+  (`_SETTINGS` in `app.py`, a section the gateway refuses as not linked is not listed); anything about one run is
+  inside the run. The app opens on the run waiting on the engineer, else the latest run. A new screen follows the
+  same rule; the side bar grows only by the owner's choice.
+- Decision points in the first real runs: the engineer answers them. No model can answer a decision point yet (the
+  decision role's wire format is not built for any provider style, gap J-G1), and the app says so on the Decision
+  models page and at the decision point instead of showing a role that looks ready. Decided by the coordinator.
+- The decision role's wire format, next (lane 22, after step titles): over the OpenAI-compatible style, one JSON
+  answer with the choice and the reason, validated against the point's options and refused in words when malformed;
+  a model answering through it runs in shadow only until the owner releases the point. Decided by the coordinator.
+
 - Retry a failed step: the run resumes from its journal (`runs.resume_run`) and the engine decides what reruns; an
   ended run (completed or failed) is refused in words, since the harness reruns nothing there. Agreed with lane 22;
   the harness has no per-step retry call.
