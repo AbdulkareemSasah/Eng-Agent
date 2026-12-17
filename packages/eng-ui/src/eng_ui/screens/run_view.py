@@ -143,23 +143,6 @@ def _thought(ctx: UiContext, thought: Thought) -> None:
                 text.classes("eng-muted")
 
 
-def _requests(ctx: UiContext, detail: RunDetail) -> None:
-    """Buttons that open what waits on the engineer; the first one is the primary action."""
-    targets = [
-        *((ctx.tr("run.open_approval"), f"/approvals/{r}") for r in detail.approvals),
-        *((ctx.tr("run.open_input"), f"/inputs/{r}") for r in detail.inputs),
-    ]
-    if detail.awaiting_sign_off:
-        targets.append((ctx.tr("run.sign_off"), f"/runs/{detail.summary.run_id}/sign-off"))
-    for i, (label, path) in enumerate(targets):
-        button(
-            label,
-            kind="primary" if i == 0 else "secondary",
-            small=True,
-            on_click=go(path),
-        )
-
-
 def _waiting_cards(ctx: UiContext, detail: RunDetail, refresh: Callable[[], object]) -> None:
     """What waits on the engineer, at the top of Overview: a data request keeps its own form here; an approval or
     the sign-off shows its essentials and a secondary button to its page (the routes stay; the header's first
@@ -405,9 +388,7 @@ def run_view(ctx: UiContext, run_id: str) -> None:
 
             if s.state is RunState.WAITING:
                 key = "run.waiting_note" if detail.approvals or detail.inputs else "run.sign_off_note"
-                with note(ctx.tr(key)):
-                    ui.space()
-                    _requests(ctx, detail)
+                note(ctx.tr(key))  # the waiting card at the top of Overview holds the button that opens it
             elif s.state is RunState.FAILED:
                 note(ctx.tr("run.failed_note"), kind="error")
             elif s.state is RunState.PAUSED:
