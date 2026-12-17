@@ -749,6 +749,24 @@ class LastRun:
 
 
 @dataclass(frozen=True)
+class AgentReply:
+    """The app's reply to one message, always in this order (owner's order of 2026-12-17): what it understood and
+    did, the result with numbers and units, the sources of every engineering value, what needs the engineer, what it
+    wrote and where (inside <project>/.eng unless he asked), and the next step it proposes. ``proposal`` is set when
+    the message asks for a run of a shipped workflow; ``unread`` names anything not read in full."""
+
+    understood: str
+    result: str = ""
+    sources: tuple[str, ...] = ()
+    needs: tuple[str, ...] = ()
+    wrote: tuple[str, ...] = ()
+    next_step: str = ""
+    proposal: RunProposal | None = None
+    unread: tuple[str, ...] = ()
+    read: tuple[str, ...] = ()  # each file it read and at which level (index, summary, part, full), one line each
+
+
+@dataclass(frozen=True)
 class Capabilities:
     """Which server controls the gateway can honour; the screens offer only these."""
 
@@ -813,6 +831,9 @@ class HarnessGateway(Protocol):
     # the conversation: what a message asks for, and this project's last run settings
     def propose_run(self, text: str, answers: Mapping[str, str]) -> RunProposal: ...
     def last_run(self, workflow_id: str = "") -> LastRun | None: ...
+    def converse(self, conversation_id: str, text: str) -> AgentReply: ...  # the agent's turn (lane 22)
+    # a draft of .eng/drafts put into the project folder as `target`, on the engineer's own action; the path written
+    def deliver(self, draft_name: str, target: str) -> str: ...
     def start_refusal(
         self,
         workflow_id: str,

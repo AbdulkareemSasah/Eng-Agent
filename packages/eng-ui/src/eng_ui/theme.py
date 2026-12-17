@@ -207,6 +207,16 @@ a { color: var(--eng-blue); text-decoration: none; }
 .eng-session:hover, .eng-session.is-active { background: var(--eng-surface-2); }
 .eng-session.is-active { border-inline-end-color: var(--eng-coral); }
 .eng-side-runs { min-height: 0; overflow-y: auto; flex: 1 1 auto; }
+/* the conversation: one reading column of normal width, as the desktop agent apps */
+.eng-thread { max-width: 760px; margin-inline: auto; padding-bottom: 96px; }
+.eng-bubble { background: var(--eng-surface-2); border-radius: 14px; padding: 8px 14px; max-width: 85%;
+  white-space: pre-wrap; }
+.eng-question { border: 1px solid var(--eng-border); border-radius: 12px; padding: 12px 14px; }
+.q-btn.eng-suggestion { background: var(--eng-surface-2); border: 1px solid var(--eng-border); border-radius: 10px;
+  padding: 6px 12px; text-align: start; color: var(--eng-text); }
+.q-btn.eng-suggestion:hover { border-color: var(--eng-coral); }
+.eng-composer { position: sticky; bottom: 0; padding: 12px 0; background: var(--eng-bg); }
+.q-btn.eng-send { color: var(--eng-coral); }
 .eng-session > .q-label, .eng-session .ellipsis { max-width: 100%; }
 .eng-side-runs { overflow-x: hidden; }
 .eng-settings-nav { width: 232px; flex: none; position: sticky; top: 0; padding-inline-end: 12px;
