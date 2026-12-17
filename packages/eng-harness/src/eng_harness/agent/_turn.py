@@ -325,7 +325,8 @@ def _tools(
         return reads.take("summary", path, "summary", f"file {path} summary", made)
 
     def read_part(path: str, part: str) -> str:
-        """One part of a file: 'lines A-B' (text), 'rows A-B' (CSV, row 1 is the first data row), 'layer NAME' (DXF)."""
+        """One part of a file: 'lines A-B' (text), 'rows A-B' (CSV, row 1 is the first data row), 'layer NAME' (DXF),
+        'pages A-B' (PDF), 'sheet NAME', 'sheet NAME range A1:D20' or 'sheet NAME rows A-B' (spreadsheet)."""
         return reads.take(
             "read_part", path, f"part {part}", f"file {path} part {part}", lambda: readers.part(folder, path, part)
         )
