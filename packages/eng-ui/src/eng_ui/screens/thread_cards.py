@@ -22,6 +22,7 @@ from nicegui import ui
 from eng_ui.context import UiContext
 from eng_ui.engineering import CheckStatus, RunEngineering, Verdict
 from eng_ui.gateway import AgentReply, GatewayError, RunDetail, RunState, ServerEntry, StepState, StepView
+from eng_ui.i18n_requests import shown
 from eng_ui.screens._common import (
     STEP_ICONS,
     answering_name,
@@ -388,7 +389,7 @@ def _approval_card(ctx: UiContext, request_id: str, on_done: Callable[[], object
     if lead_in:
         _say(ctx.tr("reply.needs_approval"))
     with _once(ui.column().classes("w-full gap-2 eng-reply-prompt").mark(f"thread-approval-{request_id}"), request_id):
-        ui.label(view.title).classes("eng-reply-title")
+        ui.label(shown(view.title, ctx.lang)).classes("eng-reply-title")
         if view.preview_error:  # what the hash binds could not be shown as checked: no answer is offered here
             note(view.preview_error, kind="error")
             return True

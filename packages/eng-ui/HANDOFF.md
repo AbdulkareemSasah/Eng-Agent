@@ -690,6 +690,10 @@ Lane 15 choices (projects and setup):
   Arabic the activity shows a tool's own name, since the server catalogs describe tools in English only.
 - Lane 22, demo data stays English: it is behind the developer flag and never on a linked owner's screen; the crawl
   covers the linked app only.
+- Lane 22, request cards in Arabic: `eng_ui/i18n_requests.py` holds Arabic for the exact English the shipped
+  workflows and the engine send (ask and approval titles, questions, field, option and decision-state names), read
+  from their source; only what is shown changes, never an answer value. `test_every_shipped_request_text_has_its_arabic`
+  fails when a workflow adds an untranslated title, option or state name.
 
 Lane 15, Arabic terms (one Arabic term per concept across every screen; the owner may change any of them):
 
