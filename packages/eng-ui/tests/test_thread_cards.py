@@ -1,16 +1,15 @@
-"""The run inside the conversation (screens/thread_cards.py), over the demo: each function draws only what the
-gateway gives, answers in place, and links to the run page."""
+"""A run read as the assistant's reply (screens/thread_cards.py), over the demo: each part draws only what the
+gateway gives, answers in place, and links to the full details."""
 
 from collections.abc import AsyncIterator, Callable
 
 import pytest
-from nicegui import ui
 from nicegui.testing.user import User
 from nicegui.testing.user_simulation import user_simulation
 
 from eng_ui.context import UiContext
 from eng_ui.demo import DemoGateway
-from eng_ui.screens.thread_cards import pending_cards, result_messages, run_progress
+from eng_ui.screens.thread_cards import pending_cards, result_messages, run_progress, run_reply
 
 pytestmark = pytest.mark.anyio
 
@@ -39,19 +38,34 @@ async def _thread(gateway: DemoGateway, run_id: str) -> AsyncIterator[User]:
         yield user
 
 
-async def test_progress_line_names_the_step_and_counts_and_opens_to_the_steps(gateway: DemoGateway) -> None:
+async def test_the_activity_is_one_line_that_opens_to_thin_step_lines(gateway: DemoGateway) -> None:
     run_id = _first(gateway, lambda r: bool((d := gateway.run(r)) and d.steps))
     detail = gateway.run(run_id)
     assert detail is not None
+    first = detail.steps[0]
     async for user in _thread(gateway, run_id):
-        await user.should_see(marker=f"thread-progress-{run_id}")
         await user.should_see(marker=f"thread-progress-count-{run_id}")
-        line = user.find(marker=f"thread-progress-{run_id}").elements.pop()
-        assert isinstance(line, ui.expansion)
-        line.value = True
-        first = detail.steps[0]
+        await user.should_not_see(marker=f"thread-step-{run_id}-{first.step_id}")  # collapsed until opened
+        user.find(marker=f"thread-progress-toggle-{run_id}").click()
         await user.should_see(marker=f"thread-step-{run_id}-{first.step_id}")
         await user.should_see(marker=f"thread-open-run-{run_id}")
+
+
+async def test_a_waiting_run_names_the_step_it_stopped_at(gateway: DemoGateway) -> None:
+    run_id = _first(gateway, lambda r: bool((d := gateway.run(r)) and d.approvals))
+    async for user in _thread(gateway, run_id):
+        await user.should_see(marker=f"thread-live-{run_id}")
+        await user.should_see("I need your approval before I write to the model:")
+
+
+async def test_the_whole_reply_says_what_it_runs_first(gateway: DemoGateway) -> None:
+    run_id = _first(gateway, lambda r: bool(gateway.run_engineering(r).verdicts))
+    ctx = UiContext(gateway=gateway, lang="en")
+    async with user_simulation(root=lambda: run_reply(ctx, run_id)) as user:
+        await user.open("/")
+        await user.should_see(marker=f"reply-{run_id}")
+        await user.should_see(marker=f"reply-intro-{run_id}")
+        await user.should_see(marker=f"thread-checks-{run_id}-0")
 
 
 async def test_an_approval_is_answered_in_place_bound_to_the_shown_hash(gateway: DemoGateway) -> None:
@@ -61,7 +75,6 @@ async def test_an_approval_is_answered_in_place_bound_to_the_shown_hash(gateway:
     request_id = detail.approvals[0]
     async for user in _thread(gateway, run_id):
         await user.should_see(marker=f"thread-approval-{request_id}")
-        await user.should_see(marker="approval-summary")
         user.find(marker=f"approve-{request_id}").click()
         await user.should_not_see(marker=f"thread-approval-{request_id}")  # answered: the card is gone
     after = gateway.run(run_id)
@@ -87,17 +100,20 @@ async def test_the_sign_off_card_signs_in_place(gateway: DemoGateway) -> None:
         await user.should_see(marker="sign")
 
 
-async def test_results_show_the_checks_summary_and_the_calc_note(gateway: DemoGateway) -> None:
+async def test_the_result_is_prose_with_the_harnesss_counts_and_files_as_chips(gateway: DemoGateway) -> None:
     run_id = _first(gateway, lambda r: bool(gateway.run_engineering(r).verdicts))
+    e = gateway.run_engineering(run_id)
+    counts = e.check_counts[0]
     async for user in _thread(gateway, run_id):
-        await user.should_see(marker=f"thread-checks-{run_id}")
-        await user.should_see(marker="checks-summary-0")  # the harness's own counts
-        await user.should_see(marker=f"thread-calc-note-open-{run_id}")
-        user.find(marker=f"thread-calc-note-download-{run_id}").click()
+        await user.should_see(marker=f"thread-checks-{run_id}-0")
+        await user.should_see(f"{counts.total} checks, as the harness counted them:")
+        await user.should_see(marker=f"thread-attention-{run_id}")  # what needs the engineer, first, by name
+        await user.should_see(marker=f"thread-file-calc-note-{run_id}")
+        user.find(marker=f"thread-file-calc-note-{run_id}-download").click()
 
 
 async def test_a_run_with_nothing_to_show_draws_no_result(gateway: DemoGateway) -> None:
     run_id = _first(gateway, lambda r: not gateway.run_engineering(r).verdicts)
     async for user in _thread(gateway, run_id):
-        await user.should_not_see(marker=f"thread-checks-{run_id}")
-        await user.should_not_see(marker=f"thread-calc-note-{run_id}")
+        await user.should_not_see(marker=f"thread-checks-{run_id}-0")
+        await user.should_not_see(marker=f"thread-file-calc-note-{run_id}")
