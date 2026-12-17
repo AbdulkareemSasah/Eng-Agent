@@ -124,6 +124,7 @@ from eng_ui.gateway import (
     InputField,
     InputRequestView,
     InstalledProgram,
+    LastRun,
     LinkState,
     Notice,
     NoticeKind,
@@ -139,6 +140,7 @@ from eng_ui.gateway import (
     ProviderView,
     ReconcileQuestion,
     RunDetail,
+    RunProposal,
     RunServer,
     RunState,
     RunSummary,
@@ -158,6 +160,7 @@ from eng_ui.gateway import (
 from eng_ui.gateway import StepView as ScreenStep
 from eng_ui.not_linked import NotLinkedGateway
 from eng_ui.projects import ProjectFile, ProjectView
+from eng_ui.proposals import fixed_proposal, model_files_in
 from eng_ui.skills import NAME, SKILL_FILE, SkillLoad, SkillRole, SkillSourceKind, SkillView, parse, read_text
 from eng_ui.version import app_version
 
@@ -3145,6 +3148,25 @@ class LinkedGateway(NotLinkedGateway):
             )
 
         return self._started(run_id, workspace, config, work)
+
+    def propose_run(self, text: str, answers: Mapping[str, str]) -> RunProposal:
+        """The app's fixed questions over this project's model files; lane 22 replaces it with the harness's
+        language-model reading (runs.propose_run_setup) and the project's last run."""
+        project = self.active_project()
+        files = [f.path for f in project.models()] if project is not None else []
+        if project is not None:
+            files += [f for f in model_files_in(project.folder) if f not in files]
+        return fixed_proposal(
+            answers,
+            workflows=self.workflows(),
+            model_files=files,
+            last=self.last_run(answers.get("workflow", "")),
+            modes=self.run_modes(),
+            model_note="the language-model reading is not linked yet",
+        )
+
+    def last_run(self, workflow_id: str = "") -> LastRun | None:
+        return None  # the harness's last-run read is lane 22's (runs.last_run_settings)
 
     def start_refusal(
         self,

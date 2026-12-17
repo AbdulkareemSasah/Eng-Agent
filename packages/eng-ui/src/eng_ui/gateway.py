@@ -12,7 +12,7 @@ Rules the port keeps from the harness design:
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -694,6 +694,56 @@ class ConnectionView:
     offline: bool = False  # the engineer chose to work without the internet: only local providers and servers
 
 
+SETUP_KEYS = ("workflow", "model_file", "basis", "mode")  # what a run needs before it starts, asked in this order
+SUGGESTION_SOURCES = ("last run", "template", "project folder", "model", "default")
+
+
+@dataclass(frozen=True)
+class Suggestion:
+    """One answer offered for a setup question, with where it comes from; never an invented value."""
+
+    value: str
+    label: str
+    source: str  # one of SUGGESTION_SOURCES
+
+
+@dataclass(frozen=True)
+class SetupQuestion:
+    """One thing a run still needs, asked in the conversation with its suggested answers."""
+
+    key: str  # one of SETUP_KEYS
+    prompt: str  # the question's own words when a model wrote it; "" for the app's fixed wording of the key
+    suggestions: tuple[Suggestion, ...] = ()
+    answer: str = ""
+
+
+@dataclass(frozen=True)
+class RunProposal:
+    """What a message asks for, and what is still unknown before the run can start (the conversation's next turn).
+
+    A basis answer "last" means the last run's values, "template" the template's defaults."""
+
+    understood: str  # one line saying what was understood; "" on the fixed path
+    workflow_id: str  # "" while unknown
+    template_id: str
+    questions: tuple[SetupQuestion, ...]  # only what is still unknown, in SETUP_KEYS order
+    by_model: bool  # False: the app's fixed questions, without a language model
+    model_note: str = ""  # why no model read the message, e.g. no language-model provider
+
+
+@dataclass(frozen=True)
+class LastRun:
+    """This project's last run settings, offered as 'same as last time'."""
+
+    run_id: str
+    workflow_id: str
+    template_id: str
+    model_file: str
+    mode: PermissionMode | None
+    basis: Mapping[str, str]
+    ended_at: datetime | None = None
+
+
 @dataclass(frozen=True)
 class Capabilities:
     """Which server controls the gateway can honour; the screens offer only these."""
@@ -756,6 +806,9 @@ class HarnessGateway(Protocol):
         basis: dict[str, str],
         confirmed: Sequence[str],
     ) -> str: ...
+    # the conversation: what a message asks for, and this project's last run settings
+    def propose_run(self, text: str, answers: Mapping[str, str]) -> RunProposal: ...
+    def last_run(self, workflow_id: str = "") -> LastRun | None: ...
     def start_refusal(
         self,
         workflow_id: str,
