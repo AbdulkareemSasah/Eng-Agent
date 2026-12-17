@@ -547,7 +547,10 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "reply.draft": _l("النتائج مسودة حتى توقّعها.", "The results stay a draft until you sign them off."),
     "reply.full_details": _l("افتح التفاصيل كاملة", "Open full details"),
     "reply.rows": _l("{n} صفوف", "{n} rows"),
+    "reply.seconds": _l("{n} ث", "{n} s"),
+    "reply.kind.page": _l("صفحة للعرض والطباعة", "Page to read and print"),
     "ask.attach": _l("إرفاق ملف", "Attach a file"),
+    "agent.sources_line": _l("المصادر ({sources}) · ما قرأته ({read})", "Sources ({sources}) · What I read ({read})"),
     "agent.compacted": _l(
         "اختُصرت {n} من الأدوار الأقدم في سطر لكل منها؛ الحقائق والقرارات التي ذكرتها محفوظة كما هي.",
         "{n} older turns are kept as one line each; the facts and decisions you stated are kept exactly.",
