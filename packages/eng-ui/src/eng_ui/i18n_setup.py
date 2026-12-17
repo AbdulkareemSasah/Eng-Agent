@@ -294,6 +294,38 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "perr.invalid_output": _l("المخرجات خارج الخيارات", "The output was outside the options"),
     "perr.redaction_blocked": _l("أوقفه فحص البيانات الخاصة", "Stopped by the private-data check"),
     "perr.not_implemented": _l("غير مدعوم في المحرك بعد", "Not supported by the harness yet"),
+    "pfix.no_key": _l("الصق المفتاح ثم اضغط «اختبار»", "Paste the key, then press Test"),
+    "pfix.credential_store": _l(
+        "تحقق من مخزن المفاتيح على هذا الجهاز ثم اضغط «اختبار»",
+        "Check the credential store on this computer, then press Test",
+    ),
+    "pfix.network": _l(
+        "تحقق من اتصال الإنترنت ثم اضغط «تحديث القائمة»", "Check the internet connection, then press Refresh"
+    ),
+    "pfix.timeout": _l("حاول مرة أخرى بعد قليل بالضغط على «تحديث القائمة»", "Try again shortly by pressing Refresh"),
+    "pfix.auth": _l(
+        "تحقق من المفتاح والصقه من جديد ثم اضغط «اختبار»",
+        "Check the key, paste it again, then press Test",
+    ),
+    "pfix.rate_limited": _l("انتظر دقيقة ثم اضغط «تحديث القائمة»", "Wait a minute, then press Refresh"),
+    "pfix.http_status": _l(
+        "المزوّد لم يُرجع قائمة النماذج؛ اضغط «تحديث القائمة»، وإن تكرر فاكتب معرّف النموذج يدويًا عبر «مخصص»",
+        "The provider returned no model list; press Refresh, and if it repeats, type the model id by hand "
+        "through Custom",
+    ),
+    "pfix.bad_response": _l(
+        "المزوّد لم يُرجع قائمة النماذج؛ اضغط «تحديث القائمة»، وإن تكرر فاكتب معرّف النموذج يدويًا عبر «مخصص»",
+        "The provider returned no model list; press Refresh, and if it repeats, type the model id by hand "
+        "through Custom",
+    ),
+    "pfix.invalid_output": _l(
+        "اضغط «اختبار» مرة أخرى، وإن تكرر فغيّر المستوى أو اتركه «دون مستوى»",
+        "Press Test again, and if it repeats, change the level or leave it at No level",
+    ),
+    "pfix.redaction_blocked": _l(
+        "أزل البيانات الخاصة من النص ثم اضغط «اختبار»", "Remove the private data from the text, then press Test"
+    ),
+    "pfix.not_implemented": _l("جرّب مزوّدًا آخر، أو أكمل عبر «مخصص»", "Try another provider, or continue through Custom"),
     # ---- decision models ----------------------------------------------------------------------------------------
     "decisions.title": _l("نماذج القرار", "Decision models"),
     "decisions.subtitle": _l(
@@ -384,13 +416,13 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "profile.unset": _l("بلا اسم", "No name"),
     "doctor.title": _l("فحص النظام", "System check"),
     "doctor.subtitle": _l(
-        "الخوادم والمزوّدون والبرامج ومساحة العمل في فحص واحد", "Servers, providers, programs and workspace at once"
+        "الخوادم والمزوّدون والبرامج ومجلد المشروع في فحص واحد", "Servers, providers, programs and the project folder at once"
     ),
     "doctor.run": _l("تشغيل الفحص", "Run the check"),
     "doctor.empty": _l("لم يُشغّل الفحص بعد", "The check has not run yet"),
     "doctor.area": _l("الجزء", "Area"),
     "doctor.detail": _l("التفاصيل", "Detail"),
-    "area.workspace": _l("مساحة العمل", "Workspace"),
+    "area.workspace": _l("مجلد المشروع", "Project folder"),
     "area.server": _l("خادم", "Server"),
     "area.provider": _l("مزوّد", "Provider"),
     "area.program": _l("البرامج", "Programs"),
@@ -410,16 +442,16 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "settings.workspace_hint": _l(
         "المجلد الذي تحفظ فيه التشغيلات والمشاريع", "The folder that keeps your runs and projects"
     ),
-    "settings.workspace_is": _l("مساحة العمل المفتوحة", "The open workspace"),
-    "settings.no_workspace": _l("لا مساحة عمل مفتوحة", "No workspace open"),
+    "settings.workspace_is": _l("مجلد المشروع المفتوح", "The open project folder"),
+    "settings.no_workspace": _l("لا مجلد مشروع مفتوح", "No project folder open"),
     "settings.folder": _l("المجلد", "Folder"),
-    "settings.open_another": _l("افتح مساحة عمل أخرى", "Open another workspace"),
+    "settings.open_another": _l("افتح مجلد مشروع آخر", "Open another project folder"),
     "settings.your_name": _l("اسمك", "Your name"),
     "settings.name_missing": _l("لم يُحدَّد بعد", "Not set yet"),
     "settings.your_name_hint": _l(
         "يظهر اسمك على كل موافقة وكل توقيع", "Your name goes on every approval and every sign-off"
     ),
-    "settings.open_path": _l("مسار مساحة عمل أخرى", "Another workspace's path"),
+    "settings.open_path": _l("مسار مجلد مشروع آخر", "Another project folder's path"),
     "settings.recent": _l("المفتوحة مؤخرًا", "Recent"),
     "settings.setup": _l("التجهيز", "Setup"),
     # ---- run setup ----------------------------------------------------------------------------------------------

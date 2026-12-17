@@ -141,6 +141,7 @@ from eng_ui.gateway import (
     ProviderDraft,
     ProviderKind,
     ProviderPreset,
+    ProviderRefusedError,
     ProviderRole,
     ProviderView,
     ReconcileQuestion,
@@ -2630,15 +2631,20 @@ class LinkedGateway(NotLinkedGateway):
             return self._listed_models(name, refresh=refresh)
         except ProviderError as error:
             if error.code is ProviderErrorCode.NO_KEY:
-                raise GatewayError(f"no key stored for {name}: paste the provider key first") from None
-            raise GatewayError(
-                f"the provider did not list its models ({error.code.value}): check the key, then try Refresh"
+                raise ProviderRefusedError(
+                    "no_key", f"no key stored for {name}: paste the provider key first"
+                ) from None
+            raise ProviderRefusedError(
+                error.code.value,
+                f"the provider did not list its models ({error.code.value}): check the key, then try Refresh",
             ) from None
         except GatewayError:
             raise
         except (TimeoutError, httpx2.HTTPError, OSError) as exc:
-            raise GatewayError(
-                f"the provider did not list its models ({exc}): check the key, then try Refresh"
+            code = ProviderErrorCode.TIMEOUT if isinstance(exc, TimeoutError) else ProviderErrorCode.NETWORK
+            raise ProviderRefusedError(
+                code.value,
+                f"the provider did not list its models ({code.value}): check the key, then try Refresh",
             ) from None
 
     def server(self, name: str) -> ServerEntry | None:

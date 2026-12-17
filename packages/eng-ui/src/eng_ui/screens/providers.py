@@ -21,6 +21,7 @@ from eng_ui.gateway import (
     ProviderDraft,
     ProviderKind,
     ProviderPreset,
+    ProviderRefusedError,
     ProviderView,
 )
 from eng_ui.screens._common import (
@@ -50,6 +51,27 @@ def _int(value: object) -> int | None:
         return None
 
 
+_PROVIDER_CODES = (
+    "no_key",
+    "credential_store",
+    "network",
+    "timeout",
+    "auth",
+    "rate_limited",
+    "http_status",
+    "bad_response",
+    "invalid_output",
+    "redaction_blocked",
+    "not_implemented",
+)
+
+
+def _refusal(ctx: UiContext, code: str) -> str:
+    """One provider refusal as the engineer sees it: what went wrong, then what to do (``perr`` then ``pfix``)."""
+    text = ctx.tr(f"perr.{code}")
+    return f"{text}؛ {ctx.tr(f'pfix.{code}')}" if code in _PROVIDER_CODES else text
+
+
 def _roles_of(ctx: UiContext, name: str) -> list[str]:
     d = ctx.gateway.decisions()
     return [role for role, p in (("decision", d.decision_provider), ("llm", d.llm_provider)) if p == name]
@@ -69,7 +91,7 @@ def _provider_row(ctx: UiContext, p: ProviderView, refresh: Callable[[], object]
                     badge(ctx.tr(f"role.{role}"), "ok")
             mono(f"{p.model} · {p.base_url}", muted=True).classes("ellipsis")
             if p.error:
-                ui.label(ctx.tr(f"perr.{p.error}")).classes("eng-small is-error")
+                ui.label(_refusal(ctx, p.error)).classes("eng-small is-error")
         if not p.local:
             badge(
                 ctx.tr("settings.key_stored" if p.key_stored else "settings.key_missing"),
@@ -282,7 +304,7 @@ def provider(ctx: UiContext, name: str) -> None:
                 "provider-test-request"
             )
         if p.error:
-            note(ctx.tr(f"perr.{p.error}"), kind="error")
+            note(_refusal(ctx, p.error), kind="error")
         elif p.state.value == "connected":
             note(ctx.tr("provider.ok"))
 
@@ -428,10 +450,13 @@ def _preset_flow(
                     key.value = ""
                 view = gw.test_provider(preset.name)
                 if view.state.value != "connected":
-                    notify_error(ctx.tr(f"perr.{view.error}") if view.error else ctx.tr("preset.pick_model"))
+                    notify_error(_refusal(ctx, view.error) if view.error else ctx.tr("preset.pick_model"))
                     return
                 state["models"] = tuple(gw.list_provider_models(preset.name))
                 state["tested"] = True
+            except ProviderRefusedError as exc:
+                notify_error(_refusal(ctx, exc.code))
+                return
             except GatewayError as exc:
                 notify_error(str(exc))
                 return
@@ -441,6 +466,9 @@ def _preset_flow(
             try:
                 state["models"] = tuple(gw.list_provider_models(preset.name, refresh=True))
                 state["tested"] = True
+            except ProviderRefusedError as exc:
+                notify_error(_refusal(ctx, exc.code))
+                return
             except GatewayError as exc:
                 notify_error(str(exc))
                 return

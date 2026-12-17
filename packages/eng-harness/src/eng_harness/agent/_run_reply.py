@@ -40,9 +40,11 @@ from eng_harness.agent._turn import (
     _source_said,
 )
 from eng_harness.cli._config import HarnessConfig
+from eng_harness.cli._proposal import _effort_of
 from eng_harness.cli._runlayer import RunServices
 from eng_harness.decisions.interfaces import ProviderError
 from eng_harness.journal import _events as journal_events
+from eng_harness.providers._words import refusal_note
 
 RESULT_CHARS = 4_000  # characters of one step's stored result given to the model
 FACT_CHARS = 40_000  # characters of all the run's facts given to the model
@@ -108,11 +110,7 @@ def run_reply(
     try:
         draft = _ask(built, user)
     except ProviderError as error:
-        note = (
-            f"تعذّر استخدام صياغة النموذج اللغوي ({error.code.value})؛ هذه صياغة ثابتة."
-            if arabic
-            else f"The language model's wording could not be used ({error.code.value}); this is the fixed wording."
-        )
+        note = refusal_note(error.code, arabic=arabic, effort=_effort_of(services, config, built))
         return _with(plain, note=note)
     reads = _Reads(project_folder, FACT_CHARS)
     reads.contents.update(facts)
