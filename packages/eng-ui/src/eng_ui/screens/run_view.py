@@ -26,6 +26,7 @@ from eng_ui.gateway import (
     ThoughtKind,
     Verdict,
 )
+from eng_ui.i18n_requests import shown
 from eng_ui.screens._common import (
     STEP_ICONS,
     act,
@@ -160,7 +161,7 @@ def _waiting_cards(ctx: UiContext, detail: RunDetail, refresh: Callable[[], obje
         except GatewayError:
             view = None
         with card(raised=True).classes("q-mb-md").mark(f"waiting-approval-{request_id}"):
-            ui.label(view.title if view is not None else ctx.tr("approval.title")).classes("eng-h2")
+            ui.label(shown(view.title, ctx.lang) if view is not None else ctx.tr("approval.title")).classes("eng-h2")
             if view is not None and view.host_model:
                 mono(view.host_model, muted=True).classes("eng-small")
             button(
