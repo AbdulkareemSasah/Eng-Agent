@@ -1,22 +1,62 @@
-"""Run setup (doc 14 section 4): workflow, template, every design basis value grouped by section with its source,
-the engineer's confirmation of each section, the model file and the permission mode, then start. Starting freezes
-the basis. Values asked each run are empty and required; values detected from the model are confirmed like any other.
+"""New run (doc 14 section 4), one calm page in five steps: what to do (the workflows as the harness declares them, each
+with its purpose and the program it needs), on which model (the open project's model files first, then browse), the
+design basis (template, then every value with its source and the engineer's confirmation of each section), how the run
+may write (the run modes in plain words; one the harness cannot run is shown as not available, with why), and the
+readiness card with Start, the page's one primary action. Starting freezes the basis. Values asked each run are empty
+and required; values detected from the model are confirmed like any other. Nothing here is computed: every title,
+purpose, program and value is shown as given.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from nicegui import ui
 from nicegui.elements.mixins.value_element import ValueElement
 
 from eng_ui.context import UiContext
-from eng_ui.gateway import BasisSection, BasisValue, ConnState, GatewayError, PermissionMode, WorkflowOption
+from eng_ui.gateway import (
+    BasisSection,
+    BasisValue,
+    ConnState,
+    GatewayError,
+    PermissionMode,
+    ServerEntry,
+    WorkflowOption,
+)
 from eng_ui.projects import FileKind
-from eng_ui.screens._common import badge, button, card, go, note, notify_error, page_header, section
+from eng_ui.screens._common import badge, button, card, clickable, go, note, notify_error, page_header, section
 
 _SOURCE_STATE = {"template": "idle", "project": "idle", "detected": "info", "asked each run": "waiting"}
+
+
+def workflow_title(ctx: UiContext, w: WorkflowOption) -> str:
+    """The workflow's title in the interface's language when the harness gives one, else the title as given."""
+    return w.title_ar if ctx.lang == "ar" and w.title_ar else w.title
+
+
+def workflow_purpose(ctx: UiContext, w: WorkflowOption) -> str:
+    """The workflow's one-line purpose in the interface's language when the harness gives one, else as given."""
+    return w.description_ar if ctx.lang == "ar" and w.description_ar else w.description
+
+
+class _Choice:
+    """The chosen workflow: a value with listeners, like a value element, for a choice drawn as cards."""
+
+    def __init__(self, value: str) -> None:
+        self.value = value
+        self._listeners: list[Callable[[object], object]] = []
+
+    def on_value_change(self, listener: Callable[[object], object]) -> None:
+        self._listeners.append(listener)
+
+    def set(self, value: str) -> None:
+        if value == self.value:
+            return
+        self.value = value
+        for listener in list(self._listeners):
+            listener(None)
 
 
 def _value_field(ctx: UiContext, v: BasisValue) -> ValueElement[Any]:
@@ -56,152 +96,203 @@ def _basis(
             confirmed[sec.section_id] = ui.checkbox(ctx.tr("setup.confirm_section")).mark(f"confirm-{sec.section_id}")
 
 
+def _servers(ctx: UiContext) -> Sequence[ServerEntry] | GatewayError:
+    try:
+        return ctx.gateway.servers()
+    except GatewayError as exc:
+        return exc
+
+
+def _needs(ctx: UiContext, w: WorkflowOption, servers: Sequence[ServerEntry] | GatewayError) -> None:
+    """The programs the workflow needs: each server the harness names, shown by the program the server list gives."""
+    names = [n.strip() for n in w.server.split(",") if n.strip()]
+    with ui.row().classes("items-center gap-2").mark(f"setup-needs-{w.workflow_id}"):
+        ui.label(ctx.tr("setup.needs")).classes("eng-small eng-muted")
+        if not names:
+            ui.label(ctx.tr("setup.needs_none")).classes("eng-small eng-subtle")
+        for name in names:
+            entry = None if isinstance(servers, GatewayError) else next((s for s in servers if s.name == name), None)
+            badge(entry.program if entry is not None and entry.program else name, "info")
+
+
+def _workflow_cards(
+    ctx: UiContext, flows: dict[str, WorkflowOption], chosen: _Choice, servers: Sequence[ServerEntry] | GatewayError
+) -> None:
+    if not flows:
+        note(ctx.tr("setup.no_workflows"), kind="warn").mark("setup-no-workflows")
+        return
+    rows: dict[str, tuple[ui.element, ui.icon]] = {}
+
+    def mark_chosen() -> None:
+        for workflow_id, (row, mark) in rows.items():
+            active = workflow_id == chosen.value
+            if active:
+                row.classes(add="is-active")
+            else:
+                row.classes(remove="is-active")
+            row.props["aria-checked"] = "true" if active else "false"
+            mark.name = "radio_button_checked" if active else "radio_button_unchecked"
+            row.update()
+
+    def pick(workflow_id: str) -> Callable[[], None]:
+        return lambda: chosen.set(workflow_id)
+
+    with ui.element("div").classes("w-full eng-choice-grid").props('role="radiogroup"').mark("setup-workflow"):
+        for w in flows.values():
+            with clickable(
+                ui.column().classes("eng-option gap-1 cursor-pointer").mark(f"setup-workflow-{w.workflow_id}"),
+                pick(w.workflow_id),
+                role="radio",
+            ) as row:
+                with ui.row().classes("w-full items-center no-wrap gap-2"):
+                    mark = ui.icon("radio_button_unchecked").classes("eng-option-mark eng-muted text-lg")
+                    ui.label(workflow_title(ctx, w)).classes("eng-body text-weight-medium col")
+                purpose = workflow_purpose(ctx, w)
+                if purpose:
+                    ui.label(purpose).classes("eng-small eng-muted")
+                _needs(ctx, w, servers)
+                if w.note:
+                    note(w.note, kind="warn")
+            rows[w.workflow_id] = (row, mark)
+    mark_chosen()
+    chosen.on_value_change(lambda _e: mark_chosen())
+
+
 def run_setup(ctx: UiContext) -> None:
     gw = ctx.gateway
     page_header(ctx.tr("setup.title"), ctx.tr("setup.subtitle"), back=(ctx.tr("back"), "/"))
     flows = {w.workflow_id: w for w in gw.workflows()}
-    first = ctx.next_workflow if ctx.next_workflow in flows else next(iter(flows), "")
-    ctx.next_workflow = ""
+    workflow = _Choice(ctx.next_workflow if ctx.next_workflow in flows else next(iter(flows), ""))
+    ctx.next_workflow = ""  # Home's New run card and the catalog hand over their choice once
     first_model = ctx.next_model
     ctx.next_model = ""
     values: dict[str, ValueElement[Any]] = {}
     confirmed: dict[str, ui.checkbox] = {}
     basis_hooks: list[Callable[[], object]] = []
-
-    section(ctx.tr("setup.step_workflow"))
-    with card().classes("max-w-3xl gap-4"):
-        workflow = (
-            ui.select({k: w.title for k, w in flows.items()}, label=ctx.tr("setup.workflow"), value=first or None)
-            .props("outlined")
-            .classes("w-full")
-            .mark("setup-workflow")
-        )
-        template = (
-            ui.select([], label=ctx.tr("setup.template")).props("outlined").classes("w-full").mark("setup-template")
-        )
-        ui.label(ctx.tr("setup.template_hint")).classes("eng-small eng-subtle")
-
-        @ui.refreshable
-        def about() -> None:
-            chosen = flows.get(str(workflow.value))
-            if chosen is None:
-                return
-            with ui.row().classes("items-center gap-2"):
-                badge(chosen.server, "info")
-                if chosen.description:
-                    ui.label(chosen.description).classes("eng-small eng-muted eng-data")
-            if chosen.note:
-                note(chosen.note, kind="warn")
-
-        about()
-
-    section(ctx.tr("setup.step_basis"), ctx.tr("setup.basis_hint"))
-
-    @ui.refreshable
-    def basis() -> None:
-        values.clear()
-        confirmed.clear()
-        wf, tpl = str(workflow.value or ""), str(template.value or "")
-        if not wf or not tpl:
-            return
-        try:
-            sections = list(gw.design_basis(wf, tpl))
-        except GatewayError as exc:
-            note(str(exc), kind="error")
-            return
-        _basis(ctx, sections, values, confirmed)
-        for hook in basis_hooks:
-            hook()  # a basis value or confirmation changes whether the harness would accept the start
+    servers = _servers(ctx)
 
     with ui.column().classes("w-full max-w-3xl gap-0"):
-        basis()
+        # 1. What to do
+        section(ctx.tr("setup.step_what"), ctx.tr("setup.step_what_hint"))
+        _workflow_cards(ctx, flows, workflow, servers)
 
-    def on_workflow() -> None:
-        chosen = flows.get(str(workflow.value))
-        options = list(chosen.templates or (chosen.template_id,)) if chosen else []
-        template.set_options(options, value=chosen.template_id if chosen else None)  # last used offered first
-        about.refresh()
-        basis.refresh()
-
-    workflow.on_value_change(lambda _e: on_workflow())
-    template.on_value_change(lambda _e: basis.refresh())
-    on_workflow()
-
-    section(ctx.tr("setup.step_model"))
-    with card().classes("max-w-3xl gap-4"):
-        with ui.row().classes("w-full items-start no-wrap gap-2"):
-            model = (
-                ui.input(ctx.tr("setup.model"), value=first_model)
-                .props("outlined")
-                .classes("col eng-mono-input")
-                .mark("setup-model")
+        # 2. On which model
+        section(ctx.tr("setup.step_model"))
+        with card().classes("gap-3"):
+            active = gw.active_project()
+            model_files = (
+                [f for f in active.files if f.kind in (FileKind.MODEL, FileKind.CONNECTION) and f.size is not None]
+                if active is not None
+                else []
             )
-            if ctx.pick_file is not None:
-                button(ctx.tr("setup.browse"), kind="secondary", icon="folder_open", on_click=_browse(ctx, model)).mark(
-                    "setup-browse"
-                )
-        active = gw.active_project()
-        model_files = (
-            [f for f in active.files if f.kind in (FileKind.MODEL, FileKind.CONNECTION) and f.size is not None]
-            if active is not None
-            else []
-        )
-        if model_files:
-            with ui.row().classes("items-center gap-2").mark("setup-model-files"):
+            if model_files:
                 ui.label(ctx.tr("setup.from_project")).classes("eng-small eng-muted")
-                for f in model_files:
+                with ui.row().classes("items-center gap-2").mark("setup-model-files"):
+                    for f in model_files:
 
-                    def choose(path: str = f.path) -> None:
-                        model.value = path
+                        def choose(path: str = f.path) -> None:
+                            model.value = path
 
-                    button(f.name, kind="secondary", small=True, on_click=choose).mark(f"setup-model-file-{f.name}")
-        ui.label(ctx.tr("setup.model_hint")).classes("eng-small eng-subtle")
-        supported = gw.run_modes()  # offer only what the gateway can run (the harness has no dry run)
-        modes = {m.value: ctx.tr(f"mode.{m.value}") for m in supported}
-        default = gw.settings().default_mode
-        mode = (
-            ui.select(
-                modes, label=ctx.tr("setup.mode"), value=(default if default in supported else supported[0]).value
+                        button(f.name, kind="secondary", small=True, icon="description", on_click=choose).mark(
+                            f"setup-model-file-{f.name}"
+                        )
+            with ui.row().classes("w-full items-start no-wrap gap-2"):
+                model = (
+                    ui.input(ctx.tr("setup.model"), value=first_model)
+                    .props("outlined")
+                    .classes("col eng-mono-input")
+                    .mark("setup-model")
+                )
+                if ctx.pick_file is not None:
+                    button(
+                        ctx.tr("setup.browse"), kind="secondary", icon="folder_open", on_click=_browse(ctx, model)
+                    ).mark("setup-browse")
+            ui.label(ctx.tr("setup.model_hint")).classes("eng-small eng-subtle")
+
+        # 3. The design basis
+        section(ctx.tr("setup.step_basis"), ctx.tr("setup.basis_hint"))
+        with card().classes("gap-2 q-mb-md"):
+            template = (
+                ui.select([], label=ctx.tr("setup.template")).props("outlined").classes("w-full").mark("setup-template")
             )
-            .props("outlined")
-            .classes("w-full")
-            .mark("setup-mode")
-        )
+            ui.label(ctx.tr("setup.template_hint")).classes("eng-small eng-subtle")
 
         @ui.refreshable
-        def mode_note() -> None:
-            note(ctx.tr(f"setup.mode_note.{mode.value}"), kind="warn" if mode.value == "production" else "info")
+        def basis() -> None:
+            values.clear()
+            confirmed.clear()
+            wf, tpl = str(workflow.value or ""), str(template.value or "")
+            if not wf or not tpl:
+                return
+            try:
+                sections = list(gw.design_basis(wf, tpl))
+            except GatewayError as exc:
+                note(str(exc), kind="error")
+                return
+            if not sections:
+                note(ctx.tr("setup.no_basis")).mark("setup-no-basis")
+            _basis(ctx, sections, values, confirmed)
+            for hook in basis_hooks:
+                hook()  # a basis value or confirmation changes whether the harness would accept the start
 
-        mode_note()
-        mode.on_value_change(lambda _e: mode_note.refresh())
+        with ui.column().classes("w-full gap-0"):
+            basis()
+
+        def on_workflow() -> None:
+            chosen = flows.get(str(workflow.value))
+            options = list(chosen.templates or (chosen.template_id,)) if chosen else []
+            template.set_options(options, value=chosen.template_id if chosen else None)  # last used offered first
+            basis.refresh()
+
+        workflow.on_value_change(lambda _e: on_workflow())
+        template.on_value_change(lambda _e: basis.refresh())
+        on_workflow()
+
+        # 4. How it may write
+        section(ctx.tr("setup.step_write"))
+        with card().classes("gap-3"):
+            supported = gw.run_modes()  # offer only what the gateway can run
+            default = gw.settings().default_mode
+            mode = ui.radio(
+                {m.value: ctx.tr(f"setup.mode_plain.{m.value}") for m in supported},
+                value=(default if default in supported else supported[0]).value,
+            ).mark("setup-mode")
+
+            @ui.refreshable
+            def mode_note() -> None:
+                note(ctx.tr(f"setup.mode_note.{mode.value}"), kind="warn" if mode.value == "production" else "info")
+
+            mode_note()
+            mode.on_value_change(lambda _e: mode_note.refresh())
+            if PermissionMode.DRY_RUN not in supported:
+                with ui.row().classes("items-center no-wrap gap-2").mark("setup-dry-run-unavailable"):
+                    badge(ctx.tr("setup.not_available"), "idle")
+                    ui.label(ctx.tr("setup.dry_run_why")).classes("eng-small eng-muted")
+
+        # 5. Ready to start
+        section(ctx.tr("setup.step_start"))
+
+        def chosen_start() -> tuple[str, str, str, PermissionMode, dict[str, str], list[str]]:
+            return (
+                str(workflow.value or ""),
+                str(template.value or ""),
+                str(model.value or ""),
+                PermissionMode(str(mode.value)),
+                {name: "" if f.value is None else _text(f.value) for name, f in values.items()},
+                [sid for sid, box in confirmed.items() if box.value],
+            )
 
         def start() -> None:
-            basis_values = {name: "" if f.value is None else _text(f.value) for name, f in values.items()}
             try:
-                run_id = gw.start_run(
-                    str(workflow.value or ""),
-                    str(template.value or ""),
-                    str(model.value or ""),
-                    PermissionMode(str(mode.value)),
-                    basis_values,
-                    [sid for sid, box in confirmed.items() if box.value],
-                )
+                run_id = gw.start_run(*chosen_start())
             except GatewayError as exc:
                 notify_error(str(exc))
                 return
             ui.navigate.to(f"/runs/{run_id}")
 
         def refusal() -> str:
-            basis_values = {name: "" if f.value is None else _text(f.value) for name, f in values.items()}
             try:
-                return gw.start_refusal(
-                    str(workflow.value or ""),
-                    str(template.value or ""),
-                    str(model.value or ""),
-                    PermissionMode(str(mode.value)),
-                    basis_values,
-                    [sid for sid, box in confirmed.items() if box.value],
-                )
+                return gw.start_refusal(*chosen_start())
             except GatewayError as exc:
                 return str(exc)
 
@@ -218,10 +309,10 @@ def run_setup(ctx: UiContext) -> None:
             if "start" in holder:
                 holder["start"].set_enabled(not reason)
 
-        with ui.column().classes("w-full max-w-3xl gap-2").mark("ready"):
+        with ui.column().classes("w-full gap-2").mark("ready"):
             readiness()
-        ui.label(ctx.tr("setup.freeze_note")).classes("eng-small eng-subtle")
-        with ui.row().classes("gap-2"):
+        ui.label(ctx.tr("setup.freeze_note")).classes("eng-small eng-subtle q-mt-sm")
+        with ui.row().classes("gap-2 q-mt-sm"):
             holder["start"] = button(ctx.tr("setup.start"), kind="primary", icon="play_arrow", on_click=start).mark(
                 "setup-start"
             )
@@ -231,7 +322,8 @@ def run_setup(ctx: UiContext) -> None:
         def recheck(_e: object = None) -> None:
             readiness.refresh()
 
-        for element in (workflow, template, model, mode):
+        workflow.on_value_change(recheck)
+        for element in (template, model, mode):
             element.on_value_change(recheck)
         basis_hooks.append(lambda: [f.on_value_change(recheck) for f in (*values.values(), *confirmed.values())])
         for hook in basis_hooks:

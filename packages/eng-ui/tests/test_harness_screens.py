@@ -144,7 +144,7 @@ def _results_links(user: User) -> list[Any]:
 async def _start_kit_run(user: User, linked: LinkedGateway) -> str:
     """A kit run started on the setup screen, as the whole-run test starts it."""
     await user.open("/runs/new")
-    _set(user, "setup-workflow", KIT_WORKFLOW)
+    user.find(marker=f"setup-workflow-{KIT_WORKFLOW}").click()
     _set(user, "setup-mode", "trial")
     await user.should_see(marker="ready-accepts")  # the readiness card enables Start once the harness accepts
     user.find(marker="setup-start").click()
@@ -164,7 +164,7 @@ async def _until(gw: LinkedGateway, run_id: str, ready: Callable[[RunDetail], bo
 
 async def test_a_whole_run_through_the_screens(user: User, linked: LinkedGateway, environ: dict[str, str]) -> None:
     await user.open("/runs/new")
-    _set(user, "setup-workflow", KIT_WORKFLOW)
+    user.find(marker=f"setup-workflow-{KIT_WORKFLOW}").click()
     _set(user, "setup-mode", "trial")
     await user.should_see(marker="ready-accepts")  # the readiness card enables Start once the harness accepts
     user.find(marker="setup-start").click()
