@@ -642,7 +642,7 @@ Lane 15 choices (projects and setup):
   reply is kept per run state in `.eng/run_replies/<id>.json`, so a redraw does not call the model again.
 - Lane 22, conversation as a partner (night item 3): the model is given the shipped workflows (name, title,
   purpose) each turn and told to answer a request none covers in one plain sentence naming the nearest one; a
-  proposal naming a workflow that is not shipped is dropped to an empty choice. Earlier facts come from the project
+  proposal naming a workflow that is not shipped is dropped, so the plain answer stands. Earlier facts come from the project
   memory and count as 'engineer, turn N' sources after compaction too. Instructions version agent-3.
 - Lane 22, checklist C3 (cancel): a cancel is the harness's one stop, at the run's next safe point: the running step
   finishes, nothing is undone, and the run can be resumed or left. `request_stop(CANCEL)` no longer refuses; the run
