@@ -1834,16 +1834,20 @@ class LinkedGateway(NotLinkedGateway):
             raise GatewayError(str(exc)) from exc
 
     def save_provider(self, draft: ProviderDraft, *, new: bool) -> None:
-        """Change an existing provider section's software settings; its `key_ref` and the rest of the table stay."""
+        """Add a provider to a free role, or change an existing one's software settings (its `key_ref` stays).
+
+        A new provider takes the language-model role when it names an output token limit, else the decision role
+        (a TypeSafe provider is always the decision model); the harness holds one provider per role, so a taken role
+        is refused in words. Its key is stored by `set_key` under a `key_ref` named after the provider.
+        """
         if draft.kind is ProviderKind.ANTHROPIC_COMPATIBLE:
             raise GatewayError(
-                "spec 0009 names the OpenAI-compatible style only; the Anthropic-compatible style needs a spec change"
+                "the harness speaks the OpenAI-compatible style only: choose it, with the provider's OpenAI-compatible "
+                "address (Anthropic serves one at https://api.anthropic.com/v1/)"
             )
         if new:
-            raise GatewayError(
-                "the harness holds one provider per role:"
-                " edit the provider of that role, or assign this one in harness.toml"
-            )
+            self._add_provider(draft)
+            return
         role, _section = self._provider_section(draft.name)
         current = self._read_settings()
         tables = current.data.get("providers")
@@ -1861,6 +1865,45 @@ class LinkedGateway(NotLinkedGateway):
         table["local"] = draft.local
         if role == "decision" and draft.kind is ProviderKind.TYPESAFE:
             table["backend"] = "typesafe"
+        try:
+            settings.save_provider(current, role, table)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def _add_provider(self, draft: ProviderDraft) -> None:
+        config = self._providers_config()
+        present = [s for s in (config.decision, config.llm) if s is not None]
+        if any(s.name == draft.name for s in present):
+            raise GatewayError(f"a provider named {draft.name} exists already: edit it instead")
+        role: Literal["decision", "llm"] = (
+            "llm" if draft.max_output_tokens is not None and draft.kind is not ProviderKind.TYPESAFE else "decision"
+        )
+        holder = config.llm if role == "llm" else config.decision
+        if holder is not None:
+            what = "language model" if role == "llm" else "decision model"
+            raise GatewayError(
+                f"the harness holds one {what} provider and {holder.name} is it: edit or remove it first"
+            )
+        if draft.request_timeout_ms is None:
+            raise GatewayError("give the request timeout in ms: the harness has no default for it (spec 0009)")
+        table: dict[str, Any] = {
+            "name": draft.name,
+            "base_url": draft.base_url,
+            "model": draft.model,
+            "model_version": draft.model_version,
+            "request_timeout_ms": draft.request_timeout_ms,
+            "local": draft.local,
+        }
+        key_ref = re.sub(r"[^a-z0-9_-]", "-", draft.name.strip().lower())[:32]
+        if not draft.local:
+            if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", key_ref):
+                raise GatewayError(f"{draft.name}: a provider's name must start with a letter to name its stored key")
+            table["key_ref"] = key_ref
+        if role == "llm":
+            table["max_output_tokens"] = draft.max_output_tokens
+        elif draft.kind is ProviderKind.TYPESAFE:
+            table["backend"] = "typesafe"
+        current = self._read_settings()
         try:
             settings.save_provider(current, role, table)
         except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
@@ -1898,12 +1941,36 @@ class LinkedGateway(NotLinkedGateway):
         return replace(view, state=ConnState.ERROR, error=error_text, checked_at=datetime.now(UTC))
 
     def assign_role(self, role: ProviderRole, provider: str) -> None:
-        """Nothing when `provider` already holds `role`; moving a provider between roles is not linked yet."""
+        """Move `provider` to `role` (nothing when it holds it already); the role must be free, as the harness holds
+        one provider per role. A language model needs its output token limit, which a decision model has none of."""
         config = self._providers_config()
-        section = config.decision if role is ProviderRole.DECISION else config.llm
-        if section is not None and section.name == provider:
+        holder = config.decision if role is ProviderRole.DECISION else config.llm
+        if holder is not None and holder.name == provider:
             return
-        raise GatewayError("moving a provider between roles is not linked yet: edit harness.toml")
+        if holder is not None:
+            raise GatewayError(f"{holder.name} holds that role: remove it first, then move {provider} there")
+        source, _section = self._provider_section(provider)
+        target: Literal["decision", "llm"] = "decision" if role is ProviderRole.DECISION else "llm"
+        current = self._read_settings()
+        tables = current.data.get("providers")
+        existing = tables.get(source) if isinstance(tables, Mapping) else None
+        if not isinstance(existing, Mapping):
+            raise GatewayError(f"no provider {provider}")
+        table = dict(existing)
+        if target == "llm":
+            if "max_output_tokens" not in table:
+                raise GatewayError(
+                    f"{provider} has no output token limit, which a language model needs: remove it and add it again "
+                    "with one"
+                )
+            table.pop("backend", None)
+        else:
+            table.pop("max_output_tokens", None)
+        try:
+            moved = settings.save_provider(current, target, table)
+            settings.remove_provider(moved, source)
+        except (settings.SettingsRefusedError, settings.SettingsConflictError, ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
 
     def set_local_only(self, local_only: bool) -> None:
         """Set `[decisions] local_only` through the harness's own writer."""
