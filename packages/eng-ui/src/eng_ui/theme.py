@@ -9,6 +9,7 @@ disabled is 40% opacity, mono is for identifiers, code and data. The fonts are b
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from functools import cache
 from importlib import resources
@@ -48,6 +49,9 @@ class Tokens:
     accents: dict[str, str]
     text: dict[str, TextStyle]
     light_blue: str = ""  # the blue on the light theme, darker for 4.5:1 text contrast; "" means the accent's
+    # Per theme, each accent as text ("ink"): same hue, lightness set for 4.5:1 on the page and the card fills. The
+    # accents stay the fills; wherever an accent is a text color the stylesheet uses its ink.
+    inks: dict[Mode, dict[str, str]] | None = None
 
 
 def _value(node: object) -> object:
@@ -75,7 +79,11 @@ def load_tokens() -> Tokens:
         )
     light = cast(dict[str, object], color["light"])
     light_blue = str(_value(light["blue"])) if "blue" in light else ""
-    return Tokens(colors=colors, accents=accents, text=text, light_blue=light_blue)
+    inks: dict[Mode, dict[str, str]] = {
+        mode: {k: str(_value(v)) for k, v in cast(dict[str, object], color[mode].get("ink", {})).items()}
+        for mode in ("dark", "light")
+    }
+    return Tokens(colors=colors, accents=accents, text=text, light_blue=light_blue, inks=inks)
 
 
 FONTS_URL = "/eng-static/fonts/fonts.css"
@@ -96,6 +104,17 @@ STATE_COLORS = {  # state -> accent role; the badge also carries a dot and the s
 }
 
 # Component rules. Every color is a token variable; sizes are the UI's own (radius 10px, 1px edges, 40px controls).
+# Quasar's color classes (text-primary, text-white, bg-negative, …) are !important in its last layer, which outranks any
+# unlayered rule; for !important the first layer wins, so these overrides sit in the theme layer. Found by the contrast
+# pass over every route: coral text on the light page (2.9:1), white on coral (3.1:1) and on danger (4.0:1), white on
+# white in a segment toggle's chosen option.
+_LAYERED_OVERRIDES = """@layer theme {
+.text-primary { color: var(--eng-coral-ink) !important; }
+.q-badge, .bg-negative.q-badge { background: var(--eng-coral) !important; color: var(--eng-on-accent) !important; }
+.bg-primary, .bg-primary.text-white, .q-uploader__header { color: var(--eng-on-accent) !important; }
+.eng-seg .q-btn.text-white { background: var(--eng-raised) !important; color: var(--eng-text) !important; }
+}"""
+
 _ENGINEERING_RULES = """.eng-dc { display: flex; align-items: center; gap: 8px; min-width: 130px; }
 .eng-dc-track { position: relative; flex: 1; height: 6px; border-radius: 3px; background: var(--eng-surface-2);
   border: 1px solid var(--eng-border); overflow: visible; }
@@ -390,6 +409,8 @@ def css(tokens: Tokens | None = None) -> str:
             },
         ),
         block("body.body--dark", {**t.colors["dark"], "blue": t.accents["blue"]}),
+        block(":root", {f"{name}-ink": value for name, value in (t.inks or {}).get("light", {}).items()}),
+        block("body.body--dark", {f"{name}-ink": value for name, value in (t.inks or {}).get("dark", {}).items()}),
         "@media print { " + block("body, body.body--dark", t.colors["light"]) + " }",  # paper is always light
         f':root {{ --eng-font-mono: "{mono.family}", {_FALLBACKS[mono.family]}; }}',
         f"body {{ background: var(--eng-bg); color: var(--eng-text); {t.text['body'].css()} }}",
@@ -400,8 +421,14 @@ def css(tokens: Tokens | None = None) -> str:
         *(f".is-bg-{state} {{ background: var(--eng-{role}); }}" for state, role in STATE_COLORS.items()),
         _RULES,
         _ENGINEERING_RULES,
+        _LAYERED_OVERRIDES,
     ]
-    return "\n".join(rules)
+    sheet = "\n".join(rules)
+    if t.inks:  # an accent as a text color (not a fill or a border) is its ink: 4.5:1 on the page and the cards
+        accent_text = r"(?<![-\w])color: var\(--eng-(coral|blue|success|warning|danger)\)"
+        sheet = re.sub(accent_text, r"color: var(--eng-\1-ink)", sheet)
+        sheet = re.sub(r"(?<![-\w])color: var\(--eng-coral-hover\)", "color: var(--eng-coral-ink)", sheet)
+    return sheet
 
 
 def brand_colors(tokens: Tokens | None = None) -> dict[str, str]:
