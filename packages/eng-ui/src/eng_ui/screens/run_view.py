@@ -424,6 +424,8 @@ def run_view(ctx: UiContext, run_id: str) -> None:
                 note(ctx.tr(key))  # the waiting card at the top of Overview holds the button that opens it
             elif s.state is RunState.FAILED:
                 note(ctx.tr("run.failed_note"), kind="error")
+                if detail.error:
+                    mono(detail.error, muted=True).classes("eng-small").mark("run-error")
             elif s.state is RunState.PAUSED:
                 note(ctx.tr("run.paused_note"))
             if not detail.draft and detail.signed_at is not None:
