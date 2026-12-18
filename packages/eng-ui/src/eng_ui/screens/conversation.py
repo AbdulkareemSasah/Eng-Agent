@@ -37,7 +37,7 @@ from eng_ui.gateway import (
     WorkflowOption,
 )
 from eng_ui.i18n_requests import shown
-from eng_ui.screens._common import button, go, is_not_linked, note, notify_error
+from eng_ui.screens._common import basis_label, button, go, is_not_linked, note, notify_error
 from eng_ui.screens.home import project_notes
 from eng_ui.screens.thread_cards import agent_reply, reply_from_parts, reply_parts, run_key, run_reply
 
@@ -228,6 +228,7 @@ def _setup(ctx: UiContext, conv: Conversation, refresh: Callable[[], object]) ->
     proposal = _proposal(ctx, conv)
     if proposal is None:
         return
+    conv = ctx.conversations.get(conv.conversation_id) or conv  # settled answers were just recorded on it
     agent_spoke = any(m.role == "app" for m in conv.messages)  # its reply already says why no model read it
     if proposal.understood:
         ui.label(proposal.understood).classes("eng-body").props('dir="auto"').mark("conv-understood")
@@ -347,7 +348,10 @@ def _summary(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh:
         for missing in missing_values:  # asked each run: typed by the engineer, or the last run's value on a click
             with ui.row().classes("w-full items-center no-wrap gap-2"):
                 box = (
-                    ui.input(shown(missing.label, ctx.lang) + (f" ({missing.unit})" if missing.unit else ""))
+                    ui.input(
+                        basis_label(ctx, missing.name, shown(missing.label, ctx.lang))
+                        + (f" ({missing.unit})" if missing.unit else "")
+                    )
                     .props("outlined dense")
                     .classes("col")
                     .mark(f"conv-value-{missing.name}")
@@ -373,8 +377,8 @@ def _summary(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh:
                     with chip:
                         ui.label(ctx.tr("conv.suggested_last", v=suggested[missing.name])).classes("eng-small")
         refusal = _refusal(ctx, conv, proposal)
-        if refusal:  # values still asked above: say so plainly rather than the harness's list of field keys
-            words = ctx.tr("conv.fill_values") if missing_values else shown(refusal, ctx.lang)
+        if refusal:  # values still asked above: say so plainly, with the missing fields in the interface's words
+            words = f"{ctx.tr('conv.fill_values')} {refusal}" if missing_values else shown(refusal, ctx.lang)
             note(words, kind="warn").mark("conv-refusal")
         with ui.row().classes("items-center gap-3 q-mt-sm"):
             start = button(ctx.tr("conv.start"), kind="primary", icon="play_arrow").mark("conv-start")
@@ -424,7 +428,7 @@ def _refusal(ctx: UiContext, conv: Conversation, proposal: RunProposal) -> str:
         return ""
     basis, confirmed = args
     try:
-        return ctx.gateway.start_refusal(
+        message = ctx.gateway.start_refusal(
             proposal.workflow_id,
             proposal.template_id,
             conv.answers.get("model_file", ""),
@@ -434,7 +438,22 @@ def _refusal(ctx: UiContext, conv: Conversation, proposal: RunProposal) -> str:
             inputs=_inputs(conv, proposal),
         )
     except GatewayError as exc:
-        return str(exc)
+        message = str(exc)
+    return _refusal_words(ctx, message)
+
+
+_MISSING_BASIS_PREFIX = "missing required basis fields:"
+
+
+def _refusal_words(ctx: UiContext, message: str) -> str:
+    """The harness refusal in the interface's words: its missing-basis list names fields by path, which the
+    summary already shows labelled above, so say it in those labels instead of the raw sentence."""
+    if not message.startswith(_MISSING_BASIS_PREFIX):
+        return message
+    names = [p.strip() for p in message.removeprefix(_MISSING_BASIS_PREFIX).split(",") if p.strip()]
+    if not names:
+        return message
+    return ctx.tr("conv.refusal_missing_basis", v=", ".join(basis_label(ctx, name, name) for name in names))
 
 
 def _basis_label(ctx: UiContext, proposal: RunProposal, basis: str) -> str:
@@ -622,14 +641,20 @@ def _proposal_key(conv: Conversation) -> ProposalKey:
 
 def _proposal(ctx: UiContext, conv: Conversation) -> RunProposal | None:
     """The run setup proposal for this message and these answers: read once (it may call the language model), then
-    kept, so a redraw never asks the model again."""
+    kept, so a redraw never asks the model again. Answers the proposal itself settled (the model read the
+    message, or a default) are recorded on the conversation, so the summary and Start read the same answers
+    the questions were settled from; an answer the engineer already gave (or cleared) is kept as it is."""
     key = _proposal_key(conv)
     if key not in _PROPOSALS:
         found = _safe(lambda: ctx.gateway.propose_run(conv.request, _setup_answers(conv)))
         if found is None:
             return None
         _PROPOSALS[key] = found
-    return _PROPOSALS[key]
+    proposal = _PROPOSALS[key]
+    for setup_key, value in proposal.settled.items():
+        if setup_key not in conv.answers and value:
+            ctx.conversations.answer(conv.conversation_id, setup_key, value)
+    return proposal
 
 
 def _prefetch(ctx: UiContext, conversation_id: str) -> None:

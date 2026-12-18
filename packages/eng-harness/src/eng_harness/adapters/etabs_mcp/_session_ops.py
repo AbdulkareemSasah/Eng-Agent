@@ -46,7 +46,7 @@ from eng_harness.servers import CallEffect, ConfigError, ServerConfig, ServerMan
 from eng_harness.servers._buildcheck import BuildExpectation
 from eng_harness.servers._hostlock import HostLocks
 from eng_harness.servers._left_open import update_left_open
-from eng_harness.servers._procinfo import ProcessIdentity, ProcessInspector
+from eng_harness.servers._procinfo import ProcessAccessDeniedError, ProcessIdentity, ProcessInspector
 from eng_harness.servers._session import reply_body
 
 __all__ = [
@@ -402,6 +402,14 @@ class EtabsSession:
         """Whether the slot's pid and start time still match a running process."""
         return self._inspector.alive(slot.identity)
 
+    def _identity(self, pid: int) -> ProcessIdentity | None:
+        """The identity of `pid`, or None when no usable identity can be read for it: a pid the engine may not
+        open is, for binding, no running instance it can confirm (the inspector raises that by design)."""
+        try:
+            return self._inspector.identity(pid)
+        except ProcessAccessDeniedError:
+            return None
+
     async def call_tool(self, tool: str, arguments: Mapping[str, Any], effect: CallEffect) -> dict[str, Any]:
         """Call `tool` on the single role and return the success envelope's `data`.
 
@@ -479,7 +487,7 @@ class EtabsSession:
             raise ContractError(
                 ErrorCode.HOST_NOT_CONNECTED, "attach mode needs --host-instance <pid> naming the instance"
             )
-        identity = self._inspector.identity(pid)
+        identity = self._identity(pid)
         if identity is None:
             raise ContractError(ErrorCode.HOST_NOT_CONNECTED, f"no running process with pid {pid}")
         self._locks.acquire(_PROGRAM, identity)
@@ -511,7 +519,7 @@ class EtabsSession:
                 f"{_LAUNCH_CONFLICT}: {len(mine)} candidates for server pid {server_pid}",
             )
         record = mine[0]
-        identity = self._inspector.identity(record.host_pid)
+        identity = self._identity(record.host_pid)
         if identity is None or identity.exe_name.casefold() != _EXE.casefold():
             raise ContractError(ErrorCode.CONFLICT, f"{_LAUNCH_CONFLICT}: pid {record.host_pid}")
         if record.host_created_at is not None and str(record.host_created_at) != identity.started_at:

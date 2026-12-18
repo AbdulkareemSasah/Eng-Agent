@@ -58,6 +58,7 @@ CONVERSATION_LABELS: dict[str, dict[Lang, str]] = {
     "conv.sum.basis": _l("أساس التصميم: {v}", "Design basis: {v}"),
     "conv.sum.mode": _l("الكتابة: {v}", "Writing: {v}"),
     "conv.start": _l("ابدأ", "Start"),
+    "conv.refusal_missing_basis": _l("قيم أساسية ناقصة: {v}", "Missing required basis values: {v}"),
     "conv.change": _l("تغيير", "Change"),
     "conv.no_designs": _l(
         "لا يوجد في هذا المشروع تصميم أعمدة مكتمل بعد: شغّل تصميم الأعمدة أولًا ثم حدّث ملف Revit.",

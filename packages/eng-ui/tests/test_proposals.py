@@ -61,6 +61,7 @@ def test_answered_keys_are_not_asked_again_and_the_template_follows_the_last_run
     p = fixed_proposal(answers, workflows=WF, model_files=[], last=last, modes=MODES)
     assert p.questions == ()
     assert (p.workflow_id, p.template_id) == ("column_design", "col@2")
+    assert p.settled == answers  # what was answered is settled, for the screen's summary and Start
 
 
 def test_an_unknown_workflow_answer_is_asked_again() -> None:

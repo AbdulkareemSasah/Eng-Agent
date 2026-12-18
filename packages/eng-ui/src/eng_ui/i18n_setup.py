@@ -457,6 +457,49 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     "settings.recent": _l("المفتوحة مؤخرًا", "Recent"),
     "settings.setup": _l("التجهيز", "Setup"),
     # ---- run setup ----------------------------------------------------------------------------------------------
+    # Basis value labels by path, in the interface's language; a path with no entry here shows the harness's own
+    # label. English is the harness's label for the path, Arabic its translation.
+    "basis.design.code_pack": _l("حزمة الكود للفحوص", "Code pack of the checks"),
+    "basis.seismic.design_category": _l("فئة التصميم الزلزالي", "Seismic design category"),
+    "basis.seismic.special_system": _l("هل يُستخدم نظام زلزالي خاص", "Whether a special seismic system is used"),
+    "basis.foundation.allowable_bearing_pressure_kPa": _l("ضغط التحمل المسموح", "Allowable bearing pressure"),
+    "basis.foundation.allowable_bearing_kind": _l(
+        "هل ضغط التحمل الكلي أم الصافي", "Whether the allowable pressure is gross or net"
+    ),
+    "basis.foundation.soil_unit_weight_kN_m3": _l(
+        "وزن التربة فوق القاعدة", "Unit weight of the soil above the footing"
+    ),
+    "basis.foundation.soil_depth_above_footing_mm": _l("عمق التربة فوق القاعدة", "Depth of soil above the footing"),
+    "basis.foundation.surcharge_kPa": _l("الحمل الإضافي على التربة", "Surcharge on the soil above the footing"),
+    "basis.materials.concrete_unit_weight_kN_m3": _l("الوزن النوعي للخرسانة", "Unit weight of concrete"),
+    "basis.materials.concrete_fc_MPa": _l("مقاومة الخرسانة للضغط", "Concrete compressive strength"),
+    "basis.materials.concrete_class": _l("نوع الخرسانة", "Concrete class"),
+    "basis.materials.rebar_fy_MPa": _l("إجهاد خضوع التسليح", "Reinforcement yield strength"),
+    "basis.materials.rebar_coating": _l("طلاء التسليح", "Rebar coating"),
+    "basis.durability.cover_footing_mm": _l("غطاء خرسانة القواعد", "Concrete cover of footings"),
+    "basis.limits.ratio_limit_ratio": _l("حد نسبة تصميم البرنامج", "Limit of the host design ratio"),
+    "basis.foundation.min_plan_dimension_mm": _l("أصغر مقاس أفقي مقبول", "Smallest accepted plan size"),
+    "basis.foundation.max_plan_dimension_mm": _l("أكبر مقاس أفقي مقبول", "Largest accepted plan size"),
+    "basis.foundation.plan_increment_mm": _l("خطوة تغيير المقاس الأفقي", "Plan size increment"),
+    "basis.foundation.plan_shape": _l("شكل القاعدة الأفقي", "Footing plan shape"),
+    "basis.foundation.min_depth_mm": _l("أصغر عمق مقبول للقاعدة", "Smallest accepted footing depth"),
+    "basis.foundation.max_depth_mm": _l("أكبر عمق مقبول للقاعدة", "Largest accepted footing depth"),
+    "basis.foundation.depth_increment_mm": _l("خطوة تغيير العمق", "Footing depth increment"),
+    "basis.foundation.reaction_point": _l("نقطة رد الفعل للقاعدة", "Reaction point of the footing"),
+    "basis.foundation.min_clear_distance_mm": _l("أصغر مسافة خالصة مقبولة", "Smallest accepted clear distance"),
+    "basis.reinforcement.bar_diameter_mm": _l("قطر الأسياخ", "Bar diameter"),
+    "basis.reinforcement.max_spacing_mm": _l("أكبر تباعد مقبول للأسياخ", "Largest accepted bar spacing"),
+    "basis.reinforcement.min_spacing_mm": _l("أصغر تباعد مقبول للأسياخ", "Smallest accepted bar spacing"),
+    "basis.reinforcement.spacing_increment_mm": _l("خطوة تغيير التباعد", "Bar spacing increment"),
+    "basis.reinforcement.bottom_layer": _l("طبقة التسليح السفلية", "Bottom reinforcement layer"),
+    "basis.compare.angle_deg": _l("تفاوت المقارنة في الزوايا", "Comparison tolerance of angles"),
+    "basis.compare.length_mm": _l("تفاوت المقارنة في الأطوال", "Comparison tolerance of lengths"),
+    "basis.checks.equilibrium_relative_tolerance_ratio": _l(
+        "التفاوت النسبي لفحص الاتزان", "Relative tolerance of the equilibrium check"
+    ),
+    "basis.attempts.footing_rounds": _l("جولات التحجيم قبل توقف التشغيل", "Sizing rounds before the run stops"),
+    "basis.attempts.cases": _l("محاولات تسمية حالات التحميل الموجودة", "Attempts to name existing load cases"),
+    "basis.safe.cross_check": _l("التحقق المتقاطع في نموذج القواعد المنفصل", "SAFE cross-check"),
     "setup.step_what": _l("1. ما العمل", "1. What to do"),
     "setup.step_what_hint": _l("سير العمل كما يعرّفه المحرك", "The workflows as the harness declares them"),
     "setup.step_model": _l("2. على أي نموذج", "2. On which model"),
@@ -662,6 +705,14 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
         "Decision model suggestion, in shadow (not used; the choice is yours)",
     ),
     "ask.number": _l("اكتب رقمًا", "Type a number"),
+    # The footing walk's ask strings, keyed by field name / choice value / card title (lane 18): the harness
+    # gives them in English, the card shows the interface's words for the ones it knows.
+    "ask.field.service_cases": _l("حالات الخدمة", "Service Cases"),
+    "ask.field.factored_cases": _l("حالات الأحمال المضاعفة", "Factored Cases"),
+    "ask.choice.accept": _l("قبول", "accept"),
+    "ask.choice.reject": _l("رفض", "reject"),
+    "ask.title.footing_cases": _l("حالات القواعد والأبعاد الأولية", "Footing cases and early dimensions"),
+    "ask.title.review_schedule": _l("مراجعة جدول القواعد", "Review of the footing schedule"),
     "ask.text": _l("اكتب إجابتك", "Type your answer"),
     "ask.no_file": _l("لم يُرفق ملف", "No file attached"),
     "ask.file_attached": _l("أُرفق: {name}", "Attached: {name}"),

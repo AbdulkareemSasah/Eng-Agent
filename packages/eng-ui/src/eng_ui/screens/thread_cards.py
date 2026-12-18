@@ -157,10 +157,13 @@ def run_reply(ctx: UiContext, run_id: str, on_done: Callable[[], object] | None 
                     reason = failed or reading.refusal("run", run_id) or ctx.tr("reply.reading")
                     _log.warning("the reply of run %s is not drawn yet (attempt %d): %s", run_id, attempt + 1, reason)
                     note(reason, kind="info").mark(f"reply-pending-{run_id}")
-                    if attempt < _RETRIES:
-                        ui.timer(
-                            _RETRY_S * (attempt + 1), lambda: background_tasks.create(fill(attempt + 1)), once=True
-                        )
+                    # A run whose detail cannot be read yet (a just-started run's journal) keeps being read, so
+                    # its reply appears when the detail does instead of never (lane 18); the wait stops growing.
+                    ui.timer(
+                        _RETRY_S * min(attempt + 1, _RETRIES),
+                        lambda: background_tasks.create(fill(attempt + 1)),
+                        once=True,
+                    )
                     return
                 _draw_reply(rctx, detail, answered)
         except Exception as exc:  # a draw that fails says so in the thread; it is never lost in a background task

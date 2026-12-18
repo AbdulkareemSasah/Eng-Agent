@@ -12,6 +12,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from eng_ui.gateway import (
+    SETUP_KEYS,
     WORKFLOW_SETUP_KEYS,
     LastRun,
     PermissionMode,
@@ -101,7 +102,10 @@ def fixed_proposal(
     template_id = known[workflow_id].template_id if workflow_id else ""
     if workflow_id and last is not None and last.workflow_id == workflow_id and last.template_id:
         template_id = last.template_id
-    return RunProposal("", workflow_id, template_id, tuple(questions), by_model=False, model_note=model_note)
+    settled = {key: answers[key] for key in SETUP_KEYS if answers.get(key) and (key != "workflow" or workflow_id)}
+    return RunProposal(
+        "", workflow_id, template_id, tuple(questions), by_model=False, model_note=model_note, settled=settled
+    )
 
 
 def _has(offered: Sequence[Suggestion], value: str) -> bool:
