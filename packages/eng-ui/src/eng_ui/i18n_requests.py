@@ -115,6 +115,72 @@ BASIS_LABELS: dict[str, str] = {
 }
 TEXTS.update(BASIS_LABELS)
 
+# Each basis path the shipped workflows declare, by its English label (the calc note lists paths).
+BASIS_PATHS: dict[str, str] = {
+    "design.code_pack": "Code pack of the checks",
+    "seismic.design_category": "Seismic design category",
+    "seismic.special_system": "Whether a special seismic system is used",
+    "foundation.allowable_bearing_pressure_kPa": "Allowable bearing pressure",
+    "foundation.allowable_bearing_kind": "Whether the allowable pressure is gross or net",
+    "foundation.soil_unit_weight_kN_m3": "Unit weight of the soil above the footing",
+    "foundation.soil_depth_above_footing_mm": "Depth of soil above the footing",
+    "foundation.surcharge_kPa": "Surcharge on the soil above the footing",
+    "materials.concrete_unit_weight_kN_m3": "Unit weight of concrete",
+    "materials.concrete_fc_MPa": "Concrete compressive strength",
+    "materials.rebar_fy_MPa": "Reinforcement yield strength",
+    "materials.concrete_class": "Concrete class",
+    "materials.rebar_coating": "Rebar coating",
+    "durability.cover_footing_mm": "Concrete cover of footings",
+    "limits.ratio_limit_ratio": "Limit of the host design ratio",
+    "foundation.min_plan_dimension_mm": "Smallest accepted plan size",
+    "foundation.max_plan_dimension_mm": "Largest accepted plan size",
+    "foundation.plan_increment_mm": "Plan size increment",
+    "foundation.plan_shape": "Footing plan shape",
+    "foundation.min_depth_mm": "Smallest accepted footing depth",
+    "foundation.max_depth_mm": "Largest accepted footing depth",
+    "foundation.depth_increment_mm": "Footing depth increment",
+    "foundation.reaction_point": "Reaction point of the footing",
+    "foundation.min_clear_distance_mm": "Smallest accepted clear distance",
+    "reinforcement.bar_diameter_mm": "Bar diameter",
+    "reinforcement.max_spacing_mm": "Largest accepted bar spacing",
+    "reinforcement.min_spacing_mm": "Smallest accepted bar spacing",
+    "reinforcement.spacing_increment_mm": "Bar spacing increment",
+    "reinforcement.bottom_layer": "Bottom reinforcement layer",
+    "compare.angle_deg": "Comparison tolerance of angles",
+    "compare.length_mm": "Comparison tolerance of lengths",
+    "checks.equilibrium_relative_tolerance_ratio": "Relative tolerance of the equilibrium check",
+    "attempts.footing_rounds": "Sizing rounds before the run stops",
+    "attempts.cases": "Attempts to name existing load cases",
+    "safe.cross_check": "SAFE cross-check",
+    "compare.stress_MPa": "Comparison tolerance of stresses",
+    "compare.unit_weight_kN_m3": "Comparison tolerance of unit weights",
+    "compare.line_load_kN_m": "Comparison tolerance of line loads",
+    "compare.area_load_kPa": "Comparison tolerance of area loads",
+    "compare.dimensionless_ratio": "Comparison tolerance of dimensionless values",
+    "checks.readback_relative_tolerance_ratio": "Relative tolerance of the host read-back check",
+    "report.top_n": "Rows of the design summary",
+    "limits.drift_ratio": "Limit of the story drift ratio",
+    "bounds.thickness_min_mm": "Smallest accepted thickness",
+    "bounds.thickness_max_mm": "Largest accepted thickness",
+    "bounds.line_load_min_kN_m": "Smallest accepted line load",
+    "bounds.line_load_max_kN_m": "Largest accepted line load",
+    "bounds.area_load_min_kPa": "Smallest accepted area load",
+    "bounds.area_load_max_kPa": "Largest accepted area load",
+    "bounds.ratio_min_ratio": "Smallest accepted self-weight multiplier or combination scale",
+    "bounds.ratio_max_ratio": "Largest accepted self-weight multiplier or combination scale",
+    "design.run": "Designs the host runs",
+    "attempts.cycles": "Edit cycles before the run stops",
+    "attempts.change_set": "Attempts to obtain a valid change set",
+    "attempts.approval_void": "Returns to the model read after a voided approval",
+    "columns.effective_length_factor_ratio": "Effective length factor of columns",
+    "modeling.section_increment_mm": "Section size increment",
+    "modeling.section_rounding": "Section rounding direction",
+    "attempts.column_inputs": "Attempts to obtain valid column scope and layout answers",
+    "mapping.offset_x_mm": "ETABS to Revit mapping offset in x",
+    "mapping.offset_y_mm": "ETABS to Revit mapping offset in y",
+    "mapping.offset_z_mm": "ETABS to Revit mapping offset in z",
+}
+
 PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"Dimensions for footing (.+)"), "أبعاد القاعدة {0}"),
     (re.compile(r"Change set \((.+)\)"), "مجموعة التغييرات ({0})"),
@@ -164,6 +230,14 @@ WORDS: dict[str, str] = {
     "applied": "طُبّقت",
     "not_applied": "لم تُطبّق",
     "more_edits": "تعديلات أخرى",
+    # basis values the calc note shows
+    "steel": "فولاذ",
+    "concrete": "خرسانة",
+    "up": "للأعلى",
+    "down": "للأسفل",
+    "nearest": "الأقرب",
+    "gross": "إجمالي",
+    "net": "صافٍ",
     # decision state values
     "none": "لا شيء",
     "matched": "مطابق",
@@ -222,6 +296,8 @@ def shown(text: str, lang: Lang) -> str:
         match = pattern.fullmatch(plain)
         if match is not None:
             return form.format(*match.groups())
+    if plain in BASIS_PATHS and BASIS_PATHS[plain] in TEXTS:  # a basis path: its label
+        return TEXTS[BASIS_PATHS[plain]]
     if _KEY.fullmatch(plain):  # a field, option or state name, dotted for a nested one
         parts = [WORDS.get(part, part) for part in plain.split(".")]
         if any(part in WORDS for part in plain.split(".")):
