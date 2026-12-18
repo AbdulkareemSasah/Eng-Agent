@@ -22,6 +22,8 @@ TEXTS: dict[str, str] = {
     "Change set": "مجموعة التغييرات",
     # approvals (`ctx.approve` titles)
     "Revit column update": "تحديث أعمدة Revit",
+    "Revit column update plan": "خطة تحديث أعمدة Revit",
+    "Revit column read-back": "قراءة أعمدة Revit بعد الكتابة",
     "Sign off the Revit column update": "اعتماد تحديث أعمدة Revit",
     "SAFE cross-check: write column loads and combinations, save and analyse": (
         "تحقق SAFE: كتابة أحمال الأعمدة وتراكيبها ثم الحفظ والتحليل"
@@ -197,6 +199,11 @@ PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         "قُبل بعد دورات تعديل: {0}؛ وتُعتمد النسخة المقبولة بدل الأصل",
     ),
     (re.compile(r"Verdicts by status: (.+)"), "الأحكام حسب الحالة: {0}"),
+    (re.compile(r"Apply (\S+)"), "تطبيق {0}"),
+    (re.compile(r"New Revit type (\S+) in (.+?) \((.*)\)"), "نوع Revit جديد {0} في {1} ({2})"),
+    (re.compile(r"Assign (\S+) origin (\S+)"), "تعيين النوع للعنصر {0} (المصدر: {1})"),
+    (re.compile(r"Set (\S+) of (\S+)"), "ضبط {0} في {1}"),
+    (re.compile(r"ORIENTATION_UNVERIFIED for (\S+)"), "اتجاه غير مُتحقَّق للعنصر {0}"),
     (re.compile(r"(\d+) decisions"), "{0} قرارات"),
     (re.compile(r"missing required basis fields: (.+)"), "حقول أساس التصميم المطلوبة الناقصة: {0}"),
 )

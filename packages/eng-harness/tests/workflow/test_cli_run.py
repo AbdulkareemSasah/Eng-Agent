@@ -385,11 +385,11 @@ def test_run_header_records_decision_runtime(tmp_path: Path, monkeypatch: pytest
     assert isinstance(providers, list)
     assert [p.get("name") if isinstance(p, dict) else None for p in providers] == ["openrouter"]
     assert [p.get("model") if isinstance(p, dict) else None for p in providers] == ["m"]
-    assert [p.get("version") if isinstance(p, dict) else None for p in providers] == ["v1"]
+    assert [p.get("version") if isinstance(p, dict) else None for p in providers] == ["v1;map-1"]  # wire format 1
     assert [p.get("is_local") if isinstance(p, dict) else None for p in providers] == [False]
     assert [p.get("tier") if isinstance(p, dict) else None for p in providers] == ["decision"]
-    # The decision tier's backend is not implemented in the JEV format selector, so it is reported as failed (AC49).
-    assert [p.get("status") if isinstance(p, dict) else None for p in providers] == ["failed"]
+    # The decision tier's OpenAI-compatible wire format is built (lane 22, gap J-G1), so the provider is ok.
+    assert [p.get("status") if isinstance(p, dict) else None for p in providers] == ["ok"]
     assert header.decision_runtime["released"] == {}
     dropped = header.decision_runtime["dropped_releases"]
     assert isinstance(dropped, list)
@@ -408,11 +408,11 @@ def test_run_header_records_decision_runtime(tmp_path: Path, monkeypatch: pytest
     assert isinstance(providers, list)
     assert [p.get("name") if isinstance(p, dict) else None for p in providers] == ["openrouter"]
     assert [p.get("model") if isinstance(p, dict) else None for p in providers] == ["m"]
-    assert [p.get("version") if isinstance(p, dict) else None for p in providers] == ["v2"]
+    assert [p.get("version") if isinstance(p, dict) else None for p in providers] == ["v2;map-1"]
     assert [p.get("is_local") if isinstance(p, dict) else None for p in providers] == [False]
     assert [p.get("tier") if isinstance(p, dict) else None for p in providers] == ["decision"]
-    # The decision tier's backend is not implemented in the JEV format selector, so it is reported as failed (AC49).
-    assert [p.get("status") if isinstance(p, dict) else None for p in providers] == ["failed"]
+    # The decision tier's OpenAI-compatible wire format is built (lane 22, gap J-G1), so the provider is ok.
+    assert [p.get("status") if isinstance(p, dict) else None for p in providers] == ["ok"]
     assert resumed["released"] == {}
     dropped = resumed["dropped_releases"]
     assert isinstance(dropped, list)
@@ -618,11 +618,11 @@ def test_run_header_records_decision_runtime_real_engine(tmp_path: Path, monkeyp
     assert isinstance(providers, list)
     assert [p.get("name") if isinstance(p, dict) else None for p in providers] == ["openrouter"]
     assert [p.get("model") if isinstance(p, dict) else None for p in providers] == ["m"]
-    assert [p.get("version") if isinstance(p, dict) else None for p in providers] == ["v1"]
+    assert [p.get("version") if isinstance(p, dict) else None for p in providers] == ["v1;map-1"]  # wire format 1
     assert [p.get("is_local") if isinstance(p, dict) else None for p in providers] == [False]
     assert [p.get("tier") if isinstance(p, dict) else None for p in providers] == ["decision"]
-    # The decision tier's backend is not implemented in the JEV format selector, so it is reported as failed (AC49).
-    assert [p.get("status") if isinstance(p, dict) else None for p in providers] == ["failed"]
+    # The decision tier's OpenAI-compatible wire format is built (lane 22, gap J-G1), so the provider is ok.
+    assert [p.get("status") if isinstance(p, dict) else None for p in providers] == ["ok"]
     assert header.decision_runtime["released"] == {}
     dropped = header.decision_runtime["dropped_releases"]
     assert isinstance(dropped, list)
@@ -651,11 +651,11 @@ def test_run_header_records_decision_runtime_real_engine(tmp_path: Path, monkeyp
     assert isinstance(providers, list)
     assert [p.get("name") if isinstance(p, dict) else None for p in providers] == ["openrouter"]
     assert [p.get("model") if isinstance(p, dict) else None for p in providers] == ["m"]
-    assert [p.get("version") if isinstance(p, dict) else None for p in providers] == ["v2"]
+    assert [p.get("version") if isinstance(p, dict) else None for p in providers] == ["v2;map-1"]
     assert [p.get("is_local") if isinstance(p, dict) else None for p in providers] == [False]
     assert [p.get("tier") if isinstance(p, dict) else None for p in providers] == ["decision"]
-    # The decision tier's backend is not implemented in the JEV format selector, so it is reported as failed (AC49).
-    assert [p.get("status") if isinstance(p, dict) else None for p in providers] == ["failed"]
+    # The decision tier's OpenAI-compatible wire format is built (lane 22, gap J-G1), so the provider is ok.
+    assert [p.get("status") if isinstance(p, dict) else None for p in providers] == ["ok"]
     assert resumed["released"] == {}
     dropped = resumed["dropped_releases"]
     assert isinstance(dropped, list)

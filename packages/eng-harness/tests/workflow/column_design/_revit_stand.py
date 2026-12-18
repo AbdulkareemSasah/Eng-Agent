@@ -900,7 +900,8 @@ def build_stand(
         clock,
         ids,
     )
-    sealed = calc.run("harness.model_fingerprint", {name: {"$ref": ref.ref} for name, ref in part_refs.items()})
+    design_parts = {name: ref for name, ref in part_refs.items() if name != "grids"}  # as column_design records them
+    sealed = calc.run("harness.model_fingerprint", {name: {"$ref": ref.ref} for name, ref in design_parts.items()})
     assert sealed.ok
     fingerprint = str(store.payload(sealed.result_id)["fingerprint"])
     if altered_fingerprint:

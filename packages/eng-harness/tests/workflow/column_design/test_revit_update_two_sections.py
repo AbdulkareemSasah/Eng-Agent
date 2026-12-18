@@ -570,7 +570,8 @@ class _Rig:
         assert isinstance(answer, SuccessEnvelope)
         summary = cast(Mapping[str, Any], answer.summary)
         calc = self.calc()
-        sealed = calc.run("harness.model_fingerprint", {name: {"$ref": str(ref)} for name, ref in summary.items()})
+        design_parts = {name: ref for name, ref in summary.items() if name != "grids"}  # as column_design records
+        sealed = calc.run("harness.model_fingerprint", {name: {"$ref": str(ref)} for name, ref in design_parts.items()})
         assert sealed.ok, sealed
         fingerprint = str(self.stand.store.payload(sealed.result_id)["fingerprint"])
         record = calc.run(

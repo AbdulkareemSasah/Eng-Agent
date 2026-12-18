@@ -16,8 +16,8 @@
   },
   {
     "name": "column_revit_update",
-    "version": 4,
-    "code_sha256": "044b48a4f6bb9f8f9d4965c3072dd43a79085964c5e7abdf0be51ebb88d858aa"
+    "version": 6,
+    "code_sha256": "ae48be2304f005a690cd81f2d893d67a0743694e23485c4dfeda970ccdd92aa7"
   },
   {
     "name": "design_isolated_footing",
