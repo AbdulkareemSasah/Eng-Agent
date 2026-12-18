@@ -20,7 +20,7 @@ import json
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -542,7 +542,7 @@ def _with_done(memory: ProjectMemory, workspace: Workspace) -> ProjectMemory:
     )
     if not added:
         return memory
-    return ProjectMemory(**{**asdict(memory), "done": memory.done + added})
+    return replace(memory, done=memory.done + added)  # asdict would turn its turns and quotes into dicts
 
 
 def _remember(
