@@ -658,7 +658,11 @@ async def test_a_run_left_when_the_app_closed_offers_resume_then_its_approval(en
 async def test_a_shipped_workflow_run_reads_in_arabic(tmp_path: Path, workflow: str) -> None:
     """Lane 22 over lane 7's server-process fakes: a run of each shipped workflow that has one, waiting on its first
     request; its run page, its request card and its thread (agent and run reply) show no English word but names."""
-    from tests.test_harness_runs import _fake_workspace, _stop
+    import importlib
+
+    # the sibling test module as pytest's importlib mode names it (a plain import is not found by mypy)
+    runs_tests = importlib.import_module("tests.test_harness_runs")
+    _fake_workspace, _stop = runs_tests._fake_workspace, runs_tests._stop
 
     from eng_ui.conversations import ConversationStore
 
