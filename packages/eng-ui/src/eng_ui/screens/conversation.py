@@ -18,6 +18,7 @@ from pathlib import Path
 from nicegui import run, ui
 from nicegui.events import MultiUploadEventArguments
 
+from eng_ui import applog
 from eng_ui.context import UiContext
 from eng_ui.conversations import Conversation
 from eng_ui.display import run_title
@@ -94,7 +95,9 @@ def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
             return
         try:
             detail = await run.io_bound(ctx.gateway.run, current.run_id)
-        except GatewayError:
+        except Exception as exc:  # a busy journal under load (not only a refusal): this tick passes, the next reads
+            if not isinstance(exc, GatewayError):
+                _log.warning("the conversation could not read run %s: %r", current.run_id, exc)
             return
         if detail is None:
             return
@@ -488,6 +491,8 @@ if (!window.engDropReady) {
 }
 """
 
+_log = applog.logger("conversation")
+
 ProposalKey = tuple[str, str, tuple[tuple[str, str], ...]]
 _PROPOSALS: dict[ProposalKey, RunProposal] = {}  # what a message and its answers still need, kept per answer set
 
@@ -519,8 +524,9 @@ def _prefetch(ctx: UiContext, conversation_id: str) -> None:
             ctx.gateway.run_summary(conv.run_id, ctx.lang)
         elif conv.setup and _proposal_key(conv) not in _PROPOSALS:
             _PROPOSALS[_proposal_key(conv)] = ctx.gateway.propose_run(conv.request, _setup_answers(conv))
-    except GatewayError:
-        return
+    except Exception as exc:  # never in the way of the redraw it prepares: the draw reads again or says why
+        if not isinstance(exc, GatewayError):
+            _log.warning("prefetch for conversation %s failed: %r", conversation_id, exc)
 
 
 def settle(
@@ -530,10 +536,14 @@ def settle(
     model call never stalls the window's connection."""
 
     async def later() -> None:
-        if work is not None:
-            await run.io_bound(work)
-        await run.io_bound(_prefetch, ctx, conversation_id)
-        redraw()
+        try:
+            if work is not None:
+                await run.io_bound(work)
+            await run.io_bound(_prefetch, ctx, conversation_id)
+        except Exception:  # the slow part failed: the thread still redraws (after Start, the run's reply appears)
+            _log.exception("the work before a redraw of conversation %s failed", conversation_id)
+        finally:
+            redraw()
 
     ui.timer(0.05, later, once=True)
 
@@ -581,4 +591,8 @@ def _safe[T](call: Callable[[], T]) -> T | None:
     except GatewayError as exc:
         if not is_not_linked(exc):
             note(str(exc), kind="error")
+        return None
+    except Exception as exc:  # any other failure of a read (a busy journal under load) is logged and said, not raised
+        _log.warning("a conversation read failed: %r", exc)
+        note(str(exc) or type(exc).__name__, kind="error")
         return None
