@@ -17,6 +17,7 @@ import sqlite3
 import threading
 import time
 import tomllib
+import traceback
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing, suppress
 from dataclasses import dataclass, replace
@@ -3481,7 +3482,7 @@ class LinkedGateway(NotLinkedGateway):
             try:
                 work(self._engineer_ports(run_id, engineer))
             except Exception as exc:  # the thread must never raise out: the error is the run's, shown by `run`
-                self._exchange.record_error(run_id, str(exc) or type(exc).__name__)
+                self._exchange.record_error(run_id, _failure_text(exc))
 
         thread = threading.Thread(target=target, name=f"eng-ui-run-{run_id}", daemon=True)
         thread.start()
@@ -3976,3 +3977,13 @@ class LinkedGateway(NotLinkedGateway):
 
     def skill_loads(self, run_id: str | None = None, skill: str | None = None) -> Sequence[SkillLoad]:
         return self._skill_store().skill_loads(run_id, skill)
+
+
+def _failure_text(error: BaseException) -> str:
+    """A worker's failure as Details show it: the real cause first (a task group's wrapper unwrapped to its first
+    sub-exception, lane 22), then its traceback."""
+    while isinstance(error, BaseExceptionGroup) and error.exceptions:
+        error = error.exceptions[0]
+    head = f"{type(error).__name__}: {error}" if str(error) else type(error).__name__
+    trace = "".join(traceback.format_exception(error)).strip()
+    return f"{head}{chr(10) * 2}{trace}" if trace else head
