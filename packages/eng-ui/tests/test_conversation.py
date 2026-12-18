@@ -350,3 +350,37 @@ async def test_a_long_conversation_draws_its_newest_messages_and_the_rest_on_a_c
     user.find(marker="conv-earlier").click()
     await user.should_see(marker="conv-msg-0")
     await user.should_not_see(marker="conv-earlier")
+
+
+async def test_the_redraw_after_start_happens_even_when_the_runs_summary_fails_under_load(
+    ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 7's walk under load: after Start the long-lived page showed only 'I started the work.' for minutes, while
+    a fresh load drew the reply. The redraw after Start (and every poll's) waited on a prefetch of the run's summary
+    that raised something other than a refusal (a busy journal), so it never came. It now always comes."""
+    import sqlite3
+
+    from nicegui.testing.user_simulation import user_simulation
+
+    from eng_ui.screens.conversation import _prefetch, settle
+
+    conv = ctx.conversations.start("design the columns", "")
+    ctx.conversations.set_run(conv.conversation_id, "run-demo-1")
+
+    def locked(_run_id: str, _lang: str = "") -> AgentReply:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(ctx.gateway, "run_summary", locked)
+    _prefetch(ctx, conv.conversation_id)  # does not raise
+    redrawn: list[int] = []
+
+    def root() -> None:
+        settle(ctx, conv.conversation_id, lambda: redrawn.append(1))
+
+    async with user_simulation(root=root) as user:
+        await user.open("/")
+        for _ in range(40):
+            if redrawn:
+                break
+            await asyncio.sleep(0.05)
+    assert redrawn == [1]
