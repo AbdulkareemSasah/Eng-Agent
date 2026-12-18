@@ -590,6 +590,7 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
         "Continue it from where it stopped; what waits on you shows here again once it runs",
     ),
     "reply.resume": _l("استأنف", "Resume"),
+    "reply.reading": _l("أقرأ حالة التشغيل…", "Reading the run…"),
     "reply.slow": _l(
         "لم يرد المحرك في الوقت؛ سأعيد المحاولة عند التحديث التالي",
         "The harness did not answer in time; it is asked again at the next refresh",

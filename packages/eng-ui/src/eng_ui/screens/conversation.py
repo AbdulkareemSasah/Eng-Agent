@@ -143,6 +143,10 @@ def _model_key_line(ctx: UiContext) -> None:
         button(ctx.tr("conv.add_key"), kind="ghost", small=True, on_click=go("/providers/new")).mark("conv-add-key")
 
 
+_SHOWN = 20  # the newest messages a conversation draws at first: a long thread opens without a stall
+_EARLIER_SHOWN: dict[str, int] = {}  # per conversation, once the engineer asked for the older messages
+
+
 def _messages(ctx: UiContext, conv: Conversation, changed: Callable[[], object]) -> None:
     def open_to_read(path: str) -> None:  # the engineer's own action: the next turn reads that model file
         name = path.replace(chr(92), "/").rsplit("/", 1)[-1]
@@ -150,7 +154,20 @@ def _messages(ctx: UiContext, conv: Conversation, changed: Callable[[], object])
         ctx.conversations.add_message(conv.conversation_id, "engineer", said)
         settle(ctx, conv.conversation_id, changed, lambda: _agent_turn(ctx, conv.conversation_id, said, (path,)))
 
+    start = _EARLIER_SHOWN.get(conv.conversation_id, max(0, len(conv.messages) - _SHOWN))
+    if start:  # a long conversation draws its newest messages; the older ones on the engineer's click
+
+        def show_earlier() -> None:
+            _EARLIER_SHOWN[conv.conversation_id] = 0
+            changed()
+
+        with ui.row().classes("w-full justify-center"):
+            button(
+                ctx.tr("conv.earlier", n=start), kind="ghost", small=True, icon="expand_less", on_click=show_earlier
+            ).mark("conv-earlier")
     for n, m in enumerate(conv.messages):
+        if n < start:
+            continue
         if m.role == "engineer":
             with ui.row().classes("w-full justify-end"):
                 ui.label(m.text).classes("eng-bubble eng-body").props('dir="auto"').mark(f"conv-msg-{n}")
