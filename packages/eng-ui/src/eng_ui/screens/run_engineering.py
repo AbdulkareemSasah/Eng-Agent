@@ -33,6 +33,7 @@ from eng_ui.engineering import (
 )
 from eng_ui.gateway import AuditEntry, GatewayError, RunDetail
 from eng_ui.i18n import counted, event_word, source_word
+from eng_ui.i18n_requests import shown as harness_text
 from eng_ui.screens._common import (
     badge,
     badge_column,
@@ -682,7 +683,8 @@ def calc_note_html(ctx: UiContext, detail: RunDetail, e: RunEngineering) -> str:
     if e.assumptions:
         parts.append(f"<h2>{esc(t['eng.calc.basis'])}</h2><table>")
         parts += [
-            f"<tr><td class='m'>{esc(a.name)}</td><td class='m'>{esc(a.value)} {esc(a.unit)}</td>"
+            f"<tr><td>{esc(harness_text(a.name, ctx.lang))}</td>"
+            f"<td class='m'>{esc(harness_text(str(a.value), ctx.lang))} {esc(a.unit)}</td>"
             f"<td>{esc(a.detail)}</td></tr>"
             for a in e.assumptions
         ]
@@ -791,11 +793,16 @@ def calc_note_page(ctx: UiContext, run_id: str) -> None:
                         ("source", ctx.tr("eng.col.source")),
                     ],
                     [
-                        {"id": a.name, "name": a.name, "value": f"{a.value} {a.unit}".strip(), "source": a.detail}
+                        {
+                            "id": a.name,
+                            "name": harness_text(a.name, ctx.lang),
+                            "value": f"{harness_text(str(a.value), ctx.lang)} {a.unit}".strip(),
+                            "source": a.detail,
+                        }
                         for a in e.assumptions
                     ],
                     row_key="id",
-                    mono_columns=("name", "value"),
+                    mono_columns=("value",),
                     wrap_columns=("source",),
                 )
         if e.verdicts:
@@ -1040,7 +1047,7 @@ def agent_panel(ctx: UiContext, e: RunEngineering, *, calls: bool = True) -> Non
         rows = [
             {
                 "id": a.name,
-                "name": a.name,
+                "name": harness_text(a.name, ctx.lang),
                 "value": f"{a.value} {a.unit}".strip(),
                 "source": ctx.tr(f"asource.{a.source.value}"),
                 "source_key": SOURCE_STATE[a.source],
