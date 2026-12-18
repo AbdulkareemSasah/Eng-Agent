@@ -345,7 +345,10 @@ async def test_files_dropped_on_the_conversation_are_added_together_and_a_refusa
         SmallFileUpload("tool.exe", "application/octet-stream", b"x"),
         SmallFileUpload("notes.pdf", "application/pdf", b"%PDF-1.4"),
     ])  # fmt: skip
-    await _settle()
+    for _ in range(100):  # each copy runs off the event loop, one after another: wait until the message names them
+        if ctx.conversations.all():
+            break
+        await _settle()
     assert added == ["plan.dxf", "notes.pdf"]
     conv = ctx.conversations.all()[0]
     first = conv.messages[0].text
