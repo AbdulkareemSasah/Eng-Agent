@@ -60,9 +60,10 @@ class AppliedInput(FakeInputPort):
 def test_crash_matrix(tmp_path: Path, cut: str) -> None:
     """AC17: kill at each write step; resume restores the copy and reruns the cut step.
 
-    The setter and the analysis rerun to completion. The design rerun is refused: the restore
-    reopen drops the analysis currency the design needs, so the run stops needing the engineer
-    with the server's stale-analysis `PRECONDITION_FAILED` (spec 0016 AC16, §4.7).
+    The setter and the analysis rerun to completion. The design rerun also completes (lane 7r A2): the
+    restore reopen drops the analysis currency the design needs, so the fold reruns the sibling
+    analysis step with it instead of stopping on the server's stale-analysis `PRECONDITION_FAILED`
+    (spec 0016 AC16, §4.7).
     """
     rig = Rig(tmp_path)
     worker = multiprocessing.get_context("spawn").Process(target=run_crash_worker, args=(str(tmp_path), cut))
@@ -97,11 +98,12 @@ def test_crash_matrix(tmp_path: Path, cut: str) -> None:
             assert len(attempts) == 2  # the killed attempt and its restore rerun under a new op_id
             assert [request.kind for request in inputs.presented] == ["engine.host_state"]
             if cut == "etabs_run_design":
-                assert result.status is RunStatus.NEEDS_ENGINEER, result
-                assert result.escalation is not None
-                assert "PRECONDITION_FAILED" in result.escalation.detail
-                assert "stale" in result.escalation.detail
-                return
+                # the restore reopened the pre-design save: the analysis step before it ran again too
+                analysis = next(
+                    e for e in journal if isinstance(e.payload, ev.StepStarted) and e.payload.action == "analysis"
+                )
+                starts = [e for e in journal if e.path == analysis.path and isinstance(e.payload, ev.StepStarted)]
+                assert len(starts) == 2
             assert result.status is RunStatus.COMPLETED, result
             rerun = next(
                 e.payload for e in journal if isinstance(e.payload, ev.StepCompleted) and e.path == started.path

@@ -547,7 +547,9 @@ def _approval_card(ctx: UiContext, request_id: str, on_done: Callable[[], object
         if view.preview_error:  # what the hash binds could not be shown as checked: no answer is offered here
             note(view.preview_error, kind="error")
             return True
-        changes = _sep(ctx).join(_iso(item.label) for item in view.shown_items)  # what it changes, in one line
+        changes = _sep(ctx).join(
+            _iso(shown(item.label, ctx.lang)) for item in view.shown_items
+        )  # what it changes, in one line
         if view.changes_given:
             count = ctx.tr("approval.total", n=len(view.changes))
             changes = f"{changes} · {count}" if changes else count

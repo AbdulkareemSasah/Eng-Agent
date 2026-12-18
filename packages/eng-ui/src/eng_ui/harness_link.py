@@ -60,6 +60,7 @@ from eng_harness.providers import (
     key_status,
     server_secret_key_ref,
 )
+from eng_harness.report import localized as localized_report
 from eng_harness.runs import EngineerPorts, StartRequest
 from eng_harness.servers import ConfigError, ServerConfig, load_servers_config
 from eng_harness.servers._buildcheck import observe_checkout, standalone_checkout
@@ -2423,8 +2424,9 @@ class LinkedGateway(NotLinkedGateway):
             )
         return entries
 
-    def report_html(self, run_id: str) -> str:
-        """The run's report as the harness wrote it (`runs.report_path`, written when the run finishes)."""
+    def report_html(self, run_id: str, lang: str = "") -> str:
+        """The run's report as the harness wrote it (`runs.report_path`, written when the run finishes); in Arabic
+        wording, right to left, when the screen is Arabic (`eng_harness.report.localized`, lane 22)."""
         try:
             path = runs.report_path(runs.open_workspace(self._environ), run_id)
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
@@ -2435,7 +2437,7 @@ class LinkedGateway(NotLinkedGateway):
                 "and a workflow without a design basis has none yet (spec 0006 Q23)"
             )
         try:
-            return path.read_text(encoding="utf-8")
+            return localized_report(path.read_text(encoding="utf-8"), lang)
         except OSError as exc:
             raise GatewayError(f"the report cannot be read: {exc}") from exc
 

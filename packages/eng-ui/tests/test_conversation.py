@@ -295,7 +295,7 @@ async def test_a_turn_that_fails_behind_the_gateway_is_said_in_the_thread_and_th
     await _say(user, "صمم أعمدة النموذج")
     [conv] = ctx.conversations.all()
     assert conv.setup
-    said = ctx.tr("conv.turn_failed", detail="'dict' object has no attribute 'turn'")
+    said = ctx.tr("conv.turn_failed")
     assert [(m.role, m.text) for m in conv.messages] == [("engineer", "صمم أعمدة النموذج"), ("app", said)]
     await user.open(f"/c/{conv.conversation_id}")
     await user.should_see(said)

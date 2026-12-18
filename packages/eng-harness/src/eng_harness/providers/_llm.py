@@ -159,6 +159,7 @@ class LlmProvider:
         self._requires_key = not config.local or config.key_ref is not None
         self._style = config.style
         self.reasoning_effort = config.reasoning_effort  # the chosen level, named when the provider refuses it
+        self.accepts_images = config.images if config.images is not None else config.style == "anthropic"
         self._sensitive_values = tuple(sensitive_values)
         self._timeout_s = config.request_timeout_ms / _MS_PER_SECOND
         self._http = build_http_client(config, store, transport=transport)
