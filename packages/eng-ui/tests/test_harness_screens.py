@@ -654,7 +654,7 @@ async def test_a_run_left_when_the_app_closed_offers_resume_then_its_approval(en
         await user.should_not_see(marker=f"thread-resume-{run_id}")
 
 
-@pytest.mark.parametrize("workflow", ["model_edit_cycle", "column_design"])
+@pytest.mark.parametrize("workflow", ["model_edit_cycle", "column_design", "isolated_footing_design"])
 async def test_a_shipped_workflow_run_reads_in_arabic(tmp_path: Path, workflow: str) -> None:
     """Lane 22 over lane 7's server-process fakes: a run of each shipped workflow that has one, waiting on its first
     request; its run page, its request card and its thread (agent and run reply) show no English word but names."""
@@ -673,9 +673,16 @@ async def test_a_shipped_workflow_run_reads_in_arabic(tmp_path: Path, workflow: 
         store.set_run(conv.conversation_id, run_id)
         ctx = UiContext(gateway=gw, lang="ar", demo=False, conversations=store)
         kind = "inputs" if detail.inputs else "approvals"
-        servers = ("csi", "etabs_mcp")  # the fakes' server section names in their harness.toml
+        servers = ("csi", "etabs_mcp", "safe_mcp")  # the fakes' server section names in their harness.toml
         own = (  # the fake's own data: folders, the model file, the engineer's name, its server section names
-            str(tmp_path), str(tmp_path).replace("\\", "/"), Path(ws.model_file).name, "Test Engineer", "ws", *servers,
+            str(tmp_path),
+            str(tmp_path).replace("\\",
+            "/"),
+            Path(ws.model_file).name,
+            "Test Engineer",
+            "engineer:test",
+            "ws",
+            *servers,
         )  # fmt: skip
         found: list[str] = []
         async with user_simulation(root=build_root(ctx)) as user:
@@ -691,3 +698,23 @@ async def test_a_shipped_workflow_run_reads_in_arabic(tmp_path: Path, workflow: 
         assert found == [], chr(10).join(found)
     finally:
         _stop(gw, ws.environ, run_id)
+
+
+def test_a_worker_failure_is_unwrapped_to_its_cause_with_its_traceback() -> None:
+    """Lane 22: a task group's wrapper says nothing; the Details text leads with the real sub-exception."""
+    from eng_ui.harness_link import _failure_text
+
+    async def check() -> None:
+        raise KeyError("max_axial_strength")
+
+    async def run() -> None:
+        async with asyncio.TaskGroup() as group:
+            group.create_task(check())
+
+    try:
+        asyncio.run(run())
+    except ExceptionGroup as failed:
+        text = _failure_text(failed)
+    assert text.startswith("KeyError: 'max_axial_strength'")
+    assert "Traceback" in text
+    assert "TaskGroup" not in text.splitlines()[0]
