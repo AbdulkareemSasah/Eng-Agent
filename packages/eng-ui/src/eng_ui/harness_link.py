@@ -3269,7 +3269,9 @@ class LinkedGateway(NotLinkedGateway):
             config = runs.load_providers(self._services, harness_config)
         except (runs.ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
-        build = providers.build_providers(config, harness_config.decisions, self._credentials)
+        build = providers.build_providers(
+            config, harness_config.decisions, self._credentials, transport=self._provider_transport
+        )
         checks = _without_running_loop(lambda: providers.check_providers(build))
         view = _provider(section, self._credentials)
         check = next((item for item in checks if item.tier == role), None)
