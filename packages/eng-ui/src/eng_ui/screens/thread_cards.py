@@ -124,38 +124,57 @@ def run_key(detail: RunDetail) -> object:
 def run_reply(ctx: UiContext, run_id: str, on_done: Callable[[], object] | None = None) -> None:
     """The run as one reply: what it does, the activity, what it stopped for, the result and the files.
 
-    Everything the reply reads from the gateway (the run, its summary, which may ask the language model, its
-    engineering, files and open requests) is fetched in one go off the event loop, then drawn; a slow read never
-    stalls the page or drops its connection. The conversation's own poll redraws the reply when the run moves."""
+    The reply's own container is drawn at once; what it reads from the gateway (the run, its summary, which may ask
+    the language model, its engineering, files and open requests) is fetched off the event loop, then drawn into it.
+    A fill for a container the thread has since replaced is dropped; a run that cannot be read yet says so in one
+    line and is read again shortly (a busy journal under load); any failure is logged and said in the thread, never
+    lost. The conversation's own poll draws the reply anew when the run moves."""
+    box = ui.column().classes("w-full gap-3").mark(f"reply-box-{run_id}")
 
-    @ui.refreshable
-    async def reply() -> None:
-        reading = _Reading(ctx.gateway, run_id, ctx.lang)
-        try:  # the quick reads first, then the summary, which may ask the language model or wait on a live run
-            await asyncio.wait_for(run.io_bound(reading.prefetch), _READ_S)
-            try:
-                await asyncio.wait_for(run.io_bound(reading.prefetch_summary), _SUMMARY_S)
+    async def fill(attempt: int = 0) -> None:
+        try:
+            kept = _ENDED.get((run_id, ctx.lang))
+            reading = kept if kept is not None else _Reading(ctx.gateway, run_id, ctx.lang)
+            failed = ""
+            try:  # the quick reads first, then the summary, which may ask the language model or wait on a live run
+                if kept is None:  # a run that has ended draws from what was read once; a live one reads again
+                    await asyncio.wait_for(run.io_bound(reading.prefetch), _READ_S)
+                    try:
+                        await asyncio.wait_for(run.io_bound(reading.prefetch_summary), _SUMMARY_S)
+                    except TimeoutError:
+                        reading.no_summary()  # the fixed sentences stand in this time; the next draw asks again
+                    else:
+                        reading.keep_if_ended()
             except TimeoutError:
-                reading.no_summary()  # the fixed sentences stand in this time; the next redraw asks again
-            rctx = _ReadingContext(ctx, reading)
-            detail = _detail(rctx, run_id)
-            if detail is None:
-                return
-            _draw_reply(rctx, detail, answered)
-        except TimeoutError:
-            note(ctx.tr("reply.slow"), kind="warn").mark(f"reply-slow-{run_id}")
+                failed = ctx.tr("reply.slow")
+            if box.is_deleted:
+                return  # the thread drew a newer reply meanwhile: that one fills itself
+            box.clear()
+            with box:
+                rctx = _ReadingContext(ctx, reading)
+                detail = None if failed else _detail(rctx, run_id)
+                if detail is None:  # not read (yet): say so, and read again shortly
+                    reason = failed or reading.refusal("run", run_id) or ctx.tr("reply.reading")
+                    _log.warning("the reply of run %s is not drawn yet (attempt %d): %s", run_id, attempt + 1, reason)
+                    note(reason, kind="info").mark(f"reply-pending-{run_id}")
+                    if attempt < _RETRIES:
+                        ui.timer(
+                            _RETRY_S * (attempt + 1), lambda: background_tasks.create(fill(attempt + 1)), once=True
+                        )
+                    return
+                _draw_reply(rctx, detail, answered)
         except Exception as exc:  # a draw that fails says so in the thread; it is never lost in a background task
             _log.exception("the reply of run %s could not be drawn", run_id)
-            note(str(exc) or type(exc).__name__, kind="error").mark(f"reply-error-{run_id}")
+            if not box.is_deleted:
+                with box:
+                    note(str(exc) or type(exc).__name__, kind="error").mark(f"reply-error-{run_id}")
 
     def answered() -> None:
-        reply.refresh()
+        background_tasks.create(fill(), name=f"reply {run_id}")
         if on_done is not None:
             on_done()
 
-    drawn = reply()
-    if asyncio.iscoroutine(drawn):  # called from a plain (not async) draw: let it run in its own container
-        background_tasks.create(drawn, name=f"reply {run_id}")
+    background_tasks.create(fill(), name=f"reply {run_id}")
 
 
 def _draw_reply(ctx: UiContext, detail: RunDetail, answered: Callable[[], object]) -> None:
@@ -184,6 +203,10 @@ def _draw_reply(ctx: UiContext, detail: RunDetail, answered: Callable[[], object
             _files_and_link(ctx, detail, e)
 
 
+# The reads of runs that have ended, kept for later draws (a long thread redraws its finished runs from memory).
+_ENDED: dict[tuple[str, str], _Reading] = {}
+_RETRIES = 5  # a run not read yet is read again this many times, a little later each time
+_RETRY_S = 2.0
 _READ_S = 20.0  # the quick reads of one draw; longer means the gateway is stuck, and the thread says so
 _SUMMARY_S = 8.0  # the summary may ask the language model; past this the fixed sentences stand in for this draw
 _log = applog.logger("thread")
@@ -234,6 +257,19 @@ class _Reading:
         """The run's summary (worded by the language model when one is set up), done now (through run.io_bound)."""
         self._read_quietly("run_summary", self._run_id, self._lang)
 
+    def keep_if_ended(self) -> None:
+        """Keep these reads for later draws when the run has ended (nothing it shows can change any more)."""
+        detail = self._kept.get(("run", self._run_id))
+        if detail is not None and detail[0] and isinstance(detail[1], RunDetail):
+            ended = detail[1].summary.state in (RunState.DONE, RunState.FAILED, RunState.CANCELLED)
+            if ended and not detail[1].awaiting_sign_off and not detail[1].approvals and not detail[1].inputs:
+                _ENDED[(self._run_id, self._lang)] = self
+
+    def refusal(self, name: str, *args: object) -> str:
+        """Why the read ``name`` gave nothing, in words, or "" when it was not refused."""
+        kept = self._kept.get((name, *args))
+        return str(kept[1]) if kept is not None and not kept[0] else ""
+
     def no_summary(self) -> None:
         """The summary did not come in time: this draw uses the fixed sentences."""
         self._kept[("run_summary", self._run_id, self._lang)] = (False, GatewayError(NOT_LINKED))
@@ -252,6 +288,7 @@ class _Reading:
         if name in _READS:
             return lambda *args: self._read(name, *args)
         self._kept.clear()  # a write: what was read may no longer hold
+        _ENDED.pop((self._run_id, self._lang), None)
         return getattr(self.real, name)
 
 

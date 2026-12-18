@@ -67,6 +67,7 @@ CONVERSATION_LABELS: dict[str, dict[Lang, str]] = {
         "أضفتُ الملفات {name} إلى مجلد المشروع.", "I added the files {name} to the project folder."
     ),
     "conv.no_project": _l("افتح مجلد مشروع أولًا.", "Open a project folder first."),
+    "conv.earlier": _l("عرض الرسائل الأقدم ({n})", "Show earlier messages ({n})"),
     "conv.drop": _l("أفلت الملفات لإضافتها إلى المشروع", "Drop the files to add them to the project"),
     "conv.file_refused": _l("لم أُضف {name}: {reason}", "{name} was not added: {reason}"),
     "conv.r.sources": _l("المصادر:", "Sources:"),
