@@ -14,6 +14,8 @@ from eng_ui.gateway import SETUP_KEYS, AgentReply, GatewayError
 
 pytestmark = pytest.mark.anyio
 
+BASE_KEYS = tuple(k for k in SETUP_KEYS if k not in ("second_model_file", "from_run"))  # every run asks these
+
 
 async def _settle() -> None:
     await asyncio.sleep(0.2)
@@ -48,7 +50,7 @@ async def test_one_sentence_asks_the_questions_with_suggestions(user: User, ctx:
     assert conv.title == "صمم أعمدة النموذج"
     assert conv.setup
     await user.open(f"/c/{conv.conversation_id}")
-    for key in SETUP_KEYS:
+    for key in BASE_KEYS:
         await user.should_see(marker=f"conv-q-{key}")
     await user.should_see(marker=f"conv-item-{conv.conversation_id}")  # listed in the side bar by what was asked
 
@@ -58,11 +60,11 @@ async def test_clicking_the_suggestions_then_start_starts_a_run_in_the_thread(us
     await _say(user, "عدّل النموذج وحلّل")
     conv_id = ctx.conversations.all()[0].conversation_id
     await user.open(f"/c/{conv_id}")
-    for key in SETUP_KEYS:
+    for key in BASE_KEYS:
         user.find(marker=f"conv-s-{key}-0").click()
         await _settle()
     await user.should_see(marker="conv-summary")
-    for key in SETUP_KEYS:
+    for key in BASE_KEYS:
         await user.should_see(marker=f"conv-sum-{key}")
     await user.should_see(marker="conv-refusal")  # a value asked each run is still empty: no start yet
     for name in [n.removeprefix("conv-value-") for n in _value_markers(user)]:
@@ -83,7 +85,7 @@ async def test_change_reopens_one_question(user: User, ctx: UiContext) -> None:
     await _say(user, "صمم القواعد")
     conv_id = ctx.conversations.all()[0].conversation_id
     await user.open(f"/c/{conv_id}")
-    for key in SETUP_KEYS:
+    for key in BASE_KEYS:
         user.find(marker=f"conv-s-{key}-0").click()
         await _settle()
     user.find(marker="conv-change-mode").click()
@@ -348,3 +350,76 @@ async def test_a_long_conversation_draws_its_newest_messages_and_the_rest_on_a_c
     user.find(marker="conv-earlier").click()
     await user.should_see(marker="conv-msg-0")
     await user.should_not_see(marker="conv-earlier")
+
+
+async def test_the_redraw_after_start_happens_even_when_the_runs_summary_fails_under_load(
+    ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 7's walk under load: after Start the long-lived page showed only 'I started the work.' for minutes, while
+    a fresh load drew the reply. The redraw after Start (and every poll's) waited on a prefetch of the run's summary
+    that raised something other than a refusal (a busy journal), so it never came. It now always comes."""
+    import sqlite3
+
+    from nicegui.testing.user_simulation import user_simulation
+
+    from eng_ui.screens.conversation import _prefetch, settle
+
+    conv = ctx.conversations.start("design the columns", "")
+    ctx.conversations.set_run(conv.conversation_id, "run-demo-1")
+
+    def locked(_run_id: str, _lang: str = "") -> AgentReply:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(ctx.gateway, "run_summary", locked)
+    _prefetch(ctx, conv.conversation_id)  # does not raise
+    redrawn: list[int] = []
+
+    def root() -> None:
+        settle(ctx, conv.conversation_id, lambda: redrawn.append(1))
+
+    async with user_simulation(root=root) as user:
+        await user.open("/")
+        for _ in range(40):
+            if redrawn:
+                break
+            await asyncio.sleep(0.05)
+    assert redrawn == [1]
+
+
+async def test_the_last_runs_values_are_one_click_and_a_value_no_run_gave_stays_a_question(
+    user: User, ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner found the inputs too many: each value asked each run shows the last run's value (same workflow, this
+    project) as a suggestion with its source, and one 'use all' takes every suggestion; a value no run gave stays a
+    question, never filled; the harness's own refusal still decides Start."""
+    from datetime import UTC, datetime
+
+    from eng_ui.gateway import LastRun, PermissionMode
+
+    await user.open("/")
+    await _say(user, "عدّل النموذج وحلّل")
+    conv_id = ctx.conversations.all()[0].conversation_id
+    await user.open(f"/c/{conv_id}")
+    for key in BASE_KEYS:
+        user.find(marker=f"conv-s-{key}-0").click()
+        await _settle()
+    await user.should_see(marker="conv-summary")
+    names = [n.removeprefix("conv-value-") for n in _value_markers(user)]
+    assert names
+    conv = ctx.conversations.get(conv_id)
+    assert conv is not None
+    workflow = conv.answers["workflow"]
+    last = LastRun("run-old", workflow, "blank@0.1.0", "m.EDB", PermissionMode.TRIAL, {names[0]: "40"},
+                   datetime(2026, 12, 16, tzinfo=UTC))  # fmt: skip
+    monkeypatch.setattr(ctx.gateway, "last_run", lambda workflow_id="": last)
+    await user.open(f"/c/{conv_id}")
+    await user.should_see(marker="conv-use-all")
+    await user.should_see(marker=f"conv-value-suggested-{names[0]}")
+    await user.should_see("40 · from the last run")
+    user.find(marker="conv-use-all").click()
+    await _settle()
+    conv = ctx.conversations.get(conv_id)
+    assert conv is not None
+    answers = conv.answers
+    assert answers[f"basis.{names[0]}"] == "40"
+    assert all(f"basis.{n}" not in answers for n in names[1:])  # no run gave these: still questions

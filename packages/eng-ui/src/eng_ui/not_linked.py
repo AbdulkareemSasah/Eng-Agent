@@ -111,6 +111,7 @@ class NotLinkedGateway:
         mode: PermissionMode,
         basis: dict[str, str],
         confirmed: Sequence[str],
+        inputs: Mapping[str, str] | None = None,
     ) -> str:
         raise not_linked("start_run")
 
@@ -137,6 +138,7 @@ class NotLinkedGateway:
         mode: PermissionMode,
         basis: dict[str, str],
         confirmed: Sequence[str],
+        inputs: Mapping[str, str] | None = None,
     ) -> str:
         raise not_linked("start_refusal")
 

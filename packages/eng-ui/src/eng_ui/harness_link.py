@@ -3300,7 +3300,9 @@ class LinkedGateway(NotLinkedGateway):
             config = runs.load_providers(self._services, harness_config)
         except (runs.ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
-        build = providers.build_providers(config, harness_config.decisions, self._credentials)
+        build = providers.build_providers(
+            config, harness_config.decisions, self._credentials, transport=self._provider_transport
+        )
         checks = _without_running_loop(lambda: providers.check_providers(build))
         view = _provider(section, self._credentials)
         check = next((item for item in checks if item.tier == role), None)
@@ -3527,6 +3529,7 @@ class LinkedGateway(NotLinkedGateway):
         mode: PermissionMode,
         basis: dict[str, str],
         confirmed: Sequence[str],
+        inputs: Mapping[str, str] | None = None,
     ) -> str:
         """Start a run on a worker thread and return its id once its journal exists; every refusal is raised first.
 
@@ -3534,7 +3537,7 @@ class LinkedGateway(NotLinkedGateway):
         itself then runs in the worker (an approval or a data request without an answer holds it there, a stop
         pauses it), and the screens answer it through the exchange.
         """
-        workspace, config, request = self._checked_start(workflow_id, template_id, model_file, mode, basis)
+        workspace, config, request = self._checked_start(workflow_id, template_id, model_file, mode, basis, inputs)
         run_id = runs.new_run_id(self._services)
         self._exchange.set_confirmed(run_id, tuple(confirmed))
 
@@ -3644,17 +3647,24 @@ class LinkedGateway(NotLinkedGateway):
         mode: PermissionMode,
         basis: dict[str, str],
         confirmed: Sequence[str],
+        inputs: Mapping[str, str] | None = None,
     ) -> str:
         """The harness's own refusal of this start in words (`runs.check_start` and the checks before it), or ""
         when it would accept it; nothing is created."""
         try:
-            self._checked_start(workflow_id, template_id, model_file, mode, basis)
+            self._checked_start(workflow_id, template_id, model_file, mode, basis, inputs)
         except GatewayError as exc:
             return str(exc)
         return ""
 
     def _checked_start(
-        self, workflow_id: str, template_id: str, model_file: str, mode: PermissionMode, basis: dict[str, str]
+        self,
+        workflow_id: str,
+        template_id: str,
+        model_file: str,
+        mode: PermissionMode,
+        basis: dict[str, str],
+        inputs: Mapping[str, str] | None = None,
     ) -> tuple[Any, Any, StartRequest]:
         """Every refusal a start can meet, raised as `GatewayError`: the workspace, config, request and its checks."""
         try:
@@ -3668,11 +3678,23 @@ class LinkedGateway(NotLinkedGateway):
                     f"workflow {workflow_id} needs the engineer's confirmation of the design basis:"
                     " set [engine] engineer in harness.toml first"
                 )
+            given: Mapping[str, Any] = self._run_input(workflow_id, model_file)
+            ref_files: dict[str, Path] = {}
+            if workflow_id in runs.REF_SETUP_KEYS:  # files given as stored records, plus an earlier run's design record
+                extra = inputs or {}
+                given, ref_files = runs.revit_update_input(
+                    workspace,
+                    runs.open_store(self._services, workspace),
+                    model_file,
+                    extra.get("second_model_file", ""),
+                    extra.get("from_run", ""),
+                )
             request = runs.StartRequest(
                 workflow=workflow_id,
                 mode=permission,
                 run_class=run_class,
-                input=self._run_input(workflow_id, model_file),
+                input=given,
+                ref_files=ref_files,
                 template=template_id or None,
                 basis_values=_basis_values(self._services, workflow_id, template_id, basis),
             )
