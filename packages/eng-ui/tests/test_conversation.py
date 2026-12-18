@@ -330,3 +330,21 @@ async def test_files_dropped_on_the_conversation_are_added_together_and_a_refusa
     assert "notes.pdf" in first
     assert "tool.exe" not in first
     assert first.startswith(ctx.tr("conv.attached_many", name="")[:12])  # two files: said in the plural
+
+
+async def test_a_long_conversation_draws_its_newest_messages_and_the_rest_on_a_click(
+    user: User, ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 24: a 60-turn thread opened in 1.4 to 1.9 s; it now draws its newest 20 messages (0.7 s) and the older
+    ones when the engineer asks."""
+    monkeypatch.setattr(ctx.gateway, "converse", lambda conversation_id, text: _REPLY)
+    conv = ctx.conversations.start("first question", "")
+    for n in range(1, 30):
+        ctx.conversations.add_message(conv.conversation_id, "engineer" if n % 2 == 0 else "app", f"message {n}")
+    await user.open(f"/c/{conv.conversation_id}")
+    await user.should_see(marker="conv-earlier")
+    await user.should_see(marker="conv-msg-29")
+    await user.should_not_see(marker="conv-msg-0")
+    user.find(marker="conv-earlier").click()
+    await user.should_see(marker="conv-msg-0")
+    await user.should_not_see(marker="conv-earlier")

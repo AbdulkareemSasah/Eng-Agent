@@ -445,3 +445,61 @@ async def test_a_read_that_fails_unexpectedly_does_not_hide_the_reply(
         await user.open("/")
         await user.should_see(marker=f"reply-{run_id}")
         await user.should_see(marker=f"thread-checks-{run_id}-0")
+
+
+async def test_a_finished_run_is_read_once_and_drawn_again_from_memory(
+    gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A thread redraws on every change; a run that has ended draws again from what was read, without asking the
+    gateway (its summary may ask the language model) each time."""
+    from eng_ui.screens import thread_cards
+
+    run_id = _first(gateway, lambda r: (d := gateway.run(r)) is not None and d.summary.state is RunState.DONE)
+    calls: list[str] = []
+    real = gateway.run_summary
+
+    def counted(r: str, lang: str = "") -> AgentReply:
+        calls.append(r)
+        return real(r, lang)
+
+    monkeypatch.setattr(gateway, "run_summary", counted)
+    monkeypatch.setattr(thread_cards, "_ENDED", {})
+    ctx = UiContext(gateway=gateway, lang="en")
+    async with user_simulation(root=lambda: run_reply(ctx, run_id)) as user:
+        await user.open("/")
+        await user.should_see(marker=f"reply-{run_id}")
+        await user.open("/")  # drawn again
+        await user.should_see(marker=f"reply-{run_id}")
+    assert calls == [run_id]
+
+
+async def test_a_run_not_readable_at_first_is_read_again_and_drawn(
+    gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 7's walk under load: the thread stayed empty after Start, with nothing logged. A failed read of the run
+    (a busy journal) drew nothing and was never tried again. Now the reply says it is reading, logs why, reads again
+    shortly and draws."""
+    from eng_ui.screens import thread_cards
+
+    run_id = _first(gateway, lambda r: bool((d := gateway.run(r)) and d.approvals))
+    detail = gateway.run(run_id)
+    assert detail is not None
+    real = gateway.run
+    failures = {"left": 1}
+
+    def busy_once(r: str) -> object:
+        if r == run_id and failures["left"]:
+            failures["left"] -= 1
+            raise GatewayError("database is locked")
+        return real(r)
+
+    monkeypatch.setattr(gateway, "run", busy_once)
+    monkeypatch.setattr(thread_cards, "_RETRY_S", 0.2)
+    ctx = UiContext(gateway=gateway, lang="en")
+    ctx.engineer = "Test Engineer"
+    async with user_simulation(root=lambda: run_reply(ctx, run_id)) as user:
+        await user.open("/")
+        await user.should_see(marker=f"reply-intro-{run_id}", retries=40)  # drawn after the second read
+        await user.should_see(marker=f"thread-approval-{detail.approvals[0]}")
+        await user.should_not_see(marker=f"reply-pending-{run_id}")
+    assert failures["left"] == 0
