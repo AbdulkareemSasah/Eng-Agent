@@ -72,6 +72,14 @@ _STATUS = {
     "INTERRUPTED": ("the run was interrupted.", "انقطع التشغيل."),
 }
 _KIND = {"approval": ("Approve", "موافقة"), "input": ("Give data", "بيانات")}
+_DRAFT = (
+    "Review the results below. They are drafts until you approve the calcs they used (calcs/approvals.yaml).",
+    "راجع النتائج أدناه. هي مسودة حتى توافق على الحسابات التي استعملتها (calcs/approvals.yaml).",
+)
+_UNAPPROVED = (
+    "This run needs calcs you have approved; until you approve them (calcs/approvals.yaml) it cannot go on.",
+    "يحتاج هذا التشغيل إلى حسابات وافقتَ عليها؛ ولن يكمل حتى توافق عليها (calcs/approvals.yaml).",
+)
 _SKIPPED_ERRORS = (KeyError, ValueError, ContractError, StoreIntegrityError, OSError)
 
 
@@ -203,7 +211,7 @@ def _facts(
         sources=tuple(_source_said(k, arabic=arabic) for k in facts),
         needs=needs,
         wrote=(),
-        next_step=_next(view.status, waiting, view.escalation, doing, arabic=arabic),
+        next_step=_next(view.status, waiting, view.escalation, doing, arabic=arabic, draft=bool(view.draft)),
         read=tuple(_read_said(line, arabic=arabic) for line in _read_lines(run_id, facts)),
         unread=(),
         proposal=None,
@@ -232,10 +240,17 @@ def _read_lines(run_id: str, facts: Mapping[str, str]) -> list[str]:
     )
 
 
-def _next(status: str, waiting: list[Any], escalation: Any, doing: str = "", *, arabic: bool) -> str:
-    """The next thing from the journal as it stands now: an open request, else what the run is doing or its end."""
+def _next(
+    status: str, waiting: list[Any], escalation: Any, doing: str = "", *, arabic: bool, draft: bool = False
+) -> str:
+    """The next thing from the journal as it stands now: an open request, else what the run is doing or its end. A
+    result that counts only once he approves the calcs it used is said so, in his words (his governance, lane 22)."""
     if waiting:
         return f"أجب عن «{waiting[0].title}» أدناه." if arabic else f"Answer “{waiting[0].title}” below."
+    if escalation is not None and "CALC_NOT_APPROVED" in f"{escalation.reason} {escalation.detail}":
+        return _UNAPPROVED[1 if arabic else 0]
+    if status == "COMPLETED" and draft:
+        return _DRAFT[1 if arabic else 0]
     if escalation is not None:
         return "راجع سبب التصعيد أدناه." if arabic else "Look at why the run was escalated, below."
     if status == "FAILED":

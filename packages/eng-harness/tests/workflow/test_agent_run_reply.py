@@ -144,3 +144,19 @@ def test_a_turn_after_a_run_completed_records_it_and_still_replies(tmp_path: Pat
     again = agent.converse(services, CONFIG, workspace, folder, "c1", "And now?", model=model)
     assert again.result == "Still here."
     assert [d.run_id for d in agent.memory(folder).done] == [run_id]
+
+
+def test_a_draft_result_and_an_unapproved_calc_are_said_in_his_words() -> None:
+    """Lane 22: a calc counts only once the owner approves it (his governance, unchanged); the reply says so instead
+    of a bare 'review the results' or a raw CALC_NOT_APPROVED."""
+    from types import SimpleNamespace
+
+    from eng_harness.agent._run_reply import _DRAFT, _UNAPPROVED, _next
+
+    assert _next("COMPLETED", [], None, arabic=True, draft=True) == _DRAFT[1]
+    assert _next("COMPLETED", [], None, arabic=False, draft=False) == "Review the results below."
+    stopped = SimpleNamespace(
+        reason="unhandled_error", detail="ContractError: CALC_NOT_APPROVED: harness.model_fingerprint"
+    )
+    assert _next("NEEDS_ENGINEER", [], stopped, arabic=False) == _UNAPPROVED[0]
+    assert "calcs/approvals.yaml" in _UNAPPROVED[1]

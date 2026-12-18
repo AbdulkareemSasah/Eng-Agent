@@ -142,7 +142,7 @@ def _target_ref(targets: Any, ref: Ref) -> Ref:
 
 @workflow(
     name="column_revit_update",
-    version=4,
+    version=6,
     description="Update the Revit column types to the accepted column design: map, plan, preview, write, read back.",
     min_server_builds={"etabs_mcp": ETABS_BUILD, "revit": REVIT_BUILD},
     basis_fields=BASIS_FIELDS,
@@ -156,11 +156,11 @@ async def column_revit_update(ctx: Any, inp: ColumnRevitInput) -> ColumnRevitOut
     recorded = str(await _data(ctx, inp.design_record, "/fingerprint"))
     state = await ctx.tool("etabs_read_model_state", {"model": etabs_key})
     parts = {key: _ref(str(value)) for key, value in state.summary.items()}
+    # The same seven parts the column design record was fingerprinted over (no grids), so an unchanged model matches
     fingerprint = await ctx.calc(
         "harness.model_fingerprint",
         {
             "stories": parts["stories"],
-            "grids": parts["grids"],
             "frames": parts["frames"],
             "areas": parts["areas"],
             "sections": parts["sections"],
@@ -314,6 +314,7 @@ async def column_revit_update(ctx: Any, inp: ColumnRevitInput) -> ColumnRevitOut
         groups.setdefault(key, []).append(assignment)
     assigned: dict[str, list[int]] = {}
     done: list[Any] = []
+    failed: list[Any] = []
     for assignment in cast("list[Any]", planned.get("assignments") or []):
         target_name = assignment.get("new_type_name")
         if target_name is not None and str(target_name) not in duplicated:
@@ -333,7 +334,11 @@ async def column_revit_update(ctx: Any, inp: ColumnRevitInput) -> ColumnRevitOut
         refs = [ref for row in accepted if (ref := element_ref(str(row["unique_id"]))) is not None]
         if not refs:
             continue
-        if target_name is not None:
+        named = _index_of(types, "name", str(target_name)) if target_name is not None else None
+        listed = type_ref(types[named].get("type_id")) if named is not None else None
+        if listed is not None:  # the new type as the latest read lists it: a ref of the model's current revision
+            target = listed
+        elif target_name is not None:
             targets = await _data(ctx, duplicated[str(target_name)], "/targets")
             target = _target_ref(targets, duplicated[str(target_name)])
         else:
@@ -349,6 +354,7 @@ async def column_revit_update(ctx: Any, inp: ColumnRevitInput) -> ColumnRevitOut
                 item=f"assign_{assignment['unique_id']}",
             )
         except ToolFailed:
+            failed.extend(accepted)  # not written: the outcome says so, never counted as written
             continue
         for row in accepted:
             done.append(row)
@@ -401,10 +407,12 @@ async def column_revit_update(ctx: Any, inp: ColumnRevitInput) -> ColumnRevitOut
         [readback_pass],
         COLUMN_POLICY,
     )
+    refused = f"; {len(failed)} not written (the program refused them)" if failed else ""
     shown = await sign_off_preview(
         ctx,
         outputs=(("Revit column update plan", plan.ref), ("Revit column read-back", readback.ref)),
-        outcome=f"Read-back {checked.get('status')}; {len(done)} changes written; the Revit model is not saved",
+        outcome=f"Read-back {checked.get('status')}; {len(done)} changes written{refused}; "
+        "the Revit model is not saved",
         outcome_refs=(readback.ref,),
         models=(etabs_key, revit_key),
     )
