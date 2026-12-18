@@ -50,6 +50,34 @@ class DecisionTier(StrEnum):
     ENGINEER = "engineer"
 
 
+@dataclass(frozen=True)
+class MemoryFact:
+    """A fact or decision the engineer stated, as the project memory keeps it (lane 22)."""
+
+    text: str
+    source: str  # "engineer, turn N" or "engineer, correction N"
+    at: str
+    state: str = "current"  # current, superseded (he corrected it) or forgotten (he asked it be forgotten)
+
+
+@dataclass(frozen=True)
+class MemoryDone:
+    what: str
+    run_id: str
+    result: str
+    at: str
+
+
+@dataclass(frozen=True)
+class MemoryView:
+    """What the project remembers: his facts and decisions, its files and what each is, and what was done."""
+
+    facts: tuple[MemoryFact, ...] = ()
+    decisions: tuple[MemoryFact, ...] = ()
+    files: tuple[tuple[str, str], ...] = ()
+    done: tuple[MemoryDone, ...] = ()
+
+
 class StopMode(StrEnum):
     """What the stop request asks for; the harness reads it from ``stop.json`` in the run folder."""
 
@@ -262,6 +290,7 @@ class RunDetail:
     tasks: tuple[RunTask, ...] = ()
     harness_mode: str = ""  # the harness's own permission mode for the run, as its journal names it; "" when none
     servers: tuple[RunServer, ...] = ()  # the [servers.<name>] sections the run spans; () when none are known
+    error: str = ""  # the engine's failure text for a run that died, as it gave it; shown in a failure note only
 
     @property
     def checks(self) -> tuple[Check, ...]:
@@ -628,10 +657,15 @@ class PointPolicy:
     require_engineer: bool = False
     released: str = ""  # the owner's written record when the point left shadow mode; "" while in shadow
     evaluation: Evaluation | None = None
+    title_ar: str = ""  # the point's Arabic title (the harness's `runs.point_title`); "" when none is written
 
     @property
     def shadow(self) -> bool:
         return not self.released
+
+    def shown_title(self, lang: str) -> str:
+        """The title in the screen's language: the Arabic one when it is written, else the declared one."""
+        return self.title_ar if lang == "ar" and self.title_ar else self.title
 
 
 @dataclass(frozen=True)
@@ -734,7 +768,10 @@ class ConnectionView:
     offline: bool = False  # the engineer chose to work without the internet: only local providers and servers
 
 
-SETUP_KEYS = ("workflow", "model_file", "basis", "mode")  # what a run needs before it starts, asked in this order
+SETUP_KEYS = ("workflow", "model_file", "second_model_file", "from_run", "basis", "mode")  # asked in this order
+WORKFLOW_SETUP_KEYS: Mapping[str, tuple[str, ...]] = {"column_revit_update": ("second_model_file", "from_run")}
+"""The setup keys a workflow asks beyond workflow, model file, basis and mode: the Revit update's Revit file and the
+accepted column design run it applies (`inputs` of `start_run`)."""
 SUGGESTION_SOURCES = ("last run", "template", "project folder", "model", "default")
 
 
@@ -877,6 +914,7 @@ class HarnessGateway(Protocol):
         mode: PermissionMode,
         basis: dict[str, str],
         confirmed: Sequence[str],
+        inputs: Mapping[str, str] | None = None,
     ) -> str: ...
     # the conversation: what a message asks for, and this project's last run settings
     def propose_run(self, text: str, answers: Mapping[str, str]) -> RunProposal: ...
@@ -885,6 +923,9 @@ class HarnessGateway(Protocol):
     def converse(self, conversation_id: str, text: str, open_models: Sequence[str] = ()) -> AgentReply: ...
     # a draft of .eng/drafts put into the project folder as `target`, on the engineer's own action; the path written
     def deliver(self, draft_name: str, target: str) -> str: ...
+    def project_memory(self) -> MemoryView: ...
+    def correct_fact(self, old: str, new: str) -> None: ...  # his new words; the old fact is kept as superseded
+    def forget_fact(self, text: str) -> None: ...  # marked forgotten, never deleted
     # a run's reply in the thread, worded through the harness's checked reply (the model with a provider, else
     # fixed sentences); every number from the run's stored results
     def run_summary(self, run_id: str, lang: str = "") -> AgentReply: ...  # lang: the interface's, else the thread's
@@ -896,6 +937,7 @@ class HarnessGateway(Protocol):
         mode: PermissionMode,
         basis: dict[str, str],
         confirmed: Sequence[str],
+        inputs: Mapping[str, str] | None = None,
     ) -> str: ...  # "" when start_run would accept these, else its refusal in words; starts nothing
     def run_modes(self) -> tuple[PermissionMode, ...]: ...  # the run modes start_run accepts; setup offers only these
     def stop_modes(self) -> tuple[StopMode, ...]: ...  # what request_stop supports; the screen offers only these

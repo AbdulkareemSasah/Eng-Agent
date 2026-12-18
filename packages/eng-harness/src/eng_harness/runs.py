@@ -42,6 +42,7 @@ says why; the engine's own refusals (`eng_harness.errors.RunRefused`, `RunLocked
 
 from eng_contract.errors import ContractError
 
+from eng_harness._point_titles import point_title
 from eng_harness._step_titles import StepTitle, step_title
 from eng_harness.cli import CliDeps
 from eng_harness.cli._config import HarnessConfig, load_config, resolve_config_path
@@ -54,6 +55,12 @@ from eng_harness.cli._proposal import (
     last_run_settings,
     project_model_files,
     propose_run_setup,
+)
+from eng_harness.cli._ref_files import (
+    REF_SETUP_KEYS,
+    AcceptedDesign,
+    accepted_column_designs,
+    revit_update_input,
 )
 from eng_harness.cli._runlayer import (
     EngineerPorts,
@@ -104,7 +111,9 @@ from eng_harness.ports import RunClass
 from eng_harness.servers import ConfigError
 
 __all__ = [
+    "REF_SETUP_KEYS",
     "SHADOW_SUGGESTION_LABEL",
+    "AcceptedDesign",
     "ConfigError",
     "ContractError",
     "EngineerPorts",
@@ -134,6 +143,7 @@ __all__ = [
     "StopRequest",
     "TemplateListing",
     "WorkflowListing",
+    "accepted_column_designs",
     "check_start",
     "clear_stop",
     "draft_basis",
@@ -155,6 +165,7 @@ __all__ = [
     "open_workspace",
     "plan_resume",
     "plan_start",
+    "point_title",
     "production_services",
     "project_model_files",
     "propose_run_setup",
@@ -163,6 +174,7 @@ __all__ = [
     "request_stop",
     "resolve_config_path",
     "resume_run",
+    "revit_update_input",
     "run_folder",
     "start_run",
     "step_title",

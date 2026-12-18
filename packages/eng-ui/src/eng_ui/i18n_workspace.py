@@ -13,6 +13,30 @@ def _l(ar: str, en: str) -> dict[Lang, str]:
 
 
 WORKSPACE_LABELS: dict[str, dict[Lang, str]] = {
+    "memory.title": _l("ما يتذكّره المشروع", "What the project remembers"),
+    "memory.hint": _l(
+        "ما ذكرتَه في المحادثة يُحفظ هنا كما قلته. صحّح ما تغيّر أو انسَه؛ لا يُحذف شيء، ويستعمل الوكيل ما هو قائم فقط.",
+        "What you said in the conversation is kept here as you said it. Correct what changed or forget it; nothing is "
+        "deleted, and the agent uses only what stands.",
+    ),
+    "memory.facts": _l("ما ذكرتَه من حقائق", "Facts you stated"),
+    "memory.decisions": _l("قراراتك", "Your decisions"),
+    "memory.files": _l("الملفات وما هي", "The files and what each is"),
+    "memory.done": _l("ما أُنجز", "What was done"),
+    "memory.none": _l("لا شيء بعد", "Nothing yet"),
+    "memory.turn": _l("رسالتك {n}", "Your message {n}"),
+    "memory.correction": _l("تصحيحك {n}", "Your correction {n}"),
+    "memory.superseded": _l("صُحِّح", "Corrected"),
+    "memory.forgotten": _l("منسيّ", "Forgotten"),
+    "memory.new_words": _l("الصيغة الصحيحة", "The corrected words"),
+    "memory.correct": _l("احفظ التصحيح", "Save the correction"),
+    "memory.forget": _l("انسَ هذا", "Forget this"),
+    "memory.forget_q": _l(
+        "يُعلَّم هذا الحقيقة كمنسيّة ولا يستعملها الوكيل بعد الآن، ويبقى مسجلًا. أتابع؟",
+        "This marks the fact forgotten: the agent no longer uses it, and it stays on record. Go on?",
+    ),
+    "memory.open_run": _l("افتح التشغيل", "Open the run"),
+    "memory.link": _l("ما يتذكّره المشروع", "What the project remembers"),
     # navigation
     "nav.system": _l("المنظومة والصيانة", "Platform and care"),
     "close": _l("إغلاق", "Close"),
@@ -289,7 +313,7 @@ WORKSPACE_LABELS: dict[str, dict[Lang, str]] = {
         "yourself afterwards",
     ),
     "settings.import_bad": _l("الملف ليس ملف إعدادات صالحاً", "This is not a valid settings file"),
-    "settings.import_done": _l("{n} تغيير:", "{n} changes:"),
+    "settings.import_done": _l("{counted}:", "{counted}:"),
     "settings.offline": _l("العمل دون إنترنت", "Working offline"),
     "settings.offline_switch": _l("دون إنترنت", "Offline"),
     "settings.offline_hint": _l(

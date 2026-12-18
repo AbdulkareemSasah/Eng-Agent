@@ -69,7 +69,7 @@ def test_workflows_come_from_the_shipped_registry() -> None:
 
 
 def test_what_is_not_linked_yet_says_so() -> None:
-    gw = LinkedGateway()
+    gw = LinkedGateway({})  # no workspace on any machine (it passed on Windows through the machine's own)
     assert gw.usage() == ()  # no run made a model call here; the harness records the tokens of each call (lane 22)
     # answer_reconcile is linked (lane 22): with no open question about an interrupted write it is refused in words
     with pytest.raises(GatewayError, match=r"interrupted write"):
@@ -615,3 +615,74 @@ def test_shipped_workflows_carry_their_titles_in_both_languages() -> None:
     assert edit.title == "Edit a model"
     assert edit.title_ar == "تعديل النموذج"
     assert edit.description_ar.startswith("تعديل نموذج ETABS")
+
+
+def test_every_shipped_request_text_has_its_arabic() -> None:
+    """Lane 22: what the shipped workflows ask is read from their source; each title, decision option and decision
+    state name has Arabic in `i18n_requests`, so the owner reads no English on a request card."""
+    import enum
+    import importlib
+    import re
+    from pathlib import Path
+
+    from eng_harness._point_titles import POINT_TITLES
+    from pydantic import BaseModel
+
+    from eng_ui.i18n_requests import PATTERNS, TEXTS, WORDS, shown
+
+    missing = [t.en for t in POINT_TITLES.values() if t.en not in TEXTS]
+    root = Path(importlib.import_module("eng_harness.workflows").__file__ or "").parent
+    asked = re.compile(r"ctx\.(?:ask|approve)\(\s*(?:\w+,\s*)?(?:title=)?f?\"([^\"]+)\"", re.S)
+    for source in root.rglob("*.py"):
+        for title in asked.findall(source.read_text(encoding="utf-8")):
+            sample = re.sub(r"\{[^}]+\}", "X", title)
+            if shown(sample, "ar") == sample:
+                missing.append(title)
+    for module in ("column_design._points", "isolated_footing._points", "model_edit_cycle._points"):
+        found = vars(importlib.import_module(f"eng_harness.workflows.{module}")).values()
+        for value in found:
+            if isinstance(value, type) and issubclass(value, enum.Enum) and value.__module__.endswith("_points"):
+                missing += [str(o.value) for o in value if str(o.value) not in WORDS]
+            if isinstance(value, type) and issubclass(value, BaseModel) and value.__name__.endswith("State"):
+                missing += [name for name in value.model_fields if name not in WORDS]
+    from eng_harness.workflows import SHIPPED
+
+    missing += [f.label for w in SHIPPED for f in getattr(w, "basis_fields", ()) or () if f.label not in TEXTS]
+    assert missing == [], missing
+    assert PATTERNS
+    assert shown("missing required basis fields: compare.length_mm", "ar").startswith("حقول أساس التصميم")
+    assert shown("Dimensions for footing F3", "ar") == "أبعاد القاعدة F3"
+    assert shown("counts.0", "ar") == "الأعداد / 0"
+    assert shown("Column scope", "en") == "Column scope"  # English screens unchanged
+
+
+def test_the_app_installs_the_pdf_reader() -> None:
+    """Lane 22: eng-ui depends on eng-harness[files], so a PDF in the project reads by pages and headings."""
+    import importlib.util
+
+    assert importlib.util.find_spec("pypdf") is not None
+
+
+def test_the_conversations_model_calls_appear_in_usage_with_their_cached_tokens(tmp_path: Path) -> None:
+    """Lane 22: each call the conversation layer recorded (the provider's own figures) is a usage record; a run's
+    reply shows on that run's tab; the totals carry the cached input tokens."""
+    from eng_harness.agent._usage import record_usage
+    from eng_harness.testing import write_kit_config
+
+    from eng_ui.engineering import grand_total
+
+    root = tmp_path / "ws"
+    root.mkdir()
+    write_kit_config(root)
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)})
+    folder = Path(gw.active_project().folder)  # type: ignore[union-attr]
+    figures = {"provider": "anthropic", "model": "claude-opus-5-5", "input_tokens": 1200, "output_tokens": 80}
+    record_usage(folder, "turn", "c1:1", figures | {"cache_read_tokens": 900})
+    record_usage(folder, "run_reply", "run_x", figures)
+    records = list(gw.usage())
+    assert [(r.step_id, r.run_id, r.role, r.cached_tokens) for r in records] == [
+        ("turn", "", "leader", 900),
+        ("run_reply", "run_x", "leader", 0),
+    ]
+    assert [r.step_id for r in gw._conversation_usage(None, "run_x")] == ["run_reply"]  # that run's tab
+    assert grand_total(records, {}).cached_tokens == 900

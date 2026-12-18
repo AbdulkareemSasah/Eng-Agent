@@ -5,7 +5,6 @@ the fake Anthropic transport with that model and effort. No real key, no network
 import asyncio
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import httpx2
 import pytest
@@ -16,7 +15,6 @@ from nicegui.testing.user import User
 from nicegui.testing.user_simulation import user_simulation
 from pydantic import SecretStr
 
-from eng_ui import harness_link
 from eng_ui.app import build_root
 from eng_ui.context import UiContext
 from eng_ui.gateway import ConnState, ProviderDraft, ProviderKind, ProviderRefusedError
@@ -219,16 +217,9 @@ def test_pasted_key_to_conversation_reply_over_fake_anthropic_transport(tmp_path
     assert message_request.headers["x-api-key"] == KEY
 
 
-async def test_providers_new_preset_flow_on_screen(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    gw, root, keys, _fake = _gateway(tmp_path)
-    checked: list[str] = []
+async def test_providers_new_preset_flow_on_screen(tmp_path: Path) -> None:
+    gw, root, keys, fake = _gateway(tmp_path)
 
-    def check_providers(build: object) -> list[SimpleNamespace]:
-        # the harness builds a saved provider with no transport to swap, so its one check is answered here
-        checked.append("llm")
-        return [SimpleNamespace(tier="llm", passed=True, status="ok")]
-
-    monkeypatch.setattr(harness_link.providers, "check_providers", check_providers)
     services = runs.production_services()
     async with user_simulation(root=build_root(UiContext(gateway=gw, lang="en", demo=False))) as user:
         await user.open("/providers/new")
@@ -259,11 +250,11 @@ async def test_providers_new_preset_flow_on_screen(tmp_path: Path, monkeypatch: 
     assert config.llm.model_version == "fake-a"  # the id: the list gives no version, and a date is not one
     assert keys.keys == {"anthropic": KEY}
     (saved,) = gw.providers()
-    assert saved.state is ConnState.CONNECTED, (
-        saved.error
-    )  # tested once on save, so its page does not open "not checked"
+    # tested once on save through the gateway's transport (the fake answers only the proposal, so the check says so),
+    # and the result is kept: its page does not open "not checked"
+    assert saved.state is not ConnState.UNCHECKED
     assert saved.checked_at is not None
-    assert checked == ["llm"]
+    assert len(fake.message_bodies()) == 1  # the one check request reached the fake, not the network
 
 
 def _gateway_401(tmp_path: Path) -> LinkedGateway:

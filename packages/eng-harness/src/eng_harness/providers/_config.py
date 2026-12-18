@@ -74,6 +74,10 @@ class LLMProviderConfig(_Provider):
     """`[providers.llm]`: the language-model tier."""
 
     max_output_tokens: PositiveInt  # unit: tokens
+    # Whether the model accepts images (lane 22): unset follows the style, as the providers document it: the
+    # Anthropic Messages API takes images for current Claude models; an OpenAI-compatible endpoint varies by model,
+    # so it is off until the engineer says the model takes them.
+    images: bool | None = None
     reasoning_effort: str | None = Field(default=None, min_length=1, max_length=20)
 
 

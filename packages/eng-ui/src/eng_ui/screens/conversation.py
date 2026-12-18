@@ -16,13 +16,15 @@ from functools import partial
 from pathlib import Path
 
 from nicegui import run, ui
-from nicegui.events import UploadEventArguments
+from nicegui.events import MultiUploadEventArguments
 
+from eng_ui import applog
 from eng_ui.context import UiContext
 from eng_ui.conversations import Conversation
 from eng_ui.display import run_title
 from eng_ui.gateway import (
     SETUP_KEYS,
+    WORKFLOW_SETUP_KEYS,
     AgentReply,
     BasisValue,
     GatewayError,
@@ -32,6 +34,7 @@ from eng_ui.gateway import (
     SetupQuestion,
     WorkflowOption,
 )
+from eng_ui.i18n_requests import shown
 from eng_ui.screens._common import button, go, is_not_linked, note, notify_error
 from eng_ui.screens.home import project_notes
 from eng_ui.screens.thread_cards import agent_reply, reply_from_parts, reply_parts, run_key, run_reply
@@ -57,6 +60,7 @@ def conversation_page(ctx: UiContext, conversation_id: str) -> None:
 def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
     ctx.sync_conversations()
     state: dict[str, str] = {"id": conv.conversation_id if conv is not None else ""}
+    last_seen: dict[str, object] = {}  # the run's key as last drawn: the poll redraws exactly when the run moved
 
     def changed() -> None:  # the thread and the side bar (what waits, the conversation's state) redraw together
         thread.refresh()
@@ -71,6 +75,9 @@ def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
             return
         _messages(ctx, current, changed)
         if current.run_id:
+            drawn = _safe(partial(ctx.gateway.run, current.run_id))  # one quick journal read per draw, not per tick
+            if drawn is not None:
+                last_seen["run"] = run_key(drawn)
             _run(ctx, current, changed)
         elif current.setup:
             _setup(ctx, current, changed)
@@ -89,26 +96,29 @@ def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
             return
         try:
             detail = await run.io_bound(ctx.gateway.run, current.run_id)
-        except GatewayError:
+        except Exception as exc:  # a busy journal under load (not only a refusal): this tick passes, the next reads
+            if not isinstance(exc, GatewayError):
+                _log.warning("the conversation could not read run %s: %r", current.run_id, exc)
             return
         if detail is None:
             return
-        seen = run_key(detail)  # redraw only when the run moved: a tick must not wipe a half-typed answer (walk3)
-        if "run" not in last_seen:  # the first tick only learns what the page already drew
-            last_seen["run"] = seen
-            return
-        if seen != last_seen["run"]:
-            last_seen["run"] = seen
+        # redraw exactly when the run moved since it was drawn (a waiting card that appeared after Start is never
+        # missed), and never otherwise: a tick must not wipe a half-typed answer (walk3)
+        if run_key(detail) != last_seen.get("run"):
             await run.io_bound(_prefetch, ctx, current.conversation_id)  # the run's new reply, off the event loop
-            changed()
+            changed()  # the draw records the key it drew
 
-    last_seen: dict[str, object] = {}
     ui.timer(POLL_S, poll)
 
 
 # ---- pieces --------------------------------------------------------------------------------------------------------
 def _greeting(ctx: UiContext) -> None:
     ui.label(ctx.tr("conv.hello")).classes("eng-greeting").mark("conv-hello")
+    project = _safe(ctx.gateway.active_project)
+    if project is not None:  # what the project remembers, one click away (lane 22)
+        ui.link(ctx.tr("memory.link"), f"/projects/{project.project_id}#memory").classes("eng-small").mark(
+            "conv-memory"
+        )
     project_notes(ctx, quiet=True)  # the workspace fallback line and the one-time import offer, quietly
     _model_key_line(ctx)
     _interrupted_line(ctx)
@@ -142,6 +152,10 @@ def _model_key_line(ctx: UiContext) -> None:
         button(ctx.tr("conv.add_key"), kind="ghost", small=True, on_click=go("/providers/new")).mark("conv-add-key")
 
 
+_SHOWN = 20  # the newest messages a conversation draws at first: a long thread opens without a stall
+_EARLIER_SHOWN: dict[str, int] = {}  # per conversation, once the engineer asked for the older messages
+
+
 def _messages(ctx: UiContext, conv: Conversation, changed: Callable[[], object]) -> None:
     def open_to_read(path: str) -> None:  # the engineer's own action: the next turn reads that model file
         name = path.replace(chr(92), "/").rsplit("/", 1)[-1]
@@ -149,7 +163,20 @@ def _messages(ctx: UiContext, conv: Conversation, changed: Callable[[], object])
         ctx.conversations.add_message(conv.conversation_id, "engineer", said)
         settle(ctx, conv.conversation_id, changed, lambda: _agent_turn(ctx, conv.conversation_id, said, (path,)))
 
+    start = _EARLIER_SHOWN.get(conv.conversation_id, max(0, len(conv.messages) - _SHOWN))
+    if start:  # a long conversation draws its newest messages; the older ones on the engineer's click
+
+        def show_earlier() -> None:
+            _EARLIER_SHOWN[conv.conversation_id] = 0
+            changed()
+
+        with ui.row().classes("w-full justify-center"):
+            button(
+                ctx.tr("conv.earlier", n=start), kind="ghost", small=True, icon="expand_less", on_click=show_earlier
+            ).mark("conv-earlier")
     for n, m in enumerate(conv.messages):
+        if n < start:
+            continue
         if m.role == "engineer":
             with ui.row().classes("w-full justify-end"):
                 ui.label(m.text).classes("eng-bubble eng-body").props('dir="auto"').mark(f"conv-msg-{n}")
@@ -212,19 +239,22 @@ def _question(ctx: UiContext, conv: Conversation, q: SetupQuestion, refresh: Cal
                 with chip, ui.column().classes("gap-0 items-start"):
                     ui.label(_suggestion_label(ctx, q.key, s.value, s.label)).classes("eng-body").props('dir="auto"')
                     ui.label(ctx.tr(f"conv.src.{s.source}")).classes("eng-small eng-muted")
-        if q.key == "model_file":
+        if q.key in ("model_file", "second_model_file"):
             if not q.suggestions:
                 ui.label(ctx.tr("conv.no_files")).classes("eng-small eng-muted")
+            tail = "" if q.key == "model_file" else f"-{q.key}"
             with ui.row().classes("w-full items-center no-wrap gap-2"):
-                path = ui.input(ctx.tr("conv.file_path")).props("outlined dense").classes("col").mark("conv-path")
+                path = (
+                    ui.input(ctx.tr("conv.file_path")).props("outlined dense").classes("col").mark(f"conv-path{tail}")
+                )
 
-                def use() -> None:
+                def use(key: str = q.key) -> None:
                     typed = str(path.value or "").strip()
                     if typed:
-                        ctx.conversations.answer(conv.conversation_id, "model_file", typed)
+                        ctx.conversations.answer(conv.conversation_id, key, typed)
                         settle(ctx, conv.conversation_id, refresh)
 
-                button(ctx.tr("conv.use"), kind="secondary", small=True, on_click=use).mark("conv-path-use")
+                button(ctx.tr("conv.use"), kind="secondary", small=True, on_click=use).mark(f"conv-path-use{tail}")
 
 
 def _suggestion_label(ctx: UiContext, key: str, value: str, label: str) -> str:
@@ -255,9 +285,11 @@ def _workflow_title(ctx: UiContext, wf: WorkflowOption) -> str:
 def _summary(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh: Callable[[], object]) -> None:
     a = conv.answers
     wf = _workflow(ctx, proposal.workflow_id)
+    extra = WORKFLOW_SETUP_KEYS.get(proposal.workflow_id, ())
     lines = (
         ("workflow", _workflow_title(ctx, wf) if wf is not None else proposal.workflow_id),
         ("model_file", Path(a.get("model_file", "")).name or a.get("model_file", "")),
+        *((key, Path(a.get(key, "")).name if key == "second_model_file" else a.get(key, "")) for key in extra),
         ("basis", _suggestion_label(ctx, "basis", a.get("basis", ""), a.get("basis", ""))),
         ("mode", _suggestion_label(ctx, "mode", a.get("mode", ""), a.get("mode", ""))),
     )
@@ -272,10 +304,26 @@ def _summary(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh:
                     settle(ctx, conv.conversation_id, refresh)
 
                 ui.link(ctx.tr("conv.change")).classes("eng-small").on("click", change).mark(f"conv-change-{key}")
-        for missing in _missing_values(ctx, conv, proposal):  # asked each run: typed by the engineer, never filled in
+        missing_values = _missing_values(ctx, conv, proposal)
+        suggested = _suggested_values(ctx, proposal.workflow_id, missing_values)
+        if suggested:  # one click for every value the last run of this workflow used; the rest stay questions
+
+            def use_all(values: dict[str, str] = suggested) -> None:
+                for name, value in values.items():
+                    ctx.conversations.answer(conv.conversation_id, f"basis.{name}", value)
+                settle(ctx, conv.conversation_id, refresh)
+
+            button(
+                ctx.tr("conv.use_all", n=len(suggested)),
+                kind="secondary",
+                small=True,
+                icon="done_all",
+                on_click=use_all,
+            ).classes("self-start").mark("conv-use-all")
+        for missing in missing_values:  # asked each run: typed by the engineer, or the last run's value on a click
             with ui.row().classes("w-full items-center no-wrap gap-2"):
                 box = (
-                    ui.input(missing.label + (f" ({missing.unit})" if missing.unit else ""))
+                    ui.input(shown(missing.label, ctx.lang) + (f" ({missing.unit})" if missing.unit else ""))
                     .props("outlined dense")
                     .classes("col")
                     .mark(f"conv-value-{missing.name}")
@@ -290,15 +338,36 @@ def _summary(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh:
                 button(ctx.tr("conv.use"), kind="secondary", small=True, on_click=keep).mark(
                     f"conv-value-use-{missing.name}"
                 )
+                if missing.name in suggested:  # the last run's value, with where it came from, taken on a click
+
+                    def take(name: str = missing.name, value: str = suggested[missing.name]) -> None:
+                        ctx.conversations.answer(conv.conversation_id, f"basis.{name}", value)
+                        settle(ctx, conv.conversation_id, refresh)
+
+                    chip = ui.button(on_click=take, color=None).props("unelevated no-caps").classes("eng-suggestion")
+                    chip.mark(f"conv-value-suggested-{missing.name}")
+                    with chip:
+                        ui.label(ctx.tr("conv.suggested_last", v=suggested[missing.name])).classes("eng-small")
         refusal = _refusal(ctx, conv, proposal)
         if refusal:
-            note(refusal, kind="warn").mark("conv-refusal")
+            note(shown(refusal, ctx.lang), kind="warn").mark("conv-refusal")
         with ui.row().classes("items-center gap-3 q-mt-sm"):
             start = button(ctx.tr("conv.start"), kind="primary", icon="play_arrow").mark("conv-start")
             start.on_click(lambda: _start(ctx, conv, proposal, refresh))
             if refusal:
                 start.disable()
             ui.link(ctx.tr("conv.advanced"), "/runs/new").classes("eng-small").mark("conv-advanced")
+
+
+def _suggested_values(ctx: UiContext, workflow_id: str, missing: Sequence[BasisValue]) -> dict[str, str]:
+    """For each value asked each run, the value the last run of this workflow used, when it used one: a suggestion
+    with its source, never a value made up; a value no run gave stays a question."""
+    if not missing:
+        return {}
+    last = _safe(lambda: ctx.gateway.last_run(workflow_id))
+    if last is None or last.workflow_id != workflow_id:
+        return {}
+    return {v.name: last.basis[v.name] for v in missing if str(last.basis.get(v.name, "")).strip()}
 
 
 def _start_args(ctx: UiContext, conv: Conversation, proposal: RunProposal) -> tuple[dict[str, str], list[str]] | None:
@@ -331,10 +400,21 @@ def _refusal(ctx: UiContext, conv: Conversation, proposal: RunProposal) -> str:
     basis, confirmed = args
     try:
         return ctx.gateway.start_refusal(
-            proposal.workflow_id, proposal.template_id, conv.answers.get("model_file", ""), mode, basis, confirmed
+            proposal.workflow_id,
+            proposal.template_id,
+            conv.answers.get("model_file", ""),
+            mode,
+            basis,
+            confirmed,
+            inputs=_inputs(conv, proposal),
         )
     except GatewayError as exc:
         return str(exc)
+
+
+def _inputs(conv: Conversation, proposal: RunProposal) -> dict[str, str]:
+    """The answers a workflow takes beyond workflow, model file, basis and mode (`WORKFLOW_SETUP_KEYS`)."""
+    return {k: conv.answers[k] for k in WORKFLOW_SETUP_KEYS.get(proposal.workflow_id, ()) if conv.answers.get(k)}
 
 
 def _start(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh: Callable[[], object]) -> None:
@@ -345,7 +425,13 @@ def _start(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh: C
     basis, confirmed = args
     try:
         run_id = ctx.gateway.start_run(
-            proposal.workflow_id, proposal.template_id, conv.answers.get("model_file", ""), mode, basis, confirmed
+            proposal.workflow_id,
+            proposal.template_id,
+            conv.answers.get("model_file", ""),
+            mode,
+            basis,
+            confirmed,
+            inputs=_inputs(conv, proposal),
         )
     except GatewayError as exc:
         notify_error(str(exc))
@@ -392,29 +478,46 @@ def _composer(ctx: UiContext, state: dict[str, str], refresh: Callable[[], objec
 
         box.on("keydown.enter.exact.prevent", send)
 
-        async def received(event: UploadEventArguments) -> None:
-            """A file the engineer adds from the message box: copied into the project folder (his own action, the
-            one write there), then named in the thread so the next message can refer to it."""
+        async def received(event: MultiUploadEventArguments) -> None:
+            """Files the engineer adds from the message box or drops onto the conversation: each copied into the
+            project folder (his own action, the one write there), off the event loop; a refused file is named with
+            the reason in words; then one message names what was added, so the next message can refer to it."""
             project = _safe(ctx.gateway.active_project)
             if project is None:
                 notify_error(ctx.tr("conv.no_project"))
                 return
-            name = event.file.name
-            try:
-                ctx.gateway.add_project_file(project.project_id, name, await event.file.read())
-            except GatewayError as exc:
-                notify_error(str(exc))
+            added: list[str] = []
+            for file in event.files:
+                data = await file.read()
+                try:
+                    await run.io_bound(ctx.gateway.add_project_file, project.project_id, file.name, data)
+                except GatewayError as exc:
+                    notify_error(ctx.tr("conv.file_refused", name=file.name, reason=str(exc)))
+                    continue
+                added.append(file.name)
+            if not added:
                 return
+            names = ("، " if ctx.lang == "ar" else ", ").join(added)
+            said = ctx.tr("conv.attached" if len(added) == 1 else "conv.attached_many", name=names)
             if not state["id"]:
-                state["id"] = ctx.conversations.start(
-                    ctx.tr("conv.attached", name=name), project.folder
-                ).conversation_id
+                state["id"] = ctx.conversations.start(said, project.folder).conversation_id
                 ui.navigate.to(f"/c/{state['id']}")
                 return
-            ctx.conversations.add_message(state["id"], "engineer", ctx.tr("conv.attached", name=name))
+            ctx.conversations.add_message(state["id"], "engineer", said)
             refresh()
 
-        upload = ui.upload(on_upload=received, auto_upload=True, multiple=True).classes("hidden").mark("conv-upload")
+        upload = ui.upload(on_multi_upload=received, auto_upload=True, multiple=True).props("batch")
+        upload.classes("hidden").mark("conv-upload")
+        # Files dropped anywhere over the conversation take the paperclip's path: a quiet overlay while dragging,
+        # then the same uploader, every dropped file in one batch.
+        with (
+            ui.element("div").classes("eng-drop-overlay").mark("conv-drop") as overlay,
+            ui.column().classes("eng-drop-card items-center gap-2"),
+        ):
+            ui.icon("upload_file").classes("text-3xl")
+            ui.label(ctx.tr("conv.drop")).classes("eng-body")
+        overlay.props(f'data-upload="{upload.id}"')
+        ui.run_javascript(_DROP_JS)
         with ui.row().classes("w-full items-center no-wrap"):
             attach = ui.button(icon="attach_file", on_click=lambda: upload.run_method("pickFiles"), color=None)
             attach.props("flat round dense").classes("eng-muted")
@@ -427,6 +530,33 @@ def _composer(ctx: UiContext, state: dict[str, str], refresh: Callable[[], objec
             send_button.props["aria-label"] = ctx.tr("conv.send")
             send_button.mark("conv-send")
 
+
+# Registered once per window: while files are dragged over a page that has the drop overlay (the conversation), show it;
+# a drop hands the files to that page's uploader. Other pages have no overlay, so nothing happens there.
+_DROP_JS = """
+if (!window.engDropReady) {
+  window.engDropReady = true;
+  let depth = 0;
+  const overlay = () => document.querySelector('.eng-drop-overlay');
+  const hasFiles = e => [...((e.dataTransfer && e.dataTransfer.types) || [])].includes('Files');
+  document.addEventListener('dragenter', e => {
+    const o = overlay(); if (!o || !hasFiles(e)) return;
+    depth += 1; o.classList.add('is-on'); e.preventDefault();
+  });
+  document.addEventListener('dragover', e => { if (overlay() && hasFiles(e)) e.preventDefault(); });
+  document.addEventListener('dragleave', () => {
+    const o = overlay(); if (!o) return;
+    depth = Math.max(0, depth - 1); if (!depth) o.classList.remove('is-on');
+  });
+  document.addEventListener('drop', e => {
+    const o = overlay(); if (!o || !hasFiles(e)) return;
+    e.preventDefault(); depth = 0; o.classList.remove('is-on');
+    runMethod(Number(o.dataset.upload), 'addFiles', [e.dataTransfer.files]);
+  });
+}
+"""
+
+_log = applog.logger("conversation")
 
 ProposalKey = tuple[str, str, tuple[tuple[str, str], ...]]
 _PROPOSALS: dict[ProposalKey, RunProposal] = {}  # what a message and its answers still need, kept per answer set
@@ -459,8 +589,9 @@ def _prefetch(ctx: UiContext, conversation_id: str) -> None:
             ctx.gateway.run_summary(conv.run_id, ctx.lang)
         elif conv.setup and _proposal_key(conv) not in _PROPOSALS:
             _PROPOSALS[_proposal_key(conv)] = ctx.gateway.propose_run(conv.request, _setup_answers(conv))
-    except GatewayError:
-        return
+    except Exception as exc:  # never in the way of the redraw it prepares: the draw reads again or says why
+        if not isinstance(exc, GatewayError):
+            _log.warning("prefetch for conversation %s failed: %r", conversation_id, exc)
 
 
 def settle(
@@ -470,10 +601,14 @@ def settle(
     model call never stalls the window's connection."""
 
     async def later() -> None:
-        if work is not None:
-            await run.io_bound(work)
-        await run.io_bound(_prefetch, ctx, conversation_id)
-        redraw()
+        try:
+            if work is not None:
+                await run.io_bound(work)
+            await run.io_bound(_prefetch, ctx, conversation_id)
+        except Exception:  # the slow part failed: the thread still redraws (after Start, the run's reply appears)
+            _log.exception("the work before a redraw of conversation %s failed", conversation_id)
+        finally:
+            redraw()
 
     ui.timer(0.05, later, once=True)
 
@@ -521,4 +656,8 @@ def _safe[T](call: Callable[[], T]) -> T | None:
     except GatewayError as exc:
         if not is_not_linked(exc):
             note(str(exc), kind="error")
+        return None
+    except Exception as exc:  # any other failure of a read (a busy journal under load) is logged and said, not raised
+        _log.warning("a conversation read failed: %r", exc)
+        note(str(exc) or type(exc).__name__, kind="error")
         return None

@@ -13,7 +13,18 @@ from nicegui import events, ui
 
 from eng_ui.context import UiContext
 from eng_ui.gateway import FieldKind, GatewayError, InputField, InputRequestView
-from eng_ui.screens._common import badge, button, card, clickable, engineer_field, notify_error, notify_ok, number
+from eng_ui.i18n_requests import shown
+from eng_ui.screens._common import (
+    badge,
+    button,
+    card,
+    clickable,
+    engineer_field,
+    notify_error,
+    notify_ok,
+    number,
+    remember_name,
+)
 
 ValueReader = Callable[[], str]
 
@@ -32,11 +43,11 @@ def _label(ctx: UiContext, f: InputField, said: frozenset[str] = frozenset()) ->
     out (the harness may give one string as the title, the reason and the field's label)."""
     with ui.row().classes("items-center gap-2"):
         if f.label.strip() not in said:
-            ui.label(f.label).classes("eng-body text-weight-bold")
+            ui.label(shown(f.label, ctx.lang)).classes("eng-body text-weight-bold")
         if not f.required:
             ui.label(ctx.tr("ask.optional")).classes("eng-small eng-subtle")
     if f.help:
-        ui.label(f.help).classes("eng-small eng-muted")
+        ui.label(shown(f.help, ctx.lang)).classes("eng-small eng-muted")
 
 
 def _choice(ctx: UiContext, f: InputField, marker: str) -> ValueReader:
@@ -69,7 +80,7 @@ def _choice(ctx: UiContext, f: InputField, marker: str) -> ValueReader:
                 row.props["aria-checked"] = "false"
                 ui.icon("radio_button_unchecked").classes("eng-option-mark eng-muted")
                 with ui.column().classes("gap-0 col"):
-                    ui.label(choice).classes("eng-body")
+                    ui.label(shown(choice, ctx.lang)).classes("eng-body")
                     if i < len(f.choice_notes) and f.choice_notes[i]:
                         ui.label(f.choice_notes[i]).classes("eng-small eng-muted")
                 if choice == f.suggested:
@@ -132,10 +143,10 @@ def ask_card(ctx: UiContext, view: InputRequestView, on_done: Callable[[], objec
         with ui.row().classes("w-full items-start no-wrap gap-3"):
             ui.icon("help").classes("eng-accent text-2xl")
             with ui.column().classes("gap-1 col"):
-                ui.label(view.title).classes("eng-h2")
-                ui.label(view.reason).classes("eng-body eng-muted")
+                ui.label(shown(view.title, ctx.lang)).classes("eng-h2")
+                ui.label(shown(view.reason, ctx.lang)).classes("eng-body eng-muted")
             if view.asked_by:
-                badge(view.asked_by, "idle")
+                badge(shown(view.asked_by, ctx.lang), "idle")
         if view.suggestions:  # read-only: a shadow suggestion never fills the engineer's answer
             with ui.column().classes("w-full gap-1 eng-muted").mark(f"{marker}-shadow"):
                 ui.label(ctx.tr("ask.shadow_suggestion")).classes("eng-label")
@@ -167,7 +178,7 @@ def ask_card(ctx: UiContext, view: InputRequestView, on_done: Callable[[], objec
             except GatewayError as exc:
                 notify_error(str(exc))
                 return
-            ctx.engineer = str(engineer.value or "").strip()
+            remember_name(ctx, str(engineer.value or ""))
             notify_ok(ctx)
             on_done()
 
@@ -228,9 +239,9 @@ def ask_inline(ctx: UiContext, view: InputRequestView, on_done: Callable[[], obj
     readers: dict[str, ValueReader] = {}
     with ui.column().classes("w-full gap-3 eng-reply-prompt").mark(marker):
         with ui.column().classes("gap-0"):
-            ui.label(view.title).classes("eng-reply-title")
+            ui.label(shown(view.title, ctx.lang)).classes("eng-reply-title")
             if view.reason and view.reason.strip() != view.title.strip():  # one string given twice is said once
-                ui.label(view.reason).classes("eng-muted")
+                ui.label(shown(view.reason, ctx.lang)).classes("eng-muted")
         if view.suggestions:  # read-only: a shadow suggestion never fills the engineer's answer
             ui.label(f"{ctx.tr('ask.shadow_suggestion')} {' · '.join(view.suggestions)}").classes("eng-small eng-muted")
         said = frozenset(text.strip() for text in (view.title, view.reason) if text)
@@ -255,7 +266,7 @@ def ask_inline(ctx: UiContext, view: InputRequestView, on_done: Callable[[], obj
             except GatewayError as exc:
                 notify_error(str(exc))
                 return
-            ctx.engineer = str(engineer.value or "").strip()
+            remember_name(ctx, str(engineer.value or ""))
             notify_ok(ctx)
             on_done()
 

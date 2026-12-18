@@ -171,6 +171,10 @@ Notes:
   the model list's own or, when the list gives none, 8192 (`PRESET_REPLY_TOKENS` in eng-ui `screens/providers.py`);
   the field shows it and the engineer can change it. Before, an empty field saved the provider in the decision role,
   which the Anthropic style does not build, and the first conversation fell back to fixed questions.
+- Starting the Revit update from the app (decided for v1 by lane 15; the owner may change it): the conversation asks
+  `column_revit_update` for its Revit file and for the accepted column design it applies (setup keys `second_model_file`
+  and `from_run`). The harness stores the two file records only when the run starts (`StartRequest.ref_files`), and a
+  resume finds the files again by name and sha256 in the project folder.
 - Provider model version (decided for v1 by lane 15; the owner may reverse it): the harness needs a non-empty
   `model_version`, and the providers' model lists give no version apart from the id, so a provider saved from a preset
   or with the field left empty records the model id as its version; a created date is never written as a version.

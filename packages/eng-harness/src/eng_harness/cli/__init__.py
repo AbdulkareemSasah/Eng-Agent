@@ -16,12 +16,17 @@ from eng_contract.ids import Clock, IdSource, SystemClock, SystemIdSource
 from eng_contract.store import ResultStore, Workspace, default_location_probe, resolve_workspace
 
 from eng_harness._calc._approvals import APPROVALS_PATH, load_approvals
+from eng_harness._calc._code_packs import default_code_pack_route
 from eng_harness._calc._port import CalcRefusal, CalcSettings, HarnessCalcPort
 from eng_harness.adapters import build_ports
 from eng_harness.basis import FieldSpec
 from eng_harness.block import Registry, WorkflowDef
 from eng_harness.block import discover as discover_workflows
 from eng_harness.calcs import REGISTRY as CALC_REGISTRY
+from eng_harness.calcs.footing.layout import BASIS_FIELDS as FOOTING_LAYOUT_BASIS_FIELDS
+from eng_harness.calcs.footing.plan_size import BASIS_FIELDS as FOOTING_PLAN_BASIS_FIELDS
+from eng_harness.calcs.footing.resize import BASIS_FIELDS as FOOTING_RESIZE_BASIS_FIELDS
+from eng_harness.calcs.footing.schedule import BASIS_FIELDS as FOOTING_SCHEDULE_BASIS_FIELDS
 from eng_harness.calcs.model_diff import BASIS_FIELDS as MODEL_DIFF_BASIS_FIELDS
 from eng_harness.cli._config import HarnessConfig, TasklogSection, load_config, resolve_config_path
 from eng_harness.cli._encoding import configure_streams
@@ -163,6 +168,11 @@ _CALC_BASIS_FIELDS: Mapping[str, Sequence[str]] = {
     # their basis from an explicit `basis` input and need no entry.
     "harness.model_diff": MODEL_DIFF_BASIS_FIELDS,
     "harness.readback_check": MODEL_DIFF_BASIS_FIELDS,
+    # The footing calcs (spec 0010): each reads the basis paths its own module declares.
+    "harness.footing_plan_size": FOOTING_PLAN_BASIS_FIELDS,
+    "harness.footing_layout": FOOTING_LAYOUT_BASIS_FIELDS,
+    "harness.footing_resize": FOOTING_RESIZE_BASIS_FIELDS,
+    "harness.footing_schedule": FOOTING_SCHEDULE_BASIS_FIELDS,
 }
 
 
@@ -173,8 +183,9 @@ def build_calc_port(
 
     The registry is the shipped one, the approvals file is `calcs/approvals.yaml`, the settings are `[calc]` and the
     basis map is `_CALC_BASIS_FIELDS` (spec 0007 4.5, B-498). `[calc] max_items` has no default (spec Q25): without it
-    the run is refused with a ConfigError naming the key (exit 2). The code-pack route is not given: spec 0006 step 4
-    names only the registry, the approvals, the settings and the basis map, and the structural-codes route is phase 2.
+    the run is refused with a ConfigError naming the key (exit 2). The code-pack route serves the allowlisted
+    structural-codes checks (spec 0010 4.3) with its default allowlist, so a shipped workflow's checks (the footing
+    checks among them) are known to a production run, in `describe`, `preflight` and `run` alike.
 
     Raises:
         ConfigError: `[calc]` or its `max_items` is absent.
@@ -191,6 +202,9 @@ def build_calc_port(
         clock,
         ids,
         basis_fields=_CALC_BASIS_FIELDS,
+        code_packs=default_code_pack_route(
+            store, max_items=config.calc.max_items, run_class=run_class, clock=clock, ids=ids
+        ),
     )
 
 

@@ -87,3 +87,48 @@ def test_a_file_added_between_turns_is_in_the_next_index_and_read_by_need(tmp_pa
     turn = _converse(workspace, folder, "I added the loads; what is the dead load?", model)
     assert "nothing read yet), 1 files:\nloads.csv | " in _index(second[0])  # the new file is in this turn's index
     assert (turn.read, turn.sources, turn.note) == (("loads.csv: part rows 1-2",), (source,), "")
+
+
+def test_each_model_call_is_recorded_with_the_providers_own_figures(tmp_path: Path) -> None:
+    """Lane 22: a turn's figures go to the project's usage ledger and the turn's journal; nothing is estimated."""
+    workspace, folder = _project(tmp_path)
+    _converse(workspace, folder, "Hello.", _scripted([_final("Hello.")]))
+    (entry,) = agent.usage(folder)
+    assert (entry.kind, entry.ref, entry.provider, entry.model) == ("turn", "c1:1", "synthetic", "fixture-model")
+    assert (entry.input_tokens, entry.output_tokens, entry.cache_read_tokens) == (10, 5, 0)
+    (record,) = agent.turns(folder, "c1")
+    assert record.context["usage"]["output_tokens"] == 5
+    _converse(workspace, folder, "No model.", lambda: "No language model is set up.")
+    assert len(agent.usage(folder)) == 1  # a turn without a model call records nothing
+
+
+def test_a_corrected_fact_supersedes_the_old_one_which_is_kept_and_no_longer_used(tmp_path: Path) -> None:
+    import pytest
+
+    workspace, folder = _project(tmp_path)
+    _said(workspace, folder, STATED, facts=[STATED])
+    corrected = "The soil bearing capacity is 200 kPa."
+    agent.correct_fact(folder, STATED, corrected, at="2026-12-18T03:00:00+00:00")
+    facts = agent.memory(folder).facts
+    assert [(q.text, q.state, q.source) for q in facts] == [
+        (STATED, "superseded", "engineer, turn 1"),
+        (corrected, "current", "engineer, correction 1"),
+    ]
+    new = _scripted([_final("Use 200 kPa.", [{"value": "200", "unit": "kPa", "source": "engineer, correction 1"}])])
+    assert _converse(workspace, folder, "Which bearing capacity?", new).note == ""
+    old = _scripted([_final("Use 150 kPa.", [{"value": "150", "unit": "kPa", "source": "engineer, turn 1"}])])
+    assert _converse(workspace, folder, "And before?", old).note.startswith("The model's answer was not used")
+    with pytest.raises(agent.MemoryRefusedError):
+        agent.correct_fact(folder, STATED, "again", at="2026-12-18T03:01:00+00:00")  # already superseded
+
+
+def test_a_forgotten_fact_is_kept_marked_and_never_used_as_a_source(tmp_path: Path) -> None:
+    workspace, folder = _project(tmp_path)
+    _said(workspace, folder, STATED, facts=[STATED])
+    agent.forget_fact(folder, STATED)
+    assert [(q.text, q.state) for q in agent.memory(folder).facts] == [(STATED, "forgotten")]
+    seen: list[dict[str, Any]] = []
+    model = _scripted([_final("Use 150 kPa.", [{"value": "150", "unit": "kPa", "source": "engineer, turn 1"}])], seen)
+    turn = _converse(workspace, folder, "Which bearing capacity?", model)
+    assert turn.note.startswith("The model's answer was not used")
+    assert '"facts (exact quotes, current only)": []' in _index(seen[0])  # the model is not given it

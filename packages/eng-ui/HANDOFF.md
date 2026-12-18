@@ -197,6 +197,15 @@ the owner may reverse it.
 
 ## Decided for v1, owner may change
 
+- SAFE first bind (lane 18, night item 2): a run's SAFE host port opens the run's known `.FDB` on the instance it
+  launched the first time the model is located (spec 0017 AC6: runs open files only on instances they launched); a
+  bound instance that died is never reopened implicitly. Found by the footing walk over the fake server processes.
+- SAFE launch adoption (lane 18): when the server already started its SAFE before the run's first launch, the run
+  adopts the instance the server names only if it started at or after that server process; an instance the engineer
+  opened by hand before is refused as before (CONFLICT). Unproven on a real SAFE: only the owner's machine shows it.
+- Footing walk (lane 18): `packages/eng-harness/tests/fakes/footing_walk.py` writes the walk's harness.toml with
+  `[servers.etabs_mcp]`/`[servers.safe_mcp]` sections for the synthetic fakes (wiring agreed with lane 22); synthetic
+  test inputs only, never a project's values; `tests/fakes/README-footing-walk.md` says how to open it in the app.
 - Layout (owner's order of 2026-12-17, like the agent desktop apps): the side bar holds New run, Home, Projects,
   Results, the runs (waiting ones first) and one Settings entry; everything that configures is a section of Settings
   (`_SETTINGS` in `app.py`, a section the gateway refuses as not linked is not listed); anything about one run is
@@ -532,6 +541,16 @@ Quantities, alternatives, Revit warnings, SAFE settlement and the tool-call oplo
 
 Lane 24, the reply in the thread (`screens/thread_cards.py`):
 
+- Keyboard and contrast (measured, 2026-12-18): Quasar's layered `.no-outline` removed every button's focus outline, so
+  a button's focus is a 2px blue box-shadow ring. Every text tone reaches WCAG AA (4.5:1) on the page and all card
+  fills in both themes: text-subtle #6F6A62 (light) and #9B9891 (dark); the light theme has its own blue #0572A3; each
+  accent used as text is its per-theme ink (`color.<mode>.ink` in tokens.json), the accents stay the fills; text on an
+  accent fill is the dark on-accent tone, and the unread count is a coral pill. Overrides of Quasar's !important color
+  classes sit in `@layer theme` (the first layer wins for !important). Hues kept, only lightness changed. An automatic
+  pass over 32 routes in Arabic and English, light and dark, finds no text under 4.5:1 (3:1 for large text).
+- A name changed through "change" on a card signs that answer and is saved to the profile (`save_profile`, keeping
+  the profile's role), so the side bar and the next card show the same name. A gateway without a profile keeps it
+  for the session only; a refused save is logged, and the answer already given stands.
 - A long conversation says so: each turn carries `compacted`, the number of earlier turns the project memory holds as
   one line each (the harness's own count, `AgentTurn.compacted`), and the reply shows one quiet line saying the
   stated facts and decisions are kept exactly. No line while nothing is shortened.
@@ -629,8 +648,32 @@ Lane 15 choices (projects and setup):
 - Anthropic style, language-model role: an Anthropic-compatible provider is served end to end for the
   language-model role (the harness's Anthropic model over the Messages API); `save_provider` writes it and
   `test_provider` checks it like any other kind.
-- Anthropic style, decision role: accepted and validated, but the decision role's wire format is not built
-  for any style (gap J-G1, spike S-07); the linked `/decisions` screen says so (`decisions.wire_not_built`).
+- Anthropic style, decision role (lane 22): built, with the same contract as the OpenAI-compatible one: one
+  Messages request per point (`POST messages`, `x-api-key` and `anthropic-version: 2023-06-01`, low effort, no
+  sampling field), one JSON answer with choice, confidence and reason checked against the point's options; a
+  refusal or malformed answer is refused in words; shadow only. The `/decisions` line counts it as built.
+- Lane 22, a run that dies: the reply and the run page say in his language that it stopped and at which step;
+  the engine's own text and traceback sit only behind Details. A task group's failure is unwrapped to its first
+  real sub-exception, in the engine's escalation detail and in the worker's recorded error alike.
+- Lane 22, PDFs in the app: eng-ui depends on `eng-harness[files]`, so pypdf is installed with the app and the
+  conversation reads a PDF's headings (summary) and page ranges (part) under the turn's budget; a page without text
+  is said, not guessed. The morning note's file-reading and decision-model lines are corrected to match.
+- Lane 22, usage recorded: every conversation-layer model call (turn, run reply, setup proposal) appends the
+  provider's own figures (input, output, cache read, cache write) to `<project>/.eng/usage.jsonl` and the turn's
+  journal; decision points keep theirs in the run journal. The Usage page and a run's tab show both, with a cached
+  column; cost stays tokens times the engineer's own prices (cached reads are counted within input, an upper bound).
+- Lane 22, Anthropic prompt caching: an Anthropic-style call caches the instructions and tool definitions, and a
+  turn puts a cache point after its fixed prefix (the shipped-workflow list). The project memory changes every turn,
+  so it sits after the cache point rather than paying a cache write it would never read back.
+- Lane 22, project memory you can see and correct: the open project's page has 'ما يتذكّره المشروع' (and the
+  greeting links to it): his stated facts with their source and time, his decisions, the files and what each is, and
+  what was done with its run. Correcting a fact records his new words as a new statement ('engineer, correction N')
+  and keeps the old one marked corrected; forgetting marks it. Nothing is deleted; the agent uses current facts only.
+- Lane 22, images through the model's vision: `[providers.llm] images` says whether the model takes images; unset,
+  the Anthropic style does (as Anthropic documents for current Claude models) and the OpenAI-compatible style does
+  not. The conversation shows an image only when asked about it; without vision the image stays listed with the reason.
+- Lane 22, an image's numbers: a value the model read in an image is never a checked source: the reply labels it
+  'the model's reading, to confirm' and asks him to confirm it; only his statement (a fact in memory) can be quoted.
 - Projects are folders opened as `ENG_WORKSPACE`, with their name and file list in `eng-project.json` in the folder.
 - The list of known projects is `projects.json` in the app's own data folder (`ENG_UI_HOME`, else `LOCALAPPDATA\eng-ui` or the XDG state folder), never `harness.toml`.
 - `finish_setup` stores nothing in the linked app.
@@ -670,6 +713,27 @@ Lane 15 choices (projects and setup):
 - Lane 22, answer right after resume: a request shown again with the same hash keeps an answer already given to it
   (the engine still checks the hash), so an answer in the moment between Resume and the engine showing the card
   again is taken instead of waiting forever. The run tests wait up to 120 s.
+- Lane 22, Arabic-only pass: `test_every_arabic_screen_shows_no_latin_word_but_names` crawls every route, the
+  thread with the agent's reply and a run's reply, in Arabic over the kit; it allows names only (programs, providers,
+  formats, files, paths, ids, acronyms, package names, monospace identifiers) and fails on 'بيانات تجريبية'.
+- Lane 22, Arabic words added: decision-point titles (`eng_harness._point_titles`, via `runs.point_title`), journal
+  event kinds and its source, counts in the four Arabic forms (`i18n.counted`), the usage note without 'demo'. In
+  Arabic the activity shows a tool's own name, since the server catalogs describe tools in English only.
+- Lane 22, demo data stays English: it is behind the developer flag and never on a linked owner's screen; the crawl
+  covers the linked app only.
+- Lane 22, request cards in Arabic: `eng_ui/i18n_requests.py` holds Arabic for the exact English the shipped
+  workflows and the engine send (ask and approval titles, questions, field, option and decision-state names), read
+  from their source; only what is shown changes, never an answer value. `test_every_shipped_request_text_has_its_arabic`
+  fails when a workflow adds an untranslated title, option or state name.
+- Lane 22, spreadsheets without an extra: XLSX and XLSM are read by `agent/_xlsx.py` on the standard library
+  (summary: sheets, used range, row and column counts, header; parts: a sheet, a range or rows; a formula shows its
+  cached value with the formula beside). A part declaring a DOCTYPE or entity is refused; each part is capped at
+  30 MB uncompressed and a read at 20,000 cells. `openpyxl` is dropped (ADR-0011 amended); `files` holds `pypdf`.
+- Lane 22, Arabic over real runs: `test_a_shipped_workflow_run_reads_in_arabic` runs model_edit_cycle and
+  column_design over lane 7's server-process fakes and crawls the run page, the request card and the thread. Fixed
+  for it: basis labels and paths (summary, setup, calc note), request kinds, notice subjects, run-summary titles,
+  timeline step titles (`runs.step_title`), and audit text words. Server section names and the engineer's own name
+  are his data and stay as written; check ids stay identifiers. isolated_footing joins when its fake has a workspace.
 
 Lane 15, Arabic terms (one Arabic term per concept across every screen; the owner may change any of them):
 

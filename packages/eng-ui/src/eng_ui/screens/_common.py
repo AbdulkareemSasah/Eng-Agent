@@ -276,6 +276,10 @@ def clickable(element: ui.element, on_activate: Callable[..., object], *, role: 
 
 
 def notify_ok(ctx: UiContext) -> None:
+    """A short 'done' toast, except in a conversation: there the answer shows in the thread itself."""
+    path = ui.context.client.sub_pages_router.current_path.split("?", 1)[0]
+    if path == "/" or path.startswith("/c/"):
+        return
     ui.notify(ctx.tr("done"), type="positive", classes="eng-ok", icon="check_circle")
 
 
@@ -530,3 +534,22 @@ def engineer_field(ctx: UiContext) -> ui.input:
             "eng-small"
         ).mark("engineer-change")
     return field
+
+
+def remember_name(ctx: UiContext, name: str) -> None:
+    """The name an answer was signed with, kept for the session and saved to the profile when it differs (keeping the
+    profile's role), so the side bar and the next card agree. A gateway that does not keep a profile keeps the
+    session's name only; a refusal is logged and the answer, already accepted, stands."""
+    name = name.strip()
+    ctx.engineer = name
+    if not name:
+        return
+    gw = ctx.gateway
+    try:
+        profile = gw.profile()
+        if profile.name == name:
+            return
+        gw.save_profile(name, profile.role or "")
+    except GatewayError as exc:
+        if not is_not_linked(exc):
+            _log.warning("the name %r was not saved to the profile: %s", name, exc)

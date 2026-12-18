@@ -26,6 +26,7 @@ from eng_ui.gateway import (
     ThoughtKind,
     Verdict,
 )
+from eng_ui.i18n_requests import shown
 from eng_ui.screens._common import (
     STEP_ICONS,
     act,
@@ -33,6 +34,7 @@ from eng_ui.screens._common import (
     badge_column,
     button,
     card,
+    details,
     empty,
     go,
     linked_or_note,
@@ -43,6 +45,7 @@ from eng_ui.screens._common import (
     notify_ok,
     page_header,
     reconcile_title,
+    remember_name,
     run_title,
     section,
     serves,
@@ -159,7 +162,7 @@ def _waiting_cards(ctx: UiContext, detail: RunDetail, refresh: Callable[[], obje
         except GatewayError:
             view = None
         with card(raised=True).classes("q-mb-md").mark(f"waiting-approval-{request_id}"):
-            ui.label(view.title if view is not None else ctx.tr("approval.title")).classes("eng-h2")
+            ui.label(shown(view.title, ctx.lang) if view is not None else ctx.tr("approval.title")).classes("eng-h2")
             if view is not None and view.host_model:
                 mono(view.host_model, muted=True).classes("eng-small")
             button(
@@ -340,7 +343,7 @@ def reconcile_card(ctx: UiContext, run_id: str, q: ReconcileQuestion, refresh: C
             except GatewayError as exc:
                 notify_error(str(exc))
                 return
-            ctx.engineer = str(engineer.value or "").strip()
+            remember_name(ctx, str(engineer.value or ""))
             notify_ok(ctx)
             refresh()
 
@@ -422,6 +425,12 @@ def run_view(ctx: UiContext, run_id: str) -> None:
                 note(ctx.tr(key))  # the waiting card at the top of Overview holds the button that opens it
             elif s.state is RunState.FAILED:
                 note(ctx.tr("run.failed_note"), kind="error")
+                failed = next((st for st in detail.steps if st.state is StepState.FAILED), None)
+                if failed is not None:  # where it stopped, in his language; the raw text stays behind Details
+                    ui.label(ctx.tr("reply.failed_at", step=step_name(ctx, failed))).classes("eng-body")
+                if detail.error:
+                    with details(ctx):
+                        mono(detail.error, muted=True).classes("eng-small").mark("run-error")
             elif s.state is RunState.PAUSED:
                 note(ctx.tr("run.paused_note"))
             if not detail.draft and detail.signed_at is not None:

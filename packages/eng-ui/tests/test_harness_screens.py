@@ -4,6 +4,7 @@ answers the data request and an in-flight choice on the ask card, and signs off;
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import closing
 from pathlib import Path
@@ -492,6 +493,140 @@ async def test_a_finished_kit_run_reads_as_the_harnesss_checked_reply(environ: d
         await user.should_not_see(marker=f"reply-summary-refused-{run_id}")
 
 
+# The Arabic-only crawl (lane 22, night item 1): the Latin-letter words an Arabic screen may show.
+ALLOWED_LATIN = frozenset(
+    {
+        # programs and the platform
+        "ETABS",
+        "SAFE",
+        "SAP",
+        "Revit",
+        "AutoCAD",
+        "IDEA",
+        "StatiCa",
+        "Eng-Agent",
+        "Sasaah",
+        "Studio",
+        "Synapse",
+        # providers and models
+        "Anthropic",
+        "OpenAI",
+        "DeepSeek",
+        "Google",
+        "Gemini",
+        "Groq",
+        "Mistral",
+        "OpenRouter",
+        "xAI",
+        "Claude",
+        "Ollama",
+        "Jev",
+        "typesafe",
+        # formats, protocols, tools, keys, units and the language switch
+        "stdio",
+        "calcnote",
+        "uv",
+        "ms",
+        "Ctrl",
+        "Shift",
+        "Enter",
+        "Esc",
+        "Alt",
+        "Tab",
+        "English",
+        "kN",
+        "kPa",
+        "MPa",
+        "mm",
+        "cm",
+    }
+)
+KIT_TEXTS = ("Test kit", "testing_kit", "kit_change")  # the test kit's own strings: never on a linked owner's screen
+
+
+def _shown_texts(user: User) -> list[str]:
+    """Every text a visible element shows: labels, button text, placeholders, option labels; never an icon name,
+    what was typed into a field, or an identifier drawn in monospace (a name, like a file name)."""
+    from nicegui.elements.icon import Icon
+    from nicegui.elements.mixins.value_element import ValueElement as _Value
+
+    texts: list[str] = []
+    for element in user.current_layout.descendants():
+        if isinstance(element, Icon) or "eng-mono" in element.classes:
+            continue
+        if not all(e.visible for e in (element, *element.ancestors())):
+            continue
+        props = element.props
+        texts += [str(props[k]) for k in ("text", "label", "placeholder", "error-message", "hint") if props.get(k)]
+        text = getattr(element, "text", None)
+        if isinstance(text, str):
+            texts.append(text)
+        if isinstance(element, _Value):
+            texts += [str(o) for o in getattr(element, "_labels", None) or []]
+        content = props.get("content") or props.get("innerHTML")
+        if isinstance(content, str):
+            texts.append(content)
+    return texts
+
+
+def _latin_words(text: str) -> list[str]:
+    """The Latin-letter words of `text` that are not allowed: paths, addresses, file names, ids, tokens holding a
+    digit, package and server names (lower-case with hyphens) and acronyms are names, not words."""
+    import re
+
+    words: list[str] = []
+    for token in re.sub(r"Sasaah Studio for \w+", " ", text).split():
+        if re.search(r"\d|[\\/]|://|=", token) or token.startswith("."):
+            continue
+        if re.fullmatch(r"[\w-]+\.[A-Za-z]{1,6}[.,;:)»]*", token):
+            continue
+        for word in re.findall(r"[A-Za-z][A-Za-z_'-]*[A-Za-z]", token):
+            if word in ALLOWED_LATIN or word.isupper() or re.fullmatch(r"[a-z]+(-[a-z]+)+", word):
+                continue
+            words.append(word)
+    return words
+
+
+async def test_every_arabic_screen_shows_no_latin_word_but_names(
+    environ: dict[str, str], linked: LinkedGateway
+) -> None:
+    """Every route, the conversation thread with the agent's reply and a run's reply, in Arabic over the kit: no
+    English word reaches the owner, only names (programs, providers, formats, files, ids)."""
+    from eng_ui.conversations import ConversationStore
+    from eng_ui.screens.conversation import reply_text
+
+    run_id = linked.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    detail = await _until(linked, run_id, lambda d: bool(d.approvals))
+    approval = linked.approval(detail.approvals[0])
+    assert approval is not None
+    store = ConversationStore()
+    ctx = UiContext(gateway=linked, lang="ar", demo=False, conversations=store)
+    said = "صمم أعمدة النموذج"
+    conv = store.start(said, "")
+    store.add_message(conv.conversation_id, "app", reply_text(ctx, linked.converse(conv.conversation_id, said)))
+    store.set_run(conv.conversation_id, run_id)
+    filled = {"run_id": run_id, "request_id": approval.request_id, "name": "none", "project_id": "workspace"}
+    root = Path(environ["ENG_WORKSPACE"])
+    own = (str(root.parents[2]), str(root.parents[2]).replace("\\", "/"), "Test Engineer", root.name)  # his data
+    found: list[str] = []
+    async with user_simulation(root=build_root(ctx)) as user:
+        for route in [*ROUTES, f"/c/{conv.conversation_id}"]:
+            path = route
+            for key, value in filled.items():
+                path = path.replace("{" + key + "}", value)
+            await user.open(path.replace("{preview_id}", "none"))
+            await asyncio.sleep(0.1)
+            for text in _shown_texts(user):
+                if any(kit in text for kit in KIT_TEXTS):
+                    continue
+                for mine in own:
+                    text = text.replace(mine, " ")
+                found += [f"{route}: {word!r} in {text[:100]!r}" for word in _latin_words(text)]
+                if "بيانات تجريبية" in text:  # nothing 'demo' on a linked owner's screen
+                    found.append(f"{route}: demo wording in {text[:100]!r}")
+    assert found == [], chr(10).join(found)
+
+
 async def test_a_run_left_when_the_app_closed_offers_resume_then_its_approval(environ: dict[str, str]) -> None:
     """Lane 24, found in an Arabic walk: after the app closed while a run waited, the new app lists the run's approval
     but cannot present it (no worker holds the run). The reply offers Resume instead of a dead end; after resuming,
@@ -517,3 +652,107 @@ async def test_a_run_left_when_the_app_closed_offers_resume_then_its_approval(en
         resumed = await _until(gw, run_id, lambda d: bool(d.approvals) and gw.approval(d.approvals[0]) is not None)
         await user.should_see(marker=f"thread-approval-{resumed.approvals[0]}")
         await user.should_not_see(marker=f"thread-resume-{run_id}")
+
+
+@pytest.mark.parametrize("workflow", ["model_edit_cycle", "column_design", "isolated_footing_design"])
+async def test_a_shipped_workflow_run_reads_in_arabic(tmp_path: Path, workflow: str) -> None:
+    """Lane 22 over lane 7's server-process fakes: a run of each shipped workflow that has one, waiting on its first
+    request; its run page, its request card and its thread (agent and run reply) show no English word but names."""
+    import importlib
+
+    # the sibling test module as pytest's importlib mode names it (a plain import is not found by mypy)
+    runs_tests = importlib.import_module("tests.test_harness_runs")
+    _fake_workspace, _stop = runs_tests._fake_workspace, runs_tests._stop
+
+    from eng_ui.conversations import ConversationStore
+
+    ws = _fake_workspace(workflow, tmp_path / "ws")
+    gw = LinkedGateway(ws.environ, services=ws.services, run_input=ws.run_input, report=False)
+    run_id = gw.start_run(workflow, ws.template, str(ws.model_file), PermissionMode.TRIAL, ws.basis, ws.confirmed)
+    try:
+        detail = await _until(gw, run_id, lambda d: bool(d.approvals or d.inputs))
+        request = (detail.inputs or detail.approvals)[0]
+        store = ConversationStore()
+        conv = store.start("عدّل النموذج", "")
+        store.set_run(conv.conversation_id, run_id)
+        ctx = UiContext(gateway=gw, lang="ar", demo=False, conversations=store)
+        kind = "inputs" if detail.inputs else "approvals"
+        servers = ("csi", "etabs_mcp", "safe_mcp")  # the fakes' server section names in their harness.toml
+        own = (  # the fake's own data: folders, the model file, the engineer's name, its server section names
+            str(tmp_path),
+            str(tmp_path).replace("\\",
+            "/"),
+            Path(ws.model_file).name,
+            "Test Engineer",
+            "engineer:test",
+            "ws",
+            *servers,
+        )  # fmt: skip
+        found: list[str] = []
+        async with user_simulation(root=build_root(ctx)) as user:
+            for path in (f"/runs/{run_id}", f"/{kind}/{request}", f"/c/{conv.conversation_id}"):
+                await user.open(path)
+                await asyncio.sleep(0.2)
+                for text in _shown_texts(user):
+                    if any(kit in text for kit in KIT_TEXTS):
+                        continue
+                    for mine in own:  # whole tokens only: 'csi' is not cut out of 'sasaah-csi-mcp'
+                        text = re.sub(rf"(?<![\w-]){re.escape(mine)}(?![\w-])", " ", text)
+                    found += [f"{path}: {word!r} in {text[:100]!r}" for word in _latin_words(text)]
+        assert found == [], chr(10).join(found)
+    finally:
+        _stop(gw, ws.environ, run_id)
+
+
+def test_a_worker_failure_is_unwrapped_to_its_cause_with_its_traceback() -> None:
+    """Lane 22: a task group's wrapper says nothing; the Details text leads with the real sub-exception."""
+    from eng_ui.harness_link import _failure_text
+
+    async def check() -> None:
+        raise KeyError("max_axial_strength")
+
+    async def run() -> None:
+        async with asyncio.TaskGroup() as group:
+            group.create_task(check())
+
+    try:
+        asyncio.run(run())
+    except ExceptionGroup as failed:
+        text = _failure_text(failed)
+    assert text.startswith("KeyError: 'max_axial_strength'")
+    assert "Traceback" in text
+    assert "TaskGroup" not in text.splitlines()[0]
+
+
+async def test_the_project_memory_is_shown_corrected_and_forgotten_on_the_project_page(
+    environ: dict[str, str], linked: LinkedGateway
+) -> None:
+    """Lane 22: his stated fact is on the project page with its source; a correction keeps the old fact marked
+    corrected; forgetting marks it; the greeting links to the section."""
+    from eng_harness.agent._memory import ProjectMemory, Quoted, save_memory
+
+    from eng_ui.i18n import t
+
+    project = linked.active_project()
+    assert project is not None
+    stated = "The soil bearing capacity is 150 kPa."
+    save_memory(Path(project.folder), ProjectMemory(facts=(Quoted(stated, 1, "2026-12-18T03:00:00+00:00"),)))
+    async with user_simulation(root=build_root(UiContext(gateway=linked, lang="en", demo=False))) as user:
+        await user.open("/")
+        await user.should_see(marker="conv-memory")
+        await user.open(f"/projects/{project.project_id}")
+        await user.should_see(marker="project-memory")
+        await user.should_see(stated)
+        await user.should_see(t("memory.turn", "en", n="1"))
+        _set(user, "memory-words-0", "The soil bearing capacity is 200 kPa.")
+        user.find(marker="memory-correct-0").click()
+        await asyncio.sleep(0.1)
+        await user.should_see("The soil bearing capacity is 200 kPa.")
+        await user.should_see(marker="memory-state-0")  # the old fact stays, marked corrected
+        await user.should_see(t("memory.correction", "en", n="1"))
+    assert [(f.text, f.state) for f in linked.project_memory().facts] == [
+        (stated, "superseded"),
+        ("The soil bearing capacity is 200 kPa.", "current"),
+    ]
+    linked.forget_fact("The soil bearing capacity is 200 kPa.")
+    assert [f.state for f in linked.project_memory().facts] == ["superseded", "forgotten"]

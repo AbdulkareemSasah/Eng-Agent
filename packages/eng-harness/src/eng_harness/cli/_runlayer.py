@@ -43,6 +43,7 @@ from eng_harness.basis import (
     freeze,
 )
 from eng_harness.block import Registry, WorkflowDef
+from eng_harness.cli import _ref_files
 from eng_harness.cli._config import HarnessConfig
 from eng_harness.cli._control import FileRunControl, StopOrigin, StopRequest, read_stop, remove_stop, write_stop
 from eng_harness.cli._options import _unwrap
@@ -175,6 +176,8 @@ class StartRequest:
         template: The basis template as `NAME@VERSION` (shipped templates only, spec Q22 interim), or `None`.
         basis_values: The engineer's basis values; at most one of this and `basis_file`.
         basis_file: A YAML file of the engineer's basis values, read when the basis is drafted (the CLI's `--basis`).
+        ref_files: For an input field that takes a stored file record (`harness.file_input/1`), the file's path; the
+            record is stored only when the run starts (`_ref_files`).
     """
 
     workflow: str
@@ -184,6 +187,7 @@ class StartRequest:
     template: str | None = None
     basis_values: EngineerValues | None = None
     basis_file: Path | None = None
+    ref_files: Mapping[str, Path] = field(default_factory=dict)
 
 
 class RequestState(NamedTuple):
@@ -331,8 +335,9 @@ def plan_start(services: RunServices, config: HarnessConfig, request: StartReque
     workflow = workflow_for_start(services, request.workflow)
     if request.basis_values is not None and request.basis_file is not None:
         raise RunRefusedError(RefusalKind.USAGE, "give the basis values or a basis file, not both")
+    given = _ref_files.with_placeholders(request.input, request.ref_files)
     try:
-        model = workflow.input_model.model_validate_json(canonical_json(dict(request.input)), strict=True)
+        model = workflow.input_model.model_validate_json(canonical_json(given), strict=True)
     except ValidationError as error:
         first = error.errors()[0]
         where = ".".join(str(part) for part in first["loc"])
@@ -340,6 +345,7 @@ def plan_start(services: RunServices, config: HarnessConfig, request: StartReque
             RefusalKind.USAGE, f"the input does not fit {workflow.name}: {where}: {first['msg']}"
         ) from error
     files, visible = _model_files(model, check=True)
+    files.update(_ref_files.checked_ref_files(workflow.input_model, request.ref_files, files))
     return RunPlan(
         workflow=workflow.name, run_id=run_id, run_class=request.run_class, resume=False, files=files,
         visible=visible, request=request, workflow_def=workflow,
@@ -377,7 +383,9 @@ def plan_resume(
         raise RunRefusedError(RefusalKind.REFUSED, f"workflow {header.workflow!r} is not registered")
     try:  # the input the run was started with (engine `input_ref`); a moved original is not checked
         stored = canonical_json(store.payload(header.input_ref)["value"])
-        files, visible = _model_files(workflow.input_model.model_validate_json(stored, strict=True), check=False)
+        model = workflow.input_model.model_validate_json(stored, strict=True)
+        files, visible = _model_files(model, check=False)
+        files.update(_ref_files.resumed_files(model, store, workspace))
     except ValidationError as error:
         raise RunRefusedError(
             RefusalKind.REFUSED, f"the stored input of run {run_id} no longer fits the workflow"
@@ -980,9 +988,10 @@ async def _drive(
             request = plan.request
             if request is None:
                 raise RuntimeError("a start plan without its request")
+            given = _ref_files.stored_input(request.input, request.ref_files, store, services.clock)
             return await engine.start(
                 RunRequest(
-                    workflow=plan.workflow, input=dict(request.input), basis_ref=basis_ref, mode=request.mode,
+                    workflow=plan.workflow, input=given, basis_ref=basis_ref, mode=request.mode,
                     run_class=plan.run_class, run_id=plan.run_id,
                 )
             )  # fmt: skip

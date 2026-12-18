@@ -29,7 +29,9 @@ def test_declared_and_locked() -> None:
     for name, adr in ADRS.items():
         assert name in declared, f"{name} is not a runtime dependency"
         assert (PACKAGE / "docs" / "adr" / adr).is_file()
-    assert "[openai]" in declared["pydantic-ai-slim"]
+    extras = re.search(r"\[([^\]]*)\]", declared["pydantic-ai-slim"])
+    assert extras is not None
+    assert {"anthropic", "openai"} <= {e.strip() for e in extras.group(1).split(",")}
     if not LOCK.is_file() and "MUTANT_UNDER_TEST" in os.environ:
         pytest.skip("the workspace lock is outside the copy the mutation step runs (B-449); expires 2026-12-31")
     locked = {p["name"]: p["version"] for p in tomllib.loads(LOCK.read_text(encoding="utf-8"))["package"]}

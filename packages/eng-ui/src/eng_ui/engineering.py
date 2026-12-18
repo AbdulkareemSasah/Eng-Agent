@@ -306,6 +306,7 @@ class TimelineEntry:
     ms: int  # how long it took; 0 for an instant
     step_id: str = ""
     waiting: bool = False  # time spent waiting on the engineer
+    title_ar: str = ""  # the step's Arabic title when the harness declares one (lane 22)
 
 
 class HandoffKind(StrEnum):
@@ -477,6 +478,7 @@ class UsageRecord:
     input_tokens: int
     output_tokens: int
     calls: int = 1
+    cached_tokens: int = 0  # input tokens the provider read from its prompt cache, as it reported them (lane 22)
 
 
 class BudgetPeriod(StrEnum):
@@ -504,6 +506,7 @@ class UsageTotal:
     calls: int = 0
     cost: float = 0.0
     unpriced: int = 0
+    cached_tokens: int = 0
 
 
 def cost_of(record: UsageRecord, prices: dict[str, Price]) -> float | None:
@@ -527,6 +530,7 @@ def totals(records: list[UsageRecord], prices: dict[str, Price], key: str) -> li
             t.calls + r.calls,
             t.cost + (cost or 0.0),
             t.unpriced + (cost is None),
+            t.cached_tokens + r.cached_tokens,
         )
     return sorted(grouped.values(), key=lambda t: (-t.cost, -(t.input_tokens + t.output_tokens), t.key))
 
@@ -540,4 +544,5 @@ def grand_total(records: list[UsageRecord], prices: dict[str, Price]) -> UsageTo
         sum(t.calls for t in found),
         sum(t.cost for t in found),
         sum(t.unpriced for t in found),
+        sum(t.cached_tokens for t in found),
     )

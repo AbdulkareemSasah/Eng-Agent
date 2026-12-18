@@ -10,7 +10,7 @@ dependencies = [
     "pydantic>=2.14,<3",
     # eng-ui sits above the harness (ADR-0002): only eng_ui.harness_link imports these, and only when the harness
     # gateway is chosen (`eng-ui --gateway harness`); the demo app, the default, never imports them.
-    "eng-harness",
+    "eng-harness[files]",  # with the PDF reader (pypdf, ADR-0011): the conversation reads PDFs in the app
     "eng-contract",
 ]
 
