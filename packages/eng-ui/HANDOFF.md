@@ -655,6 +655,9 @@ Lane 15 choices (projects and setup):
 - Lane 22, a run that dies: the reply and the run page say in his language that it stopped and at which step;
   the engine's own text and traceback sit only behind Details. A task group's failure is unwrapped to its first
   real sub-exception, in the engine's escalation detail and in the worker's recorded error alike.
+- Lane 22, PDFs in the app: eng-ui depends on `eng-harness[files]`, so pypdf is installed with the app and the
+  conversation reads a PDF's headings (summary) and page ranges (part) under the turn's budget; a page without text
+  is said, not guessed. The morning note's file-reading and decision-model lines are corrected to match.
 - Projects are folders opened as `ENG_WORKSPACE`, with their name and file list in `eng-project.json` in the folder.
 - The list of known projects is `projects.json` in the app's own data folder (`ENG_UI_HOME`, else `LOCALAPPDATA\eng-ui` or the XDG state folder), never `harness.toml`.
 - `finish_setup` stores nothing in the linked app.
