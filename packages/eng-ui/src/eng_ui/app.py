@@ -14,7 +14,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from nicegui import app as nicegui_app
-from nicegui import ui
+from nicegui import background_tasks, run, ui
 from nicegui.translations import translations as _nicegui_words
 
 from eng_ui import applog, hosts, project_folders, theme
@@ -347,7 +347,7 @@ def _conversation_item(ctx: UiContext, conversation_id: str, title: str, run: Ru
                     ui.label(ctx.tr(f"state.{run.state.value}")).classes("eng-small eng-muted")
 
 
-def _sidebar(ctx: UiContext, current: str) -> None:
+def _sidebar(ctx: UiContext, current: str, read: Sequence[RunSummary]) -> None:
     """Start-side bar, as in the desktop agent apps: the one primary action, the few daily places, the runs (those
     waiting on the engineer first), and one Settings entry at the foot. Everything that configures is in Settings."""
     gw = ctx.gateway
@@ -363,7 +363,7 @@ def _sidebar(ctx: UiContext, current: str) -> None:
         for key, path, icon in _NAV:
             _nav_item(ctx, key, path, icon, active=_active(path, current) and not in_settings(current))
 
-    runs = {r.run_id: r for r in gw.runs()}
+    runs = {r.run_id: r for r in read}  # read off the event loop (`side_redraw`)
     conversations = ctx.sync_conversations().all()
     in_threads = {c.run_id for c in conversations if c.run_id}
     waiting = [r for r in runs.values() if r.pending and r.run_id not in in_threads]  # runs started elsewhere
@@ -572,12 +572,35 @@ def build_root(ctx: UiContext) -> Callable[[], None]:
         router = ui.context.client.sub_pages_router
         ctx.current_path = router.current_path
 
+        side_read: dict[str, Sequence[RunSummary]] = {}  # the runs as last read off the event loop
+
         @ui.refreshable
         def sidebar() -> None:
             if ctx.start_pending:  # the first screen is the folder picker alone: no runs, projects or names yet
                 return
+            read = side_read.get("runs")
+            if read is None:  # the first draw: at once, without the runs' states; they follow, read off the loop
+                side_refresh()
             with ui.column().classes("w-full h-full no-wrap gap-0 q-pa-md"):
-                _sidebar(ctx, router.current_path)
+                _sidebar(ctx, router.current_path, () if read is None else read)
+
+        side_client = ui.context.client
+
+        async def side_redraw() -> None:
+            """The runs read off the event loop (every run's journal: seconds on a busy machine), then drawn."""
+            try:
+                read = await run.io_bound(ctx.gateway.runs)
+            except Exception as exc:  # the side bar lists the conversations without their runs' states
+                _log.warning("the side bar could not read the runs: %r", exc)
+                read = ()
+            if side_client.is_deleted or read is None:  # the window closed, or the app is shutting down
+                return
+            side_read["runs"] = read
+            with side_client:
+                sidebar.refresh()
+
+        def side_refresh() -> None:
+            background_tasks.create(side_redraw(), name="side bar")
 
         with (
             ui.left_drawer(value=not ctx.start_pending, fixed=True, bordered=False)
@@ -589,10 +612,11 @@ def build_root(ctx: UiContext) -> Callable[[], None]:
         def follow(_path: str) -> None:
             if not ctx.start_pending and not drawer.value:
                 drawer.set_value(True)  # a project folder was chosen on the first screen: the side bar appears
-            sidebar.refresh()
+            sidebar.refresh()  # the active entry follows the page at once, with the runs as last read
+            side_refresh()  # then the runs read again, off the event loop
 
         router.on_path_changed(follow)
-        ctx.side_refresh = sidebar.refresh
+        ctx.side_refresh = side_refresh
 
         notifier = Notifier(ctx, lambda: top.refresh())
         palette = Palette(ctx, lambda: top.refresh())
@@ -609,7 +633,7 @@ def build_root(ctx: UiContext) -> Callable[[], None]:
 
         def follow_top(path: str) -> None:
             ctx.current_path = path
-            notifier.poll()  # a new notification shows on the next page, not only on the next timer tick
+            notifier.poll_soon()  # a new notification shows on the next page, not only on the next timer tick
             top.refresh()
 
         router.on_path_changed(follow_top)

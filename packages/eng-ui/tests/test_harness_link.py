@@ -462,8 +462,9 @@ def test_programs_come_from_this_computer_never_from_demo_data(tmp_path: Path) -
     assert LinkedGateway(_workspace(other), scanner=lambda: ()).scan_programs() == ()
 
 
-def test_the_scanner_reaches_the_linked_gateway_through_select_gateway() -> None:
-    gw = select_gateway("harness", scanner=lambda: FOUND)
+def test_the_scanner_reaches_the_linked_gateway_through_select_gateway(tmp_path: Path) -> None:
+    # its own workspace: the machine's environment names none on every system (a Linux run has no app data folder)
+    gw = select_gateway("harness", scanner=lambda: FOUND, environ=_workspace(tmp_path, SERVERS_TOML))
     assert isinstance(gw, LinkedGateway)
     assert [p.program for p in gw.scan_programs()] == ["ETABS"]
 

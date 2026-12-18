@@ -30,6 +30,7 @@ from eng_ui.gateway import (
     BasisValue,
     GatewayError,
     PermissionMode,
+    RunDetail,
     RunProposal,
     RunState,
     SetupQuestion,
@@ -76,7 +77,9 @@ def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
             return
         _messages(ctx, current, changed)
         if current.run_id:
-            drawn = _safe(partial(ctx.gateway.run, current.run_id))  # one quick journal read per draw, not per tick
+            # the run as the prefetch read it off the event loop (a journal read takes seconds on a busy machine);
+            # read here only when no prefetch ran (the page's first draw)
+            drawn = _RUN_READ.pop(current.run_id, None) or _safe(partial(ctx.gateway.run, current.run_id))
             if drawn is not None:
                 last_seen["run"] = run_key(drawn)
             _run(ctx, current, changed)
@@ -110,6 +113,21 @@ def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
             changed()  # the draw records the key it drew
 
     ui.timer(POLL_S, poll)
+    _redraw_on_reconnect(changed)
+
+
+def _redraw_on_reconnect(changed: Callable[[], object]) -> None:
+    """After the page's connection dropped and came back, the thread is drawn anew: on reconnect NiceGUI may replay
+    an older update after a newer one (walk: the run's reply drawn during the drop, then wiped by the replayed
+    empty container), so the thread must not rely on what the page kept."""
+    connects = {"n": 0}
+
+    def connected() -> None:
+        connects["n"] += 1
+        if connects["n"] > 1:  # not the first connection: a reconnect
+            ui.timer(0.2, changed, once=True)
+
+    ui.context.client.on_connect(connected)
 
 
 # ---- pieces --------------------------------------------------------------------------------------------------------
@@ -364,7 +382,7 @@ def _summary(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh:
             note(words, kind="warn").mark("conv-refusal")
         with ui.row().classes("items-center gap-3 q-mt-sm"):
             start = button(ctx.tr("conv.start"), kind="primary", icon="play_arrow").mark("conv-start")
-            start.on_click(functools.partial(_start, ctx, conv, proposal, refresh))
+            start.on_click(functools.partial(_start, ctx, conv, proposal, refresh, start))
             if refusal:
                 start.disable()
             ui.link(ctx.tr("conv.advanced"), "/runs/new").classes("eng-small").mark("conv-advanced")
@@ -460,13 +478,17 @@ def _inputs(conv: Conversation, proposal: RunProposal) -> dict[str, str]:
     return {k: conv.answers[k] for k in WORKFLOW_SETUP_KEYS.get(proposal.workflow_id, ()) if conv.answers.get(k)}
 
 
-async def _start(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh: Callable[[], object]) -> None:
-    """Start the run off the event loop: the gateway waits for the run's journal, which would drop the connection."""
+async def _start(
+    ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh: Callable[[], object], start: ui.button
+) -> None:
+    """Start the run off the event loop: the harness waits until the run's journal can be read (seconds on a busy
+    machine), and a loop held that long drops the page's connection, which then loses the reply drawn meanwhile."""
     args = _start_args(ctx, conv, proposal)
     mode = _mode(conv)
     if args is None or mode is None:
         return
     basis, confirmed = args
+    start.disable()  # one run per click: a second click while the first starts is not a second run
     try:
         run_id = await run.io_bound(
             functools.partial(
@@ -482,6 +504,7 @@ async def _start(ctx: UiContext, conv: Conversation, proposal: RunProposal, refr
         )
     except GatewayError as exc:
         notify_error(str(exc))
+        start.enable()
         return
     if run_id is None:  # the app is closing
         return
@@ -608,6 +631,7 @@ if (!window.engDropReady) {
 _log = applog.logger("conversation")
 
 ProposalKey = tuple[str, str, tuple[tuple[str, str], ...]]
+_RUN_READ: dict[str, RunDetail] = {}  # a run as the last prefetch read it, taken by the draw that follows
 _PROPOSALS: dict[ProposalKey, RunProposal] = {}  # what a message and its answers still need, kept per answer set
 
 
@@ -641,6 +665,9 @@ def _prefetch(ctx: UiContext, conversation_id: str) -> None:
         return
     try:
         if conv.run_id:
+            detail = ctx.gateway.run(conv.run_id)
+            if detail is not None:
+                _RUN_READ[conv.run_id] = detail
             ctx.gateway.run_summary(conv.run_id, ctx.lang)
         elif conv.setup and _proposal_key(conv) not in _PROPOSALS:
             _PROPOSALS[_proposal_key(conv)] = ctx.gateway.propose_run(conv.request, _setup_answers(conv))
@@ -684,6 +711,11 @@ def _agent_turn(ctx: UiContext, conversation_id: str, text: str, open_models: Se
     except GatewayError as exc:
         if not is_not_linked(exc):
             ctx.conversations.add_message(conversation_id, "app", str(exc))
+        ctx.conversations.set_setup(conversation_id)
+        return
+    except Exception as exc:  # a fault behind the gateway: said in the thread and logged, never a silent stop
+        _log.exception("the agent turn of conversation %s failed: %r", conversation_id, exc)
+        ctx.conversations.add_message(conversation_id, "app", ctx.tr("conv.turn_failed"))
         ctx.conversations.set_setup(conversation_id)
         return
     ctx.conversations.add_message(conversation_id, "app", reply_text(ctx, reply), reply_parts(reply))
