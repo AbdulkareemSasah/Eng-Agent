@@ -142,11 +142,66 @@ def _content(body: JsonValue) -> str:
     return content
 
 
-def select_format(backend: JevBackend, *, model: str = "") -> JevFormat:
-    """The wire format of `backend`: `openrouter` is the OpenAI-compatible chat format (decided for v1, gap J-G1);
-    `typesafe` still awaits the S-07 report (AC16)."""
+class AnthropicMessagesFormat:
+    """The decision role over an Anthropic-style Messages endpoint (lane 22, decided for v1, owner may change): the
+    same contract as `OpenAIChatFormat`. One request per point, one JSON object holding the choice (or yes or no), a
+    confidence and a reason, validated against the point's options by the provider; a refusal, a malformed answer or
+    one without a reason is refused (`INVALID_OUTPUT`), an unreadable envelope is `BAD_RESPONSE`. No sampling field is
+    sent (current models refuse one); the effort is low, since a decision is one short answer. Shadow only, as above."""
+
+    revision = 1
+    supports_batch = False
+    max_tokens = 4_096  # unit: tokens; room for the model's own thinking before the short answer
+
+    def __init__(self, model: str) -> None:
+        self._model = model
+        self._chat = OpenAIChatFormat(model)
+
+    def build(self, op: Operation, requests: Sequence[ProviderRequest]) -> HttpCall:
+        chat = self._chat.build(op, requests)  # the same prompt and the same refusals
+        messages = chat.body["messages"]
+        user: list[JsonValue] = [
+            m
+            for m in (messages if isinstance(messages, list) else [])
+            if isinstance(m, dict) and m.get("role") == "user"
+        ]
+        body: dict[str, JsonValue] = {
+            "model": self._model,
+            "max_tokens": self.max_tokens,
+            "system": _SYSTEM,
+            "messages": user,
+            "output_config": {"effort": "low"},
+        }
+        return HttpCall(method="POST", path="messages", body=body)
+
+    def parse(self, op: Operation, requests: Sequence[ProviderRequest], body: JsonValue) -> list[ParsedAnswer]:
+        if isinstance(body, dict) and body.get("stop_reason") == "refusal":
+            raise ProviderError(ProviderErrorCode.INVALID_OUTPUT)
+        text = _anthropic_text(body).strip()
+        if text.startswith("```"):  # a fenced answer: the object inside
+            text = text.strip("`").removeprefix("json").strip()
+        usage = body.get("usage") if isinstance(body, dict) else None
+        chat_usage: dict[str, JsonValue] = {}
+        if isinstance(usage, dict):
+            chat_usage = {"prompt_tokens": usage.get("input_tokens"), "completion_tokens": usage.get("output_tokens")}
+        envelope: dict[str, JsonValue] = {"choices": [{"message": {"content": text}}], "usage": chat_usage}
+        return self._chat.parse(op, requests, envelope)
+
+
+def _anthropic_text(body: JsonValue) -> str:
+    """The first `text` block of a Messages response (thinking blocks are skipped); `BAD_RESPONSE` otherwise."""
+    blocks = body.get("content") if isinstance(body, dict) else None
+    for block in blocks if isinstance(blocks, list) else []:
+        if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str):
+            return str(block["text"])
+    raise ProviderError(ProviderErrorCode.BAD_RESPONSE)
+
+
+def select_format(backend: JevBackend, *, model: str = "", style: str = "openai") -> JevFormat:
+    """The wire format of `backend` and the provider's style: `openrouter` is the OpenAI-compatible chat format, or
+    the Messages format for the Anthropic style (decided for v1, gap J-G1); `typesafe` still awaits the S-07 report."""
     if backend == "openrouter":
-        return OpenAIChatFormat(model)
+        return AnthropicMessagesFormat(model) if style == "anthropic" else OpenAIChatFormat(model)
     error = ProviderError(ProviderErrorCode.NOT_IMPLEMENTED, gap="J-G1")
     error.add_note("This Jev wire format awaits spike S-07.")
     raise error
