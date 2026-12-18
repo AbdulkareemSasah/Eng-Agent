@@ -665,6 +665,10 @@ Lane 15 choices (projects and setup):
 - Lane 22, Anthropic prompt caching: an Anthropic-style call caches the instructions and tool definitions, and a
   turn puts a cache point after its fixed prefix (the shipped-workflow list). The project memory changes every turn,
   so it sits after the cache point rather than paying a cache write it would never read back.
+- Lane 22, project memory you can see and correct: the open project's page has 'ما يتذكّره المشروع' (and the
+  greeting links to it): his stated facts with their source and time, his decisions, the files and what each is, and
+  what was done with its run. Correcting a fact records his new words as a new statement ('engineer, correction N')
+  and keeps the old one marked corrected; forgetting marks it. Nothing is deleted; the agent uses current facts only.
 - Projects are folders opened as `ENG_WORKSPACE`, with their name and file list in `eng-project.json` in the folder.
 - The list of known projects is `projects.json` in the app's own data folder (`ENG_UI_HOME`, else `LOCALAPPDATA\eng-ui` or the XDG state folder), never `harness.toml`.
 - `finish_setup` stores nothing in the linked app.

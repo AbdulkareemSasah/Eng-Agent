@@ -114,6 +114,11 @@ def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
 # ---- pieces --------------------------------------------------------------------------------------------------------
 def _greeting(ctx: UiContext) -> None:
     ui.label(ctx.tr("conv.hello")).classes("eng-greeting").mark("conv-hello")
+    project = _safe(ctx.gateway.active_project)
+    if project is not None:  # what the project remembers, one click away (lane 22)
+        ui.link(ctx.tr("memory.link"), f"/projects/{project.project_id}#memory").classes("eng-small").mark(
+            "conv-memory"
+        )
     project_notes(ctx, quiet=True)  # the workspace fallback line and the one-time import offer, quietly
     _model_key_line(ctx)
     _interrupted_line(ctx)

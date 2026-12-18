@@ -50,6 +50,34 @@ class DecisionTier(StrEnum):
     ENGINEER = "engineer"
 
 
+@dataclass(frozen=True)
+class MemoryFact:
+    """A fact or decision the engineer stated, as the project memory keeps it (lane 22)."""
+
+    text: str
+    source: str  # "engineer, turn N" or "engineer, correction N"
+    at: str
+    state: str = "current"  # current, superseded (he corrected it) or forgotten (he asked it be forgotten)
+
+
+@dataclass(frozen=True)
+class MemoryDone:
+    what: str
+    run_id: str
+    result: str
+    at: str
+
+
+@dataclass(frozen=True)
+class MemoryView:
+    """What the project remembers: his facts and decisions, its files and what each is, and what was done."""
+
+    facts: tuple[MemoryFact, ...] = ()
+    decisions: tuple[MemoryFact, ...] = ()
+    files: tuple[tuple[str, str], ...] = ()
+    done: tuple[MemoryDone, ...] = ()
+
+
 class StopMode(StrEnum):
     """What the stop request asks for; the harness reads it from ``stop.json`` in the run folder."""
 
@@ -895,6 +923,9 @@ class HarnessGateway(Protocol):
     def converse(self, conversation_id: str, text: str, open_models: Sequence[str] = ()) -> AgentReply: ...
     # a draft of .eng/drafts put into the project folder as `target`, on the engineer's own action; the path written
     def deliver(self, draft_name: str, target: str) -> str: ...
+    def project_memory(self) -> MemoryView: ...
+    def correct_fact(self, old: str, new: str) -> None: ...  # his new words; the old fact is kept as superseded
+    def forget_fact(self, text: str) -> None: ...  # marked forgotten, never deleted
     # a run's reply in the thread, worded through the harness's checked reply (the model with a provider, else
     # fixed sentences); every number from the run's stored results
     def run_summary(self, run_id: str, lang: str = "") -> AgentReply: ...  # lang: the interface's, else the thread's

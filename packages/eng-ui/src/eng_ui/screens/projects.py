@@ -35,6 +35,7 @@ from eng_ui.screens._common import (
     stamp,
     table,
 )
+from eng_ui.screens.memory import memory_section
 from eng_ui.screens.previews import result_group, run_outputs
 
 FILE_ICONS = {
@@ -222,6 +223,9 @@ def project_page(ctx: UiContext, project_id: str) -> None:
             note(ctx.tr("home.workspace_fallback", reason=fallback_reason), kind="warn").mark(
                 "project-workspace-fallback"
             )
+
+        if project.active:  # the memory is the open project's own (its folder's .eng)
+            memory_section(ctx, body.refresh)
 
         section(ctx.tr("projects.files"), ctx.tr("projects.files_hint"))
         with card().classes("gap-0 q-py-sm").mark("project-files"):
