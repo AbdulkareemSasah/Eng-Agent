@@ -650,7 +650,7 @@ async def test_a_run_left_when_the_app_closed_offers_resume_then_its_approval(en
         await user.should_see(marker=f"thread-resume-{run_id}")
         user.find(marker=f"thread-resume-go-{run_id}").click()
         resumed = await _until(gw, run_id, lambda d: bool(d.approvals) and gw.approval(d.approvals[0]) is not None)
-        await user.should_see(marker=f"thread-approval-{resumed.approvals[0]}")
+        await user.should_see(marker=f"thread-approval-{resumed.approvals[0]}", retries=100)  # redrawn on a tick
         await user.should_not_see(marker=f"thread-resume-{run_id}")
 
 
