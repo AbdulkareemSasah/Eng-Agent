@@ -669,6 +669,11 @@ Lane 15 choices (projects and setup):
   greeting links to it): his stated facts with their source and time, his decisions, the files and what each is, and
   what was done with its run. Correcting a fact records his new words as a new statement ('engineer, correction N')
   and keeps the old one marked corrected; forgetting marks it. Nothing is deleted; the agent uses current facts only.
+- Lane 22, images through the model's vision: `[providers.llm] images` says whether the model takes images; unset,
+  the Anthropic style does (as Anthropic documents for current Claude models) and the OpenAI-compatible style does
+  not. The conversation shows an image only when asked about it; without vision the image stays listed with the reason.
+- Lane 22, an image's numbers: a value the model read in an image is never a checked source: the reply labels it
+  'the model's reading, to confirm' and asks him to confirm it; only his statement (a fact in memory) can be quoted.
 - Projects are folders opened as `ENG_WORKSPACE`, with their name and file list in `eng-project.json` in the folder.
 - The list of known projects is `projects.json` in the app's own data folder (`ENG_UI_HOME`, else `LOCALAPPDATA\eng-ui` or the XDG state folder), never `harness.toml`.
 - `finish_setup` stores nothing in the linked app.

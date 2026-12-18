@@ -100,3 +100,41 @@ def test_an_openai_turn_reads_the_fixed_prefix_first_and_keeps_its_counts() -> N
     user = next(m["content"] for m in seen[0]["messages"] if m["role"] == "user")
     assert user.startswith("Workflows: a, b\n\nThe engineer wrote: hello")
     assert (used["input_tokens"], used["output_tokens"], used["cache_read_tokens"]) == (30, 7, 0)
+
+
+def test_an_anthropic_turn_sends_a_viewed_image_as_an_image_block() -> None:
+    from workflow.test_agent_files import PNG
+
+    from eng_harness.providers._llm import image_content
+
+    bodies: list[dict[str, Any]] = []
+
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content)
+        bodies.append(body)
+        if len(bodies) == 1:
+            content = [{"type": "tool_use", "id": "toolu_v", "name": "view_image", "input": {"path": "detail.png"}}]
+        else:
+            tool = next(t["name"] for t in body["tools"] if t["name"].startswith("final_result"))
+            content = [{"type": "tool_use", "id": "toolu_f", "name": tool, "input": {"said": "a footing detail"}}]
+        return httpx2.Response(200, json={
+            "id": "m", "type": "message", "role": "assistant", "model": "claude-opus-5-5", "stop_reason": "tool_use",
+            "stop_sequence": None, "content": content, "usage": {"input_tokens": 5, "output_tokens": 5},
+        })  # fmt: skip
+
+    def view_image(path: str) -> object:
+        """Show one image."""
+        return ["[source: file detail.png image]", image_content(PNG, "image/png")]
+
+    provider = build_llm_provider(ANTHROPIC, _store(), transport=httpx2.MockTransport(handle))
+
+    async def run() -> Answer:
+        try:
+            return await provider.agent_turn("Rules.", "What is in detail.png?", Answer, [view_image], max_requests=3)
+        finally:
+            await provider.aclose()
+
+    assert asyncio.run(run()) == Answer(said="a footing detail")
+    second = json.dumps(bodies[1])
+    assert '"type": "image"' in second
+    assert '"media_type": "image/png"' in second

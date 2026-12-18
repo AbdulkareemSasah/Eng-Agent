@@ -43,7 +43,7 @@ def _shown_preview(ctx: UiContext, view: ApprovalView, *, show_title: bool = Fal
         if show_title:
             ui.label(harness_text(view.title, ctx.lang)).classes("eng-h2")
         for item in view.shown_items:
-            ui.label(item.label).classes("eng-body")
+            ui.label(harness_text(item.label, ctx.lang)).classes("eng-body")
         if view.shown_items or view.shown_models or view.shown_diff:
             with details(ctx):  # ids, result refs, model keys and the diff ref: never under the labels
                 for item in view.shown_items:
@@ -68,7 +68,7 @@ def approval_summary(ctx: UiContext, view: ApprovalView) -> None:
         if not view.shown_items:
             ui.label(ctx.tr("approval.summary_empty")).classes("eng-body eng-muted")
         for item in view.shown_items:
-            ui.label(item.label).classes("eng-body")
+            ui.label(harness_text(item.label, ctx.lang)).classes("eng-body")
         if view.shown_models:
             ui.label(ctx.tr("approval.on_models", models=", ".join(view.shown_models))).classes("eng-small eng-muted")
         if view.changes_given:
