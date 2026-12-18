@@ -1880,6 +1880,8 @@ class LinkedGateway(NotLinkedGateway):
             workspace = runs.open_workspace(self._environ)
             run_ids = [run_id] if run_id is not None else [item.run_id for item in runs.list_runs(workspace)]
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            if run_id is None:  # no workspace configured yet: nothing was recorded, so there is nothing to show
+                return ()
             raise GatewayError(str(exc)) from exc
         records: list[UsageRecord] = []
         for one_id in run_ids:

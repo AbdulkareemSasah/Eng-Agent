@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 import httpx2
 from pydantic import BaseModel, SecretStr, ValidationError
-from pydantic_ai import Agent
+from pydantic_ai import Agent, BinaryContent
 from pydantic_ai.exceptions import (
     ModelAPIError,
     ModelConnectionError,
@@ -386,3 +386,8 @@ def build_llm_provider(
     sensitive_values: Sequence[str] = (),
 ) -> LlmProvider:
     return LlmProvider(config, store, transport=transport, sensitive_values=sensitive_values)
+
+
+def image_content(data: bytes, media_type: str) -> object:
+    """An image as content the language model can see (lane 22): the one place the model library builds it."""
+    return BinaryContent(data=data, media_type=media_type)

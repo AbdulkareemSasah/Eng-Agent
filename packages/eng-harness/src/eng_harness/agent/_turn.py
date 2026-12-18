@@ -47,6 +47,7 @@ from eng_harness.cli._config import HarnessConfig
 from eng_harness.cli._proposal import RunSetupProposal, _effort_of, propose_run_setup
 from eng_harness.cli._runlayer import RunServices, list_runs, load_providers
 from eng_harness.decisions.interfaces import ProviderError, ProviderErrorCode
+from eng_harness.providers._llm import image_content
 from eng_harness.providers._words import refusal_note
 
 INSTRUCTIONS_VERSION = "agent-4"
@@ -386,7 +387,7 @@ def _tools(
         reads.calls.append(
             {"tool": "view_image", "path": path, "bytes": len(shown.data), "source": f"file {path} image"}
         )
-        return [f"[source: file {path} image]", shown]
+        return [f"[source: file {path} image]", image_content(shown.data, shown.media_type)]
 
     def read_model(path: str) -> str:
         """Read a model file's state (stories, frames, areas, loads, ...) through its program, on a working copy.
