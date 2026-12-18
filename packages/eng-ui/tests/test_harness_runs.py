@@ -2,6 +2,8 @@
 host program, no network. Start, the approval, the data request and the sign-off are answered through the gateway as
 the screens answer them; every state the test checks is read back from the harness's journal."""
 
+import json
+import sys
 import time
 from collections.abc import Callable
 from contextlib import closing
@@ -308,3 +310,115 @@ def test_a_finished_runs_summary_comes_from_the_harnesss_checked_reply(tmp_path:
     assert reply.proposal is None
     with pytest.raises(GatewayError):
         gw.run_summary("run_does_not_exist")
+
+
+def _fake_workspace(workflow: str, root: Path) -> Any:
+    """The harness tests' fake-workspace helper (`fakes.workspaces`, lane 7): eng-ui's tests cannot reach
+    eng-harness's `tests/fakes` by default, so the folder goes on `sys.path` first, as the walk launchers did."""
+    tests_dir = Path(__file__).resolve().parents[2] / "eng-harness" / "tests"
+    if str(tests_dir) not in sys.path:
+        sys.path.insert(0, str(tests_dir))
+    from fakes.workspaces import fake_workspace  # type: ignore[import-not-found]  # not on eng-ui's path above
+
+    return fake_workspace(workflow, root)
+
+
+def _stop(gw: LinkedGateway, environ: dict[str, str], run_id: str) -> None:
+    """Pause the waiting run and wait until its worker has left, so no fake server process outlives the test."""
+    if runs.is_running(runs.open_workspace(environ), run_id):
+        gw.request_stop(run_id, gw.stop_modes()[0])
+    _until(gw, run_id, lambda _d: not runs.is_running(runs.open_workspace(environ), run_id))
+
+
+def test_model_edit_cycle_over_the_csi_fake_waits_on_its_first_request(tmp_path: Path) -> None:
+    """Lane 7's helper over the sasaah-csi fake: the shipped workflow opens the synthetic model through the fake
+    server process and waits on the engineer's first request (no host program is started)."""
+    ws = _fake_workspace("model_edit_cycle", tmp_path / "ws")
+    gw = LinkedGateway(ws.environ, services=ws.services, run_input=ws.run_input, report=False)
+    run_id = gw.start_run(
+        "model_edit_cycle", ws.template, str(ws.model_file), PermissionMode.TRIAL, ws.basis, ws.confirmed
+    )
+    detail = _until(gw, run_id, lambda d: bool(d.approvals or d.inputs))
+    assert detail.summary.state is RunState.WAITING
+    calls = json.loads(ws.control.read_text(encoding="utf-8")).get("calls", [])
+    assert "csi_open_model" in {call["tool"] for call in calls}
+    _stop(gw, ws.environ, run_id)
+
+
+def test_column_design_over_the_etabs_fake_answers_scope_and_layouts_then_waits(tmp_path: Path) -> None:
+    """Lane 7's helper over the etabs-mcp fake: answer the scope and layout asks as the screens would (JSON
+    text for the object fields), and the cycle reads the synthetic model through the fake before it waits again."""
+    ws = _fake_workspace("column_design", tmp_path / "ws")
+    gw = LinkedGateway(ws.environ, services=ws.services, run_input=ws.run_input, report=False)
+    run_id = gw.start_run(
+        "column_design", ws.template, str(ws.model_file), PermissionMode.TRIAL, ws.basis, ws.confirmed
+    )
+    detail = _until(gw, run_id, lambda d: bool(d.inputs))
+    asked = gw.input_request(detail.inputs[0])
+    assert asked is not None
+    scope_id = asked.request_id
+    gw.answer_input(
+        asked.request_id,
+        {"scope": json.dumps({"frames": ["Steel"], "combinations": ["ULS"], "special_seismic": False})},
+        ENGINEER,
+        shown_sha256=asked.shown_sha256,
+    )
+    # The answered scope ask stays listed until the engine journals it, so wait for the layouts ask by its own id.
+    detail = _until(gw, run_id, lambda d: any(i != scope_id for i in d.inputs))
+    asked = gw.input_request(next(i for i in detail.inputs if i != scope_id))
+    assert asked is not None
+    layouts_id = asked.request_id
+    layout = {
+        "section": "ConcSq",
+        "transverse_kind": "tied",
+        "n_bars_b": 4,
+        "n_bars_h": 4,
+        "A_bar": {"source": "input", "value": 314.0, "unit": "mm2"},
+        "d_prime": {"source": "input", "value": 50.0, "unit": "mm"},
+    }
+    gw.answer_input(
+        asked.request_id, {"layouts": json.dumps({"sections": [layout]})}, ENGINEER, shown_sha256=asked.shown_sha256
+    )
+    detail = _until(gw, run_id, lambda d: bool(d.approvals) or any(i not in {scope_id, layouts_id} for i in d.inputs))
+    assert detail.summary.state is RunState.WAITING
+    calls = json.loads(ws.control.read_text(encoding="utf-8")).get("calls", [])
+    assert "etabs_get_frame_forces" in {call["tool"] for call in calls}
+    _stop(gw, ws.environ, run_id)
+
+
+def test_isolated_footing_design_over_the_etabs_and_safe_fakes_waits_on_its_first_request(tmp_path: Path) -> None:
+    """Lane 7's helper over lane 18's footing walk (the etabs-mcp and safe-mcp fakes): the shipped workflow reads
+    the synthetic ETABS model through the fake server process and waits on the engineer's first request (the
+    footing cases), with no host program started."""
+    ws = _fake_workspace("isolated_footing_design", tmp_path / "ws")
+    gw = LinkedGateway(ws.environ, services=ws.services, run_input=ws.run_input, report=False)
+    run_id = gw.start_run(
+        "isolated_footing_design", ws.template, str(ws.model_file), PermissionMode.TRIAL, ws.basis, ws.confirmed
+    )
+    detail = _until(gw, run_id, lambda d: bool(d.approvals or d.inputs) or d.summary.state is RunState.DONE)
+    assert detail.summary.state is RunState.WAITING
+    assert detail.inputs
+    calls = json.loads(ws.control.read_text(encoding="utf-8")).get("calls", [])
+    assert "etabs_get_joint_reactions" in {call["tool"] for call in calls}
+    _stop(gw, ws.environ, run_id)
+
+
+def test_a_workflow_without_a_server_fake_is_refused_in_words(tmp_path: Path) -> None:
+    """Only the workflows with a server-process fake have a fake workspace; the refusal names them."""
+    with pytest.raises(ValueError, match="no fake workspace"):
+        _fake_workspace("no_such_workflow", tmp_path / "ws")
+
+
+def test_an_engine_failure_is_the_runs_error_never_its_title(tmp_path: Path) -> None:
+    # Lane 7 column walk: the engine's crash text ("unhandled errors in a TaskGroup") rode in the run's title, so the
+    # thread and the calc note headed an Arabic page with it. It belongs in the run's error, shown as a failure note.
+    gw, _environ = _gateway(tmp_path, ["approval", "data", "sign_off"])
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    _until(gw, run_id, lambda d: bool(d.approvals))
+    gw._exchange.record_error(run_id, "unhandled errors in a TaskGroup (1 sub-exception)")
+    detail = gw.run(run_id)
+    assert detail is not None
+    assert "TaskGroup" not in detail.summary.title
+    assert "TaskGroup" not in detail.summary.title_en
+    assert "TaskGroup" not in detail.summary.title_ar
+    assert detail.error == "unhandled errors in a TaskGroup (1 sub-exception)"

@@ -26,7 +26,9 @@ CONFIG = LLMProviderConfig(
     model_version="fixture",
     base_url="https://model.invalid/v1",
     key_ref="fixture",
-    request_timeout_ms=1000,
+    # Generous (lane 22): the first case pays the one-time cost of building the agent inside this timeout, which
+    # under a loaded parallel suite once exceeded 1 s. The timeout tests set their own (100 ms, or the cascade's).
+    request_timeout_ms=30_000,
     max_output_tokens=50,
 )
 

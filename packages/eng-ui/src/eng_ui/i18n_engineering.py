@@ -128,7 +128,7 @@ ENGINEERING_LABELS: dict[str, dict[Lang, str]] = {
     "eng.messages": _l("رسائل البرامج", "Program messages"),
     "eng.messages_hint": _l("تحذيرات وأخطاء ETABS وSAFE وRevit", "Warnings and errors of ETABS, SAFE and Revit"),
     # ---- checks and calculations --------------------------------------------------------------------------------
-    "eng.checks.summary": _l("{n} تحققًا كما عدّها المحرك:", "{n} checks, as the harness counted them:"),
+    "eng.checks.summary": _l("{counted} كما عدّها المحرك:", "{counted}, as the harness counted them:"),
     "eng.checks.no_counts": _l(
         "لم يعطِ المحرك عدد التحققات لهذا التشغيل", "The harness gave no count of the checks for this run"
     ),
@@ -168,7 +168,7 @@ ENGINEERING_LABELS: dict[str, dict[Lang, str]] = {
         "الاسترجاع يعيد ملف النموذج إلى نسخة محفوظة، بقرار المهندس",
         "Restoring puts a saved revision back as the model file, by the engineer's decision",
     ),
-    "eng.revisions.changes": _l("{n} تغيير", "{n} changes"),
+    "eng.revisions.changes": _l("{counted}", "{counted}"),
     "eng.revisions.restore": _l("استرجاع", "Restore"),
     "eng.revisions.confirm": _l(
         "استرجاع النسخة {n}؟ يصبح ملف النموذج تلك النسخة، وتُحفظ الحالية كنسخة جديدة.",
@@ -293,6 +293,9 @@ ENGINEERING_LABELS: dict[str, dict[Lang, str]] = {
     "usage.demo_note": _l(
         "بيانات تجريبية: التكلفة هي الرموز مضروبة في أسعارك أنت لكل مزوّد.",
         "Demo data: cost is tokens times your own price for each provider.",
+    ),
+    "usage.cost_note": _l(
+        "التكلفة هي الرموز مضروبة في أسعارك أنت لكل مزوّد.", "Cost is tokens times your own price for each provider."
     ),
     "usage.period": _l("الفترة", "Period"),
     "usage.period.day": _l("آخر يوم", "Last day"),

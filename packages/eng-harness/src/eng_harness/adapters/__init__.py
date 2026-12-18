@@ -913,6 +913,13 @@ class SafeRunHostPort:
 
     async def locate(self, model_key: str) -> HostInstance | None:
         instance = self._bound.get(model_key)
+        if instance is None and model_key in self._files:
+            # SAFE launches its own instance (spec 0017): nothing has the run's file open until the run
+            # opens it, so the first bind of a known file opens the original on the launched instance --
+            # the launch-mode counterpart of the ETABS attach rebind by status path. A key that was bound
+            # and died stays unlocated (never reopened implicitly, cf. `started_instances`).
+            await self.open_original(model_key)
+            instance = self._bound.get(model_key)
         return (
             None
             if instance is None or not self._session.alive(instance)

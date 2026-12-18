@@ -22,7 +22,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from eng_harness.agent._errors import ReadRefusedError
-from eng_harness.agent._files import pdf_full, pdf_part, pdf_summary, sheet_full, sheet_part, sheet_summary
+from eng_harness.agent._files import pdf_full, pdf_part, pdf_summary
+from eng_harness.agent._xlsx import xlsx_full, xlsx_part, xlsx_summary
 
 if TYPE_CHECKING:
     from pydantic_ai import BinaryContent
@@ -186,7 +187,7 @@ READERS: Mapping[str, _Reader] = {
     **dict.fromkeys((".txt", ".md", ".json", ".log", ".ini", ".toml", ".yaml", ".yml"), _TEXT),
     ".csv": _Reader("table", _csv_summary, _csv_part, _text),
     ".dxf": _Reader("drawing", _dxf_summary, _dxf_part, _dxf_full),
-    **dict.fromkeys((".xlsx", ".xlsm"), _Reader("spreadsheet", sheet_summary, sheet_part, sheet_full)),
+    **dict.fromkeys((".xlsx", ".xlsm"), _Reader("spreadsheet", xlsx_summary, xlsx_part, xlsx_full)),
     ".pdf": _Reader("pdf", pdf_summary, pdf_part, pdf_full),
     **dict.fromkeys(
         MODEL_SUFFIXES,

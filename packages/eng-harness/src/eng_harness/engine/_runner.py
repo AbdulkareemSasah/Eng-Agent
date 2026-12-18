@@ -408,7 +408,8 @@ class Engine:
         except ContractError, OSError, errors.RunLocked, errors.JournalIntegrityError:  # 4.4.2, 4.6 #10
             raise
         except Exception as error:  # block code's own error, for example KeyError: escalated like a StepError (AC74)
-            unhandled = errors.Escalation(f"{type(error).__name__}: {error}")
+            cause = _leaf(error)  # a task group's wrapper says nothing: its first real sub-exception is the cause
+            unhandled = errors.Escalation(f"{type(cause).__name__}: {cause}")
             return self._escalate(run_id, writer, "unhandled_error", unhandled)
         value = out.model_dump(mode="json")
         stored = self._store.put("harness.run_output/1", {"value": value}, self._producer())
@@ -425,3 +426,11 @@ class Engine:
         escalated = ev.RunEscalated.model_validate(payload)
         writer.append(EventType.RUN_ESCALATED, escalated)
         return RunOutcome(run_id, RunStatus.NEEDS_ENGINEER, escalation=escalated)
+
+
+def _leaf(error: BaseException) -> BaseException:
+    """The first exception inside nested exception groups (an `asyncio.TaskGroup` failure), or `error` itself."""
+    while isinstance(error, BaseExceptionGroup) and error.exceptions:
+        error = error.exceptions[0]
+    return error
+

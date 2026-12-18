@@ -262,6 +262,7 @@ class RunDetail:
     tasks: tuple[RunTask, ...] = ()
     harness_mode: str = ""  # the harness's own permission mode for the run, as its journal names it; "" when none
     servers: tuple[RunServer, ...] = ()  # the [servers.<name>] sections the run spans; () when none are known
+    error: str = ""  # the engine's failure text for a run that died, as it gave it; shown in a failure note only
 
     @property
     def checks(self) -> tuple[Check, ...]:
@@ -628,10 +629,15 @@ class PointPolicy:
     require_engineer: bool = False
     released: str = ""  # the owner's written record when the point left shadow mode; "" while in shadow
     evaluation: Evaluation | None = None
+    title_ar: str = ""  # the point's Arabic title (the harness's `runs.point_title`); "" when none is written
 
     @property
     def shadow(self) -> bool:
         return not self.released
+
+    def shown_title(self, lang: str) -> str:
+        """The title in the screen's language: the Arabic one when it is written, else the declared one."""
+        return self.title_ar if lang == "ar" and self.title_ar else self.title
 
 
 @dataclass(frozen=True)

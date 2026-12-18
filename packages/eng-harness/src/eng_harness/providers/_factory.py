@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import cast
 
+import httpx2
 from pydantic import JsonValue
 
 from eng_harness.decisions._policy import DecisionSettings
@@ -60,6 +61,7 @@ def _build_decision(
     store: CredentialStore,
     summary: dict[str, JsonValue],
     warnings: list[str],
+    transport: httpx2.AsyncBaseTransport | None = None,
 ) -> DecisionProvider | None:
     if config is None:
         summary[_TIER_DECISION] = {
@@ -76,7 +78,7 @@ def _build_decision(
         warnings.append(f"{_TIER_DECISION}: {_STATUS_SKIPPED}")
         return None
     try:
-        provider = build_jev_provider(config, store)
+        provider = build_jev_provider(config, store, transport=transport)
     except Exception as error:
         summary[_TIER_DECISION] = _entry(config, _TIER_DECISION, _STATUS_FAILED)
         warnings.append(f"{_TIER_DECISION}: {_failure_code(error)}")
@@ -91,6 +93,7 @@ def _build_llm(
     store: CredentialStore,
     summary: dict[str, JsonValue],
     warnings: list[str],
+    transport: httpx2.AsyncBaseTransport | None = None,
 ) -> LLMProvider | None:
     if config is None:
         summary[_TIER_LLM] = {
@@ -107,7 +110,7 @@ def _build_llm(
         warnings.append(f"{_TIER_LLM}: {_STATUS_SKIPPED}")
         return None
     try:
-        provider = build_llm_provider(config, store)
+        provider = build_llm_provider(config, store, transport=transport)
     except Exception as error:
         summary[_TIER_LLM] = _entry(config, _TIER_LLM, _STATUS_FAILED)
         warnings.append(f"{_TIER_LLM}: {_failure_code(error)}")
@@ -116,10 +119,19 @@ def _build_llm(
     return cast(LLMProvider, provider)
 
 
-def build_providers(config: ProvidersConfig, settings: DecisionSettings, store: CredentialStore) -> ProviderBuild:
-    """Build configured decision and language-model providers without leaking configuration secrets."""
+def build_providers(
+    config: ProvidersConfig,
+    settings: DecisionSettings,
+    store: CredentialStore,
+    *,
+    transport: httpx2.AsyncBaseTransport | None = None,
+) -> ProviderBuild:
+    """Build configured decision and language-model providers without leaking configuration secrets.
+
+    `transport` reaches both built providers, so a test or a walk can answer their calls offline (lane 22).
+    """
     summary: dict[str, JsonValue] = {}
     warnings = [f"{warning.table}: {warning.code}" for warning in config.warnings]
-    decision = _build_decision(config.decision, settings, store, summary, warnings)
-    llm = _build_llm(config.llm, settings, store, summary, warnings)
+    decision = _build_decision(config.decision, settings, store, summary, warnings, transport)
+    llm = _build_llm(config.llm, settings, store, summary, warnings, transport)
     return ProviderBuild(decision=decision, llm=llm, summary=summary, warnings=tuple(warnings))

@@ -400,6 +400,72 @@ def test_open_model_reuses_the_owned_live_instance(tmp_path: Path, control: Path
     anyio.run(body)
 
 
+def test_launch_binds_instance_started_by_the_server_check(tmp_path: Path, control: Path) -> None:
+    """The server check starts the server (and its instance) before the first launch: the launch binds
+    the instance it names although no process is new at the snapshot (lane 18 footing walk)."""
+    clock = FixedClock(_START)
+    ids = SeededIdSource(b"prelaunched", clock)
+
+    async def body() -> None:
+        session, manager, _inspector, _states, _workspace = await _open(
+            tmp_path, case.make_safe_config(tmp_path, control), control, clock, ids
+        )
+        source = tmp_path / "model.FDB"
+        source.write_bytes(b"model-v1")
+        async with manager:
+            await manager.call("safe", "main", "safe_get_server_info", {}, CallEffect.READ)  # the server check
+            opened = await session.open_model(source, None, clock.now())
+            assert opened.pid == FIRST_PID
+            held = session._locks.holder("SAFE", ProcessIdentity(opened.pid, opened.started_at, opened.exe_name))
+            assert held is not None  # adopted means bound: locked by this run
+            assert [call["tool"] for call in case.safe_calls(control)] == [
+                "safe_get_server_info",
+                "safe_get_server_info",
+                "safe_open_model",
+            ]
+
+    anyio.run(body)
+
+
+def _before(started_at: str) -> str:
+    """The start stamp just before `started_at` in its own shape (a FILETIME decimal, or POSIX boot:ticks)."""
+    prefix, separator, tail = started_at.rpartition(":")
+    if separator and tail.isdigit():
+        return f"{prefix}:{int(tail) - 1}"
+    return str(int(started_at) - 1)
+
+
+def test_launch_refuses_instance_started_before_the_server(tmp_path: Path, control: Path) -> None:
+    """An instance that predates this run's server role process (opened by hand) is never adopted: the
+    launch refuses `CONFLICT`, and the instance is neither locked nor recorded as launched."""
+    clock = FixedClock(_START)
+    ids = SeededIdSource(b"handopened", clock)
+
+    async def body() -> None:
+        session, manager, inspector, _states, _workspace = await _open(
+            tmp_path, case.make_safe_config(tmp_path, control), control, clock, ids
+        )
+        source = tmp_path / "model.FDB"
+        source.write_bytes(b"model-v1")
+        async with manager:
+            await manager.call("safe", "main", "safe_get_server_info", {}, CallEffect.READ)  # the server check
+            since = manager.role_started_at("safe", "main")
+            assert since is not None
+            hand_opened = ProcessIdentity(FIRST_PID, _before(since), case.SAFE_EXE)
+            inspector.running[FIRST_PID] = hand_opened  # running before the role process started
+            with pytest.raises(ContractError, match="launched instance not identified") as refused:
+                await session.open_model(source, None, clock.now())
+            assert refused.value.detail.code is ErrorCode.CONFLICT
+            assert session._locks.holder("SAFE", hand_opened) is None
+            assert session._guard._launches == {}
+            assert [call["tool"] for call in case.safe_calls(control)] == [
+                "safe_get_server_info",
+                "safe_get_server_info",
+            ]  # the check and the launch read only: nothing was opened on the refused instance
+
+    anyio.run(body)
+
+
 def test_launch_helpers_reject_garbage() -> None:
     """The bound-pid, status-field and section helpers refuse unusable replies before any state changes."""
     from eng_harness.adapters.safe_mcp._session_ops import _bound_pid, _required_str, _section

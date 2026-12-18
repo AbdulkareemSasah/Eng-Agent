@@ -9,6 +9,7 @@ from nicegui import ui
 from eng_ui.context import UiContext
 from eng_ui.gateway import ApprovalView, Check, GatewayError, RunDetail, Verdict
 from eng_ui.i18n import LABELS
+from eng_ui.i18n_requests import shown as harness_text
 from eng_ui.screens._common import (
     badge,
     button,
@@ -22,6 +23,7 @@ from eng_ui.screens._common import (
     notify_error,
     notify_ok,
     page_header,
+    remember_name,
     run_crumb,
     run_title,
     section,
@@ -39,7 +41,7 @@ def _shown_preview(ctx: UiContext, view: ApprovalView, *, show_title: bool = Fal
         return
     with card():
         if show_title:
-            ui.label(view.title).classes("eng-h2")
+            ui.label(harness_text(view.title, ctx.lang)).classes("eng-h2")
         for item in view.shown_items:
             ui.label(item.label).classes("eng-body")
         if view.shown_items or view.shown_models or view.shown_diff:
@@ -86,7 +88,7 @@ def approval(ctx: UiContext, request_id: str) -> None:
         page_header(ctx.tr("approval.title"), back=(ctx.tr("back"), "/"))
         empty(ctx.tr("approval.not_found"), "search_off")
         return
-    page_header(view.title, ctx.tr("approval.subtitle"), crumb=run_crumb(ctx, view.run_id))
+    page_header(harness_text(view.title, ctx.lang), ctx.tr("approval.subtitle"), crumb=run_crumb(ctx, view.run_id))
     if view.preview_error:  # what the hash binds could not be shown as checked: no answer is offered
         note(view.preview_error, kind="error").mark("preview-mismatch")
         return
@@ -176,7 +178,7 @@ def approval_answer(
             except GatewayError as exc:
                 notify_error(str(exc))
                 return
-            ctx.engineer = str(engineer.value or "")
+            remember_name(ctx, str(engineer.value or ""))
             notify_ok(ctx)
             on_done()
 
@@ -234,7 +236,12 @@ def sign_off_exceptions(detail: RunDetail) -> list[Check]:
 
 
 def sign_off_form(
-    ctx: UiContext, detail: RunDetail, exceptions: Sequence[Check], on_done: Callable[[], object]
+    ctx: UiContext,
+    detail: RunDetail,
+    exceptions: Sequence[Check],
+    on_done: Callable[[], object],
+    *,
+    compact: bool = False,
 ) -> None:
     """The reasons for each exception, the engineer's name and Sign, bound to the hash of what was shown
     (``detail.sign_off_sha256``, never looked up at the click). Used by the sign-off page and the conversation."""
@@ -242,7 +249,12 @@ def sign_off_form(
     run_id = detail.summary.run_id
     shown = detail.sign_off_sha256
     reasons: dict[str, ui.textarea] = {}
-    with card(raised=True).classes("max-w-2xl q-mt-md").mark(f"sign-off-form-{run_id}"):
+    box = (
+        ui.column().classes("w-full gap-2 eng-reply-prompt")  # in a reply: one quiet prompt, like the approval's
+        if compact
+        else card(raised=True).classes("max-w-2xl q-mt-md")
+    )
+    with box.mark(f"sign-off-form-{run_id}"):
         if exceptions:
             note(ctx.tr("signoff.exceptions_note"), kind="warn")
         for c in exceptions:
@@ -266,7 +278,7 @@ def sign_off_form(
             except GatewayError as exc:
                 notify_error(str(exc))
                 return
-            ctx.engineer = str(engineer.value or "").strip()
+            remember_name(ctx, str(engineer.value or ""))
             notify_ok(ctx)
             on_done()
 

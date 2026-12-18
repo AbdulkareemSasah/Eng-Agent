@@ -251,7 +251,7 @@ class LlmProvider:
             agent.instrument = False
             async with asyncio.timeout(self._timeout_s):
                 result = await agent.run(message_history=_model_messages(render_messages(request)), infer_name=False)
-            used = result.usage()  # the provider's own usage figures for this call (lane 22: token counts)
+            used = result.usage  # the provider's own usage figures for this call (lane 22: token counts)
             given = used.input_tokens or used.output_tokens  # all zero: the provider gave no figures, none is recorded
             tokens = {"input_tokens": used.input_tokens, "output_tokens": used.output_tokens} if given else {}
             return LLMAnswer.model_validate(result.output.model_dump() | tokens)

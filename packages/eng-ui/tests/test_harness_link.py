@@ -615,3 +615,49 @@ def test_shipped_workflows_carry_their_titles_in_both_languages() -> None:
     assert edit.title == "Edit a model"
     assert edit.title_ar == "تعديل النموذج"
     assert edit.description_ar.startswith("تعديل نموذج ETABS")
+
+
+def test_every_shipped_request_text_has_its_arabic() -> None:
+    """Lane 22: what the shipped workflows ask is read from their source; each title, decision option and decision
+    state name has Arabic in `i18n_requests`, so the owner reads no English on a request card."""
+    import enum
+    import importlib
+    import re
+    from pathlib import Path
+
+    from eng_harness._point_titles import POINT_TITLES
+    from pydantic import BaseModel
+
+    from eng_ui.i18n_requests import PATTERNS, TEXTS, WORDS, shown
+
+    missing = [t.en for t in POINT_TITLES.values() if t.en not in TEXTS]
+    root = Path(importlib.import_module("eng_harness.workflows").__file__ or "").parent
+    asked = re.compile(r"ctx\.(?:ask|approve)\(\s*(?:\w+,\s*)?(?:title=)?f?\"([^\"]+)\"", re.S)
+    for source in root.rglob("*.py"):
+        for title in asked.findall(source.read_text(encoding="utf-8")):
+            sample = re.sub(r"\{[^}]+\}", "X", title)
+            if shown(sample, "ar") == sample:
+                missing.append(title)
+    for module in ("column_design._points", "isolated_footing._points", "model_edit_cycle._points"):
+        found = vars(importlib.import_module(f"eng_harness.workflows.{module}")).values()
+        for value in found:
+            if isinstance(value, type) and issubclass(value, enum.Enum) and value.__module__.endswith("_points"):
+                missing += [str(o.value) for o in value if str(o.value) not in WORDS]
+            if isinstance(value, type) and issubclass(value, BaseModel) and value.__name__.endswith("State"):
+                missing += [name for name in value.model_fields if name not in WORDS]
+    from eng_harness.workflows import SHIPPED
+
+    missing += [f.label for w in SHIPPED for f in getattr(w, "basis_fields", ()) or () if f.label not in TEXTS]
+    assert missing == [], missing
+    assert PATTERNS
+    assert shown("missing required basis fields: compare.length_mm", "ar").startswith("حقول أساس التصميم")
+    assert shown("Dimensions for footing F3", "ar") == "أبعاد القاعدة F3"
+    assert shown("counts.0", "ar") == "الأعداد / 0"
+    assert shown("Column scope", "en") == "Column scope"  # English screens unchanged
+
+
+def test_the_app_installs_the_pdf_reader() -> None:
+    """Lane 22: eng-ui depends on eng-harness[files], so a PDF in the project reads by pages and headings."""
+    import importlib.util
+
+    assert importlib.util.find_spec("pypdf") is not None

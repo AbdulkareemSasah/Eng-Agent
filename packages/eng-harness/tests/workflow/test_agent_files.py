@@ -1,14 +1,15 @@
 """PDF, spreadsheet and image reading in the conversation layer (lane 22, ADR-0011): levels, cache and budget kept.
 
-Fixtures are made here: a two-page PDF whose second page has no text layer (a scan), a workbook made with openpyxl,
+Fixtures are made here: a two-page PDF whose second page has no text layer (a scan), a workbook written part by part,
 and a one-pixel PNG. The model answers through a fake transport, as in test_agent_context.
 """
 
 import base64
 import json
-from importlib import import_module
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from eng_harness import agent
 from workflow.test_agent_context import _converse, _final, _project, _scripted
@@ -41,15 +42,46 @@ def _pdf(path: Path) -> None:
     path.write_bytes(bytes(out))
 
 
-def _workbook(path: Path) -> None:
-    book = import_module("openpyxl").Workbook()
-    sheet = book.active
-    assert sheet is not None
-    sheet.title = "Loads"
-    for row in (("case", "load_kN"), ("D", 250), ("L", 120)):
-        sheet.append(row)
-    book.create_sheet("Notes").append(("note",))
-    book.save(path)
+_MAIN = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+_RELS = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+
+
+def _sheet(rows: str, dimension: str) -> str:
+    head = f'<?xml version="1.0"?><worksheet {_MAIN}><dimension ref="{dimension}"/>'
+    return f"{head}<sheetData>{rows}</sheetData></worksheet>"
+
+
+def _workbook(path: Path, *, loads: str | None = None, extra: str = "") -> None:
+    """A workbook written part by part: shared strings, an inline string, a number and a formula with its value."""
+    import zipfile
+
+    strings = "<si><t>case</t></si><si><t>load_kN</t></si><si><t>D</t></si>"
+    shared = f'<?xml version="1.0"?>{extra}<sst {_MAIN}>{strings}</sst>'
+    loads = loads or _sheet(
+        '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>'
+        '<row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"><v>250</v></c></row>'
+        '<row r="3"><c r="A3" t="inlineStr"><is><t>L</t></is></c><c r="B3"><f>B2*0.48</f><v>120</v></c></row>',
+        "A1:B3",
+    )
+    with zipfile.ZipFile(path, "w") as book:
+        book.writestr(
+            "xl/workbook.xml",
+            f'<?xml version="1.0"?><workbook {_MAIN} {_RELS}><sheets>'
+            '<sheet name="Loads" sheetId="1" r:id="rId1"/><sheet name="Notes" sheetId="2" r:id="rId2"/>'
+            "</sheets></workbook>",
+        )
+        book.writestr(
+            "xl/_rels/workbook.xml.rels",
+            '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/>'
+            '<Relationship Id="rId2" Target="/xl/worksheets/sheet2.xml"/></Relationships>',
+        )
+        book.writestr("xl/sharedStrings.xml", shared)
+        book.writestr("xl/worksheets/sheet1.xml", loads)
+        book.writestr(
+            "xl/worksheets/sheet2.xml",
+            _sheet('<row r="1"><c r="A1" t="inlineStr"><is><t>note</t></is></c></row>', "A1"),
+        )
 
 
 def test_a_pdf_summary_gives_pages_and_headings_and_says_which_pages_have_no_text(tmp_path: Path) -> None:
@@ -69,10 +101,30 @@ def test_a_spreadsheet_summary_gives_sheets_dimensions_and_headers_and_parts_rea
     _, folder = _project(tmp_path)
     _workbook(folder / "loads.xlsx")
     made, _ = agent.summary(folder, "loads.xlsx")
-    assert made == "Sheets: Loads [A1:B3] header: case, load_kN; Notes [A1:A1] header: note"
+    assert made == (
+        "Sheets: Loads [A1:B3; 3 rows, 2 columns] header: case, load_kN; Notes [A1; 1 rows, 1 columns] header: note"
+    )
     assert agent.part(folder, "loads.xlsx", "sheet Loads range A2:B2") == "2: D | 250"
-    assert agent.part(folder, "loads.xlsx", "sheet Loads rows 2-3") == "2: D | 250\n3: L | 120"
+    assert agent.part(folder, "loads.xlsx", "sheet Loads rows 2-3") == "2: D | 250\n3: L | 120 (=B2*0.48)"
     assert "there is no sheet Other" in _refused(lambda: agent.part(folder, "loads.xlsx", "sheet Other"))
+
+
+def test_a_workbook_part_that_declares_an_entity_is_refused_and_a_large_read_stops_at_the_cell_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from eng_harness.agent import _xlsx
+
+    _, folder = _project(tmp_path)
+    _workbook(folder / "bomb.xlsx", extra='<!DOCTYPE x [<!ENTITY a "aaaa">]>')
+    assert "declares a document type or an entity" in _refused(lambda: agent.part(folder, "bomb.xlsx", "sheet Loads"))
+    rows = "".join(f'<row r="{n}"><c r="A{n}"><v>{n}</v></c></row>' for n in range(1, 11))
+    _workbook(folder / "long.xlsx", loads=_sheet(rows, "A1:A10"))
+    monkeypatch.setattr(_xlsx, "CELLS", 4)
+    text = agent.part(folder, "long.xlsx", "sheet Loads")
+    assert text.splitlines()[:4] == ["1: 1", "2: 2", "3: 3", "4: 4"]
+    assert text.endswith("[6 more cells not read: name a smaller range]")
+    monkeypatch.setattr(_xlsx, "PART_BYTES", 10)
+    assert "at most 10 are read" in _refused(lambda: agent.part(folder, "long.xlsx", "sheet Loads"))
 
 
 def _refused(call: Any) -> str:

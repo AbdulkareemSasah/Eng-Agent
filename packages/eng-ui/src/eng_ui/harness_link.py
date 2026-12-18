@@ -17,6 +17,7 @@ import sqlite3
 import threading
 import time
 import tomllib
+import traceback
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing, suppress
 from dataclasses import dataclass, replace
@@ -168,6 +169,7 @@ from eng_ui.gateway import Check as SignOffCheck
 from eng_ui.gateway import StepView as ScreenStep
 from eng_ui.gateway import Suggestion as SetupSuggestion
 from eng_ui.gateway import Verdict as CheckVerdict
+from eng_ui.i18n_requests import shown_in
 from eng_ui.not_linked import NotLinkedGateway
 from eng_ui.projects import ProjectFile, ProjectView
 from eng_ui.skills import NAME, SKILL_FILE, SkillLoad, SkillRole, SkillSourceKind, SkillView, parse, read_text
@@ -235,6 +237,7 @@ def _point_view(
         timeout_ms_llm=effective.timeout_ms_llm,
         require_engineer=effective.require_engineer,
         released=released,
+        title_ar=titles.ar if (titles := runs.point_title(point.name)) is not None else "",
     )
 
 
@@ -1428,7 +1431,7 @@ def _audit_text(event: Event) -> str:
         value = getattr(event.payload, field, None)
         if isinstance(value, str) and value:
             parts.append(value)
-    return " ".join(parts) if parts else event.type.value
+    return " ".join(parts)  # empty when the payload has none: the kind column already says what happened
 
 
 SKILLS_FOLDER = "skills"  # under the workspace: uploaded skills, and the list of skills with their settings
@@ -1681,6 +1684,7 @@ class LinkedGateway(NotLinkedGateway):
         self._attached: dict[tuple[str, str], Path] = {}
         self._skills_store: _WorkspaceSkills | None = None
         self._tested: dict[str, ServerEntry] = {}  # server name -> its last test in this session
+        self._provider_tested: dict[str, ProviderView] = {}  # provider name -> its last test in this session
         self._skills_root: Path | None = None  # (request id, field) -> the file saved in the run folder
         self._read_notices: set[str] = set()  # notice ids the engineer marked read in this session
         self._notify_prefs = NotifyPrefs()  # the interface's own prefs, kept in memory until they are stored
@@ -1793,9 +1797,9 @@ class LinkedGateway(NotLinkedGateway):
     def capabilities(self) -> Capabilities:
         """The harness offers the enable switch (`enabled` in the section) and the safe check-all (lane 18 D5:
         only servers whose test starts no host program are started), but no remote servers, and records each
-        model call's tokens (lane 22). The decision wire format is built for the OpenAI-compatible
-        style only, so it counts as built when the chosen decision provider speaks that style (none chosen, Anthropic
-        or TypeSafe: not built)."""
+        model call's tokens (lane 22). The decision wire format is built for the OpenAI-compatible and the
+        Anthropic styles, so it counts as built when a decision provider of either style is chosen (none chosen, or
+        TypeSafe: not built)."""
         return Capabilities(
             check_all_servers=True,
             enable_servers=True,
@@ -1810,7 +1814,8 @@ class LinkedGateway(NotLinkedGateway):
             kinds = {p.name: p.kind for p in self.providers()}
         except GatewayError:
             return False
-        return bool(chosen) and kinds.get(chosen) is ProviderKind.OPENAI_COMPATIBLE
+        styles = (ProviderKind.OPENAI_COMPATIBLE, ProviderKind.ANTHROPIC_COMPATIBLE)  # both wire formats are built
+        return bool(chosen) and kinds.get(chosen) in styles
 
     def connection(self) -> ConnectionView:
         """The gateway runs in this process, so the link is the connection: always connected."""
@@ -2282,13 +2287,8 @@ class LinkedGateway(NotLinkedGateway):
         if open_requests and summary.state is RunState.RUNNING:  # the journal view above can predate the request
             # events read here: a running run with an open request waits on the engineer; paused or ended stay as read
             summary = replace(summary, state=RunState.WAITING)
-        if (error := self._exchange.error_for(run_id)) is not None:
-            summary = replace(
-                summary,
-                title=f"{summary.title}: {error}",
-                title_en=f"{summary.title_en}: {error}" if summary.title_en else "",
-                title_ar=f"{summary.title_ar}: {error}" if summary.title_ar else "",
-            )
+        # The engine's own failure text goes in the run's error, shown as a failure note; never in the run's title
+        error = self._exchange.error_for(run_id) or ""
         # The run's [servers.<name>] sections, read from the workspace's harness.toml as servers() reads them;
         # a config the harness refuses leaves the run viewable, with no section to name (servers() still refuses).
         sections: tuple[RunServer, ...] = ()
@@ -2303,6 +2303,7 @@ class LinkedGateway(NotLinkedGateway):
         except GatewayError, ConfigError:
             sections = ()
         return RunDetail(
+            error=error,
             summary=summary,
             steps=tuple(
                 _step(
@@ -2448,7 +2449,8 @@ class LinkedGateway(NotLinkedGateway):
             TimelineEntry(
                 at=_when(step.started_at),
                 actor=Actor.ENGINE,
-                title=step.name,
+                title=(named.en if (named := runs.step_title("", step.kind, step.name)) else step.name),
+                title_ar=named.ar if named else "",
                 ms=step.duration_ms or 0,
                 step_id=f"{step.path}#{step.attempt}" if step.attempt > 1 else step.path,
                 waiting=False,
@@ -2555,7 +2557,16 @@ class LinkedGateway(NotLinkedGateway):
             config = runs.load_providers(self._services, runs.load_config(path))
         except (runs.ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
-        return [_provider(section, self._credentials) for section in (config.decision, config.llm) if section]
+        shown = []
+        for section in (config.decision, config.llm):
+            if section is None:
+                continue
+            entry = _provider(section, self._credentials)
+            last = self._provider_tested.get(section.name)
+            if last is not None and replace(last, state=entry.state, checked_at=None, error="") == entry:
+                entry = last  # the last test this session, while the section and its key are unchanged
+            shown.append(entry)
+        return shown
 
     def provider_presets(self) -> Sequence[ProviderPreset]:
         """The ready-made providers (lane 18 P1), Anthropic first; the catalog in the harness holds them."""
@@ -3081,6 +3092,7 @@ class LinkedGateway(NotLinkedGateway):
         A ready-made provider with no saved section yet stores under its preset name (the `key_ref` its saved
         section will name), so the model list can be fetched before Save.
         """
+        self._provider_tested.pop(provider, None)  # a changed provider or key is tested again
         try:
             _, section = self._provider_section(provider)
         except GatewayError:
@@ -3102,6 +3114,7 @@ class LinkedGateway(NotLinkedGateway):
 
     def delete_key(self, provider: str) -> None:
         """Delete a provider's key from the credential store, by the `key_ref` its section names."""
+        self._provider_tested.pop(provider, None)  # a changed provider or key is tested again
         try:
             _, section = self._provider_section(provider)
         except GatewayError:
@@ -3128,6 +3141,7 @@ class LinkedGateway(NotLinkedGateway):
         (a TypeSafe provider is always the decision model); the harness holds one provider per role, so a taken role
         is refused in words. Its key is stored by `set_key` under a `key_ref` named after the provider.
         """
+        self._provider_tested.pop(draft.name.strip(), None)  # a changed provider or key is tested again
         if new:
             self._add_provider(draft)
             return
@@ -3204,6 +3218,7 @@ class LinkedGateway(NotLinkedGateway):
 
     def remove_provider(self, name: str) -> None:
         """Remove the provider section of the role that holds it; its stored key stays in the credential store."""
+        self._provider_tested.pop(name, None)  # a changed provider or key is tested again
         role, _section = self._provider_section(name)
         current = self._read_settings()
         try:
@@ -3212,6 +3227,12 @@ class LinkedGateway(NotLinkedGateway):
             raise GatewayError(str(exc)) from exc
 
     def test_provider(self, name: str) -> ProviderView:
+        """The provider's test (`_test_provider`), kept for `providers()` for the rest of this session."""
+        view = self._test_provider(name)
+        self._provider_tested[name] = view
+        return view
+
+    def _test_provider(self, name: str) -> ProviderView:
         """Make spec 0009's one synthetic request for this provider and report its status code, only when called.
 
         A ready-made provider with no saved section yet is tested by listing its models with the stored key:
@@ -3265,6 +3286,7 @@ class LinkedGateway(NotLinkedGateway):
     def assign_role(self, role: ProviderRole, provider: str) -> None:
         """Move `provider` to `role` (nothing when it holds it already); the role must be free, as the harness holds
         one provider per role. A language model needs its output token limit, which a decision model has none of."""
+        self._provider_tested.pop(provider, None)  # a changed provider or key is tested again
         config = self._providers_config()
         holder = config.decision if role is ProviderRole.DECISION else config.llm
         if holder is not None and holder.name == provider:
@@ -3460,7 +3482,7 @@ class LinkedGateway(NotLinkedGateway):
             try:
                 work(self._engineer_ports(run_id, engineer))
             except Exception as exc:  # the thread must never raise out: the error is the run's, shown by `run`
-                self._exchange.record_error(run_id, str(exc) or type(exc).__name__)
+                self._exchange.record_error(run_id, _failure_text(exc))
 
         thread = threading.Thread(target=target, name=f"eng-ui-run-{run_id}", daemon=True)
         thread.start()
@@ -3543,7 +3565,16 @@ class LinkedGateway(NotLinkedGateway):
             )
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError, JournalIntegrityError) as exc:
             raise GatewayError(str(exc)) from exc
-        return _reply_view(turn)
+        view = _reply_view(turn)
+        if arabic:  # the run's request titles inside the fixed sentences, in Arabic as the cards show them
+            view = replace(
+                view,
+                understood=shown_in(view.understood, "ar"),
+                result=shown_in(view.result, "ar"),
+                needs=tuple(shown_in(need, "ar") for need in view.needs),
+                next_step=shown_in(view.next_step, "ar"),
+            )
+        return view
 
     def deliver(self, draft_name: str, target: str) -> str:
         """agent.deliver: the one write into the engineer's folder, on his action; a replace or a target outside the
@@ -3966,3 +3997,13 @@ class LinkedGateway(NotLinkedGateway):
 
     def skill_loads(self, run_id: str | None = None, skill: str | None = None) -> Sequence[SkillLoad]:
         return self._skill_store().skill_loads(run_id, skill)
+
+
+def _failure_text(error: BaseException) -> str:
+    """A worker's failure as Details show it: the real cause first (a task group's wrapper unwrapped to its first
+    sub-exception, lane 22), then its traceback."""
+    while isinstance(error, BaseExceptionGroup) and error.exceptions:
+        error = error.exceptions[0]
+    head = f"{type(error).__name__}: {error}" if str(error) else type(error).__name__
+    trace = "".join(traceback.format_exception(error)).strip()
+    return f"{head}{chr(10) * 2}{trace}" if trace else head
