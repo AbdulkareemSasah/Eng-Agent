@@ -422,3 +422,68 @@ def test_an_engine_failure_is_the_runs_error_never_its_title(tmp_path: Path) -> 
     assert "TaskGroup" not in detail.summary.title_en
     assert "TaskGroup" not in detail.summary.title_ar
     assert detail.error == "unhandled errors in a TaskGroup (1 sub-exception)"
+
+
+_LAYOUT = {
+    "section": "ConcSq",
+    "transverse_kind": "tied",
+    "n_bars_b": 4,
+    "n_bars_h": 4,
+    "A_bar": {"source": "input", "value": 314.0, "unit": "mm2"},
+    "d_prime": {"source": "input", "value": 50.0, "unit": "mm"},
+}
+_ANSWERS = {
+    "Column scope": {"scope": json.dumps({"frames": ["Steel"], "combinations": ["ULS"], "special_seismic": False})},
+    "Column layouts": {"layouts": json.dumps({"sections": [_LAYOUT]})},
+}
+
+
+def test_column_design_over_the_etabs_fake_reaches_approval_and_sign_off(tmp_path: Path) -> None:
+    """Lane 22: with the code-pack route (#853), a column design run over lane 7's fake answers its asks and the
+    engineer's turn, passes its promotion approval and is signed off: it ends done, past check_columns."""
+    ws = _fake_workspace("column_design", tmp_path / "ws")
+    gw = LinkedGateway(ws.environ, services=ws.services, run_input=ws.run_input, report=False)
+    run_id = gw.start_run(
+        "column_design", ws.template, str(ws.model_file), PermissionMode.TRIAL, ws.basis, ws.confirmed
+    )
+    done: set[str] = set()
+    steps: list[str] = []
+
+    def moved(d: RunDetail) -> bool:
+        open_now = [r for r in (*d.approvals, *d.inputs) if r not in done]
+        return (
+            d.summary.state in (RunState.DONE, RunState.FAILED)
+            or bool(open_now)
+            or (d.awaiting_sign_off and "sign_off" not in done)
+        )
+
+    try:
+        for _ in range(20):
+            detail = _until(gw, run_id, moved)
+            if detail.summary.state in (RunState.DONE, RunState.FAILED):
+                break
+            open_now = [r for r in (*detail.approvals, *detail.inputs) if r not in done]
+            if not open_now:
+                gw.sign_off(run_id, ENGINEER, {}, shown_sha256=detail.sign_off_sha256)
+                done.add("sign_off")
+                steps.append("sign off")
+                continue
+            request_id = open_now[0]
+            if request_id in detail.approvals:
+                approval = gw.approval(request_id)
+                assert approval is not None
+                gw.answer_approval(
+                    request_id, shown_sha256=approval.shown_sha256, approve=True, reason="", engineer=ENGINEER
+                )
+                steps.append("approve")
+            else:
+                asked = gw.input_request(request_id)
+                assert asked is not None
+                values = _ANSWERS.get(asked.title) or {f.name: f.choices[0] for f in asked.fields if f.choices}
+                gw.answer_input(request_id, values, ENGINEER, shown_sha256=asked.shown_sha256)
+                steps.append(asked.title)
+            done.add(request_id)
+        assert detail.summary.state is RunState.DONE, (steps, detail.error)
+        assert steps[-2:] == ["approve", "sign off"]
+    finally:
+        _stop(gw, ws.environ, run_id)
