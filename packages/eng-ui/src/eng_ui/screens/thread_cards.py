@@ -600,6 +600,14 @@ def _sign_off_card(ctx: UiContext, detail: RunDetail, on_done: Callable[[], obje
             if view is not None and view.preview_error:  # what the hash binds could not be shown: no sign-off here
                 note(view.preview_error, kind="error")
                 return
+            if view is not None:  # what is signed, as the preview names it: the outputs and the outcome (lane 15)
+                with ui.column().classes("w-full gap-1").mark(f"thread-sign-off-items-{run_id}"):
+                    for item in view.shown_items:
+                        if item.id.startswith("exc_"):
+                            continue  # an exception is asked for a reason in the form below
+                        ui.label(shown_in(item.label, ctx.lang)).classes(
+                            "eng-body" if item.id == "outcome" else "eng-muted"
+                        ).mark(f"thread-sign-off-item-{run_id}-{item.id}")
         sign_off_form(ctx, detail, exceptions, on_done, compact=True)
 
 

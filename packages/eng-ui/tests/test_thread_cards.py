@@ -605,3 +605,38 @@ async def test_a_bare_option_name_reads_as_a_word_in_english_and_answers_as_give
         await user.should_see("Accept")
         await user.should_see("Abandon")
         await user.should_see(marker="ask-req-1-decision-accept")  # the answer stays the option as given
+
+
+async def test_the_sign_off_card_shows_the_outputs_and_the_outcome_it_signs(
+    gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sign-off card showed no outcome although the workflow passes one in the sign-off preview."""
+    from eng_ui.gateway import ApprovalView, ShownItem
+
+    run_id = _first(gateway, lambda r: bool((d := gateway.run(r)) and d.awaiting_sign_off))
+    real_run, real_approval = gateway.run, gateway.approval
+    outcome = "Read-back FAIL; 2 changes written; the Revit model is not saved"
+
+    def run(rid: str) -> object:
+        d = real_run(rid)
+        assert d is not None
+        return replace(d, sign_off_request="req-sign") if rid == run_id else d
+
+    def approval(rid: str) -> object:
+        if rid != "req-sign":
+            return real_approval(rid)
+        items = (
+            ShownItem("out_0", "Revit column update plan", ("res_1",)),
+            ShownItem("outcome", outcome, ("res_2",)),
+            ShownItem("exc_1", "column col-3005 readback FAIL", ("res_2",)),
+        )
+        return ApprovalView("req-sign", run_id, "Sign off", "sha", "", (), shown_items=items)
+
+    monkeypatch.setattr(gateway, "run", run)
+    monkeypatch.setattr(gateway, "approval", approval)
+    async for user in _thread(gateway, run_id):
+        await user.should_see(marker=f"thread-sign-off-item-{run_id}-out_0")
+        await user.should_see(marker=f"thread-sign-off-item-{run_id}-outcome")
+        await user.should_see(outcome)
+        await user.should_not_see(marker=f"thread-sign-off-item-{run_id}-exc_1")  # asked for a reason in the form
+        await user.should_see(marker=f"sign-off-form-{run_id}")
