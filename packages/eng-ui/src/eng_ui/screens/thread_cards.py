@@ -20,6 +20,7 @@ from typing import cast
 
 from nicegui import background_tasks, run, ui
 
+from eng_ui import applog
 from eng_ui.context import UiContext
 from eng_ui.engineering import CheckStatus, RunEngineering, Verdict
 from eng_ui.gateway import (
@@ -34,6 +35,7 @@ from eng_ui.gateway import (
 )
 from eng_ui.i18n import counted
 from eng_ui.i18n_requests import shown
+from eng_ui.not_linked import NOT_LINKED
 from eng_ui.screens._common import (
     STEP_ICONS,
     answering_name,
@@ -128,12 +130,22 @@ def run_reply(ctx: UiContext, run_id: str, on_done: Callable[[], object] | None 
     @ui.refreshable
     async def reply() -> None:
         reading = _Reading(ctx.gateway, run_id, ctx.lang)
-        await run.io_bound(reading.prefetch)
-        rctx = _ReadingContext(ctx, reading)
-        detail = _detail(rctx, run_id)
-        if detail is None:
-            return
-        _draw_reply(rctx, detail, answered)
+        try:  # the quick reads first, then the summary, which may ask the language model or wait on a live run
+            await asyncio.wait_for(run.io_bound(reading.prefetch), _READ_S)
+            try:
+                await asyncio.wait_for(run.io_bound(reading.prefetch_summary), _SUMMARY_S)
+            except TimeoutError:
+                reading.no_summary()  # the fixed sentences stand in this time; the next redraw asks again
+            rctx = _ReadingContext(ctx, reading)
+            detail = _detail(rctx, run_id)
+            if detail is None:
+                return
+            _draw_reply(rctx, detail, answered)
+        except TimeoutError:
+            note(ctx.tr("reply.slow"), kind="warn").mark(f"reply-slow-{run_id}")
+        except Exception as exc:  # a draw that fails says so in the thread; it is never lost in a background task
+            _log.exception("the reply of run %s could not be drawn", run_id)
+            note(str(exc) or type(exc).__name__, kind="error").mark(f"reply-error-{run_id}")
 
     def answered() -> None:
         reply.refresh()
@@ -171,6 +183,10 @@ def _draw_reply(ctx: UiContext, detail: RunDetail, answered: Callable[[], object
             _files_and_link(ctx, detail, e)
 
 
+_READ_S = 20.0  # the quick reads of one draw; longer means the gateway is stuck, and the thread says so
+_SUMMARY_S = 8.0  # the summary may ask the language model; past this the fixed sentences stand in for this draw
+_log = applog.logger("thread")
+
 # The gateway reads a reply's draw makes, answered from one fetch made off the event loop (``_Reading.prefetch``).
 _READS = frozenset({"run", "run_summary", "run_engineering", "servers", "active_project", "report_html", "previews",
                     "approval", "input_request", "profile"})  # fmt: skip
@@ -200,9 +216,8 @@ class _Reading:
         return value
 
     def prefetch(self) -> None:
-        """Every read the reply's draw makes, done now (call it through run.io_bound)."""
+        """The reads the reply's draw makes, all but the summary, done now (call it through run.io_bound)."""
         detail = self._read_quietly("run", self._run_id)
-        self._read_quietly("run_summary", self._run_id, self._lang)
         self._read_quietly("run_engineering", self._run_id)
         for name in ("servers", "active_project", "profile"):
             self._read_quietly(name)
@@ -214,10 +229,22 @@ class _Reading:
             for request_id in detail.inputs:
                 self._read_quietly("input_request", request_id)
 
+    def prefetch_summary(self) -> None:
+        """The run's summary (worded by the language model when one is set up), done now (through run.io_bound)."""
+        self._read_quietly("run_summary", self._run_id, self._lang)
+
+    def no_summary(self) -> None:
+        """The summary did not come in time: this draw uses the fixed sentences."""
+        self._kept[("run_summary", self._run_id, self._lang)] = (False, GatewayError(NOT_LINKED))
+
     def _read_quietly(self, name: str, *args: object) -> object:
         try:
             return self._read(name, *args)
         except GatewayError:
+            return None
+        except Exception as exc:  # any failure of a read is kept as the gateway's refusal, in words, and logged
+            _log.warning("reading %s for the reply failed: %s", name, exc)
+            self._kept[(name, *args)] = (False, GatewayError(str(exc) or type(exc).__name__))
             return None
 
     def __getattr__(self, name: str) -> object:
@@ -542,6 +569,8 @@ def _fixed_prose(ctx: UiContext, detail: RunDetail, e: RunEngineering | None) ->
                 _say(failed.detail, muted=True)
         else:
             _say(ctx.tr("reply.failed")).mark(f"reply-failed-{run_id}")
+        if detail.error:
+            _say(detail.error, muted=True).mark(f"reply-error-{run_id}")
     if e is not None and e.verdicts:
         _checks_counts(ctx, run_id, e)
 
