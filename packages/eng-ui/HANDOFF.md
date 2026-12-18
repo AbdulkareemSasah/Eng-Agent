@@ -648,8 +648,10 @@ Lane 15 choices (projects and setup):
 - Anthropic style, language-model role: an Anthropic-compatible provider is served end to end for the
   language-model role (the harness's Anthropic model over the Messages API); `save_provider` writes it and
   `test_provider` checks it like any other kind.
-- Anthropic style, decision role: accepted and validated, but the decision role's wire format is not built
-  for any style (gap J-G1, spike S-07); the linked `/decisions` screen says so (`decisions.wire_not_built`).
+- Anthropic style, decision role (lane 22): built, with the same contract as the OpenAI-compatible one: one
+  Messages request per point (`POST messages`, `x-api-key` and `anthropic-version: 2023-06-01`, low effort, no
+  sampling field), one JSON answer with choice, confidence and reason checked against the point's options; a
+  refusal or malformed answer is refused in words; shadow only. The `/decisions` line counts it as built.
 - Projects are folders opened as `ENG_WORKSPACE`, with their name and file list in `eng-project.json` in the folder.
 - The list of known projects is `projects.json` in the app's own data folder (`ENG_UI_HOME`, else `LOCALAPPDATA\eng-ui` or the XDG state folder), never `harness.toml`.
 - `finish_setup` stores nothing in the linked app.
@@ -705,6 +707,11 @@ Lane 15 choices (projects and setup):
   (summary: sheets, used range, row and column counts, header; parts: a sheet, a range or rows; a formula shows its
   cached value with the formula beside). A part declaring a DOCTYPE or entity is refused; each part is capped at
   30 MB uncompressed and a read at 20,000 cells. `openpyxl` is dropped (ADR-0011 amended); `files` holds `pypdf`.
+- Lane 22, Arabic over real runs: `test_a_shipped_workflow_run_reads_in_arabic` runs model_edit_cycle and
+  column_design over lane 7's server-process fakes and crawls the run page, the request card and the thread. Fixed
+  for it: basis labels and paths (summary, setup, calc note), request kinds, notice subjects, run-summary titles,
+  timeline step titles (`runs.step_title`), and audit text words. Server section names and the engineer's own name
+  are his data and stay as written; check ids stay identifiers. isolated_footing joins when its fake has a workspace.
 
 Lane 15, Arabic terms (one Arabic term per concept across every screen; the owner may change any of them):
 

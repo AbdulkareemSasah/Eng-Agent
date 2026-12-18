@@ -386,10 +386,27 @@ def test_column_design_over_the_etabs_fake_answers_scope_and_layouts_then_waits(
     _stop(gw, ws.environ, run_id)
 
 
+def test_isolated_footing_design_over_the_etabs_and_safe_fakes_waits_on_its_first_request(tmp_path: Path) -> None:
+    """Lane 7's helper over lane 18's footing walk (the etabs-mcp and safe-mcp fakes): the shipped workflow reads
+    the synthetic ETABS model through the fake server process and waits on the engineer's first request (the
+    footing cases), with no host program started."""
+    ws = _fake_workspace("isolated_footing_design", tmp_path / "ws")
+    gw = LinkedGateway(ws.environ, services=ws.services, run_input=ws.run_input, report=False)
+    run_id = gw.start_run(
+        "isolated_footing_design", ws.template, str(ws.model_file), PermissionMode.TRIAL, ws.basis, ws.confirmed
+    )
+    detail = _until(gw, run_id, lambda d: bool(d.approvals or d.inputs) or d.summary.state is RunState.DONE)
+    assert detail.summary.state is RunState.WAITING
+    assert detail.inputs
+    calls = json.loads(ws.control.read_text(encoding="utf-8")).get("calls", [])
+    assert "etabs_get_joint_reactions" in {call["tool"] for call in calls}
+    _stop(gw, ws.environ, run_id)
+
+
 def test_a_workflow_without_a_server_fake_is_refused_in_words(tmp_path: Path) -> None:
-    """Only the two workflows with a server-process fake have a fake workspace; the refusal names them."""
+    """Only the workflows with a server-process fake have a fake workspace; the refusal names them."""
     with pytest.raises(ValueError, match="no fake workspace"):
-        _fake_workspace("isolated_footing_design", tmp_path / "ws")
+        _fake_workspace("no_such_workflow", tmp_path / "ws")
 
 
 def test_an_engine_failure_is_the_runs_error_never_its_title(tmp_path: Path) -> None:

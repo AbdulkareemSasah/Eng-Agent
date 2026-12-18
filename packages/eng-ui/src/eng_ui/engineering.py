@@ -306,6 +306,7 @@ class TimelineEntry:
     ms: int  # how long it took; 0 for an instant
     step_id: str = ""
     waiting: bool = False  # time spent waiting on the engineer
+    title_ar: str = ""  # the step's Arabic title when the harness declares one (lane 22)
 
 
 class HandoffKind(StrEnum):

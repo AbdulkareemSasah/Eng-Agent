@@ -1118,7 +1118,7 @@ def timeline(ctx: UiContext, e: RunEngineering) -> None:
             with ui.row().classes("w-full items-center no-wrap gap-3"):
                 ui.label(f"{t.at:%H:%M:%S}").classes("eng-mono eng-small eng-muted")
                 ui.icon(ACTOR_ICONS[t.actor]).classes("eng-muted")
-                ui.label(t.title).classes("eng-small col")
+                ui.label(t.title_ar if ctx.lang == "ar" and t.title_ar else t.title).classes("eng-small col")
                 width = 100 if t.waiting else max(2, round(100 * t.ms / longest))
                 with ui.element("div").classes("eng-time-track"):
                     ui.element("div").classes("eng-time-bar" + (" is-waiting-bar" if t.waiting else "")).style(

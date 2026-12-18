@@ -17,6 +17,7 @@ from nicegui import Client, ui
 
 from eng_ui.context import UiContext
 from eng_ui.gateway import Notice, NoticeKind, NotifyPrefs
+from eng_ui.i18n_requests import shown as harness_text
 from eng_ui.screens._common import (
     badge,
     button,
@@ -67,7 +68,7 @@ def notice_text(ctx: UiContext, notice: Notice) -> str:
     shown = notice_run_title(ctx, notice)
     if subject and subject in (notice.run_title, notice.run_title_en, notice.run_title_ar) and shown:
         subject = shown
-    return ctx.tr(f"notice.{notice.kind.value}", subject=subject)
+    return ctx.tr(f"notice.{notice.kind.value}", subject=harness_text(subject, ctx.lang))
 
 
 def _path_only(path: str) -> str:

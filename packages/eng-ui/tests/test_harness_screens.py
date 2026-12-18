@@ -4,6 +4,7 @@ answers the data request and an in-flight choice on the ask card, and signs off;
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import closing
 from pathlib import Path
@@ -651,3 +652,42 @@ async def test_a_run_left_when_the_app_closed_offers_resume_then_its_approval(en
         resumed = await _until(gw, run_id, lambda d: bool(d.approvals) and gw.approval(d.approvals[0]) is not None)
         await user.should_see(marker=f"thread-approval-{resumed.approvals[0]}")
         await user.should_not_see(marker=f"thread-resume-{run_id}")
+
+
+@pytest.mark.parametrize("workflow", ["model_edit_cycle", "column_design"])
+async def test_a_shipped_workflow_run_reads_in_arabic(tmp_path: Path, workflow: str) -> None:
+    """Lane 22 over lane 7's server-process fakes: a run of each shipped workflow that has one, waiting on its first
+    request; its run page, its request card and its thread (agent and run reply) show no English word but names."""
+    from tests.test_harness_runs import _fake_workspace, _stop
+
+    from eng_ui.conversations import ConversationStore
+
+    ws = _fake_workspace(workflow, tmp_path / "ws")
+    gw = LinkedGateway(ws.environ, services=ws.services, run_input=ws.run_input, report=False)
+    run_id = gw.start_run(workflow, ws.template, str(ws.model_file), PermissionMode.TRIAL, ws.basis, ws.confirmed)
+    try:
+        detail = await _until(gw, run_id, lambda d: bool(d.approvals or d.inputs))
+        request = (detail.inputs or detail.approvals)[0]
+        store = ConversationStore()
+        conv = store.start("عدّل النموذج", "")
+        store.set_run(conv.conversation_id, run_id)
+        ctx = UiContext(gateway=gw, lang="ar", demo=False, conversations=store)
+        kind = "inputs" if detail.inputs else "approvals"
+        servers = ("csi", "etabs_mcp")  # the fakes' server section names in their harness.toml
+        own = (  # the fake's own data: folders, the model file, the engineer's name, its server section names
+            str(tmp_path), str(tmp_path).replace("\\", "/"), Path(ws.model_file).name, "Test Engineer", "ws", *servers,
+        )  # fmt: skip
+        found: list[str] = []
+        async with user_simulation(root=build_root(ctx)) as user:
+            for path in (f"/runs/{run_id}", f"/{kind}/{request}", f"/c/{conv.conversation_id}"):
+                await user.open(path)
+                await asyncio.sleep(0.2)
+                for text in _shown_texts(user):
+                    if any(kit in text for kit in KIT_TEXTS):
+                        continue
+                    for mine in own:  # whole tokens only: 'csi' is not cut out of 'sasaah-csi-mcp'
+                        text = re.sub(rf"(?<![\w-]){re.escape(mine)}(?![\w-])", " ", text)
+                    found += [f"{path}: {word!r} in {text[:100]!r}" for word in _latin_words(text)]
+        assert found == [], chr(10).join(found)
+    finally:
+        _stop(gw, ws.environ, run_id)
