@@ -384,3 +384,42 @@ async def test_the_redraw_after_start_happens_even_when_the_runs_summary_fails_u
                 break
             await asyncio.sleep(0.05)
     assert redrawn == [1]
+
+
+async def test_the_last_runs_values_are_one_click_and_a_value_no_run_gave_stays_a_question(
+    user: User, ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner found the inputs too many: each value asked each run shows the last run's value (same workflow, this
+    project) as a suggestion with its source, and one 'use all' takes every suggestion; a value no run gave stays a
+    question, never filled; the harness's own refusal still decides Start."""
+    from datetime import UTC, datetime
+
+    from eng_ui.gateway import LastRun, PermissionMode
+
+    await user.open("/")
+    await _say(user, "عدّل النموذج وحلّل")
+    conv_id = ctx.conversations.all()[0].conversation_id
+    await user.open(f"/c/{conv_id}")
+    for key in BASE_KEYS:
+        user.find(marker=f"conv-s-{key}-0").click()
+        await _settle()
+    await user.should_see(marker="conv-summary")
+    names = [n.removeprefix("conv-value-") for n in _value_markers(user)]
+    assert names
+    conv = ctx.conversations.get(conv_id)
+    assert conv is not None
+    workflow = conv.answers["workflow"]
+    last = LastRun("run-old", workflow, "blank@0.1.0", "m.EDB", PermissionMode.TRIAL, {names[0]: "40"},
+                   datetime(2026, 12, 16, tzinfo=UTC))  # fmt: skip
+    monkeypatch.setattr(ctx.gateway, "last_run", lambda workflow_id="": last)
+    await user.open(f"/c/{conv_id}")
+    await user.should_see(marker="conv-use-all")
+    await user.should_see(marker=f"conv-value-suggested-{names[0]}")
+    await user.should_see("40 · from the last run")
+    user.find(marker="conv-use-all").click()
+    await _settle()
+    conv = ctx.conversations.get(conv_id)
+    assert conv is not None
+    answers = conv.answers
+    assert answers[f"basis.{names[0]}"] == "40"
+    assert all(f"basis.{n}" not in answers for n in names[1:])  # no run gave these: still questions

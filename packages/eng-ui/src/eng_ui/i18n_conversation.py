@@ -45,6 +45,8 @@ CONVERSATION_LABELS: dict[str, dict[Lang, str]] = {
     "conv.src.default": _l("افتراضي", "default"),
     "conv.file_path": _l("أو اكتب مسار ملف النموذج", "Or type the model file's path"),
     "conv.use": _l("استخدم", "Use"),
+    "conv.use_all": _l("استخدم كل المقترحات ({n})", "Use all suggestions ({n})"),
+    "conv.suggested_last": _l("{v} · من آخر تشغيل", "{v} · from the last run"),
     "conv.no_files": _l(
         "لم أجد ملف نموذج في مجلد المشروع؛ اكتب مساره.", "I found no model file in the project folder; type its path."
     ),
