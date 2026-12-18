@@ -291,15 +291,16 @@ def _safe_seed() -> dict[str, object]:
 
 
 def _second_interpreter() -> str:
-    """A second interpreter file beside `sys.executable` (`pythonw.exe` on Windows, `python3` elsewhere).
+    """A second interpreter file of the same environment, as the multi-section port tests pair them.
 
     One executable carries one build pin in a configuration (spec 0008 AC1), while each adapter's build
     check compares its section pin with its own allowlist commit; the two fakes therefore launch through two
-    distinct interpreter files of the same environment, as the multi-section port tests pair them.
+    distinct interpreter files. `workflow._interpreters.second_interpreter` picks it on every platform: on
+    Linux `sys.executable` is often `python3` itself, so a fixed `python3` sibling was the same path there.
     """
-    sibling = "pythonw.exe" if sys.platform == "win32" else "python3"
-    candidate = Path(sys.executable).with_name(sibling)
-    return str(candidate) if candidate.is_file() else sys.executable
+    from workflow._interpreters import second_interpreter
+
+    return str(second_interpreter())
 
 
 def _toml_string(value: str) -> str:
