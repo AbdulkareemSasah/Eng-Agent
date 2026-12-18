@@ -10,8 +10,8 @@ The interface renders what these return; it adds nothing and decides nothing.
 
 from pathlib import Path
 
-from eng_harness.agent._errors import ReadRefusedError
-from eng_harness.agent._memory import Done, ProjectMemory, Quoted, Turn, load_memory
+from eng_harness.agent._errors import MemoryRefusedError, ReadRefusedError
+from eng_harness.agent._memory import Done, ProjectMemory, Quoted, Turn, correct_fact, forget_fact, load_memory
 from eng_harness.agent._readers import READERS, FileEntry, full, index, part, summary
 from eng_harness.agent._run_reply import run_reply
 from eng_harness.agent._turn import (
@@ -39,6 +39,7 @@ __all__ = [
     "AgentTurn",
     "Done",
     "FileEntry",
+    "MemoryRefusedError",
     "ProjectMemory",
     "Quoted",
     "ReadRefusedError",
@@ -46,7 +47,9 @@ __all__ = [
     "TurnRecord",
     "UsageEntry",
     "converse",
+    "correct_fact",
     "deliver",
+    "forget_fact",
     "full",
     "index",
     "memory",

@@ -36,6 +36,7 @@ from eng_harness.agent._memory import (
     Quoted,
     Turn,
     compacted,
+    current,
     load_memory,
     now,
     save_memory,
@@ -46,9 +47,10 @@ from eng_harness.cli._config import HarnessConfig
 from eng_harness.cli._proposal import RunSetupProposal, _effort_of, propose_run_setup
 from eng_harness.cli._runlayer import RunServices, list_runs, load_providers
 from eng_harness.decisions.interfaces import ProviderError, ProviderErrorCode
+from eng_harness.providers._llm import image_content
 from eng_harness.providers._words import refusal_note
 
-INSTRUCTIONS_VERSION = "agent-3"
+INSTRUCTIONS_VERSION = "agent-4"
 BUDGET_CHARS = 60_000
 IMAGE_COST = 3_000  # characters of the turn's budget one image counts as
 _MAX_REQUESTS = 12
@@ -71,8 +73,8 @@ Rules you must keep:
   Never read a file the request does not concern. You have a budget of file characters for this turn.
 - Every engineering value in your result must come from a file you read this turn or from the engineer's own words,
   written exactly as it appears there, and listed in `values` with its source as the tool returned it (for example
-  'file loads.csv part rows 1-5') or 'engineer, turn N'. Never use general knowledge for a value: put what is
-  missing in `needs` and ask.
+  'file loads.csv part rows 1-5') or the fact's own source ('engineer, turn N' or 'engineer, correction N').
+  Never use general knowledge for a value: put what is missing in `needs` and ask.
 - Write every number with its unit. Never say something was done unless a run id from the memory shows it.
 - `facts` and `decisions`: copy, word for word, any fact or decision the engineer states in this message.
 - The shipped workflows are listed with the message; they are the only runs this system can start. To start one, set
@@ -297,7 +299,9 @@ def _assemble(
     listed = "\n".join(f"{f.name} | {f.title_en or f.name} | {f.purpose_en or f.description}" for f in flows)
     remembered = {
         "project": memory.project,
-        "facts (exact quotes)": [asdict(q) for q in memory.facts],
+        "facts (exact quotes, current only)": [
+            {"text": q.text, "source": q.source, "at": q.at} for q in current(memory.facts)
+        ],
         "decisions (exact quotes)": [asdict(q) for q in memory.decisions],
         "files": memory.files,
         "done (from the journal)": [asdict(d) for d in memory.done],
@@ -383,7 +387,7 @@ def _tools(
         reads.calls.append(
             {"tool": "view_image", "path": path, "bytes": len(shown.data), "source": f"file {path} image"}
         )
-        return [f"[source: file {path} image]", shown]
+        return [f"[source: file {path} image]", image_content(shown.data, shown.media_type)]
 
     def read_model(path: str) -> str:
         """Read a model file's state (stories, frames, areas, loads, ...) through its program, on a working copy.
@@ -453,7 +457,7 @@ def _checked(
     services: RunServices, config: HarnessConfig, folder: Path, turn_id: str, *, arabic: bool = False,
 ) -> _Draft:  # fmt: skip
     """The draft as the reply, or a refusal saying which value or claim the records do not hold."""
-    said = {f"engineer, turn {q.turn}": q.text for q in memory.facts} | {f"engineer, turn {number}": text}
+    said = {q.source: q.text for q in current(memory.facts)} | {f"engineer, turn {number}": text}  # current only
     known = reads.contents | said
     problems: list[str] = []
     for value in draft.values:

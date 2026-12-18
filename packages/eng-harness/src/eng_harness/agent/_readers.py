@@ -19,14 +19,11 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 from eng_harness.agent._errors import ReadRefusedError
 from eng_harness.agent._files import pdf_full, pdf_part, pdf_summary
 from eng_harness.agent._xlsx import xlsx_full, xlsx_part, xlsx_summary
-
-if TYPE_CHECKING:
-    from pydantic_ai import BinaryContent
 
 type Level = Literal["index", "summary", "part", "full"]
 
@@ -304,14 +301,21 @@ IMAGE_BYTES = 5_000_000
 _MEDIA = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
 
 
-def image(folder: Path, relative: str) -> BinaryContent:
-    """An image file as content the model can see (png, jpeg, gif, webp, at most `IMAGE_BYTES`).
+@dataclass(frozen=True)
+class ImageFile:
+    """An image's bytes and media type; the provider turns them into content its model sees."""
+
+    data: bytes
+    media_type: str
+
+
+def image(folder: Path, relative: str) -> ImageFile:
+    """An image file a model can be shown (png, jpeg, gif, webp, at most `IMAGE_BYTES`); only the provider module
+    imports the model library, so the reader returns plain bytes.
 
     Raises:
         ReadRefusedError: not an image type a model takes, or too large.
     """
-    from pydantic_ai import BinaryContent
-
     path = resolve(folder, relative)
     media = _MEDIA.get(path.suffix.lower())
     if media is None:
@@ -319,4 +323,4 @@ def image(folder: Path, relative: str) -> BinaryContent:
     data = path.read_bytes()
     if len(data) > IMAGE_BYTES:
         raise ReadRefusedError(f"the image is {len(data)} bytes; at most {IMAGE_BYTES} are shown")
-    return BinaryContent(data=data, media_type=media)
+    return ImageFile(data=data, media_type=media)
