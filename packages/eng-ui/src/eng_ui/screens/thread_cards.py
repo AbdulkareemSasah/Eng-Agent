@@ -151,7 +151,7 @@ def run_reply(ctx: UiContext, run_id: str, on_done: Callable[[], object] | None 
                 return  # the thread drew a newer reply meanwhile: that one fills itself
             box.clear()
             with box:
-                rctx = _ReadingContext(ctx, reading)
+                rctx = ReadingContext(ctx, reading)
                 detail = None if failed else _detail(rctx, run_id)
                 if detail is None:  # not read (yet): say so, and read again shortly
                     reason = failed or reading.refusal("run", run_id) or ctx.tr("reply.reading")
@@ -310,11 +310,12 @@ class _Reading:
         return getattr(self.real, name)
 
 
-class _ReadingContext(UiContext):
-    """The interface's context with the reply's reads answered by a ``_Reading``; every other attribute, read or set,
-    is the real context's (so the language, the engineer's name and the stores are the ones the page uses)."""
+class ReadingContext(UiContext):
+    """The interface's context with its gateway replaced by ``reading`` (reads fetched off the event loop, answered
+    from memory); every other attribute, read or set, is the real context's (so the language, the engineer's name and
+    the stores are the ones the page uses)."""
 
-    def __init__(self, ctx: UiContext, reading: _Reading) -> None:  # the real context holds the state
+    def __init__(self, ctx: UiContext, reading: object) -> None:  # the real context holds the state
         object.__setattr__(self, "_real", ctx)
         object.__setattr__(self, "_reading", reading)
 

@@ -61,6 +61,7 @@ from eng_ui.screens.settings import settings
 from eng_ui.screens.skills import skill_new, skill_page, skills_page
 from eng_ui.screens.start import start as start_screen
 from eng_ui.screens.system import doctor, profile, welcome, workflows
+from eng_ui.screens.thread_cards import ReadingContext
 from eng_ui.screens.usage import usage_page
 from eng_ui.security import LaunchTokenMiddleware, new_token
 
@@ -478,6 +479,36 @@ def work_to_open(ctx: UiContext) -> str:
     return f"/runs/{waiting[0].run_id}" if waiting else ""  # else the conversation box
 
 
+_TOP_READS = ("active_project", "projects", "servers", "decisions", "capabilities", "notices", "connection")
+
+
+def _read_top(gateway: HarnessGateway) -> dict[str, object]:
+    """In a worker thread: the top bar's reads; one the gateway refuses is left out, and the draw reads it itself and
+    shows the refusal where it always did."""
+    values: dict[str, object] = {}
+    for name in _TOP_READS:
+        try:
+            values[name] = getattr(gateway, name)()
+        except Exception as exc:  # read again by the draw, which says why
+            _log.debug("the top bar's read %s failed off the loop: %r", name, exc)
+    return values
+
+
+class _Prefetched:
+    """The gateway with the reads in ``values`` answered from memory (fetched together off the event loop); every
+    other call (an action, a read with arguments) goes to the gateway itself."""
+
+    def __init__(self, gateway: HarnessGateway, values: dict[str, object]) -> None:
+        self._gateway = gateway
+        self._values = values
+
+    def __getattr__(self, name: str) -> object:
+        if name in self._values:
+            value = self._values[name]
+            return lambda: value
+        return getattr(self._gateway, name)
+
+
 def _status_chip(ctx: UiContext, refresh: Callable[[], object]) -> None:
     """One chip for the servers and the model roles; its menu lists each server, the roles and the check."""
     gw = ctx.gateway
@@ -618,23 +649,38 @@ def build_root(ctx: UiContext) -> Callable[[], None]:
         router.on_path_changed(follow)
         ctx.side_refresh = side_refresh
 
-        notifier = Notifier(ctx, lambda: top.refresh())
-        palette = Palette(ctx, lambda: top.refresh())
+        notifier = Notifier(ctx, lambda: top_refresh())
+        palette = Palette(ctx, lambda: top_refresh())
+        top_read: dict[str, dict[str, object]] = {}
 
         @ui.refreshable
         def top() -> None:
             if ctx.start_pending:  # nothing above the folder picker on the very first start
                 return
-            _top_bar(ctx, top.refresh, notifier.unread, palette, drawer.toggle)
+            values = top_read.pop("values", None)  # read off the event loop by `top_redraw`; the first draw reads
+            view = ctx if values is None else ReadingContext(ctx, _Prefetched(ctx.gateway, values))
+            _top_bar(view, top_refresh, notifier.unread, palette, drawer.toggle)
             if ctx.demo:  # inside the refreshable: choosing a workspace folder on /start drops the demo banner
                 with ui.row().classes("eng-badge is-waiting q-mb-lg eng-demo-banner"):
                     ui.icon("science").classes("text-base")
                     ui.label(ctx.tr("demo.banner")).classes("eng-label")
 
+        async def top_redraw() -> None:
+            """The top bar's reads off the event loop (servers, roles, notices: seconds when busy), then drawn."""
+            values = await run.io_bound(_read_top, ctx.gateway)
+            if side_client.is_deleted or values is None:  # the window closed, or the app is shutting down
+                return
+            top_read["values"] = values
+            with side_client:
+                top.refresh()
+
+        def top_refresh() -> None:
+            background_tasks.create(top_redraw(), name="top bar")
+
         def follow_top(path: str) -> None:
             ctx.current_path = path
             notifier.poll_soon()  # a new notification shows on the next page, not only on the next timer tick
-            top.refresh()
+            top_refresh()
 
         router.on_path_changed(follow_top)
         ui.timer(5.0, notifier.poll)
