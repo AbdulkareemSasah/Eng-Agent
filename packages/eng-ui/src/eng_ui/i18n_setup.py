@@ -591,6 +591,8 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
     ),
     "reply.resume": _l("استأنف", "Resume"),
     "reply.reading": _l("أقرأ حالة التشغيل…", "Reading the run…"),
+    "reply.escalated": _l("توقّف التشغيل ويحتاجك. السبب: {reason}.", "The run stopped and needs you. Reason: {reason}."),
+    "reply.step_times": _l("{name} ({n} مرات)", "{name} ({n} times)"),
     "reply.slow": _l(
         "لم يرد المحرك في الوقت؛ سأعيد المحاولة عند التحديث التالي",
         "The harness did not answer in time; it is asked again at the next refresh",

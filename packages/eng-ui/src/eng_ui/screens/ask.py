@@ -7,6 +7,7 @@ Nothing is preselected: the agent's suggestion is marked, and the engineer picks
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 
 from nicegui import events, ui
@@ -27,6 +28,7 @@ from eng_ui.screens._common import (
 )
 
 ValueReader = Callable[[], str]
+_OPTION = re.compile(r"[a-z][a-z0-9_]*")  # a bare lower-case option name, such as "accept" or "abandon"
 
 
 def _limits(ctx: UiContext, f: InputField) -> str:
@@ -48,6 +50,15 @@ def _label(ctx: UiContext, f: InputField, said: frozenset[str] = frozenset()) ->
             ui.label(ctx.tr("ask.optional")).classes("eng-small eng-subtle")
     if f.help:
         ui.label(shown(f.help, ctx.lang)).classes("eng-small eng-muted")
+
+
+def _choice_words(choice: str, ctx: UiContext) -> str:
+    """A choice as the engineer reads it: the table's words in Arabic; in English a bare option name ("accept") is
+    capitalised and its underscores spaced. The value answered stays the option as the harness gave it."""
+    words = shown(choice, ctx.lang)
+    if words == choice and _OPTION.fullmatch(choice):
+        return choice.replace("_", " ").capitalize()
+    return words
 
 
 def _choice(ctx: UiContext, f: InputField, marker: str) -> ValueReader:
@@ -80,7 +91,7 @@ def _choice(ctx: UiContext, f: InputField, marker: str) -> ValueReader:
                 row.props["aria-checked"] = "false"
                 ui.icon("radio_button_unchecked").classes("eng-option-mark eng-muted")
                 with ui.column().classes("gap-0 col"):
-                    ui.label(shown(choice, ctx.lang)).classes("eng-body")
+                    ui.label(_choice_words(choice, ctx)).classes("eng-body")
                     if i < len(f.choice_notes) and f.choice_notes[i]:
                         ui.label(f.choice_notes[i]).classes("eng-small eng-muted")
                 if choice == f.suggested:

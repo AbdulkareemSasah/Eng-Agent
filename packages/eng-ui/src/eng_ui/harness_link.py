@@ -2354,8 +2354,11 @@ class LinkedGateway(NotLinkedGateway):
                 )
         except GatewayError, ConfigError:
             sections = ()
+        escalated = view.escalation  # the open run_escalated, copied as the journal records it
         return RunDetail(
             error=error,
+            escalation_reason=str(escalated.reason) if escalated is not None else "",
+            escalation_detail=escalated.detail if escalated is not None else "",
             summary=summary,
             steps=tuple(
                 _step(

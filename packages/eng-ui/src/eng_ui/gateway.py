@@ -291,6 +291,8 @@ class RunDetail:
     harness_mode: str = ""  # the harness's own permission mode for the run, as its journal names it; "" when none
     servers: tuple[RunServer, ...] = ()  # the [servers.<name>] sections the run spans; () when none are known
     error: str = ""  # the engine's failure text for a run that died, as it gave it; shown in a failure note only
+    escalation_reason: str = ""  # the open escalation's reason code, as the journal records it; "" when none
+    escalation_detail: str = ""  # its detail, as written
 
     @property
     def checks(self) -> tuple[Check, ...]:

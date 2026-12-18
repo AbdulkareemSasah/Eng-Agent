@@ -34,7 +34,7 @@ from eng_ui.gateway import (
     StepView,
 )
 from eng_ui.i18n import counted
-from eng_ui.i18n_requests import shown
+from eng_ui.i18n_requests import shown, shown_in
 from eng_ui.not_linked import NOT_LINKED
 from eng_ui.screens._common import (
     STEP_ICONS,
@@ -191,6 +191,7 @@ def _draw_reply(ctx: UiContext, detail: RunDetail, answered: Callable[[], object
             if refused:
                 _say(refused, muted=True).classes("eng-small").mark(f"reply-summary-refused-{run_id}")
         run_progress(ctx, run_id)
+        _escalation(ctx, detail)
         if summary is not None:  # what it needs and the next step, then the cards they point to
             agent_asks(ctx, summary)
         pending_cards(ctx, run_id, on_done=answered, lead_in=summary is None)
@@ -203,6 +204,22 @@ def _draw_reply(ctx: UiContext, detail: RunDetail, answered: Callable[[], object
             _files_and_link(ctx, detail, e)
 
 
+def _escalation(ctx: UiContext, detail: RunDetail) -> None:
+    """Why the run stopped for the engineer, as its journal records it: the reason in words, the detail as written
+    (lane 15's walk: the next step said 'the reason below' with no reason below it)."""
+    reason = detail.escalation_reason
+    if not reason:
+        return
+    words = shown(reason, ctx.lang)
+    if words == reason:  # a reason the table does not word: its code, readable
+        words = reason.replace("_", " ")
+    run_id = detail.summary.run_id
+    with ui.column().classes("w-full gap-1").mark(f"reply-escalation-{run_id}"):
+        note(ctx.tr("reply.escalated", reason=words), kind="warn")
+        if detail.escalation_detail:
+            _say(shown_in(detail.escalation_detail, ctx.lang), muted=True).classes("eng-small")
+
+
 # The reads of runs that have ended, kept for later draws (a long thread redraws its finished runs from memory).
 _ENDED: dict[tuple[str, str], _Reading] = {}
 _RETRIES = 5  # a run not read yet is read again this many times, a little later each time
@@ -212,6 +229,7 @@ _SUMMARY_S = 8.0  # the summary may ask the language model; past this the fixed 
 _log = applog.logger("thread")
 
 # The gateway reads a reply's draw makes, answered from one fetch made off the event loop (``_Reading.prefetch``).
+_CHANGES_SHOWN = 5  # the first change rows an approval card lists; the count and the full page give the rest
 _READS = frozenset({"run", "run_summary", "run_engineering", "servers", "active_project", "report_html", "previews",
                     "approval", "input_request", "profile"})  # fmt: skip
 
@@ -363,7 +381,12 @@ def run_progress(ctx: UiContext, run_id: str) -> None:
     current = next((st for st in steps if st.state in _CURRENT), None)
     programs = _programs(ctx)
     done = sum(1 for st in steps if st.state in _FINISHED)
-    titles = _sep(ctx).join(_iso(step_name(ctx, st)) for st in steps)
+    named: dict[str, int] = {}  # each step name once, in order, with how many steps carry it (lane 15's walk)
+    for st in steps:
+        named[step_name(ctx, st)] = named.get(step_name(ctx, st), 0) + 1
+    titles = _sep(ctx).join(
+        ctx.tr("reply.step_times", name=_iso(name), n=n) if n > 1 else _iso(name) for name, n in named.items()
+    )
     count = (
         ctx.tr("reply.steps", n=len(steps)) if done == len(steps) else ctx.tr("reply.steps_of", done=done, n=len(steps))
     )
@@ -547,14 +570,18 @@ def _approval_card(ctx: UiContext, request_id: str, on_done: Callable[[], object
         if view.preview_error:  # what the hash binds could not be shown as checked: no answer is offered here
             note(view.preview_error, kind="error")
             return True
-        changes = _sep(ctx).join(
-            _iso(shown(item.label, ctx.lang)) for item in view.shown_items
-        )  # what it changes, in one line
-        if view.changes_given:
-            count = ctx.tr("approval.total", n=len(view.changes))
-            changes = f"{changes} · {count}" if changes else count
-        if changes:
-            ui.label(changes).classes("eng-muted").mark(f"thread-approval-changes-{request_id}")
+        with ui.column().classes("w-full gap-1").mark(f"thread-approval-changes-{request_id}"):
+            for item in view.shown_items:  # each item the hash covers on its own line, as the preview names it
+                ui.label(shown(item.label, ctx.lang)).classes("eng-muted").mark(
+                    f"thread-approval-item-{request_id}-{item.id}"
+                )
+            for row in view.changes[:_CHANGES_SHOWN]:  # what a change does, as the harness lists it: copied
+                before = _iso(row.before) if row.before else "—"
+                ui.label(f"{_iso(row.element)} · {shown(row.field, ctx.lang)}: {before} → {_iso(row.after)}").classes(
+                    "eng-small eng-muted"
+                ).mark(f"thread-approval-row-{request_id}")
+            if view.changes_given:
+                ui.label(ctx.tr("approval.total", n=len(view.changes))).classes("eng-small eng-subtle")
         approval_answer(ctx, view, on_done, compact=True)
     return True
 

@@ -503,3 +503,105 @@ async def test_a_run_not_readable_at_first_is_read_again_and_drawn(
         await user.should_see(marker=f"thread-approval-{detail.approvals[0]}")
         await user.should_not_see(marker=f"reply-pending-{run_id}")
     assert failures["left"] == 0
+
+
+# ---- lane 15's column_revit_update walk ---------------------------------------------------------------------------
+async def test_an_approval_card_lists_each_item_and_its_changes_on_their_own_lines(
+    gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The items were joined into one line, and an assignment did not say which type a column goes to: each item is
+    a line, and the first change rows say element, field, before and after as the harness lists them."""
+    from eng_ui.gateway import ChangeRow, ShownItem
+
+    run_id = _first(gateway, lambda r: bool((d := gateway.run(r)) and d.approvals))
+    detail = gateway.run(run_id)
+    assert detail is not None
+    request_id = detail.approvals[0]
+    real = gateway.approval
+
+    def approval(rid: str) -> object:
+        view = real(rid)
+        assert view is not None
+        return replace(
+            view,
+            shown_items=(ShownItem("a", "Assign the new types", ()), ShownItem("b", "Create C50x50", ())),
+            changes=(ChangeRow("col-3005", "column", "type", "C40x40", "C50x50"),),
+            changes_given=True,
+        )
+
+    monkeypatch.setattr(gateway, "approval", approval)
+    async for user in _thread(gateway, run_id):
+        await user.should_see(marker=f"thread-approval-item-{request_id}-a")
+        await user.should_see(marker=f"thread-approval-item-{request_id}-b")
+        [row] = user.find(marker=f"thread-approval-row-{request_id}").elements
+        assert isinstance(row, ui.label)
+        assert "col-3005" in row.text
+        assert "C40x40" in row.text
+        assert "C50x50" in row.text
+
+
+async def test_an_escalated_run_says_why_below_with_the_detail_as_written(
+    gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """'Review the escalation reason below' had no reason below it: the reason in words and the detail are shown."""
+    run_id = _first(gateway, lambda r: bool(gateway.run(r)))
+    real = gateway.run
+
+    def escalated(rid: str) -> object:
+        d = real(rid)
+        assert d is not None
+        return replace(d, escalation_reason="block_escalation", escalation_detail="CALC_NOT_APPROVED: col-3005")
+
+    monkeypatch.setattr(gateway, "run", escalated)
+    shown = (
+        (UiContext(gateway=gateway, lang="en"), "block escalation"),
+        (UiContext(gateway=gateway, lang="ar"), "خطوة طلبت قرارك"),
+    )
+    for ctx, words in shown:
+        async with user_simulation(root=lambda ctx=ctx: run_reply(ctx, run_id)) as user:
+            await user.open("/")
+            await user.should_see(marker=f"reply-escalation-{run_id}", retries=50)
+            await user.should_see(ctx.tr("reply.escalated", reason=words))
+            await user.should_see("CALC_NOT_APPROVED: col-3005")
+
+
+async def test_steps_of_one_name_are_named_once_with_their_count(
+    gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The step line repeated 'Read a stored result' many times: each name is said once, with how many steps."""
+    run_id = _first(gateway, lambda r: bool((d := gateway.run(r)) and d.steps))
+    real = gateway.run
+
+    def repeated(rid: str) -> object:
+        d = real(rid)
+        assert d is not None
+        first = replace(d.steps[0], title="read_result", title_en="Read a stored result", title_ar="")
+        steps = (first, replace(first, step_id="s2"), replace(first, step_id="s3"), *d.steps[1:2])
+        return replace(d, steps=steps)
+
+    monkeypatch.setattr(gateway, "run", repeated)
+    async for user in _thread(gateway, run_id):
+        [titles] = user.find(marker=f"thread-progress-titles-{run_id}").elements
+        assert isinstance(titles, ui.label)
+        assert titles.text.count("Read a stored result") == 1
+        assert "(3 times)" in titles.text
+
+
+async def test_a_bare_option_name_reads_as_a_word_in_english_and_answers_as_given(gateway: DemoGateway) -> None:
+    """The read-back decision offered 'accept' and 'abandon' as raw lower-case names in English."""
+    from eng_ui.gateway import FieldKind, InputField, InputRequestView
+    from eng_ui.screens.ask import ask_card
+
+    view = InputRequestView(
+        request_id="req-1",
+        run_id="run-1",
+        title="Read-back of the Revit column types",
+        reason="",
+        fields=(InputField(name="decision", label="decision", kind=FieldKind.CHOICE, choices=("accept", "abandon")),),
+    )
+    ctx = UiContext(gateway=gateway, lang="en")
+    async with user_simulation(root=lambda: ask_card(ctx, view, lambda: None, compact=True)) as user:
+        await user.open("/")
+        await user.should_see("Accept")
+        await user.should_see("Abandon")
+        await user.should_see(marker="ask-req-1-decision-accept")  # the answer stays the option as given

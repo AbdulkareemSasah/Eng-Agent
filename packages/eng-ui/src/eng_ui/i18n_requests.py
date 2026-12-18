@@ -202,6 +202,15 @@ PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 WORDS: dict[str, str] = {
+    # why a run stopped for the engineer (run_escalated reasons)
+    "replay_divergence": "اختلاف عند إعادة التشغيل",
+    "needs_reconciliation": "يحتاج مطابقة مع النموذج",
+    "host_state_mismatch": "حالة البرنامج لا تطابق المتوقع",
+    "units_mismatch": "الوحدات لا تتطابق",
+    "attempts_exhausted": "نفدت المحاولات",
+    "block_escalation": "خطوة طلبت قرارك",
+    "block_rule_violation": "خطوة خالفت قاعدة",
+    "unhandled_error": "خطأ لم يُعالج",
     # data-request fields
     "scope": "النطاق",
     "layouts": "التسليح",
