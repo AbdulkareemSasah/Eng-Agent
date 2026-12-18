@@ -2284,13 +2284,8 @@ class LinkedGateway(NotLinkedGateway):
         if open_requests and summary.state is RunState.RUNNING:  # the journal view above can predate the request
             # events read here: a running run with an open request waits on the engineer; paused or ended stay as read
             summary = replace(summary, state=RunState.WAITING)
-        if (error := self._exchange.error_for(run_id)) is not None:
-            summary = replace(
-                summary,
-                title=f"{summary.title}: {error}",
-                title_en=f"{summary.title_en}: {error}" if summary.title_en else "",
-                title_ar=f"{summary.title_ar}: {error}" if summary.title_ar else "",
-            )
+        # The engine's own failure text goes in the run's error, shown as a failure note; never in the run's title
+        error = self._exchange.error_for(run_id) or ""
         # The run's [servers.<name>] sections, read from the workspace's harness.toml as servers() reads them;
         # a config the harness refuses leaves the run viewable, with no section to name (servers() still refuses).
         sections: tuple[RunServer, ...] = ()
@@ -2305,6 +2300,7 @@ class LinkedGateway(NotLinkedGateway):
         except GatewayError, ConfigError:
             sections = ()
         return RunDetail(
+            error=error,
             summary=summary,
             steps=tuple(
                 _step(
