@@ -23,6 +23,7 @@ from eng_ui.conversations import Conversation
 from eng_ui.display import run_title
 from eng_ui.gateway import (
     SETUP_KEYS,
+    WORKFLOW_SETUP_KEYS,
     AgentReply,
     BasisValue,
     GatewayError,
@@ -230,19 +231,22 @@ def _question(ctx: UiContext, conv: Conversation, q: SetupQuestion, refresh: Cal
                 with chip, ui.column().classes("gap-0 items-start"):
                     ui.label(_suggestion_label(ctx, q.key, s.value, s.label)).classes("eng-body").props('dir="auto"')
                     ui.label(ctx.tr(f"conv.src.{s.source}")).classes("eng-small eng-muted")
-        if q.key == "model_file":
+        if q.key in ("model_file", "second_model_file"):
             if not q.suggestions:
                 ui.label(ctx.tr("conv.no_files")).classes("eng-small eng-muted")
+            tail = "" if q.key == "model_file" else f"-{q.key}"
             with ui.row().classes("w-full items-center no-wrap gap-2"):
-                path = ui.input(ctx.tr("conv.file_path")).props("outlined dense").classes("col").mark("conv-path")
+                path = (
+                    ui.input(ctx.tr("conv.file_path")).props("outlined dense").classes("col").mark(f"conv-path{tail}")
+                )
 
-                def use() -> None:
+                def use(key: str = q.key) -> None:
                     typed = str(path.value or "").strip()
                     if typed:
-                        ctx.conversations.answer(conv.conversation_id, "model_file", typed)
+                        ctx.conversations.answer(conv.conversation_id, key, typed)
                         settle(ctx, conv.conversation_id, refresh)
 
-                button(ctx.tr("conv.use"), kind="secondary", small=True, on_click=use).mark("conv-path-use")
+                button(ctx.tr("conv.use"), kind="secondary", small=True, on_click=use).mark(f"conv-path-use{tail}")
 
 
 def _suggestion_label(ctx: UiContext, key: str, value: str, label: str) -> str:
@@ -273,9 +277,11 @@ def _workflow_title(ctx: UiContext, wf: WorkflowOption) -> str:
 def _summary(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh: Callable[[], object]) -> None:
     a = conv.answers
     wf = _workflow(ctx, proposal.workflow_id)
+    extra = WORKFLOW_SETUP_KEYS.get(proposal.workflow_id, ())
     lines = (
         ("workflow", _workflow_title(ctx, wf) if wf is not None else proposal.workflow_id),
         ("model_file", Path(a.get("model_file", "")).name or a.get("model_file", "")),
+        *((key, Path(a.get(key, "")).name if key == "second_model_file" else a.get(key, "")) for key in extra),
         ("basis", _suggestion_label(ctx, "basis", a.get("basis", ""), a.get("basis", ""))),
         ("mode", _suggestion_label(ctx, "mode", a.get("mode", ""), a.get("mode", ""))),
     )
@@ -349,10 +355,21 @@ def _refusal(ctx: UiContext, conv: Conversation, proposal: RunProposal) -> str:
     basis, confirmed = args
     try:
         return ctx.gateway.start_refusal(
-            proposal.workflow_id, proposal.template_id, conv.answers.get("model_file", ""), mode, basis, confirmed
+            proposal.workflow_id,
+            proposal.template_id,
+            conv.answers.get("model_file", ""),
+            mode,
+            basis,
+            confirmed,
+            inputs=_inputs(conv, proposal),
         )
     except GatewayError as exc:
         return str(exc)
+
+
+def _inputs(conv: Conversation, proposal: RunProposal) -> dict[str, str]:
+    """The answers a workflow takes beyond workflow, model file, basis and mode (`WORKFLOW_SETUP_KEYS`)."""
+    return {k: conv.answers[k] for k in WORKFLOW_SETUP_KEYS.get(proposal.workflow_id, ()) if conv.answers.get(k)}
 
 
 def _start(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh: Callable[[], object]) -> None:
@@ -363,7 +380,13 @@ def _start(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh: C
     basis, confirmed = args
     try:
         run_id = ctx.gateway.start_run(
-            proposal.workflow_id, proposal.template_id, conv.answers.get("model_file", ""), mode, basis, confirmed
+            proposal.workflow_id,
+            proposal.template_id,
+            conv.answers.get("model_file", ""),
+            mode,
+            basis,
+            confirmed,
+            inputs=_inputs(conv, proposal),
         )
     except GatewayError as exc:
         notify_error(str(exc))

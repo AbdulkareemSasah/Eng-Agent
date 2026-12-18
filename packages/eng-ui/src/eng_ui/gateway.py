@@ -740,7 +740,10 @@ class ConnectionView:
     offline: bool = False  # the engineer chose to work without the internet: only local providers and servers
 
 
-SETUP_KEYS = ("workflow", "model_file", "basis", "mode")  # what a run needs before it starts, asked in this order
+SETUP_KEYS = ("workflow", "model_file", "second_model_file", "from_run", "basis", "mode")  # asked in this order
+WORKFLOW_SETUP_KEYS: Mapping[str, tuple[str, ...]] = {"column_revit_update": ("second_model_file", "from_run")}
+"""The setup keys a workflow asks beyond workflow, model file, basis and mode: the Revit update's Revit file and the
+accepted column design run it applies (`inputs` of `start_run`)."""
 SUGGESTION_SOURCES = ("last run", "template", "project folder", "model", "default")
 
 
@@ -883,6 +886,7 @@ class HarnessGateway(Protocol):
         mode: PermissionMode,
         basis: dict[str, str],
         confirmed: Sequence[str],
+        inputs: Mapping[str, str] | None = None,
     ) -> str: ...
     # the conversation: what a message asks for, and this project's last run settings
     def propose_run(self, text: str, answers: Mapping[str, str]) -> RunProposal: ...
@@ -902,6 +906,7 @@ class HarnessGateway(Protocol):
         mode: PermissionMode,
         basis: dict[str, str],
         confirmed: Sequence[str],
+        inputs: Mapping[str, str] | None = None,
     ) -> str: ...  # "" when start_run would accept these, else its refusal in words; starts nothing
     def run_modes(self) -> tuple[PermissionMode, ...]: ...  # the run modes start_run accepts; setup offers only these
     def stop_modes(self) -> tuple[StopMode, ...]: ...  # what request_stop supports; the screen offers only these

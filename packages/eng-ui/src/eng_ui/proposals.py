@@ -11,7 +11,15 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from eng_ui.gateway import LastRun, PermissionMode, RunProposal, SetupQuestion, Suggestion, WorkflowOption
+from eng_ui.gateway import (
+    WORKFLOW_SETUP_KEYS,
+    LastRun,
+    PermissionMode,
+    RunProposal,
+    SetupQuestion,
+    Suggestion,
+    WorkflowOption,
+)
 
 MODEL_SUFFIXES = (".edb", ".fdb", ".sdb", ".rvt", ".dxf")
 MAX_FILES = 8
@@ -50,6 +58,7 @@ def fixed_proposal(
     last: LastRun | None,
     modes: Sequence[PermissionMode],
     model_note: str = "",
+    designs: Sequence[Suggestion] = (),
 ) -> RunProposal:
     """What is still unknown after these answers, with the suggestions the app can name without a model."""
     workflow_id = answers.get("workflow", "")
@@ -70,6 +79,16 @@ def fixed_proposal(
             files.append(Suggestion(last.model_file, _name(last.model_file), "last run"))
         files += [Suggestion(f, _name(f), "project folder") for f in model_files if not _has(files, f)]
         questions.append(SetupQuestion("model_file", "", tuple(files)))
+    for key in WORKFLOW_SETUP_KEYS.get(workflow_id, ()):  # the Revit update's Revit file and column design
+        if answers.get(key):
+            continue
+        if key == "second_model_file":
+            offered_files = [
+                Suggestion(f, _name(f), "project folder") for f in model_files if f.lower().endswith(".rvt")
+            ]
+            questions.append(SetupQuestion(key, "", tuple(offered_files)))
+        else:
+            questions.append(SetupQuestion(key, "", tuple(designs)))
     if not answers.get("basis"):
         bases: list[Suggestion] = []
         if last is not None and last.basis and (not workflow_id or last.workflow_id == workflow_id):

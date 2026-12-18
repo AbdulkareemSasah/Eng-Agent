@@ -14,6 +14,8 @@ from eng_ui.gateway import SETUP_KEYS, AgentReply, GatewayError
 
 pytestmark = pytest.mark.anyio
 
+BASE_KEYS = tuple(k for k in SETUP_KEYS if k not in ("second_model_file", "from_run"))  # every run asks these
+
 
 async def _settle() -> None:
     await asyncio.sleep(0.2)
@@ -48,7 +50,7 @@ async def test_one_sentence_asks_the_questions_with_suggestions(user: User, ctx:
     assert conv.title == "صمم أعمدة النموذج"
     assert conv.setup
     await user.open(f"/c/{conv.conversation_id}")
-    for key in SETUP_KEYS:
+    for key in BASE_KEYS:
         await user.should_see(marker=f"conv-q-{key}")
     await user.should_see(marker=f"conv-item-{conv.conversation_id}")  # listed in the side bar by what was asked
 
@@ -58,11 +60,11 @@ async def test_clicking_the_suggestions_then_start_starts_a_run_in_the_thread(us
     await _say(user, "عدّل النموذج وحلّل")
     conv_id = ctx.conversations.all()[0].conversation_id
     await user.open(f"/c/{conv_id}")
-    for key in SETUP_KEYS:
+    for key in BASE_KEYS:
         user.find(marker=f"conv-s-{key}-0").click()
         await _settle()
     await user.should_see(marker="conv-summary")
-    for key in SETUP_KEYS:
+    for key in BASE_KEYS:
         await user.should_see(marker=f"conv-sum-{key}")
     await user.should_see(marker="conv-refusal")  # a value asked each run is still empty: no start yet
     for name in [n.removeprefix("conv-value-") for n in _value_markers(user)]:
@@ -83,7 +85,7 @@ async def test_change_reopens_one_question(user: User, ctx: UiContext) -> None:
     await _say(user, "صمم القواعد")
     conv_id = ctx.conversations.all()[0].conversation_id
     await user.open(f"/c/{conv_id}")
-    for key in SETUP_KEYS:
+    for key in BASE_KEYS:
         user.find(marker=f"conv-s-{key}-0").click()
         await _settle()
     user.find(marker="conv-change-mode").click()
