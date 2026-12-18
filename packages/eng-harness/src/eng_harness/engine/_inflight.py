@@ -111,6 +111,29 @@ class Fold:
         for step in self.steps.values():
             if step.rerun is None and step.began.kind != "block" and any(a < step.seq < b for a, b in cuts):
                 step.rerun = 1
+        # A restore reopens the saved file, so the analysis results a design step needs in the live host are gone
+        # even when the analysis step itself precedes the save the restore returns to: when a restore cuts a design
+        # step, its preceding sibling analysis step on the same model runs again too (lane 7r A2), at its own path.
+        for a, b in cuts:
+            for step in self.steps.values():
+                if step.began.action != "design" or not (a < step.seq < b) or step.began.model_key is None:
+                    continue
+                parent, _, own = step.path.rpartition("/")
+                if not own.isdigit():
+                    continue
+                siblings = [
+                    s
+                    for s in self.steps.values()
+                    if s.began.action == "analysis"
+                    and s.began.model_key == step.began.model_key
+                    and s.rerun is None
+                    and s.seq < a
+                    and s.path.rpartition("/")[0] == parent
+                    and s.path.rpartition("/")[2].isdigit()
+                    and int(s.path.rpartition("/")[2]) < int(own)
+                ]
+                if (analysis := max(siblings, key=lambda s: s.seq, default=None)) is not None:
+                    analysis.rerun = 1
 
     def pending(self) -> list[Step]:
         """The steps in flight: started, not closed, not marked for a rerun, in order of their start."""
@@ -163,6 +186,17 @@ class ResumeIndex(ReplayIndex):
             found = super().lookup(path, kind, name, args_sha256, child)
         except errors.NeedsReconciliation:
             if path not in self._again:
+                raise
+            found = None
+        except errors.ReplayDivergence:
+            # A step a restore reruns may be reached with new arguments when an upstream rerun produced new
+            # results (lane 7r A2): that alone is no divergence, but a changed kind, name or child still is.
+            recorded = self._steps.get(path)
+            if path not in self._again or recorded is None:
+                raise
+            s = recorded.started
+            called_child = (s.child.name, s.child.version) if s.child else None
+            if (s.kind, s.name, called_child) != (kind, name, child):
                 raise
             found = None
         if (step := self._again.get(path)) is not None:

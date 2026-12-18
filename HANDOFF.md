@@ -130,6 +130,15 @@ Notes:
    0008), Revit adapter R.T1 to R.T15 (plan 0011), SAP2000 adapter A.T1 to A.T7 (plan 0012), column workflow G.T1 to
    G.T15 (plan 0013), IDEA adapter H.T1 to H.T9 (plan 0014).
 
+### Decided for v1, owner may change
+
+- (c) A reopen/restore reading that agrees on identity, fingerprint and file hash but not revision is no
+  `model_differs`, and a restore journals that reading as its baseline (lane 7r).
+- A2 When a restore cuts a design step, the fold also reruns its preceding sibling analysis step at its own path,
+  and a rerun step reached with new arguments is no replay divergence (lane 7r).
+- (a) The column crash matrix expects discarded-and-rerun writes and reopen-relative revisions on restored cuts
+  only; every other cut keeps exactly-once (lane 7r).
+
 ## 5. Open items that need a person
 
 - PR #253 (B-220, providers T1) is superseded: its branch history holds a secret-like test literal (commit aa6b855) that
