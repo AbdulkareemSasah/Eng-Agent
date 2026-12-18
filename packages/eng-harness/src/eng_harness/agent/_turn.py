@@ -52,6 +52,7 @@ from eng_harness.providers._words import refusal_note
 
 INSTRUCTIONS_VERSION = "agent-4"
 BUDGET_CHARS = 60_000
+_SEEN = "the model's own reading of an image"  # an image read: never a checked source
 IMAGE_COST = 3_000  # characters of the turn's budget one image counts as
 _MAX_REQUESTS = 12
 _INDEX_SHOWN = 200
@@ -215,7 +216,7 @@ def converse(
     *,
     budget_chars: int = BUDGET_CHARS,
     model: Callable[[], TurnModel | str] | None = None,
-    images: bool = False,
+    images: bool | None = None,
     open_models: Collection[str] = (),
 ) -> AgentTurn:
     """Answer one message of the conversation `conversation_id` about the project in `project_folder`.
@@ -243,7 +244,8 @@ def converse(
     else:
         try:
             opener = _ModelOpener(services, config, workspace, project_folder, frozenset(open_models))
-            draft = _ask(built, user, _tools(reads, entries, images=images, opener=opener), fixed)
+            seeing = images if images is not None else bool(getattr(built, "accepts_images", False))
+            draft = _ask(built, user, _tools(reads, entries, images=seeing, opener=opener), fixed)
             used = dict(getattr(built, "last_usage", {}) or {})  # the provider's own figures for this turn
             context["usage"] = used
             record_usage(project_folder, "turn", turn_id, used)
@@ -382,12 +384,16 @@ def _tools(
             reads.calls.append({"tool": "view_image", "path": path, "over_budget": IMAGE_COST})
             return f"Not shown: an image counts as {IMAGE_COST} characters and fewer are left this turn."
         reads.spent += IMAGE_COST
-        reads.contents[f"file {path} image"] = f"image {path}"
+        reads.contents[f"file {path} image"] = _SEEN  # the model's own reading: a value from it is offered, not quoted
         reads.read.append(f"{path}: image")
         reads.calls.append(
             {"tool": "view_image", "path": path, "bytes": len(shown.data), "source": f"file {path} image"}
         )
-        return [f"[source: file {path} image]", image_content(shown.data, shown.media_type)]
+        return [
+            f"[source: file {path} image] Describe it as your reading. A number read here is not checked: list it "
+            "in values with this source and it is offered to the engineer to confirm.",
+            image_content(shown.data, shown.media_type),
+        ]
 
     def read_model(path: str) -> str:
         """Read a model file's state (stories, frames, areas, loads, ...) through its program, on a working copy.
@@ -460,8 +466,11 @@ def _checked(
     said = {q.source: q.text for q in current(memory.facts)} | {f"engineer, turn {number}": text}  # current only
     known = reads.contents | said
     problems: list[str] = []
+    to_confirm = [v for v in draft.values if known.get(v.source) is _SEEN]  # read from an image: his to confirm
     for value in draft.values:
         content = known.get(value.source)
+        if content is _SEEN:
+            continue
         if content is None:
             problems.append(f"{value.value} {value.unit} names a source not read this turn ({value.source})")
         elif not _found(value.value, content):
@@ -487,14 +496,23 @@ def _checked(
         proposal = propose_run_setup(
             services, config, workspace, text, answers, model=lambda: "set from the conversation", project_folder=folder
         )
+    confirm = tuple(_confirm_line(v, arabic=arabic) for v in to_confirm)
+    seen_label = " (قراءة النموذج، تنتظر تأكيدك)" if arabic else " (the model's reading, to confirm)"
     return _reply(
         turn_id, reads,
         understood=draft.understood, result=draft.result,
-        sources=tuple(dict.fromkeys(v.source for v in draft.values)),
-        needs=tuple(draft.needs), next_step=draft.next_step, proposal=proposal,
+        sources=tuple(dict.fromkeys(v.source + (seen_label if v in to_confirm else "") for v in draft.values)),
+        needs=(*draft.needs, *confirm), next_step=draft.next_step, proposal=proposal,
         facts=tuple(f for f in draft.facts if f and f in text),
         decisions=tuple(d for d in draft.decisions if d and d in text),
     )  # fmt: skip
+
+
+def _confirm_line(value: _Value, *, arabic: bool) -> str:
+    """The line asking the engineer to confirm a value the model read in an image; only his words can be quoted."""
+    image = value.source.removeprefix("file ").removesuffix(" image")
+    amount = f"{value.value} {value.unit}".strip()
+    return f"أكّد القيمة {amount} كما قرأها النموذج من {image}" if arabic else f"Confirm {amount} as read in {image}"
 
 
 def _number(text: str) -> str:

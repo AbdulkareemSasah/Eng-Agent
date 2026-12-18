@@ -28,6 +28,7 @@ TEXTS: dict[str, str] = {
     ),
     "Sign off the footing design": "اعتماد تصميم القواعد",
     "Promote the accepted revision": "اعتماد النسخة المقبولة نسخةً رئيسية",
+    "Promote the accepted revision over the original": "اعتماد النسخة المقبولة بدل الأصل",
     "Sign off the run": "اعتماد التشغيل",
     # the engine's own questions and labels
     "How should the run go on": "كيف يكمل التشغيل؟",
@@ -191,6 +192,11 @@ PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         "مجموعة التغييرات: رفض الفحص {0} المجموعة السابقة",
     ),
     (re.compile(r"The run stopped \((.+)\)"), "توقف التشغيل ({0})"),
+    (
+        re.compile(r"Accepted after edit cycles: (\d+); the accepted revision is promoted over the original"),
+        "قُبل بعد دورات تعديل: {0}؛ وتُعتمد النسخة المقبولة بدل الأصل",
+    ),
+    (re.compile(r"Verdicts by status: (.+)"), "الأحكام حسب الحالة: {0}"),
     (re.compile(r"(\d+) decisions"), "{0} قرارات"),
     (re.compile(r"missing required basis fields: (.+)"), "حقول أساس التصميم المطلوبة الناقصة: {0}"),
 )

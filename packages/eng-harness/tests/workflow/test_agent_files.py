@@ -164,3 +164,34 @@ def test_an_image_is_shown_only_when_the_model_accepts_images(tmp_path: Path) ->
     turn = _converse(workspace, folder, "What does site.png show?", _scripted(steps, seen), images=True)
     assert turn.read == ("site.png: image",)
     assert "data:image/png;base64," in json.dumps(seen[1])  # the image went to the model, once asked about
+
+
+def test_whether_a_model_takes_images_follows_its_style_unless_the_engineer_says() -> None:
+    from fakes.credential_stores import FakeCredentialStore
+
+    from eng_harness.providers._llm import build_llm_provider
+    from workflow.test_agent_context import CONFIG
+
+    store = FakeCredentialStore()
+    anthropic = CONFIG.model_copy(update={"style": "anthropic"})
+    assert build_llm_provider(anthropic, store).accepts_images is True  # Claude models take images, as documented
+    assert build_llm_provider(CONFIG, store).accepts_images is False  # an OpenAI-compatible model: not until said
+    assert build_llm_provider(CONFIG.model_copy(update={"images": True}), store).accepts_images is True
+
+
+def test_a_number_read_from_an_image_is_offered_to_confirm_and_only_his_words_are_quoted(tmp_path: Path) -> None:
+    workspace, folder = _project(tmp_path)
+    (folder / "detail.png").write_bytes(PNG)
+    seen_source = "file detail.png image"
+    steps = [
+        ("view_image", {"path": "detail.png"}),
+        _final("The detail reads a 300 mm footing depth.", [{"value": "300", "unit": "mm", "source": seen_source}]),
+    ]
+    turn = _converse(workspace, folder, "What depth does detail.png show?", _scripted(steps), images=True)
+    assert turn.note == ""
+    assert turn.sources == ("file detail.png image (the model's reading, to confirm)",)
+    assert turn.needs[-1] == "Confirm 300 mm as read in detail.png"
+    stated = "The footing depth is 300 mm."
+    _converse(workspace, folder, stated, _scripted([_final("Noted.", [], facts=[stated])]))
+    quoted = _scripted([_final("Use 300 mm.", [{"value": "300", "unit": "mm", "source": "engineer, turn 2"}])])
+    assert _converse(workspace, folder, "Which depth?", quoted).note == ""  # his statement is what is quoted
