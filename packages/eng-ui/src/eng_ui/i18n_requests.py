@@ -17,6 +17,8 @@ TEXTS: dict[str, str] = {
     "Column layouts": "تسليح الأعمدة",
     "Column proposals": "مقاطع الأعمدة المقترحة",
     "Footing cases and early dimensions": "حالات التحميل للقواعد والأبعاد الأولية",
+    "Service Cases": "حالات الخدمة",
+    "Factored Cases": "الحالات المصعّدة",
     "Change set": "مجموعة التغييرات",
     # approvals (`ctx.approve` titles)
     "Revit column update": "تحديث أعمدة Revit",
