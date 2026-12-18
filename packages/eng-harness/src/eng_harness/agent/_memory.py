@@ -11,10 +11,11 @@ Units: times are UTC ISO 8601. Errors: none raised; an unreadable memory file is
 import json
 import os
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
+from eng_harness.agent._errors import MemoryRefusedError
 from eng_harness.agent._readers import ENG_DIR
 
 KEEP_TURNS = 12
@@ -24,11 +25,28 @@ _VERSION = 1
 
 @dataclass(frozen=True)
 class Quoted:
-    """An exact quote from the engineer's message, with the turn and time it was said."""
+    """An exact quote from the engineer's message, with the turn and time it was said.
+
+    `state` is `current`, `superseded` (he corrected it; the correction is a later quote) or `forgotten` (he asked it
+    be forgotten); nothing is deleted. `correction` is N for his N-th correction made on the project's memory page,
+    0 for a quote from a conversation turn.
+    """
 
     text: str
     turn: int
     at: str
+    state: str = "current"
+    correction: int = 0
+
+    @property
+    def source(self) -> str:
+        """The source a reply names for this quote."""
+        return f"engineer, correction {self.correction}" if self.correction else f"engineer, turn {self.turn}"
+
+
+def current(quotes: tuple[Quoted, ...]) -> tuple[Quoted, ...]:
+    """The quotes that still stand (neither superseded nor forgotten)."""
+    return tuple(q for q in quotes if q.state == "current")
 
 
 @dataclass(frozen=True)
@@ -123,3 +141,38 @@ def _cut(text: str) -> str:
 
 def now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def correct_fact(folder: Path, old: str, new: str, *, at: str) -> ProjectMemory:
+    """Record the engineer's correction of a stated fact: the old quote is kept, marked superseded, and his new words
+    are a new quote (`engineer, correction N`). Raises `MemoryRefusedError` for no such current fact or empty words."""
+    memory = load_memory(folder)
+    words = new.strip()
+    if not words:
+        raise MemoryRefusedError("write the corrected fact")
+    index = _current_index(memory.facts, old)
+    number = 1 + max((q.correction for q in memory.facts), default=0)
+    facts = list(memory.facts)
+    facts[index] = replace(facts[index], state="superseded")
+    facts.append(Quoted(words, memory.next_turn - 1, at, correction=number))
+    updated = replace(memory, facts=tuple(facts))
+    save_memory(folder, updated)
+    return updated
+
+
+def forget_fact(folder: Path, text: str) -> ProjectMemory:
+    """Mark a stated fact forgotten at the engineer's request; it is kept, never deleted, and no longer used."""
+    memory = load_memory(folder)
+    index = _current_index(memory.facts, text)
+    facts = list(memory.facts)
+    facts[index] = replace(facts[index], state="forgotten")
+    updated = replace(memory, facts=tuple(facts))
+    save_memory(folder, updated)
+    return updated
+
+
+def _current_index(quotes: tuple[Quoted, ...], text: str) -> int:
+    for index, quote in enumerate(quotes):
+        if quote.state == "current" and quote.text == text:
+            return index
+    raise MemoryRefusedError("no current fact with these words: it may have been corrected or forgotten already")
