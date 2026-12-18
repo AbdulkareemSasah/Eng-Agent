@@ -1,25 +1,27 @@
 """A fake-server workspace for a shipped workflow, ready for `eng_ui.harness_link.LinkedGateway` (lane 7, lane 22).
 
 `fake_workspace` publishes the wiring of the lane 7 browser walks (walk2/walk3 for `model_edit_cycle`, walk4 for
-`column_design`): it writes a workspace whose `harness.toml` runs the workflow's server as the harness's own
-synthetic fake process (`tests/fakes/sasaah_csi/server.py` resp. `tests/fakes/etabs_mcp/server.py`), seeds the
-fake's control file and a synthetic model file, and hands back everything the gateway needs besides the folder
-itself: the `CliDeps` whose `port_builder` wires the production adapters with the test inspector that accepts the
-fake's reported host (a `harness.toml` alone is not enough: the fake reports the engine's own process as the host,
-which only the test inspector accepts), the `run_input` naming the model with `visible_host` off, and the
-synthetic design basis (values as screen text, sections confirmed) to pass to `start_run`. No host program is
-started: the "host" is the engine process itself, as the fakes report it.
+`column_design`) and of lane 18's isolated-footing walk (`fakes.footing_walk`): it writes a workspace whose
+`harness.toml` runs the workflow's server as the harness's own synthetic fake process
+(`tests/fakes/sasaah_csi/server.py` resp. `tests/fakes/etabs_mcp/server.py`), seeds the fake's control file and a
+synthetic model file, and hands back everything the gateway needs besides the folder itself: the `CliDeps` whose
+`port_builder` wires the production adapters with the test inspector that accepts the fake's reported host (a
+`harness.toml` alone is not enough: the fake reports the engine's own process as the host, which only the test
+inspector accepts), the `run_input` naming the model with `visible_host` off, and the synthetic design basis
+(values as screen text, sections confirmed) to pass to `start_run`. No host program is started: the "host" is the
+engine process itself, as the fakes report it.
 
 Import it from eng-harness tests as `fakes.workspaces`. Eng-ui's harness tests cannot reach `tests/fakes` on
 `sys.path` by default (only eng-harness's own pytest config puts `tests` there), so they add this package's
 `tests` folder to `sys.path` first (see `packages/eng-ui/tests/test_harness_runs.py`); the launchers did the same.
 
-Every value seeded here is synthetic test data, as in the stands it is copied from (`workflow/edit_cycle` and
-`workflow/column_design` conftests); re-calling `fake_workspace` on a folder re-seeds its control file.
+Every value seeded here is synthetic test data, as in the stands it is copied from (`workflow/edit_cycle`,
+`workflow/column_design` and `workflow/footing` conftests); re-calling `fake_workspace` on a folder re-seeds its
+control file.
 
-Units: none. Errors: `ValueError` for a workflow with no fake workspace (only `model_edit_cycle` and
-`column_design` have one) or an unsupported `lang`; the harness's config errors when the written `harness.toml`
-does not load.
+Units: none. Errors: `ValueError` for a workflow with no fake workspace (only `model_edit_cycle`,
+`column_design` and `isolated_footing_design` have one) or an unsupported `lang`; the harness's config errors
+when the written `harness.toml` does not load.
 """
 
 import hashlib
@@ -35,17 +37,22 @@ from typing import Any
 from eng_contract.ids import Clock, IdSource
 from eng_contract.store import ResultStore, Workspace
 from workflow.adapters.test_etabs_session_ops import COMMIT
+from workflow.adapters.test_multi_section_ports import _inspector as _combined_inspector
 from workflow.adapters.test_readback import _seeded
 from workflow.column_design.conftest import MODEL_KEY
 from workflow.column_design.conftest import _seed as _column_seed
 from workflow.edit_cycle.conftest import VALUES
+from workflow.footing.conftest import BASIS_VALUES as _FOOTING_BASIS_VALUES
+from workflow.footing.conftest import WORKFLOW_BASIS as _FOOTING_WORKFLOW_BASIS
 
 from eng_harness.adapters import build_ports
 from eng_harness.adapters.csi import csi_allowlist
 from eng_harness.cli import CliDeps
+from eng_harness.ports import RunClass
 from eng_harness.runs import HarnessConfig, load_config
 from eng_harness.servers import servers_config
 from eng_harness.servers._platform import platform_inspector, platform_launcher
+from fakes import footing_walk
 from fakes.sasaah_csi.wiring import Inspector
 
 __all__ = ["FakeWorkspace", "fake_workspace"]
@@ -81,6 +88,8 @@ class FakeWorkspace:
     confirmed: tuple[str, ...]
     lang: str = "ar"
     template: str = "blank@0.1.0"
+    safe_control: Path | None = None
+    safe_model_file: Path | None = None
 
 
 def _run_input(_workflow_id: str, model: str) -> dict[str, Any]:
@@ -351,12 +360,117 @@ install_dirs = []
     )
 
 
+def _footing_calc_factory(
+    config: HarnessConfig, workspace: Workspace, store: ResultStore, run_class: RunClass, clock: Clock, ids: IdSource
+) -> Any:
+    """The footing stand's calc port (lane 18's walk): the shipped calcs plus the ACI pack through `CodePackRoute`,
+    which the production calc factory does not carry yet."""
+    del config, workspace
+    from structural_codes.pack import Registry as PackRegistry
+
+    from eng_harness._calc._approvals import ApprovalsFile
+    from eng_harness._calc._code_packs import FOOTING_CHECK_IDS, CodePackRoute
+    from eng_harness._calc._port import CalcSettings, HarnessCalcPort
+    from eng_harness.calcs import REGISTRY
+    from eng_harness.calcs.footing.layout import BASIS_FIELDS as LAYOUT_FIELDS
+    from eng_harness.calcs.footing.plan_size import BASIS_FIELDS as PLAN_FIELDS
+    from eng_harness.calcs.footing.resize import BASIS_FIELDS as RESIZE_FIELDS
+    from eng_harness.calcs.footing.schedule import BASIS_FIELDS as SCHEDULE_FIELDS
+
+    route = CodePackRoute(
+        PackRegistry.discover(),
+        store,
+        max_items=10_000,
+        run_class=run_class,
+        clock=clock,
+        ids=ids,
+        allowed=frozenset(FOOTING_CHECK_IDS),
+    )
+    return HarnessCalcPort(
+        REGISTRY,
+        ApprovalsFile.model_validate({"schema": 1, "approvals": [], "withdrawn": []}),
+        store,
+        CalcSettings(max_items=10_000),
+        run_class,
+        clock,
+        ids,
+        basis_fields={
+            "harness.footing_plan_size": PLAN_FIELDS,
+            "harness.footing_layout": LAYOUT_FIELDS,
+            "harness.footing_resize": RESIZE_FIELDS,
+            "harness.footing_schedule": SCHEDULE_FIELDS,
+        },
+        code_packs=route,
+    )
+
+
+def _footing_workspace(workflow: str, root: Path, lang: str) -> FakeWorkspace:
+    """`isolated_footing_design` over the etabs-mcp and safe-mcp fake processes, as lane 18's footing walk lays
+    them out (`fakes.footing_walk.write`): the workspace holds `harness.toml` and both seeded controls, the
+    project folder beside it (`root/project`) holds `tower.EDB` and `footing.FDB`."""
+    project = root / "project"
+    footing_walk.write(root, project)
+    control = root / footing_walk.ETABS_CONTROL_NAME
+    safe_control = root / footing_walk.SAFE_CONTROL_NAME
+    model = project / footing_walk.TOWER_NAME
+    safe_model = project / footing_walk.SAFE_MODEL_NAME
+
+    def port_builder(
+        config: HarnessConfig, workspace: Workspace, store: ResultStore, run_folder: Callable[[], Path],
+        clock: Clock, ids: IdSource, *, files: Mapping[str, Path], visible: bool,
+    ) -> Any:  # fmt: skip
+        servers = servers_config(
+            {
+                "servers": config.servers,
+                "cli_tools": config.cli_tools,
+                "host_programs": config.host_programs,
+                "model_servers": config.model_servers,
+            }
+        )
+        return build_ports(
+            servers,
+            workspace,
+            store,
+            run_folder(),
+            clock,
+            ids,
+            inspector=_combined_inspector(safe_control),
+            launcher=platform_launcher(platform_inspector()),
+            lock_dir=workspace.root / "host-locks",
+            files=files,
+            visible=visible,
+        )
+
+    def run_input(_workflow_id: str, model_file: str) -> dict[str, Any]:
+        """The footing input: the ETABS model named by the caller and the walk's SAFE model; the workflow has no
+        `visible_host` field, so none is sent."""
+        return {"model": model_file, "safe_model": str(safe_model)}
+
+    values = {**_FOOTING_BASIS_VALUES, **_FOOTING_WORKFLOW_BASIS, "safe.cross_check": ("loads_and_analysis", None)}
+    basis, confirmed = _basis(values)
+    return FakeWorkspace(
+        workflow=workflow,
+        root=root,
+        environ={"ENG_WORKSPACE": str(root)},
+        services=CliDeps(port_builder=port_builder, calc_port_factory=_footing_calc_factory),
+        run_input=run_input,
+        model_file=model,
+        control=control,
+        basis=basis,
+        confirmed=confirmed,
+        lang=lang,
+        safe_control=safe_control,
+        safe_model_file=safe_model,
+    )
+
+
 def fake_workspace(workflow: str, root: Path, *, lang: str = "ar") -> FakeWorkspace:
     """Write the fake workspace of `workflow` into `root` (created if needed) and hand back its `FakeWorkspace`.
 
-    `model_edit_cycle` runs over the sasaah-csi-mcp fake, `column_design` over the etabs-mcp process fake; no
-    other shipped workflow has a server-process fake. `lang` ("ar" by default) is the interface language the
-    caller walks the run in; it is kept on the result for the caller's screens and changes nothing here.
+    `model_edit_cycle` runs over the sasaah-csi-mcp fake, `column_design` over the etabs-mcp process fake and
+    `isolated_footing_design` over the etabs-mcp and safe-mcp process fakes of `fakes.footing_walk`; no other
+    shipped workflow has a server-process fake. `lang` ("ar" by default) is the interface language the caller
+    walks the run in; it is kept on the result for the caller's screens and changes nothing here.
 
     Raises:
         ValueError: `workflow` has no fake workspace, or `lang` is neither "ar" nor "en".
@@ -368,6 +482,9 @@ def fake_workspace(workflow: str, root: Path, *, lang: str = "ar") -> FakeWorksp
         return _csi_workspace(workflow, root, lang)
     if workflow == "column_design":
         return _etabs_workspace(workflow, root, lang)
+    if workflow == "isolated_footing_design":
+        return _footing_workspace(workflow, root, lang)
     raise ValueError(
-        f"no fake workspace for workflow {workflow!r}: only 'model_edit_cycle' and 'column_design' run over a fake"
+        "no fake workspace for workflow "
+        f"{workflow!r}: only 'model_edit_cycle', 'column_design' and 'isolated_footing_design' run over a fake"
     )
