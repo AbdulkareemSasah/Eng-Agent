@@ -323,13 +323,13 @@ def _proposal(
         "second_model_file": answers.get("second_model_file", ""),
         "from_run": answers.get("from_run", ""),
         "basis": answers.get("basis", ""),
-        "mode": answers.get("mode", "" if "mode" in asked else _TRIAL),
+        "mode": answers.get("mode", "" if "mode" in asked or not _copy_allowed(flows, workflow) else _TRIAL),
     }
     questions = tuple(
         ProposedQuestion(
             key=key,
             prompt=prompts.get(key, ""),
-            suggestions=_suggestions(key, flows, files, last, said, arabic, designs),
+            suggestions=_suggestions(key, flows, files, last, said, arabic, designs, workflow),
             answer=settled[key],
         )
         for key in (*KEYS[:2], *extra, *KEYS[2:])
@@ -352,6 +352,7 @@ def _suggestions(
     said: _Proposed | None,
     arabic: bool,
     designs: Sequence[AcceptedDesign] = (),
+    workflow: str = "",
 ) -> tuple[ProposedSuggestion, ...]:
     found: list[ProposedSuggestion] = []
     if key == "workflow":
@@ -378,14 +379,24 @@ def _suggestions(
         if last is not None and last.basis:
             found.append(ProposedSuggestion("last", "قيم آخر تشغيل" if arabic else "The last run's values", "last run"))
         found.append(ProposedSuggestion("template", "قيم القالب" if arabic else "The template's defaults", "template"))
-    else:
-        found.append(ProposedSuggestion(_TRIAL, "تجريبي على نسخة" if arabic else "Trial on a copy", "default"))
-        if last is not None and last.mode == _PRODUCTION:
-            found.append(ProposedSuggestion(_PRODUCTION, "تشغيل فعلي" if arabic else "Production", "last run"))
+    else:  # only the modes the workflow allows: a workflow that writes only after approval offers no copy
+        production = ProposedSuggestion(_PRODUCTION, "تشغيل فعلي" if arabic else "Production", "default")
+        if not _copy_allowed(flows, workflow):
+            found.append(production)
+        else:
+            found.append(ProposedSuggestion(_TRIAL, "تجريبي على نسخة" if arabic else "Trial on a copy", "default"))
+            if last is not None and last.mode == _PRODUCTION:
+                found.append(ProposedSuggestion(_PRODUCTION, production.label, "last run"))
     unique: dict[str, ProposedSuggestion] = {}
     for suggestion in found:
         unique.setdefault(suggestion.value, suggestion)
     return tuple(unique.values())
+
+
+def _copy_allowed(flows: Sequence[WorkflowListing], name: str) -> bool:
+    """Whether the workflow may run on a copy (`work_on_copy`); an unknown workflow or one with no limit may."""
+    flow = next((f for f in flows if f.name == name), None)
+    return flow is None or not flow.allowed_modes or "work_on_copy" in flow.allowed_modes
 
 
 def _is_revit(path: str) -> bool:

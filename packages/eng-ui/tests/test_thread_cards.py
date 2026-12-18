@@ -72,6 +72,26 @@ async def test_the_whole_reply_says_what_it_runs_first(gateway: DemoGateway) -> 
         await user.should_see(marker=f"thread-checks-{run_id}-0")
 
 
+async def test_the_reply_appears_when_a_just_started_runs_detail_first_reads(
+    gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 18 walk: the thread drew no reply card at all when the first draw found no detail (a just-started
+    run's journal not yet readable) and never drew one after; the reply must appear once the detail reads."""
+    from eng_ui.screens import thread_cards
+
+    run_id = "run-demo-1"
+    real_run = gateway.run
+    ready = {"value": False}
+    monkeypatch.setattr(gateway, "run", lambda rid: real_run(rid) if ready["value"] else None)
+    monkeypatch.setattr(thread_cards, "_RETRY_S", 0.2)  # build/v1's reply re-reads on a timer; keep the test short
+    ctx = UiContext(gateway=gateway, lang="en")
+    async with user_simulation(root=lambda: run_reply(ctx, run_id)) as user:
+        await user.open("/")
+        await user.should_not_see(marker=f"reply-{run_id}", retries=1)
+        ready["value"] = True
+        await user.should_see(marker=f"reply-{run_id}", retries=40)
+
+
 async def test_the_intro_names_the_workflow_in_the_interfaces_language(gateway: DemoGateway) -> None:
     detail = gateway.run("run-demo-1")
     assert detail is not None
@@ -305,6 +325,36 @@ async def test_one_string_given_as_title_reason_and_label_is_said_once(gateway: 
         texts = [e.text for e in card.descendants() if isinstance(e, ui.label)]
         assert texts.count(said) == 1
         await user.should_see(marker="ask-inp-turn-turn-accept")  # the choice itself is still offered
+
+
+async def test_the_footing_ask_card_speaks_arabic_on_an_arabic_page(gateway: DemoGateway) -> None:
+    """Lane 18 walk: the footing cases card's title, field labels and accept/reject choices came from the
+    harness in English on the Arabic page; the card shows the interface's words for the strings it knows."""
+    from eng_ui.gateway import FieldKind, InputField, InputRequestView
+    from eng_ui.screens.ask import ask_inline
+
+    view = InputRequestView(
+        request_id="inp-footing", run_id="run-x", title="Footing cases and early dimensions", reason="",
+        fields=(
+            InputField(name="service_cases", label="Service Cases"),
+            InputField(name="factored_cases", label="Factored Cases"),
+            InputField(name="verdict", label="Review", choices=("accept", "reject"), kind=FieldKind.CHOICE),
+        ),
+    )  # fmt: skip
+    ctx = UiContext(gateway=gateway, lang="ar")
+    async with user_simulation(root=lambda: ask_inline(ctx, view, lambda: None)) as user:
+        await user.open("/")
+        await user.should_see(marker="ask-inp-footing")
+        card = user.find(marker="ask-inp-footing").elements.pop()
+        texts = [e.text for e in card.descendants() if isinstance(e, ui.label)]
+        assert "حالات القواعد والأبعاد الأولية" in texts
+        assert "حالات الخدمة" in texts
+        assert "حالات الأحمال المضاعفة" in texts
+        assert "قبول" in texts
+        assert "رفض" in texts
+        assert "Footing cases and early dimensions" not in texts
+        assert "Service Cases" not in texts
+        assert "Factored Cases" not in texts
 
 
 async def test_a_name_changed_on_a_card_is_saved_to_the_profile(gateway: DemoGateway) -> None:

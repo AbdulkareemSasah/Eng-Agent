@@ -69,6 +69,8 @@ def test_the_proposal_asks_for_the_revit_file_and_the_design_only_for_the_revit_
         ("run_newer", "تصميم الأعمدة · 2026-12-17", "last run"),
         ("run_older", "تصميم الأعمدة", "last run"),
     ]
+    assert asked["mode"].answer == ""  # asked: the update writes only after approval, never on a copy
+    assert [m.value for m in asked["mode"].suggestions] == ["production"]
     other = runs.propose_run_setup(
         services, HarnessConfig(), workspace, "design", {"workflow": "column_design"}, model=lambda: "no model",
         project_folder=project,
@@ -177,3 +179,9 @@ def test_the_revit_update_input_says_what_is_missing(
     with pytest.raises(runs.RunRefusedError, match=said):
         runs.revit_update_input(workspace, store, etabs, revit, run)
     assert runs.accepted_column_designs(workspace, store) == []
+
+
+def test_a_mode_the_workflow_does_not_allow_is_refused_before_any_run() -> None:
+    request = runs.StartRequest(workflow=FLOW, mode=PermissionMode.WORK_ON_COPY, run_class=RunClass.TRIAL)
+    with pytest.raises(runs.RunRefusedError, match="runs only in mode approve_each_write"):
+        runs.plan_start(runs.production_services(), HarnessConfig(), request, "run_" + "0" * 26)

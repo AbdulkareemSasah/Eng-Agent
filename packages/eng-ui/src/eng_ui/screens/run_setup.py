@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from nicegui import ui
+from nicegui import run, ui
 from nicegui.elements.mixins.value_element import ValueElement
 
 from eng_ui.context import UiContext
@@ -29,6 +29,7 @@ from eng_ui.i18n_requests import shown
 from eng_ui.projects import FileKind
 from eng_ui.screens._common import (
     badge,
+    basis_label,
     button,
     card,
     clickable,
@@ -88,7 +89,7 @@ def _basis(
             for v in sec.values:
                 with ui.row().classes("w-full items-center no-wrap gap-3").mark(f"value-{v.name}"):
                     with ui.column().classes("gap-0 col"):
-                        ui.label(shown(v.label, ctx.lang)).classes("eng-body")
+                        ui.label(basis_label(ctx, v.name, shown(v.label, ctx.lang))).classes("eng-body")
                         if v.minimum is not None:
                             ui.label(ctx.tr("input.min", v=f"{v.minimum:g}")).classes("eng-small eng-subtle")
                     badge(ctx.tr(f"source.{v.source}"), _SOURCE_STATE.get(v.source, "idle"))
@@ -284,13 +285,16 @@ def run_setup(ctx: UiContext) -> None:
                 [sid for sid, box in confirmed.items() if box.value],
             )
 
-        def start() -> None:
+        async def start() -> None:  # off the event loop: the harness waits until the run's journal can be read
+            holder["start"].disable()
             try:
-                run_id = gw.start_run(*chosen_start())
+                run_id = await run.io_bound(gw.start_run, *chosen_start())
             except GatewayError as exc:
                 notify_error(str(exc))
+                holder["start"].enable()
                 return
-            ui.navigate.to(f"/runs/{run_id}")
+            if run_id is not None:  # None only while the app shuts down
+                ui.navigate.to(f"/runs/{run_id}")
 
         def refusal() -> str:
             try:

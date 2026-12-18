@@ -11,6 +11,7 @@ project folder, or the model's pick among those; the engineer confirms by clicki
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable, Sequence
 from functools import partial
 from pathlib import Path
@@ -29,13 +30,14 @@ from eng_ui.gateway import (
     BasisValue,
     GatewayError,
     PermissionMode,
+    RunDetail,
     RunProposal,
     RunState,
     SetupQuestion,
     WorkflowOption,
 )
 from eng_ui.i18n_requests import shown
-from eng_ui.screens._common import button, go, is_not_linked, note, notify_error
+from eng_ui.screens._common import basis_label, button, go, is_not_linked, note, notify_error
 from eng_ui.screens.home import project_notes
 from eng_ui.screens.thread_cards import agent_reply, reply_from_parts, reply_parts, run_key, run_reply
 
@@ -75,7 +77,9 @@ def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
             return
         _messages(ctx, current, changed)
         if current.run_id:
-            drawn = _safe(partial(ctx.gateway.run, current.run_id))  # one quick journal read per draw, not per tick
+            # the run as the prefetch read it off the event loop (a journal read takes seconds on a busy machine);
+            # read here only when no prefetch ran (the page's first draw)
+            drawn = _RUN_READ.pop(current.run_id, None) or _safe(partial(ctx.gateway.run, current.run_id))
             if drawn is not None:
                 last_seen["run"] = run_key(drawn)
             _run(ctx, current, changed)
@@ -109,6 +113,21 @@ def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
             changed()  # the draw records the key it drew
 
     ui.timer(POLL_S, poll)
+    _redraw_on_reconnect(changed)
+
+
+def _redraw_on_reconnect(changed: Callable[[], object]) -> None:
+    """After the page's connection dropped and came back, the thread is drawn anew: on reconnect NiceGUI may replay
+    an older update after a newer one (walk: the run's reply drawn during the drop, then wiped by the replayed
+    empty container), so the thread must not rely on what the page kept."""
+    connects = {"n": 0}
+
+    def connected() -> None:
+        connects["n"] += 1
+        if connects["n"] > 1:  # not the first connection: a reconnect
+            ui.timer(0.2, changed, once=True)
+
+    ui.context.client.on_connect(connected)
 
 
 # ---- pieces --------------------------------------------------------------------------------------------------------
@@ -209,6 +228,7 @@ def _setup(ctx: UiContext, conv: Conversation, refresh: Callable[[], object]) ->
     proposal = _proposal(ctx, conv)
     if proposal is None:
         return
+    conv = ctx.conversations.get(conv.conversation_id) or conv  # settled answers were just recorded on it
     agent_spoke = any(m.role == "app" for m in conv.messages)  # its reply already says why no model read it
     if proposal.understood:
         ui.label(proposal.understood).classes("eng-body").props('dir="auto"').mark("conv-understood")
@@ -239,6 +259,8 @@ def _question(ctx: UiContext, conv: Conversation, q: SetupQuestion, refresh: Cal
                 with chip, ui.column().classes("gap-0 items-start"):
                     ui.label(_suggestion_label(ctx, q.key, s.value, s.label)).classes("eng-body").props('dir="auto"')
                     ui.label(ctx.tr(f"conv.src.{s.source}")).classes("eng-small eng-muted")
+        if q.key == "from_run" and not q.suggestions:  # nothing to update from yet: say what comes first
+            ui.label(ctx.tr("conv.no_designs")).classes("eng-small eng-muted").mark("conv-no-designs")
         if q.key in ("model_file", "second_model_file"):
             if not q.suggestions:
                 ui.label(ctx.tr("conv.no_files")).classes("eng-small eng-muted")
@@ -289,8 +311,11 @@ def _summary(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh:
     lines = (
         ("workflow", _workflow_title(ctx, wf) if wf is not None else proposal.workflow_id),
         ("model_file", Path(a.get("model_file", "")).name or a.get("model_file", "")),
-        *((key, Path(a.get(key, "")).name if key == "second_model_file" else a.get(key, "")) for key in extra),
-        ("basis", _suggestion_label(ctx, "basis", a.get("basis", ""), a.get("basis", ""))),
+        *(
+            (key, Path(a.get(key, "")).name if key == "second_model_file" else _run_label(ctx, a.get(key, "")))
+            for key in extra
+        ),
+        ("basis", _basis_label(ctx, proposal, a.get("basis", ""))),
         ("mode", _suggestion_label(ctx, "mode", a.get("mode", ""), a.get("mode", ""))),
     )
     with ui.column().classes("eng-question w-full gap-1").mark("conv-summary"):
@@ -323,7 +348,10 @@ def _summary(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh:
         for missing in missing_values:  # asked each run: typed by the engineer, or the last run's value on a click
             with ui.row().classes("w-full items-center no-wrap gap-2"):
                 box = (
-                    ui.input(shown(missing.label, ctx.lang) + (f" ({missing.unit})" if missing.unit else ""))
+                    ui.input(
+                        basis_label(ctx, missing.name, shown(missing.label, ctx.lang))
+                        + (f" ({missing.unit})" if missing.unit else "")
+                    )
                     .props("outlined dense")
                     .classes("col")
                     .mark(f"conv-value-{missing.name}")
@@ -349,11 +377,12 @@ def _summary(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh:
                     with chip:
                         ui.label(ctx.tr("conv.suggested_last", v=suggested[missing.name])).classes("eng-small")
         refusal = _refusal(ctx, conv, proposal)
-        if refusal:
-            note(shown(refusal, ctx.lang), kind="warn").mark("conv-refusal")
+        if refusal:  # values still asked above: say so plainly, with the missing fields in the interface's words
+            words = f"{ctx.tr('conv.fill_values')} {refusal}" if missing_values else shown(refusal, ctx.lang)
+            note(words, kind="warn").mark("conv-refusal")
         with ui.row().classes("items-center gap-3 q-mt-sm"):
             start = button(ctx.tr("conv.start"), kind="primary", icon="play_arrow").mark("conv-start")
-            start.on_click(lambda: _start(ctx, conv, proposal, refresh))
+            start.on_click(functools.partial(_start, ctx, conv, proposal, refresh, start))
             if refusal:
                 start.disable()
             ui.link(ctx.tr("conv.advanced"), "/runs/new").classes("eng-small").mark("conv-advanced")
@@ -399,7 +428,7 @@ def _refusal(ctx: UiContext, conv: Conversation, proposal: RunProposal) -> str:
         return ""
     basis, confirmed = args
     try:
-        return ctx.gateway.start_refusal(
+        message = ctx.gateway.start_refusal(
             proposal.workflow_id,
             proposal.template_id,
             conv.answers.get("model_file", ""),
@@ -409,7 +438,39 @@ def _refusal(ctx: UiContext, conv: Conversation, proposal: RunProposal) -> str:
             inputs=_inputs(conv, proposal),
         )
     except GatewayError as exc:
-        return str(exc)
+        message = str(exc)
+    return _refusal_words(ctx, message)
+
+
+_MISSING_BASIS_PREFIX = "missing required basis fields:"
+
+
+def _refusal_words(ctx: UiContext, message: str) -> str:
+    """The harness refusal in the interface's words: its missing-basis list names fields by path, which the
+    summary already shows labelled above, so say it in those labels instead of the raw sentence."""
+    if not message.startswith(_MISSING_BASIS_PREFIX):
+        return message
+    names = [p.strip() for p in message.removeprefix(_MISSING_BASIS_PREFIX).split(",") if p.strip()]
+    if not names:
+        return message
+    return ctx.tr("conv.refusal_missing_basis", v=", ".join(basis_label(ctx, name, name) for name in names))
+
+
+def _basis_label(ctx: UiContext, proposal: RunProposal, basis: str) -> str:
+    """The basis line: a workflow with no template takes only the values the engineer enters, not template defaults."""
+    if basis == "template" and not proposal.template_id:
+        return ctx.tr("conv.basis.entered")
+    return _suggestion_label(ctx, "basis", basis, basis)
+
+
+def _run_label(ctx: UiContext, run_id: str) -> str:
+    """An earlier run as the engineer knows it: its workflow title and start date; the id when it cannot be read."""
+    detail = _safe(lambda: ctx.gateway.run(run_id)) if run_id else None
+    if detail is None:
+        return run_id
+    summary = detail.summary
+    title = (summary.title_ar if ctx.lang == "ar" and summary.title_ar else summary.title_en) or summary.title
+    return f"{title} · {summary.started_at:%Y-%m-%d}"
 
 
 def _inputs(conv: Conversation, proposal: RunProposal) -> dict[str, str]:
@@ -417,24 +478,35 @@ def _inputs(conv: Conversation, proposal: RunProposal) -> dict[str, str]:
     return {k: conv.answers[k] for k in WORKFLOW_SETUP_KEYS.get(proposal.workflow_id, ()) if conv.answers.get(k)}
 
 
-def _start(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh: Callable[[], object]) -> None:
+async def _start(
+    ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh: Callable[[], object], start: ui.button
+) -> None:
+    """Start the run off the event loop: the harness waits until the run's journal can be read (seconds on a busy
+    machine), and a loop held that long drops the page's connection, which then loses the reply drawn meanwhile."""
     args = _start_args(ctx, conv, proposal)
     mode = _mode(conv)
     if args is None or mode is None:
         return
     basis, confirmed = args
+    start.disable()  # one run per click: a second click while the first starts is not a second run
     try:
-        run_id = ctx.gateway.start_run(
-            proposal.workflow_id,
-            proposal.template_id,
-            conv.answers.get("model_file", ""),
-            mode,
-            basis,
-            confirmed,
-            inputs=_inputs(conv, proposal),
+        run_id = await run.io_bound(
+            functools.partial(
+                ctx.gateway.start_run,
+                proposal.workflow_id,
+                proposal.template_id,
+                conv.answers.get("model_file", ""),
+                mode,
+                basis,
+                confirmed,
+                inputs=_inputs(conv, proposal),
+            )
         )
     except GatewayError as exc:
         notify_error(str(exc))
+        start.enable()
+        return
+    if run_id is None:  # the app is closing
         return
     ctx.conversations.set_run(conv.conversation_id, run_id)
     ctx.conversations.add_message(conv.conversation_id, "app", ctx.tr("conv.started"))
@@ -559,6 +631,7 @@ if (!window.engDropReady) {
 _log = applog.logger("conversation")
 
 ProposalKey = tuple[str, str, tuple[tuple[str, str], ...]]
+_RUN_READ: dict[str, RunDetail] = {}  # a run as the last prefetch read it, taken by the draw that follows
 _PROPOSALS: dict[ProposalKey, RunProposal] = {}  # what a message and its answers still need, kept per answer set
 
 
@@ -568,14 +641,20 @@ def _proposal_key(conv: Conversation) -> ProposalKey:
 
 def _proposal(ctx: UiContext, conv: Conversation) -> RunProposal | None:
     """The run setup proposal for this message and these answers: read once (it may call the language model), then
-    kept, so a redraw never asks the model again."""
+    kept, so a redraw never asks the model again. Answers the proposal itself settled (the model read the
+    message, or a default) are recorded on the conversation, so the summary and Start read the same answers
+    the questions were settled from; an answer the engineer already gave (or cleared) is kept as it is."""
     key = _proposal_key(conv)
     if key not in _PROPOSALS:
         found = _safe(lambda: ctx.gateway.propose_run(conv.request, _setup_answers(conv)))
         if found is None:
             return None
         _PROPOSALS[key] = found
-    return _PROPOSALS[key]
+    proposal = _PROPOSALS[key]
+    for setup_key, value in proposal.settled.items():
+        if setup_key not in conv.answers and value:
+            ctx.conversations.answer(conv.conversation_id, setup_key, value)
+    return proposal
 
 
 def _prefetch(ctx: UiContext, conversation_id: str) -> None:
@@ -586,6 +665,9 @@ def _prefetch(ctx: UiContext, conversation_id: str) -> None:
         return
     try:
         if conv.run_id:
+            detail = ctx.gateway.run(conv.run_id)
+            if detail is not None:
+                _RUN_READ[conv.run_id] = detail
             ctx.gateway.run_summary(conv.run_id, ctx.lang)
         elif conv.setup and _proposal_key(conv) not in _PROPOSALS:
             _PROPOSALS[_proposal_key(conv)] = ctx.gateway.propose_run(conv.request, _setup_answers(conv))
@@ -603,7 +685,12 @@ def settle(
     async def later() -> None:
         try:
             if work is not None:
-                await run.io_bound(work)
+                try:
+                    await run.io_bound(work)
+                except Exception as exc:  # said in the thread: a sentence must never vanish without a reply
+                    _log.exception("the work before a redraw of conversation %s failed", conversation_id)
+                    detail = f" ({exc})" if isinstance(exc, GatewayError) and str(exc) else ""
+                    ctx.conversations.add_message(conversation_id, "app", ctx.tr("conv.turn_failed") + detail)
             await run.io_bound(_prefetch, ctx, conversation_id)
         except Exception:  # the slow part failed: the thread still redraws (after Start, the run's reply appears)
             _log.exception("the work before a redraw of conversation %s failed", conversation_id)
@@ -624,6 +711,11 @@ def _agent_turn(ctx: UiContext, conversation_id: str, text: str, open_models: Se
     except GatewayError as exc:
         if not is_not_linked(exc):
             ctx.conversations.add_message(conversation_id, "app", str(exc))
+        ctx.conversations.set_setup(conversation_id)
+        return
+    except Exception as exc:  # a fault behind the gateway: said in the thread and logged, never a silent stop
+        _log.exception("the agent turn of conversation %s failed: %r", conversation_id, exc)
+        ctx.conversations.add_message(conversation_id, "app", ctx.tr("conv.turn_failed"))
         ctx.conversations.set_setup(conversation_id)
         return
     ctx.conversations.add_message(conversation_id, "app", reply_text(ctx, reply), reply_parts(reply))

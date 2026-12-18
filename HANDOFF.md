@@ -130,6 +130,15 @@ Notes:
    0008), Revit adapter R.T1 to R.T15 (plan 0011), SAP2000 adapter A.T1 to A.T7 (plan 0012), column workflow G.T1 to
    G.T15 (plan 0013), IDEA adapter H.T1 to H.T9 (plan 0014).
 
+### Decided for v1, owner may change
+
+- (c) A reopen/restore reading that agrees on identity, fingerprint and file hash but not revision is no
+  `model_differs`, and a restore journals that reading as its baseline (lane 7r).
+- A2 When a restore cuts a design step, the fold also reruns its preceding sibling analysis step at its own path,
+  and a rerun step reached with new arguments is no replay divergence (lane 7r).
+- (a) The column crash matrix expects discarded-and-rerun writes and reopen-relative revisions on restored cuts
+  only; every other cut keeps exactly-once (lane 7r).
+
 ## 5. Open items that need a person
 
 - PR #253 (B-220, providers T1) is superseded: its branch history holds a secret-like test literal (commit aa6b855) that
@@ -169,6 +178,10 @@ Notes:
 - Provider model version (decided for v1 by lane 15; the owner may reverse it): the harness needs a non-empty
   `model_version`, and the providers' model lists give no version apart from the id, so a provider saved from a preset
   or with the field left empty records the model id as its version; a created date is never written as a version.
+- Slow reads off the window's event loop (decided for v1 by lane 24; the owner may change it): Start, the bell's poll,
+  the side bar's runs and the thread's run read go through worker threads, and a project lists its runs by folder
+  without verifying each journal; the side bar and the bell fill a moment after a page opens. A loop held for seconds
+  dropped the page's connection, and NiceGUI's replay on reconnect then wiped the run's reply (column walk, 2026-12-18).
 - Not run in the build container, owner items: `uv audit --locked` (api.osv.dev is outside AGENTS.md section 9) and the
   Windows CI job; every live host step in LOCAL-TESTING.md.
 

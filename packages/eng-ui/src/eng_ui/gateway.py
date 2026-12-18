@@ -806,6 +806,8 @@ class RunProposal:
     questions: tuple[SetupQuestion, ...]  # only what is still unknown, in SETUP_KEYS order
     by_model: bool  # False: the app's fixed questions, without a language model
     model_note: str = ""  # why no model read the message, e.g. no language-model provider
+    settled: dict[str, str] = field(default_factory=dict)  # the setup answers already settled (by the engineer,
+    # the model or a default), keyed by setup key; questions holds only the keys missing here
 
 
 @dataclass(frozen=True)

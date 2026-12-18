@@ -258,6 +258,12 @@ def number(value: float) -> str:
     return text
 
 
+def basis_label(ctx: UiContext, name: str, fallback: str) -> str:
+    """A basis value's label in the interface's language when the app carries one for its path, else as given."""
+    text = ctx.tr(f"basis.{name}")
+    return fallback if text == f"basis.{name}" else text
+
+
 def ltr(text: str) -> str:
     """Wrap text in left-to-right isolates, so numbers and times keep their order in a right-to-left page."""
     if not text:
