@@ -126,3 +126,21 @@ def test_each_count_is_worded_by_its_kind_in_the_engineers_language() -> None:
     assert count_line("outcome_refs", 3, arabic=True) is None  # references are never shown
     latin = [ar for _, ar in COUNT_WORDS.values() if any("a" <= c.lower() <= "z" for c in ar.replace("SAFE", ""))]
     assert latin == []  # no payload key leaks into the Arabic words
+
+
+def test_a_turn_after_a_run_completed_records_it_and_still_replies(tmp_path: Path) -> None:
+    """Lane 22 (lane 15's walk): a run that completed after the last turn is added to the memory as done, and the
+    next turn still gets its reply (the memory's turns stay turns, not dicts)."""
+    _rig, services, workspace, folder = _setup(tmp_path)
+    first = agent.converse(services, CONFIG, workspace, folder, "c1", "Hello.", model=_scripted([_final("Hello.")]))
+    assert first.result == "Hello."
+    request = runs.StartRequest(
+        "read_model_state", runs.PermissionMode.WORK_ON_COPY, runs.RunClass.TRIAL,
+        input={"model": str(folder / MODEL), "adapter": "etabs-mcp"},
+    )  # fmt: skip
+    engineer = runs.EngineerPorts(approvals=_Silent(), inputs=_Silent())
+    run_id = runs.start_run(services, CONFIG, workspace, request, engineer, report=False).outcome.run_id
+    model = _scripted([_final("Still here.")])
+    again = agent.converse(services, CONFIG, workspace, folder, "c1", "And now?", model=model)
+    assert again.result == "Still here."
+    assert [d.run_id for d in agent.memory(folder).done] == [run_id]

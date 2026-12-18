@@ -10,6 +10,7 @@ value. The ratio colors are a display band only (``NEAR_LIMIT``), not a design l
 from __future__ import annotations
 
 import html
+import re
 from collections.abc import Callable, Sequence
 
 from nicegui import ui
@@ -674,6 +675,17 @@ def calc_note_html(ctx: UiContext, detail: RunDetail, e: RunEngineering) -> str:
         "section{break-inside:avoid}@media print{body{max-width:none}}</style>",
         "</head><body>",
     ]
+
+    def q(text: str) -> str:
+        """The calc library's own engineering text, quoted as written: marked English, left to right (lane 22)."""
+        latin = re.search(r"[A-Za-z]{2,}\S*\s+\S*[A-Za-z]{2,}", text) and not re.search(r"[؀-ۿ]", text)
+        return f"<span lang='en' dir='ltr'>{esc(text)}</span>" if ctx.lang == "ar" and latin else esc(text)
+
+    def known(name: str) -> str:
+        """A basis name in his words when the request texts know it; otherwise quoted as the source wrote it."""
+        said = harness_text(name, ctx.lang)
+        return esc(said) if said != name else q(name)
+
     if ctx.demo:
         parts.append(f"<p><strong>{esc(t['eng.calc.demo'])}</strong></p>")
     parts += [
@@ -683,9 +695,9 @@ def calc_note_html(ctx: UiContext, detail: RunDetail, e: RunEngineering) -> str:
     if e.assumptions:
         parts.append(f"<h2>{esc(t['eng.calc.basis'])}</h2><table>")
         parts += [
-            f"<tr><td>{esc(harness_text(a.name, ctx.lang))}</td>"
+            f"<tr><td>{known(a.name)}</td>"
             f"<td class='m'>{esc(harness_text(str(a.value), ctx.lang))} {esc(a.unit)}</td>"
-            f"<td>{esc(a.detail)}</td></tr>"
+            f"<td>{q(a.detail)}</td></tr>"
             for a in e.assumptions
         ]
         parts.append("</table>")
@@ -698,21 +710,21 @@ def calc_note_html(ctx: UiContext, detail: RunDetail, e: RunEngineering) -> str:
         for v in attention_first(e.verdicts):
             ratio = f"{v.ratio:.3f}" if v.ratio is not None else ""
             parts.append(
-                f"<tr><td class='m'>{esc(v.subject)}</td><td>{esc(v.title or v.check_id)}</td>"
-                f"<td>{esc(v.code)} {esc(v.clause)}</td><td class='m'>{ratio}</td>"
+                f"<tr><td class='m'>{esc(v.subject)}</td><td>{q(v.title or v.check_id)}</td>"
+                f"<td>{q(f'{v.code} {v.clause}'.strip())}</td><td class='m'>{ratio}</td>"
                 f"<td>{esc(ctx.tr(f'cstatus.{v.status.value}'))}</td></tr>"
             )
         parts.append("</table>")
     for trace in e.traces:
         heading = " · ".join(p for p in (trace.title or trace.check_id, trace.subject) if p)
-        parts.append(f"<section><h2>{esc(heading)}</h2>")
+        parts.append(f"<section><h2>{q(heading)}</h2>")
         for key, values in (("eng.calc.inputs", trace.inputs), ("eng.calc.constants", trace.constants)):
             if not values:
                 continue
             parts.append(f"<h3>{esc(t[key])}</h3><table>")
             parts += [
                 f"<tr><td class='m'>{esc(v.symbol)}</td><td class='m'>{esc(v.value)} {esc(v.unit)}</td>"
-                f"<td>{esc(v.source)}</td></tr>"
+                f"<td>{q(v.source)}</td></tr>"
                 for v in values
             ]
             parts.append("</table>")
@@ -723,18 +735,18 @@ def calc_note_html(ctx: UiContext, detail: RunDetail, e: RunEngineering) -> str:
                 lines.append(f"<b>= {esc(st.value)} {esc(st.unit)}</b>")
                 parts.append(
                     f"<tr><td class='m'>{esc(st.symbol)}</td><td class='m'>{'<br>'.join(lines)}</td>"
-                    f"<td>{esc(st.source)}</td></tr>"
+                    f"<td>{q(st.source)}</td></tr>"
                 )
             parts.append("</table>")
         css = "ok" if trace.status is CheckStatus.PASSED else ("bad" if trace.status is not None else "")
-        parts.append(f"<p class='m {css}'>{esc(check_line(trace, codes.get(trace.trace_id, '')))}</p>")
+        parts.append(f"<p class='m {css}'>{q(check_line(trace, codes.get(trace.trace_id, '')))}</p>")
         for key, said in (
             ("eng.calc.assumptions", trace.assumptions),
             ("eng.calc.gaps", trace.gaps),
             ("eng.calc.messages", trace.messages),
         ):
             if said:
-                parts.append(f"<p>{esc(t[key])}: " + esc("; ".join(said)) + "</p>")
+                parts.append(f"<p>{esc(t[key])}: " + q("; ".join(said)) + "</p>")
         parts.append("</section>")
     parts.append("</body></html>")
     return "".join(parts)

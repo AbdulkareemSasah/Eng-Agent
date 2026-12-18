@@ -359,7 +359,7 @@ def run_view(ctx: UiContext, run_id: str) -> None:
 
     def report() -> None:
         try:
-            content = gw.report_html(run_id)
+            content = gw.report_html(run_id, ctx.lang)
         except GatewayError as exc:
             notify_error(str(exc))
             return

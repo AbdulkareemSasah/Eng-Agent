@@ -327,7 +327,7 @@ def run_outputs(ctx: UiContext, run_id: str) -> RunOutputs | None:
     if detail is None:
         return None
     try:
-        report = gw.report_html(run_id)
+        report = gw.report_html(run_id, ctx.lang)
     except GatewayError:
         report = ""
     try:
