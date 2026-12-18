@@ -168,6 +168,7 @@ from eng_ui.gateway import Check as SignOffCheck
 from eng_ui.gateway import StepView as ScreenStep
 from eng_ui.gateway import Suggestion as SetupSuggestion
 from eng_ui.gateway import Verdict as CheckVerdict
+from eng_ui.i18n_requests import shown_in
 from eng_ui.not_linked import NotLinkedGateway
 from eng_ui.projects import ProjectFile, ProjectView
 from eng_ui.skills import NAME, SKILL_FILE, SkillLoad, SkillRole, SkillSourceKind, SkillView, parse, read_text
@@ -2446,7 +2447,8 @@ class LinkedGateway(NotLinkedGateway):
             TimelineEntry(
                 at=_when(step.started_at),
                 actor=Actor.ENGINE,
-                title=step.name,
+                title=(named.en if (named := runs.step_title("", step.kind, step.name)) else step.name),
+                title_ar=named.ar if named else "",
                 ms=step.duration_ms or 0,
                 step_id=f"{step.path}#{step.attempt}" if step.attempt > 1 else step.path,
                 waiting=False,
@@ -3560,7 +3562,16 @@ class LinkedGateway(NotLinkedGateway):
             )
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError, JournalIntegrityError) as exc:
             raise GatewayError(str(exc)) from exc
-        return _reply_view(turn)
+        view = _reply_view(turn)
+        if arabic:  # the run's request titles inside the fixed sentences, in Arabic as the cards show them
+            view = replace(
+                view,
+                understood=shown_in(view.understood, "ar"),
+                result=shown_in(view.result, "ar"),
+                needs=tuple(shown_in(need, "ar") for need in view.needs),
+                next_step=shown_in(view.next_step, "ar"),
+            )
+        return view
 
     def deliver(self, draft_name: str, target: str) -> str:
         """agent.deliver: the one write into the engineer's folder, on his action; a replace or a target outside the

@@ -692,7 +692,8 @@ def test_run_engineering_of_a_kit_run_shows_absent_kinds_as_absent(tmp_path: Pat
     for entry, step in zip(engineering.timeline, steps, strict=True):
         assert entry.at == datetime.fromisoformat(step.started_at)
         assert entry.actor is Actor.ENGINE
-        assert entry.title == step.name
+        named = runs.step_title("", step.kind, step.name)  # lane 22: the declared title, in both languages
+        assert (entry.title, entry.title_ar) == ((named.en, named.ar) if named else (step.name, ""))
         assert entry.ms == (step.duration_ms or 0)
         assert entry.step_id == (f"{step.path}#{step.attempt}" if step.attempt > 1 else step.path)
         assert entry.waiting is False

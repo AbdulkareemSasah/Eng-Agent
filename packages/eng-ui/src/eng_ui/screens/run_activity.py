@@ -17,6 +17,7 @@ from eng_ui.context import UiContext
 from eng_ui.engineering import HostMessage, RunEngineering, ToolCall
 from eng_ui.gateway import AuditEntry, StepView
 from eng_ui.i18n import Lang, event_word, source_word
+from eng_ui.i18n_requests import shown_in
 from eng_ui.screens._common import mono, stamp
 
 ACTORS = ("all", "agent", "programs", "engineer", "harness")
@@ -208,7 +209,7 @@ def _actor_label(ctx: UiContext, entry: ActivityEntry) -> str:
 def _line(ctx: UiContext, entry: ActivityEntry) -> str:
     """One entry in words: a tool call by its outcome, a message or an audit entry by its own text."""
     if entry.kind != "tool":
-        return entry.text
+        return shown_in(entry.text, ctx.lang)
     if entry.ok:
         return ctx.tr("activity.tool_done", tool=entry.tool, program=entry.program, ms=entry.ms)
     return ctx.tr("activity.tool_failed", tool=entry.tool, program=entry.program, error=entry.error)

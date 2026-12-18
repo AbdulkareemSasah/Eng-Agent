@@ -230,6 +230,15 @@ WORDS: dict[str, str] = {
     "applied": "طُبّقت",
     "not_applied": "لم تُطبّق",
     "more_edits": "تعديلات أخرى",
+    # request kinds (the card's badge) and host-binding reasons (the audit text)
+    "block": "طلب من سير العمل",
+    "engine.decision": "قرار",
+    "engine.in_flight": "كتابة لم تُحسم",
+    "engine.host_state": "حالة البرنامج",
+    "engine.escalation": "تصعيد",
+    "first_use": "أول استخدام",
+    "restored": "استُعيد",
+    "reopened": "أُعيد فتحه",
     # basis values the calc note shows
     "steel": "فولاذ",
     "concrete": "خرسانة",
@@ -303,3 +312,12 @@ def shown(text: str, lang: Lang) -> str:
         if any(part in WORDS for part in plain.split(".")):
             return " / ".join(parts)
     return text
+
+
+def shown_in(text: str, lang: Lang) -> str:
+    """A harness sentence with the known titles and words inside it in Arabic (the rest, such as ids, as sent)."""
+    if lang != "ar" or not text:
+        return text
+    for english in sorted((k for k in TEXTS if " " in k), key=len, reverse=True):
+        text = text.replace(english, TEXTS[english])
+    return " ".join(WORDS.get(token, token) if token in WORDS else token for token in text.split(" "))
