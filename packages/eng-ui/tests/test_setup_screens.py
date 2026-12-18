@@ -381,7 +381,7 @@ async def test_doctor_page(user: User) -> None:
     await user.open("/doctor")
     await user.should_see("The check has not run yet")
     user.find(marker="doctor-run").click()
-    await _settle()
+    await user.should_see(ui.table, retries=100)  # the check runs off the event loop: a slower machine needs longer
     cells = {str(v) for table in user.find(ui.table).elements for row in table.rows for v in row.values()}
     assert {"safe-mcp", "demo-openrouter", "Error", "OK"} <= cells
 
