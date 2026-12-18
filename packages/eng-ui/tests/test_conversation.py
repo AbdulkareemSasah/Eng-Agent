@@ -292,3 +292,41 @@ async def test_an_arabic_reply_in_the_english_interface_lays_out_by_its_own_text
         assert element.props.get("dir") == "auto", marker
     needs = user.find(marker="agent-needs").elements.pop()
     assert all(e.props.get("dir") == "auto" for e in needs.descendants() if isinstance(e, ui.label))
+
+
+async def test_files_dropped_on_the_conversation_are_added_together_and_a_refusal_says_why(
+    user: User, ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 24: files dropped onto the conversation take the paperclip's path (the uploader, in one batch): each is
+    copied into the project folder, one message names those added, and a refused file is named with the reason."""
+    from nicegui.elements.upload_files import SmallFileUpload
+
+    added: list[str] = []
+    real_add = ctx.gateway.add_project_file
+
+    def add(project_id: str, name: str, data: bytes) -> object:
+        if name.endswith(".exe"):
+            raise GatewayError("this kind of file is not kept in a project")
+        added.append(name)
+        return real_add(project_id, name, data)
+
+    monkeypatch.setattr(ctx.gateway, "add_project_file", add)
+    await user.open("/")
+    await user.should_see(marker="conv-drop")  # the drop overlay is on the conversation page, hidden until a drag
+    overlay = user.find(marker="conv-drop").elements.pop()
+    upload = user.find(marker="conv-upload").elements.pop()
+    assert isinstance(upload, ui.upload)
+    assert overlay.props.get("data-upload") == str(upload.id)  # a drop hands its files to this uploader
+    await upload.handle_uploads([
+        SmallFileUpload("plan.dxf", "application/dxf", b"0\nSECTION"),
+        SmallFileUpload("tool.exe", "application/octet-stream", b"x"),
+        SmallFileUpload("notes.pdf", "application/pdf", b"%PDF-1.4"),
+    ])  # fmt: skip
+    await _settle()
+    assert added == ["plan.dxf", "notes.pdf"]
+    conv = ctx.conversations.all()[0]
+    first = conv.messages[0].text
+    assert "plan.dxf" in first
+    assert "notes.pdf" in first
+    assert "tool.exe" not in first
+    assert first.startswith(ctx.tr("conv.attached_many", name="")[:12])  # two files: said in the plural

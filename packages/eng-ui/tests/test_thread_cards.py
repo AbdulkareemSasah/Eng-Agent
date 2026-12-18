@@ -80,6 +80,7 @@ async def test_the_intro_names_the_workflow_in_the_interfaces_language(gateway: 
     ctx = UiContext(gateway=gateway, lang="ar")
     async with user_simulation(root=lambda: run_reply(ctx, "run-demo-1")) as user:
         await user.open("/")
+        await user.should_see(marker="reply-intro-run-demo-1")  # the reply draws once its reads are in
         intro = user.find(marker="reply-intro-run-demo-1").elements.pop()
         assert isinstance(intro, ui.label)
         assert detail.summary.title_ar in intro.text
@@ -401,3 +402,46 @@ async def test_one_step_and_one_check_are_said_in_the_singular(
     monkeypatch.setattr(gateway, "run", lambda r: running if r == run_id else orig_run(r))
     en_of, _ = await shown("en")
     assert en_of == "0 of 1 step"
+
+
+async def test_a_summary_that_does_not_come_leaves_the_reply_drawn_with_the_fixed_sentences(
+    gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 7's recheck: with the run waiting, the thread showed nothing under 'I started the work'. A summary that
+    does not answer in time no longer holds the reply back: the fixed sentences and the cards are drawn."""
+    import time
+
+    from eng_ui.screens import thread_cards
+
+    run_id = _first(gateway, lambda r: bool((d := gateway.run(r)) and d.approvals))
+    detail = gateway.run(run_id)
+    assert detail is not None
+
+    def slow(_run_id: str, _lang: str = "") -> AgentReply:
+        time.sleep(2.0)
+        raise GatewayError("too late")
+
+    monkeypatch.setattr(gateway, "run_summary", slow)
+    monkeypatch.setattr(thread_cards, "_SUMMARY_S", 0.3)
+    ctx = UiContext(gateway=gateway, lang="en")
+    ctx.engineer = "Test Engineer"
+    async with user_simulation(root=lambda: run_reply(ctx, run_id)) as user:
+        await user.open("/")
+        await user.should_see(marker=f"reply-intro-{run_id}", retries=40)  # once the summary's time is up
+        await user.should_see(marker=f"thread-approval-{detail.approvals[0]}")
+
+
+async def test_a_read_that_fails_unexpectedly_does_not_hide_the_reply(
+    gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id = _first(gateway, lambda r: bool(gateway.run_engineering(r).verdicts))
+
+    def broken(_run_id: str) -> object:
+        raise RuntimeError("the store is busy")
+
+    monkeypatch.setattr(gateway, "report_html", broken)
+    ctx = UiContext(gateway=gateway, lang="en")
+    async with user_simulation(root=lambda: run_reply(ctx, run_id)) as user:
+        await user.open("/")
+        await user.should_see(marker=f"reply-{run_id}")
+        await user.should_see(marker=f"thread-checks-{run_id}-0")

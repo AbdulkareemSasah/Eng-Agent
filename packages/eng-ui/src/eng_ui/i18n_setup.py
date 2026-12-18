@@ -590,6 +590,10 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
         "Continue it from where it stopped; what waits on you shows here again once it runs",
     ),
     "reply.resume": _l("استأنف", "Resume"),
+    "reply.slow": _l(
+        "لم يرد المحرك في الوقت؛ سأعيد المحاولة عند التحديث التالي",
+        "The harness did not answer in time; it is asked again at the next refresh",
+    ),
     "reply.kind.page": _l("صفحة للعرض والطباعة", "Page to read and print"),
     "ask.attach": _l("إرفاق ملف", "Attach a file"),
     "agent.sources_line": _l("المصادر ({sources}) · ما قرأته ({read})", "Sources ({sources}) · What I read ({read})"),

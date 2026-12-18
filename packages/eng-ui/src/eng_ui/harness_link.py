@@ -168,6 +168,7 @@ from eng_ui.gateway import Check as SignOffCheck
 from eng_ui.gateway import StepView as ScreenStep
 from eng_ui.gateway import Suggestion as SetupSuggestion
 from eng_ui.gateway import Verdict as CheckVerdict
+from eng_ui.i18n_requests import shown_in
 from eng_ui.not_linked import NotLinkedGateway
 from eng_ui.projects import ProjectFile, ProjectView
 from eng_ui.skills import NAME, SKILL_FILE, SkillLoad, SkillRole, SkillSourceKind, SkillView, parse, read_text
@@ -1795,9 +1796,9 @@ class LinkedGateway(NotLinkedGateway):
     def capabilities(self) -> Capabilities:
         """The harness offers the enable switch (`enabled` in the section) and the safe check-all (lane 18 D5:
         only servers whose test starts no host program are started), but no remote servers, and records each
-        model call's tokens (lane 22). The decision wire format is built for the OpenAI-compatible
-        style only, so it counts as built when the chosen decision provider speaks that style (none chosen, Anthropic
-        or TypeSafe: not built)."""
+        model call's tokens (lane 22). The decision wire format is built for the OpenAI-compatible and the
+        Anthropic styles, so it counts as built when a decision provider of either style is chosen (none chosen, or
+        TypeSafe: not built)."""
         return Capabilities(
             check_all_servers=True,
             enable_servers=True,
@@ -1812,7 +1813,8 @@ class LinkedGateway(NotLinkedGateway):
             kinds = {p.name: p.kind for p in self.providers()}
         except GatewayError:
             return False
-        return bool(chosen) and kinds.get(chosen) is ProviderKind.OPENAI_COMPATIBLE
+        styles = (ProviderKind.OPENAI_COMPATIBLE, ProviderKind.ANTHROPIC_COMPATIBLE)  # both wire formats are built
+        return bool(chosen) and kinds.get(chosen) in styles
 
     def connection(self) -> ConnectionView:
         """The gateway runs in this process, so the link is the connection: always connected."""
@@ -2284,13 +2286,8 @@ class LinkedGateway(NotLinkedGateway):
         if open_requests and summary.state is RunState.RUNNING:  # the journal view above can predate the request
             # events read here: a running run with an open request waits on the engineer; paused or ended stay as read
             summary = replace(summary, state=RunState.WAITING)
-        if (error := self._exchange.error_for(run_id)) is not None:
-            summary = replace(
-                summary,
-                title=f"{summary.title}: {error}",
-                title_en=f"{summary.title_en}: {error}" if summary.title_en else "",
-                title_ar=f"{summary.title_ar}: {error}" if summary.title_ar else "",
-            )
+        # The engine's own failure text goes in the run's error, shown as a failure note; never in the run's title
+        error = self._exchange.error_for(run_id) or ""
         # The run's [servers.<name>] sections, read from the workspace's harness.toml as servers() reads them;
         # a config the harness refuses leaves the run viewable, with no section to name (servers() still refuses).
         sections: tuple[RunServer, ...] = ()
@@ -2305,6 +2302,7 @@ class LinkedGateway(NotLinkedGateway):
         except GatewayError, ConfigError:
             sections = ()
         return RunDetail(
+            error=error,
             summary=summary,
             steps=tuple(
                 _step(
@@ -2450,7 +2448,8 @@ class LinkedGateway(NotLinkedGateway):
             TimelineEntry(
                 at=_when(step.started_at),
                 actor=Actor.ENGINE,
-                title=step.name,
+                title=(named.en if (named := runs.step_title("", step.kind, step.name)) else step.name),
+                title_ar=named.ar if named else "",
                 ms=step.duration_ms or 0,
                 step_id=f"{step.path}#{step.attempt}" if step.attempt > 1 else step.path,
                 waiting=False,
@@ -3564,7 +3563,16 @@ class LinkedGateway(NotLinkedGateway):
             )
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError, JournalIntegrityError) as exc:
             raise GatewayError(str(exc)) from exc
-        return _reply_view(turn)
+        view = _reply_view(turn)
+        if arabic:  # the run's request titles inside the fixed sentences, in Arabic as the cards show them
+            view = replace(
+                view,
+                understood=shown_in(view.understood, "ar"),
+                result=shown_in(view.result, "ar"),
+                needs=tuple(shown_in(need, "ar") for need in view.needs),
+                next_step=shown_in(view.next_step, "ar"),
+            )
+        return view
 
     def deliver(self, draft_name: str, target: str) -> str:
         """agent.deliver: the one write into the engineer's folder, on his action; a replace or a target outside the

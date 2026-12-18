@@ -542,9 +542,12 @@ Quantities, alternatives, Revit warnings, SAFE settlement and the tool-call oplo
 Lane 24, the reply in the thread (`screens/thread_cards.py`):
 
 - Keyboard and contrast (measured, 2026-12-18): Quasar's layered `.no-outline` removed every button's focus outline, so
-  a button's focus is a 2px blue box-shadow ring. The tokens reach WCAG AA for small text (4.5:1) on the page, card and
-  inset fills: text-subtle #6F6A62 (light) and #949089 (dark), and the light theme has its own blue #0572A3 (the dark
-  theme keeps the brand blue); hues kept, only lightness changed. Borders unchanged (cards are set off by their fill).
+  a button's focus is a 2px blue box-shadow ring. Every text tone reaches WCAG AA (4.5:1) on the page and all card
+  fills in both themes: text-subtle #6F6A62 (light) and #9B9891 (dark); the light theme has its own blue #0572A3; each
+  accent used as text is its per-theme ink (`color.<mode>.ink` in tokens.json), the accents stay the fills; text on an
+  accent fill is the dark on-accent tone, and the unread count is a coral pill. Overrides of Quasar's !important color
+  classes sit in `@layer theme` (the first layer wins for !important). Hues kept, only lightness changed. An automatic
+  pass over 32 routes in Arabic and English, light and dark, finds no text under 4.5:1 (3:1 for large text).
 - A name changed through "change" on a card signs that answer and is saved to the profile (`save_profile`, keeping
   the profile's role), so the side bar and the next card show the same name. A gateway without a profile keeps it
   for the session only; a refused save is logged, and the answer already given stands.
@@ -645,8 +648,10 @@ Lane 15 choices (projects and setup):
 - Anthropic style, language-model role: an Anthropic-compatible provider is served end to end for the
   language-model role (the harness's Anthropic model over the Messages API); `save_provider` writes it and
   `test_provider` checks it like any other kind.
-- Anthropic style, decision role: accepted and validated, but the decision role's wire format is not built
-  for any style (gap J-G1, spike S-07); the linked `/decisions` screen says so (`decisions.wire_not_built`).
+- Anthropic style, decision role (lane 22): built, with the same contract as the OpenAI-compatible one: one
+  Messages request per point (`POST messages`, `x-api-key` and `anthropic-version: 2023-06-01`, low effort, no
+  sampling field), one JSON answer with choice, confidence and reason checked against the point's options; a
+  refusal or malformed answer is refused in words; shadow only. The `/decisions` line counts it as built.
 - Projects are folders opened as `ENG_WORKSPACE`, with their name and file list in `eng-project.json` in the folder.
 - The list of known projects is `projects.json` in the app's own data folder (`ENG_UI_HOME`, else `LOCALAPPDATA\eng-ui` or the XDG state folder), never `harness.toml`.
 - `finish_setup` stores nothing in the linked app.
@@ -702,6 +707,11 @@ Lane 15 choices (projects and setup):
   (summary: sheets, used range, row and column counts, header; parts: a sheet, a range or rows; a formula shows its
   cached value with the formula beside). A part declaring a DOCTYPE or entity is refused; each part is capped at
   30 MB uncompressed and a read at 20,000 cells. `openpyxl` is dropped (ADR-0011 amended); `files` holds `pypdf`.
+- Lane 22, Arabic over real runs: `test_a_shipped_workflow_run_reads_in_arabic` runs model_edit_cycle and
+  column_design over lane 7's server-process fakes and crawls the run page, the request card and the thread. Fixed
+  for it: basis labels and paths (summary, setup, calc note), request kinds, notice subjects, run-summary titles,
+  timeline step titles (`runs.step_title`), and audit text words. Server section names and the engineer's own name
+  are his data and stay as written; check ids stay identifiers. isolated_footing joins when its fake has a workspace.
 
 Lane 15, Arabic terms (one Arabic term per concept across every screen; the owner may change any of them):
 
