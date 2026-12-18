@@ -333,6 +333,11 @@ def plan_start(services: RunServices, config: HarnessConfig, request: StartReque
             absolute path to an existing file, two model files share a base name, or both basis sources are given.
     """
     workflow = workflow_for_start(services, request.workflow)
+    if workflow.allowed_modes and request.mode.value not in workflow.allowed_modes:  # refused before any run exists
+        raise RunRefusedError(
+            RefusalKind.USAGE,
+            f"workflow {workflow.name} runs only in mode {', '.join(workflow.allowed_modes)}, not {request.mode.value}",
+        )
     if request.basis_values is not None and request.basis_file is not None:
         raise RunRefusedError(RefusalKind.USAGE, "give the basis values or a basis file, not both")
     given = _ref_files.with_placeholders(request.input, request.ref_files)
