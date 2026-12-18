@@ -810,3 +810,31 @@ def test_check_model_owned_by_next_task(tmp_path: Path, etabs_control: Path) -> 
             assert missing.value.detail.code is ErrorCode.PRECONDITION_FAILED
 
     anyio.run(body)
+
+
+def test_attach_to_a_pid_the_engine_may_not_open_is_host_not_connected(tmp_path: Path, etabs_control: Path) -> None:
+    """Lane 18 walk: the configured attach pid exists but `OpenProcess` is refused (the inspector raises
+    `ProcessAccessDeniedError` by design); binding must refuse as HOST_NOT_CONNECTED, not propagate the
+    raw permission error out of the run."""
+    from eng_harness.servers._procinfo import ProcessAccessDeniedError
+
+    class DeniedInspector(EtabsInspector):
+        def identity(self, pid: int) -> ProcessIdentity | None:
+            raise ProcessAccessDeniedError(f"OpenProcess({pid}) failed: access denied")
+
+    clock = FixedClock(_START)
+    ids = SeededIdSource(b"denied", clock)
+    config = _etabs_config(
+        etabs_control, "--toolsets", "core,read", "--host-mode", "attach", "--host-instance", str(FAKE_HOST_PID)
+    )
+    original = tmp_path / "original.EDB"
+    original.write_bytes(b"model-v1")
+    port, manager, _spy, _identity = _rig(tmp_path, config, etabs_control, DeniedInspector(), clock, ids, original)
+
+    async def body() -> None:
+        async with manager:
+            with pytest.raises(ContractError, match="no running process with pid") as refused:
+                await port.ensure_launched()
+            assert refused.value.detail.code is ErrorCode.HOST_NOT_CONNECTED
+
+    anyio.run(body)

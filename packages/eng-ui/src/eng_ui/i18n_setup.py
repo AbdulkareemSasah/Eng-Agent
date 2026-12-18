@@ -699,6 +699,14 @@ SETUP_LABELS: dict[str, dict[Lang, str]] = {
         "Decision model suggestion, in shadow (not used; the choice is yours)",
     ),
     "ask.number": _l("اكتب رقمًا", "Type a number"),
+    # The footing walk's ask strings, keyed by field name / choice value / card title (lane 18): the harness
+    # gives them in English, the card shows the interface's words for the ones it knows.
+    "ask.field.service_cases": _l("حالات الخدمة", "Service Cases"),
+    "ask.field.factored_cases": _l("حالات الأحمال المضاعفة", "Factored Cases"),
+    "ask.choice.accept": _l("قبول", "accept"),
+    "ask.choice.reject": _l("رفض", "reject"),
+    "ask.title.footing_cases": _l("حالات القواعد والأبعاد الأولية", "Footing cases and early dimensions"),
+    "ask.title.review_schedule": _l("مراجعة جدول القواعد", "Review of the footing schedule"),
     "ask.text": _l("اكتب إجابتك", "Type your answer"),
     "ask.no_file": _l("لم يُرفق ملف", "No file attached"),
     "ask.file_attached": _l("أُرفق: {name}", "Attached: {name}"),

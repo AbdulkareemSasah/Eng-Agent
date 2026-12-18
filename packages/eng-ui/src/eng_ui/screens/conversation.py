@@ -333,11 +333,26 @@ def _refusal(ctx: UiContext, conv: Conversation, proposal: RunProposal) -> str:
         return ""
     basis, confirmed = args
     try:
-        return ctx.gateway.start_refusal(
+        message = ctx.gateway.start_refusal(
             proposal.workflow_id, proposal.template_id, conv.answers.get("model_file", ""), mode, basis, confirmed
         )
     except GatewayError as exc:
-        return str(exc)
+        message = str(exc)
+    return _refusal_words(ctx, message)
+
+
+_MISSING_BASIS_PREFIX = "missing required basis fields:"
+
+
+def _refusal_words(ctx: UiContext, message: str) -> str:
+    """The harness refusal in the interface's words: its missing-basis list names fields by path, which the
+    summary already shows labelled above, so say it in those labels instead of the raw sentence."""
+    if not message.startswith(_MISSING_BASIS_PREFIX):
+        return message
+    names = [p.strip() for p in message.removeprefix(_MISSING_BASIS_PREFIX).split(",") if p.strip()]
+    if not names:
+        return message
+    return ctx.tr("conv.refusal_missing_basis", v=", ".join(basis_label(ctx, name, name) for name in names))
 
 
 def _start(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh: Callable[[], object]) -> None:

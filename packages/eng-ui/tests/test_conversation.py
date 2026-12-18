@@ -78,6 +78,33 @@ async def test_clicking_the_suggestions_then_start_starts_a_run_in_the_thread(us
     assert ctx.gateway.run(run_id) is not None
 
 
+async def test_the_missing_basis_refusal_is_shown_in_the_interfaces_words(
+    user: User, ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The harness refuses a start in its own sentence, naming fields by path; the summary must not show that
+    # raw sentence (English dotted paths on an Arabic page), but the same fields in the interface's labels.
+    monkeypatch.setattr(
+        ctx.gateway,
+        "start_refusal",
+        lambda *a: (
+            "missing required basis fields: foundation.soil_unit_weight_kN_m3, "
+            "checks.equilibrium_relative_tolerance_ratio"
+        ),
+    )
+    await user.open("/")
+    await _say(user, "عدّل النموذج وحلّل")
+    conv_id = ctx.conversations.all()[0].conversation_id
+    await user.open(f"/c/{conv_id}")
+    for key in SETUP_KEYS:
+        user.find(marker=f"conv-s-{key}-0").click()
+        await _settle()
+    await user.should_see(marker="conv-refusal")
+    await user.should_see("Missing required basis values:")
+    await user.should_see("Unit weight of the soil above the footing")
+    await user.should_not_see("missing required basis fields")
+    await user.should_not_see("foundation.soil_unit_weight_kN_m3")
+
+
 async def test_answers_settled_by_the_proposal_are_recorded_and_start_uses_them(
     user: User, ctx: UiContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:

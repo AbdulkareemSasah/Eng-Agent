@@ -155,7 +155,9 @@ def run_reply(ctx: UiContext, run_id: str, on_done: Callable[[], object] | None 
 
     reply()
     detail = _detail(ctx, run_id)
-    if detail is not None and detail.summary.state in _LIVE:
+    if detail is None or detail.summary.state in _LIVE:
+        # No detail yet (a just-started run's journal not readable on the first draw): keep polling, so the
+        # reply appears when the detail does instead of never.
         ui.timer(2.0, poll)
 
 

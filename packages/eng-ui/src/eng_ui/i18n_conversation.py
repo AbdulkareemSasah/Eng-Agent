@@ -52,6 +52,7 @@ CONVERSATION_LABELS: dict[str, dict[Lang, str]] = {
     "conv.sum.basis": _l("أساس التصميم: {v}", "Design basis: {v}"),
     "conv.sum.mode": _l("الكتابة: {v}", "Writing: {v}"),
     "conv.start": _l("ابدأ", "Start"),
+    "conv.refusal_missing_basis": _l("قيم أساسية ناقصة: {v}", "Missing required basis values: {v}"),
     "conv.change": _l("تغيير", "Change"),
     "conv.started": _l("بدأت العمل.", "I started the work."),
     "conv.advanced": _l("إعداد متقدم", "Advanced setup"),
