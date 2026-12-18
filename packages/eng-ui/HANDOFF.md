@@ -705,6 +705,11 @@ Lane 15 choices (projects and setup):
   (summary: sheets, used range, row and column counts, header; parts: a sheet, a range or rows; a formula shows its
   cached value with the formula beside). A part declaring a DOCTYPE or entity is refused; each part is capped at
   30 MB uncompressed and a read at 20,000 cells. `openpyxl` is dropped (ADR-0011 amended); `files` holds `pypdf`.
+- Lane 22, Arabic over real runs: `test_a_shipped_workflow_run_reads_in_arabic` runs model_edit_cycle and
+  column_design over lane 7's server-process fakes and crawls the run page, the request card and the thread. Fixed
+  for it: basis labels and paths (summary, setup, calc note), request kinds, notice subjects, run-summary titles,
+  timeline step titles (`runs.step_title`), and audit text words. Server section names and the engineer's own name
+  are his data and stay as written; check ids stay identifiers. isolated_footing joins when its fake has a workspace.
 
 Lane 15, Arabic terms (one Arabic term per concept across every screen; the owner may change any of them):
 

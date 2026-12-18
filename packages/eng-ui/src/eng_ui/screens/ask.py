@@ -146,7 +146,7 @@ def ask_card(ctx: UiContext, view: InputRequestView, on_done: Callable[[], objec
                 ui.label(shown(view.title, ctx.lang)).classes("eng-h2")
                 ui.label(shown(view.reason, ctx.lang)).classes("eng-body eng-muted")
             if view.asked_by:
-                badge(view.asked_by, "idle")
+                badge(shown(view.asked_by, ctx.lang), "idle")
         if view.suggestions:  # read-only: a shadow suggestion never fills the engineer's answer
             with ui.column().classes("w-full gap-1 eng-muted").mark(f"{marker}-shadow"):
                 ui.label(ctx.tr("ask.shadow_suggestion")).classes("eng-label")
