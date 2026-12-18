@@ -798,7 +798,7 @@ class DemoGateway(DemoSystem):
             raise GatewayError(f"template {template_id} does not fit {workflow_id}")
         return _basis()
 
-    def report_html(self, run_id: str) -> str:
+    def report_html(self, run_id: str, lang: str = "") -> str:
         d = self._detail(run_id)
         s = d.summary
         e = html.escape

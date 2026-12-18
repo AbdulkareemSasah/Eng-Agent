@@ -496,3 +496,52 @@ async def test_handoffs_filter_by_actor(user: User) -> None:
     assert len(user.find(marker="handoff-result").elements) >= 1
     await user.should_not_see(marker="handoff-subtask")
     assert total >= 2
+
+
+def test_the_calc_note_in_arabic_has_no_english_but_names_and_quoted_engineering_text() -> None:
+    """Lane 22: Arabic headings and labels, right to left; the calc library's own text is quoted as written
+    (`lang='en'`), and ids, symbols and values stay in monospace."""
+    import html.parser
+    import re
+
+    from eng_ui.context import UiContext
+    from eng_ui.demo import DemoGateway
+    from eng_ui.screens.run_engineering import calc_note_html
+
+    gateway = DemoGateway()
+    detail = gateway.run("run-demo-1")
+    assert detail is not None
+    page = calc_note_html(
+        UiContext(gateway=gateway, lang="ar", demo=False), detail, gateway.run_engineering("run-demo-1")
+    )
+    assert "dir='rtl'" in page
+
+    class Shown(html.parser.HTMLParser):
+        def __init__(self) -> None:
+            super().__init__()
+            self.texts: list[str] = []
+            self.skip: list[str] = []
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            if tag in ("style", "title") or ("lang", "en") in attrs or ("class", "m") in attrs:
+                self.skip.append(tag)
+
+        def handle_endtag(self, tag: str) -> None:
+            if self.skip and self.skip[-1] == tag:
+                self.skip.pop()
+
+        def handle_data(self, data: str) -> None:
+            if not self.skip and data.strip():
+                self.texts.append(data.strip())
+
+    shown = Shown()
+    shown.feed(page)
+    stray = [
+        (w, text[:60])
+        for text in shown.texts
+        for token in text.split()
+        if not (re.search(r"\d|[_/.:=]", token) or token.isupper())
+        for w in re.findall(r"[A-Za-z]{2,}", token)
+        if w not in {"mm", "kN", "kPa", "MPa", "ETABS", "SAFE", "ACI", "EDB"}
+    ]
+    assert stray == [], stray

@@ -674,6 +674,10 @@ Lane 15 choices (projects and setup):
   not. The conversation shows an image only when asked about it; without vision the image stays listed with the reason.
 - Lane 22, an image's numbers: a value the model read in an image is never a checked source: the reply labels it
   'the model's reading, to confirm' and asks him to confirm it; only his statement (a fact in memory) can be quoted.
+- Lane 22, report and calc note in Arabic: `report.html` stays the run's English record; the app shows and downloads
+  it through `eng_harness.report.localized(html, "ar")` when the screen is Arabic: the report's own words in Arabic,
+  right to left on screen and in print. The calc library's engineering text (check titles, assumptions, clause
+  citations, sources) is quoted as written, marked `lang="en"`: rewriting engineering statements is the owner's call.
 - Projects are folders opened as `ENG_WORKSPACE`, with their name and file list in `eng-project.json` in the folder.
 - The list of known projects is `projects.json` in the app's own data folder (`ENG_UI_HOME`, else `LOCALAPPDATA\eng-ui` or the XDG state folder), never `harness.toml`.
 - `finish_setup` stores nothing in the linked app.
