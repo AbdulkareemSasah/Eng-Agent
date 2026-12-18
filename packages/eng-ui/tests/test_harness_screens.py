@@ -33,6 +33,7 @@ pytestmark = pytest.mark.anyio
 
 ENGINEER = "Test Engineer"
 TIMEOUT_S = 30.0
+_PAGE_RETRIES = int(TIMEOUT_S / 0.1)  # should_see looks every 0.1 s: the run page within TIMEOUT_S
 
 
 @pytest.fixture
@@ -151,7 +152,7 @@ async def _start_kit_run(user: User, linked: LinkedGateway) -> str:
     _set(user, "setup-mode", "trial")
     await user.should_see(marker="ready-accepts")  # the readiness card enables Start once the harness accepts
     user.find(marker="setup-start").click()
-    await user.should_see(marker="run-tabs")
+    await user.should_see(marker="run-tabs", retries=_PAGE_RETRIES)  # Start runs off the event loop, then opens it
     [run_id] = [r.run_id for r in linked.runs()]
     return run_id
 
@@ -171,7 +172,7 @@ async def test_a_whole_run_through_the_screens(user: User, linked: LinkedGateway
     _set(user, "setup-mode", "trial")
     await user.should_see(marker="ready-accepts")  # the readiness card enables Start once the harness accepts
     user.find(marker="setup-start").click()
-    await user.should_see(marker="run-tabs")
+    await user.should_see(marker="run-tabs", retries=_PAGE_RETRIES)  # Start runs off the event loop, then opens it
     [run_id] = [r.run_id for r in linked.runs()]
 
     detail = await _until(linked, run_id, lambda d: bool(d.approvals))
