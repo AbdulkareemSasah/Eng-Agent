@@ -130,6 +130,9 @@ from eng_ui.gateway import (
     InstalledProgram,
     LastRun,
     LinkState,
+    MemoryDone,
+    MemoryFact,
+    MemoryView,
     ModelOption,
     Notice,
     NoticeKind,
@@ -3610,6 +3613,41 @@ class LinkedGateway(NotLinkedGateway):
                 next_step=shown_in(view.next_step, "ar"),
             )
         return view
+
+    def _memory_folder(self) -> Path:
+        project = self.active_project()
+        if project is None:
+            raise GatewayError("open a project folder first")
+        return Path(project.folder)
+
+    def project_memory(self) -> MemoryView:
+        """What the open project remembers (eng_harness.agent.memory, lane 22): his facts and decisions with their
+        source, time and state, the files and what each is, and what was done with its run."""
+        memory = agent.memory(self._memory_folder())
+
+        def fact(q: Any) -> MemoryFact:
+            return MemoryFact(text=q.text, source=q.source, at=q.at, state=q.state)
+
+        return MemoryView(
+            facts=tuple(fact(q) for q in memory.facts),
+            decisions=tuple(fact(q) for q in memory.decisions),
+            files=tuple(sorted(memory.files.items())),
+            done=tuple(MemoryDone(what=d.what, run_id=d.run_id, result=d.result, at=d.at) for d in memory.done),
+        )
+
+    def correct_fact(self, old: str, new: str) -> None:
+        """His correction: a new statement of his; the old fact is kept, marked superseded, and no longer used."""
+        try:
+            agent.correct_fact(self._memory_folder(), old, new, at=datetime.now(UTC).isoformat(timespec="seconds"))
+        except agent.MemoryRefusedError as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def forget_fact(self, text: str) -> None:
+        """Forget a fact at his request: marked, never deleted, and no longer used."""
+        try:
+            agent.forget_fact(self._memory_folder(), text)
+        except agent.MemoryRefusedError as exc:
+            raise GatewayError(str(exc)) from exc
 
     def deliver(self, draft_name: str, target: str) -> str:
         """agent.deliver: the one write into the engineer's folder, on his action; a replace or a target outside the

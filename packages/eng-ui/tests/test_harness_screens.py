@@ -722,3 +722,37 @@ def test_a_worker_failure_is_unwrapped_to_its_cause_with_its_traceback() -> None
     assert text.startswith("KeyError: 'max_axial_strength'")
     assert "Traceback" in text
     assert "TaskGroup" not in text.splitlines()[0]
+
+
+async def test_the_project_memory_is_shown_corrected_and_forgotten_on_the_project_page(
+    environ: dict[str, str], linked: LinkedGateway
+) -> None:
+    """Lane 22: his stated fact is on the project page with its source; a correction keeps the old fact marked
+    corrected; forgetting marks it; the greeting links to the section."""
+    from eng_harness.agent._memory import ProjectMemory, Quoted, save_memory
+
+    from eng_ui.i18n import t
+
+    project = linked.active_project()
+    assert project is not None
+    stated = "The soil bearing capacity is 150 kPa."
+    save_memory(Path(project.folder), ProjectMemory(facts=(Quoted(stated, 1, "2026-12-18T03:00:00+00:00"),)))
+    async with user_simulation(root=build_root(UiContext(gateway=linked, lang="en", demo=False))) as user:
+        await user.open("/")
+        await user.should_see(marker="conv-memory")
+        await user.open(f"/projects/{project.project_id}")
+        await user.should_see(marker="project-memory")
+        await user.should_see(stated)
+        await user.should_see(t("memory.turn", "en", n="1"))
+        _set(user, "memory-words-0", "The soil bearing capacity is 200 kPa.")
+        user.find(marker="memory-correct-0").click()
+        await asyncio.sleep(0.1)
+        await user.should_see("The soil bearing capacity is 200 kPa.")
+        await user.should_see(marker="memory-state-0")  # the old fact stays, marked corrected
+        await user.should_see(t("memory.correction", "en", n="1"))
+    assert [(f.text, f.state) for f in linked.project_memory().facts] == [
+        (stated, "superseded"),
+        ("The soil bearing capacity is 200 kPa.", "current"),
+    ]
+    linked.forget_fact("The soil bearing capacity is 200 kPa.")
+    assert [f.state for f in linked.project_memory().facts] == ["superseded", "forgotten"]

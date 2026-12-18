@@ -52,6 +52,7 @@ from eng_ui.gateway import (
     InputRequestView,
     LastRun,
     LinkState,
+    MemoryView,
     Notice,
     NoticeKind,
     PermissionMode,
@@ -900,6 +901,15 @@ class DemoGateway(DemoSystem):
 
     def deliver(self, draft_name: str, target: str) -> str:
         raise not_linked("deliver")  # the demo writes no drafts
+
+    def project_memory(self) -> MemoryView:
+        raise not_linked("project_memory")  # the demo keeps no project memory
+
+    def correct_fact(self, old: str, new: str) -> None:
+        raise not_linked("correct_fact")
+
+    def forget_fact(self, text: str) -> None:
+        raise not_linked("forget_fact")
 
     def converse(self, conversation_id: str, text: str, open_models: Sequence[str] = ()) -> AgentReply:
         raise not_linked("converse")  # no agent reads the demo's messages: the fixed questions
