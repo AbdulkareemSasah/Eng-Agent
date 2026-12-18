@@ -16,7 +16,7 @@ from eng_contract.ids import Clock, IdSource, SystemClock, SystemIdSource
 from eng_contract.store import ResultStore, Workspace, default_location_probe, resolve_workspace
 
 from eng_harness._calc._approvals import APPROVALS_PATH, load_approvals
-from eng_harness._calc._code_packs import CodePackRoute
+from eng_harness._calc._code_packs import default_code_pack_route
 from eng_harness._calc._port import CalcRefusal, CalcSettings, HarnessCalcPort
 from eng_harness.adapters import build_ports
 from eng_harness.basis import FieldSpec
@@ -192,8 +192,6 @@ def build_calc_port(
     """
     if config.calc is None:
         raise ConfigError("calc.max_items", "required by a run that builds the calc port (spec Q25)")
-    from structural_codes.pack import Registry as PackRegistry
-
     approvals = load_approvals(APPROVALS_PATH, CALC_REGISTRY)
     return HarnessCalcPort(
         CALC_REGISTRY,
@@ -204,13 +202,8 @@ def build_calc_port(
         clock,
         ids,
         basis_fields=_CALC_BASIS_FIELDS,
-        code_packs=CodePackRoute(
-            PackRegistry.discover(),
-            store,
-            max_items=config.calc.max_items,
-            run_class=run_class,
-            clock=clock,
-            ids=ids,
+        code_packs=default_code_pack_route(
+            store, max_items=config.calc.max_items, run_class=run_class, clock=clock, ids=ids
         ),
     )
 
