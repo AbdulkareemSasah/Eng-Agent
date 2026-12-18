@@ -654,3 +654,10 @@ def test_every_shipped_request_text_has_its_arabic() -> None:
     assert shown("Dimensions for footing F3", "ar") == "أبعاد القاعدة F3"
     assert shown("counts.0", "ar") == "الأعداد / 0"
     assert shown("Column scope", "en") == "Column scope"  # English screens unchanged
+
+
+def test_the_app_installs_the_pdf_reader() -> None:
+    """Lane 22: eng-ui depends on eng-harness[files], so a PDF in the project reads by pages and headings."""
+    import importlib.util
+
+    assert importlib.util.find_spec("pypdf") is not None
