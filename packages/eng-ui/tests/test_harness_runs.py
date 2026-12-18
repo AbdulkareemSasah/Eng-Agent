@@ -390,3 +390,18 @@ def test_a_workflow_without_a_server_fake_is_refused_in_words(tmp_path: Path) ->
     """Only the two workflows with a server-process fake have a fake workspace; the refusal names them."""
     with pytest.raises(ValueError, match="no fake workspace"):
         _fake_workspace("isolated_footing_design", tmp_path / "ws")
+
+
+def test_an_engine_failure_is_the_runs_error_never_its_title(tmp_path: Path) -> None:
+    # Lane 7 column walk: the engine's crash text ("unhandled errors in a TaskGroup") rode in the run's title, so the
+    # thread and the calc note headed an Arabic page with it. It belongs in the run's error, shown as a failure note.
+    gw, _environ = _gateway(tmp_path, ["approval", "data", "sign_off"])
+    run_id = gw.start_run(KIT_WORKFLOW, "", "", PermissionMode.TRIAL, {}, ())
+    _until(gw, run_id, lambda d: bool(d.approvals))
+    gw._exchange.record_error(run_id, "unhandled errors in a TaskGroup (1 sub-exception)")
+    detail = gw.run(run_id)
+    assert detail is not None
+    assert "TaskGroup" not in detail.summary.title
+    assert "TaskGroup" not in detail.summary.title_en
+    assert "TaskGroup" not in detail.summary.title_ar
+    assert detail.error == "unhandled errors in a TaskGroup (1 sub-exception)"

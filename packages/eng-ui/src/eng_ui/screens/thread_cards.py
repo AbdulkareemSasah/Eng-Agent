@@ -569,6 +569,8 @@ def _fixed_prose(ctx: UiContext, detail: RunDetail, e: RunEngineering | None) ->
                 _say(failed.detail, muted=True)
         else:
             _say(ctx.tr("reply.failed")).mark(f"reply-failed-{run_id}")
+        if detail.error:
+            _say(detail.error, muted=True).mark(f"reply-error-{run_id}")
     if e is not None and e.verdicts:
         _checks_counts(ctx, run_id, e)
 

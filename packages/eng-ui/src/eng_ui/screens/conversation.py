@@ -58,6 +58,7 @@ def conversation_page(ctx: UiContext, conversation_id: str) -> None:
 def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
     ctx.sync_conversations()
     state: dict[str, str] = {"id": conv.conversation_id if conv is not None else ""}
+    last_seen: dict[str, object] = {}  # the run's key as last drawn: the poll redraws exactly when the run moved
 
     def changed() -> None:  # the thread and the side bar (what waits, the conversation's state) redraw together
         thread.refresh()
@@ -72,6 +73,9 @@ def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
             return
         _messages(ctx, current, changed)
         if current.run_id:
+            drawn = _safe(partial(ctx.gateway.run, current.run_id))  # one quick journal read per draw, not per tick
+            if drawn is not None:
+                last_seen["run"] = run_key(drawn)
             _run(ctx, current, changed)
         elif current.setup:
             _setup(ctx, current, changed)
@@ -94,16 +98,12 @@ def _thread_column(ctx: UiContext, conv: Conversation | None) -> None:
             return
         if detail is None:
             return
-        seen = run_key(detail)  # redraw only when the run moved: a tick must not wipe a half-typed answer (walk3)
-        if "run" not in last_seen:  # the first tick only learns what the page already drew
-            last_seen["run"] = seen
-            return
-        if seen != last_seen["run"]:
-            last_seen["run"] = seen
+        # redraw exactly when the run moved since it was drawn (a waiting card that appeared after Start is never
+        # missed), and never otherwise: a tick must not wipe a half-typed answer (walk3)
+        if run_key(detail) != last_seen.get("run"):
             await run.io_bound(_prefetch, ctx, current.conversation_id)  # the run's new reply, off the event loop
-            changed()
+            changed()  # the draw records the key it drew
 
-    last_seen: dict[str, object] = {}
     ui.timer(POLL_S, poll)
 
 
