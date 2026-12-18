@@ -1905,7 +1905,38 @@ class LinkedGateway(NotLinkedGateway):
                     continue
                 suggestions = getattr(event.payload, "suggestions", [])
                 records.extend(_usage_record(at, one_id, event.path or "", s) for s in suggestions if _counted(s))
+        records += self._conversation_usage(since, run_id)
         return tuple(records)
+
+    def _conversation_usage(self, since: datetime | None, run_id: str | None) -> list[UsageRecord]:
+        """The conversation layer's model calls (turns, run replies, proposals) from the project's usage ledger, each
+        with the provider's own figures (lane 22); a run's tab shows the replies about that run."""
+        try:
+            project = self.active_project()
+        except GatewayError:
+            return []
+        if project is None:
+            return []
+        found: list[UsageRecord] = []
+        for entry in agent.usage(Path(project.folder)):
+            at = datetime.fromisoformat(entry.at)
+            about = entry.ref if entry.kind == "run_reply" else ""
+            if (since is not None and at < since) or (run_id is not None and about != run_id):
+                continue
+            found.append(
+                UsageRecord(
+                    at=at,
+                    run_id=about,
+                    step_id=entry.kind,
+                    role="leader",
+                    provider=entry.provider,
+                    model=entry.model,
+                    input_tokens=entry.input_tokens,
+                    output_tokens=entry.output_tokens,
+                    cached_tokens=entry.cache_read_tokens,
+                )
+            )
+        return found
 
     def _costs_path(self) -> Path:
         return Path(self.workspace()) / ".eng-ui" / "costs.json"

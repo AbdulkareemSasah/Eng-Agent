@@ -117,7 +117,9 @@ def test_cancellation_and_ceiling(cascade_timeout: bool) -> None:
                 cancelled.set()
             pytest.fail("The parked transport returned")
 
-        config = CONFIG if cascade_timeout else CONFIG.model_copy(update={"request_timeout_ms": 100})
+        # 2 s, not 100 ms (lane 22): the request must reach the parked transport before the ceiling ends it, which a
+        # loaded suite once did not; the ceiling is still what ends the wait.
+        config = CONFIG if cascade_timeout else CONFIG.model_copy(update={"request_timeout_ms": 2000})
         async with llm_adapter(config, _store(), slow) as adapter:
             if cascade_timeout:
                 with pytest.raises(TimeoutError):
@@ -126,7 +128,7 @@ def test_cancellation_and_ceiling(cascade_timeout: bool) -> None:
                 assert timeout.expired()
             else:
                 with pytest.raises(ProviderError) as error:
-                    await asyncio.wait_for(adapter.decide(REQUEST), timeout=2)
+                    await asyncio.wait_for(adapter.decide(REQUEST), timeout=20)
                 assert error.value.code is ProviderErrorCode.TIMEOUT
             assert cancelled.is_set()
             assert asyncio.all_tasks() == tasks

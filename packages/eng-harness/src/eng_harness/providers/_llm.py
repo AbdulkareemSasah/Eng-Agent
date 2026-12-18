@@ -16,10 +16,12 @@ from pydantic_ai.exceptions import (
     UsageLimitExceeded,
 )
 from pydantic_ai.messages import (
+    CachePoint,
     ModelMessage,
     ModelRequest,
     ModelResponse,
     SystemPromptPart,
+    UserContent,
     UserPromptPart,
 )
 from pydantic_ai.models import ModelRequestParameters
@@ -30,7 +32,7 @@ from pydantic_ai.profiles.openai import OpenAIModelProfile
 from pydantic_ai.providers.anthropic import AnthropicProvider
 from pydantic_ai.providers.openai_compatible import OpenAICompatibleProvider
 from pydantic_ai.settings import ModelSettings
-from pydantic_ai.usage import UsageLimits
+from pydantic_ai.usage import RunUsage, UsageLimits
 
 from eng_harness.decisions.interfaces import (
     LLMAnswer,
@@ -146,6 +148,7 @@ class LlmProvider:
         transport: httpx2.AsyncBaseTransport | None = None,
         sensitive_values: Sequence[str] = (),
     ) -> None:
+        self.last_usage: dict[str, str | int] = {}  # the provider's own figures for the last call; {} when none
         self.info = ProviderInfo(
             provider=config.name,
             model=config.model,
@@ -176,6 +179,10 @@ class LlmProvider:
                 "max_tokens": config.max_output_tokens,
                 "max_retries": _NO_RETRIES,
                 "extra_headers": {"x-api-key": ""},  # Only the shared HTTP auth hook supplies the store key
+                # Prompt caching (lane 22): the fixed instructions and tool definitions are cached, and a turn's
+                # fixed message prefix carries its own cache point (`agent_turn(fixed=...)`).
+                "anthropic_cache_instructions": True,
+                "anthropic_cache_tool_definitions": True,
             }
             if effort is not None:
                 anthropic_settings["extra_body"] = {
@@ -288,6 +295,7 @@ class LlmProvider:
             agent.instrument = False
             async with asyncio.timeout(self._timeout_s):
                 result = await agent.run(message_history=messages, infer_name=False)
+            self._remember(result.usage)
             return output.model_validate(result.output.model_dump())
         except ProviderError as error:
             return ProviderError(error.code, where=error.where)
@@ -300,8 +308,36 @@ class LlmProvider:
         except ValidationError, UnexpectedModelBehavior:
             return ProviderError(ProviderErrorCode.INVALID_OUTPUT)
 
+    def _remember(self, used: RunUsage) -> None:
+        """Keep the provider's own figures for this call (lane 22); a call that reports none leaves {}."""
+        figures = {
+            "input_tokens": used.input_tokens,
+            "output_tokens": used.output_tokens,
+            "cache_read_tokens": used.cache_read_tokens,
+            "cache_write_tokens": used.cache_write_tokens,
+        }
+        given = any(figures.values())
+        self.last_usage = {"provider": self.info.provider, "model": self.info.model, **figures} if given else {}
+
+    def _turn_messages(self, system: str, user: str, fixed: str) -> list[ModelMessage]:
+        """The turn's request: with a fixed prefix, an Anthropic-style call caches it (a cache point after it);
+        any other style reads it as the start of the user message."""
+        if not fixed:
+            return _model_messages([("system", system), ("user", user)])
+        if self._style != "anthropic":
+            return _model_messages([("system", system), ("user", f"{fixed}{chr(10) * 2}{user}")])
+        content: list[UserContent] = [fixed, CachePoint(), user]
+        return [ModelRequest(parts=[SystemPromptPart(content=system), UserPromptPart(content=content)])]
+
     async def agent_turn[M: BaseModel](
-        self, system: str, user: str, output: type[M], tools: Sequence[Callable[..., object]], *, max_requests: int
+        self,
+        system: str,
+        user: str,
+        output: type[M],
+        tools: Sequence[Callable[..., object]],
+        *,
+        max_requests: int,
+        fixed: str = "",
     ) -> M:
         """One conversation turn: the model may call `tools` (each returns text, never raises) up to `max_requests`
         requests, then must answer an instance of `output` (lane 22: the harness context layer).
@@ -309,7 +345,7 @@ class LlmProvider:
         Raises:
             ProviderError: the fixed code of the failure; `INVALID_OUTPUT` also when the request limit is reached.
         """
-        messages = _model_messages([("system", system), ("user", user)])
+        messages = self._turn_messages(system, user, fixed)
         try:
             tool = ToolOutput(output, max_retries=_NO_RETRIES, strict=True)
             agent = Agent(self._model, output_type=tool, tools=list(tools), retries=_NO_RETRIES)
@@ -318,6 +354,7 @@ class LlmProvider:
                 result = await agent.run(
                     message_history=messages, infer_name=False, usage_limits=UsageLimits(request_limit=max_requests)
                 )
+            self._remember(result.usage)
             return output.model_validate(result.output.model_dump())
         except ProviderError as error:
             raise ProviderError(error.code, where=error.where) from None

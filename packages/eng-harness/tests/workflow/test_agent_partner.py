@@ -87,3 +87,16 @@ def test_a_file_added_between_turns_is_in_the_next_index_and_read_by_need(tmp_pa
     turn = _converse(workspace, folder, "I added the loads; what is the dead load?", model)
     assert "nothing read yet), 1 files:\nloads.csv | " in _index(second[0])  # the new file is in this turn's index
     assert (turn.read, turn.sources, turn.note) == (("loads.csv: part rows 1-2",), (source,), "")
+
+
+def test_each_model_call_is_recorded_with_the_providers_own_figures(tmp_path: Path) -> None:
+    """Lane 22: a turn's figures go to the project's usage ledger and the turn's journal; nothing is estimated."""
+    workspace, folder = _project(tmp_path)
+    _converse(workspace, folder, "Hello.", _scripted([_final("Hello.")]))
+    (entry,) = agent.usage(folder)
+    assert (entry.kind, entry.ref, entry.provider, entry.model) == ("turn", "c1:1", "synthetic", "fixture-model")
+    assert (entry.input_tokens, entry.output_tokens, entry.cache_read_tokens) == (10, 5, 0)
+    (record,) = agent.turns(folder, "c1")
+    assert record.context["usage"]["output_tokens"] == 5
+    _converse(workspace, folder, "No model.", lambda: "No language model is set up.")
+    assert len(agent.usage(folder)) == 1  # a turn without a model call records nothing

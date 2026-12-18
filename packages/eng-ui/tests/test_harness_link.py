@@ -661,3 +661,28 @@ def test_the_app_installs_the_pdf_reader() -> None:
     import importlib.util
 
     assert importlib.util.find_spec("pypdf") is not None
+
+
+def test_the_conversations_model_calls_appear_in_usage_with_their_cached_tokens(tmp_path: Path) -> None:
+    """Lane 22: each call the conversation layer recorded (the provider's own figures) is a usage record; a run's
+    reply shows on that run's tab; the totals carry the cached input tokens."""
+    from eng_harness.agent._usage import record_usage
+    from eng_harness.testing import write_kit_config
+
+    from eng_ui.engineering import grand_total
+
+    root = tmp_path / "ws"
+    root.mkdir()
+    write_kit_config(root)
+    gw = LinkedGateway({"ENG_WORKSPACE": str(root)})
+    folder = Path(gw.active_project().folder)  # type: ignore[union-attr]
+    figures = {"provider": "anthropic", "model": "claude-opus-5-5", "input_tokens": 1200, "output_tokens": 80}
+    record_usage(folder, "turn", "c1:1", figures | {"cache_read_tokens": 900})
+    record_usage(folder, "run_reply", "run_x", figures)
+    records = list(gw.usage())
+    assert [(r.step_id, r.run_id, r.role, r.cached_tokens) for r in records] == [
+        ("turn", "", "leader", 900),
+        ("run_reply", "run_x", "leader", 0),
+    ]
+    assert [r.step_id for r in gw._conversation_usage(None, "run_x")] == ["run_reply"]  # that run's tab
+    assert grand_total(records, {}).cached_tokens == 900

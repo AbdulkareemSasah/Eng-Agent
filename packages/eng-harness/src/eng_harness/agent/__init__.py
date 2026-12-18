@@ -24,6 +24,7 @@ from eng_harness.agent._turn import (
     turns,
     write_draft_file,
 )
+from eng_harness.agent._usage import UsageEntry, usage
 
 
 def memory(project_folder: Path) -> ProjectMemory:
@@ -43,6 +44,7 @@ __all__ = [
     "ReadRefusedError",
     "Turn",
     "TurnRecord",
+    "UsageEntry",
     "converse",
     "deliver",
     "full",
@@ -52,5 +54,6 @@ __all__ = [
     "run_reply",
     "summary",
     "turns",
+    "usage",
     "write_draft_file",
 ]

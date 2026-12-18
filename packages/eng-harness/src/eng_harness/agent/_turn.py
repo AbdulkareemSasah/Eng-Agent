@@ -41,6 +41,7 @@ from eng_harness.agent._memory import (
     save_memory,
 )
 from eng_harness.agent._readers import ENG_DIR
+from eng_harness.agent._usage import record_usage
 from eng_harness.cli._config import HarnessConfig
 from eng_harness.cli._proposal import RunSetupProposal, _effort_of, propose_run_setup
 from eng_harness.cli._runlayer import RunServices, list_runs, load_providers
@@ -148,7 +149,14 @@ class TurnModel(Protocol):
     """The language-model role's tool-using call (`providers.LlmProvider.agent_turn`)."""
 
     async def agent_turn[M: BaseModel](
-        self, system: str, user: str, output: type[M], tools: Sequence[Callable[..., object]], *, max_requests: int
+        self,
+        system: str,
+        user: str,
+        output: type[M],
+        tools: Sequence[Callable[..., object]],
+        *,
+        max_requests: int,
+        fixed: str = "",
     ) -> M: ...
 
     async def aclose(self) -> None: ...
@@ -217,7 +225,7 @@ def converse(
     turn_id = f"{conversation_id}:{number}"
     entries = readers.index(project_folder)
     reads = _Reads(project_folder, budget_chars)
-    user = _assemble(memory, entries, number, text, budget_chars, _shipped(services))
+    fixed, user = _assemble(memory, entries, number, text, budget_chars, _shipped(services))
     context = {
         "instructions": INSTRUCTIONS_VERSION,
         "memory_sha256": hashlib.sha256(json.dumps(asdict(memory), sort_keys=True).encode()).hexdigest(),
@@ -233,7 +241,10 @@ def converse(
     else:
         try:
             opener = _ModelOpener(services, config, workspace, project_folder, frozenset(open_models))
-            draft = _ask(built, user, _tools(reads, entries, images=images, opener=opener))
+            draft = _ask(built, user, _tools(reads, entries, images=images, opener=opener), fixed)
+            used = dict(getattr(built, "last_usage", {}) or {})  # the provider's own figures for this turn
+            context["usage"] = used
+            record_usage(project_folder, "turn", turn_id, used)
         except ProviderError as error:
             effort = _effort_of(services, config, built)
             note = refusal_note(error.code, arabic=arabic, effort=effort)
@@ -280,8 +291,9 @@ def _shipped(services: RunServices) -> list[runs.WorkflowListing]:
 def _assemble(
     memory: ProjectMemory, entries: Sequence[readers.FileEntry], number: int, text: str, budget: int,
     flows: Sequence[runs.WorkflowListing] = (),
-) -> str:  # fmt: skip
-    """The user part of the call: memory, file index (names only), shipped workflows, the budget and the message."""
+) -> tuple[str, str]:  # fmt: skip
+    """The user part of the call in two: the fixed part (the shipped workflows, the same every turn: cached by a
+    provider that caches) and the rest (memory, file index by name, the budget and the message)."""
     listed = "\n".join(f"{f.name} | {f.title_en or f.name} | {f.purpose_en or f.description}" for f in flows)
     remembered = {
         "project": memory.project,
@@ -296,10 +308,10 @@ def _assemble(
     more = (
         f"\n... and {len(entries) - _INDEX_SHOWN} more files (call list_files)" if len(entries) > _INDEX_SHOWN else ""
     )
-    return (
+    fixed = f"Shipped workflows (name | title | purpose):\n{listed or 'none'}"
+    return fixed, (
         f"Project memory:\n{json.dumps(remembered, ensure_ascii=False)}\n\n"
         f"Project files (index only, nothing read yet), {len(entries)} files:\n" + "\n".join(shown) + more + "\n\n"
-        f"Shipped workflows (name | title | purpose):\n{listed or 'none'}\n\n"
         f"File characters you may read this turn: {budget}.\n\n"
         f"The engineer wrote (turn {number}):\n{text}"
     )
@@ -396,10 +408,10 @@ def _tools(
     return tools
 
 
-def _ask(built: TurnModel, user: str, tools: list[Callable[..., object]]) -> _Reply:
+def _ask(built: TurnModel, user: str, tools: list[Callable[..., object]], fixed: str = "") -> _Reply:
     async def call() -> _Reply:
         try:
-            return await built.agent_turn(_INSTRUCTIONS, user, _Reply, tools, max_requests=_MAX_REQUESTS)
+            return await built.agent_turn(_INSTRUCTIONS, user, _Reply, tools, max_requests=_MAX_REQUESTS, fixed=fixed)
         finally:
             await built.aclose()
 
