@@ -32,22 +32,31 @@ def _raise(code: ProviderErrorCode) -> NoReturn:
     raise ProviderError(code)
 
 
-def _apply_key(request: httpx2.Request, store: CredentialStore, key_ref: str | None) -> None:
-    """Set the bearer header; the key lives in this frame only, which ends before the request is sent."""
+ANTHROPIC_VERSION = "2023-06-01"  # the Messages API version an Anthropic-style endpoint is sent
+
+
+def _apply_key(request: httpx2.Request, store: CredentialStore, key_ref: str | None, style: str = "openai") -> None:
+    """Set the key header (bearer, or `x-api-key` with the API version for the Anthropic style); the key lives in
+    this frame only, which ends before the request is sent."""
     secret = store.get(key_ref) if key_ref is not None else None
-    if secret is not None:
+    if style == "anthropic":
+        request.headers["anthropic-version"] = ANTHROPIC_VERSION
+        if secret is not None:
+            request.headers["x-api-key"] = secret.get_secret_value()
+    elif secret is not None:
         request.headers["Authorization"] = f"Bearer {secret.get_secret_value()}"
 
 
 class _BearerAuth(httpx2.Auth):
     """Reads the key at send time (spec 0009 section 4.5); the client never holds it."""
 
-    def __init__(self, store: CredentialStore, key_ref: str | None) -> None:
+    def __init__(self, store: CredentialStore, key_ref: str | None, style: str = "openai") -> None:
         self._store = store
         self._key_ref = key_ref
+        self._style = style
 
     def auth_flow(self, request: httpx2.Request) -> Generator[httpx2.Request, httpx2.Response]:
-        _apply_key(request, self._store, self._key_ref)
+        _apply_key(request, self._store, self._key_ref, self._style)
         yield request
 
 
@@ -68,7 +77,7 @@ def build_http_client(
     _quiet_loggers()
     return httpx2.AsyncClient(
         base_url=config.base_url,
-        auth=_BearerAuth(store, config.key_ref),
+        auth=_BearerAuth(store, config.key_ref, config.style),
         follow_redirects=False,
         trust_env=False,
         timeout=httpx2.Timeout(config.request_timeout_ms / 1000),  # unit: s

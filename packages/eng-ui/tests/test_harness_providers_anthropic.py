@@ -117,7 +117,7 @@ def test_openai_edit_rewrites_an_existing_style(gw: LinkedGateway, root: Path) -
 
 
 def test_the_decision_wire_follows_the_chosen_provider_style(gw: LinkedGateway) -> None:
-    """Built for the OpenAI-compatible style only: none chosen, or an Anthropic decision provider, is not built."""
+    """Built for the OpenAI-compatible and the Anthropic styles (lane 22): only none chosen is not built."""
     assert gw.decisions().decision_provider == ""
     assert gw.capabilities().decision_wire_built is False
     draft = ProviderDraft(
@@ -132,7 +132,7 @@ def test_the_decision_wire_follows_the_chosen_provider_style(gw: LinkedGateway) 
     assert gw.decisions().decision_provider == "decider"
     assert gw.capabilities().decision_wire_built is True
     gw.save_provider(replace(draft, kind=ProviderKind.ANTHROPIC_COMPATIBLE), new=False)
-    assert gw.capabilities().decision_wire_built is False
+    assert gw.capabilities().decision_wire_built is True
 
 
 async def test_decisions_screen_has_one_decision_status_line(gw: LinkedGateway) -> None:
