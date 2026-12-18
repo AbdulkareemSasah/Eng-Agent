@@ -34,6 +34,7 @@ from eng_ui.screens._common import (
     badge_column,
     button,
     card,
+    details,
     empty,
     go,
     linked_or_note,
@@ -424,8 +425,12 @@ def run_view(ctx: UiContext, run_id: str) -> None:
                 note(ctx.tr(key))  # the waiting card at the top of Overview holds the button that opens it
             elif s.state is RunState.FAILED:
                 note(ctx.tr("run.failed_note"), kind="error")
+                failed = next((st for st in detail.steps if st.state is StepState.FAILED), None)
+                if failed is not None:  # where it stopped, in his language; the raw text stays behind Details
+                    ui.label(ctx.tr("reply.failed_at", step=step_name(ctx, failed))).classes("eng-body")
                 if detail.error:
-                    mono(detail.error, muted=True).classes("eng-small").mark("run-error")
+                    with details(ctx):
+                        mono(detail.error, muted=True).classes("eng-small").mark("run-error")
             elif s.state is RunState.PAUSED:
                 note(ctx.tr("run.paused_note"))
             if not detail.draft and detail.signed_at is not None:

@@ -41,6 +41,7 @@ from eng_ui.screens._common import (
     answering_name,
     button,
     clickable,
+    details,
     engineer_name_card,
     go,
     is_not_linked,
@@ -606,8 +607,9 @@ def _fixed_prose(ctx: UiContext, detail: RunDetail, e: RunEngineering | None) ->
                 _say(failed.detail, muted=True)
         else:
             _say(ctx.tr("reply.failed")).mark(f"reply-failed-{run_id}")
-        if detail.error:
-            _say(detail.error, muted=True).mark(f"reply-error-{run_id}")
+        if detail.error:  # the engine's own text and traceback, only behind Details
+            with details(ctx):
+                _say(detail.error, muted=True).mark(f"reply-error-{run_id}")
     if e is not None and e.verdicts:
         _checks_counts(ctx, run_id, e)
 

@@ -652,6 +652,9 @@ Lane 15 choices (projects and setup):
   Messages request per point (`POST messages`, `x-api-key` and `anthropic-version: 2023-06-01`, low effort, no
   sampling field), one JSON answer with choice, confidence and reason checked against the point's options; a
   refusal or malformed answer is refused in words; shadow only. The `/decisions` line counts it as built.
+- Lane 22, a run that dies: the reply and the run page say in his language that it stopped and at which step;
+  the engine's own text and traceback sit only behind Details. A task group's failure is unwrapped to its first
+  real sub-exception, in the engine's escalation detail and in the worker's recorded error alike.
 - Projects are folders opened as `ENG_WORKSPACE`, with their name and file list in `eng-project.json` in the folder.
 - The list of known projects is `projects.json` in the app's own data folder (`ENG_UI_HOME`, else `LOCALAPPDATA\eng-ui` or the XDG state folder), never `harness.toml`.
 - `finish_setup` stores nothing in the linked app.
