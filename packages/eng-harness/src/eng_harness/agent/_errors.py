@@ -6,3 +6,7 @@ class ReadRefusedError(Exception):
 
 
 __all__ = ["ReadRefusedError"]
+
+
+class MemoryRefusedError(Exception):
+    """A change to the project memory that cannot be made, said in one sentence."""

@@ -16,6 +16,8 @@ from eng_ui.catalog import ServerCatalog, catalog
 from eng_ui.context import UiContext
 from eng_ui.engineering import HostMessage, RunEngineering, ToolCall
 from eng_ui.gateway import AuditEntry, StepView
+from eng_ui.i18n import Lang, event_word, source_word
+from eng_ui.i18n_requests import shown_in
 from eng_ui.screens._common import mono, stamp
 
 ACTORS = ("all", "agent", "programs", "engineer", "harness")
@@ -52,10 +54,12 @@ def _program_for_server(server: str) -> str:
     return found.program if found is not None and found.program else server
 
 
-def _readable_tool(server: str, tool: str) -> str:
-    """The tool's readable name from the catalog (its description's first sentence), else the tool's own name."""
+def _readable_tool(server: str, tool: str, lang: Lang = "en") -> str:
+    """The tool's readable name from the catalog (its description's first sentence), else the tool's own name. The
+    catalog's descriptions are English only, so an Arabic screen shows the tool's own name, an identifier like a file
+    name (lane 22, decided for v1)."""
     found = _server_catalog(server)
-    if found is None:
+    if found is None or lang == "ar":
         return tool
     for entry in found.tools:
         if entry.name == tool:
@@ -99,13 +103,13 @@ def _details(rows: Sequence[tuple[str, str]]) -> tuple[tuple[str, str], ...]:
     return tuple((key, value) for key, value in rows if value)
 
 
-def _tool_entry(call: ToolCall) -> ActivityEntry:
+def _tool_entry(call: ToolCall, lang: Lang = "en") -> ActivityEntry:
     return ActivityEntry(
         at=call.at,
         actor="agent",
         program=_program_for_server(call.server) if call.server else "",
         kind="tool",
-        tool=_readable_tool(call.server, call.tool),
+        tool=_readable_tool(call.server, call.tool, lang),
         ms=call.ms,
         ok=call.ok,
         error="" if call.ok else _error_text(call.result),
@@ -145,7 +149,7 @@ def _message_entry(message: HostMessage, at: datetime | None) -> ActivityEntry:
     )
 
 
-def _audit_entry(entry: AuditEntry) -> ActivityEntry:
+def _audit_entry(entry: AuditEntry, lang: Lang = "en") -> ActivityEntry:
     """An audit entry: the engineer when its kind is an answer or a control, otherwise the harness."""
     actor = "engineer" if entry.kind in _ENGINEER_KINDS else "harness"
     program = _program_for_server(entry.source) if entry.source not in ("", "journal") else ""
@@ -155,7 +159,9 @@ def _audit_entry(entry: AuditEntry) -> ActivityEntry:
         program=program,
         kind="audit",
         text=entry.text,
-        details=_details((("col.source", entry.source), ("col.kind_event", entry.kind))),
+        details=_details(
+            (("col.source", source_word(entry.source, lang)), ("col.kind_event", event_word(entry.kind, lang)))
+        ),
     )
 
 
@@ -167,13 +173,14 @@ def build_timeline(
     engineering: RunEngineering | None,
     entries: Sequence[AuditEntry] | None,
     steps: Sequence[StepView] = (),
+    lang: Lang = "en",
 ) -> list[ActivityEntry]:
     """Tool calls, program messages and audit entries of one run merged, newest first; undated entries last."""
     eng = engineering if engineering is not None else RunEngineering("")
     starts = {step.step_id: step.started_at for step in steps}
-    merged: list[ActivityEntry] = [_tool_entry(call) for call in eng.tool_calls]
+    merged: list[ActivityEntry] = [_tool_entry(call, lang) for call in eng.tool_calls]
     merged += [_message_entry(message, starts.get(message.step_id)) for message in eng.messages]
-    merged += [_audit_entry(entry) for entry in entries or ()]
+    merged += [_audit_entry(entry, lang) for entry in entries or ()]
     indexed = list(enumerate(merged))
     indexed.sort(key=lambda pair: (_when(pair[1].at), pair[0]), reverse=True)
     return [entry for _index, entry in indexed]
@@ -202,7 +209,7 @@ def _actor_label(ctx: UiContext, entry: ActivityEntry) -> str:
 def _line(ctx: UiContext, entry: ActivityEntry) -> str:
     """One entry in words: a tool call by its outcome, a message or an audit entry by its own text."""
     if entry.kind != "tool":
-        return entry.text
+        return shown_in(entry.text, ctx.lang)
     if entry.ok:
         return ctx.tr("activity.tool_done", tool=entry.tool, program=entry.program, ms=entry.ms)
     return ctx.tr("activity.tool_failed", tool=entry.tool, program=entry.program, error=entry.error)
@@ -241,7 +248,7 @@ def run_activity_panel(
     steps: Sequence[StepView] = (),
 ) -> None:
     """The Activity tab's one timeline, with actor and program filters over what is already loaded."""
-    timeline = build_timeline(engineering, entries, steps)
+    timeline = build_timeline(engineering, entries, steps, ctx.lang)
     with ui.column().classes("w-full gap-3").mark("tab-programs", "tab-agent", "tab-audit", "activity-timeline"):
         if not timeline:
             ui.label(ctx.tr("activity.empty")).classes("eng-body eng-muted").mark("activity-empty")

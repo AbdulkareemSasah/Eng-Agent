@@ -77,16 +77,19 @@ async def test_the_reply_appears_when_a_just_started_runs_detail_first_reads(
 ) -> None:
     """Lane 18 walk: the thread drew no reply card at all when the first draw found no detail (a just-started
     run's journal not yet readable) and never drew one after; the reply must appear once the detail reads."""
+    from eng_ui.screens import thread_cards
+
     run_id = "run-demo-1"
     real_run = gateway.run
     ready = {"value": False}
     monkeypatch.setattr(gateway, "run", lambda rid: real_run(rid) if ready["value"] else None)
+    monkeypatch.setattr(thread_cards, "_RETRY_S", 0.2)  # build/v1's reply re-reads on a timer; keep the test short
     ctx = UiContext(gateway=gateway, lang="en")
     async with user_simulation(root=lambda: run_reply(ctx, run_id)) as user:
         await user.open("/")
         await user.should_not_see(marker=f"reply-{run_id}", retries=1)
         ready["value"] = True
-        await user.should_see(marker=f"reply-{run_id}")
+        await user.should_see(marker=f"reply-{run_id}", retries=40)
 
 
 async def test_the_intro_names_the_workflow_in_the_interfaces_language(gateway: DemoGateway) -> None:
@@ -97,6 +100,7 @@ async def test_the_intro_names_the_workflow_in_the_interfaces_language(gateway: 
     ctx = UiContext(gateway=gateway, lang="ar")
     async with user_simulation(root=lambda: run_reply(ctx, "run-demo-1")) as user:
         await user.open("/")
+        await user.should_see(marker="reply-intro-run-demo-1")  # the reply draws once its reads are in
         intro = user.find(marker="reply-intro-run-demo-1").elements.pop()
         assert isinstance(intro, ui.label)
         assert detail.summary.title_ar in intro.text
@@ -351,3 +355,201 @@ async def test_the_footing_ask_card_speaks_arabic_on_an_arabic_page(gateway: Dem
         assert "Footing cases and early dimensions" not in texts
         assert "Service Cases" not in texts
         assert "Factored Cases" not in texts
+
+
+async def test_a_name_changed_on_a_card_is_saved_to_the_profile(gateway: DemoGateway) -> None:
+    """The name typed through 'change' on a card signs the answer and becomes the profile's, so the side bar and the
+    next card agree."""
+    run_id = _first(gateway, lambda r: bool((d := gateway.run(r)) and d.approvals))
+    detail = gateway.run(run_id)
+    assert detail is not None
+    request_id = detail.approvals[0]
+    async for user in _thread(gateway, run_id):
+        user.find(marker="engineer-change").click()
+        field = user.find(marker="engineer").elements.pop()
+        assert isinstance(field, ui.input)
+        field.value = "م. عبدالكريم"
+        user.find(marker=f"approve-{request_id}").click()
+        await user.should_not_see(marker=f"thread-approval-{request_id}")
+    assert gateway.profile().name == "م. عبدالكريم"
+
+
+async def test_the_replys_gateway_reads_run_off_the_event_loop(
+    gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 7's walk4: slow gateway reads in the reply stalled the page and dropped its connection, so answers did not
+    take. The reply fetches what it reads (here run_summary, which may ask the language model) off the event loop."""
+    import threading
+
+    run_id = _first(gateway, lambda r: bool(gateway.run_engineering(r).verdicts))
+    threads: list[str] = []
+    real = gateway.run_summary
+
+    def summary(r: str, lang: str = "") -> AgentReply:
+        threads.append(threading.current_thread().name)
+        return real(r, lang)
+
+    monkeypatch.setattr(gateway, "run_summary", summary)
+    ctx = UiContext(gateway=gateway, lang="en")
+    async with user_simulation(root=lambda: run_reply(ctx, run_id)) as user:
+        await user.open("/")
+        await user.should_see(marker=f"reply-{run_id}")
+        loop_thread = threading.current_thread().name
+    assert threads
+    assert loop_thread not in threads
+
+
+async def test_one_step_and_one_check_are_said_in_the_singular(
+    gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 7 walk4: a run held at one step with one check counted read "1 steps" / "1 checks" (Arabic: "1 خطوات")."""
+    from eng_ui.engineering import CheckCounts, CheckStatus
+    from eng_ui.gateway import StepState
+    from eng_ui.screens.run_engineering import checks_summary
+
+    run_id = _first(
+        gateway,
+        lambda r: (
+            bool(gateway.run_engineering(r).verdicts)
+            and bool((d := gateway.run(r)) and any(s.state is StepState.DONE for s in d.steps))
+        ),
+    )
+    detail = gateway.run(run_id)
+    assert detail is not None
+    done_step = next(s for s in detail.steps if s.state is StepState.DONE)
+    one = replace(detail, steps=(done_step,))
+    running = replace(detail, steps=(replace(done_step, state=StepState.RUNNING),))
+    engineering = replace(gateway.run_engineering(run_id), check_counts=(CheckCounts(((CheckStatus.PASSED, 1),)),))
+    orig_run, orig_eng = gateway.run, gateway.run_engineering
+    monkeypatch.setattr(gateway, "run", lambda r: one if r == run_id else orig_run(r))
+    monkeypatch.setattr(gateway, "run_engineering", lambda r: engineering if r == run_id else orig_eng(r))
+
+    async def shown(lang: str) -> tuple[str, str]:
+        ctx = UiContext(gateway=gateway, lang=lang)  # type: ignore[arg-type]
+        ctx.engineer = "Test Engineer"
+
+        def root() -> None:
+            run_progress(ctx, run_id)
+            result_messages(ctx, run_id)
+            checks_summary(ctx, engineering)
+
+        async with user_simulation(root=root) as user:
+            await user.open("/")
+            await user.should_see(marker=f"thread-progress-count-{run_id}")
+            await user.should_see(marker=f"thread-checks-{run_id}-0")
+            count = user.find(marker=f"thread-progress-count-{run_id}").elements.pop()
+            checks = user.find(marker=f"thread-checks-{run_id}-0").elements.pop()
+            assert isinstance(count, ui.label)
+            assert isinstance(checks, ui.label)
+            return count.text, checks.text
+
+    en_count, en_checks = await shown("en")
+    assert en_count == "1 step"
+    assert en_checks.startswith("1 check,")
+    ar_count, ar_checks = await shown("ar")
+    assert ar_count == "خطوة واحدة"  # the shared plural helper (i18n.counted)
+    assert ar_checks.startswith("فحص واحد")
+    monkeypatch.setattr(gateway, "run", lambda r: running if r == run_id else orig_run(r))
+    en_of, _ = await shown("en")
+    assert en_of == "0 of 1 step"
+
+
+async def test_a_summary_that_does_not_come_leaves_the_reply_drawn_with_the_fixed_sentences(
+    gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 7's recheck: with the run waiting, the thread showed nothing under 'I started the work'. A summary that
+    does not answer in time no longer holds the reply back: the fixed sentences and the cards are drawn."""
+    import time
+
+    from eng_ui.screens import thread_cards
+
+    run_id = _first(gateway, lambda r: bool((d := gateway.run(r)) and d.approvals))
+    detail = gateway.run(run_id)
+    assert detail is not None
+
+    def slow(_run_id: str, _lang: str = "") -> AgentReply:
+        time.sleep(2.0)
+        raise GatewayError("too late")
+
+    monkeypatch.setattr(gateway, "run_summary", slow)
+    monkeypatch.setattr(thread_cards, "_SUMMARY_S", 0.3)
+    ctx = UiContext(gateway=gateway, lang="en")
+    ctx.engineer = "Test Engineer"
+    async with user_simulation(root=lambda: run_reply(ctx, run_id)) as user:
+        await user.open("/")
+        await user.should_see(marker=f"reply-intro-{run_id}", retries=40)  # once the summary's time is up
+        await user.should_see(marker=f"thread-approval-{detail.approvals[0]}")
+
+
+async def test_a_read_that_fails_unexpectedly_does_not_hide_the_reply(
+    gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id = _first(gateway, lambda r: bool(gateway.run_engineering(r).verdicts))
+
+    def broken(_run_id: str) -> object:
+        raise RuntimeError("the store is busy")
+
+    monkeypatch.setattr(gateway, "report_html", broken)
+    ctx = UiContext(gateway=gateway, lang="en")
+    async with user_simulation(root=lambda: run_reply(ctx, run_id)) as user:
+        await user.open("/")
+        await user.should_see(marker=f"reply-{run_id}")
+        await user.should_see(marker=f"thread-checks-{run_id}-0")
+
+
+async def test_a_finished_run_is_read_once_and_drawn_again_from_memory(
+    gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A thread redraws on every change; a run that has ended draws again from what was read, without asking the
+    gateway (its summary may ask the language model) each time."""
+    from eng_ui.screens import thread_cards
+
+    run_id = _first(gateway, lambda r: (d := gateway.run(r)) is not None and d.summary.state is RunState.DONE)
+    calls: list[str] = []
+    real = gateway.run_summary
+
+    def counted(r: str, lang: str = "") -> AgentReply:
+        calls.append(r)
+        return real(r, lang)
+
+    monkeypatch.setattr(gateway, "run_summary", counted)
+    monkeypatch.setattr(thread_cards, "_ENDED", {})
+    ctx = UiContext(gateway=gateway, lang="en")
+    async with user_simulation(root=lambda: run_reply(ctx, run_id)) as user:
+        await user.open("/")
+        await user.should_see(marker=f"reply-{run_id}")
+        await user.open("/")  # drawn again
+        await user.should_see(marker=f"reply-{run_id}")
+    assert calls == [run_id]
+
+
+async def test_a_run_not_readable_at_first_is_read_again_and_drawn(
+    gateway: DemoGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 7's walk under load: the thread stayed empty after Start, with nothing logged. A failed read of the run
+    (a busy journal) drew nothing and was never tried again. Now the reply says it is reading, logs why, reads again
+    shortly and draws."""
+    from eng_ui.screens import thread_cards
+
+    run_id = _first(gateway, lambda r: bool((d := gateway.run(r)) and d.approvals))
+    detail = gateway.run(run_id)
+    assert detail is not None
+    real = gateway.run
+    failures = {"left": 1}
+
+    def busy_once(r: str) -> object:
+        if r == run_id and failures["left"]:
+            failures["left"] -= 1
+            raise GatewayError("database is locked")
+        return real(r)
+
+    monkeypatch.setattr(gateway, "run", busy_once)
+    monkeypatch.setattr(thread_cards, "_RETRY_S", 0.2)
+    ctx = UiContext(gateway=gateway, lang="en")
+    ctx.engineer = "Test Engineer"
+    async with user_simulation(root=lambda: run_reply(ctx, run_id)) as user:
+        await user.open("/")
+        await user.should_see(marker=f"reply-intro-{run_id}", retries=40)  # drawn after the second read
+        await user.should_see(marker=f"thread-approval-{detail.approvals[0]}")
+        await user.should_not_see(marker=f"reply-pending-{run_id}")
+    assert failures["left"] == 0

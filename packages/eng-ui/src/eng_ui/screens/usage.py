@@ -115,7 +115,7 @@ def usage_page(ctx: UiContext) -> None:
     @ui.refreshable
     def body() -> None:
         page_header(ctx.tr("usage.title"), ctx.tr("usage.subtitle"))
-        note(ctx.tr("usage.demo_note"))
+        note(ctx.tr("usage.demo_note" if ctx.demo else "usage.cost_note"))  # never "demo" on a linked screen
         ui.toggle(
             {p: ctx.tr(f"usage.period.{p}") for p in PERIODS},
             value=shown["period"],

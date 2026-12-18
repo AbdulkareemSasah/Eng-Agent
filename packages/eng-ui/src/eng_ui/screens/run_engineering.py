@@ -10,6 +10,7 @@ value. The ratio colors are a display band only (``NEAR_LIMIT``), not a design l
 from __future__ import annotations
 
 import html
+import re
 from collections.abc import Callable, Sequence
 
 from nicegui import ui
@@ -32,6 +33,8 @@ from eng_ui.engineering import (
     totals,
 )
 from eng_ui.gateway import AuditEntry, GatewayError, RunDetail
+from eng_ui.i18n import counted, event_word, source_word
+from eng_ui.i18n_requests import shown as harness_text
 from eng_ui.screens._common import (
     badge,
     badge_column,
@@ -46,6 +49,7 @@ from eng_ui.screens._common import (
     notify_error,
     notify_ok,
     number,
+    remember_name,
     run_title,
     section,
     stamp,
@@ -529,7 +533,9 @@ def checks_summary(ctx: UiContext, e: RunEngineering) -> None:
         failing = c.of(CheckStatus.FAILED) + c.of(CheckStatus.ERROR)
         kind = "error" if failing else ("warn" if c.of(CheckStatus.NEEDS_ENGINEER) else "info")
         with ui.row().classes(f"eng-inset w-full items-center gap-3 eng-note-{kind}").mark(f"checks-summary-{i}"):
-            ui.label(ctx.tr("eng.checks.summary", n=c.total)).classes("eng-body text-weight-medium")
+            ui.label(ctx.tr("eng.checks.summary", counted=counted(c.total, "check", ctx.lang))).classes(
+                "eng-body text-weight-medium"
+            )
             for status in (CheckStatus.FAILED, CheckStatus.ERROR, CheckStatus.NEEDS_ENGINEER, CheckStatus.PASSED,
                            CheckStatus.NOT_APPLICABLE):  # fmt: skip
                 n = c.of(status)
@@ -669,6 +675,17 @@ def calc_note_html(ctx: UiContext, detail: RunDetail, e: RunEngineering) -> str:
         "section{break-inside:avoid}@media print{body{max-width:none}}</style>",
         "</head><body>",
     ]
+
+    def q(text: str) -> str:
+        """The calc library's own engineering text, quoted as written: marked English, left to right (lane 22)."""
+        latin = re.search(r"[A-Za-z]{2,}\S*\s+\S*[A-Za-z]{2,}", text) and not re.search(r"[؀-ۿ]", text)
+        return f"<span lang='en' dir='ltr'>{esc(text)}</span>" if ctx.lang == "ar" and latin else esc(text)
+
+    def known(name: str) -> str:
+        """A basis name in his words when the request texts know it; otherwise quoted as the source wrote it."""
+        said = harness_text(name, ctx.lang)
+        return esc(said) if said != name else q(name)
+
     if ctx.demo:
         parts.append(f"<p><strong>{esc(t['eng.calc.demo'])}</strong></p>")
     parts += [
@@ -678,8 +695,9 @@ def calc_note_html(ctx: UiContext, detail: RunDetail, e: RunEngineering) -> str:
     if e.assumptions:
         parts.append(f"<h2>{esc(t['eng.calc.basis'])}</h2><table>")
         parts += [
-            f"<tr><td class='m'>{esc(a.name)}</td><td class='m'>{esc(a.value)} {esc(a.unit)}</td>"
-            f"<td>{esc(a.detail)}</td></tr>"
+            f"<tr><td>{known(a.name)}</td>"
+            f"<td class='m'>{esc(harness_text(str(a.value), ctx.lang))} {esc(a.unit)}</td>"
+            f"<td>{q(a.detail)}</td></tr>"
             for a in e.assumptions
         ]
         parts.append("</table>")
@@ -692,21 +710,21 @@ def calc_note_html(ctx: UiContext, detail: RunDetail, e: RunEngineering) -> str:
         for v in attention_first(e.verdicts):
             ratio = f"{v.ratio:.3f}" if v.ratio is not None else ""
             parts.append(
-                f"<tr><td class='m'>{esc(v.subject)}</td><td>{esc(v.title or v.check_id)}</td>"
-                f"<td>{esc(v.code)} {esc(v.clause)}</td><td class='m'>{ratio}</td>"
+                f"<tr><td class='m'>{esc(v.subject)}</td><td>{q(v.title or v.check_id)}</td>"
+                f"<td>{q(f'{v.code} {v.clause}'.strip())}</td><td class='m'>{ratio}</td>"
                 f"<td>{esc(ctx.tr(f'cstatus.{v.status.value}'))}</td></tr>"
             )
         parts.append("</table>")
     for trace in e.traces:
         heading = " · ".join(p for p in (trace.title or trace.check_id, trace.subject) if p)
-        parts.append(f"<section><h2>{esc(heading)}</h2>")
+        parts.append(f"<section><h2>{q(heading)}</h2>")
         for key, values in (("eng.calc.inputs", trace.inputs), ("eng.calc.constants", trace.constants)):
             if not values:
                 continue
             parts.append(f"<h3>{esc(t[key])}</h3><table>")
             parts += [
                 f"<tr><td class='m'>{esc(v.symbol)}</td><td class='m'>{esc(v.value)} {esc(v.unit)}</td>"
-                f"<td>{esc(v.source)}</td></tr>"
+                f"<td>{q(v.source)}</td></tr>"
                 for v in values
             ]
             parts.append("</table>")
@@ -717,18 +735,18 @@ def calc_note_html(ctx: UiContext, detail: RunDetail, e: RunEngineering) -> str:
                 lines.append(f"<b>= {esc(st.value)} {esc(st.unit)}</b>")
                 parts.append(
                     f"<tr><td class='m'>{esc(st.symbol)}</td><td class='m'>{'<br>'.join(lines)}</td>"
-                    f"<td>{esc(st.source)}</td></tr>"
+                    f"<td>{q(st.source)}</td></tr>"
                 )
             parts.append("</table>")
         css = "ok" if trace.status is CheckStatus.PASSED else ("bad" if trace.status is not None else "")
-        parts.append(f"<p class='m {css}'>{esc(check_line(trace, codes.get(trace.trace_id, '')))}</p>")
+        parts.append(f"<p class='m {css}'>{q(check_line(trace, codes.get(trace.trace_id, '')))}</p>")
         for key, said in (
             ("eng.calc.assumptions", trace.assumptions),
             ("eng.calc.gaps", trace.gaps),
             ("eng.calc.messages", trace.messages),
         ):
             if said:
-                parts.append(f"<p>{esc(t[key])}: " + esc("; ".join(said)) + "</p>")
+                parts.append(f"<p>{esc(t[key])}: " + q("; ".join(said)) + "</p>")
         parts.append("</section>")
     parts.append("</body></html>")
     return "".join(parts)
@@ -787,11 +805,16 @@ def calc_note_page(ctx: UiContext, run_id: str) -> None:
                         ("source", ctx.tr("eng.col.source")),
                     ],
                     [
-                        {"id": a.name, "name": a.name, "value": f"{a.value} {a.unit}".strip(), "source": a.detail}
+                        {
+                            "id": a.name,
+                            "name": harness_text(a.name, ctx.lang),
+                            "value": f"{harness_text(str(a.value), ctx.lang)} {a.unit}".strip(),
+                            "source": a.detail,
+                        }
                         for a in e.assumptions
                     ],
                     row_key="id",
-                    mono_columns=("name", "value"),
+                    mono_columns=("value",),
                     wrap_columns=("source",),
                 )
         if e.verdicts:
@@ -914,7 +937,7 @@ def _restorer(ctx: UiContext, run_id: str, revision: int, refresh: Callable[[], 
                     except GatewayError as exc:
                         notify_error(str(exc))
                         return
-                    ctx.engineer = str(engineer.value or "").strip()
+                    remember_name(ctx, str(engineer.value or ""))
                     dialog.close()
                     notify_ok(ctx)
                     refresh()
@@ -1036,7 +1059,7 @@ def agent_panel(ctx: UiContext, e: RunEngineering, *, calls: bool = True) -> Non
         rows = [
             {
                 "id": a.name,
-                "name": a.name,
+                "name": harness_text(a.name, ctx.lang),
                 "value": f"{a.value} {a.unit}".strip(),
                 "source": ctx.tr(f"asource.{a.source.value}"),
                 "source_key": SOURCE_STATE[a.source],
@@ -1107,7 +1130,7 @@ def timeline(ctx: UiContext, e: RunEngineering) -> None:
             with ui.row().classes("w-full items-center no-wrap gap-3"):
                 ui.label(f"{t.at:%H:%M:%S}").classes("eng-mono eng-small eng-muted")
                 ui.icon(ACTOR_ICONS[t.actor]).classes("eng-muted")
-                ui.label(t.title).classes("eng-small col")
+                ui.label(t.title_ar if ctx.lang == "ar" and t.title_ar else t.title).classes("eng-small col")
                 width = 100 if t.waiting else max(2, round(100 * t.ms / longest))
                 with ui.element("div").classes("eng-time-track"):
                     ui.element("div").classes("eng-time-bar" + (" is-waiting-bar" if t.waiting else "")).style(
@@ -1275,6 +1298,7 @@ def usage_table(
             "key": shown_key(t.key),
             "input": f"{t.input_tokens:,}",
             "output": f"{t.output_tokens:,}",
+            "cached": f"{t.cached_tokens:,}",
             "calls": t.calls,
             "cost": money(t.cost, currency) + (" +" if t.unpriced and t.cost else ""),
             "priced": ctx.tr("eng.usage.unpriced", n=t.unpriced) if t.unpriced else ctx.tr("eng.usage.priced"),
@@ -1287,13 +1311,14 @@ def usage_table(
             ("key", label),
             ("input", ctx.tr("eng.col.tokens_in")),
             ("output", ctx.tr("eng.col.tokens_out")),
+            ("cached", ctx.tr("eng.col.tokens_cached")),
             ("calls", ctx.tr("eng.col.calls")),
             ("cost", ctx.tr("eng.col.cost")),
             ("priced", ctx.tr("eng.col.priced")),
         ],
         rows,
         row_key="id",
-        mono_columns=("key", "input", "output", "calls", "cost"),
+        mono_columns=("key", "input", "output", "cached", "calls", "cost"),
     ).mark(mark)
     badge_column(grid, "priced")
 
@@ -1304,6 +1329,7 @@ def usage_figures(ctx: UiContext, records: Sequence[UsageRecord], prices: dict[s
     with ui.row().classes("gap-6 q-mb-md").mark(mark):
         _figure(ctx, ctx.tr("eng.col.tokens_in"), f"{total.input_tokens:,}")
         _figure(ctx, ctx.tr("eng.col.tokens_out"), f"{total.output_tokens:,}")
+        _figure(ctx, ctx.tr("eng.col.tokens_cached"), f"{total.cached_tokens:,}")
         _figure(ctx, ctx.tr("eng.col.calls"), str(total.calls))
         _figure(ctx, ctx.tr("eng.col.cost"), money(total.cost, currency), mark=f"{mark}-cost")
     if total.unpriced:
@@ -1344,9 +1370,9 @@ def audit_panel(ctx: UiContext, entries: Sequence[AuditEntry]) -> None:
         {
             "id": i,
             "at": stamp(e.at),
-            "source": e.source,
+            "source": source_word(e.source, ctx.lang),
             "source_key": "idle" if e.source == "journal" else "info",
-            "kind": e.kind,
+            "kind": event_word(e.kind, ctx.lang),
             "text": e.text,
         }
         for i, e in enumerate(entries)

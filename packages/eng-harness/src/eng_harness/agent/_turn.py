@@ -20,7 +20,7 @@ import json
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -36,19 +36,23 @@ from eng_harness.agent._memory import (
     Quoted,
     Turn,
     compacted,
+    current,
     load_memory,
     now,
     save_memory,
 )
 from eng_harness.agent._readers import ENG_DIR
+from eng_harness.agent._usage import record_usage
 from eng_harness.cli._config import HarnessConfig
 from eng_harness.cli._proposal import RunSetupProposal, _effort_of, propose_run_setup
 from eng_harness.cli._runlayer import RunServices, list_runs, load_providers
 from eng_harness.decisions.interfaces import ProviderError, ProviderErrorCode
+from eng_harness.providers._llm import image_content
 from eng_harness.providers._words import refusal_note
 
-INSTRUCTIONS_VERSION = "agent-3"
+INSTRUCTIONS_VERSION = "agent-4"
 BUDGET_CHARS = 60_000
+_SEEN = "the model's own reading of an image"  # an image read: never a checked source
 IMAGE_COST = 3_000  # characters of the turn's budget one image counts as
 _MAX_REQUESTS = 12
 _INDEX_SHOWN = 200
@@ -70,8 +74,8 @@ Rules you must keep:
   Never read a file the request does not concern. You have a budget of file characters for this turn.
 - Every engineering value in your result must come from a file you read this turn or from the engineer's own words,
   written exactly as it appears there, and listed in `values` with its source as the tool returned it (for example
-  'file loads.csv part rows 1-5') or 'engineer, turn N'. Never use general knowledge for a value: put what is
-  missing in `needs` and ask.
+  'file loads.csv part rows 1-5') or the fact's own source ('engineer, turn N' or 'engineer, correction N').
+  Never use general knowledge for a value: put what is missing in `needs` and ask.
 - Write every number with its unit. Never say something was done unless a run id from the memory shows it.
 - `facts` and `decisions`: copy, word for word, any fact or decision the engineer states in this message.
 - The shipped workflows are listed with the message; they are the only runs this system can start. To start one, set
@@ -148,7 +152,14 @@ class TurnModel(Protocol):
     """The language-model role's tool-using call (`providers.LlmProvider.agent_turn`)."""
 
     async def agent_turn[M: BaseModel](
-        self, system: str, user: str, output: type[M], tools: Sequence[Callable[..., object]], *, max_requests: int
+        self,
+        system: str,
+        user: str,
+        output: type[M],
+        tools: Sequence[Callable[..., object]],
+        *,
+        max_requests: int,
+        fixed: str = "",
     ) -> M: ...
 
     async def aclose(self) -> None: ...
@@ -205,7 +216,7 @@ def converse(
     *,
     budget_chars: int = BUDGET_CHARS,
     model: Callable[[], TurnModel | str] | None = None,
-    images: bool = False,
+    images: bool | None = None,
     open_models: Collection[str] = (),
 ) -> AgentTurn:
     """Answer one message of the conversation `conversation_id` about the project in `project_folder`.
@@ -217,7 +228,7 @@ def converse(
     turn_id = f"{conversation_id}:{number}"
     entries = readers.index(project_folder)
     reads = _Reads(project_folder, budget_chars)
-    user = _assemble(memory, entries, number, text, budget_chars, _shipped(services))
+    fixed, user = _assemble(memory, entries, number, text, budget_chars, _shipped(services))
     context = {
         "instructions": INSTRUCTIONS_VERSION,
         "memory_sha256": hashlib.sha256(json.dumps(asdict(memory), sort_keys=True).encode()).hexdigest(),
@@ -233,7 +244,11 @@ def converse(
     else:
         try:
             opener = _ModelOpener(services, config, workspace, project_folder, frozenset(open_models))
-            draft = _ask(built, user, _tools(reads, entries, images=images, opener=opener))
+            seeing = images if images is not None else bool(getattr(built, "accepts_images", False))
+            draft = _ask(built, user, _tools(reads, entries, images=seeing, opener=opener), fixed)
+            used = dict(getattr(built, "last_usage", {}) or {})  # the provider's own figures for this turn
+            context["usage"] = used
+            record_usage(project_folder, "turn", turn_id, used)
         except ProviderError as error:
             effort = _effort_of(services, config, built)
             note = refusal_note(error.code, arabic=arabic, effort=effort)
@@ -280,12 +295,15 @@ def _shipped(services: RunServices) -> list[runs.WorkflowListing]:
 def _assemble(
     memory: ProjectMemory, entries: Sequence[readers.FileEntry], number: int, text: str, budget: int,
     flows: Sequence[runs.WorkflowListing] = (),
-) -> str:  # fmt: skip
-    """The user part of the call: memory, file index (names only), shipped workflows, the budget and the message."""
+) -> tuple[str, str]:  # fmt: skip
+    """The user part of the call in two: the fixed part (the shipped workflows, the same every turn: cached by a
+    provider that caches) and the rest (memory, file index by name, the budget and the message)."""
     listed = "\n".join(f"{f.name} | {f.title_en or f.name} | {f.purpose_en or f.description}" for f in flows)
     remembered = {
         "project": memory.project,
-        "facts (exact quotes)": [asdict(q) for q in memory.facts],
+        "facts (exact quotes, current only)": [
+            {"text": q.text, "source": q.source, "at": q.at} for q in current(memory.facts)
+        ],
         "decisions (exact quotes)": [asdict(q) for q in memory.decisions],
         "files": memory.files,
         "done (from the journal)": [asdict(d) for d in memory.done],
@@ -296,10 +314,10 @@ def _assemble(
     more = (
         f"\n... and {len(entries) - _INDEX_SHOWN} more files (call list_files)" if len(entries) > _INDEX_SHOWN else ""
     )
-    return (
+    fixed = f"Shipped workflows (name | title | purpose):\n{listed or 'none'}"
+    return fixed, (
         f"Project memory:\n{json.dumps(remembered, ensure_ascii=False)}\n\n"
         f"Project files (index only, nothing read yet), {len(entries)} files:\n" + "\n".join(shown) + more + "\n\n"
-        f"Shipped workflows (name | title | purpose):\n{listed or 'none'}\n\n"
         f"File characters you may read this turn: {budget}.\n\n"
         f"The engineer wrote (turn {number}):\n{text}"
     )
@@ -325,7 +343,8 @@ def _tools(
         return reads.take("summary", path, "summary", f"file {path} summary", made)
 
     def read_part(path: str, part: str) -> str:
-        """One part of a file: 'lines A-B' (text), 'rows A-B' (CSV, row 1 is the first data row), 'layer NAME' (DXF)."""
+        """One part of a file: 'lines A-B' (text), 'rows A-B' (CSV, row 1 is the first data row), 'layer NAME' (DXF),
+        'pages A-B' (PDF), 'sheet NAME', 'sheet NAME range A1:D20' or 'sheet NAME rows A-B' (spreadsheet)."""
         return reads.take(
             "read_part", path, f"part {part}", f"file {path} part {part}", lambda: readers.part(folder, path, part)
         )
@@ -365,12 +384,16 @@ def _tools(
             reads.calls.append({"tool": "view_image", "path": path, "over_budget": IMAGE_COST})
             return f"Not shown: an image counts as {IMAGE_COST} characters and fewer are left this turn."
         reads.spent += IMAGE_COST
-        reads.contents[f"file {path} image"] = f"image {path}"
+        reads.contents[f"file {path} image"] = _SEEN  # the model's own reading: a value from it is offered, not quoted
         reads.read.append(f"{path}: image")
         reads.calls.append(
             {"tool": "view_image", "path": path, "bytes": len(shown.data), "source": f"file {path} image"}
         )
-        return [f"[source: file {path} image]", shown]
+        return [
+            f"[source: file {path} image] Describe it as your reading. A number read here is not checked: list it "
+            "in values with this source and it is offered to the engineer to confirm.",
+            image_content(shown.data, shown.media_type),
+        ]
 
     def read_model(path: str) -> str:
         """Read a model file's state (stories, frames, areas, loads, ...) through its program, on a working copy.
@@ -395,10 +418,10 @@ def _tools(
     return tools
 
 
-def _ask(built: TurnModel, user: str, tools: list[Callable[..., object]]) -> _Reply:
+def _ask(built: TurnModel, user: str, tools: list[Callable[..., object]], fixed: str = "") -> _Reply:
     async def call() -> _Reply:
         try:
-            return await built.agent_turn(_INSTRUCTIONS, user, _Reply, tools, max_requests=_MAX_REQUESTS)
+            return await built.agent_turn(_INSTRUCTIONS, user, _Reply, tools, max_requests=_MAX_REQUESTS, fixed=fixed)
         finally:
             await built.aclose()
 
@@ -440,11 +463,14 @@ def _checked(
     services: RunServices, config: HarnessConfig, folder: Path, turn_id: str, *, arabic: bool = False,
 ) -> _Draft:  # fmt: skip
     """The draft as the reply, or a refusal saying which value or claim the records do not hold."""
-    said = {f"engineer, turn {q.turn}": q.text for q in memory.facts} | {f"engineer, turn {number}": text}
+    said = {q.source: q.text for q in current(memory.facts)} | {f"engineer, turn {number}": text}  # current only
     known = reads.contents | said
     problems: list[str] = []
+    to_confirm = [v for v in draft.values if known.get(v.source) is _SEEN]  # read from an image: his to confirm
     for value in draft.values:
         content = known.get(value.source)
+        if content is _SEEN:
+            continue
         if content is None:
             problems.append(f"{value.value} {value.unit} names a source not read this turn ({value.source})")
         elif not _found(value.value, content):
@@ -470,14 +496,23 @@ def _checked(
         proposal = propose_run_setup(
             services, config, workspace, text, answers, model=lambda: "set from the conversation", project_folder=folder
         )
+    confirm = tuple(_confirm_line(v, arabic=arabic) for v in to_confirm)
+    seen_label = " (قراءة النموذج، تنتظر تأكيدك)" if arabic else " (the model's reading, to confirm)"
     return _reply(
         turn_id, reads,
         understood=draft.understood, result=draft.result,
-        sources=tuple(dict.fromkeys(v.source for v in draft.values)),
-        needs=tuple(draft.needs), next_step=draft.next_step, proposal=proposal,
+        sources=tuple(dict.fromkeys(v.source + (seen_label if v in to_confirm else "") for v in draft.values)),
+        needs=(*draft.needs, *confirm), next_step=draft.next_step, proposal=proposal,
         facts=tuple(f for f in draft.facts if f and f in text),
         decisions=tuple(d for d in draft.decisions if d and d in text),
     )  # fmt: skip
+
+
+def _confirm_line(value: _Value, *, arabic: bool) -> str:
+    """The line asking the engineer to confirm a value the model read in an image; only his words can be quoted."""
+    image = value.source.removeprefix("file ").removesuffix(" image")
+    amount = f"{value.value} {value.unit}".strip()
+    return f"أكّد القيمة {amount} كما قرأها النموذج من {image}" if arabic else f"Confirm {amount} as read in {image}"
 
 
 def _number(text: str) -> str:
@@ -507,7 +542,7 @@ def _with_done(memory: ProjectMemory, workspace: Workspace) -> ProjectMemory:
     )
     if not added:
         return memory
-    return ProjectMemory(**{**asdict(memory), "done": memory.done + added})
+    return replace(memory, done=memory.done + added)  # asdict would turn its turns and quotes into dicts
 
 
 def _remember(

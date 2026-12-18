@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from eng_harness.block import WorkflowDef
 from eng_harness.cli._config import HarnessConfig
+from eng_harness.cli._ref_files import DESIGN_WORKFLOW, REF_SETUP_KEYS, AcceptedDesign, accepted_column_designs
 from eng_harness.cli._runlayer import (
     RunServices,
     WorkflowListing,
@@ -43,10 +44,11 @@ from eng_harness.decisions.interfaces import ProviderError
 from eng_harness.journal import EventType
 from eng_harness.providers._words import refusal_note
 
-type QuestionKey = Literal["workflow", "model_file", "basis", "mode"]
+type QuestionKey = Literal["workflow", "model_file", "second_model_file", "from_run", "basis", "mode"]
 type SuggestionSource = Literal["last run", "template", "project folder", "model", "default"]
 
 KEYS: tuple[QuestionKey, ...] = ("workflow", "model_file", "basis", "mode")
+"""The questions every run asks; a workflow in `REF_SETUP_KEYS` also asks its own after `model_file`."""
 MODEL_SUFFIXES = (".edb", ".fdb", ".sdb", ".rvt", ".ideacon")
 """The model files a project folder may hold: ETABS, SAFE, SAP2000, Revit and IDEA StatiCa."""
 _SKIP_DIRS = frozenset({"runs", ".eng", ".eng-ui", ".git", "__pycache__"})
@@ -235,6 +237,7 @@ def propose_run_setup(
         return _proposal(flows, files, answers, None, arabic, services, workspace, note=built)
     try:
         said = _ask(built, text, flows, files, answers)
+        _record(project_folder, built)
     except ProviderError as error:
         # The note reaches the engineer in the app (the proposal's model_note), so it is worded like the turn's.
         note = refusal_note(error.code, arabic=arabic, effort=_effort_of(services, config, built))
@@ -309,23 +312,27 @@ def _proposal(
     names = {f.name for f in flows}
     workflow = answers.get("workflow") or (said.workflow if said is not None and said.workflow in names else "")
     last = last_run_settings(services, workspace, workflow) if workflow else last_run_settings(services, workspace)
+    extra = REF_SETUP_KEYS.get(workflow, ())
+    designs = accepted_column_designs(workspace, open_store(services, workspace)) if "from_run" in extra else []
     model_file = answers.get("model_file") or (said.model_file if said is not None and said.model_file in files else "")
-    prompts = {q.key: q.prompt for q in said.questions} if said is not None else {}
+    prompts: dict[str, str] = {q.key: q.prompt for q in said.questions} if said is not None else {}
     asked = {q.key for q in said.questions} if said is not None else set(KEYS)
     settled: dict[QuestionKey, str] = {
         "workflow": workflow,
         "model_file": model_file,
+        "second_model_file": answers.get("second_model_file", ""),
+        "from_run": answers.get("from_run", ""),
         "basis": answers.get("basis", ""),
-        "mode": answers.get("mode", "" if "mode" in asked else _TRIAL),
+        "mode": answers.get("mode", "" if "mode" in asked or not _copy_allowed(flows, workflow) else _TRIAL),
     }
     questions = tuple(
         ProposedQuestion(
             key=key,
             prompt=prompts.get(key, ""),
-            suggestions=_suggestions(key, flows, files, last, said, arabic),
+            suggestions=_suggestions(key, flows, files, last, said, arabic, designs, workflow),
             answer=settled[key],
         )
-        for key in KEYS
+        for key in (*KEYS[:2], *extra, *KEYS[2:])
     )
     return RunSetupProposal(
         understood=said.understood if said is not None else "",
@@ -344,6 +351,8 @@ def _suggestions(
     last: LastRunSettings | None,
     said: _Proposed | None,
     arabic: bool,
+    designs: Sequence[AcceptedDesign] = (),
+    workflow: str = "",
 ) -> tuple[ProposedSuggestion, ...]:
     found: list[ProposedSuggestion] = []
     if key == "workflow":
@@ -358,18 +367,40 @@ def _suggestions(
         if last is not None and last.model_file:
             found.append(ProposedSuggestion(last.model_file, Path(last.model_file).name, "last run"))
         found += [ProposedSuggestion(path, Path(path).name, "project folder") for path in files]
+    elif key == "second_model_file":  # the Revit file of a Revit update: the project's Revit files, newest first
+        found += [ProposedSuggestion(path, Path(path).name, "project folder") for path in files if _is_revit(path)]
+    elif key == "from_run":  # the accepted column designs, newest first, each with its title and date
+        title = _title(flows, DESIGN_WORKFLOW, arabic)
+        found += [
+            ProposedSuggestion(d.run_id, f"{title} · {d.ended_at[:10]}" if d.ended_at else title, "last run")
+            for d in designs
+        ]
     elif key == "basis":
         if last is not None and last.basis:
             found.append(ProposedSuggestion("last", "قيم آخر تشغيل" if arabic else "The last run's values", "last run"))
         found.append(ProposedSuggestion("template", "قيم القالب" if arabic else "The template's defaults", "template"))
-    else:
-        found.append(ProposedSuggestion(_TRIAL, "تجريبي على نسخة" if arabic else "Trial on a copy", "default"))
-        if last is not None and last.mode == _PRODUCTION:
-            found.append(ProposedSuggestion(_PRODUCTION, "تشغيل فعلي" if arabic else "Production", "last run"))
+    else:  # only the modes the workflow allows: a workflow that writes only after approval offers no copy
+        production = ProposedSuggestion(_PRODUCTION, "تشغيل فعلي" if arabic else "Production", "default")
+        if not _copy_allowed(flows, workflow):
+            found.append(production)
+        else:
+            found.append(ProposedSuggestion(_TRIAL, "تجريبي على نسخة" if arabic else "Trial on a copy", "default"))
+            if last is not None and last.mode == _PRODUCTION:
+                found.append(ProposedSuggestion(_PRODUCTION, production.label, "last run"))
     unique: dict[str, ProposedSuggestion] = {}
     for suggestion in found:
         unique.setdefault(suggestion.value, suggestion)
     return tuple(unique.values())
+
+
+def _copy_allowed(flows: Sequence[WorkflowListing], name: str) -> bool:
+    """Whether the workflow may run on a copy (`work_on_copy`); an unknown workflow or one with no limit may."""
+    flow = next((f for f in flows if f.name == name), None)
+    return flow is None or not flow.allowed_modes or "work_on_copy" in flow.allowed_modes
+
+
+def _is_revit(path: str) -> bool:
+    return path.lower().endswith(".rvt")
 
 
 def _title(flows: Sequence[WorkflowListing], name: str, arabic: bool) -> str:
@@ -389,3 +420,10 @@ __all__ = [
     "project_model_files",
     "propose_run_setup",
 ]
+
+
+def _record(project_folder: Path | None, built: object) -> None:
+    """The proposal call's own figures in the project's usage ledger (lane 22); a lazy import keeps the cycle out."""
+    from eng_harness.agent._usage import record_usage
+
+    record_usage(project_folder, "proposal", "", dict(getattr(built, "last_usage", {}) or {}))

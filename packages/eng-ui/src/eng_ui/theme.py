@@ -9,6 +9,7 @@ disabled is 40% opacity, mono is for identifiers, code and data. The fonts are b
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from functools import cache
 from importlib import resources
@@ -47,6 +48,10 @@ class Tokens:
     colors: dict[Mode, dict[str, str]]
     accents: dict[str, str]
     text: dict[str, TextStyle]
+    light_blue: str = ""  # the blue on the light theme, darker for 4.5:1 text contrast; "" means the accent's
+    # Per theme, each accent as text ("ink"): same hue, lightness set for 4.5:1 on the page and the card fills. The
+    # accents stay the fills; wherever an accent is a text color the stylesheet uses its ink.
+    inks: dict[Mode, dict[str, str]] | None = None
 
 
 def _value(node: object) -> object:
@@ -72,7 +77,13 @@ def load_tokens() -> Tokens:
             weight=int(cast(int, spec["fontWeight"])),
             line_height=float(cast(float, spec["lineHeight"])),
         )
-    return Tokens(colors=colors, accents=accents, text=text)
+    light = cast(dict[str, object], color["light"])
+    light_blue = str(_value(light["blue"])) if "blue" in light else ""
+    inks: dict[Mode, dict[str, str]] = {
+        mode: {k: str(_value(v)) for k, v in cast(dict[str, object], color[mode].get("ink", {})).items()}
+        for mode in ("dark", "light")
+    }
+    return Tokens(colors=colors, accents=accents, text=text, light_blue=light_blue, inks=inks)
 
 
 FONTS_URL = "/eng-static/fonts/fonts.css"
@@ -93,6 +104,17 @@ STATE_COLORS = {  # state -> accent role; the badge also carries a dot and the s
 }
 
 # Component rules. Every color is a token variable; sizes are the UI's own (radius 10px, 1px edges, 40px controls).
+# Quasar's color classes (text-primary, text-white, bg-negative, …) are !important in its last layer, which outranks any
+# unlayered rule; for !important the first layer wins, so these overrides sit in the theme layer. Found by the contrast
+# pass over every route: coral text on the light page (2.9:1), white on coral (3.1:1) and on danger (4.0:1), white on
+# white in a segment toggle's chosen option.
+_LAYERED_OVERRIDES = """@layer theme {
+.text-primary { color: var(--eng-coral-ink) !important; }
+.q-badge, .bg-negative.q-badge { background: var(--eng-coral) !important; color: var(--eng-on-accent) !important; }
+.bg-primary, .bg-primary.text-white, .q-uploader__header { color: var(--eng-on-accent) !important; }
+.eng-seg .q-btn.text-white { background: var(--eng-raised) !important; color: var(--eng-text) !important; }
+}"""
+
 _ENGINEERING_RULES = """.eng-dc { display: flex; align-items: center; gap: 8px; min-width: 130px; }
 .eng-dc-track { position: relative; flex: 1; height: 6px; border-radius: 3px; background: var(--eng-surface-2);
   border: 1px solid var(--eng-border); overflow: visible; }
@@ -176,6 +198,11 @@ _RULES = """.eng-viewer { position: relative; overflow: hidden; height: 62vh; bo
 .eng-file-chip:hover { background: var(--eng-surface-2); }
 .eng-file-name { font-size: 13px; line-height: 1.3; }
 .eng-file-kind { font-size: 11px; line-height: 1.3; color: var(--eng-text-muted); }
+.eng-drop-overlay { position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--eng-bg) 82%, transparent); z-index: 3000; pointer-events: none; }
+.eng-drop-overlay.is-on { display: flex; }
+.eng-drop-card { border: 2px dashed var(--eng-border); border-radius: 16px; padding: 28px 40px;
+  background: var(--eng-surface); color: var(--eng-text-muted); }
 .eng-option { border: 1px solid var(--eng-border); border-radius: 12px; padding: 10px 14px; }
 .eng-choice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
 .eng-option.is-active { border-color: var(--eng-coral); background: var(--eng-surface-2); }
@@ -189,6 +216,10 @@ html, body, .q-layout, .q-page-container, .q-page { background: var(--eng-bg); c
 body { -webkit-font-smoothing: antialiased; }
 a { color: var(--eng-blue); text-decoration: none; }
 :focus-visible { outline: 2px solid var(--eng-blue) !important; outline-offset: 2px; }
+/* Quasar gives its buttons .no-outline (outline: 0 !important, in a layer that outranks ours), so a button's keyboard
+   focus is drawn as a 2px blue ring with box-shadow, which Quasar does not force */
+.q-btn:focus-visible, .no-outline:focus-visible {
+  box-shadow: 0 0 0 2px var(--eng-bg), 0 0 0 4px var(--eng-blue) !important; }
 .q-focus-helper { display: none !important; }
 ::selection { background: color-mix(in srgb, var(--eng-blue) 35%, transparent); }
 
@@ -230,7 +261,7 @@ a { color: var(--eng-blue); text-decoration: none; }
 .eng-composer { position: sticky; bottom: 0; padding: 8px 0 16px; background: var(--eng-bg); }
 .eng-composer-box { border: 1px solid var(--eng-border); border-radius: 18px; background: var(--eng-surface);
   padding: 10px 12px 8px; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
-.eng-composer-box:focus-within { border-color: var(--eng-coral); }
+.eng-composer-box:focus-within { border-color: var(--eng-coral); box-shadow: 0 0 0 1px var(--eng-coral); }
 .eng-composer-input .q-field__native { font-size: 15px; line-height: 1.6; padding: 0; }
 .q-btn.eng-send { background: var(--eng-coral) !important; color: var(--eng-on-accent) !important; width: 34px;
   height: 34px; min-height: 34px; min-width: 34px; padding: 0; border-radius: 50%; }
@@ -373,8 +404,18 @@ def css(tokens: Tokens | None = None) -> str:
 
     mono = t.text["mono"]
     rules = [
-        block(":root", {**t.colors["light"], **t.accents, "on-accent": t.colors["dark"]["bg"]}),
-        block("body.body--dark", t.colors["dark"]),
+        block(
+            ":root",
+            {
+                **t.colors["light"],
+                **t.accents,
+                "blue": t.light_blue or t.accents["blue"],  # the light theme's own blue, 4.5:1 for text
+                "on-accent": t.colors["dark"]["bg"],
+            },
+        ),
+        block("body.body--dark", {**t.colors["dark"], "blue": t.accents["blue"]}),
+        block(":root", {f"{name}-ink": value for name, value in (t.inks or {}).get("light", {}).items()}),
+        block("body.body--dark", {f"{name}-ink": value for name, value in (t.inks or {}).get("dark", {}).items()}),
         "@media print { " + block("body, body.body--dark", t.colors["light"]) + " }",  # paper is always light
         f':root {{ --eng-font-mono: "{mono.family}", {_FALLBACKS[mono.family]}; }}',
         f"body {{ background: var(--eng-bg); color: var(--eng-text); {t.text['body'].css()} }}",
@@ -385,8 +426,14 @@ def css(tokens: Tokens | None = None) -> str:
         *(f".is-bg-{state} {{ background: var(--eng-{role}); }}" for state, role in STATE_COLORS.items()),
         _RULES,
         _ENGINEERING_RULES,
+        _LAYERED_OVERRIDES,
     ]
-    return "\n".join(rules)
+    sheet = "\n".join(rules)
+    if t.inks:  # an accent as a text color (not a fill or a border) is its ink: 4.5:1 on the page and the cards
+        accent_text = r"(?<![-\w])color: var\(--eng-(coral|blue|success|warning|danger)\)"
+        sheet = re.sub(accent_text, r"color: var(--eng-\1-ink)", sheet)
+        sheet = re.sub(r"(?<![-\w])color: var\(--eng-coral-hover\)", "color: var(--eng-coral-ink)", sheet)
+    return sheet
 
 
 def brand_colors(tokens: Tokens | None = None) -> dict[str, str]:

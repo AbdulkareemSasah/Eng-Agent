@@ -17,6 +17,7 @@ import sqlite3
 import threading
 import time
 import tomllib
+import traceback
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing, suppress
 from dataclasses import dataclass, replace
@@ -59,6 +60,7 @@ from eng_harness.providers import (
     key_status,
     server_secret_key_ref,
 )
+from eng_harness.report import localized as localized_report
 from eng_harness.runs import EngineerPorts, StartRequest
 from eng_harness.servers import ConfigError, ServerConfig, load_servers_config
 from eng_harness.servers._buildcheck import observe_checkout, standalone_checkout
@@ -129,6 +131,9 @@ from eng_ui.gateway import (
     InstalledProgram,
     LastRun,
     LinkState,
+    MemoryDone,
+    MemoryFact,
+    MemoryView,
     ModelOption,
     Notice,
     NoticeKind,
@@ -168,6 +173,7 @@ from eng_ui.gateway import Check as SignOffCheck
 from eng_ui.gateway import StepView as ScreenStep
 from eng_ui.gateway import Suggestion as SetupSuggestion
 from eng_ui.gateway import Verdict as CheckVerdict
+from eng_ui.i18n_requests import shown_in
 from eng_ui.not_linked import NotLinkedGateway
 from eng_ui.projects import ProjectFile, ProjectView
 from eng_ui.skills import NAME, SKILL_FILE, SkillLoad, SkillRole, SkillSourceKind, SkillView, parse, read_text
@@ -236,6 +242,7 @@ def _point_view(
         timeout_ms_llm=effective.timeout_ms_llm,
         require_engineer=effective.require_engineer,
         released=released,
+        title_ar=titles.ar if (titles := runs.point_title(point.name)) is not None else "",
     )
 
 
@@ -1453,7 +1460,7 @@ def _audit_text(event: Event) -> str:
         value = getattr(event.payload, field, None)
         if isinstance(value, str) and value:
             parts.append(value)
-    return " ".join(parts) if parts else event.type.value
+    return " ".join(parts)  # empty when the payload has none: the kind column already says what happened
 
 
 SKILLS_FOLDER = "skills"  # under the workspace: uploaded skills, and the list of skills with their settings
@@ -1820,9 +1827,9 @@ class LinkedGateway(NotLinkedGateway):
     def capabilities(self) -> Capabilities:
         """The harness offers the enable switch (`enabled` in the section) and the safe check-all (lane 18 D5:
         only servers whose test starts no host program are started), but no remote servers, and records each
-        model call's tokens (lane 22). The decision wire format is built for the OpenAI-compatible
-        style only, so it counts as built when the chosen decision provider speaks that style (none chosen, Anthropic
-        or TypeSafe: not built)."""
+        model call's tokens (lane 22). The decision wire format is built for the OpenAI-compatible and the
+        Anthropic styles, so it counts as built when a decision provider of either style is chosen (none chosen, or
+        TypeSafe: not built)."""
         return Capabilities(
             check_all_servers=True,
             enable_servers=True,
@@ -1837,7 +1844,8 @@ class LinkedGateway(NotLinkedGateway):
             kinds = {p.name: p.kind for p in self.providers()}
         except GatewayError:
             return False
-        return bool(chosen) and kinds.get(chosen) is ProviderKind.OPENAI_COMPATIBLE
+        styles = (ProviderKind.OPENAI_COMPATIBLE, ProviderKind.ANTHROPIC_COMPATIBLE)  # both wire formats are built
+        return bool(chosen) and kinds.get(chosen) in styles
 
     def connection(self) -> ConnectionView:
         """The gateway runs in this process, so the link is the connection: always connected."""
@@ -1902,6 +1910,8 @@ class LinkedGateway(NotLinkedGateway):
             workspace = runs.open_workspace(self._environ)
             run_ids = [run_id] if run_id is not None else [item.run_id for item in runs.list_runs(workspace)]
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            if run_id is None:  # no workspace configured yet: nothing was recorded, so there is nothing to show
+                return ()
             raise GatewayError(str(exc)) from exc
         records: list[UsageRecord] = []
         for one_id in run_ids:
@@ -1927,7 +1937,38 @@ class LinkedGateway(NotLinkedGateway):
                     continue
                 suggestions = getattr(event.payload, "suggestions", [])
                 records.extend(_usage_record(at, one_id, event.path or "", s) for s in suggestions if _counted(s))
+        records += self._conversation_usage(since, run_id)
         return tuple(records)
+
+    def _conversation_usage(self, since: datetime | None, run_id: str | None) -> list[UsageRecord]:
+        """The conversation layer's model calls (turns, run replies, proposals) from the project's usage ledger, each
+        with the provider's own figures (lane 22); a run's tab shows the replies about that run."""
+        try:
+            project = self.active_project()
+        except GatewayError:
+            return []
+        if project is None:
+            return []
+        found: list[UsageRecord] = []
+        for entry in agent.usage(Path(project.folder)):
+            at = datetime.fromisoformat(entry.at)
+            about = entry.ref if entry.kind == "run_reply" else ""
+            if (since is not None and at < since) or (run_id is not None and about != run_id):
+                continue
+            found.append(
+                UsageRecord(
+                    at=at,
+                    run_id=about,
+                    step_id=entry.kind,
+                    role="leader",
+                    provider=entry.provider,
+                    model=entry.model,
+                    input_tokens=entry.input_tokens,
+                    output_tokens=entry.output_tokens,
+                    cached_tokens=entry.cache_read_tokens,
+                )
+            )
+        return found
 
     def _costs_path(self) -> Path:
         return Path(self.workspace()) / ".eng-ui" / "costs.json"
@@ -2309,13 +2350,8 @@ class LinkedGateway(NotLinkedGateway):
         if open_requests and summary.state is RunState.RUNNING:  # the journal view above can predate the request
             # events read here: a running run with an open request waits on the engineer; paused or ended stay as read
             summary = replace(summary, state=RunState.WAITING)
-        if (error := self._exchange.error_for(run_id)) is not None:
-            summary = replace(
-                summary,
-                title=f"{summary.title}: {error}",
-                title_en=f"{summary.title_en}: {error}" if summary.title_en else "",
-                title_ar=f"{summary.title_ar}: {error}" if summary.title_ar else "",
-            )
+        # The engine's own failure text goes in the run's error, shown as a failure note; never in the run's title
+        error = self._exchange.error_for(run_id) or ""
         # The run's [servers.<name>] sections, read from the workspace's harness.toml as servers() reads them;
         # a config the harness refuses leaves the run viewable, with no section to name (servers() still refuses).
         sections: tuple[RunServer, ...] = ()
@@ -2330,6 +2366,7 @@ class LinkedGateway(NotLinkedGateway):
         except GatewayError, ConfigError:
             sections = ()
         return RunDetail(
+            error=error,
             summary=summary,
             steps=tuple(
                 _step(
@@ -2398,8 +2435,9 @@ class LinkedGateway(NotLinkedGateway):
             )
         return entries
 
-    def report_html(self, run_id: str) -> str:
-        """The run's report as the harness wrote it (`runs.report_path`, written when the run finishes)."""
+    def report_html(self, run_id: str, lang: str = "") -> str:
+        """The run's report as the harness wrote it (`runs.report_path`, written when the run finishes); in Arabic
+        wording, right to left, when the screen is Arabic (`eng_harness.report.localized`, lane 22)."""
         try:
             path = runs.report_path(runs.open_workspace(self._environ), run_id)
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
@@ -2410,7 +2448,7 @@ class LinkedGateway(NotLinkedGateway):
                 "and a workflow without a design basis has none yet (spec 0006 Q23)"
             )
         try:
-            return path.read_text(encoding="utf-8")
+            return localized_report(path.read_text(encoding="utf-8"), lang)
         except OSError as exc:
             raise GatewayError(f"the report cannot be read: {exc}") from exc
 
@@ -2475,7 +2513,8 @@ class LinkedGateway(NotLinkedGateway):
             TimelineEntry(
                 at=_when(step.started_at),
                 actor=Actor.ENGINE,
-                title=step.name,
+                title=(named.en if (named := runs.step_title("", step.kind, step.name)) else step.name),
+                title_ar=named.ar if named else "",
                 ms=step.duration_ms or 0,
                 step_id=f"{step.path}#{step.attempt}" if step.attempt > 1 else step.path,
                 waiting=False,
@@ -3294,7 +3333,9 @@ class LinkedGateway(NotLinkedGateway):
             config = runs.load_providers(self._services, harness_config)
         except (runs.ConfigError, runs.ContractError) as exc:
             raise GatewayError(str(exc)) from exc
-        build = providers.build_providers(config, harness_config.decisions, self._credentials)
+        build = providers.build_providers(
+            config, harness_config.decisions, self._credentials, transport=self._provider_transport
+        )
         checks = _without_running_loop(lambda: providers.check_providers(build))
         view = _provider(section, self._credentials)
         check = next((item for item in checks if item.tier == role), None)
@@ -3507,7 +3548,7 @@ class LinkedGateway(NotLinkedGateway):
             try:
                 work(self._engineer_ports(run_id, engineer))
             except Exception as exc:  # the thread must never raise out: the error is the run's, shown by `run`
-                self._exchange.record_error(run_id, str(exc) or type(exc).__name__)
+                self._exchange.record_error(run_id, _failure_text(exc))
 
         thread = threading.Thread(target=target, name=f"eng-ui-run-{run_id}", daemon=True)
         thread.start()
@@ -3521,6 +3562,7 @@ class LinkedGateway(NotLinkedGateway):
         mode: PermissionMode,
         basis: dict[str, str],
         confirmed: Sequence[str],
+        inputs: Mapping[str, str] | None = None,
     ) -> str:
         """Start a run on a worker thread and return its id once its journal exists; every refusal is raised first.
 
@@ -3528,7 +3570,7 @@ class LinkedGateway(NotLinkedGateway):
         itself then runs in the worker (an approval or a data request without an answer holds it there, a stop
         pauses it), and the screens answer it through the exchange.
         """
-        workspace, config, request = self._checked_start(workflow_id, template_id, model_file, mode, basis)
+        workspace, config, request = self._checked_start(workflow_id, template_id, model_file, mode, basis, inputs)
         run_id = runs.new_run_id(self._services)
         self._exchange.set_confirmed(run_id, tuple(confirmed))
 
@@ -3589,7 +3631,51 @@ class LinkedGateway(NotLinkedGateway):
             )
         except (runs.RunRefusedError, runs.ConfigError, runs.ContractError, JournalIntegrityError) as exc:
             raise GatewayError(str(exc)) from exc
-        return _reply_view(turn)
+        view = _reply_view(turn)
+        if arabic:  # the run's request titles inside the fixed sentences, in Arabic as the cards show them
+            view = replace(
+                view,
+                understood=shown_in(view.understood, "ar"),
+                result=shown_in(view.result, "ar"),
+                needs=tuple(shown_in(need, "ar") for need in view.needs),
+                next_step=shown_in(view.next_step, "ar"),
+            )
+        return view
+
+    def _memory_folder(self) -> Path:
+        project = self.active_project()
+        if project is None:
+            raise GatewayError("open a project folder first")
+        return Path(project.folder)
+
+    def project_memory(self) -> MemoryView:
+        """What the open project remembers (eng_harness.agent.memory, lane 22): his facts and decisions with their
+        source, time and state, the files and what each is, and what was done with its run."""
+        memory = agent.memory(self._memory_folder())
+
+        def fact(q: Any) -> MemoryFact:
+            return MemoryFact(text=q.text, source=q.source, at=q.at, state=q.state)
+
+        return MemoryView(
+            facts=tuple(fact(q) for q in memory.facts),
+            decisions=tuple(fact(q) for q in memory.decisions),
+            files=tuple(sorted(memory.files.items())),
+            done=tuple(MemoryDone(what=d.what, run_id=d.run_id, result=d.result, at=d.at) for d in memory.done),
+        )
+
+    def correct_fact(self, old: str, new: str) -> None:
+        """His correction: a new statement of his; the old fact is kept, marked superseded, and no longer used."""
+        try:
+            agent.correct_fact(self._memory_folder(), old, new, at=datetime.now(UTC).isoformat(timespec="seconds"))
+        except agent.MemoryRefusedError as exc:
+            raise GatewayError(str(exc)) from exc
+
+    def forget_fact(self, text: str) -> None:
+        """Forget a fact at his request: marked, never deleted, and no longer used."""
+        try:
+            agent.forget_fact(self._memory_folder(), text)
+        except agent.MemoryRefusedError as exc:
+            raise GatewayError(str(exc)) from exc
 
     def deliver(self, draft_name: str, target: str) -> str:
         """agent.deliver: the one write into the engineer's folder, on his action; a replace or a target outside the
@@ -3629,17 +3715,24 @@ class LinkedGateway(NotLinkedGateway):
         mode: PermissionMode,
         basis: dict[str, str],
         confirmed: Sequence[str],
+        inputs: Mapping[str, str] | None = None,
     ) -> str:
         """The harness's own refusal of this start in words (`runs.check_start` and the checks before it), or ""
         when it would accept it; nothing is created."""
         try:
-            self._checked_start(workflow_id, template_id, model_file, mode, basis)
+            self._checked_start(workflow_id, template_id, model_file, mode, basis, inputs)
         except GatewayError as exc:
             return str(exc)
         return ""
 
     def _checked_start(
-        self, workflow_id: str, template_id: str, model_file: str, mode: PermissionMode, basis: dict[str, str]
+        self,
+        workflow_id: str,
+        template_id: str,
+        model_file: str,
+        mode: PermissionMode,
+        basis: dict[str, str],
+        inputs: Mapping[str, str] | None = None,
     ) -> tuple[Any, Any, StartRequest]:
         """Every refusal a start can meet, raised as `GatewayError`: the workspace, config, request and its checks."""
         try:
@@ -3653,11 +3746,23 @@ class LinkedGateway(NotLinkedGateway):
                     f"workflow {workflow_id} needs the engineer's confirmation of the design basis:"
                     " set [engine] engineer in harness.toml first"
                 )
+            given: Mapping[str, Any] = self._run_input(workflow_id, model_file)
+            ref_files: dict[str, Path] = {}
+            if workflow_id in runs.REF_SETUP_KEYS:  # files given as stored records, plus an earlier run's design record
+                extra = inputs or {}
+                given, ref_files = runs.revit_update_input(
+                    workspace,
+                    runs.open_store(self._services, workspace),
+                    model_file,
+                    extra.get("second_model_file", ""),
+                    extra.get("from_run", ""),
+                )
             request = runs.StartRequest(
                 workflow=workflow_id,
                 mode=permission,
                 run_class=run_class,
-                input=self._run_input(workflow_id, model_file),
+                input=given,
+                ref_files=ref_files,
                 template=template_id or None,
                 basis_values=_basis_values(self._services, workflow_id, template_id, basis),
             )
@@ -3993,3 +4098,13 @@ class LinkedGateway(NotLinkedGateway):
 
     def skill_loads(self, run_id: str | None = None, skill: str | None = None) -> Sequence[SkillLoad]:
         return self._skill_store().skill_loads(run_id, skill)
+
+
+def _failure_text(error: BaseException) -> str:
+    """A worker's failure as Details show it: the real cause first (a task group's wrapper unwrapped to its first
+    sub-exception, lane 22), then its traceback."""
+    while isinstance(error, BaseExceptionGroup) and error.exceptions:
+        error = error.exceptions[0]
+    head = f"{type(error).__name__}: {error}" if str(error) else type(error).__name__
+    trace = "".join(traceback.format_exception(error)).strip()
+    return f"{head}{chr(10) * 2}{trace}" if trace else head

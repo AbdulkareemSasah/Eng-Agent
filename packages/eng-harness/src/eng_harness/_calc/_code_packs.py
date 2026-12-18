@@ -280,3 +280,13 @@ class CodePackRoute:
             "draft": evaluation.payload.draft,
         }
         return make_success(record, summary)
+
+
+def default_code_pack_route(
+    store: ResultStore, *, max_items: int, run_class: RunClass, clock: Clock, ids: IdSource
+) -> CodePackRoute:
+    """The production route: the installed structural-codes packs (`Registry.discover()`) with the default allowlist.
+
+    It lives here so the cli package keeps its third-party import rule (tests/rules/test_imports.py).
+    """
+    return CodePackRoute(Registry.discover(), store, max_items=max_items, run_class=run_class, clock=clock, ids=ids)

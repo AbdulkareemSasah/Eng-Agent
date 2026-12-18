@@ -74,6 +74,13 @@ def test_calc_port_default_is_real(tmp_path: Path) -> None:
     ):
         assert port.describe(calc_id).basis_fields == tuple(fields)
 
+    # Spec 0013 4.5: column_design calls its three checks by these ids (lane 7's walk stopped at the first).
+    from eng_harness._calc._code_packs import COLUMN_CHECK_IDS
+
+    assert "aci318_14.22_4_2_1.max_axial_strength" in COLUMN_CHECK_IDS
+    for check_id in COLUMN_CHECK_IDS:
+        assert port.describe(check_id).id == check_id
+
     with pytest.raises(ConfigError) as caught:
         build_calc_port(HarnessConfig(), workspace, store, RunClass.PRODUCTION, clock, ids)
     assert caught.value.key == "calc.max_items"

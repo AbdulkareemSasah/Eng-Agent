@@ -10,6 +10,7 @@ from nicegui import ui
 
 from eng_ui.context import UiContext
 from eng_ui.gateway import AuditEntry
+from eng_ui.i18n import event_word, source_word
 from eng_ui.screens._common import badge_column, button, empty, page_header, run_title, stamp, table
 
 
@@ -59,7 +60,7 @@ def audit(ctx: UiContext) -> None:
                 )
         sources = sorted({e.source for e in gw.audit()})
         with ui.row().classes("gap-2 q-mb-md").mark("audit-source"):
-            for source, label in (("", ctx.tr("audit.all_sources")), *((x, x) for x in sources)):
+            for source, label in (("", ctx.tr("audit.all_sources")), *((x, source_word(x, ctx.lang)) for x in sources)):
                 ui.button(label, on_click=picker("source", source), color=None).props("unelevated no-caps").classes(
                     "eng-pill" + (" is-active" if chosen["source"] == source else "")
                 ).mark(f"source-{source or 'all'}")
@@ -75,9 +76,9 @@ def audit(ctx: UiContext) -> None:
                 "at": stamp(e.at),
                 "run": titles.get(e.run_id, ctx.tr("notices.run")) if e.run_id else "-",
                 "run_id": e.run_id,  # kept in the row's data, not shown
-                "source": e.source,
+                "source": source_word(e.source, ctx.lang),
                 "source_key": "idle" if e.source == "journal" else "info",
-                "kind": e.kind,
+                "kind": event_word(e.kind, ctx.lang),
                 "text": e.text,
             }
             for i, e in enumerate(entries)

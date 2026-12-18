@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 from eng_ui.demo import DemoGateway
-from eng_ui.gateway import SETUP_KEYS, SUGGESTION_SOURCES, LastRun, PermissionMode, WorkflowOption
+from eng_ui.gateway import SETUP_KEYS, SUGGESTION_SOURCES, LastRun, PermissionMode, Suggestion, WorkflowOption
 from eng_ui.proposals import fixed_proposal, model_files_in
 
 WF = (
@@ -13,12 +13,33 @@ WF = (
 )
 MODES = (PermissionMode.PRODUCTION, PermissionMode.TRIAL)
 
+BASE_KEYS = tuple(k for k in SETUP_KEYS if k not in ("second_model_file", "from_run"))  # every run asks these
+
 
 def test_with_no_answers_every_key_is_asked_in_order() -> None:
     p = fixed_proposal({}, workflows=WF, model_files=["C:/p/a.EDB"], last=None, modes=MODES)
-    assert [q.key for q in p.questions] == list(SETUP_KEYS)
+    assert [q.key for q in p.questions] == list(BASE_KEYS)
     assert not p.by_model
     assert p.workflow_id == ""
+
+
+def test_the_revit_update_also_asks_for_the_revit_file_and_the_column_design() -> None:
+    flows = (*WF, WorkflowOption("column_revit_update", "col@1", "Revit update", "etabs"))
+    design = Suggestion("run_01", "Column design · 2026-12-17", "last run")
+    files = ["C:/p/villa.rvt", "C:/p/villa.EDB"]
+    p = fixed_proposal(
+        {"workflow": "column_revit_update"}, workflows=flows, model_files=files, last=None, modes=MODES,
+        designs=(design,),
+    )  # fmt: skip
+    assert [q.key for q in p.questions] == ["model_file", "second_model_file", "from_run", "basis", "mode"]
+    asked = {q.key: q for q in p.questions}
+    assert [s.value for s in asked["second_model_file"].suggestions] == ["C:/p/villa.rvt"]  # Revit files only
+    assert asked["from_run"].suggestions == (design,)
+    answered = fixed_proposal(
+        {"workflow": "column_revit_update", "second_model_file": "C:/p/villa.rvt", "from_run": "run_01"},
+        workflows=flows, model_files=files, last=None, modes=MODES,
+    )  # fmt: skip
+    assert [q.key for q in answered.questions] == ["model_file", "basis", "mode"]
 
 
 def test_suggestions_come_only_from_known_sources_and_trial_first() -> None:
@@ -65,7 +86,7 @@ def test_the_demo_proposes_the_fixed_questions_with_its_project_files() -> None:
     p = gw.propose_run("صمم اعمدة مودل فيلا", {})
     assert not p.by_model
     assert p.model_note
-    assert [q.key for q in p.questions] == list(SETUP_KEYS)
+    assert [q.key for q in p.questions] == list(BASE_KEYS)
     assert gw.last_run() is not None
 
 

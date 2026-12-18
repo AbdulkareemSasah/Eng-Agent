@@ -16,17 +16,32 @@ from __future__ import annotations
 import asyncio
 import weakref
 from collections.abc import Callable, Sequence
+from typing import cast
 
-from nicegui import ui
+from nicegui import background_tasks, run, ui
 
+from eng_ui import applog
 from eng_ui.context import UiContext
 from eng_ui.engineering import CheckStatus, RunEngineering, Verdict
-from eng_ui.gateway import AgentReply, GatewayError, RunDetail, RunState, ServerEntry, StepState, StepView
+from eng_ui.gateway import (
+    AgentReply,
+    GatewayError,
+    HarnessGateway,
+    RunDetail,
+    RunState,
+    ServerEntry,
+    StepState,
+    StepView,
+)
+from eng_ui.i18n import counted
+from eng_ui.i18n_requests import shown
+from eng_ui.not_linked import NOT_LINKED
 from eng_ui.screens._common import (
     STEP_ICONS,
     answering_name,
     button,
     clickable,
+    details,
     engineer_name_card,
     go,
     is_not_linked,
@@ -107,58 +122,196 @@ def run_key(detail: RunDetail) -> object:
 
 
 def run_reply(ctx: UiContext, run_id: str, on_done: Callable[[], object] | None = None) -> None:
-    """The run as one reply: what it does, the activity, what it stopped for, the result and the files. While the
-    run is live the reply draws again when its steps or open requests change."""
-    seen: dict[str, object] = {"key": None}
+    """The run as one reply: what it does, the activity, what it stopped for, the result and the files.
 
-    def key() -> object:
-        d = _detail(ctx, run_id)
-        return None if d is None else run_key(d)
+    The reply's own container is drawn at once; what it reads from the gateway (the run, its summary, which may ask
+    the language model, its engineering, files and open requests) is fetched off the event loop, then drawn into it.
+    A fill for a container the thread has since replaced is dropped; a run that cannot be read yet says so in one
+    line and is read again shortly (a busy journal under load); any failure is logged and said in the thread, never
+    lost. The conversation's own poll draws the reply anew when the run moves."""
+    box = ui.column().classes("w-full gap-3").mark(f"reply-box-{run_id}")
 
-    @ui.refreshable
-    def reply() -> None:
-        detail = _detail(ctx, run_id)
-        seen["key"] = key()
-        if detail is None:
-            return
-        summary, refused = _run_summary(ctx, run_id)
-        e = _engineering(ctx, run_id)
-        with ui.column().classes("w-full gap-3 eng-reply").mark(f"reply-{run_id}"):
-            if summary is not None:  # the model's words on what the run did and found, numbers as stored
-                with ui.column().classes("w-full gap-3").mark(f"reply-summary-{run_id}"):
-                    agent_prose(ctx, summary)
-            else:  # the fixed sentences, in the same places
-                _say(_intro(ctx, detail)).mark(f"reply-intro-{run_id}")
-                _fixed_prose(ctx, detail, e)
-                if refused:
-                    _say(refused, muted=True).classes("eng-small").mark(f"reply-summary-refused-{run_id}")
-            run_progress(ctx, run_id)
-            if summary is not None:  # what it needs and the next step, then the cards they point to
-                agent_asks(ctx, summary)
-            pending_cards(ctx, run_id, on_done=answered, lead_in=summary is None)
-            with ui.column().classes("w-full gap-2").mark(f"thread-results-{run_id}"):
-                if summary is not None:
-                    agent_rest(ctx, summary, _project_folder(ctx), asks=False)
-                    _signed_line(ctx, detail)
-                else:
-                    _fixed_rest(ctx, detail, e)
-                _files_and_link(ctx, detail, e)
+    async def fill(attempt: int = 0) -> None:
+        try:
+            kept = _ENDED.get((run_id, ctx.lang))
+            reading = kept if kept is not None else _Reading(ctx.gateway, run_id, ctx.lang)
+            failed = ""
+            try:  # the quick reads first, then the summary, which may ask the language model or wait on a live run
+                if kept is None:  # a run that has ended draws from what was read once; a live one reads again
+                    await asyncio.wait_for(run.io_bound(reading.prefetch), _READ_S)
+                    try:
+                        await asyncio.wait_for(run.io_bound(reading.prefetch_summary), _SUMMARY_S)
+                    except TimeoutError:
+                        reading.no_summary()  # the fixed sentences stand in this time; the next draw asks again
+                    else:
+                        reading.keep_if_ended()
+            except TimeoutError:
+                failed = ctx.tr("reply.slow")
+            if box.is_deleted:
+                return  # the thread drew a newer reply meanwhile: that one fills itself
+            box.clear()
+            with box:
+                rctx = _ReadingContext(ctx, reading)
+                detail = None if failed else _detail(rctx, run_id)
+                if detail is None:  # not read (yet): say so, and read again shortly
+                    reason = failed or reading.refusal("run", run_id) or ctx.tr("reply.reading")
+                    _log.warning("the reply of run %s is not drawn yet (attempt %d): %s", run_id, attempt + 1, reason)
+                    note(reason, kind="info").mark(f"reply-pending-{run_id}")
+                    # A run whose detail cannot be read yet (a just-started run's journal) keeps being read, so
+                    # its reply appears when the detail does instead of never (lane 18); the wait stops growing.
+                    ui.timer(
+                        _RETRY_S * min(attempt + 1, _RETRIES),
+                        lambda: background_tasks.create(fill(attempt + 1)),
+                        once=True,
+                    )
+                    return
+                _draw_reply(rctx, detail, answered)
+        except Exception as exc:  # a draw that fails says so in the thread; it is never lost in a background task
+            _log.exception("the reply of run %s could not be drawn", run_id)
+            if not box.is_deleted:
+                with box:
+                    note(str(exc) or type(exc).__name__, kind="error").mark(f"reply-error-{run_id}")
 
     def answered() -> None:
-        reply.refresh()
+        background_tasks.create(fill(), name=f"reply {run_id}")
         if on_done is not None:
             on_done()
 
-    def poll() -> None:
-        if key() != seen["key"]:
-            reply.refresh()
+    background_tasks.create(fill(), name=f"reply {run_id}")
 
-    reply()
-    detail = _detail(ctx, run_id)
-    if detail is None or detail.summary.state in _LIVE:
-        # No detail yet (a just-started run's journal not readable on the first draw): keep polling, so the
-        # reply appears when the detail does instead of never.
-        ui.timer(2.0, poll)
+
+def _draw_reply(ctx: UiContext, detail: RunDetail, answered: Callable[[], object]) -> None:
+    run_id = detail.summary.run_id
+    summary, refused = _run_summary(ctx, run_id)
+    e = _engineering(ctx, run_id)
+    with ui.column().classes("w-full gap-3 eng-reply").mark(f"reply-{run_id}"):
+        if summary is not None:  # the model's words on what the run did and found, numbers as stored
+            with ui.column().classes("w-full gap-3").mark(f"reply-summary-{run_id}"):
+                agent_prose(ctx, summary)
+        else:  # the fixed sentences, in the same places
+            _say(_intro(ctx, detail)).mark(f"reply-intro-{run_id}")
+            _fixed_prose(ctx, detail, e)
+            if refused:
+                _say(refused, muted=True).classes("eng-small").mark(f"reply-summary-refused-{run_id}")
+        run_progress(ctx, run_id)
+        if summary is not None:  # what it needs and the next step, then the cards they point to
+            agent_asks(ctx, summary)
+        pending_cards(ctx, run_id, on_done=answered, lead_in=summary is None)
+        with ui.column().classes("w-full gap-2").mark(f"thread-results-{run_id}"):
+            if summary is not None:
+                agent_rest(ctx, summary, _project_folder(ctx), asks=False)
+                _signed_line(ctx, detail)
+            else:
+                _fixed_rest(ctx, detail, e)
+            _files_and_link(ctx, detail, e)
+
+
+# The reads of runs that have ended, kept for later draws (a long thread redraws its finished runs from memory).
+_ENDED: dict[tuple[str, str], _Reading] = {}
+_RETRIES = 5  # a run not read yet is read again this many times, a little later each time
+_RETRY_S = 2.0
+_READ_S = 20.0  # the quick reads of one draw; longer means the gateway is stuck, and the thread says so
+_SUMMARY_S = 8.0  # the summary may ask the language model; past this the fixed sentences stand in for this draw
+_log = applog.logger("thread")
+
+# The gateway reads a reply's draw makes, answered from one fetch made off the event loop (``_Reading.prefetch``).
+_READS = frozenset({"run", "run_summary", "run_engineering", "servers", "active_project", "report_html", "previews",
+                    "approval", "input_request", "profile"})  # fmt: skip
+
+
+class _Reading:
+    """A read-only view of the gateway for one draw of a run's reply: the reads are fetched together off the event
+    loop, then answered from memory; any other call (an answer, a resume) goes to the gateway itself and forgets
+    what was read, so whatever draws next reads the run as it is now."""
+
+    def __init__(self, gateway: HarnessGateway, run_id: str, lang: str) -> None:
+        self.real = gateway
+        self._run_id = run_id
+        self._lang = lang
+        self._kept: dict[tuple[object, ...], tuple[bool, object]] = {}
+
+    def _read(self, name: str, *args: object) -> object:
+        key = (name, *args)
+        if key not in self._kept:
+            try:
+                self._kept[key] = (True, getattr(self.real, name)(*args))
+            except GatewayError as exc:
+                self._kept[key] = (False, exc)
+        ok, value = self._kept[key]
+        if not ok:
+            raise cast(GatewayError, value)
+        return value
+
+    def prefetch(self) -> None:
+        """The reads the reply's draw makes, all but the summary, done now (call it through run.io_bound)."""
+        detail = self._read_quietly("run", self._run_id)
+        self._read_quietly("run_engineering", self._run_id)
+        for name in ("servers", "active_project", "profile"):
+            self._read_quietly(name)
+        self._read_quietly("report_html", self._run_id)
+        self._read_quietly("previews", self._run_id)
+        if isinstance(detail, RunDetail):
+            for request_id in (*detail.approvals, *((detail.sign_off_request,) if detail.sign_off_request else ())):
+                self._read_quietly("approval", request_id)
+            for request_id in detail.inputs:
+                self._read_quietly("input_request", request_id)
+
+    def prefetch_summary(self) -> None:
+        """The run's summary (worded by the language model when one is set up), done now (through run.io_bound)."""
+        self._read_quietly("run_summary", self._run_id, self._lang)
+
+    def keep_if_ended(self) -> None:
+        """Keep these reads for later draws when the run has ended (nothing it shows can change any more)."""
+        detail = self._kept.get(("run", self._run_id))
+        if detail is not None and detail[0] and isinstance(detail[1], RunDetail):
+            ended = detail[1].summary.state in (RunState.DONE, RunState.FAILED, RunState.CANCELLED)
+            if ended and not detail[1].awaiting_sign_off and not detail[1].approvals and not detail[1].inputs:
+                _ENDED[(self._run_id, self._lang)] = self
+
+    def refusal(self, name: str, *args: object) -> str:
+        """Why the read ``name`` gave nothing, in words, or "" when it was not refused."""
+        kept = self._kept.get((name, *args))
+        return str(kept[1]) if kept is not None and not kept[0] else ""
+
+    def no_summary(self) -> None:
+        """The summary did not come in time: this draw uses the fixed sentences."""
+        self._kept[("run_summary", self._run_id, self._lang)] = (False, GatewayError(NOT_LINKED))
+
+    def _read_quietly(self, name: str, *args: object) -> object:
+        try:
+            return self._read(name, *args)
+        except GatewayError:
+            return None
+        except Exception as exc:  # any failure of a read is kept as the gateway's refusal, in words, and logged
+            _log.warning("reading %s for the reply failed: %s", name, exc)
+            self._kept[(name, *args)] = (False, GatewayError(str(exc) or type(exc).__name__))
+            return None
+
+    def __getattr__(self, name: str) -> object:
+        if name in _READS:
+            return lambda *args: self._read(name, *args)
+        self._kept.clear()  # a write: what was read may no longer hold
+        _ENDED.pop((self._run_id, self._lang), None)
+        return getattr(self.real, name)
+
+
+class _ReadingContext(UiContext):
+    """The interface's context with the reply's reads answered by a ``_Reading``; every other attribute, read or set,
+    is the real context's (so the language, the engineer's name and the stores are the ones the page uses)."""
+
+    def __init__(self, ctx: UiContext, reading: _Reading) -> None:  # the real context holds the state
+        object.__setattr__(self, "_real", ctx)
+        object.__setattr__(self, "_reading", reading)
+
+    def __getattribute__(self, name: str) -> object:
+        if name == "gateway":
+            return object.__getattribute__(self, "_reading")
+        if name in ("_real", "_reading", "__class__"):
+            return object.__getattribute__(self, name)
+        return getattr(object.__getattribute__(self, "_real"), name)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        setattr(object.__getattribute__(self, "_real"), name, value)
 
 
 def _run_summary(ctx: UiContext, run_id: str) -> tuple[AgentReply | None, str]:
@@ -320,7 +473,6 @@ def pending_cards(
                     _say(ctx.tr("reply.needs_input"))
                 with _once(ui.column().classes("w-full gap-1").mark(f"thread-input-{request_id}"), request_id):
                     ask_inline(ctx, view, answered)
-                    ui.link(ctx.tr("reply.full_details"), f"/inputs/{request_id}").classes("eng-reply-link")
         for question in detail.reconcile:
             if lead_in:
                 _say(ctx.tr("reply.needs_reconcile"))
@@ -341,11 +493,14 @@ def pending_cards(
         cards()
 
 
-def _presented(ctx: UiContext, detail: RunDetail) -> bool:
-    """True when every open approval and data request of the run can be shown (a worker holds the run)."""
+def _presented_now(gateway: HarnessGateway, run_id: str) -> bool:
+    """True when the run's open approvals and data requests can all be shown (read from the gateway itself)."""
     try:
-        return all(ctx.gateway.approval(a) is not None for a in detail.approvals) and all(
-            ctx.gateway.input_request(i) is not None for i in detail.inputs
+        detail = gateway.run(run_id)
+        if detail is None:
+            return False
+        return all(gateway.approval(a) is not None for a in detail.approvals) and all(
+            gateway.input_request(i) is not None for i in detail.inputs
         )
     except GatewayError:
         return True  # refused in words when drawn
@@ -357,14 +512,14 @@ def _resume_card(ctx: UiContext, run_id: str, on_done: Callable[[], object]) -> 
 
     async def go_on() -> None:
         gw = ctx.gateway
+        real = gw.real if isinstance(gw, _Reading) else gw
         try:
-            gw.resume(run_id)
+            await run.io_bound(real.resume, run_id)
         except GatewayError as exc:
             notify_error(str(exc))
             return
         for _ in range(50):  # the resumed run presents its requests a moment after it runs: draw them then
-            detail = _detail(ctx, run_id)
-            if detail is not None and _presented(ctx, detail):
+            if await run.io_bound(_presented_now, real, run_id):
                 break
             await asyncio.sleep(0.2)
         on_done()
@@ -391,18 +546,19 @@ def _approval_card(ctx: UiContext, request_id: str, on_done: Callable[[], object
     if lead_in:
         _say(ctx.tr("reply.needs_approval"))
     with _once(ui.column().classes("w-full gap-2 eng-reply-prompt").mark(f"thread-approval-{request_id}"), request_id):
-        ui.label(view.title).classes("eng-reply-title")
+        ui.label(shown(view.title, ctx.lang)).classes("eng-reply-title")
         if view.preview_error:  # what the hash binds could not be shown as checked: no answer is offered here
             note(view.preview_error, kind="error")
             return True
-        changes = _sep(ctx).join(_iso(item.label) for item in view.shown_items)  # what it changes, in one line
+        changes = _sep(ctx).join(
+            _iso(shown(item.label, ctx.lang)) for item in view.shown_items
+        )  # what it changes, in one line
         if view.changes_given:
             count = ctx.tr("approval.total", n=len(view.changes))
             changes = f"{changes} · {count}" if changes else count
         if changes:
             ui.label(changes).classes("eng-muted").mark(f"thread-approval-changes-{request_id}")
         approval_answer(ctx, view, on_done, compact=True)
-    ui.link(ctx.tr("reply.full_details"), f"/approvals/{request_id}").classes("eng-reply-link")
     return True
 
 
@@ -421,7 +577,6 @@ def _sign_off_card(ctx: UiContext, detail: RunDetail, on_done: Callable[[], obje
                 note(view.preview_error, kind="error")
                 return
         sign_off_form(ctx, detail, exceptions, on_done, compact=True)
-        ui.link(ctx.tr("reply.full_details"), f"/runs/{run_id}/sign-off").classes("eng-reply-link")
 
 
 # ---- the result ----------------------------------------------------------------------------------------------------
@@ -457,6 +612,9 @@ def _fixed_prose(ctx: UiContext, detail: RunDetail, e: RunEngineering | None) ->
                 _say(failed.detail, muted=True)
         else:
             _say(ctx.tr("reply.failed")).mark(f"reply-failed-{run_id}")
+        if detail.error:  # the engine's own text and traceback, only behind Details
+            with details(ctx):
+                _say(detail.error, muted=True).mark(f"reply-error-{run_id}")
     if e is not None and e.verdicts:
         _checks_counts(ctx, run_id, e)
 
@@ -490,7 +648,9 @@ def _checks_counts(ctx: UiContext, run_id: str, e: RunEngineering) -> None:
             for status in (*_ATTENTION, CheckStatus.PASSED, CheckStatus.NOT_APPLICABLE)
             if (n := c.of(status))
         ]
-        _say(ctx.tr("reply.checks", n=c.total, parts=sep.join(parts))).mark(f"thread-checks-{run_id}-{i}")
+        _say(ctx.tr("reply.checks", counted=counted(c.total, "check", ctx.lang), parts=sep.join(parts))).mark(
+            f"thread-checks-{run_id}-{i}"
+        )
     if not e.check_counts:
         _say(ctx.tr("eng.checks.no_counts"), muted=True).mark(f"thread-checks-{run_id}-none")
 

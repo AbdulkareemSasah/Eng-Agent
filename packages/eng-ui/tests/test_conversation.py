@@ -14,6 +14,8 @@ from eng_ui.gateway import SETUP_KEYS, AgentReply, GatewayError, RunProposal
 
 pytestmark = pytest.mark.anyio
 
+BASE_KEYS = tuple(k for k in SETUP_KEYS if k not in ("second_model_file", "from_run"))  # every run asks these
+
 
 async def _settle() -> None:
     await asyncio.sleep(0.2)
@@ -48,7 +50,7 @@ async def test_one_sentence_asks_the_questions_with_suggestions(user: User, ctx:
     assert conv.title == "صمم أعمدة النموذج"
     assert conv.setup
     await user.open(f"/c/{conv.conversation_id}")
-    for key in SETUP_KEYS:
+    for key in BASE_KEYS:
         await user.should_see(marker=f"conv-q-{key}")
     await user.should_see(marker=f"conv-item-{conv.conversation_id}")  # listed in the side bar by what was asked
 
@@ -58,11 +60,11 @@ async def test_clicking_the_suggestions_then_start_starts_a_run_in_the_thread(us
     await _say(user, "عدّل النموذج وحلّل")
     conv_id = ctx.conversations.all()[0].conversation_id
     await user.open(f"/c/{conv_id}")
-    for key in SETUP_KEYS:
+    for key in BASE_KEYS:
         user.find(marker=f"conv-s-{key}-0").click()
         await _settle()
     await user.should_see(marker="conv-summary")
-    for key in SETUP_KEYS:
+    for key in BASE_KEYS:
         await user.should_see(marker=f"conv-sum-{key}")
     await user.should_see(marker="conv-refusal")  # a value asked each run is still empty: no start yet
     for name in [n.removeprefix("conv-value-") for n in _value_markers(user)]:
@@ -86,7 +88,7 @@ async def test_the_missing_basis_refusal_is_shown_in_the_interfaces_words(
     monkeypatch.setattr(
         ctx.gateway,
         "start_refusal",
-        lambda *a: (
+        lambda *a, **k: (
             "missing required basis fields: foundation.soil_unit_weight_kN_m3, "
             "checks.equilibrium_relative_tolerance_ratio"
         ),
@@ -95,8 +97,11 @@ async def test_the_missing_basis_refusal_is_shown_in_the_interfaces_words(
     await _say(user, "عدّل النموذج وحلّل")
     conv_id = ctx.conversations.all()[0].conversation_id
     await user.open(f"/c/{conv_id}")
-    for key in SETUP_KEYS:
-        user.find(marker=f"conv-s-{key}-0").click()
+    for key in SETUP_KEYS:  # a key the chosen workflow does not ask (build/v1's per-workflow keys) is skipped
+        try:
+            user.find(marker=f"conv-s-{key}-0").click()
+        except AssertionError:
+            continue
         await _settle()
     await user.should_see(marker="conv-refusal")
     await user.should_see("Missing required basis values:")
@@ -149,7 +154,7 @@ async def test_change_reopens_one_question(user: User, ctx: UiContext) -> None:
     await _say(user, "صمم القواعد")
     conv_id = ctx.conversations.all()[0].conversation_id
     await user.open(f"/c/{conv_id}")
-    for key in SETUP_KEYS:
+    for key in BASE_KEYS:
         user.find(marker=f"conv-s-{key}-0").click()
         await _settle()
     user.find(marker="conv-change-mode").click()
@@ -358,3 +363,132 @@ async def test_an_arabic_reply_in_the_english_interface_lays_out_by_its_own_text
         assert element.props.get("dir") == "auto", marker
     needs = user.find(marker="agent-needs").elements.pop()
     assert all(e.props.get("dir") == "auto" for e in needs.descendants() if isinstance(e, ui.label))
+
+
+async def test_files_dropped_on_the_conversation_are_added_together_and_a_refusal_says_why(
+    user: User, ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 24: files dropped onto the conversation take the paperclip's path (the uploader, in one batch): each is
+    copied into the project folder, one message names those added, and a refused file is named with the reason."""
+    from nicegui.elements.upload_files import SmallFileUpload
+
+    added: list[str] = []
+    real_add = ctx.gateway.add_project_file
+
+    def add(project_id: str, name: str, data: bytes) -> object:
+        if name.endswith(".exe"):
+            raise GatewayError("this kind of file is not kept in a project")
+        added.append(name)
+        return real_add(project_id, name, data)
+
+    monkeypatch.setattr(ctx.gateway, "add_project_file", add)
+    await user.open("/")
+    await user.should_see(marker="conv-drop")  # the drop overlay is on the conversation page, hidden until a drag
+    overlay = user.find(marker="conv-drop").elements.pop()
+    upload = user.find(marker="conv-upload").elements.pop()
+    assert isinstance(upload, ui.upload)
+    assert overlay.props.get("data-upload") == str(upload.id)  # a drop hands its files to this uploader
+    await upload.handle_uploads([
+        SmallFileUpload("plan.dxf", "application/dxf", b"0\nSECTION"),
+        SmallFileUpload("tool.exe", "application/octet-stream", b"x"),
+        SmallFileUpload("notes.pdf", "application/pdf", b"%PDF-1.4"),
+    ])  # fmt: skip
+    await _settle()
+    assert added == ["plan.dxf", "notes.pdf"]
+    conv = ctx.conversations.all()[0]
+    first = conv.messages[0].text
+    assert "plan.dxf" in first
+    assert "notes.pdf" in first
+    assert "tool.exe" not in first
+    assert first.startswith(ctx.tr("conv.attached_many", name="")[:12])  # two files: said in the plural
+
+
+async def test_a_long_conversation_draws_its_newest_messages_and_the_rest_on_a_click(
+    user: User, ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 24: a 60-turn thread opened in 1.4 to 1.9 s; it now draws its newest 20 messages (0.7 s) and the older
+    ones when the engineer asks."""
+    monkeypatch.setattr(ctx.gateway, "converse", lambda conversation_id, text: _REPLY)
+    conv = ctx.conversations.start("first question", "")
+    for n in range(1, 30):
+        ctx.conversations.add_message(conv.conversation_id, "engineer" if n % 2 == 0 else "app", f"message {n}")
+    await user.open(f"/c/{conv.conversation_id}")
+    await user.should_see(marker="conv-earlier")
+    await user.should_see(marker="conv-msg-29")
+    await user.should_not_see(marker="conv-msg-0")
+    user.find(marker="conv-earlier").click()
+    await user.should_see(marker="conv-msg-0")
+    await user.should_not_see(marker="conv-earlier")
+
+
+async def test_the_redraw_after_start_happens_even_when_the_runs_summary_fails_under_load(
+    ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 7's walk under load: after Start the long-lived page showed only 'I started the work.' for minutes, while
+    a fresh load drew the reply. The redraw after Start (and every poll's) waited on a prefetch of the run's summary
+    that raised something other than a refusal (a busy journal), so it never came. It now always comes."""
+    import sqlite3
+
+    from nicegui.testing.user_simulation import user_simulation
+
+    from eng_ui.screens.conversation import _prefetch, settle
+
+    conv = ctx.conversations.start("design the columns", "")
+    ctx.conversations.set_run(conv.conversation_id, "run-demo-1")
+
+    def locked(_run_id: str, _lang: str = "") -> AgentReply:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(ctx.gateway, "run_summary", locked)
+    _prefetch(ctx, conv.conversation_id)  # does not raise
+    redrawn: list[int] = []
+
+    def root() -> None:
+        settle(ctx, conv.conversation_id, lambda: redrawn.append(1))
+
+    async with user_simulation(root=root) as user:
+        await user.open("/")
+        for _ in range(40):
+            if redrawn:
+                break
+            await asyncio.sleep(0.05)
+    assert redrawn == [1]
+
+
+async def test_the_last_runs_values_are_one_click_and_a_value_no_run_gave_stays_a_question(
+    user: User, ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner found the inputs too many: each value asked each run shows the last run's value (same workflow, this
+    project) as a suggestion with its source, and one 'use all' takes every suggestion; a value no run gave stays a
+    question, never filled; the harness's own refusal still decides Start."""
+    from datetime import UTC, datetime
+
+    from eng_ui.gateway import LastRun, PermissionMode
+
+    await user.open("/")
+    await _say(user, "عدّل النموذج وحلّل")
+    conv_id = ctx.conversations.all()[0].conversation_id
+    await user.open(f"/c/{conv_id}")
+    for key in BASE_KEYS:
+        user.find(marker=f"conv-s-{key}-0").click()
+        await _settle()
+    await user.should_see(marker="conv-summary")
+    names = [n.removeprefix("conv-value-") for n in _value_markers(user)]
+    assert names
+    conv = ctx.conversations.get(conv_id)
+    assert conv is not None
+    workflow = conv.answers["workflow"]
+    last = LastRun("run-old", workflow, "blank@0.1.0", "m.EDB", PermissionMode.TRIAL, {names[0]: "40"},
+                   datetime(2026, 12, 16, tzinfo=UTC))  # fmt: skip
+    monkeypatch.setattr(ctx.gateway, "last_run", lambda workflow_id="": last)
+    await user.open(f"/c/{conv_id}")
+    await user.should_see(marker="conv-use-all")
+    await user.should_see(marker=f"conv-value-suggested-{names[0]}")
+    await user.should_see("40 · from the last run")
+    user.find(marker="conv-use-all").click()
+    await _settle()
+    conv = ctx.conversations.get(conv_id)
+    assert conv is not None
+    answers = conv.answers
+    assert answers[f"basis.{names[0]}"] == "40"
+    assert all(f"basis.{n}" not in answers for n in names[1:])  # no run gave these: still questions

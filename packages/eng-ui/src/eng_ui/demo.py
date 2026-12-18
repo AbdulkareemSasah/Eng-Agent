@@ -52,6 +52,7 @@ from eng_ui.gateway import (
     InputRequestView,
     LastRun,
     LinkState,
+    MemoryView,
     Notice,
     NoticeKind,
     PermissionMode,
@@ -797,7 +798,7 @@ class DemoGateway(DemoSystem):
             raise GatewayError(f"template {template_id} does not fit {workflow_id}")
         return _basis()
 
-    def report_html(self, run_id: str) -> str:
+    def report_html(self, run_id: str, lang: str = "") -> str:
         d = self._detail(run_id)
         s = d.summary
         e = html.escape
@@ -838,6 +839,7 @@ class DemoGateway(DemoSystem):
         mode: PermissionMode,
         basis: dict[str, str],
         confirmed: Sequence[str],
+        inputs: Mapping[str, str] | None = None,
     ) -> str:
         sections = self._checked_start(workflow_id, template_id, model_file, basis, confirmed)
         workflow = next(w for w in _WORKFLOWS if w.workflow_id == workflow_id)
@@ -900,6 +902,15 @@ class DemoGateway(DemoSystem):
     def deliver(self, draft_name: str, target: str) -> str:
         raise not_linked("deliver")  # the demo writes no drafts
 
+    def project_memory(self) -> MemoryView:
+        raise not_linked("project_memory")  # the demo keeps no project memory
+
+    def correct_fact(self, old: str, new: str) -> None:
+        raise not_linked("correct_fact")
+
+    def forget_fact(self, text: str) -> None:
+        raise not_linked("forget_fact")
+
     def converse(self, conversation_id: str, text: str, open_models: Sequence[str] = ()) -> AgentReply:
         raise not_linked("converse")  # no agent reads the demo's messages: the fixed questions
 
@@ -924,6 +935,7 @@ class DemoGateway(DemoSystem):
         mode: PermissionMode,
         basis: dict[str, str],
         confirmed: Sequence[str],
+        inputs: Mapping[str, str] | None = None,
     ) -> str:
         try:
             self._checked_start(workflow_id, template_id, model_file, basis, confirmed)
