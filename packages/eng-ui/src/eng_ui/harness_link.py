@@ -1796,9 +1796,9 @@ class LinkedGateway(NotLinkedGateway):
     def capabilities(self) -> Capabilities:
         """The harness offers the enable switch (`enabled` in the section) and the safe check-all (lane 18 D5:
         only servers whose test starts no host program are started), but no remote servers, and records each
-        model call's tokens (lane 22). The decision wire format is built for the OpenAI-compatible
-        style only, so it counts as built when the chosen decision provider speaks that style (none chosen, Anthropic
-        or TypeSafe: not built)."""
+        model call's tokens (lane 22). The decision wire format is built for the OpenAI-compatible and the
+        Anthropic styles, so it counts as built when a decision provider of either style is chosen (none chosen, or
+        TypeSafe: not built)."""
         return Capabilities(
             check_all_servers=True,
             enable_servers=True,
@@ -1813,7 +1813,8 @@ class LinkedGateway(NotLinkedGateway):
             kinds = {p.name: p.kind for p in self.providers()}
         except GatewayError:
             return False
-        return bool(chosen) and kinds.get(chosen) is ProviderKind.OPENAI_COMPATIBLE
+        styles = (ProviderKind.OPENAI_COMPATIBLE, ProviderKind.ANTHROPIC_COMPATIBLE)  # both wire formats are built
+        return bool(chosen) and kinds.get(chosen) in styles
 
     def connection(self) -> ConnectionView:
         """The gateway runs in this process, so the link is the connection: always connected."""
