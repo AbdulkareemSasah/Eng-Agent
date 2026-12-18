@@ -2094,9 +2094,24 @@ class LinkedGateway(NotLinkedGateway):
 
     def projects(self) -> Sequence[ProjectView]:
         """The known projects, most recently opened first, plus the open project folder when it is not known yet."""
-        return project_folders.list_project_views(
-            self._environ, self._current_folder(), tuple(run.run_id for run in self.runs())
+        return project_folders.list_project_views(self._environ, self._current_folder(), self._run_ids())
+
+    def _run_ids(self) -> tuple[str, ...]:
+        """The workspace's runs by their folders, as `list_runs` finds them, without reading any journal: a project
+        counts its runs by id, and verifying every journal on each `active_project` held the page for seconds."""
+        try:
+            workspace = runs.open_workspace(self._environ)
+        except (runs.RunRefusedError, runs.ConfigError, runs.ContractError) as exc:
+            raise GatewayError(str(exc)) from exc
+        runs_dir = workspace.root / "runs"
+        if not runs_dir.is_dir():
+            return ()
+        found = (
+            folder.name
+            for folder in runs_dir.iterdir()
+            if folder.is_dir() and runs.is_valid_run_id(folder.name) and (folder / "journal.sqlite").is_file()
         )
+        return tuple(sorted(found, reverse=True))
 
     def project(self, project_id: str) -> ProjectView | None:
         """The project `project_id` names, from `projects`, or None when there is none."""

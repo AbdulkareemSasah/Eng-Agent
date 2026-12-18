@@ -59,6 +59,10 @@ CONVERSATION_LABELS: dict[str, dict[Lang, str]] = {
     "conv.sum.mode": _l("الكتابة: {v}", "Writing: {v}"),
     "conv.start": _l("ابدأ", "Start"),
     "conv.change": _l("تغيير", "Change"),
+    "conv.turn_failed": _l(
+        "لم أستطع أخذ هذه الرسالة بسبب خطأ داخلي ({detail})، فسأسألك الأسئلة الثابتة بدلاً من ذلك.",
+        "I could not take this message because of an internal error ({detail}), so I will ask the fixed questions.",
+    ),
     "conv.started": _l("بدأت العمل.", "I started the work."),
     "conv.advanced": _l("إعداد متقدم", "Advanced setup"),
     "conv.not_found": _l("لم أجد هذه المحادثة.", "This conversation was not found."),

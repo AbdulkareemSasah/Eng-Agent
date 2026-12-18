@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from nicegui import ui
+from nicegui import run, ui
 from nicegui.elements.mixins.value_element import ValueElement
 
 from eng_ui.context import UiContext
@@ -284,13 +284,16 @@ def run_setup(ctx: UiContext) -> None:
                 [sid for sid, box in confirmed.items() if box.value],
             )
 
-        def start() -> None:
+        async def start() -> None:  # off the event loop: the harness waits until the run's journal can be read
+            holder["start"].disable()
             try:
-                run_id = gw.start_run(*chosen_start())
+                run_id = await run.io_bound(gw.start_run, *chosen_start())
             except GatewayError as exc:
                 notify_error(str(exc))
+                holder["start"].enable()
                 return
-            ui.navigate.to(f"/runs/{run_id}")
+            if run_id is not None:  # None only while the app shuts down
+                ui.navigate.to(f"/runs/{run_id}")
 
         def refusal() -> str:
             try:

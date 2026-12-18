@@ -281,6 +281,27 @@ async def test_a_model_file_the_agent_asks_to_read_opens_on_one_click_as_the_nex
     assert [m.role for m in conv.messages] == ["engineer", "app", "engineer", "app"]
 
 
+async def test_a_turn_that_fails_behind_the_gateway_is_said_in_the_thread_and_the_questions_follow(
+    user: User, ctx: UiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane 24 (column walk): a fault behind the gateway (not a refusal) left the page as it was, the engineer's
+    sentence not even shown; it is said in the thread, and the fixed questions follow."""
+
+    def converse(conversation_id: str, text: str, open_models: tuple[str, ...] = ()) -> AgentReply:
+        raise AttributeError("'dict' object has no attribute 'turn'")
+
+    monkeypatch.setattr(ctx.gateway, "converse", converse)
+    await user.open("/")
+    await _say(user, "صمم أعمدة النموذج")
+    [conv] = ctx.conversations.all()
+    assert conv.setup
+    said = ctx.tr("conv.turn_failed", detail="'dict' object has no attribute 'turn'")
+    assert [(m.role, m.text) for m in conv.messages] == [("engineer", "صمم أعمدة النموذج"), ("app", said)]
+    await user.open(f"/c/{conv.conversation_id}")
+    await user.should_see(said)
+    await user.should_see(marker="conv-q-workflow")
+
+
 async def test_an_arabic_reply_in_the_english_interface_lays_out_by_its_own_text(
     user: User, ctx: UiContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:

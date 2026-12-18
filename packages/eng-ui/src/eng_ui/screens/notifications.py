@@ -13,7 +13,7 @@ import json
 import weakref
 from collections.abc import Callable, Sequence
 
-from nicegui import Client, ui
+from nicegui import Client, background_tasks, run, ui
 
 from eng_ui.context import UiContext
 from eng_ui.gateway import Notice, NoticeKind, NotifyPrefs
@@ -142,15 +142,36 @@ class Notifier:
     def __init__(self, ctx: UiContext, on_change: Callable[[], object]) -> None:
         self.ctx = ctx
         self.on_change = on_change
-        notices = ctx.gateway.notices()
-        self.seen = {n.notice_id for n in notices}  # what was there when the window opened raises no alert
-        self.unread = sum(not n.read for n in notices)
-        _NOTIFIERS[ui.context.client] = self
+        self.client = ui.context.client
+        self.seen: set[str] | None = None  # what was there when the window opened raises no alert (first read)
+        self.unread = 0
+        self._busy = False
+        _NOTIFIERS[self.client] = self
+        self.poll_soon()  # the bell's count comes with the first read, off the event loop
 
-    def poll(self) -> None:
-        gw = self.ctx.gateway
-        notices = gw.notices()
-        prefs = gw.notify_prefs()
+    def poll_soon(self) -> None:
+        """Read again now, without waiting for the next tick (a new page, notifications just read)."""
+        background_tasks.create(self.poll(), name="notifications")
+
+    async def poll(self) -> None:
+        """Reads the notifications off the event loop (each run's journal: seconds on a busy machine, and a loop held
+        that long drops the window's connection), then alerts on the new ones; one read at a time per window."""
+        if self._busy:
+            return
+        self._busy = True
+        try:
+            gw = self.ctx.gateway
+            read = await run.io_bound(lambda: (gw.notices(), gw.notify_prefs()))
+        finally:
+            self._busy = False
+        if read is None or self.client.is_deleted:  # the app is shutting down, or the window has closed
+            return
+        with self.client:
+            self._show(*read)
+
+    def _show(self, notices: Sequence[Notice], prefs: NotifyPrefs) -> None:
+        if self.seen is None:
+            self.seen = {n.notice_id for n in notices}
         fresh = [n for n in notices if n.notice_id not in self.seen and not n.read]
         self.seen.update(n.notice_id for n in notices)
         current_path = _live_path(self.ctx)
@@ -180,7 +201,7 @@ def recount() -> None:
     """After the engineer read notifications on a page, the bell of this window counts again at once."""
     notifier = _NOTIFIERS.get(ui.context.client)
     if notifier is not None:
-        notifier.poll()
+        notifier.poll_soon()
 
 
 def _opener(ctx: UiContext, notice: Notice) -> Callable[[], None]:

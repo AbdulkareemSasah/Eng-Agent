@@ -169,6 +169,10 @@ Notes:
 - Provider model version (decided for v1 by lane 15; the owner may reverse it): the harness needs a non-empty
   `model_version`, and the providers' model lists give no version apart from the id, so a provider saved from a preset
   or with the field left empty records the model id as its version; a created date is never written as a version.
+- Slow reads off the window's event loop (decided for v1 by lane 24; the owner may change it): Start, the bell's poll,
+  the side bar's runs and the thread's run read go through worker threads, and a project lists its runs by folder
+  without verifying each journal; the side bar and the bell fill a moment after a page opens. A loop held for seconds
+  dropped the page's connection, and NiceGUI's replay on reconnect then wiped the run's reply (column walk, 2026-12-18).
 - Not run in the build container, owner items: `uv audit --locked` (api.osv.dev is outside AGENTS.md section 9) and the
   Windows CI job; every live host step in LOCAL-TESTING.md.
 
