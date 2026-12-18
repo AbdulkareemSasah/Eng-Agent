@@ -11,6 +11,7 @@ project folder, or the model's pick among those; the engineer confirms by clicki
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable, Sequence
 from functools import partial
 from pathlib import Path
@@ -239,6 +240,8 @@ def _question(ctx: UiContext, conv: Conversation, q: SetupQuestion, refresh: Cal
                 with chip, ui.column().classes("gap-0 items-start"):
                     ui.label(_suggestion_label(ctx, q.key, s.value, s.label)).classes("eng-body").props('dir="auto"')
                     ui.label(ctx.tr(f"conv.src.{s.source}")).classes("eng-small eng-muted")
+        if q.key == "from_run" and not q.suggestions:  # nothing to update from yet: say what comes first
+            ui.label(ctx.tr("conv.no_designs")).classes("eng-small eng-muted").mark("conv-no-designs")
         if q.key in ("model_file", "second_model_file"):
             if not q.suggestions:
                 ui.label(ctx.tr("conv.no_files")).classes("eng-small eng-muted")
@@ -289,8 +292,11 @@ def _summary(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh:
     lines = (
         ("workflow", _workflow_title(ctx, wf) if wf is not None else proposal.workflow_id),
         ("model_file", Path(a.get("model_file", "")).name or a.get("model_file", "")),
-        *((key, Path(a.get(key, "")).name if key == "second_model_file" else a.get(key, "")) for key in extra),
-        ("basis", _suggestion_label(ctx, "basis", a.get("basis", ""), a.get("basis", ""))),
+        *(
+            (key, Path(a.get(key, "")).name if key == "second_model_file" else _run_label(ctx, a.get(key, "")))
+            for key in extra
+        ),
+        ("basis", _basis_label(ctx, proposal, a.get("basis", ""))),
         ("mode", _suggestion_label(ctx, "mode", a.get("mode", ""), a.get("mode", ""))),
     )
     with ui.column().classes("eng-question w-full gap-1").mark("conv-summary"):
@@ -349,11 +355,12 @@ def _summary(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh:
                     with chip:
                         ui.label(ctx.tr("conv.suggested_last", v=suggested[missing.name])).classes("eng-small")
         refusal = _refusal(ctx, conv, proposal)
-        if refusal:
-            note(shown(refusal, ctx.lang), kind="warn").mark("conv-refusal")
+        if refusal:  # values still asked above: say so plainly rather than the harness's list of field keys
+            words = ctx.tr("conv.fill_values") if missing_values else shown(refusal, ctx.lang)
+            note(words, kind="warn").mark("conv-refusal")
         with ui.row().classes("items-center gap-3 q-mt-sm"):
             start = button(ctx.tr("conv.start"), kind="primary", icon="play_arrow").mark("conv-start")
-            start.on_click(lambda: _start(ctx, conv, proposal, refresh))
+            start.on_click(functools.partial(_start, ctx, conv, proposal, refresh))
             if refusal:
                 start.disable()
             ui.link(ctx.tr("conv.advanced"), "/runs/new").classes("eng-small").mark("conv-advanced")
@@ -412,29 +419,52 @@ def _refusal(ctx: UiContext, conv: Conversation, proposal: RunProposal) -> str:
         return str(exc)
 
 
+def _basis_label(ctx: UiContext, proposal: RunProposal, basis: str) -> str:
+    """The basis line: a workflow with no template takes only the values the engineer enters, not template defaults."""
+    if basis == "template" and not proposal.template_id:
+        return ctx.tr("conv.basis.entered")
+    return _suggestion_label(ctx, "basis", basis, basis)
+
+
+def _run_label(ctx: UiContext, run_id: str) -> str:
+    """An earlier run as the engineer knows it: its workflow title and start date; the id when it cannot be read."""
+    detail = _safe(lambda: ctx.gateway.run(run_id)) if run_id else None
+    if detail is None:
+        return run_id
+    summary = detail.summary
+    title = (summary.title_ar if ctx.lang == "ar" and summary.title_ar else summary.title_en) or summary.title
+    return f"{title} · {summary.started_at:%Y-%m-%d}"
+
+
 def _inputs(conv: Conversation, proposal: RunProposal) -> dict[str, str]:
     """The answers a workflow takes beyond workflow, model file, basis and mode (`WORKFLOW_SETUP_KEYS`)."""
     return {k: conv.answers[k] for k in WORKFLOW_SETUP_KEYS.get(proposal.workflow_id, ()) if conv.answers.get(k)}
 
 
-def _start(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh: Callable[[], object]) -> None:
+async def _start(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh: Callable[[], object]) -> None:
+    """Start the run off the event loop: the gateway waits for the run's journal, which would drop the connection."""
     args = _start_args(ctx, conv, proposal)
     mode = _mode(conv)
     if args is None or mode is None:
         return
     basis, confirmed = args
     try:
-        run_id = ctx.gateway.start_run(
-            proposal.workflow_id,
-            proposal.template_id,
-            conv.answers.get("model_file", ""),
-            mode,
-            basis,
-            confirmed,
-            inputs=_inputs(conv, proposal),
+        run_id = await run.io_bound(
+            functools.partial(
+                ctx.gateway.start_run,
+                proposal.workflow_id,
+                proposal.template_id,
+                conv.answers.get("model_file", ""),
+                mode,
+                basis,
+                confirmed,
+                inputs=_inputs(conv, proposal),
+            )
         )
     except GatewayError as exc:
         notify_error(str(exc))
+        return
+    if run_id is None:  # the app is closing
         return
     ctx.conversations.set_run(conv.conversation_id, run_id)
     ctx.conversations.add_message(conv.conversation_id, "app", ctx.tr("conv.started"))
@@ -603,7 +633,12 @@ def settle(
     async def later() -> None:
         try:
             if work is not None:
-                await run.io_bound(work)
+                try:
+                    await run.io_bound(work)
+                except Exception as exc:  # said in the thread: a sentence must never vanish without a reply
+                    _log.exception("the work before a redraw of conversation %s failed", conversation_id)
+                    detail = f" ({exc})" if isinstance(exc, GatewayError) and str(exc) else ""
+                    ctx.conversations.add_message(conversation_id, "app", ctx.tr("conv.turn_failed") + detail)
             await run.io_bound(_prefetch, ctx, conversation_id)
         except Exception:  # the slow part failed: the thread still redraws (after Start, the run's reply appears)
             _log.exception("the work before a redraw of conversation %s failed", conversation_id)
