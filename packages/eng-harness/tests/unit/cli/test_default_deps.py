@@ -56,6 +56,30 @@ def test_calc_port_default_is_real(tmp_path: Path) -> None:
     # Spec 0007 section 4.5 (amendment B-498): both calc ids take the BASIS_FIELDS of model_diff.
     for calc_id in ("harness.model_diff", "harness.readback_check"):
         assert port.describe(calc_id).basis_fields == tuple(BASIS_FIELDS)
+    # Spec 0010 4.3: the production port serves the footing checks through the code-pack route, and the footing
+    # calcs declare their basis paths, or a production footing run stops at its first check.
+    from eng_harness._calc._code_packs import FOOTING_CHECK_IDS
+    from eng_harness.calcs.footing.layout import BASIS_FIELDS as LAYOUT_FIELDS
+    from eng_harness.calcs.footing.plan_size import BASIS_FIELDS as PLAN_FIELDS
+    from eng_harness.calcs.footing.resize import BASIS_FIELDS as RESIZE_FIELDS
+    from eng_harness.calcs.footing.schedule import BASIS_FIELDS as SCHEDULE_FIELDS
+
+    for check_id in FOOTING_CHECK_IDS:
+        assert port.describe(f"aci318_14:{check_id}").id == check_id
+    for calc_id, fields in (
+        ("harness.footing_plan_size", PLAN_FIELDS),
+        ("harness.footing_layout", LAYOUT_FIELDS),
+        ("harness.footing_resize", RESIZE_FIELDS),
+        ("harness.footing_schedule", SCHEDULE_FIELDS),
+    ):
+        assert port.describe(calc_id).basis_fields == tuple(fields)
+
+    # Spec 0013 4.5: column_design calls its three checks by these ids (lane 7's walk stopped at the first).
+    from eng_harness._calc._code_packs import COLUMN_CHECK_IDS
+
+    assert "aci318_14.22_4_2_1.max_axial_strength" in COLUMN_CHECK_IDS
+    for check_id in COLUMN_CHECK_IDS:
+        assert port.describe(check_id).id == check_id
 
     with pytest.raises(ConfigError) as caught:
         build_calc_port(HarnessConfig(), workspace, store, RunClass.PRODUCTION, clock, ids)
