@@ -1,0 +1,160 @@
+"""Steps 16 and 17 of the edit cycle: promotion and sign-off, and the turn-only path (spec 0007 4.5; plan 0007 T9b).
+
+Purpose: `promote_revision` (PROMOTION then `ctx.promote` with the model key), `sign_off_run` (SIGN_OFF with the
+output refs), and `engineer_turn_only` (the engineer turn when steps 5 to 14 were skipped: locked model or
+`stop_cycle` / rejected set). The sign-off adds one `exc_<n>` item per exception verdict (plan 0007 T9c).
+Units: none; values move by reference.
+Errors: `CONFLICT` from promotion when the original changed since the copy; the step errors of the ctx calls reach
+the engine unchanged.
+"""
+
+from typing import Any
+
+from eng_contract.errors import ErrorCode
+from eng_contract.refs import Ref
+from eng_contract.verdicts import VerdictStatus
+from pydantic import BaseModel, ConfigDict
+
+from eng_harness.block import block
+from eng_harness.ctx import ApprovalKind, ModelHandle, Preview, PreviewItem, Promotion
+from eng_harness.workflows._sign_off import sign_off_preview
+from eng_harness.workflows.model_edit_cycle._points import TURN_POLICY, TurnAction, TurnState
+
+__all__ = [
+    "FinishInput",
+    "PromoteInput",
+    "PromoteOutput",
+    "SignOffInput",
+    "SignOffOutput",
+    "TurnOnlyInput",
+    "TurnOnlyOutput",
+    "accepted_outcome",
+    "engineer_turn_only",
+    "promote_revision",
+    "sign_off_run",
+]
+
+
+class _M(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class TurnOnlyInput(_M):
+    """What the turn-only path needs: statuses, labels and refs (status of a locked read, or the summaries so far)."""
+
+    readback_status: VerdictStatus = VerdictStatus.NOT_APPLICABLE
+    analysis_status: VerdictStatus = VerdictStatus.NOT_APPLICABLE
+    design_status: VerdictStatus = VerdictStatus.NOT_APPLICABLE
+    refs: tuple[Ref, ...] = ()
+
+
+class TurnOnlyOutput(_M):
+    """The engineer turn choice."""
+
+    turn: TurnAction
+
+
+class PromoteInput(_M):
+    """The model key to promote (spec 0007 4.5 step 16; plan 0001 T23)."""
+
+    model: str
+
+
+class PromoteOutput(_M):
+    """The promoted model handle and the accepted revision identity from the promotion's model_saved."""
+
+    promoted: ModelHandle
+    model_id: str
+    revision: int
+    fingerprint: str
+    file_sha256: str
+
+
+class SignOffInput(_M):
+    """What the sign-off preview shows (spec 0007 4.5 step 17; spec 0006 4.4.6 as amended by lane 22): the output
+    references, the run's outcome stated from its results, and the verdict results in journal order."""
+
+    outputs: tuple[tuple[str, Ref], ...]
+    outcome: str
+    outcome_refs: tuple[Ref, ...] = ()
+    verdicts: tuple[Ref, ...] = ()
+
+
+class SignOffOutput(_M):
+    """Whether the engineer signed the run."""
+
+    signed: bool
+
+
+class FinishInput(_M):
+    """Unused placeholder kept for a stable import surface; prefer the per-step inputs."""
+
+    model: str
+
+
+@block(name="engineer_turn_only", version=4)
+async def engineer_turn_only(ctx: Any, inp: TurnOnlyInput) -> TurnOnlyOutput:
+    """The engineer turn when steps 5 to 14 were skipped (locked model or stop_cycle / rejected set)."""
+    turn = await ctx.decide(
+        "edit_cycle_engineer_turn",
+        TurnAction,
+        TurnState(
+            readback_status=inp.readback_status,
+            analysis_status=inp.analysis_status,
+            design_status=inp.design_status,
+            counts=(
+                f"readback {inp.readback_status}",
+                f"analysis {inp.analysis_status}",
+                f"design {inp.design_status}",
+            ),
+            refs=inp.refs,
+        ),
+        (),
+        TURN_POLICY,
+    )
+    return TurnOnlyOutput(turn=turn.choice)
+
+
+@block(name="promote_revision", version=4)
+async def promote_revision(ctx: Any, inp: PromoteInput) -> PromoteOutput:
+    """Step 16: always-ask PROMOTION, then promote the working copy over the original by file copy."""
+    shown = Preview(
+        items=(PreviewItem(id="promote", label="Promote the accepted revision over the original", refs=()),),
+        diff_ref=None,
+        models=(inp.model,),
+    )
+    approval = await ctx.approve("Promote the accepted revision", shown, kind=ApprovalKind.PROMOTION)
+    try:
+        promoted = await ctx.promote(inp.model, Promotion.FILE_COPY, approval)
+    except Exception as exc:
+        # AC21 / engine AC52: CONFLICT when the original changed; escalate so the run is NEEDS_ENGINEER.
+        # ContractError is not an allowed block import; read the envelope the contract attaches.
+        detail = getattr(exc, "detail", None)
+        if detail is not None and getattr(detail, "code", None) is ErrorCode.CONFLICT:
+            await ctx.escalate(str(getattr(detail, "message", "")), ())
+        raise
+    # Identity of the accepted revision: the binding state the promotion used (host-reported).
+    return PromoteOutput(
+        promoted=promoted,
+        model_id=promoted.model_id,
+        revision=promoted.revision,
+        fingerprint="",  # filled from the journaled model_saved by the workflow when present
+        file_sha256="",
+    )
+
+
+def accepted_outcome(cycles: int) -> str:
+    """The outcome an accepted edit cycle signs: how many cycles ran and the promotion of the accepted revision."""
+    return f"Accepted after edit cycles: {cycles}; the accepted revision is promoted over the original"
+
+
+@block(name="sign_off_run", version=4)
+async def sign_off_run(ctx: Any, inp: SignOffInput) -> SignOffOutput:
+    """Step 17: always-ask SIGN_OFF with the outputs, the outcome, the verdict counts and one item `exc_<n>` per
+    exception with its trace ref (B-670; spec 0006 4.4.6, lane 22). The verdict results come in call order, which is
+    the journal's."""
+    shown = await sign_off_preview(
+        ctx, outputs=inp.outputs, outcome=inp.outcome, outcome_refs=inp.outcome_refs, verdict_results=inp.verdicts
+    )
+    approval = await ctx.approve("Sign off the run", shown, kind=ApprovalKind.SIGN_OFF)
+    return SignOffOutput(signed=approval.approved)

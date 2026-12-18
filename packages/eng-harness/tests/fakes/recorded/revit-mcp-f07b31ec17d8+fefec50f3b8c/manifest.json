@@ -1,0 +1,24 @@
+{
+  "adapter": "revit-mcp",
+  "build": "f07b31ec17d8+fefec50f3b8c",
+  "files": {
+    "001-initialize.json": "f95c8e828b66c11f1919a4015e8a22a6f8f3354038e9639f3f9571052bf820b1",
+    "002-tools-list.json": "0bef2aea7863459698b13d55e6a19cbe65963f7980eb66118e81e070a55d7139",
+    "003-revit_get_server_info.json": "de1379f55c915518c2595cb2655ba69ebbc35646855d2f9f6e706ce62ff90967",
+    "004-revit_get_model_status.json": "975fdc84f3cbb98d453552a26a4d2a72fcd05414de49760f1722b8126604e62f",
+    "005-revit_list_levels.json": "108197bb627e68d3ae57ac8d956ef430046bc648c856960c8cd5d5b16df67cd8",
+    "006-revit_list_grids.json": "b87cf86b64af328ca934acc4e48c878319709414fa8365ac90185dc9d54eb1f3",
+    "007-revit_list_structural_columns.json": "38bf849695ead7c765c41050baa1f47910fc6d742236018664de3d0f4fd392db",
+    "008-revit_list_structural_framing.json": "51bb3d30eb7b2d21f35f6e26086306ed88eef2d7806f58f382753e40a7c86d80",
+    "009-revit_list_family_types.json": "9e1396dd17032657a1e39a803d30c68b24ed54d856cd5ef934fbe5695099f39d",
+    "010-revit_list_worksets.json": "dbc41660184da4fac88d517e2cf89d65b43d6a14f06329dfc96102662129191f",
+    "011-revit_get_model_warnings.json": "d49c22d7a7b72091582e49c3f6414e140e0f2f3d9bb587068813452415dba718",
+    "012-revit_check_model.json": "92cb3813cad6690420c426ac189ed4e264b0c3d4a9e1b0bf87516cbfaf2fdf8c",
+    "013-revit_list_change_records.json": "9303bb9891c2a3ec3ae27952c79c1292eef057002fd5f783c7e9b31eea3f9475",
+    "014-revit_get_change_impact.json": "dcbbbd8d4297903304178c729df02b2fce14babd54cab400b34d361e24f7d84a",
+    "015-revit_reconcile_operation.json": "a0d1a1365946780701d0a954b2aca538432cd5053940702b0ae551d26fff2373",
+    "016-revit_get_type_parameters.json": "698d012faa9e0d9cbf8b932b9ef6f85050df3ee64442fafb063e88305357f88b"
+  },
+  "harness_version": "0.1.0.dev0",
+  "tool_fingerprint": "947c4a6dfcfd77e64b611c4814108a3c9ddefdee4334ed97bd56b7dfc9491992"
+}

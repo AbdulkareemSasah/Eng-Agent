@@ -1,0 +1,56 @@
+{
+  "method": "tools/call",
+  "reply": {
+    "content": [
+      {
+        "text": "{\"complete\": true, \"data\": {\"items\": [{\"date\": \"2026-01-01\", \"id\": \"cr-1\", \"reason\": \"initial issue\"}], \"total\": 1}, \"kind\": \"revit.list_change_records/1\", \"ok\": true, \"provenance\": {\"duration_ms\": 30, \"host\": {\"addin_version\": \"1.0.0.0\", \"document\": \"<model-1>.rvt\", \"model_id\": \"<model-id-1>\", \"model_revision\": 41, \"pid\": 22932, \"program\": \"Revit\", \"version\": \"2026\"}, \"started_at\": \"2026-01-01T00:00:00.000Z\", \"tool\": \"revit-mcp/revit_list_change_records\", \"tool_version\": \"1.0.0rc1\"}, \"summary\": {\"count\": 1, \"total\": 1}, \"warnings\": []}",
+        "type": "text"
+      }
+    ],
+    "isError": false,
+    "structuredContent": {
+      "complete": true,
+      "data": {
+        "items": [
+          {
+            "date": "2026-01-01",
+            "id": "cr-1",
+            "reason": "initial issue"
+          }
+        ],
+        "total": 1
+      },
+      "kind": "revit.list_change_records/1",
+      "ok": true,
+      "provenance": {
+        "duration_ms": 30,
+        "host": {
+          "addin_version": "1.0.0.0",
+          "document": "<model-1>.rvt",
+          "model_id": "<model-id-1>",
+          "model_revision": 41,
+          "pid": 22932,
+          "program": "Revit",
+          "version": "2026"
+        },
+        "started_at": "2026-01-01T00:00:00.000Z",
+        "tool": "revit-mcp/revit_list_change_records",
+        "tool_version": "1.0.0rc1"
+      },
+      "summary": {
+        "count": 1,
+        "total": 1
+      },
+      "warnings": []
+    }
+  },
+  "request": {
+    "arguments": {
+      "limit": 200,
+      "offset": 0
+    },
+    "name": "revit_list_change_records"
+  },
+  "seq": 13,
+  "tool": "revit_list_change_records"
+}

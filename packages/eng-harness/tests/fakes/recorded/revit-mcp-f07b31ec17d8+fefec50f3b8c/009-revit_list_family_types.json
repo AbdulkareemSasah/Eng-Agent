@@ -1,0 +1,90 @@
+{
+  "method": "tools/call",
+  "reply": {
+    "content": [
+      {
+        "text": "{\"complete\": true, \"data\": {\"items\": [{\"category\": \"OST_StructuralColumns\", \"element_id\": 300001, \"family\": \"Concrete-Rectangular-Column\", \"name\": \"400x400\", \"unique_id\": \"type-col-400\"}, {\"category\": \"OST_StructuralColumns\", \"element_id\": 300002, \"family\": \"Concrete-Rectangular-Column\", \"name\": \"400x-\", \"unique_id\": \"type-col-partial\"}, {\"category\": \"OST_StructuralFraming\", \"element_id\": 300003, \"family\": \"Concrete-Rectangular-Beam\", \"name\": \"300x600\", \"unique_id\": \"type-beam-300x600\"}, {\"category\": \"OST_StructuralFraming\", \"element_id\": 300004, \"family\": \"Concrete-Rectangular-Beam\", \"name\": \"300x-\", \"unique_id\": \"type-beam-partial\"}, {\"category\": \"OST_StructuralColumns\", \"element_id\": 300005, \"family\": \"Concrete-Circular-Column\", \"name\": \"D350\", \"unique_id\": \"type-col-round\"}], \"limit\": 200, \"offset\": 0, \"total\": 5}, \"kind\": \"revit.list_family_types/1\", \"ok\": true, \"provenance\": {\"duration_ms\": 30, \"host\": {\"addin_version\": \"1.0.0.0\", \"document\": \"<model-1>.rvt\", \"model_id\": \"<model-id-1>\", \"model_revision\": 41, \"pid\": 22932, \"program\": \"Revit\", \"version\": \"2026\"}, \"started_at\": \"2026-01-01T00:00:00.000Z\", \"tool\": \"revit-mcp/revit_list_family_types\", \"tool_version\": \"1.0.0rc1\"}, \"summary\": {\"count\": 5, \"limit\": 200, \"offset\": 0, \"total\": 5}, \"warnings\": []}",
+        "type": "text"
+      }
+    ],
+    "isError": false,
+    "structuredContent": {
+      "complete": true,
+      "data": {
+        "items": [
+          {
+            "category": "OST_StructuralColumns",
+            "element_id": 300001,
+            "family": "Concrete-Rectangular-Column",
+            "name": "400x400",
+            "unique_id": "type-col-400"
+          },
+          {
+            "category": "OST_StructuralColumns",
+            "element_id": 300002,
+            "family": "Concrete-Rectangular-Column",
+            "name": "400x-",
+            "unique_id": "type-col-partial"
+          },
+          {
+            "category": "OST_StructuralFraming",
+            "element_id": 300003,
+            "family": "Concrete-Rectangular-Beam",
+            "name": "300x600",
+            "unique_id": "type-beam-300x600"
+          },
+          {
+            "category": "OST_StructuralFraming",
+            "element_id": 300004,
+            "family": "Concrete-Rectangular-Beam",
+            "name": "300x-",
+            "unique_id": "type-beam-partial"
+          },
+          {
+            "category": "OST_StructuralColumns",
+            "element_id": 300005,
+            "family": "Concrete-Circular-Column",
+            "name": "D350",
+            "unique_id": "type-col-round"
+          }
+        ],
+        "limit": 200,
+        "offset": 0,
+        "total": 5
+      },
+      "kind": "revit.list_family_types/1",
+      "ok": true,
+      "provenance": {
+        "duration_ms": 30,
+        "host": {
+          "addin_version": "1.0.0.0",
+          "document": "<model-1>.rvt",
+          "model_id": "<model-id-1>",
+          "model_revision": 41,
+          "pid": 22932,
+          "program": "Revit",
+          "version": "2026"
+        },
+        "started_at": "2026-01-01T00:00:00.000Z",
+        "tool": "revit-mcp/revit_list_family_types",
+        "tool_version": "1.0.0rc1"
+      },
+      "summary": {
+        "count": 5,
+        "limit": 200,
+        "offset": 0,
+        "total": 5
+      },
+      "warnings": []
+    }
+  },
+  "request": {
+    "arguments": {
+      "limit": 200,
+      "offset": 0
+    },
+    "name": "revit_list_family_types"
+  },
+  "seq": 9,
+  "tool": "revit_list_family_types"
+}

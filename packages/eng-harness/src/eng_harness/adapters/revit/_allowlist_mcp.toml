@@ -1,0 +1,61 @@
+# Allowlist of the owner's revit-mcp server for Revit (spec 0019 section 4.4), reviewed data: a change
+# of an entry is a reviewed data change. Pinned to the registry input schemas at the commit below
+# (server 1.0.0rc1), obtained from the checkout's tool registry at that commit; `sasaah_commit` holds
+# the revit-mcp commit (the shared header names the pinned server commit); `fingerprint_source` stays
+# `s12-inventory` until a recording exists for the pin (spec 0019 section 4.3).
+# The allowlist is closed: any tool not listed below — every `plans` tool, every `export_*` and
+# `import_*` tool, `revit_delete_elements`, `revit_move_elements`, `revit_close_document`,
+# `revit_set_active_document`, `revit_apply_central_sync` and any code-execution name — is absent
+# and so refused at the tool port. The section must enable exactly the six toolsets the 31 tools
+# live in: core, read, structure_read, families, file and edit; no other toolset is enabled.
+# No entry carries a target parameter (the server binds one Revit instance for its lifetime).
+# Every quantity on the wire is an explicit unit-suffixed field converted by the adapter's builders
+# and readers (spec 0019 sections 4.5 to 4.6); no tool takes a `units` token and none follows
+# present units, so every entry is `units = "none"`.
+# `confirm` is `approved` only on `revit_apply_document_checkpoint`, the one destructive tool
+# (server-side `confirm: true` with the in-Revit approval); every other write takes no server
+# confirm (harness approval stays the front gate) and every read is `never` (spec 0019 section 4.4).
+# The spec's `check` kind maps to the loader's `read` and its `file` rows map to `session` (open)
+# and `write` (the document writes), as in the sap2000-mcp allowlist; `revit_list_document_checkpoints`
+# is a read. The spec's `restore` action on `revit_apply_document_checkpoint` maps to `plain`: the
+# loader has no `restore` action. `tool` is the array of the spec's [[tool]] entries, one inline table per line (tomllib
+# reads TOML 1.0).
+adapter = "revit-mcp"
+sasaah_commit = "f07b31ec17d8c10f560000f48020027c79f8e858"
+also_tested_commits = []
+# One pinned fingerprint for the served product; the closed list below (31 tools).
+fingerprint = { Revit = "947c4a6dfcfd77e64b611c4814108a3c9ddefdee4334ed97bd56b7dfc9491992" }
+fingerprint_source = "s12-inventory"
+tool = [
+  { name = "revit_get_server_info", kind = "session", timeout_class = "session", effect = "read", action = "plain", args_model = "GetServerInfoInput", result_kind = "harness.revit_status/1", units = "none", confirm = "never", products = ["Revit"] },
+  { name = "revit_get_model_status", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetModelStatusInput", result_kind = "harness.revit_status/1", units = "none", confirm = "never", products = ["Revit"] },
+  { name = "revit_reconcile_operation", kind = "session", timeout_class = "call", effect = "read", action = "plain", args_model = "ReconcileOperationInput", units = "none", confirm = "never", products = ["Revit"] },
+  { name = "revit_check_model", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "CheckModelInput", result_kind = "issues.model_check/1", units = "none", confirm = "never", products = ["Revit"] },
+  { name = "revit_list_levels", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListLevelsInput", result_kind = "harness.revit_levels/1", units = "none", confirm = "never", products = ["Revit"] },
+  { name = "revit_list_grids", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListGridsInput", result_kind = "harness.revit_grids/1", units = "none", confirm = "never", products = ["Revit"] },
+  { name = "revit_list_elements", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListElementsInput", result_kind = "harness.revit_structure/1", units = "none", confirm = "never", products = ["Revit"] },
+  { name = "revit_get_elements", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetElementsInput", result_kind = "harness.revit_structure/1", units = "none", confirm = "never", products = ["Revit"] },
+  { name = "revit_get_element_parameters", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetElementParametersInput", result_kind = "harness.revit_structure/1", units = "none", confirm = "never", products = ["Revit"] },
+  { name = "revit_get_type_parameters", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetTypeParametersInput", result_kind = "harness.revit_structure/1", units = "none", confirm = "never", products = ["Revit"] },
+  { name = "revit_find_elements", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "FindElementsInput", result_kind = "harness.revit_structure/1", units = "none", confirm = "never", products = ["Revit"] },
+  { name = "revit_list_worksets", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListWorksetsInput", units = "none", confirm = "never", products = ["Revit"] },
+  { name = "revit_get_model_warnings", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetModelWarningsInput", result_kind = "issues.model_check/1", units = "none", confirm = "never", products = ["Revit"] },
+  { name = "revit_list_structural_columns", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListStructuralColumnsInput", result_kind = "harness.revit_structure/1", units = "none", confirm = "never", products = ["Revit"] },
+  { name = "revit_list_structural_framing", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListStructuralFramingInput", result_kind = "harness.revit_structure/1", units = "none", confirm = "never", products = ["Revit"] },
+  { name = "revit_list_structural_section_types", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListStructuralSectionTypesInput", units = "none", confirm = "never", products = ["Revit"] },
+  { name = "revit_list_family_types", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListFamilyTypesInput", result_kind = "harness.revit_structure/1", units = "none", confirm = "never", products = ["Revit"] },
+  { name = "revit_list_families", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListFamiliesInput", result_kind = "harness.revit_structure/1", units = "none", confirm = "never", products = ["Revit"] },
+  { name = "revit_create_family_type", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "CreateFamilyTypeInput", result_kind = "harness.revit_write_result/1", units = "none", confirm = "never", readback = "revit_list_family_types", products = ["Revit"] },
+  { name = "revit_set_family_type_parameters", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "SetFamilyTypeParametersInput", result_kind = "harness.revit_write_result/1", units = "none", confirm = "never", readback = "revit_get_type_parameters", products = ["Revit"] },
+  { name = "revit_get_project_units", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetProjectUnitsInput", units = "none", confirm = "never", products = ["Revit"] },
+  { name = "revit_list_change_records", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListChangeRecordsInput", units = "none", confirm = "never", products = ["Revit"] },
+  { name = "revit_get_change_impact", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "GetChangeImpactInput", units = "none", confirm = "never", products = ["Revit"] },
+  { name = "revit_open_document", kind = "session", timeout_class = "call", effect = "write", action = "open", args_model = "OpenDocumentInput", result_kind = "harness.revit_status/1", units = "none", confirm = "never", readback = "revit_get_model_status", products = ["Revit"] },
+  { name = "revit_save_document", kind = "write", timeout_class = "call", effect = "write", action = "save", args_model = "SaveDocumentInput", result_kind = "harness.revit_status/1", units = "none", confirm = "never", readback = "revit_get_model_status", products = ["Revit"] },
+  { name = "revit_save_document_as", kind = "write", timeout_class = "call", effect = "write", action = "save", args_model = "SaveDocumentAsInput", result_kind = "harness.revit_status/1", units = "none", confirm = "never", readback = "revit_get_model_status", products = ["Revit"] },
+  { name = "revit_save_document_checkpoint", kind = "write", timeout_class = "call", effect = "write", action = "save", args_model = "SaveDocumentCheckpointInput", result_kind = "harness.revit_status/1", units = "none", confirm = "never", readback = "revit_get_model_status", products = ["Revit"] },
+  { name = "revit_apply_document_checkpoint", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "ApplyDocumentCheckpointInput", result_kind = "harness.revit_status/1", units = "none", confirm = "approved", readback = "revit_get_model_status", products = ["Revit"] },
+  { name = "revit_list_document_checkpoints", kind = "read", timeout_class = "call", effect = "read", action = "plain", args_model = "ListDocumentCheckpointsInput", units = "none", confirm = "never", products = ["Revit"] },
+  { name = "revit_set_element_parameters", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "SetElementParametersInput", result_kind = "harness.revit_write_result/1", units = "none", confirm = "never", readback = "revit_get_element_parameters", products = ["Revit"] },
+  { name = "revit_set_element_type", kind = "write", timeout_class = "call", effect = "write", action = "plain", args_model = "SetElementTypeInput", result_kind = "harness.revit_write_result/1", units = "none", confirm = "never", readback = "revit_get_elements", products = ["Revit"] },
+]

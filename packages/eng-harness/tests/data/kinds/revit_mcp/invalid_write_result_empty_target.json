@@ -1,0 +1,12 @@
+{
+  "tool": "revit_change_element_type",
+  "op_id": "op-1",
+  "targets": [
+    {
+      "unique_id": null,
+      "element_id": null,
+      "type_id": null
+    }
+  ],
+  "reply_summary": "changed"
+}
