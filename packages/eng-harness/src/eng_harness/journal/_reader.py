@@ -14,7 +14,7 @@ from pydantic import BaseModel, JsonValue
 from eng_harness._runlock import is_locked
 from eng_harness.errors import JournalIntegrityError
 from eng_harness.journal import _events as ev
-from eng_harness.journal._schema import iter_events
+from eng_harness.journal._schema import ZERO_CHAIN, iter_events_from
 
 _T = ev.EventType
 _Json = Mapping[str, JsonValue]
@@ -92,6 +92,8 @@ class JournalReader:
             JournalIntegrityError: the journal is missing, unreadable or fails verification.
         """
         self._run_dir = run_dir
+        self._seen: list[ev.Event] = []  # verified events, in order (lane 22: each is verified once per reader)
+        self._chain = ZERO_CHAIN  # the chain hash after the last verified event
         uri = f"file:{quote((run_dir / 'journal.sqlite').as_posix())}?mode=ro"
         try:
             self._conn = sqlite3.connect(uri, uri=True, isolation_level=None)
@@ -108,8 +110,13 @@ class JournalReader:
         self._conn.close()
 
     def events(self, after_seq: int = 0) -> list[ev.Event]:
-        """Events with `seq` above `after_seq`, in order."""
-        return [e for e in iter_events(self._conn) if e.seq > after_seq]
+        """Events with `seq` above `after_seq`, in order. The events read before are kept, verified; only rows the
+        writer added since are read and verified, continuing the same chain, so a reader never re-reads the whole
+        journal on each call (lane 22: the app's reads polled while a run writes)."""
+        for event, chain in iter_events_from(self._conn, self._chain, len(self._seen) + 1):
+            self._seen.append(event)
+            self._chain = chain
+        return [e for e in self._seen if e.seq > after_seq]
 
     follow = events  # same as `events`, for polling by the progress display
 

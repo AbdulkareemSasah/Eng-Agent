@@ -67,6 +67,32 @@ def iter_events(conn: sqlite3.Connection) -> Iterator[Event]:
         raise JournalIntegrityError(f"journal cannot be read: {exc}") from exc
 
 
+def iter_events_from(conn: sqlite3.Connection, prev: str, first: int) -> Iterator[tuple[Event, str]]:
+    """Yield the events from `seq` `first` on, each with its chain hash, continuing a chain verified up to `prev`
+    (lane 22: a reader verifies each event once, not on every call). Errors as for `iter_events`."""
+    try:
+        if first == 1:
+            version = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+            if version != (SCHEMA_VERSION,):
+                raise JournalIntegrityError("journal schema version is missing or unknown")
+        rows = conn.execute(
+            "SELECT seq, type, path, attempt, at, payload, payload_sha256, chain_sha256 FROM events WHERE seq >= ? "
+            "ORDER BY seq",
+            (first,),
+        )
+        try:
+            for seq, type_, path, attempt, at, payload, digest, chain in rows:
+                prev = chain_hash(prev, seq, type_, path, attempt, at, digest)
+                if seq != first or chain != prev:
+                    raise _damaged(first)
+                yield Event(seq, EventType(type_), path, attempt, at, _body(seq, type_, payload, digest)), prev
+                first += 1
+        finally:  # an abandoned cursor keeps the WAL open; Windows then refuses to remove it
+            rows.close()
+    except sqlite3.DatabaseError as exc:
+        raise JournalIntegrityError(f"journal cannot be read: {exc}") from exc
+
+
 def _verified(rows: sqlite3.Cursor, prev: str, expected: int) -> Iterator[Event]:
     """Yield the rows of `rows`, verifying the chain; the first bad `seq` is damaged."""
     for seq, type_, path, attempt, at, payload, digest, chain in rows:
