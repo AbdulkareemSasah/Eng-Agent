@@ -658,6 +658,13 @@ Lane 15 choices (projects and setup):
 - Lane 22, PDFs in the app: eng-ui depends on `eng-harness[files]`, so pypdf is installed with the app and the
   conversation reads a PDF's headings (summary) and page ranges (part) under the turn's budget; a page without text
   is said, not guessed. The morning note's file-reading and decision-model lines are corrected to match.
+- Lane 22, usage recorded: every conversation-layer model call (turn, run reply, setup proposal) appends the
+  provider's own figures (input, output, cache read, cache write) to `<project>/.eng/usage.jsonl` and the turn's
+  journal; decision points keep theirs in the run journal. The Usage page and a run's tab show both, with a cached
+  column; cost stays tokens times the engineer's own prices (cached reads are counted within input, an upper bound).
+- Lane 22, Anthropic prompt caching: an Anthropic-style call caches the instructions and tool definitions, and a
+  turn puts a cache point after its fixed prefix (the shipped-workflow list). The project memory changes every turn,
+  so it sits after the cache point rather than paying a cache write it would never read back.
 - Projects are folders opened as `ENG_WORKSPACE`, with their name and file list in `eng-project.json` in the folder.
 - The list of known projects is `projects.json` in the app's own data folder (`ENG_UI_HOME`, else `LOCALAPPDATA\eng-ui` or the XDG state folder), never `harness.toml`.
 - `finish_setup` stores nothing in the linked app.

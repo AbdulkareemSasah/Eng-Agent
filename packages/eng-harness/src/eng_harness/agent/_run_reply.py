@@ -39,6 +39,7 @@ from eng_harness.agent._turn import (
     _Reply,
     _source_said,
 )
+from eng_harness.agent._usage import record_usage
 from eng_harness.cli._config import HarnessConfig
 from eng_harness.cli._proposal import _effort_of
 from eng_harness.cli._runlayer import RunServices
@@ -109,6 +110,7 @@ def run_reply(
     )
     try:
         draft = _ask(built, user)
+        record_usage(project_folder, "run_reply", run_id, dict(getattr(built, "last_usage", {}) or {}))
     except ProviderError as error:
         note = refusal_note(error.code, arabic=arabic, effort=_effort_of(services, config, built))
         return _with(plain, note=note)

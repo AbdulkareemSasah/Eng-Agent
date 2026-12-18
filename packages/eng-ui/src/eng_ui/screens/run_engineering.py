@@ -1286,6 +1286,7 @@ def usage_table(
             "key": shown_key(t.key),
             "input": f"{t.input_tokens:,}",
             "output": f"{t.output_tokens:,}",
+            "cached": f"{t.cached_tokens:,}",
             "calls": t.calls,
             "cost": money(t.cost, currency) + (" +" if t.unpriced and t.cost else ""),
             "priced": ctx.tr("eng.usage.unpriced", n=t.unpriced) if t.unpriced else ctx.tr("eng.usage.priced"),
@@ -1298,13 +1299,14 @@ def usage_table(
             ("key", label),
             ("input", ctx.tr("eng.col.tokens_in")),
             ("output", ctx.tr("eng.col.tokens_out")),
+            ("cached", ctx.tr("eng.col.tokens_cached")),
             ("calls", ctx.tr("eng.col.calls")),
             ("cost", ctx.tr("eng.col.cost")),
             ("priced", ctx.tr("eng.col.priced")),
         ],
         rows,
         row_key="id",
-        mono_columns=("key", "input", "output", "calls", "cost"),
+        mono_columns=("key", "input", "output", "cached", "calls", "cost"),
     ).mark(mark)
     badge_column(grid, "priced")
 
@@ -1315,6 +1317,7 @@ def usage_figures(ctx: UiContext, records: Sequence[UsageRecord], prices: dict[s
     with ui.row().classes("gap-6 q-mb-md").mark(mark):
         _figure(ctx, ctx.tr("eng.col.tokens_in"), f"{total.input_tokens:,}")
         _figure(ctx, ctx.tr("eng.col.tokens_out"), f"{total.output_tokens:,}")
+        _figure(ctx, ctx.tr("eng.col.tokens_cached"), f"{total.cached_tokens:,}")
         _figure(ctx, ctx.tr("eng.col.calls"), str(total.calls))
         _figure(ctx, ctx.tr("eng.col.cost"), money(total.cost, currency), mark=f"{mark}-cost")
     if total.unpriced:

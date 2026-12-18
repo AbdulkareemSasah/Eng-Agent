@@ -235,6 +235,7 @@ def propose_run_setup(
         return _proposal(flows, files, answers, None, arabic, services, workspace, note=built)
     try:
         said = _ask(built, text, flows, files, answers)
+        _record(project_folder, built)
     except ProviderError as error:
         # The note reaches the engineer in the app (the proposal's model_note), so it is worded like the turn's.
         note = refusal_note(error.code, arabic=arabic, effort=_effort_of(services, config, built))
@@ -389,3 +390,10 @@ __all__ = [
     "project_model_files",
     "propose_run_setup",
 ]
+
+
+def _record(project_folder: Path | None, built: object) -> None:
+    """The proposal call's own figures in the project's usage ledger (lane 22); a lazy import keeps the cycle out."""
+    from eng_harness.agent._usage import record_usage
+
+    record_usage(project_folder, "proposal", "", dict(getattr(built, "last_usage", {}) or {}))

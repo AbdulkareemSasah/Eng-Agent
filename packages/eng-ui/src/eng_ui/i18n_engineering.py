@@ -78,6 +78,7 @@ ENGINEERING_LABELS: dict[str, dict[Lang, str]] = {
     "eng.col.concrete": _l("الخرسانة", "Concrete"),
     "eng.col.tokens_in": _l("رموز الإدخال", "Input tokens"),
     "eng.col.tokens_out": _l("رموز الإخراج", "Output tokens"),
+    "eng.col.tokens_cached": _l("رموز مقروءة من التخزين المؤقت", "Cached input tokens"),
     "eng.col.calls": _l("الاستدعاءات", "Calls"),
     "eng.col.cost": _l("التكلفة", "Cost"),
     "eng.col.priced": _l("التسعير", "Priced"),
