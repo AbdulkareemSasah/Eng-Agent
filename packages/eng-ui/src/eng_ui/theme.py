@@ -198,6 +198,11 @@ _RULES = """.eng-viewer { position: relative; overflow: hidden; height: 62vh; bo
 .eng-file-chip:hover { background: var(--eng-surface-2); }
 .eng-file-name { font-size: 13px; line-height: 1.3; }
 .eng-file-kind { font-size: 11px; line-height: 1.3; color: var(--eng-text-muted); }
+.eng-drop-overlay { position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--eng-bg) 82%, transparent); z-index: 3000; pointer-events: none; }
+.eng-drop-overlay.is-on { display: flex; }
+.eng-drop-card { border: 2px dashed var(--eng-border); border-radius: 16px; padding: 28px 40px;
+  background: var(--eng-surface); color: var(--eng-text-muted); }
 .eng-option { border: 1px solid var(--eng-border); border-radius: 12px; padding: 10px 14px; }
 .eng-choice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
 .eng-option.is-active { border-color: var(--eng-coral); background: var(--eng-surface-2); }
