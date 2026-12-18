@@ -66,6 +66,8 @@ CONVERSATION_LABELS: dict[str, dict[Lang, str]] = {
     "conv.turn_failed": _l(
         "تعذّر عليّ الرد على هذه الرسالة؛ أعد إرسالها.", "I could not answer this message; send it again."
     ),
+    "conv.fill_values": _l("أكمل القيم المطلوبة أعلاه، ثم ابدأ.", "Fill in the values asked above, then start."),
+    "conv.basis.entered": _l("القيم التي تُدخلها", "the values you enter"),
     "conv.started": _l("بدأت العمل.", "I started the work."),
     "conv.advanced": _l("إعداد متقدم", "Advanced setup"),
     "conv.not_found": _l("لم أجد هذه المحادثة.", "This conversation was not found."),

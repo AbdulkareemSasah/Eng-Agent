@@ -296,7 +296,7 @@ def _summary(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh:
             (key, Path(a.get(key, "")).name if key == "second_model_file" else _run_label(ctx, a.get(key, "")))
             for key in extra
         ),
-        ("basis", _suggestion_label(ctx, "basis", a.get("basis", ""), a.get("basis", ""))),
+        ("basis", _basis_label(ctx, proposal, a.get("basis", ""))),
         ("mode", _suggestion_label(ctx, "mode", a.get("mode", ""), a.get("mode", ""))),
     )
     with ui.column().classes("eng-question w-full gap-1").mark("conv-summary"):
@@ -355,8 +355,9 @@ def _summary(ctx: UiContext, conv: Conversation, proposal: RunProposal, refresh:
                     with chip:
                         ui.label(ctx.tr("conv.suggested_last", v=suggested[missing.name])).classes("eng-small")
         refusal = _refusal(ctx, conv, proposal)
-        if refusal:
-            note(shown(refusal, ctx.lang), kind="warn").mark("conv-refusal")
+        if refusal:  # values still asked above: say so plainly rather than the harness's list of field keys
+            words = ctx.tr("conv.fill_values") if missing_values else shown(refusal, ctx.lang)
+            note(words, kind="warn").mark("conv-refusal")
         with ui.row().classes("items-center gap-3 q-mt-sm"):
             start = button(ctx.tr("conv.start"), kind="primary", icon="play_arrow").mark("conv-start")
             start.on_click(functools.partial(_start, ctx, conv, proposal, refresh))
@@ -416,6 +417,13 @@ def _refusal(ctx: UiContext, conv: Conversation, proposal: RunProposal) -> str:
         )
     except GatewayError as exc:
         return str(exc)
+
+
+def _basis_label(ctx: UiContext, proposal: RunProposal, basis: str) -> str:
+    """The basis line: a workflow with no template takes only the values the engineer enters, not template defaults."""
+    if basis == "template" and not proposal.template_id:
+        return ctx.tr("conv.basis.entered")
+    return _suggestion_label(ctx, "basis", basis, basis)
 
 
 def _run_label(ctx: UiContext, run_id: str) -> str:
